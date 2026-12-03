@@ -17,7 +17,7 @@ The signing flow is idempotent per payload hash:
    treated as "another run already submitted this exact version" - both when the
    error embeds `Version ... already exists` and when it is a bare
    `Submission failed (N): Conflict`. The script polls AMO for the derived
-   version (`2.0.<major>.<patch>`), tolerates `404` while the winning run is
+   version (see below), tolerates `404` while the winning run is
    still publishing, downloads the signed XPI and reports
    `state=recovered-existing-version`.
 3. **Verification** (unchanged): the downloaded XPI is checked as an AMO-signed
@@ -28,7 +28,29 @@ No new credentials and no new AMO permissions are involved: recovery uses the
 same `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` and the AMO API v5 version
 endpoint.
 
+## Version numbers must increase
+
+Firefox cancels a policy install when the served version is lower than the
+installed one. The AMO version is therefore
+`<manifest version>.<payload hash component>`: the manifest version gives the
+order and the hash component keeps the version stable per payload. Versions
+`2.0.*` came from the hash alone and could go down.
+
+`firefox-extension/firefox-release-version.lock.json` ties the manifest version
+to its payload hash. Any payload change (extension files, or a toolchain update
+that changes `dist/`) needs a bump, including a revert to older code:
+
+```bash
+npm run release:bump-version --workspace=@openpath/firefox-extension
+```
+
+The extension tests fail when the bump is missing. For a minor or major release,
+edit `manifest.json` first and then run the same command.
+
 ## Tests
+
+- `firefox-extension/tests/firefox-release-version-lock.test.ts`: rebuilds the
+  payload and compares it with the lock.
 
 - `firefox-extension/tests/firefox-release.test.ts`:
   - `isAmoConflictOutput` accepts the bare `Conflict` payload and the

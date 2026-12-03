@@ -48,6 +48,7 @@ export default tseslint.config(
       'eslint.config.js',
       'firefox-release-amo-version.mjs',
       'firefox-release-payload-hash.mjs',
+      'firefox-release-version-lock.mjs',
       'sign-firefox-release.mjs',
       'sync-firefox-amo-policy.mjs',
       'upload-firefox-amo-source.mjs',

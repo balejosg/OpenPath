@@ -754,23 +754,29 @@ export function computeFirefoxReleasePayloadHash(options = {}) {
   return hash.digest('hex');
 }
 
-export function deriveAmoVersionFromPayloadHash(payloadHash) {
+/**
+ * AMO version for a payload: `<manifest version>.<payload hash component>`.
+ *
+ * Firefox cancels a policy install when the served version is lower than the
+ * installed one, so ordering must come from the manifest version. The hash
+ * component keeps the version stable per payload and distinct between payloads.
+ */
+export function deriveAmoVersion({ payloadHash, baseVersion }) {
   const normalizedHash = String(payloadHash ?? '')
     .trim()
     .toLowerCase();
+  const normalizedBase = String(baseVersion ?? '').trim();
 
   if (!/^[a-f0-9]{64}$/.test(normalizedHash)) {
     fail('Firefox Release payload hash must be a 64-character SHA-256 hex string');
   }
+  if (!/^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$/.test(normalizedBase)) {
+    fail(`Firefox Release manifest version must be major.minor.patch, found "${normalizedBase}"`);
+  }
 
-  const majorComponent = Number(
-    BigInt(`0x${normalizedHash.slice(0, 8)}`) % amoVersionComponentModulo
-  );
-  const patchComponent = Number(
-    BigInt(`0x${normalizedHash.slice(8, 16)}`) % amoVersionComponentModulo
-  );
+  const hashComponent = BigInt(`0x${normalizedHash.slice(0, 8)}`) % amoVersionComponentModulo;
 
-  return `2.0.${majorComponent}.${patchComponent}`;
+  return `${normalizedBase}.${hashComponent}`;
 }
 
 function prepareFirefoxReleaseSourceDir(sourceDir) {

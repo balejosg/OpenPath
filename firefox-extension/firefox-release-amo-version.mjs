@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
-import { deriveAmoVersionFromPayloadHash } from './sign-firefox-release.mjs';
+import fs from 'node:fs';
+
+import { deriveAmoVersion } from './sign-firefox-release.mjs';
 
 function parseCliArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
@@ -29,7 +31,9 @@ function parseCliArgs(argv) {
 }
 
 try {
-  process.stdout.write(deriveAmoVersionFromPayloadHash(parseCliArgs(process.argv.slice(2))));
+  const payloadHash = parseCliArgs(process.argv.slice(2));
+  const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+  process.stdout.write(deriveAmoVersion({ payloadHash, baseVersion: manifest.version }));
 } catch (error) {
   console.error(
     `[firefox-release-amo-version] ${error instanceof Error ? error.message : String(error)}`

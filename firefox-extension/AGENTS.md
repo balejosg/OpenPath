@@ -26,6 +26,7 @@ Use `manifest.json` and the build scripts as source of truth instead of older as
 - use `src/lib/logger.ts` rather than ad hoc logging
 - prefer `browser.storage.local` for persisted config/state
 - degrade gracefully when native-host capabilities are unavailable
+- after changing the extension payload, run `npm run release:bump-version --workspace=@openpath/firefox-extension` (see `docs/firefox-release-signing.md`)
 - keep AMO/release docs aligned with manifest permissions and artifact outputs
 
 ## Testing
