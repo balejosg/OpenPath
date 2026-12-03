@@ -16,7 +16,7 @@
       ],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -150,7 +150,7 @@
       "severity": "moderate",
       "isDirect": false,
       "via": ["@typescript-eslint/typescript-estree", "@typescript-eslint/utils"],
-      "effects": ["@typescript-eslint/eslint-plugin"],
+      "effects": [],
       "range": "6.16.0 - 8.72.2",
       "nodes": ["node_modules/@typescript-eslint/type-utils"],
       "fixAvailable": true
@@ -175,7 +175,7 @@
       "severity": "moderate",
       "isDirect": false,
       "via": ["@typescript-eslint/typescript-estree"],
-      "effects": ["typescript-eslint"],
+      "effects": ["@typescript-eslint/eslint-plugin", "typescript-eslint"],
       "range": "6.16.0 - 8.72.2",
       "nodes": ["node_modules/@typescript-eslint/utils"],
       "fixAvailable": true
@@ -239,7 +239,7 @@
       "nodes": ["node_modules/addons-linter"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -366,7 +366,7 @@
       "nodes": ["node_modules/adm-zip"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -617,11 +617,11 @@
       "isDirect": true,
       "via": ["test-exclude"],
       "effects": [],
-      "range": ">=10.0.0",
+      "range": "10.0.0 - 10.1.3",
       "nodes": ["node_modules/c8"],
       "fixAvailable": {
         "name": "c8",
-        "version": "9.1.0",
+        "version": "12.0.0",
         "isSemVerMajor": true
       }
     },
@@ -670,7 +670,7 @@
       "isDirect": true,
       "via": ["@eslint/config-array", "minimatch"],
       "effects": ["addons-linter"],
-      "range": "9.39.4 - 10.14.0",
+      "range": "10.0.0-alpha.0 - 10.14.0",
       "nodes": [
         "dashboard/node_modules/eslint",
         "node_modules/addons-linter/node_modules/eslint",
@@ -679,7 +679,7 @@
       ],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -935,7 +935,7 @@
       "nodes": ["node_modules/firefox-profile"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -959,7 +959,7 @@
       "isDirect": false,
       "via": [
         {
-          "source": 1244013,
+          "source": 1250742,
           "name": "glob",
           "dependency": "glob",
           "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
@@ -970,16 +970,16 @@
             "score": 0,
             "vectorString": null
           },
-          "range": ">=9.0.0 <=14.0.1"
+          "range": ">=9.0.0 <13.0.7"
         },
         "minimatch"
       ],
       "effects": ["swagger-jsdoc", "test-exclude"],
-      "range": "9.0.0 - 14.0.1",
+      "range": "9.0.0 - 13.0.7",
       "nodes": ["node_modules/glob", "node_modules/test-exclude/node_modules/glob"],
       "fixAvailable": {
         "name": "c8",
-        "version": "9.1.0",
+        "version": "12.0.0",
         "isSemVerMajor": true
       }
     },
@@ -1022,7 +1022,7 @@
       "nodes": ["node_modules/image-size"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -1206,6 +1206,20 @@
             "vectorString": null
           },
           "range": ">=7.0.0 <11.0.1"
+        },
+        {
+          "source": 1251034,
+          "name": "minimatch",
+          "dependency": "minimatch",
+          "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+          "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+          "severity": "moderate",
+          "cwe": ["CWE-116"],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=7.4.0 <=11.0.7"
         }
       ],
       "effects": [
@@ -1216,9 +1230,10 @@
         "eslint",
         "eslint-plugin-import-x",
         "glob",
-        "multimatch"
+        "multimatch",
+        "test-exclude"
       ],
-      "range": "7.0.0 - 11.0.0",
+      "range": "7.0.0 - 11.0.7",
       "nodes": ["node_modules/minimatch"],
       "fixAvailable": {
         "name": "@stryker-mutator/core",
@@ -1236,7 +1251,7 @@
       "nodes": ["node_modules/multimatch"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
     },
@@ -1344,20 +1359,6 @@
       "severity": "high",
       "isDirect": false,
       "via": [
-        {
-          "source": 1240912,
-          "name": "node-forge",
-          "dependency": "node-forge",
-          "title": "node-forge RSA PKCS#1 v1.5 signature verification accepts extra nested DigestAlgorithm elements",
-          "url": "https://github.com/advisories/GHSA-86w9-cpqp-85rv",
-          "severity": "high",
-          "cwe": ["CWE-347"],
-          "cvss": {
-            "score": 7.5,
-            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
-          },
-          "range": "<=1.4.0"
-        },
         {
           "source": 1244014,
           "name": "node-forge",
@@ -1611,7 +1612,21 @@
           "range": "<=1.4.2"
         },
         {
-          "source": 1246033,
+          "source": 1246034,
+          "name": "node-forge",
+          "dependency": "node-forge",
+          "title": "Forge: TLS client crash on a handshake record received without a session",
+          "url": "https://github.com/advisories/GHSA-j8rw-jp99-435v",
+          "severity": "moderate",
+          "cwe": ["CWE-476"],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<=1.4.2"
+        },
+        {
+          "source": 1250778,
           "name": "node-forge",
           "dependency": "node-forge",
           "title": "Forge: ReDoS in forge.http response header and cookie trimming",
@@ -1625,22 +1640,36 @@
           "range": ">=0.1.2 <=1.4.2"
         },
         {
-          "source": 1246034,
+          "source": 1251019,
           "name": "node-forge",
           "dependency": "node-forge",
-          "title": "Forge: TLS client crash on a handshake record received without a session",
-          "url": "https://github.com/advisories/GHSA-j8rw-jp99-435v",
-          "severity": "moderate",
-          "cwe": ["CWE-476"],
+          "title": "node-forge: RSA PKCS#1 v1.5 signature forgery via extra elements in nested DigestAlgorithm",
+          "url": "https://github.com/advisories/GHSA-2g46-22mc-6gwp",
+          "severity": "high",
+          "cwe": ["CWE-347"],
           "cvss": {
-            "score": 5.9,
-            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
           },
-          "range": "<=1.4.2"
+          "range": "<=1.4.0"
+        },
+        {
+          "source": 1251036,
+          "name": "node-forge",
+          "dependency": "node-forge",
+          "title": "Forge: RSA multi-prime private keys are read as two-prime keys, and signatures leak a factor of the modulus",
+          "url": "https://github.com/advisories/GHSA-w73w-hhm4-q25p",
+          "severity": "low",
+          "cwe": ["CWE-20", "CWE-325"],
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": "<=1.4.3"
         }
       ],
       "effects": [],
-      "range": "<=1.4.2",
+      "range": "<=1.4.3",
       "nodes": ["node_modules/node-forge"],
       "fixAvailable": true
     },
@@ -1823,7 +1852,7 @@
       "nodes": ["node_modules/test-exclude"],
       "fixAvailable": {
         "name": "c8",
-        "version": "9.1.0",
+        "version": "12.0.0",
         "isSemVerMajor": true
       }
     },
@@ -2293,9 +2322,34 @@
       "nodes": ["node_modules/web-ext"],
       "fixAvailable": {
         "name": "web-ext",
-        "version": "10.8.0",
+        "version": "10.9.0",
         "isSemVerMajor": false
       }
+    },
+    "ws": {
+      "name": "ws",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1251030,
+          "name": "ws",
+          "dependency": "ws",
+          "title": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+          "url": "https://github.com/advisories/GHSA-37g9-w4hg-h9qr",
+          "severity": "high",
+          "cwe": ["CWE-400", "CWE-770"],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=8.0.0 <8.23.0"
+        }
+      ],
+      "effects": [],
+      "range": "8.0.0 - 8.22.2",
+      "nodes": ["node_modules/ws"],
+      "fixAvailable": true
     },
     "zod": {
       "name": "zod",
@@ -2332,9 +2386,9 @@
       "info": 0,
       "low": 0,
       "moderate": 24,
-      "high": 31,
+      "high": 32,
       "critical": 0,
-      "total": 55
+      "total": 56
     },
     "dependencies": {
       "prod": 273,
