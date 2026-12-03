@@ -947,6 +947,18 @@ def read_policy_snapshot():
         return {"known": False, "version": "", "error": f"policy-read-failed:{exc.errno}"}
 
 
+def is_loopback_host(host):
+    """Loopback never leaves the machine nor uses DNS, so policy does not cover it."""
+    if host == "localhost":
+        return True
+    octets = host.split(".")
+    return (
+        len(octets) == 4
+        and octets[0] == "127"
+        and all(re.fullmatch(r"[0-9]{1,3}", octet) and int(octet) <= 255 for octet in octets)
+    )
+
+
 def policy_covers_host(host, entries):
     return any(host == entry or host.endswith(f".{entry}") for entry in entries)
 
@@ -1185,6 +1197,12 @@ def check_domain(domain):
                 in_whitelist=True,
                 policy_decision="allowed",
                 policy_reason="policy-inactive",
+            )
+        elif is_loopback_host(normalized_domain):
+            result.update(
+                in_whitelist=True,
+                policy_decision="allowed",
+                policy_reason="loopback",
             )
         elif policy_covers_host(normalized_domain, snapshot["protected_hosts"]):
             result.update(

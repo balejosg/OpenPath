@@ -205,6 +205,34 @@ void test('linux native host applies protected hosts and exact runtime dependenc
   );
 });
 
+void test('linux native host never reports loopback hosts as blocked', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n', 'utf8');
+  const response = runNativeHostCheck(
+    {
+      ...process.env,
+      OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+      OPENPATH_WHITELIST_CMD: '',
+      OPENPATH_WHITELIST_FILE: whitelistPath,
+      XDG_DATA_HOME: runtimeDir,
+    },
+    ['127.0.0.1', '127.1.2.3', 'localhost', '127.0.0.1.example', '127.0.0.256', '128.0.0.1']
+  ) as { results?: Record<string, unknown>[] };
+
+  assert.deepStrictEqual(
+    (response.results ?? []).map((result) => [result.policy_decision, result.policy_reason]),
+    [
+      ['allowed', 'loopback'],
+      ['allowed', 'loopback'],
+      ['allowed', 'loopback'],
+      ['blocked', 'default-deny'],
+      ['blocked', 'default-deny'],
+      ['blocked', 'default-deny'],
+    ]
+  );
+});
+
 void test('linux policy revision changes when an exact runtime dependency changes', () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-policy-version-'));
   const whitelistPath = join(runtimeDir, 'whitelist.txt');

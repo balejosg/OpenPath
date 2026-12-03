@@ -1168,6 +1168,14 @@ namespace OpenPathNativeHost
             public string Version = "";
         }
 
+        // localhost and 127.0.0.0/8 never leave the machine nor use DNS, so
+        // policy does not cover them.
+        private static bool IsLoopbackHost(string hostname)
+        {
+            const string octet = "(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]{1,2})";
+            return hostname != null && System.Text.RegularExpressions.Regex.IsMatch(hostname, "^(?:localhost|127(?:\\." + octet + "){3})$");
+        }
+
         private static PolicyDecision GetPolicyDecision(string domain, WhitelistSections sections, JsonObject state, HashSet<string> whitelistSet, HashSet<string> protectedHosts, HashSet<string> blockedSet)
         {
             PolicyDecision decision = new PolicyDecision();
@@ -1187,6 +1195,15 @@ namespace OpenPathNativeHost
                 decision.Decision = "allowed";
                 decision.Reason = "policy-inactive";
                 decision.Active = false;
+                decision.InWhitelist = true;
+                decision.Version = version;
+                return decision;
+            }
+            if (IsLoopbackHost(domain))
+            {
+                decision.Decision = "allowed";
+                decision.Reason = "loopback";
+                decision.Active = true;
                 decision.InWhitelist = true;
                 decision.Version = version;
                 return decision;
@@ -1541,7 +1558,7 @@ namespace OpenPathNativeHost
                 PolicyDecision decision = GetPolicyDecision(domain, sections, state, whitelistSet, protectedHosts, blockedSet);
                 bool inWhitelist = decision.InWhitelist;
                 string portalSignal = GetPortalRecoverySignal(domain, message);
-                string resolvedIp = inWhitelist ? ResolveDomainIp(domain) : null;
+                string resolvedIp = inWhitelist && decision.Reason != "loopback" ? ResolveDomainIp(domain) : null;
                 JsonObject result = new JsonObject();
                 result.Add("domain", domain);
                 result.Add("in_whitelist", inWhitelist);

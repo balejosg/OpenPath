@@ -19,7 +19,7 @@ function Invoke-NativeHostCheckAction {
         $decision = Get-NativeHostPolicyDecision -Domain $domain -Sections $Sections -State $State
         $inWhitelist = $decision.InWhitelist -eq $true
         $portalRecoverySignal = Get-NativeHostPortalRecoverySignal -Domain $domain -Message $Message
-        $resolvedIp = if ($inWhitelist) { Resolve-DomainIp -Domain $domain } else { $null }
+        $resolvedIp = if ($inWhitelist -and $decision.Reason -ne 'loopback') { Resolve-DomainIp -Domain $domain } else { $null }
         @{
             domain = $domain
             in_whitelist = $inWhitelist

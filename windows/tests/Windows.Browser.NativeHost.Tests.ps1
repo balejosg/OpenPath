@@ -2854,6 +2854,19 @@ Describe "Browser Module - Native Host" {
                 $result.results[2].policy_reason | Should -Be 'captive-portal-domain'
             }
 
+            It "Never reports loopback hosts as blocked" {
+                $sections = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+                $result = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = @('127.0.0.1', '127.1.2.3', 'localhost', '127.0.0.1.example', '127.0.0.256', '128.0.0.1') }) `
+                    -Sections $sections `
+                    -State ([PSCustomObject]@{})
+
+                @($result.results | ForEach-Object { $_.policy_reason }) |
+                    Should -Be @('loopback', 'loopback', 'loopback', 'default-deny', 'default-deny', 'default-deny')
+                @($result.results | ForEach-Object { $_.policy_decision }) |
+                    Should -Be @('allowed', 'allowed', 'allowed', 'blocked', 'blocked', 'blocked')
+            }
+
             It "Dispatches get-policy-version from the same snapshot revision" {
                 $response = Invoke-NativeHostMessageAction `
                     -Message ([PSCustomObject]@{ action = 'get-policy-version' }) `

@@ -173,7 +173,7 @@ function New-NativeHostParitySequence {
         @{ name = 'get-allowed-paths'; message = @{ action = 'get-allowed-paths' } },
         @{ name = 'get-blocked-subdomains'; message = @{ action = 'get-blocked-subdomains' } },
         @{ name = 'get-policy-version'; message = @{ action = 'get-policy-version' } },
-        @{ name = 'check'; message = @{ action = 'check'; domains = @('anchor1.parity.invalid', 'depwhitelisted.parity.invalid', 'blocked9.parity.invalid', 'exactdep.parity.invalid', 'portal.parity.invalid', 'unlisted1.parity.invalid') } },
+        @{ name = 'check'; message = @{ action = 'check'; domains = @('anchor1.parity.invalid', 'depwhitelisted.parity.invalid', 'blocked9.parity.invalid', 'exactdep.parity.invalid', 'portal.parity.invalid', 'unlisted1.parity.invalid', '127.0.0.1', 'localhost', '127.0.0.256') } },
         @{ name = 'update-whitelist-noop'; message = @{ action = 'update-whitelist'; domains = @('depwhitelisted.parity.invalid') } },
         @{ name = 'dependency-invalid-payload'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid' } },
         @{ name = 'dependency-same-host'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid'; dependencyHost = 'anchor1.parity.invalid'; requestType = 'script' } },

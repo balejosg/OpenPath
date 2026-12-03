@@ -20,6 +20,17 @@ function Get-NativeHostValidDomains {
         Select-Object -First $maxDomains
 }
 
+function Test-NativeHostLoopbackHost {
+    <#
+    .SYNOPSIS
+    True for localhost and 127.0.0.0/8 literals: they never leave the machine nor use DNS, so policy does not cover them.
+    #>
+    param([AllowNull()][string]$Hostname)
+
+    $octet = '(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]{1,2})'
+    return ($Hostname -match "^(?:localhost|127(?:\.$octet){3})`$")
+}
+
 function Get-NativeHostPolicyDecision {
     param(
         [Parameter(Mandatory = $true)][string]$Domain,
@@ -36,6 +47,10 @@ function Get-NativeHostPolicyDecision {
     $disabled = $Sections.PSObject.Properties['IsDisabled'] -and $Sections.IsDisabled -eq $true
     if ($disabled) {
         return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'policy-inactive'; Active = $false; InWhitelist = $true; Version = $version }
+    }
+
+    if (Test-NativeHostLoopbackHost -Hostname $Domain) {
+        return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'loopback'; Active = $true; InWhitelist = $true; Version = $version }
     }
 
     $whitelistSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
