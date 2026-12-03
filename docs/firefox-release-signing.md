@@ -44,6 +44,9 @@ that changes `dist/`) needs a bump, including a revert to older code:
 npm run release:bump-version --workspace=@openpath/firefox-extension
 ```
 
+`firefox-extension/.gitattributes` keeps the payload files on LF, so Windows and
+Linux jobs compute the same hash and sign one version.
+
 The extension tests fail when the bump is missing. For a minor or major release,
 edit `manifest.json` first and then run the same command.
 

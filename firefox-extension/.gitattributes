@@ -1,0 +1,10 @@
+# The signed payload hash covers these bytes, so every platform must check them
+# out with LF. Otherwise Windows and Linux jobs sign two different versions.
+/manifest.json text eol=lf
+/package.json text eol=lf
+/tsconfig*.json text eol=lf
+/_locales/** text=auto eol=lf
+/blocked/** text=auto eol=lf
+/icons/** text=auto eol=lf
+/popup/** text=auto eol=lf
+/src/** text=auto eol=lf
