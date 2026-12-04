@@ -241,6 +241,101 @@ Describe 'Merge-OpenPathReasonCodes' {
     }
 }
 
+Describe 'Get-OpenPathAppLockerEditionEnforcementState' {
+    # KB5024351: Pro and other non-Enterprise editions enforce AppLocker only
+    # from the October 2022 cumulative updates on.
+    It 'returns <Expected> for <EditionId> <Build>.<Revision>' -TestCases @(
+        @{ EditionId = 'Enterprise'; Build = '19045'; Revision = '1'; Expected = 'enforced' }
+        @{ EditionId = 'EnterpriseS'; Build = '17763'; Revision = '1'; Expected = 'enforced' }
+        @{ EditionId = 'Education'; Build = '19044'; Revision = '100'; Expected = 'enforced' }
+        @{ EditionId = 'IoTEnterprise'; Build = '19044'; Revision = '100'; Expected = 'enforced' }
+        @{ EditionId = 'ServerStandard'; Build = '17763'; Revision = '1'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '19045'; Revision = '2965'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '19045'; Revision = '2193'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '19045'; Revision = '2192'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '19045'; Revision = '2006'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '19041'; Revision = '1415'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '18363'; Revision = '2274'; Expected = 'not-enforced' }
+        @{ EditionId = 'ProfessionalEducation'; Build = '19044'; Revision = '1889'; Expected = 'not-enforced' }
+        @{ EditionId = 'Core'; Build = '19045'; Revision = '2006'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '22000'; Revision = '1164'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '22000'; Revision = '1165'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '22621'; Revision = '607'; Expected = 'not-enforced' }
+        @{ EditionId = 'Professional'; Build = '22621'; Revision = '608'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '22631'; Revision = '1'; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '26100'; Revision = ''; Expected = 'enforced' }
+        @{ EditionId = 'Professional'; Build = '20000'; Revision = '1'; Expected = 'unknown' }
+        @{ EditionId = 'Professional'; Build = '19045'; Revision = ''; Expected = 'unknown' }
+        @{ EditionId = 'Professional'; Build = 'x'; Revision = '1'; Expected = 'unknown' }
+        @{ EditionId = ''; Build = '19045'; Revision = '1'; Expected = 'unknown' }
+    ) {
+        param($EditionId, $Build, $Revision, $Expected)
+
+        Get-OpenPathAppLockerEditionEnforcementState -EditionId $EditionId -Build $Build -Revision $Revision |
+            Should -Be $Expected
+    }
+}
+
+Describe 'Get-OpenPathAppLockerEditionPosture' {
+    It 'reports appcontrol_edition_not_enforced for a Pro build without the 2022 update' {
+        Mock Get-ItemProperty { [pscustomobject]@{ EditionID = 'Professional'; CurrentBuildNumber = '19045'; UBR = 2006 } }
+
+        $posture = Get-OpenPathAppLockerEditionPosture
+
+        $posture.State | Should -Be 'not-enforced'
+        @($posture.Findings) | Should -Be @('appcontrol_edition_not_enforced')
+        $posture.Build | Should -Be '19045'
+        $posture.Revision | Should -Be '2006'
+    }
+
+    It 'reports no findings for an updated Pro build' {
+        Mock Get-ItemProperty { [pscustomobject]@{ EditionID = 'Professional'; CurrentBuildNumber = '19045'; UBR = 2965 } }
+
+        $posture = Get-OpenPathAppLockerEditionPosture
+
+        $posture.State | Should -Be 'enforced'
+        @($posture.Findings).Count | Should -Be 0
+    }
+
+    It 'never throws and reports nothing when the registry cannot be read' {
+        Mock Get-ItemProperty { throw 'registry unavailable' }
+
+        $posture = Get-OpenPathAppLockerEditionPosture
+
+        $posture.State | Should -Be 'unknown'
+        @($posture.Findings).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-OpenPathOutcomeReasonCodesWithPosture with AppLocker edition' {
+    BeforeEach {
+        Mock Write-OpenPathLog {}
+        Mock Test-OpenPathCaptivePortalClassroomDisabled { $false }
+        Mock Get-OpenPathAppLockerEditionPosture { [pscustomobject]@{ State = 'not-enforced'; Findings = @('appcontrol_edition_not_enforced') } }
+        $script:healthyOutcome = [pscustomobject]@{ Status = 'HEALTHY'; Actions = 'watchdog_ok'; ReasonCodes = @() }
+    }
+
+    It 'adds the edition finding when the AppLocker boundary is enabled, leaving Status untouched' {
+        @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $true) |
+            Should -Be @('appcontrol_edition_not_enforced')
+        $script:healthyOutcome.Status | Should -Be 'HEALTHY'
+    }
+
+    It 'skips the edition check when the AppLocker boundary is disabled' {
+        @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $false).Count |
+            Should -Be 0
+        Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
+    }
+
+    It 'keeps the other codes and logs when the edition check fails' {
+        Mock Get-OpenPathAppLockerEditionPosture { throw 'edition exploded' }
+
+        @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $true).Count |
+            Should -Be 0
+        Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+}
+
 Describe 'Get-OpenPathOutcomeReasonCodesWithPosture' {
     BeforeEach {
         Mock Write-OpenPathLog {}
@@ -792,7 +887,7 @@ Describe 'Endpoint posture wiring' {
     It 'feeds the outcome reason codes through the posture merge and sends them in the report' {
         $content = Get-Content (Join-Path (Join-Path $script:windowsRoot 'scripts') 'Test-DNSHealth.ps1') -Raw
 
-        $mergeIndex = $content.IndexOf('$outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome)')
+        $mergeIndex = $content.IndexOf('$outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome -AppControlEnabled $appControlEnabled)')
         $sendIndex = $content.IndexOf('Send-OpenPathHealthReport -Status $outcome.Status')
 
         $mergeIndex | Should -BeGreaterThan -1
@@ -819,6 +914,7 @@ Describe 'Endpoint posture wiring' {
 
         Assert-ContentContainsAll -Content $gate -Needles @(
             "'Get-OpenPathOpenClassroomPosture'",
+            "'Get-OpenPathAppLockerEditionPosture'",
             "'Merge-OpenPathReasonCodes'",
             "'Invoke-OpenPathOpenClassroomPostureRepair'",
             "'Clear-OpenPathOpenClassroomPostureState'",
@@ -846,6 +942,8 @@ Describe 'Endpoint posture wiring' {
             'Test-OpenPathAdapterDnsPinnedToLocalResolver',
             'Get-OpenPathOpenClassroomPostureFindings',
             'Get-OpenPathOpenClassroomPosture',
+            'Get-OpenPathAppLockerEditionEnforcementState',
+            'Get-OpenPathAppLockerEditionPosture',
             'Merge-OpenPathReasonCodes',
             'Get-OpenPathOutcomeReasonCodesWithPosture',
             'Invoke-OpenPathOpenClassroomPostureRepair',

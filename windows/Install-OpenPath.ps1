@@ -56,7 +56,11 @@ param(
     [string]$OfflineConfigPath = "",
     [string]$TimingOutputPath = "",
     [string]$FailureStatusPath = "",
-    [string]$RuntimeStatusPath = ""
+    [string]$RuntimeStatusPath = "",
+    # Receives a bounded warning code (no paths or free text) when the install
+    # succeeds with a posture the operator must act on; the offline launcher
+    # turns it into a visible dialog.
+    [string]$WarningStatusPath = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -997,6 +1001,31 @@ $phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'sac-native-host-notice'
     }
     catch {
         Write-InstallerWarning "  WARNING: Could not evaluate the Smart App Control native host posture: $_"
+    }
+}
+
+# Warning only: Windows editions and builds without the October 2022 AppLocker
+# update (KB5024351) load the policy, run AppIDSvc and applockerfltr, and block
+# nothing, so the app-control phase above validates while students can still
+# open any program. The install keeps DNS filtering and never aborts here; the
+# watchdog keeps reporting appcontrol_edition_not_enforced until Windows is updated.
+$phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-notice' -Action {
+    try {
+        $editionNoticeAppControlEnabled = [bool](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'enableNonAdminAppControl' -DefaultValue $true)
+        if (-not $editionNoticeAppControlEnabled) { return }
+        . (Join-Path $OpenPathRoot 'lib\internal\EndpointPosture.ps1')
+        $editionPosture = Get-OpenPathAppLockerEditionPosture
+        if ($editionPosture.State -eq 'not-enforced') {
+            $editionMessage = "AppLocker is not enforced on this Windows ($($editionPosture.EditionId) $($editionPosture.Build).$($editionPosture.Revision)): students can open any program, including other browsers. Install the latest Windows updates (October 2022 or later) and restart."
+            Write-Host "  AppLocker: $editionMessage" -ForegroundColor Yellow
+            try { Write-OpenPathLog $editionMessage -Level WARN } catch { }
+            if ($WarningStatusPath) {
+                Set-Content -LiteralPath $WarningStatusPath -Value 'appcontrol_edition_not_enforced' -NoNewline -Encoding ASCII
+            }
+        }
+    }
+    catch {
+        Write-InstallerWarning "  WARNING: Could not evaluate the AppLocker edition posture: $_"
     }
 }
 

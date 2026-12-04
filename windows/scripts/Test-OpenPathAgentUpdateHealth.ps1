@@ -77,6 +77,7 @@ $requiredCommands = @(
     'Invoke-OpenPathUpdateCycle',
     'Invoke-OpenPathWatchdogChecks',
     'Get-OpenPathOpenClassroomPosture',
+    'Get-OpenPathAppLockerEditionPosture',
     'Merge-OpenPathReasonCodes',
     'Invoke-OpenPathOpenClassroomPostureRepair',
     'Clear-OpenPathOpenClassroomPostureState',

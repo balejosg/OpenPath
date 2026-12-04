@@ -233,9 +233,14 @@ if ($outcome.EnterDnsFailureMode) {
     $outcome.ReasonCodes = @($entryReasonCodes | Where-Object { $_ } | Select-Object -Unique)
 }
 
-# An open classroom that still has protection active fails browsing silently;
-# add reason codes only, the status above is left as computed.
-$outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome)
+# An open classroom that still has protection active fails browsing silently,
+# and a Windows edition/build that ignores AppLocker leaves students
+# unrestricted while the boundary reports healthy; add reason codes only, the
+# status above is left as computed.
+$appControlEnabled = [bool](-not $config -or
+    -not $config.PSObject.Properties['enableNonAdminAppControl'] -or
+    [bool]$config.enableNonAdminAppControl)
+$outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome -AppControlEnabled $appControlEnabled)
 
 $runtimeHealth = Get-OpenPathRuntimeHealth
 try { Send-OpenPathAgentUpdateRecoveryReport -OpenPathRoot $OpenPathRoot | Out-Null } catch { }

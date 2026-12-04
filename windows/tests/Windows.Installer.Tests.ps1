@@ -55,7 +55,8 @@ Describe "Installer" {
                 'timing',
                 'summary',
                 'privacy-notice',
-                'sac-native-host-notice'
+                'sac-native-host-notice',
+                'app-control-edition-notice'
             )
             $plan.Context.OpenPathRoot | Should -Be 'C:\OpenPath'
             $plan.Context.ScriptDir | Should -Be 'C:\pkg\windows'
@@ -152,7 +153,8 @@ Describe "Installer" {
                 'timing',
                 'summary',
                 'privacy-notice',
-                'sac-native-host-notice'
+                'sac-native-host-notice',
+                'app-control-edition-notice'
             )
 
             foreach ($phaseName in $phaseNames) {

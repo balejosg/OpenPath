@@ -1198,3 +1198,29 @@ test('PolicyConverter contrast transports child paths through an encoded environ
   assert.match(wrapper, /'-EncodedCommand',\$encoded/);
   assert.doesNotMatch(wrapper, /ArgumentList[^\n]*\$ExecutablePath/);
 });
+
+test('NSIS warns when this Windows loads AppLocker without enforcing it', () => {
+  const nsiSource = readText('windows/offline-installer/OpenPath-Windows-Setup.nsi');
+  const installer = readText('windows/Install-OpenPath.ps1');
+
+  assert.match(
+    nsiSource,
+    /ExecWait '"\$NativePowerShellPath"[^']*-File "\$INSTDIR\\Install-OpenPath\.ps1"[^']*-WarningStatusPath "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-warning\.txt"[^']*' \$1/,
+    'the installer must receive a warning status path from the launcher'
+  );
+  // The warning dialog only runs on a successful child exit, compares a bounded
+  // code (never free text from the child) and never blocks silent installs.
+  assert.match(
+    nsiSource,
+    /StrCmp \$1 0 installer_done installer_child_failed[\s\S]*installer_done:[\s\S]*?StrCmp \$R3 "appcontrol_edition_not_enforced" 0 installer_warning_done\s+MessageBox MB_ICONEXCLAMATION\|MB_OK "[^"]*does not enforce AppLocker[^"]*" \/SD IDOK\s+installer_warning_done:\s+SectionEnd/
+  );
+  assert.match(
+    nsiSource,
+    /CopyFiles \/SILENT "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-warning\.txt" "\$TEMP"/
+  );
+  assert.match(installer, /\[string\]\$WarningStatusPath = ""/);
+  assert.match(
+    installer,
+    /Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-notice'[\s\S]*?Set-Content -LiteralPath \$WarningStatusPath -Value 'appcontrol_edition_not_enforced'/
+  );
+});

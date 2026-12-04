@@ -341,7 +341,7 @@ Section "RunInstaller" SEC02
     ; the flag to the child installer; silent installs never prompt.
     Call ResolveSmartAppControlDecision
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -Unattended$SmartAppControlArgument' $1
+    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -WarningStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" -Unattended$SmartAppControlArgument' $1
     IfErrors installer_exec_error
     Push "${OFFLINE_STAGE_RUN_INSTALLER_EXIT}"
     Push $1
@@ -352,6 +352,7 @@ Section "RunInstaller" SEC02
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json" "$TEMP"
+    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" "$TEMP"
     ClearErrors
     StrCmp $1 0 installer_done installer_child_failed
 installer_child_failed:
@@ -366,4 +367,17 @@ installer_exec_error:
     MessageBox MB_ICONSTOP|MB_OK "OpenPath installation could not start. Bounded diagnostics were preserved in the temporary diagnostics directory." /SD IDOK
     Abort
 installer_done:
+    ; Success only. The child writes a bounded warning code, never free text. A
+    ; Windows edition/build that ignores AppLocker installs fine but leaves
+    ; students unrestricted, so say so instead of a silent "Completed".
+    IfFileExists "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" 0 installer_warning_done
+    ClearErrors
+    FileOpen $R2 "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" r
+    IfErrors installer_warning_done
+    FileRead $R2 $R3
+    FileClose $R2
+    ClearErrors
+    StrCmp $R3 "appcontrol_edition_not_enforced" 0 installer_warning_done
+    MessageBox MB_ICONEXCLAMATION|MB_OK "OpenPath is installed and web filtering is active, but this Windows does not enforce AppLocker: students can still open any program, including other browsers. Install the latest Windows updates (October 2022 or later) and restart the computer." /SD IDOK
+installer_warning_done:
 SectionEnd

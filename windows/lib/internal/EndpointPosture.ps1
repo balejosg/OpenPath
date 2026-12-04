@@ -111,6 +111,109 @@ function Get-OpenPathOpenClassroomPosture {
     }
 }
 
+function Get-OpenPathAppLockerEditionEnforcementState {
+    <#
+    .SYNOPSIS
+        Says whether this Windows edition and build enforce AppLocker policies.
+    .DESCRIPTION
+        Pure. Before the October 2022 cumulative updates (KB5024351), Windows
+        enforced AppLocker policies set by local or Group Policy only on
+        Enterprise and Education editions. Pro and other editions loaded the
+        policy, ran AppIDSvc and applockerfltr, and blocked nothing.
+
+        Minimum builds that drop the edition check on other editions:
+        19041-19045 (Windows 10 2004-22H2, shared servicing) revision 2193;
+        22000 (Windows 11 21H2) revision 1165; 22621 (Windows 11 22H2)
+        revision 608. Builds before 19041 never received the change. Later
+        Windows 11 builds already include it.
+
+        Returns 'enforced', 'not-enforced' or 'unknown' (unreadable input or a
+        build outside the known ranges). Callers warn only on 'not-enforced'.
+    .OUTPUTS
+        string
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$EditionId,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Build,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Revision
+    )
+
+    $edition = ([string]$EditionId).Trim()
+    if (-not $edition) { return 'unknown' }
+    # ProfessionalEducation and ProfessionalWorkstation are Pro editions, so the
+    # prefix match must not let them through as Education.
+    if ($edition -match '^(Enterprise|Education|IoTEnterprise|Server)') { return 'enforced' }
+
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $integerStyle = [System.Globalization.NumberStyles]::None
+    $buildNumber = 0
+    if (-not [int]::TryParse(([string]$Build).Trim(), $integerStyle, $invariant, [ref]$buildNumber)) { return 'unknown' }
+
+    if ($buildNumber -lt 19041) { return 'not-enforced' }
+
+    $minimumRevision = $null
+    if ($buildNumber -le 19045) { $minimumRevision = 2193 }
+    elseif ($buildNumber -lt 22000) { return 'unknown' }
+    elseif ($buildNumber -eq 22000) { $minimumRevision = 1165 }
+    elseif ($buildNumber -lt 22621) { return 'unknown' }
+    elseif ($buildNumber -eq 22621) { $minimumRevision = 608 }
+    else { return 'enforced' }
+
+    $revisionNumber = 0
+    if (-not [int]::TryParse(([string]$Revision).Trim(), $integerStyle, $invariant, [ref]$revisionNumber)) { return 'unknown' }
+    if ($revisionNumber -ge $minimumRevision) { return 'enforced' }
+    return 'not-enforced'
+}
+
+function Get-OpenPathAppLockerEditionPosture {
+    <#
+    .SYNOPSIS
+        Reads the Windows edition and build and reports AppLocker enforcement.
+    .DESCRIPTION
+        Never throws. An unreadable registry yields State 'unknown' and no
+        findings. Findings holds 'appcontrol_edition_not_enforced' only when
+        this Windows loads AppLocker policies without enforcing them.
+    .OUTPUTS
+        PSCustomObject with EditionId, Build, Revision, State and Findings.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $editionId = ''
+    $build = ''
+    $revision = ''
+    try {
+        $currentVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        if ($currentVersion.PSObject.Properties['EditionID']) { $editionId = [string]$currentVersion.EditionID }
+        if ($currentVersion.PSObject.Properties['CurrentBuildNumber']) { $build = [string]$currentVersion.CurrentBuildNumber }
+        if ($currentVersion.PSObject.Properties['UBR']) { $revision = [string]$currentVersion.UBR }
+    }
+    catch { }
+
+    $state = 'unknown'
+    try { $state = Get-OpenPathAppLockerEditionEnforcementState -EditionId $editionId -Build $build -Revision $revision } catch { $state = 'unknown' }
+
+    $findings = @()
+    if ($state -eq 'not-enforced') { $findings = @('appcontrol_edition_not_enforced') }
+
+    return [PSCustomObject]@{
+        EditionId = $editionId
+        Build     = $build
+        Revision  = $revision
+        State     = $state
+        Findings  = $findings
+    }
+}
+
 function Merge-OpenPathReasonCodes {
     <#
     .SYNOPSIS
@@ -153,12 +256,26 @@ function Get-OpenPathOutcomeReasonCodesWithPosture {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [object]$Outcome
+        [object]$Outcome,
+
+        # Adds appcontrol_edition_not_enforced when this Windows ignores AppLocker
+        # policies. Only meaningful when the non-admin AppLocker boundary is enabled.
+        [bool]$AppControlEnabled = $false
     )
 
     $existingCodes = @()
     if ($Outcome -and $Outcome.PSObject.Properties['ReasonCodes']) {
         $existingCodes = @($Outcome.ReasonCodes | ForEach-Object { [string]$_ })
+    }
+
+    if ($AppControlEnabled) {
+        try {
+            $editionPosture = Get-OpenPathAppLockerEditionPosture
+            $existingCodes = @(Merge-OpenPathReasonCodes -ReasonCodes $existingCodes -AdditionalReasonCodes @($editionPosture.Findings))
+        }
+        catch {
+            try { Write-OpenPathLog "Watchdog: Could not evaluate AppLocker edition posture: $_" -Level WARN } catch { }
+        }
     }
 
     try {
