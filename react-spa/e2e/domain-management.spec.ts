@@ -289,7 +289,7 @@ test.describe('Teacher Access Boundaries', () => {
 
     const policySelect = page.locator('#teacher-control-group');
     await expect(policySelect).toBeVisible();
-    await expect(policySelect).toContainText('E2E Test Group');
+    await expect(policySelect).toContainText(TEST_GROUP_ID);
   });
 });
 
