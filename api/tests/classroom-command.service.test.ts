@@ -4,8 +4,11 @@ import { after, before, describe, test } from 'node:test';
 
 process.env.NODE_ENV = 'test';
 
-import { closeConnection } from '../src/db/index.js';
+import { sql } from 'drizzle-orm';
+
+import { closeConnection, db } from '../src/db/index.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
+import * as roleStorage from '../src/lib/role-storage.js';
 import * as scheduleStorage from '../src/lib/schedule-storage.js';
 import type { JWTPayload } from '../src/types/index.js';
 import { createFixtureId, ensureWhitelistGroup } from './fixtures.js';
@@ -303,66 +306,88 @@ await describe('classroom command service exports', async () => {
     });
   });
 
-  await test('creates and revokes operational exemptions only for admins', async () => {
+  await test('teachers create timed exemptions; teachers cannot revoke admin-created ones', async () => {
     const groupId = createFixtureId('operational-group');
     await ensureWhitelistGroup(groupId);
     const { classroom, machine } = await createClassroomWithMachine('operational', groupId);
-    const teacher = teacherUser([groupId]);
+    await roleStorage.assignRole({ userId: 'legacy_admin', role: 'admin', groupIds: [] });
+    const teacherId = createFixtureId('teacher');
+    await db.execute(
+      sql`INSERT INTO users (id, email, name, password_hash)
+          VALUES (${teacherId}, ${`${teacherId}@openpath.dev`}, 'Teacher', 'placeholder')`
+    );
+    await roleStorage.assignRole({ userId: teacherId, role: 'teacher', groupIds: [groupId] });
+    const teacher: JWTPayload = { ...teacherUser([groupId]), sub: teacherId };
 
-    const teacherCreate = await service.createOperationalExemptionForClassroom(teacher, {
+    const foreignGroup = await service.createOperationalExemptionForClassroom(teacher, {
       classroomId: classroom.id,
       machineId: machine.id,
       durationHours: 1,
-      reason: 'Maintenance',
-      createdBy: 'legacy_admin',
+      reason: 'Exam',
+      createdBy: teacherId,
+      groupId: createFixtureId('not-allowed'),
     });
-
-    assert.deepEqual(teacherCreate, {
+    assert.deepEqual(foreignGroup, {
       ok: false,
-      error: {
-        code: 'FORBIDDEN',
-        message: 'Only administrators can create operational exemptions',
-      },
+      error: { code: 'FORBIDDEN', message: 'You cannot apply this group' },
     });
 
-    const invalidReason = await service.createOperationalExemptionForClassroom(ADMIN_USER, {
+    const invalidReason = await service.createOperationalExemptionForClassroom(teacher, {
       classroomId: classroom.id,
       machineId: machine.id,
       durationHours: 1,
       reason: '  ',
-      createdBy: 'legacy_admin',
+      createdBy: teacherId,
     });
-
     assert.deepEqual(invalidReason, {
       ok: false,
       error: { code: 'BAD_REQUEST', message: 'Reason is required' },
     });
 
-    const created = await service.createOperationalExemptionForClassroom(ADMIN_USER, {
+    const teacherCreated = await service.createOperationalExemptionForClassroom(teacher, {
+      classroomId: classroom.id,
+      machineId: machine.id,
+      durationHours: 2,
+      reason: ' Exam ',
+      createdBy: teacherId,
+      groupId,
+    });
+    if (!teacherCreated.ok) {
+      assert.fail(teacherCreated.error.message);
+    }
+    assert.equal(teacherCreated.data.source, 'operational');
+    assert.equal(teacherCreated.data.scheduleId, null);
+    assert.equal(teacherCreated.data.reason, 'Exam');
+    assert.equal(teacherCreated.data.groupId, groupId);
+
+    const teacherRevokesOwn = await service.deleteExemptionForClassroom(
+      teacher,
+      teacherCreated.data.id
+    );
+    assert.deepEqual(teacherRevokesOwn, { ok: true, data: { success: true } });
+
+    const adminCreated = await service.createOperationalExemptionForClassroom(ADMIN_USER, {
       classroomId: classroom.id,
       machineId: machine.id,
       durationHours: 1,
       reason: ' Maintenance ',
       createdBy: 'legacy_admin',
     });
-
-    if (!created.ok) {
-      assert.fail(created.error.message);
+    if (!adminCreated.ok) {
+      assert.fail(adminCreated.error.message);
     }
-    assert.equal(created.data.source, 'operational');
-    assert.equal(created.data.scheduleId, null);
-    assert.equal(created.data.reason, 'Maintenance');
+    assert.equal(adminCreated.data.groupId, null);
 
-    const teacherDelete = await service.deleteExemptionForClassroom(teacher, created.data.id);
+    const teacherDelete = await service.deleteExemptionForClassroom(teacher, adminCreated.data.id);
     assert.deepEqual(teacherDelete, {
       ok: false,
       error: {
         code: 'FORBIDDEN',
-        message: 'Only administrators can revoke operational exemptions',
+        message: 'Only administrators can revoke exemptions created by an administrator',
       },
     });
 
-    const adminDelete = await service.deleteExemptionForClassroom(ADMIN_USER, created.data.id);
+    const adminDelete = await service.deleteExemptionForClassroom(ADMIN_USER, adminCreated.data.id);
     assert.deepEqual(adminDelete, { ok: true, data: { success: true } });
   });
 

@@ -43,6 +43,7 @@ export const createOperationalClassroomExemptionInputSchema = z.object({
   classroomId: z.string().min(1),
   durationHours: z.number().int().min(1).max(24),
   reason: z.string().trim().min(3).max(500),
+  groupId: z.string().min(1).nullable().optional(),
 });
 
 export const deleteExemptionInputSchema = z.object({

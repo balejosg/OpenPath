@@ -92,7 +92,8 @@ describe('ClassroomMachinesCard', () => {
     expect(props.onCreateOperationalExemption).toHaveBeenCalledWith(
       'machine-2',
       3,
-      'Mantenimiento'
+      'Mantenimiento',
+      null
     );
   });
 
@@ -115,7 +116,7 @@ describe('ClassroomMachinesCard', () => {
     expect(screen.queryByRole('button', { name: 'Release' })).not.toBeInTheDocument();
   });
 
-  it('shows teacher apply-group controls only enabled for calendar-controlled classrooms', () => {
+  it('gives teachers schedule apply-group controls during a class and timed exemptions otherwise', () => {
     const props = buildProps({
       admin: false,
       classroom: buildClassroom({ currentGroupSource: 'manual' }),
@@ -124,10 +125,9 @@ describe('ClassroomMachinesCard', () => {
     });
     const { rerender } = render(<ClassroomMachinesCard {...props} />);
 
-    // With manual source, controls are rendered but disabled
-    const disabledButtons = screen.getAllByRole('button', { name: /apply group/i });
-    expect(disabledButtons).toHaveLength(2);
-    expect(disabledButtons[0]).toBeDisabled();
+    // Outside schedule control the teacher gets the timed exemption dialog.
+    expect(screen.queryByRole('button', { name: /apply group/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Exempt' })).toHaveLength(2);
 
     rerender(
       <ClassroomMachinesCard
@@ -136,10 +136,41 @@ describe('ClassroomMachinesCard', () => {
       />
     );
 
-    // With schedule source, controls are enabled
+    // During a scheduled class the release lasts until the slot ends.
     const enabledButtons = screen.getAllByRole('button', { name: /apply group/i });
     expect(enabledButtons).toHaveLength(2);
     expect(enabledButtons[0]).not.toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Exempt' })).not.toBeInTheDocument();
+  });
+
+  it('lets a teacher without an active schedule create a timed exemption with a group', () => {
+    const onCreateOperationalExemption = vi.fn();
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          classroom: buildClassroom({ currentGroupSource: 'default' }),
+          exemptionByMachineId: new Map(),
+          hasActiveSchedule: false,
+          groups: [
+            { id: 'group-x', name: 'Group X', enabled: true },
+            { id: 'group-off', name: 'Group Off', enabled: false },
+          ],
+          onCreateOperationalExemption,
+        })}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: /install computers/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Exempt' })[0]);
+    const groupSelect = screen.getByLabelText('Group');
+    expect(screen.queryByRole('option', { name: 'Group Off' })).not.toBeInTheDocument();
+    fireEvent.change(groupSelect, { target: { value: 'group-x' } });
+    fireEvent.change(screen.getByLabelText('Hours'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Examen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create exemption' }));
+
+    expect(onCreateOperationalExemption).toHaveBeenCalledWith('machine-1', 2, 'Examen', 'group-x');
   });
 
   it('applies the selected group to a machine', () => {
@@ -184,7 +215,7 @@ describe('ClassroomMachinesCard', () => {
       />
     );
 
-    expect(screen.getByText(/Admin/)).toBeInTheDocument();
+    expect(screen.getByText(/Timed/)).toBeInTheDocument();
     expect(screen.getByText(/Incidencia/)).toBeInTheDocument();
   });
 

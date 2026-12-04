@@ -148,7 +148,7 @@ export async function createOperationalMachineExemption(
     source: 'operational',
     reason,
     createdBy: input.createdBy,
-    groupId: null,
+    groupId: input.groupId ?? null,
     expiresAt: new Date(now.getTime() + input.durationHours * 60 * 60 * 1000),
   });
 }
@@ -164,14 +164,18 @@ export async function deleteMachineExemption(id: string): Promise<{ classroomId:
   return { classroomId: row.classroomId };
 }
 
-export async function getMachineExemptionById(
-  id: string
-): Promise<{ id: string; classroomId: string; source: string } | null> {
+export async function getMachineExemptionById(id: string): Promise<{
+  id: string;
+  classroomId: string;
+  source: string;
+  createdBy: string | null;
+} | null> {
   const rows = await db
     .select({
       id: machineExemptions.id,
       classroomId: machineExemptions.classroomId,
       source: machineExemptions.source,
+      createdBy: machineExemptions.createdBy,
     })
     .from(machineExemptions)
     .where(eq(machineExemptions.id, id))

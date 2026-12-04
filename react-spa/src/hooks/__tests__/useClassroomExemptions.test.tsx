@@ -204,7 +204,12 @@ describe('useClassroomExemptions', () => {
     });
 
     await act(async () => {
-      await result.current.handleCreateOperationalExemption('machine-1', 4, 'Mantenimiento');
+      await result.current.handleCreateOperationalExemption(
+        'machine-1',
+        4,
+        'Mantenimiento',
+        'group-1'
+      );
     });
 
     expect(mockCreateOperationalExemption).toHaveBeenCalledWith({
@@ -212,6 +217,7 @@ describe('useClassroomExemptions', () => {
       classroomId: 'classroom-1',
       durationHours: 4,
       reason: 'Mantenimiento',
+      groupId: 'group-1',
     });
   });
 
@@ -232,7 +238,7 @@ describe('useClassroomExemptions', () => {
     });
 
     await act(async () => {
-      await result.current.handleCreateOperationalExemption('machine-1', 4, 'Mantenimiento');
+      await result.current.handleCreateOperationalExemption('machine-1', 4, 'Mantenimiento', null);
     });
 
     expect(result.current.exemptionsError).toBe('Unable to create exemption');

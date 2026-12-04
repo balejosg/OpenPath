@@ -20,7 +20,8 @@ interface ClassroomMachinesCardProps {
   onCreateOperationalExemption: (
     machineId: string,
     durationHours: number,
-    reason: string
+    reason: string,
+    groupId: string | null
   ) => void | Promise<void>;
   onDeleteExemption: (machineId: string) => void | Promise<void>;
 }
@@ -44,15 +45,26 @@ export default function ClassroomMachinesCard({
   const [operationalMachineId, setOperationalMachineId] = useState<string | null>(null);
   const [durationHours, setDurationHours] = useState('1');
   const [reason, setReason] = useState('');
+  const [operationalGroupId, setOperationalGroupId] = useState('');
   const [pendingGroupByMachine, setPendingGroupByMachine] = useState<Record<string, string>>({});
-  const canCreateScheduleExemption = classroom.currentGroupSource === 'schedule';
+  // During a scheduled class teachers release a machine until the slot ends;
+  // otherwise everyone uses the timed exemption dialog.
+  const useScheduleExemption =
+    !admin && hasActiveSchedule && classroom.currentGroupSource === 'schedule';
+  const enabledGroups = groups.filter((g) => isGroupEnabled(g));
 
   const submitOperationalExemption = () => {
     if (!operationalMachineId) return;
-    void onCreateOperationalExemption(operationalMachineId, Number(durationHours), reason.trim());
+    void onCreateOperationalExemption(
+      operationalMachineId,
+      Number(durationHours),
+      reason.trim(),
+      operationalGroupId === '' ? null : operationalGroupId
+    );
     setOperationalMachineId(null);
     setDurationHours('1');
     setReason('');
+    setOperationalGroupId('');
   };
 
   return (
@@ -109,7 +121,7 @@ export default function ClassroomMachinesCard({
               : null;
             const exemptionSourceLabel =
               exemption?.source === 'operational'
-                ? t('classrooms.machines.exemption.admin')
+                ? t('classrooms.machines.exemption.timed')
                 : t('classrooms.machines.exemption.schedule');
             const machineStatusLabel =
               machine.status === 'online'
@@ -203,7 +215,7 @@ export default function ClassroomMachinesCard({
                     >
                       {mutating ? t('common.loadingEllipsis') : t('classrooms.machines.restrict')}
                     </button>
-                  ) : admin ? (
+                  ) : !useScheduleExemption ? (
                     <button
                       onClick={() => setOperationalMachineId(machine.id)}
                       disabled={mutating || loadingExemptions}
@@ -211,7 +223,7 @@ export default function ClassroomMachinesCard({
                     >
                       {mutating ? t('common.loadingEllipsis') : t('classrooms.machines.exempt')}
                     </button>
-                  ) : hasActiveSchedule ? (
+                  ) : (
                     <div className="machine-exempt-controls">
                       <label className="sr-only" htmlFor={`grp-${machine.id}`}>
                         {t('classrooms.machines.applyGroup')}
@@ -219,7 +231,7 @@ export default function ClassroomMachinesCard({
                       <select
                         id={`grp-${machine.id}`}
                         value={pendingGroupByMachine[machine.id] ?? ''}
-                        disabled={!canCreateScheduleExemption || mutating || loadingExemptions}
+                        disabled={mutating || loadingExemptions}
                         onChange={(e) =>
                           setPendingGroupByMachine((prev) => ({
                             ...prev,
@@ -230,17 +242,15 @@ export default function ClassroomMachinesCard({
                         <option value="">
                           {t('classrooms.machines.groupSelect.unrestricted')}
                         </option>
-                        {groups
-                          .filter((g) => isGroupEnabled(g))
-                          .map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.name}
-                            </option>
-                          ))}
+                        {enabledGroups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
                       </select>
                       <button
                         type="button"
-                        disabled={!canCreateScheduleExemption || mutating || loadingExemptions}
+                        disabled={mutating || loadingExemptions}
                         onClick={() =>
                           void onCreateExemption(
                             machine.id,
@@ -255,7 +265,7 @@ export default function ClassroomMachinesCard({
                           : t('classrooms.machines.applyGroup')}
                       </button>
                     </div>
-                  ) : null}
+                  )}
                 </div>
               </div>
             );
@@ -273,16 +283,7 @@ export default function ClassroomMachinesCard({
         </div>
       )}
 
-      {(!hasActiveSchedule || !canCreateScheduleExemption) &&
-        !admin &&
-        classroom.machines &&
-        classroom.machines.length > 0 && (
-          <p className="mt-3 text-xs text-slate-500 italic">
-            {t('classrooms.machines.scheduleOnly')}
-          </p>
-        )}
-
-      {admin && operationalMachineId && (
+      {operationalMachineId && (
         <div className="fixed inset-0 z-50 bg-slate-900/30 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-sm p-5">
             <div className="flex items-center justify-between mb-4">
@@ -312,6 +313,25 @@ export default function ClassroomMachinesCard({
               onChange={(event) => setDurationHours(event.target.value)}
               className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm mb-3"
             />
+            <label
+              className="block text-sm font-medium text-slate-700 mb-1"
+              htmlFor="exemption-group"
+            >
+              {t('classrooms.machines.group')}
+            </label>
+            <select
+              id="exemption-group"
+              value={operationalGroupId}
+              onChange={(event) => setOperationalGroupId(event.target.value)}
+              className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm mb-3"
+            >
+              <option value="">{t('classrooms.machines.groupSelect.unrestricted')}</option>
+              {enabledGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
             <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="reason">
               {t('classrooms.machines.reason')}
             </label>

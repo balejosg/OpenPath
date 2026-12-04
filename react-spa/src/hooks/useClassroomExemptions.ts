@@ -123,7 +123,7 @@ export function useClassroomExemptions({
   );
 
   const handleCreateOperationalExemption = useCallback(
-    async (machineId: string, durationHours: number, reason: string) => {
+    async (machineId: string, durationHours: number, reason: string, groupId: string | null) => {
       if (!selectedClassroom) {
         return;
       }
@@ -136,6 +136,7 @@ export function useClassroomExemptions({
           classroomId: selectedClassroom.id,
           durationHours,
           reason,
+          groupId,
         });
         await fetchExemptions(selectedClassroom.id);
       } catch (err) {

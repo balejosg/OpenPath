@@ -197,7 +197,8 @@ describe('ClassroomDetailPane', () => {
     expect(props.onCreateOperationalExemption).toHaveBeenCalledWith(
       'machine-2',
       2,
-      'Mantenimiento'
+      'Mantenimiento',
+      null
     );
     expect(props.onOpenOneOffScheduleEdit).toHaveBeenCalledWith(props.sortedOneOffSchedules[0]);
     expect(props.onRequestOneOffScheduleDelete).toHaveBeenCalledWith(

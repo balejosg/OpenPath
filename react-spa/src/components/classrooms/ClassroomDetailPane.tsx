@@ -49,7 +49,8 @@ interface ClassroomDetailPaneProps {
   onCreateOperationalExemption: (
     machineId: string,
     durationHours: number,
-    reason: string
+    reason: string,
+    groupId: string | null
   ) => void | Promise<void>;
   onDeleteExemption: (machineId: string) => void | Promise<void>;
   onOpenScheduleCreate: (dayOfWeek?: number, startTime?: string) => void;

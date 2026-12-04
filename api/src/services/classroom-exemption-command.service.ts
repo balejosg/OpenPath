@@ -9,6 +9,7 @@ import {
 import { canApproveGroup } from '../lib/auth-authorization.js';
 
 import * as auth from '../lib/auth.js';
+import { isAdmin } from '../lib/role-storage.js';
 import { getCurrentSchedule } from '../lib/schedule-storage.js';
 import DomainEventsService from './domain-events.service.js';
 import { ensureUserCanAccessClassroom } from './classroom-access.service.js';
@@ -85,19 +86,16 @@ export async function createOperationalExemptionForClassroom(
   user: ClassroomUser,
   input: CreateOperationalMachineExemptionInput
 ): Promise<ClassroomResult<MachineExemptionInfo>> {
-  if (!auth.isAdminToken(user)) {
-    return {
-      ok: false,
-      error: {
-        code: 'FORBIDDEN',
-        message: 'Only administrators can create operational exemptions',
-      },
-    };
-  }
-
   const access = await ensureUserCanAccessClassroom(user, input.classroomId);
   if (!access.ok) {
     return access;
+  }
+
+  if (input.groupId && !canApproveGroup(user, input.groupId)) {
+    return {
+      ok: false,
+      error: { code: 'FORBIDDEN', message: 'You cannot apply this group' },
+    };
   }
 
   try {
@@ -108,6 +106,7 @@ export async function createOperationalExemptionForClassroom(
         durationHours: input.durationHours,
         reason: input.reason,
         createdBy: input.createdBy,
+        groupId: input.groupId ?? null,
       });
       events.publishClassroomChanged(input.classroomId);
       return exemption;
@@ -143,12 +142,16 @@ export async function deleteExemptionForClassroom(
     return access;
   }
 
-  if (existing.source === 'operational' && !auth.isAdminToken(user)) {
+  if (
+    existing.source === 'operational' &&
+    !auth.isAdminToken(user) &&
+    !(await isRevocableByTeacher(existing.createdBy))
+  ) {
     return {
       ok: false,
       error: {
         code: 'FORBIDDEN',
-        message: 'Only administrators can revoke operational exemptions',
+        message: 'Only administrators can revoke exemptions created by an administrator',
       },
     };
   }
@@ -164,6 +167,18 @@ export async function deleteExemptionForClassroom(
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Exemption not found' } };
   }
   return { ok: true, data: { success: true } };
+}
+
+/**
+ * Teachers may revoke timed exemptions created by teachers (any teacher with
+ * access to the classroom), never those created by an administrator. An
+ * exemption whose creator is unknown is treated as administrator-owned.
+ */
+async function isRevocableByTeacher(createdBy: string | null): Promise<boolean> {
+  if (createdBy === null) {
+    return false;
+  }
+  return !(await isAdmin(createdBy));
 }
 
 export async function listExemptionsForClassroom(

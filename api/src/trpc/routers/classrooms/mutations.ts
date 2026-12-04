@@ -103,7 +103,7 @@ export const classroomMutationProcedures = {
       return result.data;
     }),
 
-  createOperationalExemption: adminProcedure
+  createOperationalExemption: teacherProcedure
     .input(createOperationalClassroomExemptionInputSchema)
     .mutation(async ({ input, ctx }) => {
       const result = await ClassroomService.createOperationalExemptionForClassroom(ctx.user, {

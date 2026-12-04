@@ -98,6 +98,7 @@ export interface CreateOperationalMachineExemptionInput {
   durationHours: number;
   reason: string;
   createdBy: string;
+  groupId?: string | null | undefined;
 }
 
 export interface MachineExemptionInfo {

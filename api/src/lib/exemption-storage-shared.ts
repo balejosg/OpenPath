@@ -59,6 +59,7 @@ export interface CreateOperationalMachineExemptionInput {
   durationHours: number;
   reason: string;
   createdBy: string | null;
+  groupId?: string | null | undefined;
   now?: Date | undefined;
 }
 
