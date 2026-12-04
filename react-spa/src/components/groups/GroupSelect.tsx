@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { cn } from '../../lib/utils';
 import { isGroupEnabled, type GroupLike } from './GroupLabel';
 import { useT } from '../../i18n/product-i18n';
+import { getGroupLabel } from '../../lib/groups';
 
 type InactiveBehavior = 'hide' | 'disable';
 
@@ -79,7 +80,7 @@ export const GroupSelect: React.FC<GroupSelectProps> = ({
 
     for (const g of filtered) {
       const enabled = isGroupEnabled(g);
-      const base = g.displayName ?? g.name;
+      const base = getGroupLabel(g);
       const label =
         !enabled && inactiveBehavior === 'disable'
           ? `${base} ${t('groups.select.inactiveSuffix')}`

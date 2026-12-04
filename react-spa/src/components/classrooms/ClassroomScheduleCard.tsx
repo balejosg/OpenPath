@@ -5,6 +5,7 @@ import WeeklyCalendar from '../WeeklyCalendar';
 import { resolveGroupLike, type GroupLike } from '../groups/GroupLabel';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { cn } from '../../lib/utils';
+import { getGroupLabel } from '../../lib/groups';
 
 interface CalendarGroupDisplay {
   id: string;
@@ -143,7 +144,7 @@ export default function ClassroomScheduleCard({
                     displayName: schedule.groupDisplayName,
                   });
                   const groupName = group
-                    ? (group.displayName ?? group.name)
+                    ? getGroupLabel(group)
                     : schedule.canEdit || admin
                       ? schedule.groupId
                       : schedule.teacherName

@@ -16,11 +16,11 @@ const t = (
 ) => translateProductText('en', key, params);
 
 describe('GroupLabel', () => {
-  it('renders a known group displayName', () => {
+  it('renders a known group name, not its description (displayName)', () => {
     render(
       <GroupLabel
         groupId="g1"
-        group={{ id: 'g1', name: 'n1', displayName: 'Grupo Uno', enabled: true }}
+        group={{ id: 'g1', name: 'Grupo Uno', displayName: 'Descripción larga', enabled: true }}
         source="default"
       />
     );

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Dashboard from '../Dashboard';
 import { renderWithQueryClient } from '../../test-utils/query';
 
@@ -163,7 +163,7 @@ describe('Dashboard', () => {
     await waitFor(() => {
       expect(screen.getByText('Active group by classroom')).toBeInTheDocument();
       expect(screen.getByText('Laboratorio A')).toBeInTheDocument();
-      expect(screen.getByText(/Grupo Primaria/)).toBeInTheDocument();
+      expect(screen.getByText(/primaria/)).toBeInTheDocument();
     });
   });
 
@@ -210,10 +210,16 @@ describe('Dashboard', () => {
     renderDashboard({ onNavigateToRules });
 
     await waitFor(() => {
-      expect(screen.getByText('Grupo Primaria')).toBeInTheDocument();
-      expect(screen.getByText('Grupo Secundaria')).toBeInTheDocument();
-      expect(screen.getByText('Teacheres')).toBeInTheDocument();
+      expect(screen.getByTestId('group-card-group-1')).toBeInTheDocument();
     });
+
+    // Title is the group name; the description (displayName) is the subtitle.
+    const card = screen.getByTestId('group-card-group-1');
+    expect(within(card).getByRole('heading', { level: 4 })).toHaveTextContent('primaria');
+    expect(within(card).getByText('Grupo Primaria')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('group-card-group-2')).getByRole('heading', { level: 4 })
+    ).toHaveTextContent('secundaria');
   });
 
   it('shows allowed and blocked counts for each group', async () => {
@@ -241,7 +247,7 @@ describe('Dashboard', () => {
 
     expect(onNavigateToRules).toHaveBeenCalledWith({
       id: 'group-1',
-      name: 'Grupo Primaria',
+      name: 'primaria',
     });
   });
 

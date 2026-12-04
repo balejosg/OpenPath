@@ -4,6 +4,7 @@ import { toClassroomsFromModels } from '../lib/classrooms';
 import { selectFilteredClassroomsFromModels } from '../lib/classroom-selectors';
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
+import { getGroupLabel } from '../lib/groups';
 import { useAllowedGroups } from './useAllowedGroups';
 import { useClassroomListModelsQuery } from './useClassroomsList';
 import { useListDetailSelection } from './useListDetailSelection';
@@ -63,7 +64,7 @@ export function useClassroomsViewModel({
     () =>
       allowedGroups.map((group) => ({
         id: group.id,
-        displayName: group.displayName || group.name,
+        displayName: getGroupLabel(group),
       })),
     [allowedGroups]
   );

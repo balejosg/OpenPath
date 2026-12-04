@@ -5,6 +5,7 @@ import {
   selectClassroomControlConfirmation,
 } from '../lib/classroom-selectors';
 import { reportError } from '../lib/reportError';
+import { getGroupLabel } from '../lib/groups';
 import { CLASSROOM_UNRESTRICTED_SELECT_VALUE } from '../components/groups/GroupLabel';
 import { useT } from '../i18n/product-i18n';
 import { useAllowedGroups } from './useAllowedGroups';
@@ -69,7 +70,7 @@ export function useTeacherDashboardViewModel() {
   const groupDisplayNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const [id, group] of groupById) {
-      map.set(id, group.displayName || group.name);
+      map.set(id, getGroupLabel(group));
     }
     return map;
   }, [groupById]);

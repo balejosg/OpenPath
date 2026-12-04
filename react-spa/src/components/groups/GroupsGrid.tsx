@@ -168,7 +168,7 @@ export function GroupsGrid({
                   </div>
                 ) : (
                   <button
-                    onClick={() => onNavigateToRules({ id: group.id, name: group.displayName })}
+                    onClick={() => onNavigateToRules({ id: group.id, name: group.name })}
                     className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-medium transition-opacity"
                     title={t('groups.grid.manageDomains')}
                   >

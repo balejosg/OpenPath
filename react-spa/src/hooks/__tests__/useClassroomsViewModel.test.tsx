@@ -109,7 +109,7 @@ describe('useClassroomsViewModel', () => {
     expect(result.current.filteredClassrooms).toHaveLength(2);
     expect(result.current.selectedClassroomId).toBe('classroom-1');
     expect(result.current.calendarGroupsForDisplay).toEqual([
-      { id: 'group-1', displayName: 'Grupo 1' },
+      { id: 'group-1', displayName: 'grupo-1' },
     ]);
 
     act(() => {

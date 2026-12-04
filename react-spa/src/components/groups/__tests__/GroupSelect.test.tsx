@@ -14,7 +14,8 @@ describe('GroupSelect', () => {
     );
 
     expect(screen.getByRole('option', { name: 'No group' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Grupo 1' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'n1' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Grupo 1' })).not.toBeInTheDocument();
   });
 
   it('injects an unknown selected value when not present in groups', () => {
@@ -39,8 +40,8 @@ describe('GroupSelect', () => {
         onChange={() => undefined}
         inactiveBehavior="hide"
         groups={[
-          { id: 'g1', name: 'n1', displayName: 'Active', enabled: true },
-          { id: 'g2', name: 'n2', displayName: 'Inactive', enabled: false },
+          { id: 'g1', name: 'Active', displayName: 'Active description', enabled: true },
+          { id: 'g2', name: 'Inactive', displayName: 'Inactive description', enabled: false },
         ]}
       />
     );
@@ -57,8 +58,8 @@ describe('GroupSelect', () => {
         onChange={() => undefined}
         inactiveBehavior="disable"
         groups={[
-          { id: 'g1', name: 'n1', displayName: 'Active', enabled: true },
-          { id: 'g2', name: 'n2', displayName: 'Inactive', enabled: false },
+          { id: 'g1', name: 'Active', displayName: 'Active description', enabled: true },
+          { id: 'g2', name: 'Inactive', displayName: 'Inactive description', enabled: false },
         ]}
       />
     );

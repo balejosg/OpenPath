@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { trpc } from '../lib/trpc';
-import { isGroupEnabledLike } from '../lib/groups';
+import { getGroupLabel, isGroupEnabledLike } from '../lib/groups';
 
 type GroupsListOutput = Awaited<ReturnType<typeof trpc.groups.list.query>>;
 type AllowedGroup = GroupsListOutput[number];
@@ -36,7 +36,7 @@ export function useAllowedGroups() {
   const options = useMemo<AllowedGroupOption[]>(() => {
     return groups.filter(isGroupEnabled).map((g) => ({
       value: g.id,
-      label: g.displayName || g.name,
+      label: getGroupLabel(g),
     }));
   }, [groups]);
 

@@ -182,7 +182,7 @@ test.describe('Classrooms split-view layout', () => {
     await page.getByRole('tab', { name: /Schedule/i }).click();
     await expect(page.getByRole('tabpanel', { name: /Schedule/i })).toBeVisible();
     await expect(page.getByText('Classroom Schedule')).toBeVisible();
-    await expect(page.getByText('Layout Group').first()).toBeVisible();
+    await expect(page.getByText('layout-group').first()).toBeVisible();
 
     const schedulePanelBox = await page.locator('#classroom-detail-panel-schedule').boundingBox();
     const calendarBox = await page.getByText('Classroom Schedule').boundingBox();

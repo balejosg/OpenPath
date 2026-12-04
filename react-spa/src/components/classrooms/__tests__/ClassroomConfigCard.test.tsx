@@ -54,9 +54,7 @@ describe('ClassroomConfigCard', () => {
 
     expect(screen.getByText('Classroom settings and status')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        (_, node) => node?.textContent === 'Currently using Grupo Default by default'
-      )
+      screen.getByText((_, node) => node?.textContent === 'Currently using default by default')
     ).toBeInTheDocument();
     expect(screen.getByText('1/2 online')).toBeInTheDocument();
 

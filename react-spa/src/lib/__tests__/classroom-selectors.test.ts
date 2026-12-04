@@ -157,8 +157,8 @@ describe('classroom-selectors', () => {
       classroomId: 'classroom-1',
       nextGroupId: 'group-default',
       nextUnrestricted: false,
-      currentName: 'Grupo Manual',
-      nextName: 'Grupo Base',
+      currentName: 'grupo-manual',
+      nextName: 'grupo-default',
     });
 
     expect(

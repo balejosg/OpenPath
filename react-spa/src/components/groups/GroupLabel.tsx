@@ -1,7 +1,7 @@
 import React from 'react';
 import type { CurrentGroupSource } from '../../types';
 import { cn } from '../../lib/utils';
-import { isGroupEnabledLike } from '../../lib/groups';
+import { getGroupLabel, isGroupEnabledLike } from '../../lib/groups';
 import { useT, type ProductT } from '../../i18n/product-i18n';
 
 export const CLASSROOM_UNRESTRICTED_SELECT_VALUE = '__free_browsing__';
@@ -133,7 +133,7 @@ export function resolveGroupDisplayName(params: {
     if (noneLabel) return noneLabel;
     return source === 'manual' ? t('groups.label.unrestricted') : t('groups.label.noGroup');
   }
-  if (group) return group.displayName ?? group.name;
+  if (group) return getGroupLabel(group);
   if (revealUnknownId) return groupId;
 
   if (source === 'manual') return t('groups.label.appliedByAnotherTeacher');

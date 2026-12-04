@@ -314,8 +314,18 @@ function primeDashboardData(options?: {
 
   mockClassroomsListQuery.mockResolvedValue(classrooms);
   mockGroupsListQuery.mockResolvedValue([
-    { id: 'group-1', name: 'research', displayName: 'Investigacion', enabled: true },
-    { id: 'group-2', name: 'exam', displayName: 'Examen', enabled: true },
+    {
+      id: 'group-1',
+      name: 'Investigacion',
+      displayName: 'Grupo para proyectos de investigación',
+      enabled: true,
+    },
+    {
+      id: 'group-2',
+      name: 'Examen',
+      displayName: 'Política restringida para exámenes',
+      enabled: true,
+    },
   ]);
   mockSetActiveGroup.mockResolvedValue({});
   mockSchedulesUpdate.mockResolvedValue({});
@@ -735,7 +745,7 @@ describe('TeacherDashboard', () => {
     fireEvent.change(classroomSelect, { target: { value: 'classroom-1' } });
     fireEvent.change(groupSelect, { target: { value: 'group-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Manage rules for this policy' }));
-    expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'research' });
+    expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'Investigacion' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply Policy' }));
 

@@ -5,6 +5,7 @@ import {
   type DashboardSortOption,
 } from '../../hooks/useDashboardViewModel';
 import { useT } from '../../i18n/product-i18n';
+import { getGroupLabel } from '../../lib/groups';
 
 interface DashboardQuickAccessSectionProps {
   groups: DashboardGroup[];
@@ -121,8 +122,12 @@ export function DashboardQuickAccessSection({
                         <Folder size={16} />
                       </div>
                       <div>
-                        <h4 className="font-medium text-slate-900 text-sm">{group.displayName}</h4>
-                        <p className="text-xs text-slate-400">{group.name}</p>
+                        <h4 className="font-medium text-slate-900 text-sm">
+                          {getGroupLabel(group)}
+                        </h4>
+                        {group.displayName && group.displayName !== group.name && (
+                          <p className="text-xs text-slate-400">{group.displayName}</p>
+                        )}
                       </div>
                     </div>
                     <span
@@ -148,7 +153,7 @@ export function DashboardQuickAccessSection({
                   </div>
 
                   <button
-                    onClick={() => onNavigateToRules({ id: group.id, name: group.displayName })}
+                    onClick={() => onNavigateToRules({ id: group.id, name: getGroupLabel(group) })}
                     className={`w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                       isInactive
                         ? 'bg-slate-200 text-slate-500 hover:bg-slate-300'

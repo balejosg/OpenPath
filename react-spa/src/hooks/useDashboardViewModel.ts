@@ -5,6 +5,7 @@ import { selectActiveClassroomRowsFromModels } from '../lib/classroom-selectors'
 import { useClassroomListModelsQuery } from './useClassroomsList';
 import { useIntervalRefetch, useRefetchOnFocus } from './useLiveRefetch';
 import { useT } from '../i18n/product-i18n';
+import { getGroupLabel } from '../lib/groups';
 
 interface StatsData {
   groupCount: number;
@@ -138,7 +139,7 @@ export function useDashboardViewModel() {
     const sorted = [...groups].sort((a, b) => {
       switch (sortBy) {
         case 'name':
-          return a.displayName.localeCompare(b.displayName);
+          return getGroupLabel(a).localeCompare(getGroupLabel(b));
         case 'rules': {
           const aTotal = a.whitelistCount + a.blockedSubdomainCount + a.blockedPathCount;
           const bTotal = b.whitelistCount + b.blockedSubdomainCount + b.blockedPathCount;

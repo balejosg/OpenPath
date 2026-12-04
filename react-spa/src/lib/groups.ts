@@ -17,3 +17,18 @@ export function isGroupEnabledLike(group: GroupEnabledLike): boolean {
 
   return true;
 }
+
+export interface GroupNameLike {
+  name: string;
+  displayName?: string | null;
+}
+
+/**
+ * Human label for a group in selectors and badges. `name` is what users type as
+ * the group's name; `displayName` holds the free-text description entered in the
+ * group form, so it is only a fallback when no name is available.
+ */
+export function getGroupLabel(group: GroupNameLike): string {
+  if (group.name !== '') return group.name;
+  return group.displayName ?? '';
+}

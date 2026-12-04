@@ -91,7 +91,7 @@ describe('useAllowedGroups', () => {
     expect(result.current.groups).toHaveLength(2);
     expect(result.current.groupById.get('group-1')?.name).toBe('grupo-1');
     expect(result.current.options).toEqual([
-      { value: 'group-1', label: 'Grupo 1' },
+      { value: 'group-1', label: 'grupo-1' },
       { value: 'group-2', label: 'grupo-2' },
     ]);
   });

@@ -63,7 +63,7 @@ describe('useClassroomGroupControls', () => {
     expect(result.current.selectedClassroomSource).toBe('default');
     expect(result.current.activeGroupSelectValue).toBe('');
     expect(result.current.defaultGroupSelectValue).toBe('group-default');
-    expect(result.current.resolveGroupName('group-manual')).toBe('Grupo Manual');
+    expect(result.current.resolveGroupName('group-manual')).toBe('manual');
     expect(result.current.handleCaptivePortalDomainsChange).toBe(
       mockHandleCaptivePortalDomainsChange
     );

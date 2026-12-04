@@ -175,9 +175,7 @@ describe('ClassroomDetailPane', () => {
     expect(screen.getByText('Operational')).toBeInTheDocument();
     expect(screen.getByText(/currently using/i)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        (_, node) => node?.textContent === 'Currently using Grupo Default by default'
-      )
+      screen.getByText((_, node) => node?.textContent === 'Currently using default by default')
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Delete Classroom/i }));

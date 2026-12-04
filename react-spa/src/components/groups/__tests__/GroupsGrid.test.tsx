@@ -72,6 +72,6 @@ describe('GroupsGrid', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /manage domains/i }));
-    expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'Grupo 1' });
+    expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'grupo-1' });
   });
 });
