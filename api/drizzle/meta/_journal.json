@@ -204,6 +204,13 @@
       "when": 1795031048999,
       "tag": "0028_silly_the_professor",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796416307549,
+      "tag": "0029_user_favorite_classrooms",
+      "breakpoints": true
     }
   ]
 }

@@ -10,7 +10,11 @@ const {
   mockDeleteClassroom,
   mockRefetchGroups,
   mockUseAllowedGroups,
+  mockListFavorites,
+  mockSetFavorite,
 } = vi.hoisted(() => ({
+  mockListFavorites: vi.fn(),
+  mockSetFavorite: vi.fn(),
   mockIsAdmin: vi.fn(),
   mockListClassrooms: vi.fn(),
   mockCreateClassroom: vi.fn(),
@@ -29,6 +33,8 @@ vi.mock('../../lib/trpc', () => ({
       list: { query: (): unknown => mockListClassrooms() },
       create: { mutate: (input: unknown): unknown => mockCreateClassroom(input) },
       delete: { mutate: (input: unknown): unknown => mockDeleteClassroom(input) },
+      listFavorites: { query: (): unknown => mockListFavorites() },
+      setFavorite: { mutate: (input: unknown): unknown => mockSetFavorite(input) },
     },
   },
 }));
@@ -51,6 +57,7 @@ describe('useClassroomsViewModel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsAdmin.mockReturnValue(true);
+    mockListFavorites.mockResolvedValue({ classroomIds: [] });
     mockCreateClassroom.mockResolvedValue({ id: 'classroom-2' });
     mockDeleteClassroom.mockResolvedValue(undefined);
     mockRefetchGroups.mockResolvedValue(undefined);
@@ -245,6 +252,73 @@ describe('useClassroomsViewModel', () => {
       expect(result.current.newModal.isOpen).toBe(false);
       expect(result.current.newModal.newName).toBe('');
     });
+  });
+
+  it('lists favorite classrooms first, selects one initially and toggles favorites', async () => {
+    const room = (id: string, name: string) => ({
+      id,
+      name,
+      displayName: name,
+      defaultGroupId: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      machineCount: 0,
+      onlineMachineCount: 0,
+      machines: [],
+    });
+    mockListClassrooms.mockResolvedValue([
+      room('classroom-1', 'Aula 1'),
+      room('classroom-2', 'Aula 2'),
+      room('classroom-3', 'Aula 3'),
+    ]);
+    mockListFavorites.mockResolvedValue({ classroomIds: ['classroom-3'] });
+    mockSetFavorite.mockResolvedValue({ classroomIds: ['classroom-3', 'classroom-2'] });
+
+    const { result } = renderUseClassroomsViewModel();
+
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+
+    expect(result.current.filteredClassrooms.map((c) => c.id)).toEqual([
+      'classroom-3',
+      'classroom-1',
+      'classroom-2',
+    ]);
+    expect(result.current.selectedClassroomId).toBe('classroom-3');
+    expect(result.current.isFavoriteClassroom('classroom-3')).toBe(true);
+
+    act(() => {
+      result.current.toggleFavoriteClassroom('classroom-2');
+    });
+
+    await waitFor(() => {
+      expect(result.current.filteredClassrooms.map((c) => c.id)).toEqual([
+        'classroom-2',
+        'classroom-3',
+        'classroom-1',
+      ]);
+    });
+    expect(mockSetFavorite).toHaveBeenCalledWith({ classroomId: 'classroom-2', favorite: true });
+    expect(result.current.selectedClassroomId).toBe('classroom-3');
+  });
+
+  it('keeps listing classrooms when favorites cannot be loaded', async () => {
+    mockListClassrooms.mockResolvedValue([]);
+    mockListFavorites.mockRejectedValue(new Error('No such procedure'));
+
+    const { result } = renderUseClassroomsViewModel();
+
+    await waitFor(
+      () => {
+        expect(result.current.isInitialLoading).toBe(false);
+      },
+      { timeout: 5000 }
+    );
+    expect(result.current.loadError).toBeNull();
+    expect(result.current.isFavoriteClassroom('anything')).toBe(false);
   });
 
   it('validates blank classroom names before calling the API', async () => {

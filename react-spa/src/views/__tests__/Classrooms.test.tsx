@@ -42,6 +42,8 @@ vi.mock('../../lib/trpc', () => ({
       delete: { mutate: vi.fn() },
       setActiveGroup: { mutate: vi.fn() },
       listExemptions: { query: (): unknown => mockExemptionsListQuery() },
+      listFavorites: { query: (): unknown => Promise.resolve({ classroomIds: [] }) },
+      setFavorite: { mutate: vi.fn() },
       createExemption: { mutate: vi.fn() },
       deleteExemption: { mutate: vi.fn() },
     },
@@ -220,6 +222,8 @@ function installHookOverrides(options?: {
               displayName: 'South Classroom',
             }),
           ],
+    isFavoriteClassroom: () => false,
+    toggleFavoriteClassroom: vi.fn(),
     groupById: new Map([
       ['group-default', { id: 'group-default', name: 'default', displayName: 'Grupo Default' }],
       ['group-next', { id: 'group-next', name: 'next', displayName: 'Grupo Next' }],

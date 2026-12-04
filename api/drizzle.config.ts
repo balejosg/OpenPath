@@ -21,6 +21,7 @@ export default defineConfig({
     'machines',
     'schedules',
     'machine_exemptions',
+    'user_favorite_classrooms',
     'tokens',
     'windows_offline_download_refs',
     'windows_offline_download_transfer_leases',

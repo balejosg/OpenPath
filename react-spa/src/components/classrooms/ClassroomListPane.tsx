@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Search, Laptop, AlertCircle, Loader2 } from 'lucide-react';
+import { Plus, Search, Laptop, AlertCircle, Loader2, Star } from 'lucide-react';
 
 import type { Classroom } from '../../types';
 import {
@@ -20,6 +20,8 @@ interface ClassroomListPaneProps {
   filteredClassrooms: Classroom[];
   selectedClassroomId: string | null;
   onSelectClassroom: (id: string) => void;
+  isFavoriteClassroom: (id: string) => boolean;
+  onToggleFavoriteClassroom: (id: string) => void;
   groupById: ReadonlyMap<string, GroupLike>;
   onRetry: () => void;
 }
@@ -34,6 +36,8 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
   filteredClassrooms,
   selectedClassroomId,
   onSelectClassroom,
+  isFavoriteClassroom,
+  onToggleFavoriteClassroom,
   groupById,
   onRetry,
 }) => {
@@ -95,6 +99,11 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
               groupById,
               displayName: room.currentGroupDisplayName,
             });
+            const favorite = isFavoriteClassroom(room.id);
+            const favoriteLabel = t(
+              favorite ? 'classrooms.list.unmarkFavorite' : 'classrooms.list.markFavorite',
+              { name: room.name }
+            );
 
             return (
               <div
@@ -114,9 +123,29 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
                   >
                     {room.name}
                   </h3>
-                  {selectedClassroomId === room.id && (
-                    <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {selectedClassroomId === room.id && (
+                      <div className="w-2 h-2 rounded-full bg-blue-500"></div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggleFavoriteClassroom(room.id);
+                      }}
+                      aria-pressed={favorite}
+                      aria-label={favoriteLabel}
+                      title={favoriteLabel}
+                      data-testid={`classroom-favorite-toggle-${room.id}`}
+                      className={`-m-1 p-1 rounded transition-colors ${
+                        favorite
+                          ? 'text-amber-500 hover:text-amber-600'
+                          : 'text-slate-300 hover:text-amber-500'
+                      }`}
+                    >
+                      <Star size={16} fill={favorite ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center gap-4 text-xs text-slate-500">
                   <span className="flex items-center gap-1">

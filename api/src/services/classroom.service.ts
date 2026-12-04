@@ -31,6 +31,7 @@ export {
   ensureUserCanEnrollClassroom,
 } from './classroom-access.service.js';
 export { getClassroom, getStats, listClassrooms, listMachines } from './classroom-query.service.js';
+export { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
 export {
   createClassroom,
   createExemptionForClassroom,
@@ -50,6 +51,7 @@ import {
   ensureUserCanEnrollClassroom,
 } from './classroom-access.service.js';
 import { getClassroom, getStats, listClassrooms, listMachines } from './classroom-query.service.js';
+import { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
 import {
   createClassroom,
   createExemptionForClassroom,
@@ -80,6 +82,8 @@ export default {
   registerMachine,
   listClassrooms,
   getClassroom,
+  listFavoriteClassrooms,
+  setFavoriteClassroom,
   ensureUserCanAccessClassroom,
   ensureUserCanEnrollClassroom,
 };

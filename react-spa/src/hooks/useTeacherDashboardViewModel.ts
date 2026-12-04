@@ -11,6 +11,7 @@ import { useT } from '../i18n/product-i18n';
 import { useAllowedGroups } from './useAllowedGroups';
 import { useClassroomListModelsQuery } from './useClassroomsList';
 import { useTeacherDashboardSchedules } from './useTeacherDashboardSchedules';
+import { useFavoriteClassrooms } from './useFavoriteClassrooms';
 
 export function useTeacherDashboardViewModel() {
   const t = useT();
@@ -24,6 +25,7 @@ export function useTeacherDashboardViewModel() {
     refetchIntervalMs: shouldPoll ? 30000 : false,
     refetchOnWindowFocus: shouldPoll,
   });
+  const { favoriteIds: favoriteClassroomIds } = useFavoriteClassrooms();
 
   const {
     groups,
@@ -146,6 +148,7 @@ export function useTeacherDashboardViewModel() {
 
   return {
     classrooms,
+    favoriteClassroomIds,
     classroomsLoading,
     classroomsError,
     refetchClassrooms,

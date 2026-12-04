@@ -1,15 +1,19 @@
 import { useCallback, useMemo, useState } from 'react';
 import { isAdmin } from '../lib/auth';
 import { toClassroomsFromModels } from '../lib/classrooms';
-import { selectFilteredClassroomsFromModels } from '../lib/classroom-selectors';
+import { selectFilteredClassroomsFromModels, sortFavoritesFirst } from '../lib/classroom-selectors';
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
 import { getGroupLabel } from '../lib/groups';
 import { useAllowedGroups } from './useAllowedGroups';
 import { useClassroomListModelsQuery } from './useClassroomsList';
+import { useFavoriteClassrooms } from './useFavoriteClassrooms';
 import { useListDetailSelection } from './useListDetailSelection';
 import { useNormalizedSearch } from './useNormalizedSearch';
 import { useT } from '../i18n/product-i18n';
+import type { Classroom } from '../types';
+
+const NO_CLASSROOMS: Classroom[] = [];
 
 interface UseClassroomsViewModelOptions {
   initialSelectedClassroomId?: string | null;
@@ -43,21 +47,32 @@ export function useClassroomsViewModel({
   const classroomModels = classroomsQuery.data;
   const loadingError = classroomsQuery.error;
 
+  const {
+    loading: favoritesLoading,
+    favoriteIds,
+    isFavorite,
+    toggleFavorite,
+  } = useFavoriteClassrooms();
+
   const filteredClassrooms = useMemo(
-    () => selectFilteredClassroomsFromModels(classroomModels, normalizedSearchQuery),
-    [classroomModels, normalizedSearchQuery]
+    () =>
+      sortFavoritesFirst(
+        selectFilteredClassroomsFromModels(classroomModels, normalizedSearchQuery),
+        favoriteIds
+      ),
+    [classroomModels, normalizedSearchQuery, favoriteIds]
   );
 
   const {
     selectedId: selectedClassroomId,
     selectedItem: selectedClassroom,
     setSelectedId: setSelectedClassroomId,
-  } = useListDetailSelection(filteredClassrooms, {
+  } = useListDetailSelection(favoritesLoading ? NO_CLASSROOMS : filteredClassrooms, {
     initialSelectedId: initialSelectedClassroomId,
   });
 
   const allowedGroupsError = groupsQueryError ? t('classroomsViewModel.error.unableToLoad') : null;
-  const isInitialLoading = classroomsQuery.loading || groupsLoading;
+  const isInitialLoading = classroomsQuery.loading || groupsLoading || favoritesLoading;
   const loadError = loadingError ?? allowedGroupsError;
 
   const calendarGroupsForDisplay = useMemo(
@@ -166,6 +181,8 @@ export function useClassroomsViewModel({
     groupOptions,
     calendarGroupsForDisplay,
     filteredClassrooms,
+    isFavoriteClassroom: isFavorite,
+    toggleFavoriteClassroom: toggleFavorite,
     isInitialLoading,
     loadError,
     searchQuery,

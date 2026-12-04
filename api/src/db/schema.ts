@@ -264,6 +264,24 @@ export const machineExemptions = pgTable(
   ]
 );
 // =============================================================================
+// User Favorite Classrooms Table
+// =============================================================================
+
+export const userFavoriteClassrooms = pgTable(
+  'user_favorite_classrooms',
+  {
+    userId: varchar('user_id', { length: 50 })
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    classroomId: varchar('classroom_id', { length: 50 })
+      .notNull()
+      .references(() => classrooms.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.classroomId] })]
+);
+
+// =============================================================================
 // Tokens Table (Refresh Token Blacklist)
 // =============================================================================
 

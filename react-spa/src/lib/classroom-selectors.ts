@@ -34,6 +34,23 @@ export function filterClassroomsBySearch(
   );
 }
 
+/**
+ * Moves favorite classrooms to the top while keeping the original relative order
+ * inside both the favorite and the non-favorite blocks.
+ */
+export function sortFavoritesFirst<T extends { id: string }>(
+  items: readonly T[],
+  favoriteIds: ReadonlySet<string>
+): T[] {
+  if (favoriteIds.size === 0) {
+    return [...items];
+  }
+  return [
+    ...items.filter((item) => favoriteIds.has(item.id)),
+    ...items.filter((item) => !favoriteIds.has(item.id)),
+  ];
+}
+
 export function selectFilteredClassroomsFromModels(
   classrooms: readonly ClassroomListModel[],
   normalizedSearchQuery: string

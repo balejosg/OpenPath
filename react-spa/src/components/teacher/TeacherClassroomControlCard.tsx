@@ -19,6 +19,7 @@ export const TeacherClassroomControlCard: React.FC<TeacherClassroomControlCardPr
   const t = useT();
   const {
     classrooms,
+    favoriteClassroomIds,
     groups,
     groupById,
     groupsLoading,
@@ -31,6 +32,13 @@ export const TeacherClassroomControlCard: React.FC<TeacherClassroomControlCardPr
     controlError,
     handleTakeControl,
   } = viewModel;
+  const favoriteClassrooms = classrooms.filter((c) => favoriteClassroomIds.has(c.id));
+  const otherClassrooms = classrooms.filter((c) => !favoriteClassroomIds.has(c.id));
+  const renderClassroomOption = (c: (typeof classrooms)[number]) => (
+    <option key={c.id} value={c.id}>
+      {c.displayName || c.name}
+    </option>
+  );
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-sm">
@@ -51,11 +59,20 @@ export const TeacherClassroomControlCard: React.FC<TeacherClassroomControlCardPr
             onChange={(e) => setSelectedClassroomForControl(e.target.value)}
           >
             <option value="">{t('teacher.control.selectClassroom')}</option>
-            {classrooms.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.displayName || c.name}
-              </option>
-            ))}
+            {favoriteClassrooms.length > 0 ? (
+              <>
+                <optgroup label={t('teacher.control.favoriteClassrooms')}>
+                  {favoriteClassrooms.map(renderClassroomOption)}
+                </optgroup>
+                {otherClassrooms.length > 0 && (
+                  <optgroup label={t('teacher.control.otherClassrooms')}>
+                    {otherClassrooms.map(renderClassroomOption)}
+                  </optgroup>
+                )}
+              </>
+            ) : (
+              classrooms.map(renderClassroomOption)
+            )}
           </select>
         </div>
 

@@ -23,7 +23,9 @@ const {
   mockSchedulesUpdateOneOff,
   mockSchedulesDelete,
   mockReportError,
+  mockListFavorites,
 } = vi.hoisted(() => ({
+  mockListFavorites: vi.fn(),
   mockClassroomsListQuery: vi.fn(),
   mockGroupsListQuery: vi.fn(),
   mockGetByClassroomQuery: vi.fn(),
@@ -39,6 +41,8 @@ vi.mock('../../lib/trpc', () => ({
     classrooms: {
       list: { query: (): unknown => mockClassroomsListQuery() },
       setActiveGroup: { mutate: (input: unknown): unknown => mockSetActiveGroup(input) },
+      listFavorites: { query: (): unknown => mockListFavorites() },
+      setFavorite: { mutate: vi.fn() },
     },
     groups: {
       list: { query: (): unknown => mockGroupsListQuery() },
@@ -278,6 +282,7 @@ function makeOneOffSchedule(
 
 function primeDashboardData(options?: {
   classrooms?: MockClassroomListItem[];
+  favoriteClassroomIds?: string[];
   schedulesByClassroom?: Record<
     string,
     {
@@ -286,6 +291,7 @@ function primeDashboardData(options?: {
     }
   >;
 }) {
+  mockListFavorites.mockResolvedValue({ classroomIds: options?.favoriteClassroomIds ?? [] });
   const classrooms = options?.classrooms ?? [
     makeClassroom(),
     makeClassroom({
@@ -759,6 +765,22 @@ describe('TeacherDashboard', () => {
     await waitFor(() => {
       expect(mockSetActiveGroup).toHaveBeenCalledWith({ id: 'classroom-1', groupId: 'group-1' });
     });
+  });
+
+  it('lists favorite classrooms first in the control classroom selector', async () => {
+    primeDashboardData({ favoriteClassroomIds: ['classroom-2'] });
+
+    await renderTeacherDashboardReady();
+    const [classroomSelect] = await screen.findAllByRole('combobox');
+
+    await waitFor(() => {
+      expect(within(classroomSelect).getByRole('group', { name: 'Favorites' })).toHaveTextContent(
+        'Lab B'
+      );
+    });
+    expect(
+      within(classroomSelect).getByRole('group', { name: 'Other classrooms' })
+    ).toHaveTextContent('Lab A');
   });
 
   it('applies free browsing as an unrestricted manual override', async () => {

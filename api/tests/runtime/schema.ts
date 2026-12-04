@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { sql } from 'drizzle-orm';
 
 import { db } from '../../src/db/index.js';
@@ -253,6 +255,18 @@ async function ensureGroupForeignKeyConstraints(): Promise<void> {
   }
 }
 
+async function ensureUserFavoriteClassroomsSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0029_user_favorite_classrooms.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -261,6 +275,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureHealthReportsSchema();
   await ensureEmailVerificationSchema();
   await ensureWindowsOfflineInstallerSchema();
+  await ensureUserFavoriteClassroomsSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }

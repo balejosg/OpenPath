@@ -6,6 +6,11 @@ export const classroomListExemptionsSchema = z.object({
   classroomId: z.string().min(1),
 });
 
+export const setFavoriteClassroomInputSchema = z.object({
+  classroomId: z.string().min(1),
+  favorite: z.boolean(),
+});
+
 export const createClassroomInputSchema = z.object({
   name: z.string().min(1),
   displayName: z.string().optional(),

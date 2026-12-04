@@ -14,6 +14,7 @@ export async function resetDb(): Promise<void> {
     'classrooms',
     'schedules',
     'machine_exemptions',
+    'user_favorite_classrooms',
     'requests',
     'machines',
     'settings',

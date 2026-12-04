@@ -33,6 +33,8 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     calendarGroupsForDisplay,
     deleteDialog,
     filteredClassrooms,
+    isFavoriteClassroom,
+    toggleFavoriteClassroom,
     groupById,
     groupOptions,
     isInitialLoading,
@@ -144,6 +146,8 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         filteredClassrooms={filteredClassrooms}
         selectedClassroomId={selectedClassroomId}
         onSelectClassroom={(id) => setSelectedClassroomId(id)}
+        isFavoriteClassroom={isFavoriteClassroom}
+        onToggleFavoriteClassroom={toggleFavoriteClassroom}
         groupById={groupById}
         onRetry={retryLoad}
       />

@@ -20,6 +20,10 @@ export const classroomQueryProcedures = {
     return result.data;
   }),
 
+  listFavorites: teacherProcedure.query(async ({ ctx }) => {
+    return await ClassroomService.listFavoriteClassrooms(ctx.user);
+  }),
+
   listExemptions: teacherProcedure
     .input(classroomListExemptionsSchema)
     .query(async ({ input, ctx }) => {

@@ -373,3 +373,5 @@ windows/offline-installer/scripts/verify-nsis.ps1|tests/repo-config/windows-offl
 windows/lib/internal/PolicyStore.RegistryPol.ps1|windows/tests/Windows.PolicyStore.Tests.ps1
 windows/lib/internal/PolicyStore.Owner.ps1|windows/tests/Windows.PolicyStore.Tests.ps1
 windows/lib/PolicyStore.psm1|windows/tests/Windows.PolicyStore.Tests.ps1
+api/src/lib/classroom-favorites-storage.ts|api/tests/classrooms-favorites.test.ts
+api/src/services/classroom-favorites.service.ts|api/tests/classrooms-favorites.test.ts

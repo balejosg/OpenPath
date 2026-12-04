@@ -18,6 +18,7 @@ import {
   registerMachineInputSchema,
   rotateMachineTokenInputSchema,
   setActiveGroupInputSchema,
+  setFavoriteClassroomInputSchema,
   updateClassroomInputSchema,
 } from './schemas.js';
 import {
@@ -64,6 +65,16 @@ async function resolveEnrollmentRegistration(
 }
 
 export const classroomMutationProcedures = {
+  setFavorite: teacherProcedure
+    .input(setFavoriteClassroomInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomService.setFavoriteClassroom(ctx.user, input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
   create: adminProcedure.input(createClassroomInputSchema).mutation(async ({ input }) => {
     const result = await ClassroomService.createClassroom(toCreateClassroomInput(input));
     if (!result.ok) {
