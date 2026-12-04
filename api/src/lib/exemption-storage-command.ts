@@ -9,6 +9,7 @@ import {
   type MachineExemptionRow,
   weeklyRecurrenceWhereClause,
 } from './exemption-storage-shared.js';
+import { getScheduleClock } from './schedule-clock.js';
 
 export async function createMachineExemption(
   input: CreateMachineExemptionInput
@@ -64,12 +65,10 @@ export async function createMachineExemption(
     });
   }
 
-  const dayOfWeek = now.getDay();
+  const { dayOfWeek, timeHHMM: currentTime } = getScheduleClock(now);
   if (dayOfWeek === 0 || dayOfWeek === 6) {
     throw new MachineExemptionError('BAD_REQUEST', 'Schedules are inactive on weekends');
   }
-
-  const currentTime = now.toTimeString().slice(0, 5);
 
   const scheduleRows = await db
     .select({ id: schedules.id, endTime: schedules.endTime })

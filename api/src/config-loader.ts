@@ -48,6 +48,18 @@ function parsePublicUrl(value: string | undefined, nodeEnv: string): string | un
   return trimmed;
 }
 
+function parseScheduleTimeZone(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed });
+  } catch {
+    throw new Error(`SCHEDULE_TIMEZONE must be a valid IANA timezone, got "${trimmed}"`);
+  }
+  return trimmed;
+}
+
 export interface LoadedConfig {
   readonly port: number;
   readonly host: string;
@@ -88,6 +100,7 @@ export interface LoadedConfig {
   };
   readonly logLevel: string;
   readonly enableSwagger: boolean;
+  readonly scheduleTimeZone: string | undefined;
 }
 
 export function loadConfig(
@@ -157,5 +170,6 @@ export function loadConfig(
     },
     logLevel: env.LOG_LEVEL ?? 'info',
     enableSwagger: nodeEnv !== 'production' && env.ENABLE_SWAGGER !== 'false',
+    scheduleTimeZone: parseScheduleTimeZone(env.SCHEDULE_TIMEZONE),
   } as const;
 }

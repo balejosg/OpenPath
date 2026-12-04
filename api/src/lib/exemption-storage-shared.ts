@@ -1,5 +1,6 @@
 import { or, eq, isNull } from 'drizzle-orm';
 import { schedules, machineExemptions } from '../db/index.js';
+import { resolveScheduleWallTime } from './schedule-clock.js';
 
 export const UNRESTRICTED_GROUP_ID = '__unrestricted__';
 
@@ -34,8 +35,7 @@ export function buildExpiresAtForScheduleEnd(now: Date, endTimeRaw: string): Dat
     throw new MachineExemptionError('BAD_REQUEST', 'Invalid schedule endTime');
   }
 
-  const expiresAt = new Date(now);
-  expiresAt.setHours(parts.hours, parts.minutes, 0, 0);
+  const expiresAt = resolveScheduleWallTime(now, parts.hours, parts.minutes);
 
   if (expiresAt.getTime() <= now.getTime()) {
     throw new MachineExemptionError('BAD_REQUEST', 'Schedule is not active');

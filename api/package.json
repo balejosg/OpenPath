@@ -59,7 +59,7 @@
     "db:setup:e2e": "npm run db:migrate && npm run db:seed:e2e",
     "lint": "tsc -b ../shared --pretty false && eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
-    "test:schedules": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/schedules-time-utils.test.ts tests/schedules-crud.test.ts tests/schedules-query.test.ts tests/schedules-current.test.ts",
+    "test:schedules": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/schedules-time-utils.test.ts tests/schedules-crud.test.ts tests/schedules-query.test.ts tests/schedules-current.test.ts tests/lib/schedule-clock.test.ts",
     "test:unit": "npm run test:schedules",
     "test:mutation": "stryker run",
     "db:migrate": "tsx scripts/repair-group-fk-compat.ts && drizzle-kit migrate --config=drizzle.config.ts",

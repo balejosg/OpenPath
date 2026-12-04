@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
 
+import { config, setConfigForTests } from '../src/config.js';
 import * as scheduleStorage from '../src/lib/schedule-storage.js';
 import {
   oneOffGroupId,
@@ -103,5 +104,47 @@ void describe('Schedule storage - current schedule resolution', () => {
     const wednesday = new Date('2025-01-08T10:00:00');
     const result = await scheduleStorage.getCurrentSchedule(testClassroomId, wednesday);
     assert.strictEqual(result, null);
+  });
+
+  void test('evaluates weekly schedules in SCHEDULE_TIMEZONE, not the process timezone', async () => {
+    const originalConfig = config;
+    setConfigForTests({ ...originalConfig, scheduleTimeZone: 'Europe/Madrid' });
+    try {
+      await scheduleStorage.createSchedule({
+        classroomId: testClassroomId,
+        teacherId: testTeacherId,
+        groupId: testGroupId,
+        dayOfWeek: 5,
+        startTime: '08:30',
+        endTime: '09:25',
+      });
+
+      // Friday 08:42 in Madrid (CET) is 07:42 UTC.
+      const insideClass = new Date('2026-12-04T07:42:00Z');
+      const current = await scheduleStorage.getCurrentSchedule(testClassroomId, insideClass);
+      assert.ok(current);
+      assert.strictEqual(current.groupId, testGroupId);
+
+      const byClassroom = await scheduleStorage.getCurrentSchedulesByClassroomIds(
+        [testClassroomId],
+        insideClass
+      );
+      assert.strictEqual(byClassroom.get(testClassroomId)?.groupId, testGroupId);
+
+      // 09:30 Madrid (08:30 UTC) is after the class even though UTC reads 08:30.
+      const afterClass = new Date('2026-12-04T08:30:00Z');
+      assert.strictEqual(
+        await scheduleStorage.getCurrentSchedule(testClassroomId, afterClass),
+        null
+      );
+
+      assert.deepStrictEqual(
+        await scheduleStorage.getClassroomIdsWithBoundaryAt(new Date('2026-12-04T07:30:20Z')),
+        [testClassroomId]
+      );
+      assert.deepStrictEqual(await scheduleStorage.getClassroomIdsWithBoundaryAt(afterClass), []);
+    } finally {
+      setConfigForTests(originalConfig);
+    }
   });
 });

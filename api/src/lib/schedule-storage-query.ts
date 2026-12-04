@@ -9,6 +9,7 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { db, schedules } from '../db/index.js';
 import type { DBSchedule } from './schedule-storage-shared.js';
 import { weeklyRecurrenceWhereClause } from './schedule-storage-shared.js';
+import { getScheduleClock } from './schedule-clock.js';
 
 export async function getSchedulesByClassroom(classroomId: string): Promise<DBSchedule[]> {
   return await db
@@ -68,12 +69,11 @@ export async function getCurrentSchedule(
     return oneOff[0];
   }
 
-  const dayOfWeek = date.getDay();
+  const { dayOfWeek, timeHHMM: currentTime } = getScheduleClock(date);
   if (dayOfWeek === 0 || dayOfWeek === 6) {
     return null;
   }
 
-  const currentTime = date.toTimeString().slice(0, 5);
   const weekly = await db
     .select()
     .from(schedules)
@@ -121,12 +121,11 @@ export async function getCurrentSchedulesByClassroomIds(
   }
 
   const unresolvedClassroomIds = normalizedClassroomIds.filter((id) => !result.has(id));
-  const dayOfWeek = date.getDay();
+  const { dayOfWeek, timeHHMM: currentTime } = getScheduleClock(date);
   if (unresolvedClassroomIds.length === 0 || dayOfWeek === 0 || dayOfWeek === 6) {
     return result;
   }
 
-  const currentTime = date.toTimeString().slice(0, 5);
   const weeklyRows = await db
     .select()
     .from(schedules)
@@ -164,11 +163,10 @@ export async function getClassroomIdsWithBoundaryAt(date: Date = new Date()): Pr
       )
     );
 
-  const dayOfWeek = date.getDay();
+  const { dayOfWeek, timeHHMM: currentTime } = getScheduleClock(date);
   let weeklyRows: { classroomId: string }[] = [];
 
   if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-    const currentTime = date.toTimeString().slice(0, 5);
     weeklyRows = await db
       .select({ classroomId: schedules.classroomId })
       .from(schedules)
