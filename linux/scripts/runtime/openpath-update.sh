@@ -43,11 +43,15 @@ if [ -f "$INSTALL_DIR/lib/openpath-update-whitelist.sh" ]; then
     source "$INSTALL_DIR/lib/openpath-update-whitelist.sh"
     # shellcheck source=/usr/local/lib/openpath/lib/openpath-update-runtime.sh
     source "$INSTALL_DIR/lib/openpath-update-runtime.sh"
+    # shellcheck source=/usr/local/lib/openpath/lib/decommission.sh
+    [ -f "$INSTALL_DIR/lib/decommission.sh" ] && source "$INSTALL_DIR/lib/decommission.sh"
 else
     # shellcheck source=../../lib/openpath-update-whitelist.sh
     source "$SCRIPT_DIR/../../lib/openpath-update-whitelist.sh"
     # shellcheck source=../../lib/openpath-update-runtime.sh
     source "$SCRIPT_DIR/../../lib/openpath-update-runtime.sh"
+    # shellcheck source=../../lib/decommission.sh
+    source "$SCRIPT_DIR/../../lib/decommission.sh"
 fi
 
 # shellcheck disable=SC2034  # WHITELIST_URL is consumed by sourced helper modules.
@@ -64,6 +68,12 @@ main() {
     # shellcheck disable=SC1090,SC2154
     eval "$(resolve_captive_portal_preflight)"
     if ! apply_captive_portal_preflight "$CAPTIVE_PORTAL_ACTION"; then
+        return 0
+    fi
+
+    # A positive decommission directive hands the machine to the detached
+    # runner: applying a whitelist now would only fight the uninstall.
+    if declare -F process_decommission_directive >/dev/null 2>&1 && process_decommission_directive; then
         return 0
     fi
 

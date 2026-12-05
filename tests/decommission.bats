@@ -82,6 +82,9 @@ STUB
     cat >"$FAKE_BIN/systemctl" <<'STUB'
 #!/bin/bash
 echo "systemctl $*" >>"$CALLS_LOG"
+if [ -n "${SYSTEMCTL_FAIL:-}" ] && [ "$1" = "enable" ]; then
+    exit 1
+fi
 STUB
     cat >"$FAKE_BIN/sleep" <<'STUB'
 #!/bin/bash
@@ -95,6 +98,7 @@ url=""
 data=""
 config=""
 redirects="follow"
+argv="$*"
 while [ $# -gt 0 ]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
@@ -111,10 +115,22 @@ done
     echo "curl url=$url redirects=$redirects"
     echo "curl auth=$config"
     echo "curl data=$data"
+    echo "curl argv=$argv"
 } >>"$CALLS_LOG"
-default_body='{"success":true}'
-printf '%s' "${CURL_BODY:-$default_body}" >"$out"
-printf '%s' "${CURL_STATUS:-200}"
+# client-config answers CLIENT_CONFIG_STATUS/CLIENT_CONFIG_BODY, everything
+# else (the ack) answers CURL_STATUS/CURL_BODY.
+case "$url" in
+    */api/machines/client-config)
+        default_config='{"success":true,"captivePortalDomains":[]}'
+        printf '%s' "${CLIENT_CONFIG_BODY:-$default_config}" >"$out"
+        printf '%s' "${CLIENT_CONFIG_STATUS:-200}"
+        ;;
+    *)
+        default_body='{"success":true}'
+        printf '%s' "${CURL_BODY-$default_body}" >"$out"
+        printf '%s' "${CURL_STATUS:-200}"
+        ;;
+esac
 STUB
     chmod +x "$FAKE_BIN"/*
     export PATH="$FAKE_BIN:$PATH"
@@ -161,7 +177,7 @@ run_runner() {
     run_runner
     [ "$status" -eq 0 ]
     grep -qF 'uninstall.sh --unattended' "$CALLS_LOG"
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -202,7 +218,7 @@ run_runner() {
     grep -qF 'fake apt failure' "$CALLS_LOG"
     grep -qF "[redacted]" "$CALLS_LOG"
     # Only the Authorization header line may carry the token.
-    ! grep '^curl data=' "$CALLS_LOG" | grep -qF "$TOKEN"
+    if grep '^curl data=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
     [[ "$output" != *"$TOKEN"* ]]
 }
 
@@ -250,7 +266,7 @@ print(len(json.loads(line)['error']))")"
     printf '{"attempt": 1, "uninstalled": true, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
     run_runner
     [ "$status" -eq 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -328,14 +344,14 @@ print(len(json.loads(line)['error']))")"
     set_apt_codes lock lock lock lock
     run_runner
     [ "$status" -ne 0 ]
-    ! grep -q '^dpkg --purge' "$CALLS_LOG"
+    if grep -q '^dpkg --purge' "$CALLS_LOG"; then false; fi
 }
 
 @test "not installed and no uninstall.sh counts as already uninstalled" {
     export DPKG_STATE=absent
     run_runner
     [ "$status" -eq 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -361,7 +377,7 @@ print(len(json.loads(line)['error']))")"
     rm -f "$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     [ -d "$OPENPATH_DECOMMISSION_DIR" ]
 }
 
@@ -369,13 +385,13 @@ print(len(json.loads(line)['error']))")"
     echo '{"apiUrl": "https://api.example.test", "machineToken": "x"' >"$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
 
     echo '{"apiUrl":"https://api.example.test","machineToken":"x","commandId":"not-a-uuid"}' >"$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
 }
 
 @test "an overlapping firing exits without running a second purge" {
@@ -384,7 +400,7 @@ print(len(json.loads(line)['error']))")"
     run_runner
     exec 8>&-
     [ "$status" -eq 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
 }
 
 @test "uninstall.sh stops and removes openpath-sse-listener.service" {
@@ -406,8 +422,8 @@ print(len(json.loads(line)['error']))")"
         : >"$CALLS_LOG"
         run_runner
         [ "$status" -ne 0 ]
-        ! grep -q '^apt-get' "$CALLS_LOG"
-        ! grep -qF '"phase": "completed"' "$CALLS_LOG"
+        if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+        if grep -qF '"phase": "completed"' "$CALLS_LOG"; then false; fi
         grep -qF '"phase": "failed"' "$CALLS_LOG"
         grep -qF 'cannot determine package state' "$CALLS_LOG"
         [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
@@ -423,7 +439,374 @@ print(len(json.loads(line)['error']))")"
     done
     PATH="$FAKE_BIN:$TEST_TMP_DIR/core-bin" run "$OPENPATH_DECOMMISSION_DIR/run.sh"
     [ "$status" -ne 0 ]
-    ! grep -q '^apt-get' "$CALLS_LOG"
-    ! grep -qF '"phase": "completed"' "$CALLS_LOG"
+    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    if grep -qF '"phase": "completed"' "$CALLS_LOG"; then false; fi
     grep -qF '"phase": "failed"' "$CALLS_LOG"
+}
+
+################################################################################
+# Receiving the directive: linux/lib/decommission.sh
+################################################################################
+
+DECOMMISSION_LIB="$BATS_TEST_DIRNAME/../linux/lib/decommission.sh"
+CONFIG_PERSISTENCE_LIB="$BATS_TEST_DIRNAME/../linux/lib/common-config-persistence.sh"
+UPDATE_SCRIPT="$BATS_TEST_DIRNAME/../linux/scripts/runtime/openpath-update.sh"
+
+# Starts from a machine that has never seen a decommission: no state directory,
+# no units, but enrolled (api-url.conf + tokenized whitelist-url.conf).
+prepare_enrolled_machine() {
+    rm -rf "${OPENPATH_DECOMMISSION_DIR:?}"
+    rm -f "${OPENPATH_DECOMMISSION_UNIT_DIR:?}/decommission-openpath.service" \
+        "${OPENPATH_DECOMMISSION_UNIT_DIR:?}/decommission-openpath.timer"
+    export ETC_CONFIG_DIR="$TEST_TMP_DIR/etc-openpath"
+    export WHITELIST_URL_CONF="$ETC_CONFIG_DIR/whitelist-url.conf"
+    export HEALTH_API_URL_CONF="$ETC_CONFIG_DIR/health-api-url.conf"
+    export OPENPATH_DECOMMISSION_RUNNER_SOURCE="$RUNNER_SOURCE"
+    mkdir -p "$ETC_CONFIG_DIR"
+    printf '%s\n' "https://api.example.test/w/$TOKEN/whitelist.txt" >"$WHITELIST_URL_CONF"
+    printf '%s\n' "https://api.example.test/" >"$ETC_CONFIG_DIR/api-url.conf"
+    : >"$CALLS_LOG"
+
+    cat >"$TEST_TMP_DIR/driver.sh" <<DRIVER
+#!/bin/bash
+source "$CONFIG_PERSISTENCE_LIB"
+source "$DECOMMISSION_LIB"
+"\$@"
+DRIVER
+    chmod +x "$TEST_TMP_DIR/driver.sh"
+}
+
+lib_run() {
+    run "$TEST_TMP_DIR/driver.sh" "$@"
+}
+
+line_of() {
+    grep -nF -- "$1" "$CALLS_LOG" | head -n 1 | cut -d: -f1
+}
+
+assert_staging_absent() {
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/run.sh" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    if grep -q '^systemctl enable' "$CALLS_LOG"; then false; fi
+}
+
+@test "no directive for HTML body" {
+    prepare_enrolled_machine
+    printf '<html><body>Captive portal login</body></html>' >"$TEST_TMP_DIR/body.json"
+    lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "no directive for success false" {
+    prepare_enrolled_machine
+    printf '{"success":false,"decommission":{"commandId":"%s"}}' "$COMMAND_ID" >"$TEST_TMP_DIR/body.json"
+    lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "no directive for non-uuid" {
+    prepare_enrolled_machine
+    for bad in '"not-a-uuid"' '"123e4567-e89b-42d3-a456-42661417400"' '"../../etc/passwd"' '42' 'null'; do
+        printf '{"success":true,"decommission":{"commandId":%s}}' "$bad" >"$TEST_TMP_DIR/body.json"
+        lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+        [ "$status" -eq 0 ]
+        [ -z "$output" ]
+    done
+}
+
+@test "no directive without a decommission field or a file" {
+    prepare_enrolled_machine
+    printf '{"success":true,"captivePortalDomains":["portal.example"]}' >"$TEST_TMP_DIR/body.json"
+    lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+    [ -z "$output" ]
+    lib_run get_decommission_directive "$TEST_TMP_DIR/missing.json"
+    [ -z "$output" ]
+}
+
+@test "directive for valid json" {
+    prepare_enrolled_machine
+    printf '{"success":true,"captivePortalDomains":[],"decommission":{"commandId":"%s"}}' "$COMMAND_ID" >"$TEST_TMP_DIR/body.json"
+    lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$COMMAND_ID" ]
+}
+
+@test "directive is also accepted without an explicit success field" {
+    prepare_enrolled_machine
+    printf '{"decommission":{"commandId":"%s"}}' "$COMMAND_ID" >"$TEST_TMP_DIR/body.json"
+    lib_run get_decommission_directive "$TEST_TMP_DIR/body.json"
+    [ "$output" = "$COMMAND_ID" ]
+}
+
+@test "fetch only returns a directive from a 200 JSON answer, with the token off argv" {
+    prepare_enrolled_machine
+    export CLIENT_CONFIG_BODY="{\"success\":true,\"decommission\":{\"commandId\":\"$COMMAND_ID\"}}"
+    lib_run fetch_decommission_directive
+    [ "$status" -eq 0 ]
+    [ "$output" = "$COMMAND_ID" ]
+    grep -qF 'curl url=https://api.example.test/api/machines/client-config redirects=0' "$CALLS_LOG"
+    grep -qF "Authorization: Bearer $TOKEN" "$CALLS_LOG"
+    if grep '^curl argv=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
+
+    for code in 401 403 404 500 000; do
+        export CLIENT_CONFIG_STATUS="$code"
+        lib_run fetch_decommission_directive
+        [ "$status" -eq 0 ]
+        [ -z "$output" ]
+    done
+
+    export CLIENT_CONFIG_STATUS=200
+    export CLIENT_CONFIG_BODY='<html>portal</html>'
+    lib_run fetch_decommission_directive
+    [ -z "$output" ]
+}
+
+@test "fetch does nothing without a machine token" {
+    prepare_enrolled_machine
+    rm -f "${WHITELIST_URL_CONF:?}"
+    export CLIENT_CONFIG_BODY="{\"success\":true,\"decommission\":{\"commandId\":\"$COMMAND_ID\"}}"
+    lib_run fetch_decommission_directive
+    [ -z "$output" ]
+    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+}
+
+@test "request_decommission stages the runner and enables a persistent timer after the started ack" {
+    prepare_enrolled_machine
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+
+    # Directory 0700, request.json 0600 with exactly what the runner reads.
+    [ "$(stat -c %a "$OPENPATH_DECOMMISSION_DIR")" = "700" ]
+    [ "$(stat -c %a "$OPENPATH_DECOMMISSION_DIR/request.json")" = "600" ]
+    run python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["apiUrl"] == "https://api.example.test", data
+assert data["machineToken"] == sys.argv[2], data
+assert data["commandId"] == sys.argv[3], data
+' "$OPENPATH_DECOMMISSION_DIR/request.json" "$TOKEN" "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+
+    # The ack: started, no redirects, token on stdin only.
+    grep -qF 'curl url=https://api.example.test/api/machines/decommission/ack redirects=0' "$CALLS_LOG"
+    grep -qF "curl data={\"commandId\":\"$COMMAND_ID\",\"phase\":\"started\"}" "$CALLS_LOG"
+    grep -qF "Authorization: Bearer $TOKEN" "$CALLS_LOG"
+    if grep '^curl argv=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
+
+    # Runner copy.
+    [ -x "$OPENPATH_DECOMMISSION_DIR/run.sh" ]
+    cmp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
+
+    # Units: persistent files, not systemd-run.
+    local service="$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service"
+    local timer="$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer"
+    grep -qxF 'Type=oneshot' "$service"
+    grep -qxF "ExecStart=$OPENPATH_DECOMMISSION_DIR/run.sh" "$service"
+    grep -qxF 'OnActiveSec=60s' "$timer"
+    grep -qxF 'OnBootSec=2min' "$timer"
+    grep -qxF 'OnUnitActiveSec=1h' "$timer"
+    grep -qxF 'WantedBy=timers.target' "$timer"
+    if grep -q 'systemd-run' "$CALLS_LOG"; then false; fi
+
+    # Order: ack, then daemon-reload, then enable --now.
+    local ack reload enable
+    ack="$(line_of 'decommission/ack')"
+    reload="$(line_of 'systemctl daemon-reload')"
+    enable="$(line_of 'systemctl enable --now decommission-openpath.timer')"
+    [ -n "$ack" ] && [ -n "$reload" ] && [ -n "$enable" ]
+    [ "$ack" -lt "$reload" ]
+    [ "$reload" -lt "$enable" ]
+}
+
+@test "no timer enabled when the started ack is not 200" {
+    for code in 400 401 403 404 500 000; do
+        prepare_enrolled_machine
+        export CURL_STATUS="$code"
+        lib_run request_decommission "$COMMAND_ID"
+        [ "$status" -eq 1 ]
+        grep -q 'decommission/ack' "$CALLS_LOG"
+        assert_staging_absent
+    done
+}
+
+@test "no timer enabled when the started ack is 200 without success true" {
+    local body
+    for body in '{"success":false}' '<html>portal</html>' '{}' '"ok"' ''; do
+        prepare_enrolled_machine
+        export CURL_STATUS=200
+        export CURL_BODY="$body"
+        lib_run request_decommission "$COMMAND_ID"
+        [ "$status" -eq 1 ]
+        assert_staging_absent
+    done
+}
+
+@test "second run with same commandId does not rewrite units" {
+    prepare_enrolled_machine
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    local service="$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service"
+    local timer="$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer"
+    echo '# marker' >>"$service"
+    echo '# marker' >>"$timer"
+    echo '# marker' >>"$OPENPATH_DECOMMISSION_DIR/run.sh"
+    : >"$CALLS_LOG"
+
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    grep -qxF '# marker' "$service"
+    grep -qxF '# marker' "$timer"
+    grep -qxF '# marker' "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    # No new ack, no systemctl.
+    [ ! -s "$CALLS_LOG" ]
+}
+
+@test "a different commandId restages and acknowledges it" {
+    prepare_enrolled_machine
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    : >"$CALLS_LOG"
+    local other="223e4567-e89b-42d3-a456-426614174999"
+    lib_run request_decommission "$other"
+    [ "$status" -eq 0 ]
+    grep -qF "\"commandId\":\"$other\"" "$CALLS_LOG"
+    grep -qF "$other" "$OPENPATH_DECOMMISSION_DIR/request.json"
+}
+
+@test "refuses a symlinked /var/lib/openpath-decommission" {
+    prepare_enrolled_machine
+    local attacker="$TEST_TMP_DIR/attacker-dir"
+    mkdir -p "$attacker"
+    ln -s "$attacker" "$OPENPATH_DECOMMISSION_DIR"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 1 ]
+    # Nothing was written through the link and nothing was sent.
+    [ -z "$(ls -A "$attacker")" ]
+    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    [ -L "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "request.json is created fresh, never written into a pre-existing file" {
+    prepare_enrolled_machine
+    mkdir -p "$OPENPATH_DECOMMISSION_DIR"
+    echo old >"$TEST_TMP_DIR/hardlink-target"
+    ln "$TEST_TMP_DIR/hardlink-target" "$OPENPATH_DECOMMISSION_DIR/request.json"
+    chmod 644 "$OPENPATH_DECOMMISSION_DIR/request.json"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    [ "$(stat -c %a "$OPENPATH_DECOMMISSION_DIR/request.json")" = "600" ]
+    # The pre-existing inode (still reachable through the other link) is untouched.
+    [ "$(cat "$TEST_TMP_DIR/hardlink-target")" = "old" ]
+}
+
+@test "a failing systemctl enable rolls the staging back" {
+    prepare_enrolled_machine
+    export SYSTEMCTL_FAIL=1
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 1 ]
+    assert_staging_absent_after_enable_failure
+}
+
+assert_staging_absent_after_enable_failure() {
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/run.sh" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service" ]
+}
+
+@test "request_decommission does nothing without credentials, runner or a valid id" {
+    prepare_enrolled_machine
+    lib_run request_decommission "not-a-uuid"
+    [ "$status" -eq 1 ]
+
+    rm -f "${WHITELIST_URL_CONF:?}"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 1 ]
+
+    prepare_enrolled_machine
+    export OPENPATH_DECOMMISSION_RUNNER_SOURCE="$TEST_TMP_DIR/no-such-runner.sh"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 1 ]
+
+    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "a token outside the runner's accepted alphabet is never written" {
+    prepare_enrolled_machine
+    printf '%s\n' 'https://api.example.test/w/bad"token;x/whitelist.txt' >"$WHITELIST_URL_CONF"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 1 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "the api url falls back to the tokenized whitelist url" {
+    prepare_enrolled_machine
+    rm -f "${ETC_CONFIG_DIR:?}/api-url.conf"
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    grep -qF 'curl url=https://api.example.test/api/machines/decommission/ack' "$CALLS_LOG"
+}
+
+@test "process_decommission_directive stops the cycle only once the runner is scheduled" {
+    prepare_enrolled_machine
+    export CLIENT_CONFIG_BODY="{\"success\":true,\"decommission\":{\"commandId\":\"$COMMAND_ID\"}}"
+    lib_run process_decommission_directive
+    [ "$status" -eq 0 ]
+    [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+
+    # Next cycle: still the directive, already scheduled, still stop.
+    lib_run process_decommission_directive
+    [ "$status" -eq 0 ]
+
+    # Server rejects 'started': the cycle must continue with normal filtering.
+    prepare_enrolled_machine
+    export CURL_STATUS=403
+    lib_run process_decommission_directive
+    [ "$status" -eq 1 ]
+    assert_staging_absent
+
+    # No directive at all.
+    prepare_enrolled_machine
+    unset CURL_STATUS
+    export CLIENT_CONFIG_BODY='{"success":true,"captivePortalDomains":[]}'
+    lib_run process_decommission_directive
+    [ "$status" -eq 1 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "the update cycle asks for the directive before downloading the whitelist" {
+    local hook download
+    hook="$(grep -nF 'process_decommission_directive' "$UPDATE_SCRIPT" | grep -F '&&' | head -n 1 | cut -d: -f1)"
+    download="$(grep -nF 'if download_whitelist; then' "$UPDATE_SCRIPT" | head -n 1 | cut -d: -f1)"
+    [ -n "$hook" ] && [ -n "$download" ]
+    [ "$hook" -lt "$download" ]
+    grep -qF 'lib/decommission.sh' "$UPDATE_SCRIPT"
+}
+
+@test "build-deb ships lib/decommission.sh with the other libraries" {
+    [ -f "$PROJECT_DIR/linux/lib/decommission.sh" ]
+    run grep -nF 'cp "$LINUX_DIR/lib/"*.sh "$BUILD_DIR/usr/local/lib/openpath/lib/"' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+    [ "$status" -eq 0 ]
+}
+
+@test "unit names do not match the openpath-* names removed by postrm or uninstall.sh" {
+    local postrm="$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    local uninstall="$PROJECT_DIR/linux/uninstall.sh"
+    local name
+    for name in decommission-openpath.service decommission-openpath.timer; do
+        [[ "$name" != openpath-* ]]
+        if grep -qF "$name" "$postrm"; then false; fi
+        if grep -qF "$name" "$uninstall"; then false; fi
+    done
+    # Cleanup removes units by exact name: no glob over systemd units, and no
+    # glob that could swallow /var/lib/openpath-decommission.
+    if grep -E 'rm .*/etc/systemd/system/[^ ]*\*' "$postrm" "$uninstall"; then false; fi
+    if grep -E 'rm .*/var/lib/openpath[^ /]*\*' "$postrm" "$uninstall"; then false; fi
+    if grep -E 'rm .*/var/lib/openpath-' "$postrm" "$uninstall"; then false; fi
 }
