@@ -33,16 +33,23 @@ setup() {
     : >"$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer"
     write_request
 
-    # dpkg: package state comes from DPKG_STATUS (default: installed).
+    # dpkg-query: package state comes from DPKG_STATE (default: installed);
+    # "absent" mimics a package dpkg has never heard of (exit 1).
+    cat >"$FAKE_BIN/dpkg-query" <<'STUB'
+#!/bin/bash
+echo "dpkg-query $*" >>"$CALLS_LOG"
+state="${DPKG_STATE:-installed}"
+if [ "$state" = "absent" ]; then
+    echo "dpkg-query: no packages found matching openpath-dnsmasq" >&2
+    exit 1
+fi
+printf '%s' "$state"
+STUB
+    # dpkg --purge fallback: DPKG_PURGE_CODE (default 1 = fails).
     cat >"$FAKE_BIN/dpkg" <<'STUB'
 #!/bin/bash
 echo "dpkg $*" >>"$CALLS_LOG"
-status="${DPKG_STATUS:-install ok installed}"
-if [ "$status" = "absent" ]; then
-    exit 1
-fi
-echo "Package: openpath-dnsmasq"
-echo "Status: $status"
+exit "${DPKG_PURGE_CODE:-1}"
 STUB
     # apt-get: each call consumes the next code from the apt-codes file; "lock"
     # prints the real dpkg lock wording.
@@ -143,7 +150,7 @@ run_runner() {
 }
 
 @test "falls back to uninstall.sh --unattended otherwise" {
-    export DPKG_STATUS=absent
+    export DPKG_STATE=absent
     printf '#!/bin/bash\necho "uninstall.sh $*" >>"$CALLS_LOG"\n' >"$OPENPATH_DECOMMISSION_UNINSTALL"
     chmod +x "$OPENPATH_DECOMMISSION_UNINSTALL"
     run_runner
@@ -243,12 +250,98 @@ print(len(json.loads(line)['error']))")"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
 
-@test "a stale or rejected ack stops the retries and cleans up" {
+@test "a stale or rejected completed ack stops the retries and cleans up" {
+    export CURL_STATUS=403
+    run_runner
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^curl url=' "$CALLS_LOG")" -eq 1 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "a non-final failure keeps units and state when the failed ack is rejected" {
+    for code in 400 403 401; do
+        export CURL_STATUS="$code"
+        set_apt_codes 4
+        : >"$CALLS_LOG"
+        run_runner
+        [ "$status" -ne 0 ]
+        [ "$(grep -c '^curl url=' "$CALLS_LOG")" -eq 1 ]
+        [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+        [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+        [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service" ]
+        [ -f "$OPENPATH_DECOMMISSION_DIR/state.json" ]
+    done
+}
+
+@test "a rejected failed ack still ends at the final attempt" {
+    printf '{"attempt": 4, "uninstalled": false, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
     export CURL_STATUS=403
     set_apt_codes 4
     run_runner
-    [ "$(grep -c '^curl url=' "$CALLS_LOG")" -eq 1 ]
+    [ "$status" -ne 0 ]
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "half-installed and half-configured packages go through the purge path" {
+    for state in half-installed half-configured unpacked config-files triggers-pending; do
+        export DPKG_STATE="$state"
+        : >"$CALLS_LOG"
+        write_request
+        mkdir -p "$OPENPATH_DECOMMISSION_DIR" "$OPENPATH_DECOMMISSION_UNIT_DIR"
+        run_runner
+        [ "$status" -eq 0 ]
+        grep -qF 'apt-get purge -y openpath-dnsmasq' "$CALLS_LOG"
+        grep -qF '"phase": "completed"' "$CALLS_LOG"
+        [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+        # Re-create the runner for the next loop iteration (cleanup removes it).
+        mkdir -p "$OPENPATH_DECOMMISSION_DIR"
+        cp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
+        chmod +x "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    done
+}
+
+@test "falls back to dpkg --purge --force-remove-reinstreq when apt-get purge fails" {
+    export DPKG_STATE=half-installed DPKG_PURGE_CODE=0
+    set_apt_codes 100
+    run_runner
+    [ "$status" -eq 0 ]
+    grep -qF 'dpkg --purge --force-remove-reinstreq openpath-dnsmasq' "$CALLS_LOG"
+    grep -qF '"phase": "completed"' "$CALLS_LOG"
+}
+
+@test "reports failed when both apt-get purge and the dpkg fallback fail" {
+    export DPKG_STATE=half-installed DPKG_PURGE_CODE=2
+    set_apt_codes 100
+    run_runner
+    [ "$status" -ne 0 ]
+    grep -qF '"phase": "failed"' "$CALLS_LOG"
+    grep -qF 'dpkg --purge' "$CALLS_LOG"
+    [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+}
+
+@test "a dpkg lock failure does not trigger the dpkg fallback" {
+    set_apt_codes lock lock lock lock
+    run_runner
+    [ "$status" -ne 0 ]
+    ! grep -q '^dpkg --purge' "$CALLS_LOG"
+}
+
+@test "not installed and no uninstall.sh counts as already uninstalled" {
+    export DPKG_STATE=absent
+    run_runner
+    [ "$status" -eq 0 ]
+    ! grep -q '^apt-get' "$CALLS_LOG"
+    grep -qF '"phase": "completed"' "$CALLS_LOG"
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "not-installed dpkg state with uninstall.sh present still runs uninstall.sh" {
+    export DPKG_STATE=not-installed
+    printf '#!/bin/bash\necho "uninstall.sh $*" >>"$CALLS_LOG"\n' >"$OPENPATH_DECOMMISSION_UNINSTALL"
+    chmod +x "$OPENPATH_DECOMMISSION_UNINSTALL"
+    run_runner
+    [ "$status" -eq 0 ]
+    grep -qF 'uninstall.sh --unattended' "$CALLS_LOG"
 }
 
 @test "ack is tried three times 10 seconds apart" {

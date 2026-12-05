@@ -154,15 +154,19 @@ output_mentions_dpkg_lock() {
     grep -Eiq 'Could not get lock|Unable to acquire the dpkg|dpkg frontend lock|is another process using it' <<<"$1"
 }
 
+# Any dpkg state other than not-installed counts as installed: a purge that
+# failed partway leaves half-installed / half-configured / unpacked /
+# config-files, and those must be purged again, not routed to uninstall.sh
+# (usually already gone by then).
 package_installed() {
-    local status
-    status="$(LC_ALL=C dpkg -s "$PACKAGE_NAME" 2>/dev/null)" || return 1
-    grep -Eq '^Status: .* (installed|config-files)$' <<<"$status"
+    local state
+    state="$(LC_ALL=C dpkg-query -W -f='${db:Status-Status}' "$PACKAGE_NAME" 2>/dev/null)" || return 1
+    [[ -n "$state" && "$state" != "not-installed" ]]
 }
 
 # Prints a failure description and returns non-zero on failure.
 purge_package() {
-    local tries=0 output rc
+    local tries=0 output rc dpkg_output
     while true; do
         output="$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get purge -y "$PACKAGE_NAME" 2>&1)"
         rc=$?
@@ -179,7 +183,12 @@ purge_package() {
             sleep "$LOCK_RETRY_SECONDS"
             continue
         fi
-        echo "apt-get purge $PACKAGE_NAME exited $rc: $(tail -n 8 <<<"$output")"
+        # apt refuses packages in a reinstreq state (half-installed after a failed
+        # purge); dpkg can still force them out.
+        if dpkg_output="$(LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --purge --force-remove-reinstreq "$PACKAGE_NAME" 2>&1)"; then
+            return 0
+        fi
+        echo "apt-get purge $PACKAGE_NAME exited $rc: $(tail -n 5 <<<"$output") | dpkg --purge: $(tail -n 3 <<<"$dpkg_output")"
         return 1
     done
 }
@@ -283,7 +292,7 @@ main() {
         return 0
     fi
 
-    local prev_attempt uninstalled ack_only attempt final failure
+    local prev_attempt uninstalled ack_only attempt final failure uninstall_rc
     prev_attempt="$(read_state_field attempt)"
     uninstalled="$(read_state_field uninstalled)"
     ack_only="$(read_state_field ackOnlyFirings)"
@@ -314,11 +323,17 @@ main() {
 
     if package_installed; then
         failure="$(purge_package)"
+        uninstall_rc=$?
+    elif [[ ! -x "$UNINSTALL_SCRIPT" ]]; then
+        # Not installed and no uninstaller left: the machine is already clean.
+        log "package not installed and no uninstall.sh; treating as already uninstalled"
+        failure=""
+        uninstall_rc=0
     else
         failure="$(run_uninstall_script)"
+        uninstall_rc=$?
     fi
-    # shellcheck disable=SC2181
-    if [[ $? -eq 0 ]]; then
+    if [[ $uninstall_rc -eq 0 ]]; then
         write_state "$attempt" 1 0 || true
         send_ack completed 0 false "" || true
         if [[ "$ACK_RESULT" != "transient" ]]; then
@@ -336,7 +351,10 @@ main() {
         final=true
     fi
     send_ack failed "$attempt" "$final" "$failure" || true
-    if [[ "$final" == "true" || "$ACK_RESULT" == "stale" || "$ACK_RESULT" == "auth" ]]; then
+    # A rejected failed-ack (400/401/403) must not end the retries: a proxy, WAF
+    # or portal can answer those, and the machine may be half-uninstalled.
+    # Only the final attempt gives up.
+    if [[ "$final" == "true" ]]; then
         cleanup
     fi
     return 1
