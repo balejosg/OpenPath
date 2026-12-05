@@ -29,6 +29,88 @@
 
 set -eo pipefail
 
+# BEGIN openpath_restore_resolv_conf
+# Restores the system resolver once OpenPath's local dnsmasq is gone. Kept
+# byte-identical in linux/uninstall.sh, linux/debian-package/DEBIAN/postrm and
+# linux/libexec/openpath-decommission.sh: postrm and the decommission runner run
+# after the install tree is deleted, so they cannot source a shared copy
+# (tests/decommission.bats pins the three copies). Order: the systemd-resolved
+# stub when resolved runs, the symlink backup, the file backup, the network's
+# DHCP DNS (NetworkManager), the default gateway, and 8.8.8.8 last. On split-DNS
+# networks the captive portal only resolves through the network's own DNS, so a
+# public resolver comes last. A backup that only names OpenPath's own local
+# resolver (127.0.0.1 / ::1) is skipped. Never fails (safe under set -e).
+openpath_resolv_conf_usable() {
+    awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { found = 1 } END { exit !found }' "$1" 2>/dev/null
+}
+
+openpath_restore_resolv_conf() {
+    local resolv="${1:-/etc/resolv.conf}"
+    local state_dir="${2:-/var/lib/openpath}"
+    local stub="${3:-/run/systemd/resolve/stub-resolv.conf}"
+    local src="" link=0 target="" dns="" _
+
+    chattr -i "$resolv" 2>/dev/null || true
+
+    systemctl unmask systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl unmask systemd-resolved >/dev/null 2>&1 || true
+    systemctl enable systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl enable systemd-resolved >/dev/null 2>&1 || true
+    systemctl start systemd-resolved.socket >/dev/null 2>&1 || true
+    if systemctl start systemd-resolved >/dev/null 2>&1; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -f "$stub" ] && break
+            sleep 1
+        done
+    fi
+
+    if [ -f "$stub" ] && systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+        src="$stub"
+        link=1
+    fi
+    if [ -z "$src" ] && [ -f "$state_dir/resolv.conf.symlink.backup" ]; then
+        target="$(head -n 1 "$state_dir/resolv.conf.symlink.backup" 2>/dev/null || true)"
+        if [ -n "$target" ] && [ -f "$target" ] && openpath_resolv_conf_usable "$target"; then
+            src="$target"
+            link=1
+        fi
+    fi
+    if [ -z "$src" ] && [ -f "$state_dir/resolv.conf.backup" ] && openpath_resolv_conf_usable "$state_dir/resolv.conf.backup"; then
+        src="$state_dir/resolv.conf.backup"
+        link=0
+    fi
+
+    rm -f "$resolv" 2>/dev/null || true
+    if [ -n "$src" ]; then
+        if [ "$link" = "1" ] && ln -s "$src" "$resolv" 2>/dev/null; then
+            return 0
+        fi
+        # A bind-mounted resolv.conf (containers) cannot be replaced: write it in place.
+        if cat "$src" >"$resolv" 2>/dev/null; then
+            return 0
+        fi
+    fi
+
+    if command -v nmcli >/dev/null 2>&1; then
+        dns="$(nmcli dev show 2>/dev/null | awk '$1 ~ /^IP4\.DNS\[[0-9]+\]:$/ && $2 !~ /^(127\.0\.0\.1|0\.0\.0\.0)$/ { print $2; exit }' || true)"
+    fi
+    if [ -z "$dns" ]; then
+        dns="$(ip route 2>/dev/null | awk '$1 == "default" { print $3; exit }' || true)"
+    fi
+    if [ -z "$dns" ]; then
+        dns="8.8.8.8"
+    fi
+    {
+        echo "# Restored by OpenPath removal: network DNS first, public DNS last"
+        echo "nameserver $dns"
+        if [ "$dns" != "8.8.8.8" ]; then
+            echo "nameserver 8.8.8.8"
+        fi
+    } >"$resolv" 2>/dev/null || true
+    return 0
+}
+# END openpath_restore_resolv_conf
+
 # Verify root
 if [ "$EUID" -ne 0 ]; then
     echo "ERROR: Run with sudo"
@@ -135,72 +217,13 @@ get_fallback_dns() {
     echo "$dns"
 }
 
-# Step 1: Restore systemd-resolved first, before changing resolv.conf.
-echo "  Restoring systemd-resolved..."
-
-# Unmask in case older versions masked it.
-systemctl unmask systemd-resolved.socket 2>/dev/null || true
-systemctl unmask systemd-resolved 2>/dev/null || true
-
-# Enable socket first, then service.
-systemctl enable systemd-resolved.socket 2>/dev/null || true
-systemctl enable systemd-resolved 2>/dev/null || true
-
-# Start socket first, then service.
-systemctl start systemd-resolved.socket 2>/dev/null || true
-systemctl start systemd-resolved 2>/dev/null || true
-
-# Wait for systemd-resolved to create the stub (max 10 seconds).
-echo "  Waiting for systemd-resolved..."
-for _ in $(seq 1 10); do
-    if [ -f /run/systemd/resolve/stub-resolv.conf ]; then
-        echo "  ✓ systemd-resolved active"
-        break
-    fi
-    sleep 1
-done
-
-# Step 2: Restore resolv.conf.
-rm -f /etc/resolv.conf 2>/dev/null || true
-
-if systemctl is-active --quiet systemd-resolved; then
-    # systemd-resolved works: use its stub.
-    echo "  Using systemd-resolved stub..."
-    if ! ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf 2>/dev/null; then
-        echo "  ⚠ Could not recreate /etc/resolv.conf symlink; copying stub..."
-        cp /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-    fi
-elif [ -f /var/lib/openpath/resolv.conf.symlink.backup ]; then
-    # Try restoring symlink backup.
-    target=$(cat /var/lib/openpath/resolv.conf.symlink.backup)
-    if [ -f "$target" ]; then
-        echo "  Restoring symlink from backup..."
-        ln -sf "$target" /etc/resolv.conf
-    else
-        # Target does not exist; create resolv.conf with fallback DNS.
-        echo "  Backup target does not exist; using gateway DNS..."
-        FALLBACK_DNS=$(get_fallback_dns)
-        cat > /etc/resolv.conf << EOF
-# Restored by uninstall.sh (fallback)
-nameserver $FALLBACK_DNS
-nameserver 8.8.8.8
-EOF
-    fi
-elif [ -f /var/lib/openpath/resolv.conf.backup ]; then
-    # Restore file backup.
-    echo "  Restoring resolv.conf from backup..."
-    cp /var/lib/openpath/resolv.conf.backup /etc/resolv.conf
+# systemd-resolved stub -> symlink backup -> file backup -> DHCP DNS ->
+# gateway -> 8.8.8.8 (see openpath_restore_resolv_conf above).
+openpath_restore_resolv_conf /etc/resolv.conf /var/lib/openpath
+if [ -L /etc/resolv.conf ]; then
+    echo "  ✓ /etc/resolv.conf -> $(readlink /etc/resolv.conf)"
 else
-    # No backups: create resolv.conf with fallback DNS.
-    # Use gateway as primary DNS for captive portal compatibility.
-    echo "  No backups found; using gateway/DHCP DNS..."
-    FALLBACK_DNS=$(get_fallback_dns)
-    cat > /etc/resolv.conf << EOF
-# Restored by uninstall.sh (no previous backup)
-# Using gateway/DHCP DNS for captive portal compatibility
-nameserver $FALLBACK_DNS
-nameserver 8.8.8.8
-EOF
+    echo "  ✓ /etc/resolv.conf: $(awk '$1 == "nameserver" { printf "%s ", $2 }' /etc/resolv.conf 2>/dev/null)"
 fi
 
 echo "[5/7] Cleaning firewall..."

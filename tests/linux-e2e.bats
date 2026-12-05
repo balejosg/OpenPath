@@ -454,7 +454,10 @@ EOF
 }
 
 @test "linux uninstall restores resolv.conf with a copy fallback when symlink replacement is blocked" {
-    run grep -nF 'cp /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf' "$PROJECT_DIR/linux/uninstall.sh"
+    run grep -nF 'openpath_restore_resolv_conf /etc/resolv.conf /var/lib/openpath' "$PROJECT_DIR/linux/uninstall.sh"
+    [ "$status" -eq 0 ]
+    # The shared restore writes in place when the link cannot replace the file (bind mount).
+    run grep -nF 'if cat "$src" >"$resolv" 2>/dev/null; then' "$PROJECT_DIR/linux/uninstall.sh"
     [ "$status" -eq 0 ]
 }
 
@@ -866,6 +869,12 @@ EOF
 }
 
 @test "linux postrm purge survives a bind-mounted resolv.conf" {
-    run grep -nF 'if ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf' "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    # The shared restore never fails under set -e: a link that cannot replace the
+    # file falls back to writing it in place.
+    run grep -nF 'openpath_restore_resolv_conf /etc/resolv.conf /var/lib/openpath' "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    [ "$status" -eq 0 ]
+    run grep -nF 'if [ "$link" = "1" ] && ln -s "$src" "$resolv" 2>/dev/null; then' "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    [ "$status" -eq 0 ]
+    run grep -nF 'if cat "$src" >"$resolv" 2>/dev/null; then' "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
     [ "$status" -eq 0 ]
 }

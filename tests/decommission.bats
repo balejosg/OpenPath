@@ -24,7 +24,13 @@ setup() {
     export OPENPATH_DECOMMISSION_LOCK_RETRY_SECONDS=30
     export OPENPATH_DECOMMISSION_LOCK_MAX_RETRIES=3
     export OPENPATH_DECOMMISSION_ACK_RETRY_SECONDS=10
-    mkdir -p "$FAKE_BIN" "$OPENPATH_DECOMMISSION_DIR" "$OPENPATH_DECOMMISSION_UNIT_DIR"
+    # Resolver paths the runner may rescue after a failed purge: never the real ones.
+    export OPENPATH_DECOMMISSION_RESOLV_CONF="$TEST_TMP_DIR/etc/resolv.conf"
+    export OPENPATH_DECOMMISSION_AGENT_STATE_DIR="$TEST_TMP_DIR/var-lib-openpath"
+    export OPENPATH_DECOMMISSION_RESOLVED_STUB="$TEST_TMP_DIR/run/stub-resolv.conf"
+    mkdir -p "$FAKE_BIN" "$OPENPATH_DECOMMISSION_DIR" "$OPENPATH_DECOMMISSION_UNIT_DIR" \
+        "$TEST_TMP_DIR/etc" "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR"
+    printf 'nameserver 127.0.0.1\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
     : >"$CALLS_LOG"
 
     cp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
@@ -79,12 +85,41 @@ case "$code" in
         ;;
 esac
 STUB
+    # systemctl: start / is-active only succeed for units listed in SYSTEMCTL_ACTIVE.
     cat >"$FAKE_BIN/systemctl" <<'STUB'
 #!/bin/bash
 echo "systemctl $*" >>"$CALLS_LOG"
 if [ -n "${SYSTEMCTL_FAIL:-}" ] && [ "$1" = "enable" ]; then
     exit 1
 fi
+case "$1" in
+    start | is-active)
+        unit="${!#}"
+        case " ${SYSTEMCTL_ACTIVE:-} " in
+            *" $unit "*) exit 0 ;;
+        esac
+        exit 3
+        ;;
+esac
+STUB
+    # nmcli prints NMCLI_DNS as the first IP4.DNS; ip route prints IP_GATEWAY.
+    cat >"$FAKE_BIN/nmcli" <<'STUB'
+#!/bin/bash
+echo "GENERAL.DEVICE:                         eth0"
+if [ -n "${NMCLI_DNS:-}" ]; then
+    echo "IP4.DNS[1]:                             $NMCLI_DNS"
+fi
+STUB
+    cat >"$FAKE_BIN/ip" <<'STUB'
+#!/bin/bash
+if [ -n "${IP_GATEWAY:-}" ]; then
+    echo "default via $IP_GATEWAY dev eth0 proto dhcp metric 100"
+fi
+echo "10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.20"
+STUB
+    cat >"$FAKE_BIN/chattr" <<'STUB'
+#!/bin/bash
+echo "chattr $*" >>"$CALLS_LOG"
 STUB
     cat >"$FAKE_BIN/sleep" <<'STUB'
 #!/bin/bash
@@ -442,6 +477,157 @@ print(len(json.loads(line)['error']))")"
     if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
     if grep -qF '"phase": "completed"' "$CALLS_LOG"; then false; fi
     grep -qF '"phase": "failed"' "$CALLS_LOG"
+}
+
+################################################################################
+# Resolver restore shared by uninstall.sh, postrm and the runner
+################################################################################
+
+POSTRM="$BATS_TEST_DIRNAME/../linux/debian-package/DEBIAN/postrm"
+UNINSTALL_SH="$BATS_TEST_DIRNAME/../linux/uninstall.sh"
+
+extract_restore_block() {
+    sed -n '/^# BEGIN openpath_restore_resolv_conf$/,/^# END openpath_restore_resolv_conf$/p' "$1"
+}
+
+# Runs openpath_restore_resolv_conf (the postrm copy) against the sandbox paths.
+run_restore() {
+    extract_restore_block "$POSTRM" >"$TEST_TMP_DIR/restore.sh"
+    [ -s "$TEST_TMP_DIR/restore.sh" ]
+    cat >"$TEST_TMP_DIR/restore-driver.sh" <<'DRIVER'
+#!/bin/bash
+set -e
+source "$TEST_TMP_DIR/restore.sh"
+openpath_restore_resolv_conf "$OPENPATH_DECOMMISSION_RESOLV_CONF" "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR" "$OPENPATH_DECOMMISSION_RESOLVED_STUB"
+echo "restore-done"
+DRIVER
+    chmod +x "$TEST_TMP_DIR/restore-driver.sh"
+    run "$TEST_TMP_DIR/restore-driver.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"restore-done"* ]]
+}
+
+resolv_nameservers() {
+    awk '$1 == "nameserver" { print $2 }' "$OPENPATH_DECOMMISSION_RESOLV_CONF" | paste -sd ' ' -
+}
+
+@test "the resolver restore block is identical in uninstall.sh, postrm and the runner" {
+    local reference
+    reference="$(extract_restore_block "$POSTRM")"
+    [ -n "$reference" ]
+    [[ "$reference" == *"openpath_restore_resolv_conf() {"* ]]
+    [ "$(extract_restore_block "$UNINSTALL_SH")" = "$reference" ]
+    [ "$(extract_restore_block "$RUNNER_SOURCE")" = "$reference" ]
+}
+
+@test "postrm and uninstall.sh restore the resolver before deleting /var/lib/openpath and its backups" {
+    local file call wipe
+    for file in "$POSTRM" "$UNINSTALL_SH"; do
+        call="$(grep -n '^ *openpath_restore_resolv_conf /etc/resolv.conf /var/lib/openpath$' "$file" | head -n 1 | cut -d: -f1)"
+        wipe="$(grep -n '^ *rm -rf /var/lib/openpath$' "$file" | head -n 1 | cut -d: -f1)"
+        [ -n "$call" ]
+        [ -n "$wipe" ]
+        [ "$call" -lt "$wipe" ]
+    done
+    # The old public-DNS-only fallback is gone from postrm.
+    if grep -qF 'nameserver 8.8.4.4' "$POSTRM"; then false; fi
+}
+
+@test "restore links the systemd-resolved stub when resolved runs" {
+    export SYSTEMCTL_ACTIVE="systemd-resolved"
+    mkdir -p "$(dirname "$OPENPATH_DECOMMISSION_RESOLVED_STUB")"
+    printf 'nameserver 127.0.0.53\n' >"$OPENPATH_DECOMMISSION_RESOLVED_STUB"
+    printf '/somewhere/else\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.symlink.backup"
+    run_restore
+    [ -L "$OPENPATH_DECOMMISSION_RESOLV_CONF" ]
+    [ "$(readlink "$OPENPATH_DECOMMISSION_RESOLV_CONF")" = "$OPENPATH_DECOMMISSION_RESOLVED_STUB" ]
+    grep -qF 'chattr -i' "$CALLS_LOG"
+}
+
+@test "restore relinks the symlink backup when resolved does not run" {
+    local target="$TEST_TMP_DIR/run/NetworkManager/resolv.conf"
+    mkdir -p "$(dirname "$target")"
+    printf 'nameserver 10.77.0.53\n' >"$target"
+    printf '%s\n' "$target" >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.symlink.backup"
+    printf 'nameserver 192.0.2.99\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.backup"
+    run_restore
+    [ "$(readlink "$OPENPATH_DECOMMISSION_RESOLV_CONF")" = "$target" ]
+}
+
+@test "restore copies a usable file backup" {
+    printf 'search school.lan\nnameserver 10.77.0.53\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.backup"
+    run_restore
+    [ ! -L "$OPENPATH_DECOMMISSION_RESOLV_CONF" ]
+    [ "$(resolv_nameservers)" = "10.77.0.53" ]
+    grep -qx 'search school.lan' "$OPENPATH_DECOMMISSION_RESOLV_CONF"
+}
+
+@test "restore skips a backup that only names OpenPath's local resolver and uses the DHCP DNS first" {
+    # configure_resolv_conf re-runs on every package configure and can back up its own file.
+    printf '# Generado por openpath\nnameserver 127.0.0.1\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.backup"
+    export NMCLI_DNS="10.77.0.53"
+    export IP_GATEWAY="10.77.0.1"
+    run_restore
+    [ "$(resolv_nameservers)" = "10.77.0.53 8.8.8.8" ]
+}
+
+@test "restore falls back to the default gateway, then to 8.8.8.8 last" {
+    export IP_GATEWAY="10.77.0.1"
+    run_restore
+    [ "$(resolv_nameservers)" = "10.77.0.1 8.8.8.8" ]
+
+    unset IP_GATEWAY
+    printf 'nameserver 127.0.0.1\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
+    run_restore
+    [ "$(resolv_nameservers)" = "8.8.8.8" ]
+}
+
+@test "restore writes in place when resolv.conf cannot be replaced (bind mount)" {
+    if [ "$(id -u)" -eq 0 ]; then
+        skip "root ignores directory permissions"
+    fi
+    printf 'nameserver 10.77.0.53\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.backup"
+    chmod 0555 "$TEST_TMP_DIR/etc"
+    run_restore
+    chmod 0755 "$TEST_TMP_DIR/etc"
+    [ ! -L "$OPENPATH_DECOMMISSION_RESOLV_CONF" ]
+    [ "$(resolv_nameservers)" = "10.77.0.53" ]
+}
+
+@test "a failed purge that left DNS on a dead local resolver restores DNS before the failed ack" {
+    set_apt_codes 1
+    export IP_GATEWAY="10.77.0.1"
+    run_runner
+    [ "$status" -ne 0 ]
+    [ "$(resolv_nameservers)" = "10.77.0.1 8.8.8.8" ]
+    grep -qF '"phase": "failed"' "$CALLS_LOG"
+    [ "$(line_of 'systemctl is-active --quiet dnsmasq')" -lt "$(line_of 'curl url=')" ]
+}
+
+@test "a failed purge leaves DNS alone while the local resolver still runs" {
+    set_apt_codes 1
+    export SYSTEMCTL_ACTIVE="dnsmasq"
+    export IP_GATEWAY="10.77.0.1"
+    run_runner
+    [ "$status" -ne 0 ]
+    [ "$(resolv_nameservers)" = "127.0.0.1" ]
+    grep -qF '"phase": "failed"' "$CALLS_LOG"
+}
+
+@test "a failed purge leaves a usable resolver alone" {
+    set_apt_codes 1
+    export IP_GATEWAY="10.77.0.1"
+    printf 'nameserver 10.77.0.53\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
+    run_runner
+    [ "$status" -ne 0 ]
+    [ "$(resolv_nameservers)" = "10.77.0.53" ]
+}
+
+@test "a successful purge leaves the resolver to the package's postrm" {
+    export IP_GATEWAY="10.77.0.1"
+    run_runner
+    [ "$status" -eq 0 ]
+    [ "$(resolv_nameservers)" = "127.0.0.1" ]
 }
 
 ################################################################################

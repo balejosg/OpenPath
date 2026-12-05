@@ -41,6 +41,8 @@
 #   OPENPATH_DECOMMISSION_UNINSTALL        uninstall.sh path (non-package installs)
 #   OPENPATH_DECOMMISSION_LOCK_RETRY_SECONDS / _LOCK_MAX_RETRIES  dpkg lock wait
 #   OPENPATH_DECOMMISSION_ACK_RETRY_SECONDS                      ack retry gap
+#   OPENPATH_DECOMMISSION_RESOLV_CONF / _AGENT_STATE_DIR / _RESOLVED_STUB
+#                                          resolver rescue paths after a failure
 ################################################################################
 
 set -uo pipefail
@@ -66,6 +68,108 @@ API_URL=""
 MACHINE_TOKEN=""
 COMMAND_ID=""
 ACK_RESULT=""
+
+RESOLV_CONF="${OPENPATH_DECOMMISSION_RESOLV_CONF:-/etc/resolv.conf}"
+AGENT_STATE_DIR="${OPENPATH_DECOMMISSION_AGENT_STATE_DIR:-/var/lib/openpath}"
+RESOLVED_STUB="${OPENPATH_DECOMMISSION_RESOLVED_STUB:-/run/systemd/resolve/stub-resolv.conf}"
+
+# BEGIN openpath_restore_resolv_conf
+# Restores the system resolver once OpenPath's local dnsmasq is gone. Kept
+# byte-identical in linux/uninstall.sh, linux/debian-package/DEBIAN/postrm and
+# linux/libexec/openpath-decommission.sh: postrm and the decommission runner run
+# after the install tree is deleted, so they cannot source a shared copy
+# (tests/decommission.bats pins the three copies). Order: the systemd-resolved
+# stub when resolved runs, the symlink backup, the file backup, the network's
+# DHCP DNS (NetworkManager), the default gateway, and 8.8.8.8 last. On split-DNS
+# networks the captive portal only resolves through the network's own DNS, so a
+# public resolver comes last. A backup that only names OpenPath's own local
+# resolver (127.0.0.1 / ::1) is skipped. Never fails (safe under set -e).
+openpath_resolv_conf_usable() {
+    awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { found = 1 } END { exit !found }' "$1" 2>/dev/null
+}
+
+openpath_restore_resolv_conf() {
+    local resolv="${1:-/etc/resolv.conf}"
+    local state_dir="${2:-/var/lib/openpath}"
+    local stub="${3:-/run/systemd/resolve/stub-resolv.conf}"
+    local src="" link=0 target="" dns="" _
+
+    chattr -i "$resolv" 2>/dev/null || true
+
+    systemctl unmask systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl unmask systemd-resolved >/dev/null 2>&1 || true
+    systemctl enable systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl enable systemd-resolved >/dev/null 2>&1 || true
+    systemctl start systemd-resolved.socket >/dev/null 2>&1 || true
+    if systemctl start systemd-resolved >/dev/null 2>&1; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -f "$stub" ] && break
+            sleep 1
+        done
+    fi
+
+    if [ -f "$stub" ] && systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+        src="$stub"
+        link=1
+    fi
+    if [ -z "$src" ] && [ -f "$state_dir/resolv.conf.symlink.backup" ]; then
+        target="$(head -n 1 "$state_dir/resolv.conf.symlink.backup" 2>/dev/null || true)"
+        if [ -n "$target" ] && [ -f "$target" ] && openpath_resolv_conf_usable "$target"; then
+            src="$target"
+            link=1
+        fi
+    fi
+    if [ -z "$src" ] && [ -f "$state_dir/resolv.conf.backup" ] && openpath_resolv_conf_usable "$state_dir/resolv.conf.backup"; then
+        src="$state_dir/resolv.conf.backup"
+        link=0
+    fi
+
+    rm -f "$resolv" 2>/dev/null || true
+    if [ -n "$src" ]; then
+        if [ "$link" = "1" ] && ln -s "$src" "$resolv" 2>/dev/null; then
+            return 0
+        fi
+        # A bind-mounted resolv.conf (containers) cannot be replaced: write it in place.
+        if cat "$src" >"$resolv" 2>/dev/null; then
+            return 0
+        fi
+    fi
+
+    if command -v nmcli >/dev/null 2>&1; then
+        dns="$(nmcli dev show 2>/dev/null | awk '$1 ~ /^IP4\.DNS\[[0-9]+\]:$/ && $2 !~ /^(127\.0\.0\.1|0\.0\.0\.0)$/ { print $2; exit }' || true)"
+    fi
+    if [ -z "$dns" ]; then
+        dns="$(ip route 2>/dev/null | awk '$1 == "default" { print $3; exit }' || true)"
+    fi
+    if [ -z "$dns" ]; then
+        dns="8.8.8.8"
+    fi
+    {
+        echo "# Restored by OpenPath removal: network DNS first, public DNS last"
+        echo "nameserver $dns"
+        if [ "$dns" != "8.8.8.8" ]; then
+            echo "nameserver 8.8.8.8"
+        fi
+    } >"$resolv" 2>/dev/null || true
+    return 0
+}
+# END openpath_restore_resolv_conf
+
+# A purge that failed partway can leave resolv.conf on OpenPath's local
+# resolver with dnsmasq already stopped: the PC then has no DNS at all, so
+# neither the failed ack nor a captive-portal login gets through. Restore the
+# resolver the way the package removal does. A usable resolv.conf or a running
+# dnsmasq is left alone (the PC still filters and resolves).
+rescue_dns_after_failure() {
+    if openpath_resolv_conf_usable "$RESOLV_CONF"; then
+        return 0
+    fi
+    if systemctl is-active --quiet dnsmasq 2>/dev/null; then
+        return 0
+    fi
+    log "resolv.conf points at a stopped local resolver; restoring the system resolver"
+    openpath_restore_resolv_conf "$RESOLV_CONF" "$AGENT_STATE_DIR" "$RESOLVED_STUB"
+}
 
 log() {
     echo "openpath-decommission: $*" >&2
@@ -367,6 +471,7 @@ main() {
 
     failure="$(sanitize_error "$failure")"
     log "attempt $attempt failed: $failure"
+    rescue_dns_after_failure || true
     final=false
     if [[ $attempt -ge $MAX_ATTEMPTS ]]; then
         final=true
