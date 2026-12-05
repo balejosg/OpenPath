@@ -770,7 +770,7 @@ EOF
     run grep -nF 'runtime\browser-policy-spec.json' "$PROJECT_DIR/windows/lib/install/Installer.Staging.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF 'zip -r -q "$PACKAGE_NAME" windows/ runtime/ VERSION' "$PROJECT_DIR/.github/workflows/release-scripts.yml"
+    run grep -nF 'find windows runtime VERSION -print | LC_ALL=C sort | zip -X -q "$PACKAGE_NAME" -@' "$PROJECT_DIR/.github/workflows/release-scripts.yml"
     [ "$status" -eq 0 ]
 }
 

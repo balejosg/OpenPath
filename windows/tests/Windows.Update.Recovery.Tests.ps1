@@ -386,6 +386,7 @@ Export-ModuleMember -Function *
                 -Value @(
                 'function Invoke-OpenPathWatchdogChecks { }',
                 'function Get-OpenPathOpenClassroomPosture { [pscustomobject]@{ ClassroomDisabled = $false; PortalModeActive = $false; FirewallActive = $false; DnsPinned = $false; Findings = @() } }',
+                'function Get-OpenPathAppLockerEditionPosture { }',
                 'function Merge-OpenPathReasonCodes { }',
                 'function Invoke-OpenPathOpenClassroomPostureRepair { }',
                 'function Clear-OpenPathOpenClassroomPostureState { }',
