@@ -4,6 +4,7 @@ $script:OpenPathUpdateRuntimeSessionInitialized = $false
 $script:OpenPathUpdateRuntimeRoot = ''
 . (Join-Path $PSScriptRoot 'internal\WindowsRoot.ps1')
 . (Join-Path $PSScriptRoot 'internal\Common.MachineToken.ps1')
+. (Join-Path $PSScriptRoot 'internal\Decommission.ps1')
 . (Join-Path $PSScriptRoot 'internal\RuntimeDependency.Worker.ps1')
 
 function Import-OpenPathUpdateRuntimeHelper {
@@ -148,7 +149,9 @@ function Sync-OpenPathMachineClientConfig {
     .DESCRIPTION
     Requires both apiUrl and a machine token in the whitelist URL. When the remote captivePortalDomains list
     differs from the locally persisted list, the local config is updated on disk. Silently skips on network
-    or API errors to avoid blocking the update cycle.
+    or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
+    DecommissionCommandId (the server's decommission directive, or $null; only a positive 200 response
+    carries one, so a 401/403, a timeout or a portal page never yields it).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][PSCustomObject]$Config)
@@ -164,8 +167,10 @@ function Sync-OpenPathMachineClientConfig {
     }
     $machineToken = Get-OpenPathMachineTokenFromWhitelistUrl -WhitelistUrl $whitelistUrl
 
+    $decommissionCommandId = $null
+
     if (-not $apiUrl -or -not $machineToken) {
-        return $Config
+        return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $null }
     }
 
     try {
@@ -180,8 +185,10 @@ function Sync-OpenPathMachineClientConfig {
             -ErrorAction Stop
 
         if (-not $response -or ($response.PSObject.Properties['success'] -and -not [bool]$response.success)) {
-            return $Config
+            return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $null }
         }
+
+        $decommissionCommandId = Get-OpenPathDecommissionDirective -Response $response
 
         $responseDomains = @()
         if ($response.PSObject.Properties['captivePortalDomains']) {
@@ -197,7 +204,7 @@ function Sync-OpenPathMachineClientConfig {
         $currentDomains = Normalize-OpenPathMachineClientConfigDomains -Domains $configDomains
 
         if (($incomingDomains -join "`n") -eq ($currentDomains -join "`n")) {
-            return $Config
+            return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
         if ($Config.PSObject.Properties['captivePortalDomains']) {
@@ -207,14 +214,14 @@ function Sync-OpenPathMachineClientConfig {
             $Config | Add-Member -MemberType NoteProperty -Name 'captivePortalDomains' -Value @($incomingDomains) -Force
         }
 
-        Set-OpenPathConfig -Config $Config
+        Set-OpenPathConfig -Config $Config | Out-Null
         Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
     }
     catch {
         Write-OpenPathLog "Machine client config sync skipped: $_" -Level WARN
     }
 
-    return $Config
+    return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
 }
 
 function Invoke-OpenPathCaptivePortalImmediateReconcile {
@@ -861,8 +868,27 @@ function Invoke-OpenPathUpdateCycle {
             & $writeUpdateStage 'enrollment'
 
             $config = Get-OpenPathConfig
-            $config = Sync-OpenPathMachineClientConfig -Config $config
+            $clientConfigResult = Sync-OpenPathMachineClientConfig -Config $config
+            $config = $clientConfigResult.Config
             & $writeUpdateStage 'config-sync'
+            if ($clientConfigResult.DecommissionCommandId) {
+                $decommissionOutcome = ''
+                try {
+                    $decommissionOutcome = Invoke-OpenPathDecommissionRequest `
+                        -Config $config `
+                        -CommandId ([string]$clientConfigResult.DecommissionCommandId) `
+                        -OpenPathRoot $OpenPathRoot
+                }
+                catch {
+                    $decommissionOutcome = 'error'
+                    Write-OpenPathLog "Decommission request could not be staged: $($_.Exception.Message)" -Level ERROR
+                }
+                Write-OpenPathLog "Decommission directive outcome: $decommissionOutcome"
+                if ($decommissionOutcome -in @('scheduled', 'already-scheduled')) {
+                    # The detached runner takes over; applying a whitelist now would only fight it.
+                    return 0
+                }
+            }
             $portalActiveState = Write-OpenPathUpdatePortalActiveState `
                 -OpenPathRoot $OpenPathRoot `
                 -TriggerSource $TriggerSource

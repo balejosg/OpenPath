@@ -774,3 +774,539 @@ exit $UninstallerExit
         }
     }
 }
+
+# Agent side of the decommission: directive parsing, capability check, hardened
+# directory and runner staging. Everything Windows-only (ACL cmdlets, scheduled
+# tasks) is stubbed or mocked; the filesystem work runs for real inside $TestDrive.
+
+Describe "Decommission directive on the agent" {
+    BeforeAll {
+        Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1') -Force
+
+        # Module-scope stubs so Pester can mock commands that only exist on Windows.
+        InModuleScope Update.Runtime {
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            function script:Set-OpenPathConfig { param([PSCustomObject]$Config) }
+            function script:Get-ScheduledTask { param([string]$TaskName, [string]$TaskPath) }
+            function script:Unregister-ScheduledTask { param([string]$TaskName) }
+            function script:New-ScheduledTaskAction { param([string]$Execute, [string]$Argument, [string]$WorkingDirectory) }
+            function script:New-ScheduledTaskTrigger { param([switch]$Once, [switch]$AtStartup, $At, $RepetitionInterval) }
+            function script:New-ScheduledTaskPrincipal { param([string]$UserId, [string]$LogonType, [string]$RunLevel) }
+            function script:New-ScheduledTaskSettingsSet { param([string]$MultipleInstances, [switch]$StartWhenAvailable, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries) }
+            function script:Register-ScheduledTask { param([string]$TaskName, [string]$TaskPath, $Action, $Trigger, $Principal, $Settings, [switch]$Force) }
+        }
+
+        $script:IsWindowsHost = ($PSVersionTable.PSEdition -eq 'Desktop') -or ((Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -eq $true)
+        $script:IsElevatedWindows = $false
+        if ($script:IsWindowsHost) {
+            $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+            $script:IsElevatedWindows = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        }
+        $script:CommandId = '3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b'
+    }
+
+    Context "Get-OpenPathDecommissionDirective" {
+        It "returns null for <Name>" -ForEach @(
+            @{ Name = 'null'; Json = $null }
+            @{ Name = 'success=false with a directive'; Json = '{"success":false,"decommission":{"commandId":"3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b"}}' }
+            @{ Name = 'a response without decommission'; Json = '{"success":true,"captivePortalDomains":[]}' }
+            @{ Name = 'a null decommission'; Json = '{"success":true,"decommission":null}' }
+            @{ Name = 'a non-uuid commandId'; Json = '{"success":true,"decommission":{"commandId":"not-a-uuid"}}' }
+            @{ Name = 'a uuid that is not v4'; Json = '{"success":true,"decommission":{"commandId":"3f2b8a52-6f1e-1c7d-9a0b-1c2d3e4f5a6b"}}' }
+            @{ Name = 'an HTML string'; Json = '"<html><body>Login to the network</body></html>"' }
+        ) {
+            $response = $null
+            if ($null -ne $Json) { $response = $Json | ConvertFrom-Json }
+            InModuleScope Update.Runtime -Parameters @{ Response = $response } {
+                param($Response)
+                Get-OpenPathDecommissionDirective -Response $Response | Should -BeNullOrEmpty
+            }
+        }
+
+        It "returns the commandId for a valid directive" {
+            $response = '{"success":true,"captivePortalDomains":[],"decommission":{"commandId":"3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b"}}' | ConvertFrom-Json
+            InModuleScope Update.Runtime -Parameters @{ Response = $response } {
+                param($Response)
+                Get-OpenPathDecommissionDirective -Response $Response | Should -Be '3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b'
+            }
+        }
+    }
+
+    Context "Test-OpenPathDecommissionCapableUninstaller" {
+        It "is true for the shipped uninstaller" {
+            $shipped = Join-Path (Join-Path $PSScriptRoot '..') 'Uninstall-OpenPath.ps1'
+            Copy-Item -LiteralPath $shipped -Destination (Join-Path $TestDrive 'Uninstall-OpenPath.ps1') -Force
+            InModuleScope Update.Runtime -Parameters @{ Root = $TestDrive } {
+                param($Root)
+                Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Root | Should -BeTrue
+            }
+        }
+
+        It "is false for an uninstaller without -Decommission, a missing one and a syntax error" {
+            $legacyRoot = Join-Path $TestDrive 'legacy'
+            $brokenRoot = Join-Path $TestDrive 'broken'
+            New-Item -ItemType Directory -Path $legacyRoot, $brokenRoot | Out-Null
+            Set-Content -LiteralPath (Join-Path $legacyRoot 'Uninstall-OpenPath.ps1') -Value 'param([switch]$KeepAcrylic)'
+            Set-Content -LiteralPath (Join-Path $brokenRoot 'Uninstall-OpenPath.ps1') -Value 'param([switch]$Decommission) function {{{'
+            InModuleScope Update.Runtime -Parameters @{ Legacy = $legacyRoot; Broken = $brokenRoot; Missing = (Join-Path $TestDrive 'missing') } {
+                param($Legacy, $Broken, $Missing)
+                Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Legacy | Should -BeFalse
+                Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Broken | Should -BeFalse
+                Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Missing | Should -BeFalse
+            }
+        }
+    }
+
+    Context "Initialize-OpenPathDecommissionDirectory" {
+        BeforeEach {
+            $script:Work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $script:Work | Out-Null
+        }
+
+        It "replaces a junction without following it" {
+            $victim = Join-Path $script:Work 'victim'
+            New-Item -ItemType Directory -Path $victim | Out-Null
+            Set-Content -LiteralPath (Join-Path $victim 'keep.txt') -Value 'precious'
+            $link = Join-Path $script:Work 'OpenPath-Decommission'
+            $linkType = if ($script:IsWindowsHost) { 'Junction' } else { 'SymbolicLink' }
+            New-Item -ItemType $linkType -Path $link -Target $victim | Out-Null
+
+            InModuleScope Update.Runtime -Parameters @{ Path = $link } {
+                param($Path)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl {}
+                Mock Get-OpenPathDecommissionAclSummary {
+                    [pscustomobject]@{ OwnerSid = 'S-1-5-32-544'; IsProtected = $true; Rules = @(
+                            [pscustomobject]@{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $false },
+                            [pscustomobject]@{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }) }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeTrue
+            }
+
+            (Get-Item -LiteralPath $link -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint | Should -Be 0
+            Test-Path -LiteralPath (Join-Path $victim 'keep.txt') | Should -BeTrue
+            (Get-Content -LiteralPath (Join-Path $victim 'keep.txt') -Raw).Trim() | Should -Be 'precious'
+            @(Get-ChildItem -LiteralPath $link -Force).Count | Should -Be 0
+        }
+
+        It "replaces a pre-existing directory owned by a standard user" {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            New-Item -ItemType Directory -Path (Join-Path $path 'runner') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $path 'runner\planted.ps1') -Value 'evil'
+            Set-Content -LiteralPath (Join-Path $path 'request.json') -Value '{}'
+
+            InModuleScope Update.Runtime -Parameters @{ Path = $path } {
+                param($Path)
+                $script:Applied = $false
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl { $script:Applied = $true }
+                Mock Get-OpenPathDecommissionAclSummary {
+                    if (-not $script:Applied) {
+                        return [pscustomobject]@{ OwnerSid = 'S-1-5-21-1111-2222-3333-1001'; IsProtected = $false; Rules = @() }
+                    }
+                    [pscustomobject]@{ OwnerSid = 'S-1-5-32-544'; IsProtected = $true; Rules = @(
+                            [pscustomobject]@{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $false },
+                            [pscustomobject]@{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }) }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeTrue
+            }
+
+            Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
+            @(Get-ChildItem -LiteralPath $path -Force).Count | Should -Be 0
+        }
+
+        It "keeps the contents of a directory already owned by Administrators" {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            New-Item -ItemType Directory -Path $path | Out-Null
+            Set-Content -LiteralPath (Join-Path $path 'state.json') -Value '{"attempt":2}'
+
+            InModuleScope Update.Runtime -Parameters @{ Path = $path } {
+                param($Path)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl {}
+                Mock Get-OpenPathDecommissionAclSummary {
+                    [pscustomobject]@{ OwnerSid = 'S-1-5-32-544'; IsProtected = $true; Rules = @(
+                            [pscustomobject]@{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $false },
+                            [pscustomobject]@{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }) }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeTrue
+            }
+
+            Test-Path -LiteralPath (Join-Path $path 'state.json') | Should -BeTrue
+        }
+
+        It "applies owner S-1-5-32-544 and full control for only S-1-5-18 and S-1-5-32-544, protected" {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            InModuleScope Update.Runtime -Parameters @{ Path = $path } {
+                param($Path)
+                $script:Call = $null
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl { $script:Call = @{ OwnerSid = $OwnerSid; Sids = @($FullControlSids) } }
+                Mock Get-OpenPathDecommissionAclSummary {
+                    [pscustomobject]@{ OwnerSid = $script:Call.OwnerSid; IsProtected = $true; Rules = @(
+                            foreach ($sid in $script:Call.Sids) { [pscustomobject]@{ Sid = $sid; Type = 'Allow'; Rights = 2032127; IsInherited = $false } }) }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeTrue
+                $script:Call.OwnerSid | Should -Be 'S-1-5-32-544'
+                (@($script:Call.Sids) | Sort-Object) -join '|' | Should -Be 'S-1-5-18|S-1-5-32-544'
+            }
+        }
+
+        It "returns false when the re-read ACL does not match exactly (<Name>)" -ForEach @(
+            @{ Name = 'extra Users entry'; Owner = 'S-1-5-32-544'; Protected = $true; Extra = @{ Sid = 'S-1-5-32-545'; Type = 'Allow'; Rights = 2032127; IsInherited = $false } }
+            @{ Name = 'inheritance not cut'; Owner = 'S-1-5-32-544'; Protected = $false; Extra = $null }
+            @{ Name = 'wrong owner'; Owner = 'S-1-5-21-1-2-3-1001'; Protected = $true; Extra = $null }
+            @{ Name = 'inherited entry'; Owner = 'S-1-5-32-544'; Protected = $true; Extra = @{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $true } }
+            @{ Name = 'reduced rights'; Owner = 'S-1-5-32-544'; Protected = $true; Extra = @{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 1179817; IsInherited = $false } }
+        ) {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            InModuleScope Update.Runtime -Parameters @{ Path = $path; Owner = $Owner; Protected = $Protected; Extra = $Extra } {
+                param($Path, $Owner, $Protected, $Extra)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl {}
+                Mock Get-OpenPathDecommissionAclSummary {
+                    $rules = @(
+                        [pscustomobject]@{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }
+                    )
+                    if ($Extra -and $Extra.Sid -eq 'S-1-5-32-544') { $rules += [pscustomobject]$Extra }
+                    else {
+                        $rules += [pscustomobject]@{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }
+                        if ($Extra) { $rules += [pscustomobject]$Extra }
+                    }
+                    [pscustomobject]@{ OwnerSid = $Owner; IsProtected = $Protected; Rules = $rules }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeFalse
+            }
+        }
+
+        It "returns false when something was planted in the freshly created directory" {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            InModuleScope Update.Runtime -Parameters @{ Path = $path } {
+                param($Path)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathDecommissionDirectoryAcl { Set-Content -LiteralPath (Join-Path $Path 'planted') -Value 'x' }
+                Mock Get-OpenPathDecommissionAclSummary {
+                    [pscustomobject]@{ OwnerSid = 'S-1-5-32-544'; IsProtected = $true; Rules = @(
+                            [pscustomobject]@{ Sid = 'S-1-5-18'; Type = 'Allow'; Rights = 2032127; IsInherited = $false },
+                            [pscustomobject]@{ Sid = 'S-1-5-32-544'; Type = 'Allow'; Rights = 2032127; IsInherited = $false }) }
+                }
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeFalse
+            }
+        }
+
+        It "applies the real ACL on Windows and reads it back" -Skip:(-not $script:IsElevatedWindows) {
+            $path = Join-Path $script:Work 'OpenPath-Decommission'
+            InModuleScope Update.Runtime -Parameters @{ Path = $path } {
+                param($Path)
+                Mock Write-OpenPathLog {}
+                Initialize-OpenPathDecommissionDirectory -Path $Path | Should -BeTrue
+                $summary = Get-OpenPathDecommissionAclSummary -Path $Path
+                $summary.OwnerSid | Should -Be 'S-1-5-32-544'
+                $summary.IsProtected | Should -BeTrue
+                (@($summary.Rules | ForEach-Object { $_.Sid } | Sort-Object) -join '|') | Should -Be 'S-1-5-18|S-1-5-32-544'
+            }
+        }
+    }
+
+    Context "Invoke-OpenPathDecommissionRequest" {
+        BeforeEach {
+            $script:Sandbox = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $script:InstallRoot = Join-Path $script:Sandbox 'OpenPath'
+            $script:DecommissionRoot = Join-Path $script:Sandbox 'OpenPath-Decommission'
+            New-Item -ItemType Directory -Path (Join-Path $script:InstallRoot 'lib\internal') -Force | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $script:InstallRoot 'scripts') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:InstallRoot 'Uninstall-OpenPath.ps1') -Value 'param([switch]$Decommission)'
+            Set-Content -LiteralPath (Join-Path $script:InstallRoot 'lib\Common.psm1') -Value '# module'
+            Set-Content -LiteralPath (Join-Path $script:InstallRoot 'lib\internal\Firewall.Teardown.ps1') -Value '# leaf'
+            Set-Content -LiteralPath (Join-Path $script:InstallRoot 'scripts\Invoke-OpenPathDecommission.ps1') -Value '# runner'
+        }
+
+        It "returns uninstaller-too-old and sends no ack when Uninstall-OpenPath.ps1 lacks -Decommission" {
+            Set-Content -LiteralPath (Join-Path $script:InstallRoot 'Uninstall-OpenPath.ps1') -Value 'param([switch]$Quiet)'
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { $true }
+                Mock Invoke-RestMethod {}
+                Mock Register-ScheduledTask {}
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'uninstaller-too-old'
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+                Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+                Should -Invoke Initialize-OpenPathDecommissionDirectory -Times 0 -Exactly
+            }
+        }
+
+        It "returns unsafe-directory and writes nothing when a directory cannot be secured" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { $false }
+                Mock Invoke-RestMethod {}
+                Mock Register-ScheduledTask {}
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'unsafe-directory'
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+                Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+                Test-Path -LiteralPath (Join-Path $Root 'request.json') | Should -BeFalse
+            }
+        }
+
+        It "does not register the task when the started ack <Name>" -ForEach @(
+            @{ Name = 'throws'; Status = 0; Expected = 'ack-unreachable' }
+            @{ Name = 'returns 400'; Status = 400; Expected = 'ack-rejected' }
+            @{ Name = 'returns 403'; Status = 403; Expected = 'ack-rejected' }
+            @{ Name = 'returns 503'; Status = 503; Expected = 'ack-unreachable' }
+        ) {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId; Status = $Status; Expected = $Expected } {
+                param($Install, $Root, $CommandId, $Status, $Expected)
+                $script:Logged = New-Object System.Collections.Generic.List[string]
+                $script:AckStatus = $Status
+                Mock Write-OpenPathLog { $script:Logged.Add([string]$Message) }
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Register-ScheduledTask {}
+                Mock Invoke-RestMethod {
+                    $failure = [System.Exception]::new('The server said no for Bearer tok-secret-123')
+                    if ($script:AckStatus -gt 0) {
+                        $failure | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $script:AckStatus })
+                    }
+                    throw $failure
+                }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be $Expected
+                Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+                Test-Path -LiteralPath (Join-Path $Root 'request.json') | Should -BeFalse
+                Test-Path -LiteralPath (Join-Path $Root 'runner\Invoke-OpenPathDecommission.ps1') | Should -BeFalse
+                ($script:Logged -join "`n") | Should -Not -Match 'tok-secret-123'
+            }
+        }
+
+        It "acknowledges started before copying the runner, then registers the task" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                $script:AckSeen = $null
+                $script:Registered = 0
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Register-ScheduledTask { $script:Registered++ }
+                Mock Invoke-RestMethod {
+                    $script:AckSeen = [pscustomobject]@{
+                        Uri = $Uri
+                        Method = [string]$Method
+                        Authorization = $Headers.Authorization
+                        Body = $Body | ConvertFrom-Json
+                        RequestJsonPresent = (Test-Path -LiteralPath (Join-Path $Root 'request.json'))
+                        RunnerCopied = (Test-Path -LiteralPath (Join-Path $Root 'runner\Invoke-OpenPathDecommission.ps1'))
+                    }
+                    [pscustomobject]@{ success = $true }
+                }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test/'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+
+                $script:AckSeen.Uri | Should -Be 'https://api.example.test/api/machines/decommission/ack'
+                $script:AckSeen.Method | Should -Be 'Post'
+                $script:AckSeen.Authorization | Should -Be 'Bearer tok-secret-123'
+                $script:AckSeen.Body.commandId | Should -Be $CommandId
+                $script:AckSeen.Body.phase | Should -Be 'started'
+                $script:AckSeen.RequestJsonPresent | Should -BeTrue
+                $script:AckSeen.RunnerCopied | Should -BeFalse
+                # A stalled connection would hang the update cycle while it holds the cycle lock.
+                Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -gt 0 -and $TimeoutSec -le 30 }
+                $script:Registered | Should -Be 1
+
+                $request = Get-Content -LiteralPath (Join-Path $Root 'request.json') -Raw | ConvertFrom-Json
+                $request.apiUrl | Should -Be 'https://api.example.test'
+                $request.machineToken | Should -Be 'tok-secret-123'
+                $request.commandId | Should -Be $CommandId
+
+                # The runner dir carries everything the runner and the uninstaller dot-source.
+                foreach ($relative in @('Uninstall-OpenPath.ps1', 'Invoke-OpenPathDecommission.ps1', 'lib\Common.psm1', 'lib\internal\Firewall.Teardown.ps1')) {
+                    Test-Path -LiteralPath (Join-Path (Join-Path $Root 'runner') $relative) | Should -BeTrue -Because $relative
+                }
+            }
+        }
+
+        It "registers \OpenPathDecommission as S-1-5-18 with a startup trigger and hourly repetition" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                $script:Task = $null
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock New-ScheduledTaskAction { [pscustomobject]@{ Execute = $Execute; Argument = $Argument; WorkingDirectory = $WorkingDirectory } }
+                Mock New-ScheduledTaskTrigger {
+                    [pscustomobject]@{ Kind = $(if ($AtStartup) { 'Startup' } else { 'Once' }); At = $At; RepetitionInterval = $RepetitionInterval }
+                }
+                Mock New-ScheduledTaskPrincipal { [pscustomobject]@{ UserId = $UserId; LogonType = $LogonType; RunLevel = $RunLevel } }
+                Mock New-ScheduledTaskSettingsSet { [pscustomobject]@{ MultipleInstances = $MultipleInstances } }
+                Mock Register-ScheduledTask {
+                    $script:Task = [pscustomobject]@{ TaskName = $TaskName; TaskPath = $TaskPath; Action = $Action; Triggers = @($Trigger); Principal = $Principal; Settings = $Settings }
+                }
+
+                $before = [DateTime]::Now
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+
+                $script:Task.TaskName | Should -Be 'OpenPathDecommission'
+                $script:Task.TaskPath | Should -Be '\'
+                $script:Task.Principal.UserId | Should -Be 'S-1-5-18'
+                $script:Task.Principal.RunLevel | Should -Be 'Highest'
+                $script:Task.Settings.MultipleInstances | Should -Be 'IgnoreNew'
+                $script:Task.Action.Execute | Should -Be 'powershell.exe'
+                $script:Task.Action.Argument | Should -Be ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path (Join-Path $Root 'runner') 'Invoke-OpenPathDecommission.ps1'))
+                $script:Task.Action.WorkingDirectory | Should -Be $Root
+
+                @($script:Task.Triggers | Where-Object { $_.Kind -eq 'Startup' }).Count | Should -Be 1
+                $once = @($script:Task.Triggers | Where-Object { $_.Kind -eq 'Once' })
+                $once.Count | Should -Be 1
+                $once[0].RepetitionInterval | Should -Be ([TimeSpan]::FromHours(1))
+                ($once[0].At - $before).TotalSeconds | Should -BeGreaterThan 50
+                ($once[0].At - $before).TotalSeconds | Should -BeLessThan 120
+            }
+        }
+
+        It "second call with the same commandId returns already-scheduled and registers nothing" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                $script:TaskExists = $false
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask { $script:TaskExists = $true }
+                Mock Get-ScheduledTask { if ($script:TaskExists) { [pscustomobject]@{ TaskName = 'OpenPathDecommission' } } }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'already-scheduled'
+
+                Should -Invoke Register-ScheduledTask -Times 1 -Exactly
+                Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+            }
+        }
+
+        It "re-stages when request.json holds the same commandId but the task is gone" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask {}
+                Mock Get-ScheduledTask { $null }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+                Should -Invoke Register-ScheduledTask -Times 2 -Exactly
+            }
+        }
+
+        It "removes request.json and rethrows when the task cannot be registered after the ack" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask { throw 'task scheduler unavailable' }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                { Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install } | Should -Throw '*task scheduler unavailable*'
+                Test-Path -LiteralPath (Join-Path $Root 'request.json') | Should -BeFalse
+            }
+        }
+    }
+
+    Context "Sync-OpenPathMachineClientConfig directive handling" {
+        BeforeAll {
+            $script:SyncConfigJson = '{"apiUrl":"https://api.example.test","whitelistUrl":"https://api.example.test/w/tok-secret-123/whitelist.txt","captivePortalDomains":[]}'
+        }
+
+        It "returns the unchanged config and no directive on <Status>" -ForEach @(
+            @{ Status = 401 }
+            @{ Status = 403 }
+        ) {
+            InModuleScope Update.Runtime -Parameters @{ Json = $script:SyncConfigJson; Status = $Status } {
+                param($Json, $Status)
+                $script:FailStatus = $Status
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathConfig {}
+                Mock Invoke-RestMethod {
+                    $failure = [System.Exception]::new("HTTP $($script:FailStatus)")
+                    $failure | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $script:FailStatus })
+                    throw $failure
+                }
+                $config = $Json | ConvertFrom-Json
+                $result = Sync-OpenPathMachineClientConfig -Config $config
+                [object]::ReferenceEquals($result.Config, $config) | Should -BeTrue
+                $result.DecommissionCommandId | Should -BeNullOrEmpty
+                Should -Invoke Set-OpenPathConfig -Times 0 -Exactly
+            }
+        }
+
+        It "returns no directive for a captive-portal HTML page and for success=false" {
+            InModuleScope Update.Runtime -Parameters @{ Json = $script:SyncConfigJson } {
+                param($Json)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathConfig {}
+                $script:Reply = '<html>Please log in</html>'
+                Mock Invoke-RestMethod { $script:Reply }
+                (Sync-OpenPathMachineClientConfig -Config ($Json | ConvertFrom-Json)).DecommissionCommandId | Should -BeNullOrEmpty
+
+                $script:Reply = '{"success":false,"decommission":{"commandId":"3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b"}}' | ConvertFrom-Json
+                (Sync-OpenPathMachineClientConfig -Config ($Json | ConvertFrom-Json)).DecommissionCommandId | Should -BeNullOrEmpty
+            }
+        }
+
+        It "returns the directive commandId alongside the config on a positive response" {
+            InModuleScope Update.Runtime -Parameters @{ Json = $script:SyncConfigJson } {
+                param($Json)
+                Mock Write-OpenPathLog {}
+                Mock Set-OpenPathConfig {}
+                Mock Invoke-RestMethod {
+                    '{"success":true,"captivePortalDomains":["portal.example.test"],"decommission":{"commandId":"3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b"}}' | ConvertFrom-Json
+                }
+                $result = Sync-OpenPathMachineClientConfig -Config ($Json | ConvertFrom-Json)
+                $result.DecommissionCommandId | Should -Be '3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b'
+                @($result.Config.captivePortalDomains) | Should -Be @('portal.example.test')
+            }
+        }
+    }
+
+    Context "Wiring and delivery lists" {
+        It "the update cycle stages the request right after the config sync and stops on scheduled" {
+            $runtime = Get-Content -LiteralPath (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1') -Raw
+            $cycleStart = $runtime.IndexOf('function Invoke-OpenPathUpdateCycle')
+            $cycleEnd = $runtime.IndexOf('function Write-OpenPathUpdatePortalActiveState')
+            $cycle = $runtime.Substring($cycleStart, $cycleEnd - $cycleStart)
+
+            $cycle.IndexOf('Sync-OpenPathMachineClientConfig') | Should -BeLessThan $cycle.IndexOf('Invoke-OpenPathDecommissionRequest')
+            $cycle.IndexOf('Invoke-OpenPathDecommissionRequest') | Should -BeLessThan $cycle.IndexOf('Invoke-OpenPathStartupLocalReconcile')
+            $cycle | Should -Match "-in @\('scheduled', 'already-scheduled'\)"
+        }
+
+        It "the integrity baseline covers the uninstaller, the helper and the runner" {
+            $integrity = Get-Content -LiteralPath (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'Common.Integrity.ps1') -Raw
+            $integrity | Should -Match ([regex]::Escape('\Uninstall-OpenPath.ps1'))
+            $integrity | Should -Match ([regex]::Escape('\lib\internal\Decommission.ps1'))
+            $integrity | Should -Match ([regex]::Escape('\scripts\Invoke-OpenPathDecommission.ps1'))
+        }
+
+        It "new installs stage the uninstaller and the whole lib and scripts trees" {
+            $staging = Get-Content -LiteralPath (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'install') 'Installer.Staging.ps1') -Raw
+            $staging | Should -Match "rootScripts = @\([^)]*'Uninstall-OpenPath\.ps1'"
+            $staging | Should -Match ([regex]::Escape('lib\internal\*.ps1'))
+            $staging | Should -Match ([regex]::Escape('scripts\*.ps1'))
+        }
+    }
+}

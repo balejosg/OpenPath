@@ -15,7 +15,13 @@ const WINDOWS_AGENT_DIRECTORIES = ['lib', 'scripts'] as const;
 // through the self-update manifest; only .cs files ship from native-host/.
 const WINDOWS_AGENT_NATIVE_HOST_DIRECTORY = 'native-host';
 const WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS = /\.cs$/i;
-const WINDOWS_AGENT_RUNTIME_ROOT_FILES = ['OpenPath.ps1', 'Rotate-Token.ps1'] as const;
+// Uninstall-OpenPath.ps1 ships with runtime updates too: remote decommission needs the
+// -Decommission uninstaller on machines that were installed before it existed.
+const WINDOWS_AGENT_RUNTIME_ROOT_FILES = [
+  'OpenPath.ps1',
+  'Rotate-Token.ps1',
+  'Uninstall-OpenPath.ps1',
+] as const;
 const WINDOWS_AGENT_BOOTSTRAP_ROOT_FILES = [
   'Install-OpenPath.ps1',
   'Uninstall-OpenPath.ps1',

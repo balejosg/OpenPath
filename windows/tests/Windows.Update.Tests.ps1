@@ -57,7 +57,8 @@ Describe "Update Script" {
                 '/api/machines/client-config',
                 'captivePortalDomains',
                 'Set-OpenPathConfig -Config $Config',
-                '$config = Sync-OpenPathMachineClientConfig -Config $config',
+                '$clientConfigResult = Sync-OpenPathMachineClientConfig -Config $config',
+                '$config = $clientConfigResult.Config',
                 'Update-AcrylicHost -WhitelistedDomains $runtimeDependencyQueueSections.Whitelist'
             )
 
@@ -102,7 +103,8 @@ Describe "Update Script" {
                     captivePortalDomains = @()
                 }
 
-                $updated = Sync-OpenPathMachineClientConfig -Config $config
+                $syncResult = Sync-OpenPathMachineClientConfig -Config $config
+                $updated = $syncResult.Config
 
                 $global:OpenPathTestClientConfigUri | Should -Be 'https://classroompath.eu/api/machines/client-config'
                 $global:OpenPathTestClientConfigAuth | Should -Be 'Bearer machine-token-123'

@@ -55,6 +55,12 @@ function Get-OpenPathCriticalFiles {
         # or replaced launcher runs SYSTEM code and cannot be recovered by the
         # watchdog unless the launcher itself is tracked.
         "$script:OpenPathRoot\OpenPath.ps1",
+        # Remote decommission: the uninstaller and the runner source are copied to a SYSTEM
+        # scheduled task's directory when the server orders a removal, so a tampered copy here
+        # would run as SYSTEM.
+        "$script:OpenPathRoot\Uninstall-OpenPath.ps1",
+        "$script:OpenPathRoot\lib\internal\Decommission.ps1",
+        "$script:OpenPathRoot\scripts\Invoke-OpenPathDecommission.ps1",
         "$script:OpenPathRoot\scripts\OpenPath-NativeHost.ps1",
         "$script:OpenPathRoot\scripts\Update-OpenPath.ps1",
         "$script:OpenPathRoot\scripts\Test-DNSHealth.ps1",

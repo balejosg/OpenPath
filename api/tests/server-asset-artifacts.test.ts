@@ -29,3 +29,11 @@ void test('the Windows agent file set ships the canary release public key', () =
   assert.ok(publicKey, 'lib/agent-release-public-key.xml must be part of the agent file set');
   assert.ok(publicKey.size > 0);
 });
+
+void test('the Windows runtime manifest includes Uninstall-OpenPath.ps1 and the decommission files', () => {
+  const paths = buildWindowsAgentFileManifest().map((file) => file.relativePath);
+
+  assert.ok(paths.includes('Uninstall-OpenPath.ps1'), 'self-update must deliver the uninstaller');
+  assert.ok(paths.includes('lib/internal/Decommission.ps1'));
+  assert.ok(paths.includes('scripts/Invoke-OpenPathDecommission.ps1'));
+});
