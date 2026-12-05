@@ -23,6 +23,9 @@ export const WeeklyCalendarDayColumn: React.FC<WeeklyCalendarDayColumnProps> = (
   onAddClick,
   onEditClick,
   onDeleteClick,
+  dayOneOffs = [],
+  onOneOffEditClick,
+  onOneOffDeleteClick,
 }) => {
   const t = useT();
   return (
@@ -56,98 +59,178 @@ export const WeeklyCalendarDayColumn: React.FC<WeeklyCalendarDayColumnProps> = (
         const startAbs = parseTimeOfDayToMinutes(s.startTime);
         const endAbs = parseTimeOfDayToMinutes(s.endTime);
         if (startAbs === null || endAbs === null) return null;
-
-        const startMin = startAbs - START_HOUR * 60;
-        const endMin = endAbs - START_HOUR * 60;
-        const visibleStartMin = Math.max(startMin, 0);
-        const visibleEndMin = Math.min(endMin, (END_HOUR - START_HOUR) * 60);
-        const durationMin = visibleEndMin - visibleStartMin;
-        if (durationMin <= 0) return null;
-
-        const top = minutesToPx(visibleStartMin, rowHeight);
-        const height = minutesToPx(durationMin, rowHeight);
-        const colorIdx = groupColorMap.get(s.groupId) ?? 0;
-        const canEdit = s.canEdit;
-        const color = canEdit ? (GROUP_COLORS[colorIdx] ?? GROUP_COLORS[0]) : RESERVED_COLOR;
-        const knownGroupName = groupNameMap.get(s.groupId) ?? s.groupDisplayName ?? null;
-        const group = knownGroupName
-          ? { id: s.groupId, name: knownGroupName, displayName: knownGroupName }
-          : null;
-        const groupName = resolveGroupDisplayName({
-          groupId: s.groupId,
-          group,
-          source: 'schedule',
-          revealUnknownId: canEdit,
-          t,
-        });
-
         return (
-          <div
+          <ScheduleBlock
             key={s.id}
-            className={`absolute inset-x-1 rounded-md border ${color.bg} ${color.border} ${color.hover} overflow-hidden z-10 transition-colors group/block ${
-              canEdit ? 'cursor-pointer' : 'cursor-default opacity-90'
-            }`}
-            style={{ top, height: Math.max(height, 20) }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (canEdit) onEditClick(s);
-            }}
-            onKeyDown={(e) => {
-              if (!canEdit) return;
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onEditClick(s);
-              }
-            }}
-            role={canEdit ? 'button' : undefined}
-            tabIndex={canEdit ? 0 : -1}
-            aria-label={
-              canEdit
-                ? `Edit ${groupName} ${s.startTime}-${s.endTime}`
-                : `${groupName} ${s.startTime}-${s.endTime}`
-            }
-            data-testid={`schedule-block-${s.id}`}
-            title={`${groupName}\n${s.startTime} – ${s.endTime}${s.teacherName ? `\n${s.teacherName}` : ''}`}
-          >
-            <div className="px-1.5 py-0.5 h-full flex flex-col justify-between">
-              <div className="flex items-start justify-between gap-0.5">
-                <span className={`text-[10px] font-semibold leading-tight truncate ${color.text}`}>
-                  {groupName}
-                </span>
-                {s.canEdit && (
-                  <div className="flex gap-0.5 opacity-0 group-hover/block:opacity-100 transition-opacity shrink-0">
-                    <button
-                      className="p-0.5 rounded hover:bg-white/60"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEditClick(s);
-                      }}
-                      title={t('common.edit')}
-                    >
-                      <Edit2 size={10} className={color.text} />
-                    </button>
-                    <button
-                      className="p-0.5 rounded hover:bg-red-100"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteClick(s);
-                      }}
-                      title={t('common.delete')}
-                    >
-                      <Trash2 size={10} className="text-red-500" />
-                    </button>
-                  </div>
-                )}
-              </div>
-              {height >= 32 && (
-                <span className={`text-[9px] ${color.text} opacity-70`}>
-                  {s.startTime} – {s.endTime}
-                </span>
-              )}
-            </div>
-          </div>
+            testId={`schedule-block-${s.id}`}
+            startMinutes={startAbs}
+            endMinutes={endAbs}
+            startTime={s.startTime}
+            endTime={s.endTime}
+            groupId={s.groupId}
+            groupDisplayName={s.groupDisplayName ?? null}
+            teacherName={s.teacherName ?? null}
+            canEdit={s.canEdit}
+            groupColorMap={groupColorMap}
+            groupNameMap={groupNameMap}
+            rowHeight={rowHeight}
+            onEdit={() => onEditClick(s)}
+            onDelete={() => onDeleteClick(s)}
+          />
         );
       })}
+
+      {dayOneOffs.map((segment) => {
+        const s = segment.schedule;
+        return (
+          <ScheduleBlock
+            key={segment.id}
+            testId={`one-off-block-${segment.id}`}
+            oneOff
+            startMinutes={segment.startMinutes}
+            endMinutes={segment.endMinutes}
+            startTime={segment.startTime}
+            endTime={segment.endTime}
+            groupId={s.groupId}
+            groupDisplayName={s.groupDisplayName ?? null}
+            teacherName={s.teacherName ?? null}
+            canEdit={s.canEdit && onOneOffEditClick !== undefined}
+            groupColorMap={groupColorMap}
+            groupNameMap={groupNameMap}
+            rowHeight={rowHeight}
+            onEdit={() => onOneOffEditClick?.(s)}
+            onDelete={onOneOffDeleteClick ? () => onOneOffDeleteClick(s) : undefined}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
+interface ScheduleBlockProps {
+  testId: string;
+  oneOff?: boolean;
+  startMinutes: number;
+  endMinutes: number;
+  startTime: string;
+  endTime: string;
+  groupId: string;
+  groupDisplayName: string | null;
+  teacherName: string | null;
+  canEdit: boolean;
+  groupColorMap: Map<string, number>;
+  groupNameMap: Map<string, string>;
+  rowHeight: number;
+  onEdit: () => void;
+  onDelete?: () => void;
+}
+
+const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
+  testId,
+  oneOff = false,
+  startMinutes,
+  endMinutes,
+  startTime,
+  endTime,
+  groupId,
+  groupDisplayName,
+  teacherName,
+  canEdit,
+  groupColorMap,
+  groupNameMap,
+  rowHeight,
+  onEdit,
+  onDelete,
+}) => {
+  const t = useT();
+  const visibleStartMin = Math.max(startMinutes - START_HOUR * 60, 0);
+  const visibleEndMin = Math.min(endMinutes - START_HOUR * 60, (END_HOUR - START_HOUR) * 60);
+  const durationMin = visibleEndMin - visibleStartMin;
+  if (durationMin <= 0) return null;
+
+  const top = minutesToPx(visibleStartMin, rowHeight);
+  const height = minutesToPx(durationMin, rowHeight);
+  const colorIdx = groupColorMap.get(groupId) ?? 0;
+  const color = canEdit ? (GROUP_COLORS[colorIdx] ?? GROUP_COLORS[0]) : RESERVED_COLOR;
+  const knownGroupName = groupNameMap.get(groupId) ?? groupDisplayName ?? null;
+  const group = knownGroupName
+    ? { id: groupId, name: knownGroupName, displayName: knownGroupName }
+    : null;
+  const groupName = resolveGroupDisplayName({
+    groupId,
+    group,
+    source: 'schedule',
+    revealUnknownId: canEdit,
+    t,
+  });
+  const kindLabel = oneOff ? `${t('classrooms.schedule.oneOff')} · ` : '';
+
+  return (
+    <div
+      className={`absolute rounded-md border ${color.bg} ${color.border} ${color.hover} overflow-hidden transition-colors group/block ${
+        oneOff ? 'inset-x-2 z-20 border-dashed shadow-sm' : 'inset-x-1 z-10'
+      } ${canEdit ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
+      style={{ top, height: Math.max(height, 20) }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (canEdit) onEdit();
+      }}
+      onKeyDown={(e) => {
+        if (!canEdit) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onEdit();
+        }
+      }}
+      role={canEdit ? 'button' : undefined}
+      tabIndex={canEdit ? 0 : -1}
+      aria-label={
+        canEdit
+          ? `Edit ${kindLabel}${groupName} ${startTime}-${endTime}`
+          : `${kindLabel}${groupName} ${startTime}-${endTime}`
+      }
+      data-testid={testId}
+      title={`${kindLabel}${groupName}\n${startTime} – ${endTime}${teacherName ? `\n${teacherName}` : ''}`}
+    >
+      <div className="px-1.5 py-0.5 h-full flex flex-col justify-between">
+        <div className="flex items-start justify-between gap-0.5">
+          <span className={`text-[10px] font-semibold leading-tight truncate ${color.text}`}>
+            {groupName}
+          </span>
+          {canEdit && (
+            <div className="flex gap-0.5 opacity-0 group-hover/block:opacity-100 transition-opacity shrink-0">
+              <button
+                className="p-0.5 rounded hover:bg-white/60"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit();
+                }}
+                title={t('common.edit')}
+              >
+                <Edit2 size={10} className={color.text} />
+              </button>
+              {onDelete && (
+                <button
+                  className="p-0.5 rounded hover:bg-red-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete();
+                  }}
+                  title={t('common.delete')}
+                >
+                  <Trash2 size={10} className="text-red-500" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {height >= 32 && (
+          <span className={`text-[9px] ${color.text} opacity-70`}>
+            {oneOff ? kindLabel : ''}
+            {startTime} – {endTime}
+          </span>
+        )}
+      </div>
     </div>
   );
 };

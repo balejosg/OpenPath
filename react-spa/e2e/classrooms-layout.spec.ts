@@ -190,6 +190,35 @@ test.describe('Classrooms split-view layout', () => {
     expect(calendarBox).not.toBeNull();
     expect(calendarBox!.y).toBeGreaterThanOrEqual(schedulePanelBox!.y);
     expect(calendarBox!.y).toBeLessThan(800);
+
+    // The hour grid must scroll inside the panel instead of being clipped by it.
+    const calendarScroll = page.getByTestId('weekly-calendar-scroll');
+    const scrollBox = await calendarScroll.boundingBox();
+    expect(scrollBox).not.toBeNull();
+    expect(scrollBox!.y + scrollBox!.height).toBeLessThanOrEqual(
+      schedulePanelBox!.y + schedulePanelBox!.height + 2
+    );
+    const calendarMetrics = await calendarScroll.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(calendarMetrics.scrollHeight).toBeGreaterThan(calendarMetrics.clientHeight);
+    await calendarScroll.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(page.getByText('20:00', { exact: true })).toBeInViewport();
+
+    const monthLabel = page.getByTestId('weekly-calendar-month-label');
+    const currentWeekLabel = await monthLabel.textContent();
+    const todayButton = page.getByRole('button', { name: 'Today', exact: true });
+    await expect(todayButton).toBeDisabled();
+    for (let i = 0; i < 6; i += 1) {
+      await page.getByRole('button', { name: 'Next week' }).click();
+    }
+    await expect(todayButton).toBeEnabled();
+    await expect(monthLabel).not.toHaveText(currentWeekLabel ?? '');
+    await todayButton.click();
+    await expect(monthLabel).toHaveText(currentWeekLabel ?? '');
   });
 
   test('keeps mobile layout vertical with usable tabs', async ({ page }) => {

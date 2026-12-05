@@ -66,7 +66,9 @@ export default function ClassroomScheduleCard({
     <div
       className={cn(
         'bg-white border border-slate-200 rounded-lg p-6 flex-1 flex flex-col shadow-sm',
-        fillAvailable ? 'lg:min-h-0 lg:overflow-hidden' : ''
+        // The parent tabpanel is not a flex container, so flex-1 alone gives no height:
+        // h-full bounds the card so the calendar scrolls instead of being clipped.
+        fillAvailable ? 'lg:h-full lg:min-h-0 lg:overflow-hidden' : ''
       )}
     >
       <div className="flex justify-between items-center mb-4">
@@ -109,6 +111,9 @@ export default function ClassroomScheduleCard({
             onAddClick={(dayOfWeek, startTime) => onOpenScheduleCreate(dayOfWeek, startTime)}
             onEditClick={onOpenScheduleEdit}
             onDeleteClick={onRequestScheduleDelete}
+            oneOffSchedules={sortedOneOffSchedules}
+            onOneOffEditClick={onOpenOneOffScheduleEdit}
+            onOneOffDeleteClick={onRequestOneOffScheduleDelete}
             fillAvailable={fillAvailable}
           />
           <p className="mt-3 text-xs text-slate-500">{t('classrooms.schedule.tip')}</p>

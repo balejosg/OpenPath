@@ -1,9 +1,10 @@
-import React from 'react';
-import type { ScheduleWithPermissions } from '../types';
+import React, { useState } from 'react';
+import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { WeeklyCalendarDayColumn } from './weekly-calendar/WeeklyCalendarDayColumn';
 import { WeeklyCalendarHeader } from './weekly-calendar/WeeklyCalendarHeader';
 import { DAYS, HOURS, START_HOUR, type WeeklyCalendarGroupInfo } from './weekly-calendar/shared';
 import { useWeeklyCalendarLayout } from './weekly-calendar/useWeeklyCalendarLayout';
+import { getWeekMonday } from './teacher/teacher-schedule-model';
 import { cn } from '../lib/utils';
 
 interface WeeklyCalendarProps {
@@ -12,7 +13,17 @@ interface WeeklyCalendarProps {
   onAddClick: (dayOfWeek: number, startTime: string) => void;
   onEditClick: (schedule: ScheduleWithPermissions) => void;
   onDeleteClick: (schedule: ScheduleWithPermissions) => void;
+  /** One-off assignments; those overlapping the displayed week are drawn on it. */
+  oneOffSchedules?: readonly OneOffScheduleWithPermissions[];
+  onOneOffEditClick?: (schedule: OneOffScheduleWithPermissions) => void;
+  onOneOffDeleteClick?: (schedule: OneOffScheduleWithPermissions) => void;
   fillAvailable?: boolean;
+}
+
+function shiftWeek(monday: Date, weeks: number): Date {
+  const next = new Date(monday);
+  next.setDate(next.getDate() + weeks * 7);
+  return next;
 }
 
 const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
@@ -21,11 +32,23 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
   onAddClick,
   onEditClick,
   onDeleteClick,
+  oneOffSchedules,
+  onOneOffEditClick,
+  onOneOffDeleteClick,
   fillAvailable = false,
 }) => {
   const rowHeight = 64;
-  const { groupColorMap, groupNameMap, byDay, weekDates, weekMonthLabel, todayKey } =
-    useWeeklyCalendarLayout(schedules, groups);
+  const [weekMonday, setWeekMonday] = useState(() => getWeekMonday(new Date()));
+  const {
+    groupColorMap,
+    groupNameMap,
+    byDay,
+    oneOffByDay,
+    weekDates,
+    weekMonthLabel,
+    todayKey,
+    isCurrentWeek,
+  } = useWeeklyCalendarLayout(schedules, groups, weekMonday, oneOffSchedules);
 
   return (
     <div
@@ -38,9 +61,14 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
         weekMonthLabel={weekMonthLabel}
         weekDates={weekDates}
         todayKey={todayKey}
+        isCurrentWeek={isCurrentWeek}
+        onPrevWeek={() => setWeekMonday((m) => shiftWeek(m, -1))}
+        onNextWeek={() => setWeekMonday((m) => shiftWeek(m, 1))}
+        onToday={() => setWeekMonday(getWeekMonday(new Date()))}
       />
 
       <div
+        data-testid="weekly-calendar-scroll"
         className={cn(
           fillAvailable
             ? 'max-h-[520px] overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1'
@@ -55,7 +83,12 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
             {HOURS.map((h) => (
               <div
                 key={h}
-                className="absolute w-full text-right pr-2 text-[10px] text-slate-400 -translate-y-1/2"
+                className={cn(
+                  'absolute w-full text-right pr-2 text-[10px] text-slate-400',
+                  // The first label sits on the top edge of the scroll area; centring it
+                  // on the line would clip its upper half.
+                  h === START_HOUR ? 'translate-y-0.5' : '-translate-y-1/2'
+                )}
                 style={{ top: (h - START_HOUR) * rowHeight }}
               >
                 {String(h).padStart(2, '0')}:00
@@ -69,6 +102,9 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
               dayKey={d.key}
               dayFull={d.full}
               daySchedules={byDay.get(d.key) ?? []}
+              dayOneOffs={oneOffByDay.get(d.key) ?? []}
+              onOneOffEditClick={onOneOffEditClick}
+              onOneOffDeleteClick={onOneOffDeleteClick}
               groupColorMap={groupColorMap}
               groupNameMap={groupNameMap}
               rowHeight={rowHeight}

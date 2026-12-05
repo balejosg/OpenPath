@@ -1,4 +1,4 @@
-import type { ScheduleWithPermissions } from '../../types';
+import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
 
 export const DAYS = [
   { key: 1, short: 'Mon', full: 'Monday' },
@@ -69,16 +69,29 @@ export interface WeeklyCalendarGroupInfo {
   displayName: string;
 }
 
+/** One-off assignment clipped to a single weekday of the displayed week. */
+export interface WeeklyCalendarOneOffSegment {
+  id: string;
+  schedule: OneOffScheduleWithPermissions;
+  startMinutes: number;
+  endMinutes: number;
+  startTime: string;
+  endTime: string;
+}
+
 export interface WeeklyCalendarDayColumnProps {
   dayKey: number;
   dayFull: string;
   daySchedules: ScheduleWithPermissions[];
+  dayOneOffs?: WeeklyCalendarOneOffSegment[];
   groupColorMap: Map<string, number>;
   groupNameMap: Map<string, string>;
   rowHeight: number;
   onAddClick: (dayOfWeek: number, startTime: string) => void;
   onEditClick: (schedule: ScheduleWithPermissions) => void;
   onDeleteClick: (schedule: ScheduleWithPermissions) => void;
+  onOneOffEditClick?: (schedule: OneOffScheduleWithPermissions) => void;
+  onOneOffDeleteClick?: (schedule: OneOffScheduleWithPermissions) => void;
 }
 
 export function minutesToPx(minutes: number, rowHeight: number): number {

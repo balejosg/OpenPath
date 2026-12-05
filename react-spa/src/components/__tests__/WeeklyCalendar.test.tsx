@@ -1,7 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import WeeklyCalendar from '../WeeklyCalendar';
-import type { ScheduleWithPermissions } from '../../types';
+import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
+import { getWeekMonday } from '../teacher/teacher-schedule-model';
+
+function dayOfWeekFrom(monday: Date, weeks: number, dayIndex: number, hour: number): Date {
+  const d = new Date(monday);
+  d.setDate(d.getDate() + weeks * 7 + dayIndex);
+  d.setHours(hour, 0, 0, 0);
+  return d;
+}
 
 describe('WeeklyCalendar Component', () => {
   const groups = [
@@ -279,5 +287,83 @@ describe('WeeklyCalendar Component', () => {
     const block = screen.getByTestId('schedule-block-s5');
     fireEvent.keyDown(block, { key: 'Enter' });
     expect(onEditClick).toHaveBeenCalledWith(schedule);
+  });
+
+  it('navigates between weeks and shows one-off assignments only in their week', () => {
+    const onOneOffEditClick = vi.fn();
+    const monday = getWeekMonday(new Date());
+    const nextWednesday = dayOfWeekFrom(monday, 1, 2, 10);
+    const oneOff: OneOffScheduleWithPermissions = {
+      id: 'o1',
+      classroomId: 'c1',
+      startAt: nextWednesday.toISOString(),
+      endAt: dayOfWeekFrom(monday, 1, 2, 11).toISOString(),
+      groupId: 'g2',
+      teacherId: 't1',
+      recurrence: 'one_off',
+      createdAt: new Date().toISOString(),
+      isMine: true,
+      canEdit: true,
+    };
+
+    render(
+      <WeeklyCalendar
+        schedules={[]}
+        groups={groups}
+        oneOffSchedules={[oneOff]}
+        onAddClick={vi.fn()}
+        onEditClick={vi.fn()}
+        onDeleteClick={vi.fn()}
+        onOneOffEditClick={onOneOffEditClick}
+        onOneOffDeleteClick={vi.fn()}
+      />
+    );
+
+    const todayButton = screen.getByRole('button', { name: 'Today' });
+    expect(todayButton).toBeDisabled();
+    expect(screen.queryByTestId('one-off-block-o1:3:600')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next week' }));
+    expect(todayButton).toBeEnabled();
+    expect(screen.getByText(String(nextWednesday.getDate()))).toBeInTheDocument();
+    const block = screen.getByTestId('one-off-block-o1:3:600');
+    expect(block).toHaveTextContent('Grupo 2');
+    fireEvent.click(block);
+    expect(onOneOffEditClick).toHaveBeenCalledWith(oneOff);
+
+    fireEvent.click(todayButton);
+    expect(screen.queryByTestId('one-off-block-o1:3:600')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous week' }));
+    expect(screen.getByRole('button', { name: 'Today' })).toBeEnabled();
+  });
+
+  it('keeps weekly schedules on every navigated week', () => {
+    const schedule: ScheduleWithPermissions = {
+      id: 's7',
+      classroomId: 'c1',
+      dayOfWeek: 4,
+      startTime: '12:00',
+      endTime: '13:00',
+      groupId: 'g1',
+      teacherId: 't1',
+      recurrence: 'weekly',
+      createdAt: new Date().toISOString(),
+      isMine: true,
+      canEdit: true,
+    };
+
+    render(
+      <WeeklyCalendar
+        schedules={[schedule]}
+        groups={groups}
+        onAddClick={vi.fn()}
+        onEditClick={vi.fn()}
+        onDeleteClick={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous week' }));
+    expect(screen.getByTestId('schedule-block-s7')).toBeInTheDocument();
   });
 });
