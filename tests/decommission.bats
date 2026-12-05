@@ -795,6 +795,20 @@ assert_staging_absent_after_enable_failure() {
     [ "$status" -eq 0 ]
 }
 
+@test "script installs (install.sh) also install the decommission runner" {
+    local steps="$PROJECT_DIR/linux/lib/install-core-steps.sh"
+    run grep -nF 'cp "$INSTALLER_SOURCE_DIR/libexec/openpath-decommission.sh" "$INSTALL_DIR/libexec/"' "$steps"
+    [ "$status" -eq 0 ]
+    run grep -nF 'chmod +x "$INSTALL_DIR/libexec/openpath-decommission.sh"' "$steps"
+    [ "$status" -eq 0 ]
+    # Same destination the library reads by default.
+    grep -qF 'libexec/openpath-decommission.sh' "$DECOMMISSION_LIB"
+    # The self-update path installs the .deb, which build-deb fills with both files.
+    grep -qF 'cp "$LINUX_DIR/libexec/openpath-decommission.sh"' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+    grep -qF '"$LINUX_DIR/lib/"*.sh' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+    grep -qE 'dpkg|apt' "$PROJECT_DIR/linux/lib/openpath-self-update-package.sh"
+}
+
 @test "unit names do not match the openpath-* names removed by postrm or uninstall.sh" {
     local postrm="$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
     local uninstall="$PROJECT_DIR/linux/uninstall.sh"

@@ -101,12 +101,14 @@ step_install_libraries() {
     cp "$INSTALLER_SOURCE_DIR/lib/defaults.conf" "$INSTALL_DIR/lib/"
     cp "$INSTALLER_SOURCE_DIR/libexec/browser-json.py" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/libexec/runtime-dependency-overlay.py" "$INSTALL_DIR/libexec/"
+    cp "$INSTALLER_SOURCE_DIR/libexec/openpath-decommission.sh" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/../runtime/browser-policy-spec.json" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 
     chmod +x "$INSTALL_DIR/lib/"*.sh
     chmod +x "$INSTALL_DIR/libexec/browser-json.py"
     chmod +x "$INSTALL_DIR/libexec/runtime-dependency-overlay.py"
+    chmod +x "$INSTALL_DIR/libexec/openpath-decommission.sh"
     chmod +x "$INSTALL_DIR/uninstall.sh"
     echo "✓ Libraries installed"
 
