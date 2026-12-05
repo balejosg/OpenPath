@@ -287,6 +287,22 @@ run_contracts() {
 
     run_decommission_contract "$version"
 
+    # A runner left behind by an earlier decommission (failed or unconfirmed)
+    # must be cancelled by the reinstall below, never purge the new install.
+    docker exec "$CONTAINER_NAME" bash -lc '
+        set -euo pipefail
+        install -d -m 0700 /var/lib/openpath-decommission
+        printf "{}\n" > /var/lib/openpath-decommission/request.json
+        printf "#!/bin/bash\nexit 0\n" > /var/lib/openpath-decommission/run.sh
+        chmod 0700 /var/lib/openpath-decommission/run.sh
+        printf "[Service]\nType=oneshot\nExecStart=/var/lib/openpath-decommission/run.sh\n" \
+            > /etc/systemd/system/decommission-openpath.service
+        printf "[Timer]\nOnActiveSec=1h\n[Install]\nWantedBy=timers.target\n" \
+            > /etc/systemd/system/decommission-openpath.timer
+        systemctl daemon-reload
+        systemctl enable decommission-openpath.timer >/dev/null 2>&1
+    '
+
     # Reinstall so the classic uninstall.sh contract still runs against a live install.
     docker exec "$CONTAINER_NAME" bash -lc "
         set -euo pipefail
@@ -294,6 +310,9 @@ run_contracts() {
         /openpath/linux/scripts/build/apt-setup.sh --stable
         /openpath/linux/scripts/build/apt-bootstrap.sh --skip-setup --package-version '$version'
         dpkg -s openpath-dnsmasq >/dev/null
+        test ! -e /var/lib/openpath-decommission
+        test ! -e /etc/systemd/system/decommission-openpath.service
+        test ! -e /etc/systemd/system/decommission-openpath.timer
     "
 
     docker exec "$CONTAINER_NAME" bash -lc '
@@ -369,6 +388,20 @@ WantedBy=timers.target
 UNIT
 systemctl daemon-reload
 
+# The purge must restore the resolver from the backup in /var/lib/openpath
+# before deleting it (split-DNS networks only resolve their captive portal
+# through their own DNS). Plant a recognisable backup; the container's own
+# resolver (the install-time backup) is put back after the check so the rest
+# of the lane keeps its DNS.
+if grep -Eq '^nameserver ' /var/lib/openpath/resolv.conf.backup 2>/dev/null \
+    && ! grep -Eq '^nameserver 127\.0\.0\.1' /var/lib/openpath/resolv.conf.backup; then
+    cp /var/lib/openpath/resolv.conf.backup /tmp/resolv.conf.lane
+else
+    printf 'nameserver 8.8.8.8\n' > /tmp/resolv.conf.lane
+fi
+printf 'nameserver 192.0.2.53\n' > /var/lib/openpath/resolv.conf.backup
+rm -f /var/lib/openpath/resolv.conf.symlink.backup
+
 # The purge removes /usr/local/lib/openpath and /var/lib/openpath; the runner
 # (and its state directory) must survive that long enough to ack.
 if ! systemctl start decommission-openpath.service; then
@@ -389,6 +422,10 @@ test ! -e /etc/systemd/system/openpath-sse-listener.service
 # DNS restored: the resolver no longer points only at the (removed) local dnsmasq.
 grep -q '^nameserver' /etc/resolv.conf
 ! grep -Eq '^nameserver (127\.0\.0\.1|::1)[[:space:]]*$' /etc/resolv.conf
+if ! systemctl is-active --quiet systemd-resolved; then
+    grep -qx 'nameserver 192.0.2.53' /etc/resolv.conf
+fi
+cat /tmp/resolv.conf.lane > /etc/resolv.conf
 # The runner reached the ack and then removed its own units and directory.
 grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "completed"' /tmp/ack.log
 test ! -e /var/lib/openpath-decommission

@@ -309,6 +309,29 @@ _decommission_rollback_staging() {
     rm -f "${unit_dir:?}/${DECOMMISSION_UNIT_BASENAME:?}.service" "${unit_dir:?}/${DECOMMISSION_UNIT_BASENAME:?}.timer"
 }
 
+# A reinstall supersedes any pending decommission (the server cancels it when
+# the machine registers again). A runner left behind by a failed or unconfirmed
+# decommission would otherwise purge the new installation on its next firing:
+# stop and remove its units and delete its state directory. A symlink at the
+# state directory is removed as a link, never followed. Always returns 0.
+cancel_pending_decommission() {
+    local dir unit_dir
+    dir="$(_decommission_dir)"
+    unit_dir="$(_decommission_unit_dir)"
+    systemctl disable --now "$DECOMMISSION_UNIT_BASENAME.timer" >/dev/null 2>&1 || true
+    systemctl stop "$DECOMMISSION_UNIT_BASENAME.service" >/dev/null 2>&1 || true
+    rm -f "${unit_dir:?}/${DECOMMISSION_UNIT_BASENAME:?}.service" "${unit_dir:?}/${DECOMMISSION_UNIT_BASENAME:?}.timer"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [[ -L "$dir" ]]; then
+        _decommission_log_warn "Removing the symlink at $dir without following it"
+        rm -f "$dir"
+    elif [[ -e "$dir" ]]; then
+        rm -rf "${dir:?}"
+        _decommission_log "Cancelled a pending decommission runner"
+    fi
+    return 0
+}
+
 # Returns 0 if the decommission is scheduled (now or already), 1 otherwise;
 # DECOMMISSION_OUTCOME says which. Nothing but the hardened directory and
 # request.json is written before the server accepts the "started" ack; if it

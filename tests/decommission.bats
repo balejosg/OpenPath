@@ -975,6 +975,68 @@ assert_staging_absent_after_enable_failure() {
     grep -qF 'lib/decommission.sh' "$UPDATE_SCRIPT"
 }
 
+@test "a reinstall cancels a lingering runner: units disabled and removed, state directory deleted" {
+    prepare_enrolled_machine
+    mkdir -p "$OPENPATH_DECOMMISSION_DIR"
+    write_request
+    printf '{"attempt": 2, "uninstalled": false, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
+    cp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    : >"$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service"
+    : >"$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer"
+    : >"$OPENPATH_DECOMMISSION_UNIT_DIR/openpath-dnsmasq.timer"
+
+    lib_run cancel_pending_decommission
+    [ "$status" -eq 0 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    # Nothing else in the unit directory is touched.
+    [ -e "$OPENPATH_DECOMMISSION_UNIT_DIR/openpath-dnsmasq.timer" ]
+    grep -qF 'systemctl disable --now decommission-openpath.timer' "$CALLS_LOG"
+    grep -qF 'systemctl stop decommission-openpath.service' "$CALLS_LOG"
+    [ "$(line_of 'systemctl stop decommission-openpath.service')" -lt "$(line_of 'systemctl daemon-reload')" ]
+}
+
+@test "a reinstall removes a symlinked state directory as a link and never follows it" {
+    prepare_enrolled_machine
+    mkdir -p "$TEST_TMP_DIR/elsewhere"
+    printf 'keep\n' >"$TEST_TMP_DIR/elsewhere/request.json"
+    ln -s "$TEST_TMP_DIR/elsewhere" "$OPENPATH_DECOMMISSION_DIR"
+
+    lib_run cancel_pending_decommission
+    [ "$status" -eq 0 ]
+    [ ! -L "$OPENPATH_DECOMMISSION_DIR" ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+    [ -f "$TEST_TMP_DIR/elsewhere/request.json" ]
+}
+
+@test "cancelling with nothing staged is a quiet no-op" {
+    prepare_enrolled_machine
+    lib_run cancel_pending_decommission
+    [ "$status" -eq 0 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+}
+
+@test "package configure and script installs cancel a pending decommission before configuring anything" {
+    local postinst="$PROJECT_DIR/linux/debian-package/DEBIAN/postinst"
+    local steps="$PROJECT_DIR/linux/lib/install-core-steps.sh"
+    local cancel source_line first_config
+    [ -f "$postinst" ]
+    [ -f "$steps" ]
+
+    source_line="$(grep -n '^ *source /usr/local/lib/openpath/lib/decommission.sh$' "$postinst" | head -n 1 | cut -d: -f1)"
+    cancel="$(grep -n '^ *cancel_pending_decommission$' "$postinst" | head -n 1 | cut -d: -f1)"
+    first_config="$(grep -n '^ *configure_resolv_conf$' "$postinst" | head -n 1 | cut -d: -f1)"
+    [ -n "$source_line" ] && [ -n "$cancel" ] && [ -n "$first_config" ]
+    [ "$source_line" -lt "$cancel" ]
+    [ "$cancel" -lt "$first_config" ]
+    # Inside the configure branch.
+    [ "$(grep -n '^    configure)$' "$postinst" | cut -d: -f1)" -lt "$cancel" ]
+
+    grep -qF 'source "$INSTALL_DIR/lib/decommission.sh"' "$steps"
+    grep -qE '^ *cancel_pending_decommission$' "$steps"
+}
+
 @test "build-deb ships lib/decommission.sh with the other libraries" {
     [ -f "$PROJECT_DIR/linux/lib/decommission.sh" ]
     run grep -nF 'cp "$LINUX_DIR/lib/"*.sh "$BUILD_DIR/usr/local/lib/openpath/lib/"' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"

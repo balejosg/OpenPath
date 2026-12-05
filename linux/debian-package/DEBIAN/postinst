@@ -39,6 +39,11 @@ case "$1" in
         source /usr/local/lib/openpath/lib/firewall.sh
         source /usr/local/lib/openpath/lib/browser.sh
         source /usr/local/lib/openpath/lib/services.sh
+        source /usr/local/lib/openpath/lib/decommission.sh
+
+        # A (re)install supersedes a pending decommission: a runner left behind
+        # by an earlier one must never purge this installation.
+        cancel_pending_decommission
         
         # Get configuration from debconf (prefer canonical keys, fallback legacy)
         WHITELIST_URL="$(safe_db_get openpath-dnsmasq/whitelist-url whitelist-dnsmasq/whitelist-url)"

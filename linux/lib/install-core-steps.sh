@@ -114,6 +114,12 @@ step_install_libraries() {
 
     source "$INSTALL_DIR/lib/common.sh"
     load_libraries
+
+    # A (re)install supersedes a pending decommission: a runner left behind by an
+    # earlier one must never purge this installation.
+    # shellcheck source=lib/decommission.sh
+    source "$INSTALL_DIR/lib/decommission.sh"
+    cancel_pending_decommission
 }
 
 # Install required system packages (iptables, ipset, dnsmasq, etc.) using the
