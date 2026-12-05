@@ -267,6 +267,7 @@ linux/scripts/runtime/openpath-sse-listener.sh|tests/openpath-update.bats,tests/
 linux/scripts/runtime/smoke-test.sh|tests/install.bats,tests/linux-e2e.bats
 linux/uninstall.sh|tests/install.bats,tests/linux-e2e.bats
 linux/libexec/openpath-decommission.sh|tests/decommission.bats
+linux/lib/decommission.sh|tests/decommission.bats
 windows/scripts/Update-OpenPath.ps1|windows/tests/Windows.Tests.ps1
 windows/scripts/Recover-OpenPathAgentUpdate.ps1|windows/tests/Windows.Update.Recovery.Tests.ps1
 windows/scripts/Test-OpenPathAgentUpdateHealth.ps1|windows/tests/Windows.Update.Recovery.Tests.ps1
