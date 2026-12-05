@@ -48,6 +48,11 @@ export interface SseHub {
    * canary ring), never captured when the stream opened.
    */
   publishAgentUpdateAvailableLocal: (hostnames: ReadonlySet<string>, build?: string) => void;
+  /**
+   * Tells the named machines to run a cycle now: writes whitelist-changed with
+   * each client's current groupId, even though that group did not change.
+   */
+  publishMachinesRefreshLocal: (hostnames: ReadonlySet<string>) => void;
   publishClassroomChangedLocal: (classroomId: string, now?: Date) => Promise<void>;
 }
 
@@ -191,6 +196,17 @@ export function createSseHub(params: {
     }
   }
 
+  function publishMachinesRefreshLocal(hostnames: ReadonlySet<string>): void {
+    if (hostnames.size === 0) return;
+    for (const client of Array.from(clientsById.values())) {
+      if (!hostnames.has(client.hostname.trim().toLowerCase())) continue;
+      tryWrite(
+        client,
+        `data: ${JSON.stringify({ event: 'whitelist-changed', groupId: client.groupId })}\n\n`
+      );
+    }
+  }
+
   async function publishClassroomChangedLocal(
     classroomId: string,
     now: Date = new Date()
@@ -236,6 +252,7 @@ export function createSseHub(params: {
     publishGroupChangedLocal,
     publishBroadcastLocal,
     publishAgentUpdateAvailableLocal,
+    publishMachinesRefreshLocal,
     publishClassroomChangedLocal,
   };
 }

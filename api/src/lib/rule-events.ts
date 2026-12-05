@@ -17,6 +17,10 @@ const sseHub = createSseHub({
   unrestrictedGroupId: UNRESTRICTED_GROUP_ID,
 });
 
+function normalizeHostnameSet(hostnames: readonly string[]): Set<string> {
+  return new Set(hostnames.map((hostname) => hostname.trim().toLowerCase()).filter(Boolean));
+}
+
 const dbBridge = createDbEventBridge({
   instanceId: INSTANCE_ID,
   onEvent: (event: DbEventPayload) => {
@@ -32,6 +36,11 @@ const dbBridge = createDbEventBridge({
 
     if (event.type === 'agent-update') {
       void publishAgentUpdateAvailableLocal(event.hostnames, event.build);
+      return;
+    }
+
+    if (event.type === 'machine-refresh') {
+      sseHub.publishMachinesRefreshLocal(normalizeHostnameSet(event.hostnames));
       return;
     }
 
@@ -150,6 +159,19 @@ export async function emitAgentUpdateAvailable(
     ...(hostnames ? { hostnames } : {}),
     origin: INSTANCE_ID,
   });
+}
+
+/**
+ * Tell specific machines (by hostname) to run a cycle now, e.g. after an admin
+ * requests a decommission, which does not change their policy. Local clients
+ * are served directly; other API instances receive it through the DB bridge.
+ */
+export async function notifyMachinesRefresh(hostnames: string[]): Promise<void> {
+  const normalized = Array.from(normalizeHostnameSet(hostnames));
+  if (normalized.length === 0) return;
+  logger.debug('Emitting machine-refresh event', { targets: normalized.length });
+  sseHub.publishMachinesRefreshLocal(new Set(normalized));
+  await dbBridge.notify({ type: 'machine-refresh', hostnames: normalized, origin: INSTANCE_ID });
 }
 
 /**

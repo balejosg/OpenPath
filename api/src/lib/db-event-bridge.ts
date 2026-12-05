@@ -7,6 +7,7 @@ export type DbEventPayload =
   | { type: 'group'; groupId: string; origin?: string }
   | { type: 'classroom'; classroomId: string; origin?: string }
   | { type: 'agent-update'; build?: string; hostnames?: string[]; origin?: string }
+  | { type: 'machine-refresh'; hostnames: string[]; origin?: string }
   | { type: 'broadcast'; origin?: string };
 
 export interface DbEventBridge {
@@ -82,6 +83,21 @@ export function createDbEventBridge(params: {
     if (evt.type === 'broadcast') {
       const origin = evt.origin;
       params.onEvent(origin ? { type: 'broadcast', origin } : { type: 'broadcast' });
+      return;
+    }
+
+    if (evt.type === 'machine-refresh') {
+      if (!Array.isArray(evt.hostnames)) return;
+      const event: Extract<DbEventPayload, { type: 'machine-refresh' }> = {
+        type: 'machine-refresh',
+        hostnames: evt.hostnames.filter(
+          (hostname): hostname is string => typeof hostname === 'string' && hostname.length > 0
+        ),
+      };
+      if (evt.origin) {
+        event.origin = evt.origin;
+      }
+      params.onEvent(event);
       return;
     }
 

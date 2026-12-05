@@ -98,4 +98,33 @@ await describe('DB Event Bridge', async () => {
     await bridge.ensureStarted();
     await bridge.stop();
   });
+
+  await test('delivers machine-refresh with sanitized hostnames and ignores unknown event types', async () => {
+    const events: DbEventPayload[] = [];
+    const bridge = createDbEventBridge({
+      instanceId: 'instance-a',
+      onEvent: (evt) => {
+        events.push(evt);
+      },
+    });
+    await bridge.ensureStarted();
+
+    // An unknown type (mixed-version deploy) must not throw nor reach the handler.
+    await sendPgNotification(channel, { type: 'future-event', origin: 'instance-b' });
+    await sendPgNotification(channel, {
+      type: 'machine-refresh',
+      hostnames: ['pc-1', '', 42, 'pc-2'],
+      origin: 'instance-b',
+    });
+
+    const deadline = Date.now() + 4000;
+    while (!events.some((e) => e.type === 'machine-refresh') && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await bridge.stop();
+
+    assert.deepStrictEqual(events, [
+      { type: 'machine-refresh', hostnames: ['pc-1', 'pc-2'], origin: 'instance-b' },
+    ]);
+  });
 });

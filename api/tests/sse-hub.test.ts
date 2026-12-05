@@ -218,4 +218,53 @@ await describe('SSE Hub', async () => {
 
     unsubscribe();
   });
+  function registerRecorder(
+    hub: ReturnType<typeof createSseHub>,
+    hostname: string,
+    groupId: string
+  ): { writes: string[]; unsubscribe: () => void } {
+    const writes: string[] = [];
+    const unsubscribe = hub.registerSseClient({
+      hostname,
+      classroomId: 'room-a',
+      groupId,
+      stream: {
+        write: (chunk: string) => {
+          writes.push(chunk);
+          return true;
+        },
+      },
+    });
+    return { writes, unsubscribe };
+  }
+
+  await test('machine-refresh writes whitelist-changed to the listed hostname even when its groupId is unchanged', () => {
+    const hub = createSseHub({ resolveClassroomGroupContext: () => Promise.resolve(null) });
+    const target = registerRecorder(hub, 'PC-17 ', CANONICAL_GROUP_IDS.groupA);
+
+    hub.publishMachinesRefreshLocal(new Set(['pc-17']));
+
+    assert.strictEqual(target.writes.length, 1);
+    const parsed = JSON.parse(firstSseDataPayload(target.writes)) as {
+      event?: string;
+      groupId?: string;
+    };
+    assert.strictEqual(parsed.event, 'whitelist-changed');
+    assert.strictEqual(parsed.groupId, CANONICAL_GROUP_IDS.groupA);
+    target.unsubscribe();
+  });
+
+  await test('machine-refresh does not write to other clients of the same classroom', () => {
+    const hub = createSseHub({ resolveClassroomGroupContext: () => Promise.resolve(null) });
+    const target = registerRecorder(hub, 'pc-17', CANONICAL_GROUP_IDS.groupA);
+    const other = registerRecorder(hub, 'pc-18', CANONICAL_GROUP_IDS.groupA);
+
+    hub.publishMachinesRefreshLocal(new Set(['pc-17']));
+    hub.publishMachinesRefreshLocal(new Set());
+
+    assert.strictEqual(target.writes.length, 1);
+    assert.strictEqual(other.writes.length, 0);
+    target.unsubscribe();
+    other.unsubscribe();
+  });
 });

@@ -2,7 +2,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert';
 
 import { agentReleaseRepository } from '../src/services/agent-release.service.js';
-import { emitAgentUpdateAvailable } from '../src/lib/rule-events.js';
+import { emitAgentUpdateAvailable, notifyMachinesRefresh } from '../src/lib/rule-events.js';
 import { createSseTestClient } from './sse-test-utils.js';
 import type { SseMachine, SseTestHarness } from './sse-test-harness.js';
 import { startSseTestHarness } from './sse-test-harness.js';
@@ -149,5 +149,46 @@ void describe('SSE agent-update-available targeting', { timeout: 60000 }, () => 
 
     // A parsed body would have failed as 400 (malformed JSON) first.
     assert.strictEqual(response.status, 403);
+  });
+
+  void test('notifyMachinesRefresh wakes only the listed machine through the real stack', async () => {
+    const groupId = await getHarness().createGroup('sse-refresh', 'SSE Refresh Group');
+    const target = await getHarness().createMachineForGroup(
+      groupId,
+      'sse-refresh-a',
+      'SSE Refresh A'
+    );
+    const other = await getHarness().createMachineForGroup(
+      groupId,
+      'sse-refresh-b',
+      'SSE Refresh B'
+    );
+    const targetClient = connect(target);
+    const otherClient = connect(other);
+
+    try {
+      await Promise.all([targetClient.connect(), otherClient.connect()]);
+      await Promise.all([
+        targetClient.waitFor((event) => event.event === 'connected', 5000, 'connected (target)'),
+        otherClient.waitFor((event) => event.event === 'connected', 5000, 'connected (other)'),
+      ]);
+
+      await notifyMachinesRefresh([target.hostname.toUpperCase()]);
+      await notifyMachinesRefresh([]);
+
+      const event = (await targetClient.waitFor(
+        (e) => e.event === 'whitelist-changed',
+        5000,
+        'whitelist-changed for the target'
+      )) as { groupId?: string };
+      assert.strictEqual(event.groupId, groupId);
+      await assert.rejects(
+        otherClient.waitFor((e) => e.event === 'whitelist-changed', 1500, 'should not receive'),
+        /should not receive/
+      );
+    } finally {
+      targetClient.close();
+      otherClient.close();
+    }
   });
 });
