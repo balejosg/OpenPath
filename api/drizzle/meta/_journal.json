@@ -211,6 +211,13 @@
       "when": 1796416307549,
       "tag": "0029_user_favorite_classrooms",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796463488959,
+      "tag": "0030_machine_decommission",
+      "breakpoints": true
     }
   ]
 }

@@ -176,11 +176,22 @@ export const machines = pgTable(
     downloadTokenLastRotatedAt: timestamp('download_token_last_rotated_at', { withTimezone: true }),
     // Canary ring assignment is server-side: the agent never chooses it.
     agentRing: varchar('agent_ring', { length: 20 }).default('stable').notNull(),
+    // Remote decommission request (server-issued command; see shared machine-decommission).
+    decommissionCommandId: varchar('decommission_command_id', { length: 64 }),
+    decommissionRequestedAt: timestamp('decommission_requested_at', { withTimezone: true }),
+    decommissionRequestedBy: varchar('decommission_requested_by', { length: 50 }),
+    decommissionStartedAt: timestamp('decommission_started_at', { withTimezone: true }),
+    decommissionAttempt: integer('decommission_attempt'),
+    decommissionFailedAt: timestamp('decommission_failed_at', { withTimezone: true }),
+    decommissionLastError: varchar('decommission_last_error', { length: 500 }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
   (table) => [
     index('machines_classroom_created_idx').on(table.classroomId, table.createdAt),
+    uniqueIndex('machines_decommission_command_id_idx')
+      .on(table.decommissionCommandId)
+      .where(sql`${table.decommissionCommandId} IS NOT NULL`),
     check('machines_agent_ring_check', sql`${table.agentRing} IN ('stable', 'canary')`),
   ]
 );
