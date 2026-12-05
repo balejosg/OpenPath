@@ -101,10 +101,15 @@ function global:New-ScheduledTaskSettingsSet { 'settings' }
 function global:Register-ScheduledTask { $global:E.Add('task-register:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
 function global:Disable-ScheduledTask {
     $name = [string](Get-StubArgument -Arguments $args -Name '-TaskName')
-    if ($global:Cfg.taskDisableFails) { throw "simulated disable failure for $name" }
+    # $true fails every task; a task name fails only that one.
+    if ($global:Cfg.taskDisableFails -and ($global:Cfg.taskDisableFails -eq $true -or [string]$global:Cfg.taskDisableFails -eq $name)) { throw "simulated disable failure for $name" }
     $global:E.Add('task-disable:' + $name)
 }
-function global:Enable-ScheduledTask { $global:E.Add('task-enable:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:Enable-ScheduledTask {
+    $name = [string](Get-StubArgument -Arguments $args -Name '-TaskName')
+    if ($global:Cfg.taskEnableFails) { $global:E.Add('task-enable-failed:' + $name); throw "simulated enable failure for $name" }
+    $global:E.Add('task-enable:' + $name)
+}
 function global:Start-ScheduledTask { $global:E.Add('task-start:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
 function global:Start-Sleep { $global:E.Add('sleep:' + [string](Get-StubArgument -Arguments $args -Name '-Seconds')) }
 
@@ -223,7 +228,27 @@ function Restore-OpenPathProtectedMode {
     $ok = -not $global:Cfg.protectedModeFails
     return [pscustomobject]@{ Executed = $true; Restarted = $ok; Flushed = $ok; FirewallConfigured = $ok }
 }
-Export-ModuleMember -Function Restore-OpenPathProtectedMode
+function Get-OpenPathWhitelistSectionsFromFile {
+    [CmdletBinding()] param([string]$Path)
+    $first = ''
+    if (Test-Path -LiteralPath $Path) { $first = [string](@(Get-Content -LiteralPath $Path) | Select-Object -First 1) }
+    return [pscustomobject]@{ IsDisabled = ($first.Trim() -eq '#DESACTIVADO'); ReadSucceeded = $true }
+}
+Export-ModuleMember -Function Restore-OpenPathProtectedMode, Get-OpenPathWhitelistSectionsFromFile
+'@
+            }
+            if ($Name -eq 'DNS' -and -not $global:NoFakeAcrylicPath) {
+                $body += @'
+function Get-AcrylicPath { if ($global:Cfg.noAcrylicPath) { return $null } return 'C:\Acrylic' }
+function Start-AcrylicService { [CmdletBinding()] param() $global:E.Add('acrylic-start'); return $true }
+Export-ModuleMember -Function Get-AcrylicPath, Start-AcrylicService
+'@
+            }
+            if ($Name -eq 'Firewall') {
+                $body += @'
+function Set-OpenPathFirewall { [CmdletBinding()] param($UpstreamDNS, $AcrylicPath) $global:E.Add('firewall-apply'); return $true }
+function Test-FirewallActive { $global:E.Add('firewall-verify'); return (-not $global:Cfg.firewallInactiveAfterRestore) }
+Export-ModuleMember -Function Set-OpenPathFirewall, Test-FirewallActive
 '@
             }
             if ($AppControl) {
@@ -250,7 +275,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             # Returns a sandbox with a runner copy of the uninstaller (+ the leaf scripts it
             # dot-sources) and an install root with a marker file. Fake modules go to the
             # runner lib unless -NoRunnerModules.
-            param([switch]$NoRunnerModules, [switch]$NoRoot, [string]$ApiUrl = '')
+            param([switch]$NoRunnerModules, [switch]$NoRoot, [string]$ApiUrl = '', [switch]$DecommissionRoot, [string]$Whitelist = '', [switch]$CaptivePortalActive)
             $sandbox = Join-Path $TestDrive ("sb-" + [guid]::NewGuid().ToString('N'))
             $runner = Join-Path $sandbox 'runner'
             $root = Join-Path $sandbox 'OpenPath'
@@ -265,12 +290,22 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 if ($ApiUrl) {
                     Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'config.json') -Value (@{ apiUrl = $ApiUrl; primaryDNS = '10.77.0.53' } | ConvertTo-Json) -Encoding UTF8
                 }
+                if ($Whitelist) {
+                    Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'whitelist.txt') -Value $Whitelist -Encoding UTF8
+                }
+                if ($CaptivePortalActive) {
+                    Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'captive-portal-active.json') -Value '{"mode":"portal"}' -Encoding UTF8
+                }
             }
             if (-not $NoRunnerModules) {
                 foreach ($name in @('Common', 'DNS', 'Network', 'Firewall', 'Browser', 'Services')) {
                     New-FakeModule -LibDirectory (Join-Path $runner 'lib') -Name $name -Label 'runner'
                 }
                 New-FakeModule -LibDirectory (Join-Path $runner 'lib') -Name 'AppControl' -Label 'runner' -AppControl
+            }
+            if ($DecommissionRoot) {
+                # The runner stages the uninstaller in <decommission root>\runner next to request.json.
+                Set-Content -LiteralPath (Join-Path $sandbox 'request.json') -Value '{}' -Encoding ASCII
             }
             return [pscustomobject]@{ Sandbox = $sandbox; Runner = $runner; Root = $root; Uninstaller = (Join-Path $runner 'Uninstall-OpenPath.ps1') }
         }
@@ -286,7 +321,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 appLockerRules = 0; appLockerRemovalFails = $false; groupPresent = $false; groupStays = $false
                 ackStatuses = @(); acrylic = $false; acrylicStatus = 'Running'; startProcessFails = $false
                 startProcessNullExitCode = $false; taskDisableFails = $false; protectedModeFails = $false
-                firewallRules = @()
+                firewallRules = @(); taskEnableFails = $false; firewallInactiveAfterRestore = $false; noAcrylicPath = $false
                 # The network's DHCP DNS on the Up adapter (ifIndex 7) answers every name by default.
                 dnsEntries = @(@{ InterfaceIndex = 7; ServerAddresses = @('10.77.0.53') })
                 dnsAnswers = @('10.77.0.53|*'); dnsAnswerIp = '10.77.0.80'
@@ -613,6 +648,122 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $run.Output | Should -Match 'could not be restored'
         }
 
+        It "imports Firewall and DNS after Browser, whose nested -Force re-import drops them on Windows PowerShell 5.1" {
+            $content = Get-Content -LiteralPath $script:UninstallerPath -Raw
+            $moduleLoop = [regex]::Match($content, 'foreach \(\$uninstallModuleName in @\(([^)]*)\)\)')
+            $moduleLoop.Success | Should -BeTrue
+            $names = @($moduleLoop.Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") })
+            [array]::IndexOf($names, 'Firewall') | Should -BeGreaterThan ([array]::IndexOf($names, 'Browser'))
+            [array]::IndexOf($names, 'DNS') | Should -BeGreaterThan ([array]::IndexOf($names, 'Browser'))
+            $names[-1] | Should -Be 'AppControl'
+        }
+
+        It "a rollback whose firewall does not verify as active is a failed rollback (forced open state)" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; dnsAnswers = @(); firewallInactiveAfterRestore = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $verify = Get-EventIndex -Events $events -Pattern 'firewall-verify'
+            $verify | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'protected-mode-restore:*')
+            (Get-EventIndex -Events $events -Pattern 'dns-reset:7' -Last) | Should -BeGreaterThan $verify
+            @($events | Where-Object { $_ -like 'task-enable:*' }).Count | Should -Be 0
+            $run.Output | Should -Match 'firewall is not active'
+
+            # Without the agent's firewall function the restore is not even attempted.
+            $missing = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+            Set-Content -LiteralPath (Join-Path (Join-Path $missing.Runner 'lib') 'Firewall.psm1') -Value "`$global:E.Add('module:Firewall@runner')" -Encoding UTF8
+            $run = Invoke-Harness -Target $missing.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsAnswers = @() } -Sandbox $missing.Sandbox -Root $missing.Root
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'protected-mode-restore:*' }).Count | Should -Be 0
+            $run.Output | Should -Match 'Set-OpenPathFirewall'
+        }
+
+        It "a rollback that cannot re-enable a task freezes the agent again before forcing the open state" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; dnsAnswers = @(); taskEnableFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $failedEnable = Get-EventIndex -Events $events -Pattern 'task-enable-failed:*'
+            $failedEnable | Should -BeGreaterThan -1
+            $refreeze = Get-EventIndex -Events $events -Pattern 'task-disable:OpenPath-Update' -Last
+            $refreeze | Should -BeGreaterThan $failedEnable
+            (Get-EventIndex -Events $events -Pattern 'task-stop:OpenPath-Update' -Last) | Should -BeGreaterThan $failedEnable
+            (Get-EventIndex -Events $events -Pattern 'dns-reset:7' -Last) | Should -BeGreaterThan $refreeze
+            (Get-EventIndex -Events $events -Pattern 'firewall-rule-removed' -Last) | Should -BeGreaterThan $refreeze
+        }
+
+        It "rollback re-enables only the tasks that were enabled before the first freeze" -Skip:$script:SkipEndToEnd {
+            $tasks = @(
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Ready' },
+                @{ TaskName = 'OpenPath-AgentUpdate'; TaskPath = '\OpenPath\'; State = 'Disabled' }
+            )
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -DecommissionRoot
+            $frozenPath = Join-Path $sb.Sandbox 'frozen-tasks.json'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $tasks; dnsAnswers = @(); taskEnableFails = $false } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            $run.Events | Should -Contain 'task-enable:OpenPath-Update'
+            $run.Events | Should -Not -Contain 'task-enable:OpenPath-AgentUpdate'
+            # A completed rollback no longer needs the record.
+            Test-Path -LiteralPath $frozenPath | Should -BeFalse
+
+            # A later attempt after a forced open state finds every task disabled: the record
+            # from the first freeze decides, and it survives a failed rollback.
+            Set-Content -LiteralPath $frozenPath -Value '{"tasks":[{"name":"OpenPath-Update","path":"\\OpenPath\\"},{"name":"OpenPath-SSE","path":"\\OpenPath\\"}]}' -Encoding ASCII
+            $allDisabled = @(
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Disabled' },
+                @{ TaskName = 'OpenPath-SSE'; TaskPath = '\OpenPath\'; State = 'Disabled' },
+                @{ TaskName = 'OpenPath-AgentUpdate'; TaskPath = '\OpenPath\'; State = 'Disabled' }
+            )
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $allDisabled; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'task-enable:*' } | Sort-Object) | Should -Be @('task-enable:OpenPath-SSE', 'task-enable:OpenPath-Update')
+
+            Set-Content -LiteralPath $frozenPath -Value '{"tasks":[{"name":"OpenPath-Update","path":"\\OpenPath\\"}]}' -Encoding ASCII
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $allDisabled; dnsAnswers = @(); protectedModeFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath $frozenPath | Should -BeTrue
+        }
+
+        It "a rollback on a disabled classroom only re-enables the agent and starts Acrylic" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -Whitelist "#DESACTIVADO`nexample.org"
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; acrylic = $true; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'protected-mode-restore:*' -or $_ -eq 'firewall-apply' -or $_ -like 'dns-set:*' }).Count | Should -Be 0
+            $run.Events | Should -Contain 'acrylic-start'
+            $run.Events | Should -Contain 'task-enable:OpenPath-Update'
+        }
+
+        It "a rollback in captive-portal mode leaves the network to the watchdog reconcile" -Skip:$script:SkipEndToEnd {
+            $tasks = @($script:AgentTasks) + @(@{ TaskName = 'OpenPath-Watchdog'; TaskPath = '\OpenPath\'; State = 'Ready' })
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -CaptivePortalActive
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $tasks; acrylic = $true; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'protected-mode-restore:*' -or $_ -eq 'firewall-apply' -or $_ -like 'dns-set:*' }).Count | Should -Be 0
+            $events = [string[]]@($run.Events)
+            (Get-EventIndex -Events $events -Pattern 'task-start:OpenPath-Watchdog') | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'task-enable:OpenPath-Watchdog')
+            $run.Events | Should -Contain 'acrylic-start'
+        }
+
+        It "the network check skips site-local placeholder and zone-less link-local DNS servers" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+            $entries = @(@{ InterfaceIndex = 7; ServerAddresses = @('fec0:0:0:ffff::1', 'fec0:0:0:ffff::2', 'fe80::1', '10.77.0.53') })
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsEntries = $entries; dnsAnswers = @('fec0:0:0:ffff::1|*', 'fe80::1|*', '10.77.0.53|*') } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'resolve:*' } | ForEach-Object { $_.Substring(8, $_.LastIndexOf(':') - 8) } | Select-Object -Unique) | Should -Be @('10.77.0.53')
+        }
+
         It "a failure after the network check leaves DHCP DNS and no OpenPath firewall rules" -Skip:$script:SkipEndToEnd {
             $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
 
@@ -681,6 +832,48 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             @($run.Events | Where-Object { $_ -like 'dns-*' -or $_ -eq 'firewall-rule-removed' -or $_ -like 'task-stop:*' -or $_ -like 'task-unregister:*' }).Count | Should -Be 0
             Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
             $run.Output | Should -Match 'Could not freeze'
+        }
+
+        It "a freeze abort re-enables only the tasks this run disabled that were enabled, and drops its own record" -Skip:$script:SkipEndToEnd {
+            $tasks = @(
+                @{ TaskName = 'OpenPath-AgentUpdate'; TaskPath = '\OpenPath\'; State = 'Disabled' },
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Ready' },
+                @{ TaskName = 'OpenPath-SSE'; TaskPath = '\OpenPath\'; State = 'Running' }
+            )
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -DecommissionRoot
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $tasks; taskDisableFails = 'OpenPath-SSE' } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Contain 'task-enable:OpenPath-Update'
+            $run.Events | Should -Not -Contain 'task-enable:OpenPath-AgentUpdate'
+            Test-Path -LiteralPath (Join-Path $sb.Sandbox 'frozen-tasks.json') | Should -BeFalse
+        }
+
+        It "a lock failure gives back only the tasks that were enabled and running when the run started" {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:UninstallerPath, [ref]$null, [ref]$null)
+            foreach ($fnName in @('Undo-OpenPathUninstallFreeze', 'Remove-OpenPathUninstallFrozenTaskRecord')) {
+                $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true) | Select-Object -First 1
+                $fn | Should -Not -BeNullOrEmpty -Because $fnName
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+            $script:UndoCalls = [System.Collections.Generic.List[string]]::new()
+            function Resume-OpenPathUninstallAgentTask { param([object[]]$Tasks) foreach ($t in $Tasks) { $script:UndoCalls.Add('enable:' + $t.TaskName) } }
+            function Start-OpenPathUninstallAgentTask { param([object[]]$Tasks) foreach ($t in $Tasks) { $script:UndoCalls.Add('start:' + $t.TaskName) } }
+            $update = [pscustomobject]@{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Ready' }
+            $sse = [pscustomobject]@{ TaskName = 'OpenPath-SSE'; TaskPath = '\OpenPath\'; State = 'Running' }
+            $record = Join-Path $TestDrive 'frozen-tasks.json'
+            Set-Content -LiteralPath $record -Value '{}'
+
+            Undo-OpenPathUninstallFreeze -EnabledTasks @($update, $sse) -RunningTasks @($sse) -Record ([pscustomobject]@{ Tasks = @($update); Created = $true; Path = $record })
+
+            @($script:UndoCalls) | Should -Be @('enable:OpenPath-Update', 'enable:OpenPath-SSE', 'start:OpenPath-SSE')
+            Test-Path -LiteralPath $record | Should -BeFalse
+
+            # A record from an earlier attempt stays: the PC may still need it to roll back.
+            Set-Content -LiteralPath $record -Value '{}'
+            Undo-OpenPathUninstallFreeze -EnabledTasks @() -RunningTasks @() -Record ([pscustomobject]@{ Tasks = @($update); Created = $false; Path = $record })
+            Test-Path -LiteralPath $record | Should -BeTrue
         }
 
         It "without -Decommission the same order applies but nothing is checked or rolled back" -Skip:$script:SkipEndToEnd {
@@ -767,6 +960,8 @@ exit $UninstallerExit
 
         It "exit 0 posts completed, deletes request.json and unregisters the task" -Skip:$script:SkipEndToEnd {
             New-RunnerFixture -UninstallerExit 0 | Out-Null
+            $frozen = Join-Path $script:DecommissionRoot 'frozen-tasks.json'
+            Set-Content -LiteralPath $frozen -Value '{"tasks":[]}' -Encoding ASCII
 
             $run = Invoke-RunnerHarness
 
@@ -785,6 +980,7 @@ exit $UninstallerExit
             # The runner directory is removed by a one-shot task; the log survives.
             $run.Events | Should -Contain 'task-register:OpenPathDecommissionCleanup'
             Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+            Test-Path -LiteralPath $frozen | Should -BeFalse
         }
 
         It "schedules the runner directory removal through an encoded one-shot command" -Skip:$script:SkipEndToEnd {
@@ -872,6 +1068,8 @@ exit $UninstallerExit
 
         It "attempt 5 failure posts final=true and cleans up" -Skip:$script:SkipEndToEnd {
             New-RunnerFixture -UninstallerExit 1 -PreviousAttempts 4 | Out-Null
+            $frozen = Join-Path $script:DecommissionRoot 'frozen-tasks.json'
+            Set-Content -LiteralPath $frozen -Value '{"tasks":[]}' -Encoding ASCII
 
             $run = Invoke-RunnerHarness
 
@@ -886,6 +1084,7 @@ exit $UninstallerExit
             $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
             $run.Events | Should -Contain 'task-register:OpenPathDecommissionCleanup'
             Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+            Test-Path -LiteralPath $frozen | Should -BeFalse
         }
 
         It "the ack error never contains the machine token" -Skip:$script:SkipEndToEnd {

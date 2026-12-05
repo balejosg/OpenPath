@@ -95,6 +95,8 @@ if ([string]::IsNullOrWhiteSpace($UninstallerPath)) {
 $script:RequestPath = Join-Path $DecommissionRoot 'request.json'
 $script:StatePath = Join-Path $DecommissionRoot 'state.json'
 $script:LogPath = Join-Path $DecommissionRoot 'decommission.log'
+# Written by the uninstaller on its first freeze: the agent tasks a rollback re-enables.
+$script:FrozenTasksPath = Join-Path $DecommissionRoot 'frozen-tasks.json'
 $script:MachineToken = ''
 $script:CurrentRequest = $null
 $script:CurrentAttempt = 0
@@ -313,7 +315,7 @@ Unregister-ScheduledTask -TaskName '$($script:CleanupTaskName)' -Confirm:`$false
 
 function Complete-DecommissionCleanup {
     # Final cleanup after a completed or final-failure attempt. decommission.log stays.
-    foreach ($path in @($script:RequestPath, $script:StatePath, "$($script:StatePath).tmp")) {
+    foreach ($path in @($script:RequestPath, $script:StatePath, "$($script:StatePath).tmp", $script:FrozenTasksPath)) {
         Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     }
     try {

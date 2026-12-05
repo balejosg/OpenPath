@@ -160,7 +160,7 @@ function Suspend-OpenPathUninstallAgentTask {
                 Write-Warning $message
                 continue
             }
-            foreach ($done in $disabled) {
+            foreach ($done in @(Get-OpenPathUninstallEnabledAgentTask -Tasks @($disabled))) {
                 try { Enable-ScheduledTask -TaskName ([string]$done.TaskName) -TaskPath ([string]$done.TaskPath) -ErrorAction Stop | Out-Null } catch { Write-Warning "Could not re-enable $([string]$done.TaskName): $_" }
             }
             throw $message
@@ -202,6 +202,123 @@ function Start-OpenPathUninstallAgentTask {
     }
 }
 
+function Get-OpenPathUninstallFrozenTaskRecordPath {
+    # frozen-tasks.json in the decommission root (the parent of the runner directory this copy
+    # runs from, recognised by its request.json). A manual uninstall has no such root and keeps
+    # the list in memory only.
+    if (-not $Decommission -or [string]::IsNullOrWhiteSpace($PSScriptRoot)) { return '' }
+    $decommissionRoot = Split-Path -Parent $PSScriptRoot
+    if (-not $decommissionRoot -or -not (Test-Path -LiteralPath (Join-Path $decommissionRoot 'request.json') -PathType Leaf)) { return '' }
+    return (Join-Path $decommissionRoot 'frozen-tasks.json')
+}
+
+function Get-OpenPathUninstallEnabledAgentTask {
+    # The tasks of a listing that are enabled now. State is an enum name, never localized text.
+    param([AllowEmptyCollection()][object[]]$Tasks = @())
+    return @($Tasks | Where-Object { $null -ne $_ -and [string]$_.State -ne 'Disabled' })
+}
+
+function Initialize-OpenPathUninstallFrozenTaskRecord {
+    # The tasks a rollback re-enables: the ones that were enabled before the FIRST freeze. A
+    # later attempt (after a forced open state left every task disabled) reads them back from
+    # frozen-tasks.json instead of the current, all-disabled listing. Returns
+    # {Tasks, Created, Path}; a task named in the record that no longer exists is skipped.
+    param([AllowEmptyCollection()][object[]]$Tasks = @())
+
+    $path = Get-OpenPathUninstallFrozenTaskRecordPath
+    if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+        try {
+            $record = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $names = @($record.tasks | ForEach-Object { [string]$_.name })
+            return [pscustomobject]@{
+                Tasks = @($Tasks | Where-Object { $null -ne $_ -and $names -contains [string]$_.TaskName })
+                Created = $false
+                Path = $path
+            }
+        }
+        catch {
+            # An unreadable record must not leave the agent dead after a rollback: every agent
+            # task comes back, including one that had been disabled on purpose.
+            Write-Warning "Could not read $path; a rollback re-enables every OpenPath task: $_"
+            return [pscustomobject]@{ Tasks = @($Tasks); Created = $false; Path = $path }
+        }
+    }
+
+    $enabled = @(Get-OpenPathUninstallEnabledAgentTask -Tasks $Tasks)
+    $created = $false
+    if ($path) {
+        try {
+            $body = @{ tasks = @($enabled | ForEach-Object { @{ name = [string]$_.TaskName; path = [string]$_.TaskPath } }) }
+            Set-Content -LiteralPath $path -Value (ConvertTo-Json -InputObject $body -Depth 4) -Encoding ASCII -ErrorAction Stop
+            $created = $true
+        }
+        catch {
+            Write-Warning "Could not record the enabled OpenPath tasks in ${path}: $_"
+        }
+    }
+    return [pscustomobject]@{ Tasks = $enabled; Created = $created; Path = $path }
+}
+
+function Remove-OpenPathUninstallFrozenTaskRecord {
+    # The record is needed only while the PC may still have to go back to the protected state.
+    param([AllowEmptyString()][string]$Path = '')
+    if ($Path) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
+}
+
+function Undo-OpenPathUninstallFreeze {
+    # The network was not touched yet: the agent gets back the tasks that were enabled, and
+    # restarts the ones that were running, when this run started. A record this run created
+    # goes too; one from an earlier attempt stays for that attempt's rollback.
+    param(
+        [AllowEmptyCollection()][object[]]$EnabledTasks = @(),
+        [AllowEmptyCollection()][object[]]$RunningTasks = @(),
+        [Parameter(Mandatory = $true)][object]$Record
+    )
+
+    $null = Resume-OpenPathUninstallAgentTask -Tasks $EnabledTasks
+    Start-OpenPathUninstallAgentTask -Tasks @($RunningTasks | Where-Object { @($EnabledTasks) -contains $_ })
+    if ($Record.Created) { Remove-OpenPathUninstallFrozenTaskRecord -Path ([string]$Record.Path) }
+}
+
+function Get-OpenPathUninstallAgentMode {
+    # The mode the agent was in, as its startup reconcile (Invoke-OpenPathStartupLocalReconcile)
+    # reads it: a disabled classroom (cached whitelist marked #DESACTIVADO) is never armed, and
+    # an active captive-portal marker belongs to the watchdog reconcile. Otherwise Protected.
+    $whitelistPath = Join-Path $OpenPathRoot 'data\whitelist.txt'
+    if ((Test-Path -LiteralPath $whitelistPath -PathType Leaf) -and (Get-Command -Name Get-OpenPathWhitelistSectionsFromFile -ErrorAction SilentlyContinue)) {
+        try {
+            if ((Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath).IsDisabled) { return 'Disabled' }
+        }
+        catch {
+            Write-Warning "Could not read the cached whitelist: $_"
+        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $OpenPathRoot 'data\captive-portal-active.json') -PathType Leaf) {
+        return 'CaptivePortal'
+    }
+    return 'Protected'
+}
+
+function Start-OpenPathUninstallAcrylic {
+    # Starts Acrylic again (it was only stopped). Returns an error, or ''.
+    if (Get-Command -Name Start-AcrylicService -ErrorAction SilentlyContinue) {
+        try {
+            if (Start-AcrylicService) { return '' }
+        }
+        catch { }
+        return 'Acrylic could not be started'
+    }
+    $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $acrylicService) { return 'Acrylic is not installed' }
+    try {
+        Start-Service -Name $acrylicService.Name -ErrorAction Stop
+        return ''
+    }
+    catch {
+        return "Acrylic could not be started: $_"
+    }
+}
+
 function Read-OpenPathUninstallConfig {
     # The agent's config.json, or $null when it is missing or unreadable.
     $configPath = Join-Path $OpenPathRoot 'data\config.json'
@@ -237,6 +354,26 @@ function Get-OpenPathUninstallNetworkCheckHostName {
     return [string[]]@($names)
 }
 
+function Test-OpenPathUninstallQueryableDnsServer {
+    # False for the addresses Windows lists that are no resolver of the network: the
+    # fec0:0:0:ffff::1-3 placeholders of an IPv6 adapter without DNS, and a link-local fe80::
+    # server without a zone (it cannot be addressed without one).
+    param([Parameter(Mandatory = $true)][string]$Address)
+
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$parsed)) { return $true }
+    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) { return $true }
+    $bytes = $parsed.GetAddressBytes()
+    $placeholderPrefix = [byte[]](0xfe, 0xc0, 0, 0, 0, 0, 0xff, 0xff)
+    $isPlaceholder = $true
+    for ($i = 0; $i -lt $placeholderPrefix.Length; $i++) {
+        if ($bytes[$i] -ne $placeholderPrefix[$i]) { $isPlaceholder = $false; break }
+    }
+    if ($isPlaceholder) { return $false }
+    if ($parsed.IsIPv6LinkLocal -and $parsed.ScopeId -eq 0) { return $false }
+    return $true
+}
+
 function Get-OpenPathUninstallNetworkDnsServer {
     # The DNS servers Windows now uses on each Up adapter, as the adapter reports them: after
     # the DHCP reset, the ones the network's DHCP lease handed out (on a split-DNS network
@@ -252,6 +389,7 @@ function Get-OpenPathUninstallNetworkDnsServer {
         foreach ($address in @($entry.ServerAddresses)) {
             $text = ([string]$address).Trim()
             if (-not $text -or $text -eq '::' -or (Test-OpenPathDnsLoopbackAddress -Address $text) -or $servers.Contains($text)) { continue }
+            if (-not (Test-OpenPathUninstallQueryableDnsServer -Address $text)) { continue }
             $servers.Add($text)
         }
     }
@@ -300,6 +438,8 @@ function Test-OpenPathUninstallNetwork {
         $servers = [string[]]@(Get-OpenPathUninstallNetworkDnsServer)
         foreach ($name in @($pending)) {
             foreach ($server in $servers) {
+                # Each query may take seconds (QuickTimeout): never run past the window.
+                if ($watch.Elapsed.TotalSeconds -ge $script:OpenPathNetworkCheckTimeoutSeconds) { break }
                 if (Test-OpenPathUninstallDnsAnswer -Name $name -Server $server) {
                     Write-Host "  $name answered by the network DNS $server" -ForegroundColor Green
                     $pending.Remove($name) | Out-Null
@@ -395,31 +535,47 @@ function Enter-OpenPathUninstallOpenNetworkState {
 }
 
 function Restore-OpenPathUninstallProtectedState {
-    # Back to state A with the agent's own function (Restore-OpenPathProtectedMode, loaded from
-    # the runner copy of lib first): Acrylic started, every Up adapter on 127.0.0.1, the DNS
-    # firewall applied. Then the tasks are re-enabled. Returns the errors; none means A.
+    # Back to state A in the mode the agent was in, with the agent's own functions (loaded from
+    # the runner copy of lib first). Protected: Restore-OpenPathProtectedMode (Acrylic started,
+    # every Up adapter on 127.0.0.1, the DNS firewall applied), and the firewall must then verify
+    # as active: the restore's own flag says only that it tried. A disabled classroom gets its
+    # agent and Acrylic back but is not armed; in captive-portal mode the watchdog reconciles.
+    # Then the tasks are re-enabled. Returns {Errors, Mode}; no errors means A.
     param([AllowEmptyCollection()][object[]]$Tasks = @())
 
     $errors = [System.Collections.Generic.List[string]]::new()
-    if (-not (Get-Command -Name Restore-OpenPathProtectedMode -ErrorAction SilentlyContinue)) {
-        $errors.Add('the agent module that restores the protection (Restore-OpenPathProtectedMode) is unavailable')
-        return [string[]]@($errors)
+    $mode = Get-OpenPathUninstallAgentMode
+    if ($mode -eq 'Protected') {
+        $missing = @('Restore-OpenPathProtectedMode', 'Set-OpenPathFirewall', 'Get-AcrylicPath', 'Test-FirewallActive' |
+                Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })
+        if ($missing.Count -gt 0) {
+            $errors.Add("the agent functions that restore the protection are unavailable: $($missing -join ', ')")
+            return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode }
+        }
+        try {
+            $restore = Restore-OpenPathProtectedMode -Config (Read-OpenPathUninstallConfig) -PassThru
+            if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add('Acrylic could not be started') }
+            if ($null -eq $restore -or $restore.Flushed -ne $true) { $errors.Add('the adapters could not be pointed at the local DNS') }
+            if ($null -eq $restore -or $restore.FirewallConfigured -ne $true) { $errors.Add('the DNS firewall could not be applied') }
+            if ($errors.Count -eq 0 -and -not (Test-FirewallActive)) {
+                $errors.Add('the DNS firewall is not active after the restore')
+            }
+        }
+        catch {
+            $errors.Add("the protection could not be restored: $_")
+        }
     }
-    try {
-        $restore = Restore-OpenPathProtectedMode -Config (Read-OpenPathUninstallConfig) -PassThru
-        if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add('Acrylic could not be started') }
-        if ($null -eq $restore -or $restore.Flushed -ne $true) { $errors.Add('the adapters could not be pointed at the local DNS') }
-        if ($null -eq $restore -or $restore.FirewallConfigured -ne $true) { $errors.Add('the DNS firewall could not be applied') }
+    else {
+        Write-Host "  The agent was in $mode mode: starting Acrylic and leaving the network to the agent" -ForegroundColor Yellow
+        $acrylicError = Start-OpenPathUninstallAcrylic
+        if ($acrylicError) { $errors.Add($acrylicError) }
     }
-    catch {
-        $errors.Add("the protection could not be restored: $_")
-    }
-    if ($errors.Count -gt 0) { return [string[]]@($errors) }
+    if ($errors.Count -gt 0) { return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode } }
 
     foreach ($taskError in @(Resume-OpenPathUninstallAgentTask -Tasks $Tasks)) {
         $errors.Add($taskError)
     }
-    return [string[]]@($errors)
+    return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode }
 }
 
 function Get-OpenPathUninstallAncestorProcessIds {
@@ -913,12 +1069,13 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
 # Import modules if available: from the directory this script runs from first
-# (the decommission runner copy), then from the install root. AppControl goes
-# last: Browser.psm1 re-imports it with -Force into its own scope, which on
-# Windows PowerShell 5.1 drops the copy imported here and leaves
-# Remove-OpenPathNonAdminAppControl and Remove-OpenPathRestrictedGroup undefined.
-# The loop stays at script scope so the imports are visible to the steps below.
-foreach ($uninstallModuleName in @('Common', 'DNS', 'Network', 'Firewall', 'Browser', 'Services', 'AppControl')) {
+# (the decommission runner copy), then from the install root. Browser.psm1
+# re-imports AppControl and Firewall with -Force into its own scope, which on
+# Windows PowerShell 5.1 drops the copies imported here (Remove-OpenPathNonAdminAppControl,
+# Remove-OpenPathRestrictedGroup, Set-OpenPathFirewall undefined), so DNS, Firewall and
+# AppControl go after it, AppControl last. The loop stays at script scope so the
+# imports are visible to the steps below.
+foreach ($uninstallModuleName in @('Common', 'Network', 'Browser', 'Services', 'DNS', 'Firewall', 'AppControl')) {
     $uninstallModulePath = Resolve-OpenPathUninstallModulePath -ModuleFileName "$uninstallModuleName.psm1"
     if ($uninstallModulePath) {
         Import-Module $uninstallModulePath -Force -ErrorAction SilentlyContinue
@@ -929,6 +1086,13 @@ foreach ($uninstallModuleName in @('Common', 'DNS', 'Network', 'Firewall', 'Brow
 # registered. Once a previous attempt retired them, the open state is the only one left.
 $agentTasks = @(Get-OpenPathUninstallAgentTask)
 $decommissionNetworkCheck = ($Decommission -and $agentTasks.Count -gt 0)
+# The tasks enabled when this run started (what "nothing changed" gives back), and the ones
+# enabled before the first freeze of the decommission (what a rollback re-enables).
+$enabledAgentTasks = @(Get-OpenPathUninstallEnabledAgentTask -Tasks $agentTasks)
+$frozenTaskRecord = [pscustomobject]@{ Tasks = $enabledAgentTasks; Created = $false; Path = '' }
+if ($decommissionNetworkCheck) {
+    $frozenTaskRecord = Initialize-OpenPathUninstallFrozenTaskRecord -Tasks $agentTasks
+}
 
 # Step 1: Freeze the agent (disable its tasks, do not delete them yet)
 Write-Host "[1/6] Freezing the OpenPath agent..." -ForegroundColor Yellow
@@ -941,6 +1105,7 @@ catch {
     Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
     Write-Host "  $_" -ForegroundColor Red
     Write-Host "Nothing was changed; OpenPath still protects this PC." -ForegroundColor Red
+    if ($frozenTaskRecord.Created) { Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path }
     exit 1
 }
 Write-Host "  Scheduled tasks disabled" -ForegroundColor Green
@@ -962,8 +1127,7 @@ catch {
     if (-not $decommissionNetworkCheck) { throw }
     # The network is untouched: give the agent its tasks back.
     $lockMessage = [string]$_
-    $null = Resume-OpenPathUninstallAgentTask -Tasks $agentTasks
-    Start-OpenPathUninstallAgentTask -Tasks $runningAgentTasks
+    Undo-OpenPathUninstallFreeze -EnabledTasks $enabledAgentTasks -RunningTasks $runningAgentTasks -Record $frozenTaskRecord
     Write-Host ""
     Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
     Write-Host "  Could not freeze the agent: $lockMessage" -ForegroundColor Red
@@ -992,10 +1156,17 @@ if ($decommissionNetworkCheck) {
     if ($networkCheckFailure) {
         Write-Host "  network-check-failed: $networkCheckFailure" -ForegroundColor Yellow
         Write-Host "  Restoring the OpenPath protection..." -ForegroundColor Yellow
-        $rollbackErrors = @(Restore-OpenPathUninstallProtectedState -Tasks $agentTasks)
+        $rollback = Restore-OpenPathUninstallProtectedState -Tasks $frozenTaskRecord.Tasks
+        $rollbackErrors = @($rollback.Errors)
         if ($rollbackErrors.Count -eq 0) {
             Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
-            Start-OpenPathUninstallAgentTask -Tasks $runningAgentTasks
+            Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path
+            $tasksToStart = @($runningAgentTasks | Where-Object { @($frozenTaskRecord.Tasks) -contains $_ })
+            if ($rollback.Mode -eq 'CaptivePortal') {
+                # The watchdog reconciles the captive-portal state now rather than at its next run.
+                $tasksToStart += @($frozenTaskRecord.Tasks | Where-Object { [string]$_.TaskName -eq 'OpenPath-Watchdog' -and $tasksToStart -notcontains $_ })
+            }
+            Start-OpenPathUninstallAgentTask -Tasks $tasksToStart
             Write-Host ""
             Write-Host "UNINSTALL ROLLED BACK: network-check-failed" -ForegroundColor Yellow
             Write-Host "  $networkCheckFailure" -ForegroundColor Yellow
@@ -1006,6 +1177,10 @@ if ($decommissionNetworkCheck) {
         # The protection could not come back: a filtered PC without its agent is the one
         # state that must never remain. Force the open state again and keep the agent frozen.
         Write-Host "  Restoring the protection FAILED; forcing the open network state" -ForegroundColor Red
+        # Freeze again first: a task the rollback re-enabled (the watchdog, an update cycle)
+        # would otherwise re-arm the local DNS or the firewall behind the open state.
+        $null = Suspend-OpenPathUninstallAgentTask -Tasks $agentTasks -ContinueOnError
+        Stop-OpenPathRootedProcess
         $forcedFailures = @(Enter-OpenPathUninstallOpenNetworkState -DhcpDns)
         Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
         Write-Host ""
@@ -1018,6 +1193,8 @@ if ($decommissionNetworkCheck) {
         exit 1
     }
     Write-Host "  The network works without OpenPath" -ForegroundColor Green
+    # From here the agent is retired, never rolled back.
+    Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path
 }
 else {
     foreach ($openNetworkFailure in $openNetworkFailures) {
