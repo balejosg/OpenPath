@@ -285,21 +285,35 @@ network_check_hosts() {
     echo "$NETWORK_CHECK_CONNECTIVITY_HOST"
 }
 
-# The upstreams systemd-resolved was configured with (the network's DNS that
-# NetworkManager pushed per link, or a global DNS=), never its FallbackDNS: its
-# resolv.conf lists the fallback servers when nothing else is configured, so a
-# server counts only when `resolvectl dns` reports it too.
+# The network's DNS as systemd-resolved got it: the per-link servers `resolvectl
+# dns` reports (what NetworkManager pushes from the DHCP lease) that resolved
+# also lists in its resolv.conf. Never its FallbackDNS (listed there only when
+# nothing else is configured) and never a global DNS= (a distribution-wide public
+# resolver would answer on any network, split-DNS ones included). A link-local
+# server without a zone is given its link. Prints "<address>" per line.
 resolved_upstream_servers() {
-    local configured server
+    local links line iface servers server bare
     command -v resolvectl >/dev/null 2>&1 || return 0
-    configured="$(resolvectl dns 2>/dev/null | sed -n 's/^[^:]*:[[:space:]]*//p' | tr -s ' \t' '\n\n' | sed 's/#.*$//' | awk 'NF')" || true
-    [[ -n "$configured" ]] || return 0
-    while read -r server; do
-        [[ -n "$server" ]] || continue
-        if grep -qxF -- "$server" <<<"$configured"; then
+    links="$(resolvectl dns 2>/dev/null || true)"
+    while IFS= read -r line; do
+        [[ "$line" == Link\ * ]] || continue
+        iface="${line#*(}"
+        iface="${iface%%)*}"
+        servers="${line#*): }"
+        [[ "$servers" != "$line" ]] || continue
+        for server in $servers; do
+            server="${server%%#*}"
+            bare="${server%%%*}"
+            if ! awk -v want="$bare" '$1 == "nameserver" { sub(/%.*/, "", $2); if ($2 == want) found = 1 } END { exit !found }' \
+                "$RESOLVED_UPSTREAM" 2>/dev/null; then
+                continue
+            fi
+            if [[ "$server" == "$bare" && "${bare,,}" == fe80:* && -n "$iface" ]]; then
+                server="$bare%$iface"
+            fi
             echo "$server"
-        fi
-    done < <(awk '$1 == "nameserver" { print $2 }' "$RESOLVED_UPSTREAM" 2>/dev/null || true)
+        done
+    done <<<"$links"
 }
 
 # The resolvers resolv.conf now names, which is the network's own: never
@@ -331,11 +345,16 @@ uses_resolved_stub() {
 }
 
 # systemd-resolved was just started by the open state and may not have the
-# network's DNS yet: NetworkManager pushes it on a DNS reload (or a reload of
-# NetworkManager itself where nmcli cannot do that).
+# network's DNS yet: NetworkManager pushes it on a DNS reload. A NetworkManager
+# that started while resolved was off is not in resolved mode, so the second
+# nudge also reloads its configuration and DNS plugin. Where nmcli cannot,
+# NetworkManager itself is reloaded (which does both).
 nudge_network_dns() {
-    log "systemd-resolved has no network DNS yet; asking NetworkManager to push it"
-    if command -v nmcli >/dev/null 2>&1 && nmcli general reload dns-rc >/dev/null 2>&1; then
+    local attempt="$1"
+    local -a flags=(dns-rc)
+    [[ "$attempt" -le 1 ]] || flags=(conf dns-full)
+    log "systemd-resolved has no network DNS yet; asking NetworkManager to push it (${flags[*]})"
+    if command -v nmcli >/dev/null 2>&1 && nmcli general reload "${flags[@]}" >/dev/null 2>&1; then
         return 0
     fi
     systemctl reload NetworkManager >/dev/null 2>&1 || true
@@ -391,9 +410,9 @@ check_network() {
     mapfile -t pending < <(network_check_hosts)
     while true; do
         mapfile -t servers < <(network_dns_servers)
-        if [[ ${#servers[@]} -eq 0 && $nudged -eq 0 ]] && uses_resolved_stub; then
-            nudge_network_dns
-            nudged=1
+        if [[ ${#servers[@]} -eq 0 && $nudged -lt 2 ]] && uses_resolved_stub; then
+            nudged=$((nudged + 1))
+            nudge_network_dns "$nudged"
         fi
         local -a still=()
         for host in "${pending[@]}"; do

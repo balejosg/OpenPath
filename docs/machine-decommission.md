@@ -85,12 +85,17 @@ Each attempt:
    restored `resolv.conf` (Linux) and never a fixed public resolver, must
    answer for the API host (skipped when it is an IP address) and for
    `www.msftconnecttest.com` within 60 s. Windows skips the `fec0:0:0:ffff::`
-   placeholders and link-local servers without a zone. Behind the
-   systemd-resolved stub (`127.0.0.53`) Linux asks resolved's configured
-   upstreams directly (`/run/systemd/resolve/resolv.conf`, counted only when
-   `resolvectl dns` also reports them, so a `FallbackDNS` server never passes the
-   check); while resolved has none yet it asks NetworkManager once to push its
-   DNS (`nmcli general reload dns-rc`, or a reload of NetworkManager). Any answer counts, a captive portal's
+   placeholders and queries a link-local server through its adapter
+   (`fe80::1%<interface index>`). Behind the systemd-resolved stub (`127.0.0.53`)
+   Linux asks the network's DNS that resolved holds directly: only the per-link
+   servers `resolvectl dns` reports (what NetworkManager pushes from the DHCP
+   lease) that `/run/systemd/resolve/resolv.conf` also lists, so neither a
+   `FallbackDNS` server nor a global `DNS=` (for example a distribution's public
+   resolver) can pass the check on a split-DNS network. While resolved has no
+   link DNS yet it asks NetworkManager to push it (`nmcli general reload
+dns-rc`, then once more with `conf dns-full` for a NetworkManager that
+   started while resolved was off; a reload of NetworkManager where nmcli
+   cannot). Any answer counts, a captive portal's
    address included. HTTPS is not required: with an expired portal session it
    would not get through, and B is still the right state.
 4. **Rolls back to A when the check fails.** Windows puts the protection back
@@ -131,6 +136,11 @@ After a final `network-check-failed` the agent is alive and filtering, so
 behavior of forget). A PC whose network only works with static DNS servers
 (no DHCP DNS) always ends this way: the check never falls back to the static
 servers of the agent's DNS snapshot.
+
+The Linux check is only proven in the apt lane, where a stand-in `nmcli`
+pushes the link DNS; acceptance needs a real NetworkManager desktop (ideally on
+a captive-portal network), including one whose NetworkManager started while
+systemd-resolved was disabled by the install.
 
 On Linux, B is not reboot-stable: the agent's units stay enabled while frozen,
 so a reboot after a failed purge brings the PC back to A (filtering with its

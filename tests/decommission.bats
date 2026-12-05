@@ -111,14 +111,16 @@ case "$1" in
 esac
 STUB
     # nmcli prints NMCLI_DNS as the first IP4.DNS; ip route prints IP_GATEWAY.
-    # `nmcli general reload dns-rc` exits NMCLI_RELOAD_CODE and, when it succeeds,
-    # pushes NMCLI_PUSHES_DNS to systemd-resolved as a link DNS (what NetworkManager does).
+    # `nmcli general reload ...` exits NMCLI_RELOAD_CODE and, when it succeeds (and
+    # its flags are NMCLI_PUSH_ON, when set), pushes NMCLI_PUSHES_DNS to
+    # systemd-resolved as a link DNS (what NetworkManager does).
     cat >"$FAKE_BIN/nmcli" <<'STUB'
 #!/bin/bash
 if [ "$1 $2" = "general reload" ]; then
     echo "nmcli $*" >>"$CALLS_LOG"
     [ "${NMCLI_RELOAD_CODE:-0}" -eq 0 ] || exit "$NMCLI_RELOAD_CODE"
-    if [ -n "${NMCLI_PUSHES_DNS:-}" ]; then
+    shift 2
+    if [ -n "${NMCLI_PUSHES_DNS:-}" ] && { [ -z "${NMCLI_PUSH_ON:-}" ] || [ "$*" = "$NMCLI_PUSH_ON" ]; }; then
         printf '%s\n' "$NMCLI_PUSHES_DNS" >"$RESOLVED_LINK_DNS_FILE"
         printf 'nameserver %s\n' "$NMCLI_PUSHES_DNS" >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
     fi
@@ -134,7 +136,7 @@ STUB
 #!/bin/bash
 echo "resolvectl $*" >>"$CALLS_LOG"
 if [ "$1" = "dns" ]; then
-    echo "Global:"
+    echo "Global: ${RESOLVED_GLOBAL_DNS:-}"
     echo "Link 2 (eth0): $(cat "$RESOLVED_LINK_DNS_FILE" 2>/dev/null)"
 fi
 STUB
@@ -756,6 +758,44 @@ use_resolved_stub() {
     [ "$(line_of 'nmcli general reload dns-rc')" -lt "$(line_of 'dns-query 10.77.0.53')" ]
     refute_grep -qF 'dns-query 127.0.0.53' "$CALLS_LOG"
     grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "a NetworkManager that is not in resolved mode gets its configuration and DNS plugin reloaded once more" {
+    use_resolved_stub
+    : >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    export NMCLI_PUSHES_DNS="10.77.0.53"
+    # A plain DNS reload pushes nothing: NetworkManager started while resolved was off.
+    export NMCLI_PUSH_ON="conf dns-full"
+    run_runner
+    [ "$status" -eq 0 ]
+    [ "$(line_of 'nmcli general reload dns-rc')" -lt "$(line_of 'nmcli general reload conf dns-full')" ]
+    [ "$(line_of 'nmcli general reload conf dns-full')" -lt "$(line_of 'dns-query 10.77.0.53')" ]
+    [ "$(grep -c '^nmcli general reload' "$CALLS_LOG")" -eq 2 ]
+    grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "a global resolved DNS= server never satisfies the check, only the network's per-link DNS" {
+    use_resolved_stub dnsmasq
+    # A distribution-wide public resolver: it answers, but it is not the network's.
+    export RESOLVED_GLOBAL_DNS="9.9.9.9"
+    printf 'nameserver 9.9.9.9\n' >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    : >"$RESOLVED_LINK_DNS_FILE"
+    export DNS_ANSWERS="127.0.0.53|* 9.9.9.9|*"
+    run_runner
+    [ "$status" -ne 0 ]
+    refute_grep -qF 'dns-query 9.9.9.9' "$CALLS_LOG"
+    grep -qF '"error": "network-check-failed"' "$CALLS_LOG"
+    refute_grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "a zone-less link-local resolved upstream is queried through its link" {
+    use_resolved_stub
+    printf 'nameserver fe80::1\n' >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    printf 'fe80::1\n' >"$RESOLVED_LINK_DNS_FILE"
+    export DNS_ANSWERS="fe80::1%eth0|*"
+    run_runner
+    [ "$status" -eq 0 ]
+    grep -qF 'dns-query fe80::1%eth0 www.msftconnecttest.com' "$CALLS_LOG"
 }
 
 @test "resolved's FallbackDNS never satisfies the check" {
