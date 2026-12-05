@@ -28,6 +28,8 @@ setup() {
     export OPENPATH_DECOMMISSION_RESOLV_CONF="$TEST_TMP_DIR/etc/resolv.conf"
     export OPENPATH_DECOMMISSION_AGENT_STATE_DIR="$TEST_TMP_DIR/var-lib-openpath"
     export OPENPATH_DECOMMISSION_RESOLVED_STUB="$TEST_TMP_DIR/run/stub-resolv.conf"
+    export OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM="$TEST_TMP_DIR/run/resolve-upstream.conf"
+    export RESOLVED_LINK_DNS_FILE="$TEST_TMP_DIR/run/resolved-link-dns"
     mkdir -p "$FAKE_BIN" "$OPENPATH_DECOMMISSION_DIR" "$OPENPATH_DECOMMISSION_UNIT_DIR" \
         "$TEST_TMP_DIR/etc" "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR"
     printf 'nameserver 127.0.0.1\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
@@ -109,11 +111,31 @@ case "$1" in
 esac
 STUB
     # nmcli prints NMCLI_DNS as the first IP4.DNS; ip route prints IP_GATEWAY.
+    # `nmcli general reload dns-rc` exits NMCLI_RELOAD_CODE and, when it succeeds,
+    # pushes NMCLI_PUSHES_DNS to systemd-resolved as a link DNS (what NetworkManager does).
     cat >"$FAKE_BIN/nmcli" <<'STUB'
 #!/bin/bash
+if [ "$1 $2" = "general reload" ]; then
+    echo "nmcli $*" >>"$CALLS_LOG"
+    [ "${NMCLI_RELOAD_CODE:-0}" -eq 0 ] || exit "$NMCLI_RELOAD_CODE"
+    if [ -n "${NMCLI_PUSHES_DNS:-}" ]; then
+        printf '%s\n' "$NMCLI_PUSHES_DNS" >"$RESOLVED_LINK_DNS_FILE"
+        printf 'nameserver %s\n' "$NMCLI_PUSHES_DNS" >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    fi
+    exit 0
+fi
 echo "GENERAL.DEVICE:                         eth0"
 if [ -n "${NMCLI_DNS:-}" ]; then
     echo "IP4.DNS[1]:                             $NMCLI_DNS"
+fi
+STUB
+    # resolvectl dns: the DNS servers resolved was configured with (never FallbackDNS).
+    cat >"$FAKE_BIN/resolvectl" <<'STUB'
+#!/bin/bash
+echo "resolvectl $*" >>"$CALLS_LOG"
+if [ "$1" = "dns" ]; then
+    echo "Global:"
+    echo "Link 2 (eth0): $(cat "$RESOLVED_LINK_DNS_FILE" 2>/dev/null)"
 fi
 STUB
     cat >"$FAKE_BIN/ip" <<'STUB'
@@ -696,6 +718,15 @@ resolv_nameservers() {
     # Back to the protected state: firewall from the agent's saved ruleset, local resolver, dnsmasq.
     [ "$(line_of 'systemctl restart openpath-firewall-restore.service')" -gt "$(line_of 'dns-query')" ]
     [ "$(line_of 'systemctl start dnsmasq')" -gt "$(line_of 'dns-query')" ]
+    # Port 53 freed as at install time: the resolved stub the open state started goes first.
+    local cmd at
+    for cmd in 'systemctl stop systemd-resolved.socket' 'systemctl disable systemd-resolved.socket' \
+        'systemctl stop systemd-resolved' 'systemctl disable systemd-resolved'; do
+        at="$(grep -nxF -- "$cmd" "$CALLS_LOG" | tail -n 1 | cut -d: -f1)"
+        [ -n "$at" ]
+        [ "$at" -gt "$(line_of 'dns-query')" ]
+        [ "$at" -lt "$(line_of 'systemctl start dnsmasq')" ]
+    done
     [ "$(resolv_nameservers)" = "127.0.0.1" ]
     grep -qF "chattr +i $OPENPATH_DECOMMISSION_RESOLV_CONF" "$CALLS_LOG"
     # Reported as a failed, non-final attempt; the runner stays for the next firing.
@@ -703,6 +734,43 @@ resolv_nameservers() {
     grep -qF '"final": false' "$CALLS_LOG"
     [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
     [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    refute_grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+use_resolved_stub() {
+    export SYSTEMCTL_ACTIVE="systemd-resolved ${1:-}"
+    mkdir -p "$(dirname "$OPENPATH_DECOMMISSION_RESOLVED_STUB")"
+    printf 'nameserver 127.0.0.53\n' >"$OPENPATH_DECOMMISSION_RESOLVED_STUB"
+}
+
+@test "behind the resolved stub the check asks resolved's network upstreams, nudging NetworkManager while it has none" {
+    use_resolved_stub
+    # resolved just started: no upstream yet, until NetworkManager pushes the DHCP DNS.
+    : >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    export NMCLI_PUSHES_DNS="10.77.0.53"
+    # The stub itself would answer (FallbackDNS): it must never be the one asked.
+    export DNS_ANSWERS="127.0.0.53|* 10.77.0.53|*"
+    run_runner
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^nmcli general reload dns-rc$' "$CALLS_LOG")" -eq 1 ]
+    [ "$(line_of 'nmcli general reload dns-rc')" -lt "$(line_of 'dns-query 10.77.0.53')" ]
+    refute_grep -qF 'dns-query 127.0.0.53' "$CALLS_LOG"
+    grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "resolved's FallbackDNS never satisfies the check" {
+    use_resolved_stub dnsmasq
+    # Only the fallback servers are listed: no link or global DNS is configured.
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' >"$OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM"
+    : >"$RESOLVED_LINK_DNS_FILE"
+    export DNS_ANSWERS="127.0.0.53|* 1.1.1.1|* 8.8.8.8|*"
+    # nmcli cannot reload its DNS: NetworkManager itself is reloaded.
+    export NMCLI_RELOAD_CODE=1
+    run_runner
+    [ "$status" -ne 0 ]
+    refute_grep -qE 'dns-query (127\.0\.0\.53|1\.1\.1\.1|8\.8\.8\.8) ' "$CALLS_LOG"
+    grep -qxF 'systemctl reload NetworkManager' "$CALLS_LOG"
+    grep -qF '"error": "network-check-failed"' "$CALLS_LOG"
     refute_grep -qF 'apt-get purge' "$CALLS_LOG"
 }
 

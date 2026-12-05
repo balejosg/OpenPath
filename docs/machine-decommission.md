@@ -71,7 +71,10 @@ Each attempt:
    unregister) every `OpenPath-*` task, stops the running ones and their
    processes, and takes the update lock. Linux stops (does not disable) the
    update, watchdog, agent-update and runtime-dependency units, the captive
-   portal detector and the SSE listener.
+   portal detector and the SSE listener. On its first freeze Windows records
+   which tasks were enabled in `frozen-tasks.json` in the runner root, so a
+   later rollback never re-enables a task that was disabled on purpose, even
+   after an earlier attempt left every task disabled.
 2. **Moves to B.** Windows removes the OpenPath firewall rules, returns every
    active adapter to the DNS of its DHCP lease (IPv4 and IPv6) and stops
    Acrylic without uninstalling it. Linux flushes OpenPath's iptables and
@@ -81,19 +84,33 @@ Each attempt:
 3. **Checks B.** The network's DNS, read from the adapter (Windows) or from the
    restored `resolv.conf` (Linux) and never a fixed public resolver, must
    answer for the API host (skipped when it is an IP address) and for
-   `www.msftconnecttest.com` within 60 s. Any answer counts, a captive portal's
+   `www.msftconnecttest.com` within 60 s. Windows skips the `fec0:0:0:ffff::`
+   placeholders and link-local servers without a zone. Behind the
+   systemd-resolved stub (`127.0.0.53`) Linux asks resolved's configured
+   upstreams directly (`/run/systemd/resolve/resolv.conf`, counted only when
+   `resolvectl dns` also reports them, so a `FallbackDNS` server never passes the
+   check); while resolved has none yet it asks NetworkManager once to push its
+   DNS (`nmcli general reload dns-rc`, or a reload of NetworkManager). Any answer counts, a captive portal's
    address included. HTTPS is not required: with an expired portal session it
    would not get through, and B is still the right state.
 4. **Rolls back to A when the check fails.** Windows puts the protection back
    with the agent's own `Restore-OpenPathProtectedMode` from the runner's
-   `lib` copy (Acrylic started, adapters on `127.0.0.1`, DNS firewall), then
-   re-enables the tasks and restarts the ones that were running; the
-   uninstaller exits `3`. Linux restarts `openpath-firewall-restore.service`
-   (the agent's saved ruleset and its ipsets), writes OpenPath's `resolv.conf`,
-   starts `dnsmasq` and starts the agent's enabled units again. The attempt is
-   reported as failed with the error `network-check-failed`. If the rollback
-   itself fails, B is forced again (the agent stays frozen) and the attempt is
-   reported as failed with the reason.
+   `lib` copy (Acrylic started, adapters on `127.0.0.1`, DNS firewall) and
+   requires the firewall to verify as active (`Test-FirewallActive`), then
+   re-enables the recorded tasks and restarts the ones that were running; the
+   uninstaller exits `3`. The rollback respects the agent's mode as its startup
+   reconcile does: a disabled classroom (cached whitelist `#DESACTIVADO`) only
+   gets its tasks and Acrylic back, and with an active captive-portal marker
+   the watchdog task is started to reconcile the portal state. Linux restarts
+   `openpath-firewall-restore.service` (the agent's saved ruleset and its
+   ipsets), writes OpenPath's `resolv.conf`, stops and disables
+   systemd-resolved again (as the install does), starts `dnsmasq` and starts
+   the agent's enabled units again. The attempt is reported as failed with the
+   error `network-check-failed`. The Windows egress floor (when enabled) is not
+   part of the rollback; the agent's next update cycle reapplies it. If the
+   rollback itself fails, the agent is frozen again (so no re-enabled task
+   re-arms DNS or the firewall), B is forced again and the attempt is reported
+   as failed with the reason.
 5. **Only then retires the agent:** Windows unregisters the tasks, removes
    AppLocker rules and browser policies, uninstalls Acrylic and deletes the
    files; Linux purges the package (or runs `uninstall.sh`). A failure here
@@ -111,7 +128,13 @@ reach the API. What the administrator sees:
 
 After a final `network-check-failed` the agent is alive and filtering, so
 **Remove without uninstalling** sends it to fail-open (the documented
-behavior of forget). The same order applies to a manual uninstall
+behavior of forget). A PC whose network only works with static DNS servers
+(no DHCP DNS) always ends this way: the check never falls back to the static
+servers of the agent's DNS snapshot.
+
+On Linux, B is not reboot-stable: the agent's units stay enabled while frozen,
+so a reboot after a failed purge brings the PC back to A (filtering with its
+agent), and the next firing of the runner starts over. The same order applies to a manual uninstall
 (`Uninstall-OpenPath.ps1` without `-Decommission`, `uninstall.sh`), but only a
 decommission checks the network and rolls back.
 
@@ -131,12 +154,12 @@ cleans up once the server accepts or rejects it, or after 5 such firings.
 
 ### Windows
 
-| Item                   | Value                                                                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scheduled task         | `\OpenPathDecommission` (SYSTEM, `S-1-5-18`)                                                                                                                                                         |
-| Directory-removal task | `\OpenPathDecommissionCleanup` (one-shot, SYSTEM)                                                                                                                                                    |
-| Root                   | `%ProgramFiles%\OpenPath-Decommission\` (native Program Files; SYSTEM and Administrators only)                                                                                                       |
-| Files                  | `request.json` (API URL, machine token, command id), `state.json` (attempt, uninstalled, ackOnlyFirings), `decommission.log` (kept after cleanup), `runner\` (runner, uninstaller and `lib\` copies) |
+| Item                   | Value                                                                                                                                                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scheduled task         | `\OpenPathDecommission` (SYSTEM, `S-1-5-18`)                                                                                                                                                                                                                      |
+| Directory-removal task | `\OpenPathDecommissionCleanup` (one-shot, SYSTEM)                                                                                                                                                                                                                 |
+| Root                   | `%ProgramFiles%\OpenPath-Decommission\` (native Program Files; SYSTEM and Administrators only)                                                                                                                                                                    |
+| Files                  | `request.json` (API URL, machine token, command id), `state.json` (attempt, uninstalled, ackOnlyFirings), `frozen-tasks.json` (tasks enabled before the first freeze), `decommission.log` (kept after cleanup), `runner\` (runner, uninstaller and `lib\` copies) |
 
 An attempt counts as completed only when the uninstaller exited `0`, the
 install root is gone and no `OpenPath-*` scheduled task remains. Uninstaller

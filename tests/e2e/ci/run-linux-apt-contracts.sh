@@ -404,13 +404,30 @@ else
 fi
 printf 'nameserver 192.0.2.53\n' > /var/lib/openpath/resolv.conf.backup
 rm -f /var/lib/openpath/resolv.conf.symlink.backup
-# The runner only removes OpenPath once the network's own DNS answers. In this
-# container systemd-resolved has no DHCP link DNS, so hand it the container's
-# resolver as the network DNS (what DHCP does on a real PC).
+# The runner only removes OpenPath once the network's own DNS answers. Model a
+# NetworkManager desktop as far as this container allows: the open state starts
+# systemd-resolved with no network DNS, only a FallbackDNS that answers (the
+# resolved stub would answer through it, and must not count), and NetworkManager
+# pushes the network DNS as a link DNS when the runner asks it to reload. The
+# container has no NetworkManager and no DHCP lease, so a stand-in nmcli does the
+# push with the container's resolver as the network DNS. Not modelled: a real
+# DHCP renewal, NetworkManager's own timing, split DNS.
 lane_dns="$(awk '$1 == "nameserver" { print $2; exit }' /tmp/resolv.conf.lane)"
+lane_iface="$(ip -o -4 route show default | awk '{ print $5; exit }')"
 install -d /etc/systemd/resolved.conf.d
-printf '[Resolve]\nDNS=%s\n' "$lane_dns" > /etc/systemd/resolved.conf.d/openpath-apt-lane.conf
-systemctl restart systemd-resolved 2>/dev/null || true
+printf '[Resolve]\nDNS=\nFallbackDNS=%s\n' "$lane_dns" > /etc/systemd/resolved.conf.d/openpath-apt-lane.conf
+systemctl try-restart systemd-resolved 2>/dev/null || true
+cat > /usr/local/bin/nmcli <<NMCLI
+#!/bin/bash
+# Stand-in for NetworkManager's DNS push (apt lane only).
+if [ "\$1 \$2 \$3" = "general reload dns-rc" ]; then
+    echo "nmcli \$*" >> /tmp/nmcli.log
+    exec resolvectl dns "$lane_iface" "$lane_dns"
+fi
+exit 0
+NMCLI
+chmod 0755 /usr/local/bin/nmcli
+rm -f /tmp/nmcli.log
 
 # Network first, failed purge: the runner opens the network and checks it
 # BEFORE purging, so a purge that fails leaves the PC on the network's DNS with
@@ -424,11 +441,14 @@ printf '[Service]\nEnvironment=PATH=/tmp/fail-purge-bin:/usr/local/sbin:/usr/loc
     > /etc/systemd/system/decommission-openpath.service.d/fail-purge.conf
 systemctl daemon-reload
 systemctl start decommission-openpath.service || true
-journalctl --no-pager -u decommission-openpath.service -n 40 | grep -F 'answered by the network DNS' || {
+journalctl --no-pager -u decommission-openpath.service -n 40 | grep -F "answered by the network DNS $lane_dns" || {
     journalctl --no-pager -u decommission-openpath.service -n 80 >&2 || true
     echo "the network check did not pass before the purge" >&2
     exit 1
 }
+# Behind the resolved stub the check waited for the network DNS instead of
+# accepting the FallbackDNS answer.
+grep -qF 'nmcli general reload dns-rc' /tmp/nmcli.log
 dpkg -s openpath-dnsmasq >/dev/null
 grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "failed"' /tmp/ack.log
 grep -q '"attempt": 1, "final": false, "error": "apt-get purge openpath-dnsmasq exited 100' /tmp/ack.log
@@ -475,8 +495,9 @@ grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "c
 test ! -e /var/lib/openpath-decommission
 test ! -e /etc/systemd/system/decommission-openpath.service
 test ! -e /etc/systemd/system/decommission-openpath.timer
-rm -f /etc/systemd/resolved.conf.d/openpath-apt-lane.conf
-systemctl restart systemd-resolved 2>/dev/null || true
+rm -f /etc/systemd/resolved.conf.d/openpath-apt-lane.conf /usr/local/bin/nmcli /tmp/nmcli.log
+resolvectl revert "$lane_iface" 2>/dev/null || true
+systemctl try-restart systemd-resolved 2>/dev/null || true
 pkill -f ack-server.py || true
 EOS
     echo "Decommission runner contract passed (version $version)"

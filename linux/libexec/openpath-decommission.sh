@@ -88,6 +88,10 @@ ACK_RESULT=""
 RESOLV_CONF="${OPENPATH_DECOMMISSION_RESOLV_CONF:-/etc/resolv.conf}"
 AGENT_STATE_DIR="${OPENPATH_DECOMMISSION_AGENT_STATE_DIR:-/var/lib/openpath}"
 RESOLVED_STUB="${OPENPATH_DECOMMISSION_RESOLVED_STUB:-/run/systemd/resolve/stub-resolv.conf}"
+# systemd-resolved's own view of its upstream servers (FallbackDNS included when
+# nothing else is configured).
+RESOLVED_UPSTREAM="${OPENPATH_DECOMMISSION_RESOLVED_UPSTREAM:-/run/systemd/resolve/resolv.conf}"
+RESOLVED_STUB_ADDRESS="127.0.0.53"
 
 # The agent's periodic and resident units, frozen while the network is changed
 # (the watchdog or an update would re-arm the local DNS) and started again on a
@@ -281,19 +285,60 @@ network_check_hosts() {
     echo "$NETWORK_CHECK_CONNECTIVITY_HOST"
 }
 
+# The upstreams systemd-resolved was configured with (the network's DNS that
+# NetworkManager pushed per link, or a global DNS=), never its FallbackDNS: its
+# resolv.conf lists the fallback servers when nothing else is configured, so a
+# server counts only when `resolvectl dns` reports it too.
+resolved_upstream_servers() {
+    local configured server
+    command -v resolvectl >/dev/null 2>&1 || return 0
+    configured="$(resolvectl dns 2>/dev/null | sed -n 's/^[^:]*:[[:space:]]*//p' | tr -s ' \t' '\n\n' | sed 's/#.*$//' | awk 'NF')" || true
+    [[ -n "$configured" ]] || return 0
+    while read -r server; do
+        [[ -n "$server" ]] || continue
+        if grep -qxF -- "$server" <<<"$configured"; then
+            echo "$server"
+        fi
+    done < <(awk '$1 == "nameserver" { print $2 }' "$RESOLVED_UPSTREAM" 2>/dev/null || true)
+}
+
 # The resolvers resolv.conf now names, which is the network's own: never
-# OpenPath's local one, and never the public last resort the restore block
-# adds itself when it found no network DNS.
+# OpenPath's local one, never the public last resort the restore block adds
+# itself when it found no network DNS, and never the systemd-resolved stub
+# (its FallbackDNS would answer on any network): behind the stub, resolved's
+# configured upstreams are asked directly.
 network_dns_servers() {
-    local skip_public=0
+    local skip_public=0 server
     if grep -qF '# Restored by OpenPath removal' "$RESOLV_CONF" 2>/dev/null; then
         skip_public=1
     fi
     awk -v skip_public="$skip_public" '
         $1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ {
             if (skip_public == 1 && $2 == "8.8.8.8") next
-            if (!seen[$2]++) print $2
-        }' "$RESOLV_CONF" 2>/dev/null || true
+            print $2
+        }' "$RESOLV_CONF" 2>/dev/null | while read -r server; do
+        if [[ "$server" == "$RESOLVED_STUB_ADDRESS" ]]; then
+            resolved_upstream_servers
+        else
+            echo "$server"
+        fi
+    done | awk '!seen[$0]++' || true
+}
+
+# True when resolv.conf points at the systemd-resolved stub.
+uses_resolved_stub() {
+    awk -v stub="$RESOLVED_STUB_ADDRESS" '$1 == "nameserver" && $2 == stub { found = 1 } END { exit !found }' "$RESOLV_CONF" 2>/dev/null
+}
+
+# systemd-resolved was just started by the open state and may not have the
+# network's DNS yet: NetworkManager pushes it on a DNS reload (or a reload of
+# NetworkManager itself where nmcli cannot do that).
+nudge_network_dns() {
+    log "systemd-resolved has no network DNS yet; asking NetworkManager to push it"
+    if command -v nmcli >/dev/null 2>&1 && nmcli general reload dns-rc >/dev/null 2>&1; then
+        return 0
+    fi
+    systemctl reload NetworkManager >/dev/null 2>&1 || true
 }
 
 # 0 when <server> answers <name> with at least one record (A, then AAAA).
@@ -341,15 +386,21 @@ PY
 # DHCP lease may still be renewing). No HTTPS is needed: with an expired
 # captive-portal session it would not get through and B is still right.
 check_network() {
-    local round=1 started=$SECONDS host server answered
+    local round=1 started=$SECONDS host server answered nudged=0
     local -a pending servers
     mapfile -t pending < <(network_check_hosts)
     while true; do
         mapfile -t servers < <(network_dns_servers)
+        if [[ ${#servers[@]} -eq 0 && $nudged -eq 0 ]] && uses_resolved_stub; then
+            nudge_network_dns
+            nudged=1
+        fi
         local -a still=()
         for host in "${pending[@]}"; do
             answered=0
             for server in "${servers[@]}"; do
+                # Each query may take seconds: never run past the window.
+                [[ $((SECONDS - started)) -lt $NETWORK_CHECK_TIMEOUT_SECONDS ]] || break
                 if dns_query "$server" "$host"; then
                     log "$host answered by the network DNS $server"
                     answered=1
@@ -380,8 +431,20 @@ write_openpath_resolv_conf() {
     chattr +i "$RESOLV_CONF" 2>/dev/null || true
 }
 
+# The open state started systemd-resolved; dnsmasq needs port 53 back, as at
+# install time (free_port_53). Never fails.
+free_resolved_port() {
+    local unit
+    for unit in systemd-resolved.socket systemd-resolved; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    done
+    return 0
+}
+
 # State A again: the agent's saved firewall (its boot-time restore unit also
-# recreates the ipsets the rules name), OpenPath's resolv.conf, dnsmasq and the
+# recreates the ipsets the rules name), OpenPath's resolv.conf, systemd-resolved
+# stopped and disabled again, dnsmasq and the
 # agent's units. Sets ROLLBACK_ERROR and returns non-zero when it fails.
 restore_protected_state() {
     ROLLBACK_ERROR=""
@@ -389,7 +452,7 @@ restore_protected_state() {
         ROLLBACK_ERROR="$FIREWALL_RESTORE_UNIT failed"
     elif ! write_openpath_resolv_conf; then
         ROLLBACK_ERROR="resolv.conf could not be written"
-    elif ! systemctl start dnsmasq >/dev/null 2>&1; then
+    elif ! free_resolved_port || ! systemctl start dnsmasq >/dev/null 2>&1; then
         ROLLBACK_ERROR="dnsmasq did not start"
     fi
     if [[ -n "$ROLLBACK_ERROR" ]]; then
