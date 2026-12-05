@@ -53,6 +53,7 @@ export default function ClassroomMachinesCard({
   const { locale, t } = useOpenPathI18n();
   const [operationalMachineId, setOperationalMachineId] = useState<string | null>(null);
   const [removeMachineId, setRemoveMachineId] = useState<string | null>(null);
+  const [removeForceForget, setRemoveForceForget] = useState(false);
   const removeMachine = removeMachineId
     ? (classroom.machines?.find((m) => m.id === removeMachineId) ?? null)
     : null;
@@ -264,7 +265,10 @@ export default function ClassroomMachinesCard({
                   {admin && decommission !== null && (
                     <button
                       type="button"
-                      onClick={() => void onForgetMachine(machine.id)}
+                      onClick={() => {
+                        setRemoveForceForget(true);
+                        setRemoveMachineId(machine.id);
+                      }}
                       disabled={removalMutating}
                       className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
                     >
@@ -274,7 +278,10 @@ export default function ClassroomMachinesCard({
                   {admin && decommission === null && (
                     <button
                       type="button"
-                      onClick={() => setRemoveMachineId(machine.id)}
+                      onClick={() => {
+                        setRemoveForceForget(false);
+                        setRemoveMachineId(machine.id);
+                      }}
                       disabled={removalMutating}
                       className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
                     >
@@ -362,6 +369,7 @@ export default function ClassroomMachinesCard({
         <RemoveMachineDialog
           machine={removeMachine}
           busy={removalMutating}
+          forceForget={removeForceForget}
           onRequestDecommission={onRequestDecommission}
           onForgetMachine={onForgetMachine}
           onClose={() => setRemoveMachineId(null)}

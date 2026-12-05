@@ -158,4 +158,27 @@ describe('useClassroomMachineRemoval', () => {
     });
     expect(refetch).not.toHaveBeenCalled();
   });
+
+  it('ignores a second call while one is in flight', async () => {
+    let release: () => void = () => undefined;
+    mockForget.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+    const refetch = vi.fn().mockResolvedValue([]);
+    const { result } = renderHook(() =>
+      useClassroomMachineRemoval(buildClassroom('room-1', null), refetch)
+    );
+
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = result.current.forgetMachine('machine-1');
+      await result.current.requestDecommission('machine-1');
+    });
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(mockForget).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      release();
+      await first;
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
 });

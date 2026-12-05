@@ -9,6 +9,8 @@ type RemovalChoice = 'uninstall' | 'forget';
 interface RemoveMachineDialogProps {
   machine: { id: string; hostname: string; lastSeen: string | null };
   busy: boolean;
+  // Forces the forget option (used when an uninstall is already underway).
+  forceForget?: boolean;
   onRequestDecommission: (machineId: string) => void | Promise<void>;
   onForgetMachine: (machineId: string) => void | Promise<void>;
   onClose: () => void;
@@ -23,12 +25,15 @@ function defaultChoice(lastSeen: string | null): RemovalChoice {
 export default function RemoveMachineDialog({
   machine,
   busy,
+  forceForget = false,
   onRequestDecommission,
   onForgetMachine,
   onClose,
 }: RemoveMachineDialogProps) {
   const { locale, t } = useOpenPathI18n();
-  const [choice, setChoice] = useState<RemovalChoice>(() => defaultChoice(machine.lastSeen));
+  const [choice, setChoice] = useState<RemovalChoice>(() =>
+    forceForget ? 'forget' : defaultChoice(machine.lastSeen)
+  );
 
   const confirm = () => {
     if (choice === 'uninstall') {

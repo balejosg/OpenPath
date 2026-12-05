@@ -24,6 +24,7 @@ export function useClassroomMachineRemoval(
   const [removalError, setRemovalError] = useState<string | null>(null);
   const refetchRef = useRef(refetchClassroom);
   refetchRef.current = refetchClassroom;
+  const inFlightRef = useRef(false);
 
   const classroomId = selectedClassroom?.id ?? null;
   const polling = hasActiveDecommission(selectedClassroom);
@@ -51,9 +52,10 @@ export function useClassroomMachineRemoval(
       machineId: string,
       mutate: (input: { machineId: string; classroomId: string }) => Promise<unknown>
     ) => {
-      if (!classroomId) {
+      if (!classroomId || inFlightRef.current) {
         return;
       }
+      inFlightRef.current = true;
       setRemovalMutating(true);
       setRemovalError(null);
       try {
@@ -63,6 +65,7 @@ export function useClassroomMachineRemoval(
         reportError('Failed to remove machine:', err);
         setRemovalError(t('classrooms.machines.removal.error'));
       } finally {
+        inFlightRef.current = false;
         setRemovalMutating(false);
       }
     },

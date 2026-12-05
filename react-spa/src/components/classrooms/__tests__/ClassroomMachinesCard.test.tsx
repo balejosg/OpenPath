@@ -379,6 +379,10 @@ describe('ClassroomMachinesCard', () => {
       expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Remove without uninstalling' }));
+      expect(props.onForgetMachine).not.toHaveBeenCalled();
+      expect(screen.getByRole('radio', { name: /remove without uninstalling/i })).toBeChecked();
+      expect(screen.getByText(/it will browse without a filter/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
       expect(props.onForgetMachine).toHaveBeenCalledWith('machine-1');
     });
 
