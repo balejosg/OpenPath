@@ -654,15 +654,20 @@ jobs:
           VERSION="${{ steps.vars.outputs.version }}"
           PACKAGE_NAME="openpath-linux-v${VERSION}.tar.gz"
 
-          # Create tarball with all necessary Linux files
+          # Create tarball with all necessary Linux files. Reproducible bytes
+          # (commit mtime, sorted entries, no owner names, no gzip timestamp)
+          # so a re-run for the same SHA matches the already-published asset.
           echo "  → Creating tarball..."
-          tar -czf "$PACKAGE_NAME" \
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" \
+            --owner=0 --group=0 --numeric-owner \
+            -cf - \
             linux/install.sh \
             linux/uninstall.sh \
             linux/lib/ \
             linux/scripts/ \
             runtime/ \
-            firefox-extension/
+            firefox-extension/ | gzip -n -9 > "$PACKAGE_NAME"
 
           # Verify
           if [ -f "$PACKAGE_NAME" ]; then
@@ -684,9 +689,13 @@ jobs:
           VERSION="${{ steps.vars.outputs.version }}"
           PACKAGE_NAME="windows-v${VERSION}.zip"
 
-          # Create ZIP with all Windows files
+          # Create ZIP with all Windows files. Reproducible bytes (commit
+          # mtime, sorted entries, no extra attributes) so a re-run for the
+          # same SHA matches the already-published asset.
           echo "  → Creating ZIP archive..."
-          zip -r -q "$PACKAGE_NAME" windows/ runtime/ VERSION
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          find windows runtime VERSION -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+          find windows runtime VERSION -print | LC_ALL=C sort | zip -X -q "$PACKAGE_NAME" -@
 
           # Verify
           if [ -f "$PACKAGE_NAME" ]; then
