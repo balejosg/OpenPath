@@ -31,6 +31,18 @@
 # server. completed / final failure removes the units and the directory; a
 # non-final failure leaves everything for the next timer firing.
 #
+# Network first: OpenPath is only removed once the PC's network works without
+# it. Before the purge the agent's timers and services are stopped (never
+# disabled), OpenPath's iptables/ip6tables rules and ipsets are flushed (never
+# saved over the agent's ruleset), resolv.conf goes back to the network's
+# resolver and dnsmasq stops. Then the network's own DNS must answer for the
+# API host and a connectivity-check host within 60 s (any answer counts, a
+# captive portal's included). If it does not, the protection comes back
+# (openpath-firewall-restore.service, OpenPath's resolv.conf, dnsmasq, the
+# agent's timers) and the attempt is reported failed with network-check-failed.
+# If even that fails, the open state is forced again. Either way every ack is
+# sent from a PC that is fully protected or on its own network DNS.
+#
 # If the uninstall succeeded but the completed ack could not be delivered
 # (network down right after DNS was restored), state.json remembers it and the
 # next firings only retry the ack (bounded, then cleanup anyway).
@@ -42,7 +54,11 @@
 #   OPENPATH_DECOMMISSION_LOCK_RETRY_SECONDS / _LOCK_MAX_RETRIES  dpkg lock wait
 #   OPENPATH_DECOMMISSION_ACK_RETRY_SECONDS                      ack retry gap
 #   OPENPATH_DECOMMISSION_RESOLV_CONF / _AGENT_STATE_DIR / _RESOLVED_STUB
-#                                          resolver rescue paths after a failure
+#                                          resolver paths of the open state
+#   OPENPATH_DECOMMISSION_CHECK_ROUNDS / _CHECK_INTERVAL_SECONDS
+#                                          network check polling (12 x 5 s)
+#   OPENPATH_DECOMMISSION_DNS_QUERY        command `<cmd> <server> <name>`
+#                                          used instead of the built-in query
 ################################################################################
 
 set -uo pipefail
@@ -73,6 +89,35 @@ RESOLV_CONF="${OPENPATH_DECOMMISSION_RESOLV_CONF:-/etc/resolv.conf}"
 AGENT_STATE_DIR="${OPENPATH_DECOMMISSION_AGENT_STATE_DIR:-/var/lib/openpath}"
 RESOLVED_STUB="${OPENPATH_DECOMMISSION_RESOLVED_STUB:-/run/systemd/resolve/stub-resolv.conf}"
 
+# The agent's periodic and resident units, frozen while the network is changed
+# (the watchdog or an update would re-arm the local DNS) and started again on a
+# rollback. Their oneshot jobs are stopped too, in case one is running.
+AGENT_UNITS=(
+    openpath-dnsmasq.timer
+    dnsmasq-watchdog.timer
+    openpath-agent-update.timer
+    captive-portal-detector.service
+    openpath-sse-listener.service
+    openpath-runtime-dependency-apply.path
+)
+AGENT_JOB_UNITS=(
+    openpath-dnsmasq.service
+    dnsmasq-watchdog.service
+    openpath-agent-update.service
+    openpath-runtime-dependency-apply.service
+)
+FIREWALL_RESTORE_UNIT="openpath-firewall-restore.service"
+OPENPATH_IPSETS=(openpath-doh-block openpath-allow-dst openpath-allow-dst6)
+NETWORK_CHECK_TIMEOUT_SECONDS=60
+NETWORK_CHECK_ROUNDS="${OPENPATH_DECOMMISSION_CHECK_ROUNDS:-12}"
+NETWORK_CHECK_INTERVAL_SECONDS="${OPENPATH_DECOMMISSION_CHECK_INTERVAL_SECONDS:-5}"
+# The host Windows' connectivity check probes; any working network DNS answers it.
+NETWORK_CHECK_CONNECTIVITY_HOST="www.msftconnecttest.com"
+DNS_QUERY_COMMAND="${OPENPATH_DECOMMISSION_DNS_QUERY:-}"
+NETWORK_CHECK_FAILED="network-check-failed"
+NETWORK_CHECK_DETAIL=""
+ROLLBACK_ERROR=""
+
 # BEGIN openpath_restore_resolv_conf
 # Restores the system resolver once OpenPath's local dnsmasq is gone. Kept
 # byte-identical in linux/uninstall.sh, linux/debian-package/DEBIAN/postrm and
@@ -83,9 +128,17 @@ RESOLVED_STUB="${OPENPATH_DECOMMISSION_RESOLVED_STUB:-/run/systemd/resolve/stub-
 # DHCP DNS (NetworkManager), the default gateway, and 8.8.8.8 last. On split-DNS
 # networks the captive portal only resolves through the network's own DNS, so a
 # public resolver comes last. A backup that only names OpenPath's own local
-# resolver (127.0.0.1 / ::1) is skipped. Never fails (safe under set -e).
+# resolver (127.0.0.1 / ::1) is skipped, and one that only names the
+# systemd-resolved stub (127.0.0.53) is only used while resolved runs. Never
+# fails (safe under set -e).
 openpath_resolv_conf_usable() {
-    awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { found = 1 } END { exit !found }' "$1" 2>/dev/null
+    local servers
+    servers="$(awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { print $2 }' "$1" 2>/dev/null)" || return 1
+    [ -n "$servers" ] || return 1
+    if grep -qv '^127\.0\.0\.53$' <<<"$servers"; then
+        return 0
+    fi
+    systemctl is-active --quiet systemd-resolved 2>/dev/null
 }
 
 openpath_restore_resolv_conf() {
@@ -155,20 +208,225 @@ openpath_restore_resolv_conf() {
 }
 # END openpath_restore_resolv_conf
 
-# A purge that failed partway can leave resolv.conf on OpenPath's local
-# resolver with dnsmasq already stopped: the PC then has no DNS at all, so
-# neither the failed ack nor a captive-portal login gets through. Restore the
-# resolver the way the package removal does. A usable resolv.conf or a running
-# dnsmasq is left alone (the PC still filters and resolves).
-rescue_dns_after_failure() {
-    if openpath_resolv_conf_usable "$RESOLV_CONF"; then
-        return 0
+# --- Network first ----------------------------------------------------------
+
+# Stops the agent's timers and services without disabling them.
+freeze_agent() {
+    local unit
+    for unit in "${AGENT_UNITS[@]}" "${AGENT_JOB_UNITS[@]}"; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+    done
+}
+
+# Starts again every agent unit that is enabled (the agent's own configuration).
+resume_agent() {
+    local unit
+    for unit in "${AGENT_UNITS[@]}"; do
+        if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+            systemctl start "$unit" >/dev/null 2>&1 || log "could not start $unit"
+        fi
+    done
+}
+
+# Removes OpenPath's iptables/ip6tables rules (it owns the OUTPUT chain and the
+# FORWARD default-deny) and its ipsets. Never saves the result: rules.v4 keeps
+# the agent's ruleset for openpath-firewall-restore.service to put back.
+flush_openpath_firewall() {
+    local failed=0 set_name
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -F OUTPUT >/dev/null 2>&1 || failed=1
+        iptables -P OUTPUT ACCEPT >/dev/null 2>&1 || failed=1
+        iptables -P FORWARD ACCEPT >/dev/null 2>&1 || failed=1
+        iptables -D FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT >/dev/null 2>&1 || true
     fi
-    if systemctl is-active --quiet dnsmasq 2>/dev/null; then
-        return 0
+    if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -F OUTPUT >/dev/null 2>&1 || true
+        ip6tables -P OUTPUT ACCEPT >/dev/null 2>&1 || true
+        ip6tables -P FORWARD ACCEPT >/dev/null 2>&1 || true
+        ip6tables -D FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT >/dev/null 2>&1 || true
     fi
-    log "resolv.conf points at a stopped local resolver; restoring the system resolver"
+    if command -v ipset >/dev/null 2>&1; then
+        for set_name in "${OPENPATH_IPSETS[@]}"; do
+            ipset destroy "$set_name" >/dev/null 2>&1 || true
+        done
+    fi
+    return "$failed"
+}
+
+# State B: no OpenPath rules, the network's resolver in resolv.conf, dnsmasq
+# stopped (still installed). Firewall first so DNS keeps working meanwhile.
+open_network() {
+    local failed=0
+    flush_openpath_firewall || failed=1
     openpath_restore_resolv_conf "$RESOLV_CONF" "$AGENT_STATE_DIR" "$RESOLVED_STUB"
+    systemctl stop dnsmasq >/dev/null 2>&1 || true
+    return "$failed"
+}
+
+# The names the network's DNS must answer: the API host (unless it is an IP
+# literal) and the connectivity-check host.
+network_check_hosts() {
+    local host
+    host="${API_URL#*://}"
+    host="${host%%/*}"
+    host="${host##*@}"
+    if [[ "$host" == \[* ]]; then
+        host=""
+    else
+        host="${host%%:*}"
+    fi
+    if [[ -n "$host" && ! "$host" =~ ^[0-9.]+$ && "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then
+        echo "$host"
+    fi
+    echo "$NETWORK_CHECK_CONNECTIVITY_HOST"
+}
+
+# The resolvers resolv.conf now names, which is the network's own: never
+# OpenPath's local one, and never the public last resort the restore block
+# adds itself when it found no network DNS.
+network_dns_servers() {
+    local skip_public=0
+    if grep -qF '# Restored by OpenPath removal' "$RESOLV_CONF" 2>/dev/null; then
+        skip_public=1
+    fi
+    awk -v skip_public="$skip_public" '
+        $1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ {
+            if (skip_public == 1 && $2 == "8.8.8.8") next
+            if (!seen[$2]++) print $2
+        }' "$RESOLV_CONF" 2>/dev/null || true
+}
+
+# 0 when <server> answers <name> with at least one record (A, then AAAA).
+dns_query() {
+    local server="$1" name="$2"
+    if [[ -n "$DNS_QUERY_COMMAND" ]]; then
+        "$DNS_QUERY_COMMAND" "$server" "$name" >/dev/null 2>&1
+        return
+    fi
+    python3 -I - "$server" "$name" >/dev/null 2>&1 <<'PY'
+import random, socket, struct, sys, time
+
+server, name = sys.argv[1], sys.argv[2].rstrip(".")
+labels = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.split("."))
+family = socket.AF_INET6 if ":" in server else socket.AF_INET
+for qtype in (1, 28):
+    query_id = random.randrange(65536)
+    packet = struct.pack(">HHHHHH", query_id, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", qtype, 1)
+    sock = None
+    try:
+        sock = socket.socket(family, socket.SOCK_DGRAM)
+        sock.settimeout(3)
+        sock.sendto(packet, (server, 53))
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            data = sock.recv(4096)
+            if len(data) < 12:
+                continue
+            reply_id, flags, _, answers = struct.unpack(">HHHH", data[:8])
+            if reply_id != query_id or not flags & 0x8000:
+                continue
+            if flags & 0x000F == 0 and answers > 0:
+                sys.exit(0)
+            break
+    except OSError:
+        pass
+    finally:
+        if sock is not None:
+            sock.close()
+sys.exit(1)
+PY
+}
+
+# Polls until the network's DNS answered every host, for at most 60 s (the
+# DHCP lease may still be renewing). No HTTPS is needed: with an expired
+# captive-portal session it would not get through and B is still right.
+check_network() {
+    local round=1 started=$SECONDS host server answered
+    local -a pending servers
+    mapfile -t pending < <(network_check_hosts)
+    while true; do
+        mapfile -t servers < <(network_dns_servers)
+        local -a still=()
+        for host in "${pending[@]}"; do
+            answered=0
+            for server in "${servers[@]}"; do
+                if dns_query "$server" "$host"; then
+                    log "$host answered by the network DNS $server"
+                    answered=1
+                    break
+                fi
+            done
+            [[ $answered -eq 1 ]] || still+=("$host")
+        done
+        pending=("${still[@]}")
+        if [[ ${#pending[@]} -eq 0 ]]; then
+            return 0
+        fi
+        if [[ $round -ge $NETWORK_CHECK_ROUNDS || $((SECONDS - started)) -ge $NETWORK_CHECK_TIMEOUT_SECONDS ]]; then
+            break
+        fi
+        round=$((round + 1))
+        sleep "$NETWORK_CHECK_INTERVAL_SECONDS"
+    done
+    NETWORK_CHECK_DETAIL="no answer for ${pending[*]} from the network DNS (${servers[*]:-none}) within ${NETWORK_CHECK_TIMEOUT_SECONDS}s"
+    return 1
+}
+
+# OpenPath's resolv.conf (the local dnsmasq), as the agent writes it.
+write_openpath_resolv_conf() {
+    chattr -i "$RESOLV_CONF" 2>/dev/null || true
+    rm -f "$RESOLV_CONF" 2>/dev/null || true
+    printf '# Generado por openpath\n# DNS local (dnsmasq)\nnameserver 127.0.0.1\noptions edns0 trust-ad\n' >"$RESOLV_CONF" 2>/dev/null || return 1
+    chattr +i "$RESOLV_CONF" 2>/dev/null || true
+}
+
+# State A again: the agent's saved firewall (its boot-time restore unit also
+# recreates the ipsets the rules name), OpenPath's resolv.conf, dnsmasq and the
+# agent's units. Sets ROLLBACK_ERROR and returns non-zero when it fails.
+restore_protected_state() {
+    ROLLBACK_ERROR=""
+    if ! systemctl restart "$FIREWALL_RESTORE_UNIT" >/dev/null 2>&1; then
+        ROLLBACK_ERROR="$FIREWALL_RESTORE_UNIT failed"
+    elif ! write_openpath_resolv_conf; then
+        ROLLBACK_ERROR="resolv.conf could not be written"
+    elif ! systemctl start dnsmasq >/dev/null 2>&1; then
+        ROLLBACK_ERROR="dnsmasq did not start"
+    fi
+    if [[ -n "$ROLLBACK_ERROR" ]]; then
+        return 1
+    fi
+    resume_agent
+    return 0
+}
+
+# Moves to the open state and checks it before anything is removed. Returns 0
+# when the purge may go ahead; otherwise sets NETWORK_FAILURE to the ack error
+# after rolling back (or forcing the open state when the rollback failed).
+NETWORK_FAILURE=""
+prepare_network_for_removal() {
+    NETWORK_FAILURE=""
+    NETWORK_CHECK_DETAIL=""
+    freeze_agent
+    if open_network; then
+        if check_network; then
+            log "the network works without OpenPath"
+            return 0
+        fi
+    else
+        NETWORK_CHECK_DETAIL="OpenPath firewall rules could not be flushed"
+    fi
+    log "$NETWORK_CHECK_FAILED: $NETWORK_CHECK_DETAIL; restoring the protection"
+    if restore_protected_state; then
+        log "protection restored; the agent runs again"
+        NETWORK_FAILURE="$NETWORK_CHECK_FAILED"
+        return 1
+    fi
+    # A filtered PC without its agent must never remain: force the open state
+    # again and keep the agent frozen.
+    log "protection not restored ($ROLLBACK_ERROR); forcing the open network state"
+    open_network || true
+    NETWORK_FAILURE="$NETWORK_CHECK_FAILED; the protection could not be restored ($ROLLBACK_ERROR): left on the network DNS without OpenPath rules"
+    return 1
 }
 
 log() {
@@ -443,17 +701,22 @@ main() {
     log "decommission attempt $attempt/$MAX_ATTEMPTS"
 
     package_state
-    if [[ "$PKG_STATE" == "installed" ]]; then
-        failure="$(purge_package)"
-        uninstall_rc=$?
-    elif [[ "$PKG_STATE" == "unknown" ]]; then
+    if [[ "$PKG_STATE" == "unknown" ]]; then
         failure="cannot determine package state: $PKG_STATE_ERROR"
         uninstall_rc=1
-    elif [[ ! -x "$UNINSTALL_SCRIPT" ]]; then
+    elif [[ "$PKG_STATE" != "installed" && ! -x "$UNINSTALL_SCRIPT" ]]; then
         # Not installed and no uninstaller left: the machine is already clean.
         log "package not installed and no uninstall.sh; treating as already uninstalled"
         failure=""
         uninstall_rc=0
+    elif ! prepare_network_for_removal; then
+        # Nothing was removed: the PC is protected again (or, if that failed,
+        # on its network DNS without OpenPath rules).
+        failure="$NETWORK_FAILURE"
+        uninstall_rc=1
+    elif [[ "$PKG_STATE" == "installed" ]]; then
+        failure="$(purge_package)"
+        uninstall_rc=$?
     else
         failure="$(run_uninstall_script)"
         uninstall_rc=$?
@@ -471,7 +734,6 @@ main() {
 
     failure="$(sanitize_error "$failure")"
     log "attempt $attempt failed: $failure"
-    rescue_dns_after_failure || true
     final=false
     if [[ $attempt -ge $MAX_ATTEMPTS ]]; then
         final=true

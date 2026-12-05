@@ -14,6 +14,9 @@ _gnupg_home=""
 
 cleanup() {
     if [ -n "${CONTAINER_NAME:-}" ]; then
+        # OpenPath marks resolv.conf immutable; in a container that is Docker's
+        # bind-mounted file, which then blocks removing the container.
+        docker exec "$CONTAINER_NAME" chattr -i /etc/resolv.conf >/dev/null 2>&1 || true
         docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
     fi
 
@@ -401,6 +404,47 @@ else
 fi
 printf 'nameserver 192.0.2.53\n' > /var/lib/openpath/resolv.conf.backup
 rm -f /var/lib/openpath/resolv.conf.symlink.backup
+# The runner only removes OpenPath once the network's own DNS answers. In this
+# container systemd-resolved has no DHCP link DNS, so hand it the container's
+# resolver as the network DNS (what DHCP does on a real PC).
+lane_dns="$(awk '$1 == "nameserver" { print $2; exit }' /tmp/resolv.conf.lane)"
+install -d /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNS=%s\n' "$lane_dns" > /etc/systemd/resolved.conf.d/openpath-apt-lane.conf
+systemctl restart systemd-resolved 2>/dev/null || true
+
+# Network first, failed purge: the runner opens the network and checks it
+# BEFORE purging, so a purge that fails leaves the PC on the network's DNS with
+# no OpenPath rules (never filtered without its agent), and the failed ack
+# still arrives. apt-get and dpkg are made to fail for this one firing.
+install -d /tmp/fail-purge-bin /etc/systemd/system/decommission-openpath.service.d
+printf '#!/bin/bash\necho "E: simulated purge failure" >&2\nexit 100\n' > /tmp/fail-purge-bin/apt-get
+printf '#!/bin/bash\necho "dpkg: simulated purge failure" >&2\nexit 2\n' > /tmp/fail-purge-bin/dpkg
+chmod 0755 /tmp/fail-purge-bin/apt-get /tmp/fail-purge-bin/dpkg
+printf '[Service]\nEnvironment=PATH=/tmp/fail-purge-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n' \
+    > /etc/systemd/system/decommission-openpath.service.d/fail-purge.conf
+systemctl daemon-reload
+systemctl start decommission-openpath.service || true
+journalctl --no-pager -u decommission-openpath.service -n 40 | grep -F 'answered by the network DNS' || {
+    journalctl --no-pager -u decommission-openpath.service -n 80 >&2 || true
+    echo "the network check did not pass before the purge" >&2
+    exit 1
+}
+dpkg -s openpath-dnsmasq >/dev/null
+grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "failed"' /tmp/ack.log
+grep -q '"attempt": 1, "final": false, "error": "apt-get purge openpath-dnsmasq exited 100' /tmp/ack.log
+test -f /var/lib/openpath-decommission/request.json
+test -f /etc/systemd/system/decommission-openpath.timer
+# State B: dnsmasq stopped, no OpenPath rules, the network's resolver answers.
+! systemctl is-active --quiet dnsmasq
+test -z "$(iptables -S OUTPUT | grep -v '^-P OUTPUT ACCEPT$' || true)"
+! ipset list openpath-allow-dst >/dev/null 2>&1
+! grep -Eq '^nameserver (127\.0\.0\.1|::1)[[:space:]]*$' /etc/resolv.conf
+getent ahosts www.msftconnecttest.com >/dev/null
+# The agent was frozen, not removed: its timers are still enabled.
+systemctl is-enabled --quiet openpath-dnsmasq.timer
+rm -rf /etc/systemd/system/decommission-openpath.service.d /tmp/fail-purge-bin
+systemctl daemon-reload
+: > /tmp/ack.log
 
 # The purge removes /usr/local/lib/openpath and /var/lib/openpath; the runner
 # (and its state directory) must survive that long enough to ack.
@@ -431,6 +475,8 @@ grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "c
 test ! -e /var/lib/openpath-decommission
 test ! -e /etc/systemd/system/decommission-openpath.service
 test ! -e /etc/systemd/system/decommission-openpath.timer
+rm -f /etc/systemd/resolved.conf.d/openpath-apt-lane.conf
+systemctl restart systemd-resolved 2>/dev/null || true
 pkill -f ack-server.py || true
 EOS
     echo "Decommission runner contract passed (version $version)"

@@ -85,7 +85,8 @@ case "$code" in
         ;;
 esac
 STUB
-    # systemctl: start / is-active only succeed for units listed in SYSTEMCTL_ACTIVE.
+    # systemctl: start / is-active only succeed for units listed in SYSTEMCTL_ACTIVE;
+    # restart fails for units listed in SYSTEMCTL_RESTART_FAIL.
     cat >"$FAKE_BIN/systemctl" <<'STUB'
 #!/bin/bash
 echo "systemctl $*" >>"$CALLS_LOG"
@@ -93,6 +94,11 @@ if [ -n "${SYSTEMCTL_FAIL:-}" ] && [ "$1" = "enable" ]; then
     exit 1
 fi
 case "$1" in
+    restart)
+        case " ${SYSTEMCTL_RESTART_FAIL:-} " in
+            *" ${!#} "*) exit 1 ;;
+        esac
+        ;;
     start | is-active)
         unit="${!#}"
         case " ${SYSTEMCTL_ACTIVE:-} " in
@@ -116,6 +122,25 @@ if [ -n "${IP_GATEWAY:-}" ]; then
     echo "default via $IP_GATEWAY dev eth0 proto dhcp metric 100"
 fi
 echo "10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.20"
+STUB
+    # Firewall tools only record what the runner asks for.
+    for tool in iptables ip6tables ipset; do
+        printf '#!/bin/bash\necho "%s $*" >>"$CALLS_LOG"\nexit "${FAKE_%s_CODE:-0}"\n' "$tool" "$(echo "$tool" | tr 'a-z6' 'A-Z6')" >"$FAKE_BIN/$tool"
+    done
+    # One DNS question to one server: answers (exit 0) when "<server>|<name>" or
+    # "<server>|*" is listed in DNS_ANSWERS. The network's DHCP DNS answers everything
+    # by default.
+    export DNS_ANSWERS="10.77.0.53|*"
+    export OPENPATH_DECOMMISSION_DNS_QUERY="$FAKE_BIN/dns-query"
+    cat >"$FAKE_BIN/dns-query" <<'STUB'
+#!/bin/bash
+echo "dns-query $1 $2" >>"$CALLS_LOG"
+for answer in $DNS_ANSWERS; do
+    case "$answer" in
+        "$1|$2" | "$1|*") exit 0 ;;
+    esac
+done
+exit 1
 STUB
     cat >"$FAKE_BIN/chattr" <<'STUB'
 #!/bin/bash
@@ -213,7 +238,8 @@ set_apt_codes() {
 }
 
 run_runner() {
-    run "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    # The network hands out 10.77.0.53 (DHCP, through NetworkManager) unless a test says otherwise.
+    NMCLI_DNS="${NMCLI_DNS-10.77.0.53}" run "$OPENPATH_DECOMMISSION_DIR/run.sh"
 }
 
 @test "uses apt purge when the package is installed" {
@@ -621,40 +647,126 @@ resolv_nameservers() {
     [ "$(resolv_nameservers)" = "10.77.0.53" ]
 }
 
-@test "a failed purge that left DNS on a dead local resolver restores DNS before the failed ack" {
-    set_apt_codes 1
-    export IP_GATEWAY="10.77.0.1"
-    run_runner
-    [ "$status" -ne 0 ]
-    [ "$(resolv_nameservers)" = "10.77.0.1 8.8.8.8" ]
-    grep -qF '"phase": "failed"' "$CALLS_LOG"
-    [ "$(line_of 'systemctl is-active --quiet dnsmasq')" -lt "$(line_of 'curl url=')" ]
+@test "a 127.0.0.53 backup is used only when systemd-resolved is active" {
+    # Without resolved, the stub address answers nothing: fall through to the DHCP DNS.
+    printf 'nameserver 127.0.0.53\n' >"$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/resolv.conf.backup"
+    export NMCLI_DNS="10.77.0.53"
+    run_restore
+    [ "$(resolv_nameservers)" = "10.77.0.53 8.8.8.8" ]
+
+    # With resolved running (its stub file not written yet), the backup is usable.
+    export SYSTEMCTL_ACTIVE="systemd-resolved"
+    printf 'nameserver 127.0.0.1\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
+    run_restore
+    [ "$(resolv_nameservers)" = "127.0.0.53" ]
 }
 
-@test "a failed purge leaves DNS alone while the local resolver still runs" {
-    set_apt_codes 1
+@test "timers are stopped before the firewall flush and restarted on rollback" {
     export SYSTEMCTL_ACTIVE="dnsmasq"
-    export IP_GATEWAY="10.77.0.1"
+    export DNS_ANSWERS=""
     run_runner
     [ "$status" -ne 0 ]
+    local unit
+    for unit in openpath-dnsmasq.timer dnsmasq-watchdog.timer openpath-agent-update.timer \
+        captive-portal-detector.service openpath-sse-listener.service; do
+        [ -n "$(line_of "systemctl stop $unit")" ]
+        [ "$(line_of "systemctl stop $unit")" -lt "$(line_of 'iptables -F OUTPUT')" ]
+        # Frozen, never disabled: the agent must be able to come back.
+        refute_grep -qF "systemctl disable $unit" "$CALLS_LOG"
+        [ "$(line_of "systemctl start $unit")" -gt "$(line_of 'dns-query')" ]
+    done
+    refute_grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "a failed network check restarts dnsmasq and reapplies the firewall" {
+    export SYSTEMCTL_ACTIVE="dnsmasq"
+    export DNS_ANSWERS="8.8.8.8|*"
+    run_runner
+    [ "$status" -ne 0 ]
+    # Open state first: OpenPath rules flushed (never saved over rules.v4), network resolver, dnsmasq stopped.
+    [ "$(line_of 'iptables -F OUTPUT')" -lt "$(line_of 'dns-query')" ]
+    [ "$(line_of 'systemctl stop dnsmasq')" -lt "$(line_of 'dns-query')" ]
+    grep -qF 'ip6tables -F OUTPUT' "$CALLS_LOG"
+    grep -qF 'ipset destroy openpath-allow-dst' "$CALLS_LOG"
+    refute_grep -qF 'iptables-save' "$CALLS_LOG"
+    # The check only asked the network's DNS, never the public fallback the restore added.
+    grep -qF 'dns-query 10.77.0.53 api.example.test' "$CALLS_LOG"
+    grep -qF 'dns-query 10.77.0.53 www.msftconnecttest.com' "$CALLS_LOG"
+    refute_grep -qF 'dns-query 8.8.8.8' "$CALLS_LOG"
+    # Back to the protected state: firewall from the agent's saved ruleset, local resolver, dnsmasq.
+    [ "$(line_of 'systemctl restart openpath-firewall-restore.service')" -gt "$(line_of 'dns-query')" ]
+    [ "$(line_of 'systemctl start dnsmasq')" -gt "$(line_of 'dns-query')" ]
     [ "$(resolv_nameservers)" = "127.0.0.1" ]
-    grep -qF '"phase": "failed"' "$CALLS_LOG"
+    grep -qF "chattr +i $OPENPATH_DECOMMISSION_RESOLV_CONF" "$CALLS_LOG"
+    # Reported as a failed, non-final attempt; the runner stays for the next firing.
+    grep -qF '"error": "network-check-failed"' "$CALLS_LOG"
+    grep -qF '"final": false' "$CALLS_LOG"
+    [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    refute_grep -qF 'apt-get purge' "$CALLS_LOG"
 }
 
-@test "a failed purge leaves a usable resolver alone" {
-    set_apt_codes 1
-    export IP_GATEWAY="10.77.0.1"
-    printf 'nameserver 10.77.0.53\n' >"$OPENPATH_DECOMMISSION_RESOLV_CONF"
+@test "a failed rollback forces the open state again and reports it" {
+    export DNS_ANSWERS=""
+    # dnsmasq does not come back.
+    export SYSTEMCTL_ACTIVE=""
     run_runner
     [ "$status" -ne 0 ]
-    [ "$(resolv_nameservers)" = "10.77.0.53" ]
+    local start_dnsmasq
+    start_dnsmasq="$(line_of 'systemctl start dnsmasq')"
+    [ -n "$start_dnsmasq" ]
+    # Open state forced after the failed restore, timers left stopped.
+    [ "$(grep -nF 'iptables -F OUTPUT' "$CALLS_LOG" | tail -n 1 | cut -d: -f1)" -gt "$start_dnsmasq" ]
+    [ "$(grep -nF 'systemctl stop dnsmasq' "$CALLS_LOG" | tail -n 1 | cut -d: -f1)" -gt "$start_dnsmasq" ]
+    [ "$(resolv_nameservers)" = "10.77.0.53 8.8.8.8" ]
+    refute_grep -qF 'systemctl start openpath-dnsmasq.timer' "$CALLS_LOG"
+    grep -qF '"error": "network-check-failed; the protection could not be restored' "$CALLS_LOG"
+    refute_grep -qF 'apt-get purge' "$CALLS_LOG"
 }
 
-@test "a successful purge leaves the resolver to the package's postrm" {
-    export IP_GATEWAY="10.77.0.1"
+@test "a failed purge after the network check leaves the network resolver and no OpenPath rules" {
+    set_apt_codes 1
+    run_runner
+    [ "$status" -ne 0 ]
+    [ "$(line_of 'dns-query')" -lt "$(line_of 'apt-get purge')" ]
+    [ "$(resolv_nameservers)" = "10.77.0.53 8.8.8.8" ]
+    grep -qF 'iptables -F OUTPUT' "$CALLS_LOG"
+    grep -qF 'iptables -P OUTPUT ACCEPT' "$CALLS_LOG"
+    refute_grep -qF 'systemctl restart openpath-firewall-restore.service' "$CALLS_LOG"
+    refute_grep -qF 'systemctl start dnsmasq' "$CALLS_LOG"
+    grep -qF '"phase": "failed"' "$CALLS_LOG"
+    grep -qF 'apt-get purge openpath-dnsmasq exited 1' "$CALLS_LOG"
+    [ "$(line_of 'apt-get purge')" -lt "$(line_of 'curl url=')" ]
+}
+
+@test "the network is opened and checked before uninstall.sh too, and not at all when nothing is installed" {
+    export DPKG_STATE=absent
+    printf '#!/bin/bash\necho "uninstall.sh $*" >>"$CALLS_LOG"\n' >"$OPENPATH_DECOMMISSION_UNINSTALL"
+    chmod +x "$OPENPATH_DECOMMISSION_UNINSTALL"
     run_runner
     [ "$status" -eq 0 ]
-    [ "$(resolv_nameservers)" = "127.0.0.1" ]
+    [ "$(line_of 'dns-query')" -lt "$(line_of 'uninstall.sh --unattended')" ]
+
+    : >"$CALLS_LOG"
+    rm -f "$OPENPATH_DECOMMISSION_UNINSTALL"
+    mkdir -p "$OPENPATH_DECOMMISSION_DIR"
+    cp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    chmod +x "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    write_request
+    run_runner
+    [ "$status" -eq 0 ]
+    refute_grep -qF 'dns-query' "$CALLS_LOG"
+    refute_grep -qF 'iptables' "$CALLS_LOG"
+}
+
+@test "an IP-literal API host needs no DNS answer" {
+    cat >"$OPENPATH_DECOMMISSION_DIR/request.json" <<JSON
+{"apiUrl":"http://10.77.0.9:3000","machineToken":"$TOKEN","commandId":"$COMMAND_ID","ack":"started"}
+JSON
+    run_runner
+    [ "$status" -eq 0 ]
+    refute_grep -qF 'dns-query 10.77.0.53 10.77.0.9' "$CALLS_LOG"
+    grep -qF 'dns-query 10.77.0.53 www.msftconnecttest.com' "$CALLS_LOG"
 }
 
 ################################################################################

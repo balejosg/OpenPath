@@ -3,7 +3,7 @@
 > Status: maintained
 > Applies to: OpenPath API, React SPA, Linux and Windows agents
 > Last verified: 2026-12-05
-> Source of truth: `api/src/lib/classroom-storage-machines.ts`, `api/src/routes/machines/decommission.ts`, `windows/scripts/Invoke-OpenPathDecommission.ps1`, `linux/libexec/openpath-decommission.sh`
+> Source of truth: `api/src/lib/classroom-storage-machines.ts`, `api/src/routes/machines/decommission.ts`, `windows/Uninstall-OpenPath.ps1`, `windows/scripts/Invoke-OpenPathDecommission.ps1`, `linux/libexec/openpath-decommission.sh`
 
 An administrator removes a PC from a classroom with **Remove PC** in the
 classroom machine list. The dialog offers two actions. It preselects
@@ -53,6 +53,68 @@ token as Bearer token: `started`, `completed`, or `failed` with `attempt`
 (1-5), `final` and `error`. A `400` means the acknowledgement is stale or
 rejected (for example the request was cancelled or replaced).
 
+## Network First: The Two Safe States
+
+During a decommission a PC is only ever in one of two states:
+
+- **A, OpenPath complete:** agent, scheduled tasks/timers, firewall, local DNS
+  and captive-portal recovery all working, as before the request.
+- **B, network without OpenPath:** no OpenPath firewall rules and the DNS the
+  network hands out (DHCP). On split-DNS networks, such as captive-portal
+  networks whose portal host only resolves through the network's own DNS, this
+  is the only resolver that reaches the portal.
+
+The agent is only retired once the PC is in B and the network has been checked.
+Each attempt:
+
+1. **Freezes the agent without deleting it.** Windows disables (does not
+   unregister) every `OpenPath-*` task, stops the running ones and their
+   processes, and takes the update lock. Linux stops (does not disable) the
+   update, watchdog, agent-update and runtime-dependency units, the captive
+   portal detector and the SSE listener.
+2. **Moves to B.** Windows removes the OpenPath firewall rules, returns every
+   active adapter to the DNS of its DHCP lease (IPv4 and IPv6) and stops
+   Acrylic without uninstalling it. Linux flushes OpenPath's iptables and
+   ip6tables rules (OUTPUT, the FORWARD default-deny) and ipsets without saving
+   over the agent's ruleset, restores `resolv.conf` (see below) and stops
+   `dnsmasq`.
+3. **Checks B.** The network's DNS, read from the adapter (Windows) or from the
+   restored `resolv.conf` (Linux) and never a fixed public resolver, must
+   answer for the API host (skipped when it is an IP address) and for
+   `www.msftconnecttest.com` within 60 s. Any answer counts, a captive portal's
+   address included. HTTPS is not required: with an expired portal session it
+   would not get through, and B is still the right state.
+4. **Rolls back to A when the check fails.** Windows puts the protection back
+   with the agent's own `Restore-OpenPathProtectedMode` from the runner's
+   `lib` copy (Acrylic started, adapters on `127.0.0.1`, DNS firewall), then
+   re-enables the tasks and restarts the ones that were running; the
+   uninstaller exits `3`. Linux restarts `openpath-firewall-restore.service`
+   (the agent's saved ruleset and its ipsets), writes OpenPath's `resolv.conf`,
+   starts `dnsmasq` and starts the agent's enabled units again. The attempt is
+   reported as failed with the error `network-check-failed`. If the rollback
+   itself fails, B is forced again (the agent stays frozen) and the attempt is
+   reported as failed with the reason.
+5. **Only then retires the agent:** Windows unregisters the tasks, removes
+   AppLocker rules and browser policies, uninstalls Acrylic and deletes the
+   files; Linux purges the package (or runs `uninstall.sh`). A failure here
+   leaves the PC in B; the Windows install root is kept for the retry.
+
+Every acknowledgement is sent after this, from a PC in A or B, so it can always
+reach the API. What the administrator sees:
+
+| PC state after an attempt             | Panel                                                        |
+| ------------------------------------- | ------------------------------------------------------------ |
+| Removed                               | The row disappears (`completed`).                            |
+| Rolled back to A                      | "Uninstalling... (attempt n/5 failed: network-check-failed)" |
+| B, removal failed or rollback failed  | "Uninstalling... (attempt n/5 failed: <error>)"              |
+| A after the fifth rolled-back attempt | "Uninstall failed: network-check-failed"                     |
+
+After a final `network-check-failed` the agent is alive and filtering, so
+**Remove without uninstalling** sends it to fail-open (the documented
+behavior of forget). The same order applies to a manual uninstall
+(`Uninstall-OpenPath.ps1` without `-Decommission`, `uninstall.sh`), but only a
+decommission checks the network and rolls back.
+
 ## The Runner on the PC
 
 After `started` the agent stages a self-contained runner outside the install
@@ -77,7 +139,10 @@ cleans up once the server accepts or rejects it, or after 5 such firings.
 | Files                  | `request.json` (API URL, machine token, command id), `state.json` (attempt, uninstalled, ackOnlyFirings), `decommission.log` (kept after cleanup), `runner\` (runner, uninstaller and `lib\` copies) |
 
 An attempt counts as completed only when the uninstaller exited `0`, the
-install root is gone and no `OpenPath-*` scheduled task remains.
+install root is gone and no `OpenPath-*` scheduled task remains. Uninstaller
+exit codes with `-Decommission`: `0` removed, `1` critical failure (install
+root kept), `2` non-critical leftovers, `3` rolled back after a failed network
+check (reported as `network-check-failed`).
 
 ### Linux
 
@@ -88,12 +153,15 @@ install root is gone and no `OpenPath-*` scheduled task remains.
 | Files     | `request.json` (`0600`), `state.json`, `run.sh` (the runner), `run.lock`                              |
 
 The runner purges the `openpath-dnsmasq` package (or runs `uninstall.sh` on
-script installs). The package removal restores the system resolver before
-deleting `/var/lib/openpath`: the systemd-resolved stub, then the saved
-resolv.conf, then the network's DHCP DNS, the default gateway, and `8.8.8.8`
-last, so captive portals that only resolve through the network's own DNS keep
-working. After a failed purge the runner restores DNS the same way when
-`resolv.conf` still points at a stopped local resolver.
+script installs) once the network check passed. The resolver of state B comes
+from the same restore block the package removal uses (kept identical in
+`postrm`, `uninstall.sh` and the runner): the systemd-resolved stub, then the
+saved resolv.conf, then the network's DHCP DNS, the default gateway, and
+`8.8.8.8` last. A saved resolv.conf that only names OpenPath's resolver
+(`127.0.0.1`) is skipped, and one that only names the systemd-resolved stub
+(`127.0.0.53`) is only used while systemd-resolved runs. The network check
+never asks the `8.8.8.8` last resort the block adds itself. The package
+removal finds the PC already in B; its own restore is idempotent.
 
 ## Cleaning Up a Stuck PC by Hand
 
@@ -125,6 +193,8 @@ rm -rf /var/lib/openpath-decommission
 Then, in the panel, use **Remove without uninstalling** if the PC should leave
 the classroom, or reinstall/re-register it to keep it.
 
-If a failed decommission left the PC without DNS (Linux), run
-`/usr/local/lib/openpath/uninstall.sh --unattended` if it still exists, or
-point `/etc/resolv.conf` at the network's DNS server.
+A failed attempt leaves the PC in A (protected, agent running) or B (network
+DNS, no OpenPath rules). A Linux PC left in B by a failed purge has its agent
+timers stopped until the next boot or the next runner firing; to finish by
+hand run `/usr/local/lib/openpath/uninstall.sh --unattended` if it still
+exists.

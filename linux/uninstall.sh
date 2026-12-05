@@ -39,9 +39,17 @@ set -eo pipefail
 # DHCP DNS (NetworkManager), the default gateway, and 8.8.8.8 last. On split-DNS
 # networks the captive portal only resolves through the network's own DNS, so a
 # public resolver comes last. A backup that only names OpenPath's own local
-# resolver (127.0.0.1 / ::1) is skipped. Never fails (safe under set -e).
+# resolver (127.0.0.1 / ::1) is skipped, and one that only names the
+# systemd-resolved stub (127.0.0.53) is only used while resolved runs. Never
+# fails (safe under set -e).
 openpath_resolv_conf_usable() {
-    awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { found = 1 } END { exit !found }' "$1" 2>/dev/null
+    local servers
+    servers="$(awk '$1 == "nameserver" && $2 !~ /^(127\.0\.0\.1|::1|0\.0\.0\.0)$/ { print $2 }' "$1" 2>/dev/null)" || return 1
+    [ -n "$servers" ] || return 1
+    if grep -qv '^127\.0\.0\.53$' <<<"$servers"; then
+        return 0
+    fi
+    systemctl is-active --quiet systemd-resolved 2>/dev/null
 }
 
 openpath_restore_resolv_conf() {
