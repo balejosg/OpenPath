@@ -33,6 +33,11 @@ export {
 export { getClassroom, getStats, listClassrooms, listMachines } from './classroom-query.service.js';
 export { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
 export {
+  cancelMachineDecommission,
+  forgetMachine,
+  requestMachineDecommission,
+} from './classroom-machine-command.service.js';
+export {
   createClassroom,
   createExemptionForClassroom,
   createOperationalExemptionForClassroom,
@@ -52,6 +57,11 @@ import {
 } from './classroom-access.service.js';
 import { getClassroom, getStats, listClassrooms, listMachines } from './classroom-query.service.js';
 import { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
+import {
+  cancelMachineDecommission,
+  forgetMachine,
+  requestMachineDecommission,
+} from './classroom-machine-command.service.js';
 import {
   createClassroom,
   createExemptionForClassroom,
@@ -77,6 +87,9 @@ export default {
   deleteClassroom,
   getStats,
   deleteMachine,
+  forgetMachine,
+  requestMachineDecommission,
+  cancelMachineDecommission,
   listMachines,
   rotateMachineToken,
   registerMachine,

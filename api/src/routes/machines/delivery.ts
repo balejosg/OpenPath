@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { MachineClientConfigResponseSchema } from '@openpath/shared';
 import { z } from 'zod';
 
 import { config } from '../../config.js';
@@ -411,10 +412,13 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
         }
 
         res.setHeader('Cache-Control', 'private, no-cache');
-        res.json({
-          success: true,
-          captivePortalDomains: result.data.captivePortalDomains,
-        });
+        res.json(
+          MachineClientConfigResponseSchema.parse({
+            success: true,
+            captivePortalDomains: result.data.captivePortalDomains,
+            ...(result.data.decommission && { decommission: result.data.decommission }),
+          })
+        );
       }
     )
   );

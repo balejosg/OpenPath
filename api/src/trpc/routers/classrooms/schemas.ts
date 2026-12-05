@@ -70,6 +70,11 @@ export const deleteMachineInputSchema = z.object({
   hostname: z.string(),
 });
 
+export const machineDecommissionInputSchema = z.object({
+  machineId: z.string().min(1),
+  classroomId: z.string().min(1),
+});
+
 export const rotateMachineTokenInputSchema = z.object({
   machineId: z.string(),
 });

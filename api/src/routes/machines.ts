@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 
+import { registerMachineDecommissionRoutes } from './machines/decommission.js';
 import { registerMachineDeliveryRoutes } from './machines/delivery.js';
 import { registerMachineEnrollmentRoutes } from './machines/enrollment.js';
 import { registerMachineEventRoutes } from './machines/events.js';
@@ -9,4 +10,5 @@ export function registerMachineRoutes(app: Express, deps: MachineRouteDeps): voi
   registerMachineEnrollmentRoutes(app);
   registerMachineDeliveryRoutes(app, deps);
   registerMachineEventRoutes(app);
+  registerMachineDecommissionRoutes(app);
 }

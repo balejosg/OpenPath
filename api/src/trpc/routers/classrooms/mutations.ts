@@ -15,6 +15,7 @@ import {
   createOperationalClassroomExemptionInputSchema,
   deleteExemptionInputSchema,
   deleteMachineInputSchema,
+  machineDecommissionInputSchema,
   registerMachineInputSchema,
   rotateMachineTokenInputSchema,
   setActiveGroupInputSchema,
@@ -169,6 +170,43 @@ export const classroomMutationProcedures = {
     }
     return result.data;
   }),
+
+  requestMachineDecommission: adminProcedure
+    .input(machineDecommissionInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomService.requestMachineDecommission(
+        input.machineId,
+        input.classroomId,
+        ctx.user.sub
+      );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  cancelMachineDecommission: adminProcedure
+    .input(machineDecommissionInputSchema)
+    .mutation(async ({ input }) => {
+      const result = await ClassroomService.cancelMachineDecommission(
+        input.machineId,
+        input.classroomId
+      );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  forgetMachine: adminProcedure
+    .input(machineDecommissionInputSchema)
+    .mutation(async ({ input }) => {
+      const result = await ClassroomService.forgetMachine(input.machineId, input.classroomId);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
 
   rotateMachineToken: adminProcedure
     .input(rotateMachineTokenInputSchema)

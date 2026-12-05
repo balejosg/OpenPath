@@ -1,3 +1,8 @@
+import {
+  deriveMachineDecommissionState,
+  type MachineDecommissionDirective,
+} from '@openpath/shared';
+
 import * as classroomStorage from '../lib/classroom-storage.js';
 import * as groupsStorage from '../lib/groups-storage.js';
 import { hashMachineToken } from '../lib/machine-download-token.js';
@@ -41,6 +46,7 @@ export interface MachineEventsAccessContext {
 
 export interface MachineClientConfig {
   captivePortalDomains: string[];
+  decommission?: MachineDecommissionDirective;
 }
 
 function failOpenResponse(): MachineWhitelistDelivery {
@@ -172,10 +178,19 @@ export async function resolveMachineClientConfig(
     };
   }
 
+  const state = deriveMachineDecommissionState({
+    commandId: machine.decommissionCommandId,
+    startedAt: machine.decommissionStartedAt,
+    failedAt: machine.decommissionFailedAt,
+  });
+  const commandId =
+    state === 'pending' || state === 'started' ? machine.decommissionCommandId : null;
+
   return {
     ok: true,
     data: {
       captivePortalDomains: classroom.captivePortalDomains,
+      ...(commandId !== null && { decommission: { commandId } }),
     },
   };
 }

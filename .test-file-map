@@ -26,6 +26,7 @@ api/src/routes/machines.ts|api/tests/machines-enrollment-routes.test.ts,api/test
 api/src/routes/machines/helpers.ts|api/tests/machines-enrollment-routes.test.ts,api/tests/machines-delivery-routes.test.ts,api/tests/machines-events-routes.test.ts
 api/src/routes/machines/enrollment.ts|api/tests/machines-enrollment-routes.test.ts
 api/src/routes/machines/delivery.ts|api/tests/machines-delivery-routes.test.ts,api/tests/token-delivery-core.test.ts,api/tests/token-delivery-windows-agent.test.ts,api/tests/token-delivery-windows-bootstrap.test.ts,api/tests/token-delivery-linux-agent.test.ts
+api/src/routes/machines/decommission.ts|api/tests/machines-decommission-routes.test.ts
 api/src/routes/machines/events.ts|api/tests/machines-events-routes.test.ts,api/tests/sse-events.test.ts,api/tests/sse-connection.test.ts
 api/src/trpc/routers/classrooms.ts|api/tests/classrooms-crud.test.ts,api/tests/classrooms-machines.test.ts,api/tests/classrooms-cleanup.test.ts
 api/src/trpc/routers/classrooms/index.ts|api/tests/classrooms-crud.test.ts,api/tests/classrooms-machines.test.ts,api/tests/classrooms-cleanup.test.ts
