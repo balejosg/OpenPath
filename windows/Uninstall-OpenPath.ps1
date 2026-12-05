@@ -813,7 +813,22 @@ else {
 # Step 5: Stop and optionally remove Acrylic
 Write-Host "[5/6] Stopping Acrylic DNS..." -ForegroundColor Yellow
 $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($acrylicService) {
+if ($script:OpenPathUninstallCriticalFailures.Count -gt 0) {
+    # The DNS restore or the firewall teardown did not complete: an adapter may still
+    # point at the local resolver, or the port-53 blocks may still be in place. Removing
+    # Acrylic now could leave the PC without any working resolver (and unable to report
+    # the failure), so keep it running; the retry removes it after a clean restore.
+    if ($acrylicService) {
+        if ([string]$acrylicService.Status -ne 'Running') {
+            Start-Service -Name $acrylicService.Name -ErrorAction SilentlyContinue
+        }
+        Write-Host "  Acrylic kept running because the removal above did not complete" -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "  Acrylic not found" -ForegroundColor Yellow
+    }
+}
+elseif ($acrylicService) {
     Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
     
     if (-not $KeepAcrylic) {

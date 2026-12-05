@@ -72,6 +72,9 @@ $script:RequestPath = Join-Path $DecommissionRoot 'request.json'
 $script:StatePath = Join-Path $DecommissionRoot 'state.json'
 $script:LogPath = Join-Path $DecommissionRoot 'decommission.log'
 $script:MachineToken = ''
+$script:CurrentRequest = $null
+$script:CurrentAttempt = 0
+$script:FailureReported = $false
 
 function Protect-DecommissionText {
     # Removes the machine token from any text that is logged or sent, and bounds its length.
@@ -188,23 +191,51 @@ function Send-DecommissionAck {
 }
 
 function Get-DecommissionFirstError {
-    # The first failure the uninstaller reported (the line after its INCOMPLETE banner), else
-    # the last non-empty output line.
-    param([string[]]$Lines = @())
+    # The first failure the uninstaller reported (the line after its INCOMPLETE banner on
+    # stdout), else the first stderr lines (an uncaught terminating error), else the last
+    # non-empty stdout line.
+    param([string[]]$StdoutLines = @(), [string[]]$StderrLines = @())
 
-    $clean = @($Lines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    $clean = @($StdoutLines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
     $banner = [array]::IndexOf([string[]]$clean, 'UNINSTALL INCOMPLETE:')
     if ($banner -ge 0 -and ($banner + 1) -lt $clean.Count) { return $clean[$banner + 1] }
+    $errors = @($StderrLines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    # Windows PowerShell and pwsh format an uncaught error over several lines (type, message,
+    # position): keep the first few so the message itself is included.
+    if ($errors.Count -gt 0) { return (@($errors | Select-Object -First 4) -join ' | ') }
     if ($clean.Count -gt 0) { return $clean[$clean.Count - 1] }
     return ''
 }
 
+function Read-DecommissionCapture {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    try { return @(Get-Content -LiteralPath $Path -ErrorAction Stop | ForEach-Object { [string]$_ }) }
+    catch { return @() }
+}
+
 function Invoke-DecommissionUninstaller {
     # Runs the uninstaller in a child shell so its `exit` and any terminating error cannot end
-    # this script. Returns the exit code and the merged output lines.
+    # this script. stdout and stderr go to temp files and the exit code comes from the process
+    # object: redirecting a native command's stderr into the pipeline under
+    # $ErrorActionPreference = 'Stop' turns its first stderr line into a terminating error on
+    # Windows PowerShell 5.1.
     $shellPath = (Get-Process -Id $PID).Path
-    $output = @(& $shellPath -NoProfile -ExecutionPolicy Bypass -File $UninstallerPath -Decommission *>&1 | ForEach-Object { [string]$_ })
-    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    $stdoutPath = Join-Path $DecommissionRoot 'uninstaller.stdout.tmp'
+    $stderrPath = Join-Path $DecommissionRoot 'uninstaller.stderr.tmp'
+    Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Decommission' -f $UninstallerPath
+    try {
+        $process = Start-Process -FilePath $shellPath -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -ErrorAction Stop
+        $exitCode = [int]$process.ExitCode
+    }
+    finally {
+        $stdout = @(Read-DecommissionCapture -Path $stdoutPath)
+        $stderr = @(Read-DecommissionCapture -Path $stderrPath)
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
+    return [pscustomobject]@{ ExitCode = $exitCode; Stdout = $stdout; Stderr = $stderr }
 }
 
 function Register-DecommissionRunnerCleanup {
@@ -248,6 +279,30 @@ function Complete-DecommissionCleanup {
     }
 }
 
+function Send-DecommissionFailure {
+    # Reports a failed attempt (final from the 5th on) and cleans up after a final one. Runs at
+    # most once per attempt, so an unexpected exception after the counter was persisted still
+    # ends in a failed ack instead of a silent retry loop.
+    param([Parameter(Mandatory = $true)][string]$Detail)
+
+    if ($script:FailureReported -or $null -eq $script:CurrentRequest) { return }
+    $script:FailureReported = $true
+    $attempt = $script:CurrentAttempt
+    $final = ($attempt -ge $script:MaxAttempts)
+    $errorText = Protect-DecommissionText -Text $Detail -MaxLength 500
+    $ack = Send-DecommissionAck -Request $script:CurrentRequest -Body @{
+        commandId = $script:CurrentRequest.CommandId
+        phase = 'failed'
+        attempt = $attempt
+        final = $final
+        error = $errorText
+    }
+    Write-DecommissionLog "Failed acknowledgement (attempt $attempt, final=$final): $ack."
+    if ($final) {
+        Complete-DecommissionCleanup
+    }
+}
+
 function Invoke-OpenPathDecommissionAttempt {
     $request = Read-DecommissionRequest
     if ($null -eq $request) {
@@ -266,10 +321,18 @@ function Invoke-OpenPathDecommissionAttempt {
 
     $attempt = [Math]::Min((Get-DecommissionAttempt) + 1, $script:MaxAttempts)
     Save-DecommissionAttempt -Attempt $attempt
+    $script:CurrentRequest = $request
+    $script:CurrentAttempt = $attempt
     Write-DecommissionLog "Attempt $attempt/$($script:MaxAttempts) for command $($request.CommandId)."
 
-    $run = Invoke-DecommissionUninstaller
-    foreach ($line in @($run.Output)) { Write-DecommissionLog "uninstaller: $line" }
+    try {
+        $run = Invoke-DecommissionUninstaller
+    }
+    catch {
+        $run = [pscustomobject]@{ ExitCode = -1; Stdout = @(); Stderr = @("Could not run the uninstaller: $($_.Exception.Message)") }
+    }
+    foreach ($line in @($run.Stdout)) { Write-DecommissionLog "uninstaller: $line" }
+    foreach ($line in @($run.Stderr)) { Write-DecommissionLog "uninstaller stderr: $line" }
     Write-DecommissionLog "Uninstaller exited with code $($run.ExitCode)."
 
     if ($run.ExitCode -eq 0) {
@@ -279,20 +342,8 @@ function Invoke-OpenPathDecommissionAttempt {
         return 0
     }
 
-    $final = ($attempt -ge $script:MaxAttempts)
-    $detail = Get-DecommissionFirstError -Lines $run.Output
-    $errorText = Protect-DecommissionText -Text "Uninstaller exited with code $($run.ExitCode): $detail" -MaxLength 500
-    $ack = Send-DecommissionAck -Request $request -Body @{
-        commandId = $request.CommandId
-        phase = 'failed'
-        attempt = $attempt
-        final = $final
-        error = $errorText
-    }
-    Write-DecommissionLog "Failed acknowledgement (attempt $attempt, final=$final): $ack."
-    if ($final) {
-        Complete-DecommissionCleanup
-    }
+    $detail = Get-DecommissionFirstError -StdoutLines @($run.Stdout) -StderrLines @($run.Stderr)
+    Send-DecommissionFailure -Detail "Uninstaller exited with code $($run.ExitCode): $detail"
     return 0
 }
 
@@ -320,6 +371,9 @@ try {
 catch {
     Write-DecommissionLog "Decommission runner failed: $($_.Exception.Message)"
     $exitCode = 1
+    # After the attempt counter was persisted, an unexpected failure must still be reported
+    # (and cleaned up when final) rather than retried forever without an ack.
+    try { Send-DecommissionFailure -Detail "Decommission runner failed: $($_.Exception.Message)" } catch {}
 }
 finally {
     if ($runnerMutex) {

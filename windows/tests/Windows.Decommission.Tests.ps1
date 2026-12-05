@@ -102,8 +102,21 @@ function global:Start-Sleep { $global:E.Add('sleep:' + [string](Get-StubArgument
 
 # Processes and services
 function global:Get-CimInstance { @() }
-function global:Get-Service { $null }
+# Acrylic is only reported for the -DisplayName lookup, never for the -Name lookup that
+# precedes `sc.exe delete`, so a test can never reach the real sc.exe.
+function global:Get-Service {
+    if ($global:Cfg.acrylic -and ([string[]]@($args | ForEach-Object { [string]$_ }) -contains '-DisplayName')) {
+        [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = [string]$global:Cfg.acrylicStatus }
+    }
+}
 function global:Stop-Service { $global:E.Add('service-stop') }
+function global:Start-Service { $global:E.Add('service-start') }
+function global:Start-Process {
+    if ($global:Cfg.startProcessFails) { throw 'simulated Start-Process failure' }
+    $filePath = [string](Get-StubArgument -Arguments $args -Name '-FilePath')
+    if ($filePath -like '*Acrylic*') { $global:E.Add('acrylic-uninstall'); return $null }
+    Microsoft.PowerShell.Management\Start-Process @args
+}
 
 # DNS
 function global:Get-NetAdapter { [pscustomobject]@{ Name = 'Ethernet'; ifIndex = 7; Status = 'Up'; InterfaceGuid = '{00000000-0000-0000-0000-000000000007}' } }
@@ -219,7 +232,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 target = $Target; arguments = $Arguments; events = $eventsPath; sandbox = $Sandbox; root = $Root
                 tasks = @(); dnsEntries = @(); dnsFail = $false; outbound = 'Allow'; firewallFail = $false
                 appLockerRules = 0; appLockerRemovalFails = $false; groupPresent = $false; groupStays = $false
-                ackStatuses = @()
+                ackStatuses = @(); acrylic = $false; acrylicStatus = 'Running'; startProcessFails = $false
             }
             foreach ($key in $Config.Keys) { $effective[$key] = $Config[$key] }
             Set-Content -LiteralPath $configPath -Value ($effective | ConvertTo-Json -Depth 6) -Encoding UTF8
@@ -398,6 +411,46 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             @($run.Events | Where-Object { $_ -like 'dns-reset:*' }) | Should -Be @('dns-reset:9')
         }
 
+        It "keeps Acrylic running when the DNS restore failed (no stop, no uninstall)" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ dnsFail = $true; acrylic = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Not -Contain 'service-stop'
+            $run.Events | Should -Not -Contain 'acrylic-uninstall'
+            $run.Output | Should -Match 'Acrylic kept running'
+        }
+
+        It "keeps Acrylic running when the firewall teardown failed (no stop, no uninstall)" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ outbound = 'Block'; firewallFail = $true; acrylic = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Not -Contain 'service-stop'
+            $run.Events | Should -Not -Contain 'acrylic-uninstall'
+        }
+
+        It "starts Acrylic again when it was stopped and a critical failure keeps it installed" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ dnsFail = $true; acrylic = $true; acrylicStatus = 'Stopped' } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Contain 'service-start'
+            $run.Events | Should -Not -Contain 'service-stop'
+        }
+
+        It "still stops Acrylic on a clean uninstall" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ acrylic = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'service-stop'
+        }
+
         It "never reads the real registry and leaves \OpenPathDecommission alone during a full run" -Skip:$script:SkipEndToEnd {
             $sb = New-UninstallSandbox
             $tasks = @(
@@ -433,7 +486,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
         function script:New-RunnerFixture {
             # Writes request.json, an optional state.json and a fake uninstaller that exits with
             # -UninstallerExit after echoing the token (to prove it is redacted).
-            param([int]$UninstallerExit = 0, [int]$PreviousAttempts = 0, [switch]$NoRequest, [int]$LongLine = 0)
+            param([int]$UninstallerExit = 0, [int]$PreviousAttempts = 0, [switch]$NoRequest, [int]$LongLine = 0, [string]$Body = '')
             if (-not $NoRequest) {
                 $request = [ordered]@{ apiUrl = 'https://api.example.test'; machineToken = $script:Token; commandId = $script:CommandId }
                 Set-Content -LiteralPath $script:RequestFile -Value ($request | ConvertTo-Json) -Encoding UTF8
@@ -443,6 +496,10 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             }
             $long = if ($LongLine -gt 0) { "Write-Host ('x' * $LongLine)" } else { '' }
             $fake = Join-Path $script:RunnerDir 'Uninstall-OpenPath.ps1'
+            if ($Body) {
+                Set-Content -LiteralPath $fake -Encoding UTF8 -Value ("param([switch]`$Decommission)`n" + $Body)
+                return $fake
+            }
             Set-Content -LiteralPath $fake -Encoding UTF8 -Value @"
 param([switch]`$Decommission)
 Set-Content -LiteralPath '$($script:UninstallerMarker)' -Value ('decommission=' + `$Decommission.IsPresent)
@@ -589,6 +646,54 @@ exit $UninstallerExit
 
             $ack = @(Get-AckEvents -Run $run)[0]
             $ack.Body.error.Length | Should -BeLessOrEqual 500
+        }
+
+        It "an uninstaller that throws (stderr, exit 1) still gets a failed ack with the error" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -PreviousAttempts 1 -Body "throw 'uninstaller-exploded'" | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.attempt | Should -Be 2
+            $acks[0].Body.final | Should -BeFalse
+            $acks[0].Body.error | Should -Match 'uninstaller-exploded'
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+        }
+
+        It "an uninstaller that writes to stderr then exits 1 still gets a failed ack, final with cleanup on attempt 5" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -PreviousAttempts 4 -Body "[Console]::Error.WriteLine('stderr-boom $($script:Token)'); exit 1" | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.attempt | Should -Be 5
+            $acks[0].Body.final | Should -BeTrue
+            $acks[0].Body.error | Should -Match 'stderr-boom'
+            $acks[0].Body.error | Should -Not -Match ([regex]::Escape($script:Token))
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
+            (Get-Content -LiteralPath $script:LogFile -Raw) | Should -Not -Match ([regex]::Escape($script:Token))
+        }
+
+        It "an unexpected runner failure after the counter was persisted still sends a final failed ack and cleans up" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 -PreviousAttempts 4 | Out-Null
+
+            $run = Invoke-RunnerHarness -Config @{ startProcessFails = $true }
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.attempt | Should -Be 5
+            $acks[0].Body.final | Should -BeTrue
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
         }
 
         It "missing request.json exits non-zero without calling the uninstaller" -Skip:$script:SkipEndToEnd {
