@@ -41,6 +41,14 @@
     acknowledgement (never the uninstaller) and clean up once it is accepted or
     rejected, or after 5 such firings.
 
+    The uninstaller only retires the agent once the PC's network works without
+    OpenPath. When that check fails it puts the protection back and exits 3
+    (rolled back): the attempt is reported as failed with the error
+    'network-check-failed' and retried like any other failure. Every
+    acknowledgement is sent after the uninstaller exited, so the PC is then
+    either fully protected with its agent or on its own network DNS without
+    OpenPath firewall rules; both can reach the API.
+
     The agent has already acknowledged 'started' before this script ever runs, so
     it never sends that phase. The machine token is never logged and never put in
     an acknowledgement.
@@ -74,6 +82,9 @@ $script:AckTimeoutSeconds = 30
 $script:TaskName = 'OpenPathDecommission'
 $script:CleanupTaskName = 'OpenPathDecommissionCleanup'
 $script:SystemSid = 'S-1-5-18'
+# Uninstall-OpenPath.ps1 -Decommission exit code: network check failed, protection restored.
+$script:UninstallerRolledBackExitCode = 3
+$script:NetworkCheckFailedError = 'network-check-failed'
 
 if ([string]::IsNullOrWhiteSpace($DecommissionRoot)) {
     $DecommissionRoot = Split-Path -Parent $PSScriptRoot
@@ -456,6 +467,13 @@ function Invoke-OpenPathDecommissionAttempt {
         }
         Write-DecommissionLog "Uninstaller exited 0 but OpenPath is not gone: $remaining."
         Send-DecommissionFailure -Detail "Uninstaller exited with code 0 but $remaining"
+        return 0
+    }
+
+    if ($run.ExitCode -eq $script:UninstallerRolledBackExitCode) {
+        # The PC is protected again with its agent alive; the next firing retries.
+        Write-DecommissionLog 'The network did not work without OpenPath; the uninstaller restored the protection.'
+        Send-DecommissionFailure -Detail $script:NetworkCheckFailedError
         return 0
     }
 

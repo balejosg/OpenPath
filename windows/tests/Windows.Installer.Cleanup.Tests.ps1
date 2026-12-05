@@ -158,7 +158,7 @@ Describe "Installer cleanup helper" {
         $moduleNames | Should -Contain 'Services'
         $moduleNames[-1] | Should -Be 'AppControl'
         $content | Should -Match 'Resolve-OpenPathUninstallModulePath -ModuleFileName "\$uninstallModuleName\.psm1"'
-        $firstStep = $content.IndexOf('[1/6] Removing scheduled tasks')
+        $firstStep = $content.IndexOf('[1/6] Freezing the OpenPath agent')
         $firstStep | Should -BeGreaterThan $moduleLoop.Index
     }
 
@@ -168,18 +168,22 @@ Describe "Installer cleanup helper" {
         $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
-        $tasksIndex = $content.IndexOf("`nStop-OpenPathScheduledTask")
+        # The tasks are frozen (disabled) first so nothing restarts the stopped
+        # processes; they are only unregistered once the network check passed.
+        $freezeIndex = $content.IndexOf('Suspend-OpenPathUninstallAgentTask -Tasks $agentTasks')
         $stopIndex = $content.IndexOf("`nStop-OpenPathRootedProcess")
         $lockIndex = $content.IndexOf('$uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock')
+        $tasksIndex = $content.IndexOf("`nStop-OpenPathScheduledTask")
         $appControlIndex = $content.IndexOf('Remove-OpenPathNonAdminAppControl | Out-Null')
         $groupIndex = $content.IndexOf('Remove-OpenPathRestrictedGroup | Out-Null')
         $leftoverGateIndex = $content.IndexOf('if ($criticalFailures.Count -gt 0 -or $uninstallLeftovers.Count -gt 0)')
         $successIndex = $content.IndexOf('UNINSTALL COMPLETED')
 
-        $tasksIndex | Should -BeGreaterThan -1
-        $stopIndex | Should -BeGreaterThan $tasksIndex
+        $freezeIndex | Should -BeGreaterThan -1
+        $stopIndex | Should -BeGreaterThan $freezeIndex
         $lockIndex | Should -BeGreaterThan $stopIndex
-        $appControlIndex | Should -BeGreaterThan $lockIndex
+        $tasksIndex | Should -BeGreaterThan $lockIndex
+        $appControlIndex | Should -BeGreaterThan $tasksIndex
         $groupIndex | Should -BeGreaterThan $appControlIndex
         $leftoverGateIndex | Should -BeGreaterThan $groupIndex
         $successIndex | Should -BeGreaterThan $leftoverGateIndex

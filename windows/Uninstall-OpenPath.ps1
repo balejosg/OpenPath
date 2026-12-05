@@ -32,11 +32,21 @@
 .PARAMETER KeepLogs
     Keep log files
 .PARAMETER Decommission
-    Non-interactive mode for the remote decommission runner. The exit code is
-    0 when everything was removed, 1 on a critical failure (DNS restore,
-    firewall teardown or AppLocker removal failed; the install root is kept so
-    a retry still has the complete installation) and 2 when only non-critical
-    leftovers remain. Without this switch a leftover exits 1.
+    Non-interactive mode for the remote decommission runner. The agent is only
+    retired once the PC's network works without OpenPath: its tasks are frozen
+    (disabled, not deleted), the firewall rules are removed, every adapter goes
+    back to the DNS of its DHCP lease and Acrylic is stopped; then the network's
+    own DNS must answer for the API host and the Windows connectivity-check host
+    within 60 s (any answer counts, captive-portal addresses included). If it
+    does not, the agent's own functions put the protection back (Acrylic, local
+    DNS 127.0.0.1, firewall), the tasks are re-enabled and the exit code is 3.
+    If that restore fails too, the open network state is forced again and the
+    exit code is 1. Otherwise the exit code is 0 when everything was removed, 1
+    on a critical failure (DNS restore, firewall teardown or AppLocker removal
+    failed; the install root is kept so a retry still has the complete
+    installation) and 2 when only non-critical leftovers remain. Without this
+    switch the same order applies but nothing is checked or rolled back, and a
+    leftover exits 1.
 #>
 
 param(
@@ -59,6 +69,12 @@ $script:OpenPathBrowserPolicyIssues = 0
 # Failures after which the install root must be kept: a retry then still has the
 # complete installation (modules, DNS snapshot, firewall state) to work from.
 $script:OpenPathUninstallCriticalFailures = [System.Collections.Generic.List[string]]::new()
+# Network check before the agent is retired (decommission only).
+$script:OpenPathNetworkCheckTimeoutSeconds = 60
+$script:OpenPathNetworkCheckIntervalSeconds = 5
+# The host Windows' own connectivity check (NCSI) probes: answered by any working network DNS.
+$script:OpenPathNetworkCheckConnectivityHost = 'www.msftconnecttest.com'
+$script:OpenPathUninstallRolledBackExitCode = 3
 
 function Add-OpenPathUninstallCriticalFailure {
     param([Parameter(Mandatory = $true)][string]$Message)
@@ -111,6 +127,299 @@ function Stop-OpenPathScheduledTask {
         Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false -ErrorAction SilentlyContinue
     }
+}
+
+function Get-OpenPathUninstallAgentTask {
+    # The agent's scheduled tasks (OpenPath-*, in any folder). \OpenPathDecommission and
+    # \OpenPathDecommissionCleanup never match.
+    return @(Get-ScheduledTask -TaskName 'OpenPath-*' -ErrorAction SilentlyContinue |
+            Where-Object { $null -ne $_ -and ([string]$_.TaskName) -like 'OpenPath-*' })
+}
+
+function Suspend-OpenPathUninstallAgentTask {
+    # Step 1: freezes the agent without deleting it. Every task is disabled first, so no
+    # trigger can start the watchdog or an update cycle while the network is being changed
+    # (the watchdog re-arming the local DNS is a known race), then the running ones are
+    # stopped. Returns the tasks that were running, to start again on a rollback. A task that
+    # cannot be disabled throws after re-enabling the ones this call disabled, unless
+    # -ContinueOnError (manual uninstall: warn and go on).
+    param(
+        [AllowEmptyCollection()][object[]]$Tasks = @(),
+        [switch]$ContinueOnError
+    )
+
+    $disabled = [System.Collections.Generic.List[object]]::new()
+    foreach ($task in @($Tasks)) {
+        try {
+            Disable-ScheduledTask -TaskName ([string]$task.TaskName) -TaskPath ([string]$task.TaskPath) -ErrorAction Stop | Out-Null
+            $disabled.Add($task)
+        }
+        catch {
+            $message = "Could not freeze the agent: scheduled task $([string]$task.TaskName) could not be disabled: $_"
+            if ($ContinueOnError) {
+                Write-Warning $message
+                continue
+            }
+            foreach ($done in $disabled) {
+                try { Enable-ScheduledTask -TaskName ([string]$done.TaskName) -TaskPath ([string]$done.TaskPath) -ErrorAction Stop | Out-Null } catch { Write-Warning "Could not re-enable $([string]$done.TaskName): $_" }
+            }
+            throw $message
+        }
+    }
+
+    $running = [System.Collections.Generic.List[object]]::new()
+    foreach ($task in @($Tasks)) {
+        # State comes from the listing taken before the tasks were disabled (an enum name,
+        # never localized text).
+        if ([string]$task.State -eq 'Running') { $running.Add($task) }
+        Stop-ScheduledTask -TaskName ([string]$task.TaskName) -TaskPath ([string]$task.TaskPath) -ErrorAction SilentlyContinue
+    }
+    return @($running)
+}
+
+function Resume-OpenPathUninstallAgentTask {
+    # Re-enables every agent task (a rollback to the protected state). Returns the errors.
+    param([AllowEmptyCollection()][object[]]$Tasks = @())
+
+    $errors = [System.Collections.Generic.List[string]]::new()
+    foreach ($task in @($Tasks)) {
+        try {
+            Enable-ScheduledTask -TaskName ([string]$task.TaskName) -TaskPath ([string]$task.TaskPath) -ErrorAction Stop | Out-Null
+        }
+        catch {
+            $errors.Add("scheduled task $([string]$task.TaskName) could not be re-enabled: $_")
+        }
+    }
+    return [string[]]@($errors)
+}
+
+function Start-OpenPathUninstallAgentTask {
+    # Starts again the tasks that were running when the agent was frozen (the resident ones).
+    param([AllowEmptyCollection()][object[]]$Tasks = @())
+
+    foreach ($task in @($Tasks)) {
+        Start-ScheduledTask -TaskName ([string]$task.TaskName) -TaskPath ([string]$task.TaskPath) -ErrorAction SilentlyContinue
+    }
+}
+
+function Read-OpenPathUninstallConfig {
+    # The agent's config.json, or $null when it is missing or unreadable.
+    $configPath = Join-Path $OpenPathRoot 'data\config.json'
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return $null }
+    try {
+        return (Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+    }
+    catch {
+        return $null
+    }
+}
+
+function Get-OpenPathUninstallNetworkCheckHostName {
+    # The names the network's DNS must answer: the API host (the runner reports through it;
+    # an IP literal needs no DNS) and Windows' connectivity-check host.
+    param([AllowNull()][object]$Config)
+
+    $names = [System.Collections.Generic.List[string]]::new()
+    $apiUrl = ''
+    if ($Config -and $Config.PSObject.Properties['apiUrl']) { $apiUrl = ([string]$Config.apiUrl).Trim() }
+    if ($apiUrl) {
+        $uri = $null
+        if ([System.Uri]::TryCreate($apiUrl, [System.UriKind]::Absolute, [ref]$uri) -and $uri.Host) {
+            $address = $null
+            if (-not [System.Net.IPAddress]::TryParse($uri.Host.Trim('[', ']'), [ref]$address)) {
+                $names.Add($uri.Host)
+            }
+        }
+    }
+    if (-not $names.Contains($script:OpenPathNetworkCheckConnectivityHost)) {
+        $names.Add($script:OpenPathNetworkCheckConnectivityHost)
+    }
+    return [string[]]@($names)
+}
+
+function Get-OpenPathUninstallNetworkDnsServer {
+    # The DNS servers Windows now uses on each Up adapter, as the adapter reports them: after
+    # the DHCP reset, the ones the network's DHCP lease handed out (on a split-DNS network
+    # such as a captive-portal network, the only ones that resolve the portal). Loopback and
+    # unspecified addresses are never the network's, and no fixed resolver is ever added.
+    $upIndexes = @(Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $null -ne $_ -and [string]$_.Status -eq 'Up' } |
+            ForEach-Object { [int]$_.ifIndex })
+
+    $servers = [System.Collections.Generic.List[string]]::new()
+    foreach ($entry in @(Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
+        if ($null -eq $entry -or ([int]$entry.InterfaceIndex) -notin $upIndexes) { continue }
+        foreach ($address in @($entry.ServerAddresses)) {
+            $text = ([string]$address).Trim()
+            if (-not $text -or $text -eq '::' -or (Test-OpenPathDnsLoopbackAddress -Address $text) -or $servers.Contains($text)) { continue }
+            $servers.Add($text)
+        }
+    }
+    return [string[]]@($servers)
+}
+
+function Test-OpenPathUninstallDnsAnswer {
+    # True when $Server answers $Name with an address. Any address counts (a captive portal's
+    # included); NXDOMAIN, SERVFAIL or a timeout do not. Reads record objects, never text.
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Server
+    )
+
+    try {
+        $records = @(Resolve-DnsName -Name $Name -Server $Server -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop)
+    }
+    catch {
+        return $false
+    }
+    foreach ($record in $records) {
+        if ($null -ne $record -and $record.PSObject.Properties['IPAddress'] -and -not [string]::IsNullOrWhiteSpace([string]$record.IPAddress)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-OpenPathUninstallNetwork {
+    # Step 3: polls (the DHCP lease may still be renewing) until the network's DNS answered
+    # every name, for at most OpenPathNetworkCheckTimeoutSeconds. No HTTPS is required: with
+    # an expired captive-portal session it would not get through, and the open state is still
+    # the right one.
+    param([Parameter(Mandatory = $true)][string[]]$HostNames)
+
+    $pending = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $HostNames) { $pending.Add($name) }
+    $servers = [string[]]@()
+    if (-not (Get-Command -Name Resolve-DnsName -ErrorAction SilentlyContinue)) {
+        return [pscustomobject]@{ Passed = $false; Pending = [string[]]@($pending); Servers = $servers; Detail = 'Resolve-DnsName is unavailable' }
+    }
+
+    $maxRounds = [Math]::Max(1, [int][Math]::Ceiling($script:OpenPathNetworkCheckTimeoutSeconds / [double][Math]::Max(1, $script:OpenPathNetworkCheckIntervalSeconds)))
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    for ($round = 1; $round -le $maxRounds; $round++) {
+        $servers = [string[]]@(Get-OpenPathUninstallNetworkDnsServer)
+        foreach ($name in @($pending)) {
+            foreach ($server in $servers) {
+                if (Test-OpenPathUninstallDnsAnswer -Name $name -Server $server) {
+                    Write-Host "  $name answered by the network DNS $server" -ForegroundColor Green
+                    $pending.Remove($name) | Out-Null
+                    break
+                }
+            }
+        }
+        if ($pending.Count -eq 0) {
+            return [pscustomobject]@{ Passed = $true; Pending = [string[]]@(); Servers = $servers; Detail = '' }
+        }
+        if ($round -ge $maxRounds -or $watch.Elapsed.TotalSeconds -ge $script:OpenPathNetworkCheckTimeoutSeconds) { break }
+        Start-Sleep -Seconds $script:OpenPathNetworkCheckIntervalSeconds
+    }
+
+    $serverText = if ($servers.Count -gt 0) { $servers -join ', ' } else { 'none on the active adapters' }
+    return [pscustomobject]@{
+        Passed = $false
+        Pending = [string[]]@($pending)
+        Servers = $servers
+        Detail = "no answer for $($pending -join ', ') from the network DNS ($serverText) within $($script:OpenPathNetworkCheckTimeoutSeconds) s"
+    }
+}
+
+function Set-OpenPathUninstallDhcpDns {
+    # Every Up adapter back to the DNS of its DHCP lease (IPv4 and IPv6), any adapter still on
+    # a loopback resolver too, then the client cache flushed. Returns the errors.
+    $errors = @(Reset-OpenPathDnsUpAdapters)
+    Reset-OpenPathDnsLoopbackResolverAddresses | Out-Null
+    if (Get-Command -Name Clear-DnsClientCache -ErrorAction SilentlyContinue) {
+        try { Clear-DnsClientCache -ErrorAction SilentlyContinue } catch { }
+    }
+    return [string[]]@($errors)
+}
+
+function Enter-OpenPathUninstallOpenNetworkState {
+    # Step 2, state B: no OpenPath firewall rules, the network's DNS on the adapters and
+    # Acrylic stopped (still installed, so a rollback can start it again). The firewall goes
+    # first so DNS keeps working while the adapters change. Returns the failures. After a
+    # failure Acrylic is kept running: an adapter may still point at it, and without it the PC
+    # would have no resolver at all (nor a way to report the failure).
+    param([switch]$DhcpDns)
+
+    $failures = [System.Collections.Generic.List[string]]::new()
+    foreach ($firewallFailure in @(Remove-OpenPathFirewallRules | Where-Object { $_ -is [string] })) {
+        $failures.Add($firewallFailure)
+    }
+    if ($failures.Count -eq 0) {
+        Write-Host "  Firewall rules removed" -ForegroundColor Green
+    }
+    else {
+        Write-Host "  Firewall teardown FAILED" -ForegroundColor Red
+    }
+
+    if (Test-Path -LiteralPath $OpenPathRoot) {
+        if ($DhcpDns) {
+            $dnsErrors = @(Set-OpenPathUninstallDhcpDns | Where-Object { $_ -is [string] })
+        }
+        else {
+            $dnsErrors = @(Restore-OpenPathOriginalDns | Where-Object { $_ -is [string] })
+        }
+    }
+    else {
+        # A previous run already removed the install root, so the DNS snapshot is gone
+        # too and a full reset would overwrite DNS that was restored correctly. Only
+        # sweep the adapters that still point at a loopback resolver.
+        $dnsErrors = @()
+        Reset-OpenPathDnsLoopbackResolverAddresses | Out-Null
+    }
+    foreach ($dnsRestoreError in $dnsErrors) {
+        $failures.Add("DNS restore failed: $dnsRestoreError")
+    }
+    if ($dnsErrors.Count -eq 0) {
+        Write-Host "  DNS restored" -ForegroundColor Green
+    }
+    else {
+        Write-Host "  DNS restore FAILED" -ForegroundColor Red
+    }
+
+    $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($acrylicService) {
+        if ($failures.Count -gt 0) {
+            if ([string]$acrylicService.Status -ne 'Running') {
+                Start-Service -Name $acrylicService.Name -ErrorAction SilentlyContinue
+            }
+            Write-Host "  Acrylic kept running because the removal above did not complete" -ForegroundColor Yellow
+        }
+        else {
+            Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
+            Write-Host "  Acrylic stopped" -ForegroundColor Green
+        }
+    }
+    return [string[]]@($failures)
+}
+
+function Restore-OpenPathUninstallProtectedState {
+    # Back to state A with the agent's own function (Restore-OpenPathProtectedMode, loaded from
+    # the runner copy of lib first): Acrylic started, every Up adapter on 127.0.0.1, the DNS
+    # firewall applied. Then the tasks are re-enabled. Returns the errors; none means A.
+    param([AllowEmptyCollection()][object[]]$Tasks = @())
+
+    $errors = [System.Collections.Generic.List[string]]::new()
+    if (-not (Get-Command -Name Restore-OpenPathProtectedMode -ErrorAction SilentlyContinue)) {
+        $errors.Add('the agent module that restores the protection (Restore-OpenPathProtectedMode) is unavailable')
+        return [string[]]@($errors)
+    }
+    try {
+        $restore = Restore-OpenPathProtectedMode -Config (Read-OpenPathUninstallConfig) -PassThru
+        if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add('Acrylic could not be started') }
+        if ($null -eq $restore -or $restore.Flushed -ne $true) { $errors.Add('the adapters could not be pointed at the local DNS') }
+        if ($null -eq $restore -or $restore.FirewallConfigured -ne $true) { $errors.Add('the DNS firewall could not be applied') }
+    }
+    catch {
+        $errors.Add("the protection could not be restored: $_")
+    }
+    if ($errors.Count -gt 0) { return [string[]]@($errors) }
+
+    foreach ($taskError in @(Resume-OpenPathUninstallAgentTask -Tasks $Tasks)) {
+        $errors.Add($taskError)
+    }
+    return [string[]]@($errors)
 }
 
 function Get-OpenPathUninstallAncestorProcessIds {
@@ -616,10 +925,25 @@ foreach ($uninstallModuleName in @('Common', 'DNS', 'Network', 'Firewall', 'Brow
     }
 }
 
-# Step 1: Remove scheduled tasks
-Write-Host "[1/6] Removing scheduled tasks..." -ForegroundColor Yellow
-Stop-OpenPathScheduledTask
-Write-Host "  Scheduled tasks removed" -ForegroundColor Green
+# The network check and the rollback need an agent to roll back to: tasks that are still
+# registered. Once a previous attempt retired them, the open state is the only one left.
+$agentTasks = @(Get-OpenPathUninstallAgentTask)
+$decommissionNetworkCheck = ($Decommission -and $agentTasks.Count -gt 0)
+
+# Step 1: Freeze the agent (disable its tasks, do not delete them yet)
+Write-Host "[1/6] Freezing the OpenPath agent..." -ForegroundColor Yellow
+try {
+    $runningAgentTasks = @(Suspend-OpenPathUninstallAgentTask -Tasks $agentTasks -ContinueOnError:(-not $Decommission))
+}
+catch {
+    # Nothing else was touched: the PC keeps its full protection and the agent.
+    Write-Host ""
+    Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+    Write-Host "  $_" -ForegroundColor Red
+    Write-Host "Nothing was changed; OpenPath still protects this PC." -ForegroundColor Red
+    exit 1
+}
+Write-Host "  Scheduled tasks disabled" -ForegroundColor Green
 
 # Stopping a task does not reliably end every process it started. A surviving
 # watchdog recreates OpenPath-Restricted and repairs the AppLocker rules when it
@@ -627,50 +951,88 @@ Write-Host "  Scheduled tasks removed" -ForegroundColor Green
 # Remove-OpenPathNonAdminAppControl could also give up on a busy lock. Both were
 # observed as rollback-group-remains and rollback-openpath-rules-remain in the
 # desktop-survival cleanup lane. Stop every rooted process before any removal;
-# the tasks are gone, so nothing restarts them.
+# the tasks are disabled, so nothing restarts them.
 Stop-OpenPathRootedProcess
 Write-Host "  OpenPath processes stopped" -ForegroundColor Green
 
-$uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock
+try {
+    $uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock
+}
+catch {
+    if (-not $decommissionNetworkCheck) { throw }
+    # The network is untouched: give the agent its tasks back.
+    $lockMessage = [string]$_
+    $null = Resume-OpenPathUninstallAgentTask -Tasks $agentTasks
+    Start-OpenPathUninstallAgentTask -Tasks $runningAgentTasks
+    Write-Host ""
+    Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+    Write-Host "  Could not freeze the agent: $lockMessage" -ForegroundColor Red
+    exit 1
+}
 $uninstallLeftovers = @()
 
-# Step 2: Restore DNS
-Write-Host "[2/6] Restoring DNS configuration..." -ForegroundColor Yellow
-if (Test-Path -LiteralPath $OpenPathRoot) {
-    $dnsRestoreErrors = @(Restore-OpenPathOriginalDns | Where-Object { $_ -is [string] })
+# Step 2: Open the network: firewall rules, DNS, Acrylic (state B)
+Write-Host "[2/6] Opening the network without OpenPath..." -ForegroundColor Yellow
+# A decommission returns every adapter to its DHCP DNS: on a split-DNS network that is the
+# only resolver that knows the captive portal. A manual uninstall restores the snapshot.
+$openNetworkFailures = @(Enter-OpenPathUninstallOpenNetworkState -DhcpDns:$Decommission)
+
+# Step 3: Check the network works without OpenPath (decommission), or roll back
+if ($decommissionNetworkCheck) {
+    Write-Host "[3/6] Checking that the network works without OpenPath..." -ForegroundColor Yellow
+    $networkCheckFailure = ''
+    if ($openNetworkFailures.Count -gt 0) {
+        $networkCheckFailure = "the network could not be opened: $($openNetworkFailures -join '; ')"
+    }
+    else {
+        $networkCheck = Test-OpenPathUninstallNetwork -HostNames (Get-OpenPathUninstallNetworkCheckHostName -Config (Read-OpenPathUninstallConfig))
+        if (-not $networkCheck.Passed) { $networkCheckFailure = [string]$networkCheck.Detail }
+    }
+
+    if ($networkCheckFailure) {
+        Write-Host "  network-check-failed: $networkCheckFailure" -ForegroundColor Yellow
+        Write-Host "  Restoring the OpenPath protection..." -ForegroundColor Yellow
+        $rollbackErrors = @(Restore-OpenPathUninstallProtectedState -Tasks $agentTasks)
+        if ($rollbackErrors.Count -eq 0) {
+            Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
+            Start-OpenPathUninstallAgentTask -Tasks $runningAgentTasks
+            Write-Host ""
+            Write-Host "UNINSTALL ROLLED BACK: network-check-failed" -ForegroundColor Yellow
+            Write-Host "  $networkCheckFailure" -ForegroundColor Yellow
+            Write-Host "OpenPath protects this PC again and its agent is running; nothing was removed." -ForegroundColor Yellow
+            exit $script:OpenPathUninstallRolledBackExitCode
+        }
+
+        # The protection could not come back: a filtered PC without its agent is the one
+        # state that must never remain. Force the open state again and keep the agent frozen.
+        Write-Host "  Restoring the protection FAILED; forcing the open network state" -ForegroundColor Red
+        $forcedFailures = @(Enter-OpenPathUninstallOpenNetworkState -DhcpDns)
+        Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
+        Write-Host ""
+        Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+        Write-Host "  network-check-failed and the protected state could not be restored: $($rollbackErrors -join '; ')" -ForegroundColor Red
+        foreach ($forcedFailure in $forcedFailures) {
+            Write-Host "  $forcedFailure" -ForegroundColor Red
+        }
+        Write-Host "The PC was left on its network DNS without OpenPath firewall rules; the agent tasks stay disabled and the install root was kept." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "  The network works without OpenPath" -ForegroundColor Green
 }
 else {
-    # A previous run already removed the install root, so the DNS snapshot is gone
-    # too and a full reset would overwrite DNS that was restored correctly. Only
-    # sweep the adapters that still point at a loopback resolver.
-    $dnsRestoreErrors = @()
-    Reset-OpenPathDnsLoopbackResolverAddresses | Out-Null
+    foreach ($openNetworkFailure in $openNetworkFailures) {
+        Add-OpenPathUninstallCriticalFailure $openNetworkFailure
+    }
 }
-foreach ($dnsRestoreError in $dnsRestoreErrors) {
-    Add-OpenPathUninstallCriticalFailure "DNS restore failed: $dnsRestoreError"
-}
-if ($dnsRestoreErrors.Count -eq 0) {
-    Write-Host "  DNS restored" -ForegroundColor Green
-}
-else {
-    Write-Host "  DNS restore FAILED" -ForegroundColor Red
-}
+
+# Step 4: Retire the agent: scheduled tasks, bridge filters, AppLocker, browser policies
+Write-Host "[4/6] Removing scheduled tasks, AppLocker rules and browser policies..." -ForegroundColor Yellow
+Stop-OpenPathScheduledTask
+Write-Host "  Scheduled tasks removed" -ForegroundColor Green
+
 if (Get-Command -Name Restore-OpenPathOriginalBridgeFilters -ErrorAction SilentlyContinue) {
     Restore-OpenPathOriginalBridgeFilters
     Write-Host "  Bridged-adapter filters restored" -ForegroundColor Green
-}
-
-# Step 3: Remove firewall rules
-Write-Host "[3/6] Removing firewall rules..." -ForegroundColor Yellow
-$firewallTeardownFailures = @(Remove-OpenPathFirewallRules | Where-Object { $_ -is [string] })
-foreach ($firewallFailure in $firewallTeardownFailures) {
-    Add-OpenPathUninstallCriticalFailure $firewallFailure
-}
-if ($firewallTeardownFailures.Count -eq 0) {
-    Write-Host "  Firewall rules removed" -ForegroundColor Green
-}
-else {
-    Write-Host "  Firewall teardown FAILED" -ForegroundColor Red
 }
 
 try {
@@ -705,8 +1067,7 @@ catch {
     Add-OpenPathUninstallCriticalFailure "AppLocker removal could not be verified: $_"
 }
 
-# Step 4: Remove browser policies
-Write-Host "[4/6] Removing browser policies..." -ForegroundColor Yellow
+# Browser policies (still step 4)
 
 # Firefox
 $firefoxPolicies = @(
@@ -810,19 +1171,16 @@ else {
     Write-Host "  Browser policies removed" -ForegroundColor Green
 }
 
-# Step 5: Stop and optionally remove Acrylic
-Write-Host "[5/6] Stopping Acrylic DNS..." -ForegroundColor Yellow
+# Step 5: Remove Acrylic (already stopped in step 2)
+Write-Host "[5/6] Removing Acrylic DNS..." -ForegroundColor Yellow
 $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($script:OpenPathUninstallCriticalFailures.Count -gt 0) {
-    # The DNS restore or the firewall teardown did not complete: an adapter may still
-    # point at the local resolver, or the port-53 blocks may still be in place. Removing
-    # Acrylic now could leave the PC without any working resolver (and unable to report
-    # the failure), so keep it running; the retry removes it after a clean restore.
+if ($openNetworkFailures.Count -gt 0) {
+    # Only reachable without a network check (manual uninstall, or an agent already retired
+    # by an earlier attempt): the DNS restore or the firewall teardown did not complete, an
+    # adapter may still point at the local resolver, and removing Acrylic could leave the PC
+    # without any working resolver. Step 2 kept it running; the retry removes it.
     if ($acrylicService) {
-        if ([string]$acrylicService.Status -ne 'Running') {
-            Start-Service -Name $acrylicService.Name -ErrorAction SilentlyContinue
-        }
-        Write-Host "  Acrylic kept running because the removal above did not complete" -ForegroundColor Yellow
+        Write-Host "  Acrylic kept installed because the network could not be fully opened" -ForegroundColor Yellow
     }
     else {
         Write-Host "  Acrylic not found" -ForegroundColor Yellow

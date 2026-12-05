@@ -99,6 +99,13 @@ function global:New-ScheduledTaskTrigger { 'trigger' }
 function global:New-ScheduledTaskPrincipal { $global:E.Add('task-principal:' + [string](Get-StubArgument -Arguments $args -Name '-UserId') + ':' + [string](Get-StubArgument -Arguments $args -Name '-LogonType')); 'principal' }
 function global:New-ScheduledTaskSettingsSet { 'settings' }
 function global:Register-ScheduledTask { $global:E.Add('task-register:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:Disable-ScheduledTask {
+    $name = [string](Get-StubArgument -Arguments $args -Name '-TaskName')
+    if ($global:Cfg.taskDisableFails) { throw "simulated disable failure for $name" }
+    $global:E.Add('task-disable:' + $name)
+}
+function global:Enable-ScheduledTask { $global:E.Add('task-enable:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:Start-ScheduledTask { $global:E.Add('task-start:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
 function global:Start-Sleep { $global:E.Add('sleep:' + [string](Get-StubArgument -Arguments $args -Name '-Seconds')) }
 
 # Processes and services
@@ -130,9 +137,27 @@ function global:Get-NetAdapter { [pscustomobject]@{ Name = 'Ethernet'; ifIndex =
 function global:Get-DnsClientServerAddress { foreach ($entry in @($global:Cfg.dnsEntries)) { $entry } }
 function global:Set-DnsClientServerAddress {
     if ($global:Cfg.dnsFail) { throw 'simulated DNS failure' }
-    $global:E.Add('dns-reset:' + [string](Get-StubArgument -Arguments $args -Name '-InterfaceIndex'))
+    $index = [string](Get-StubArgument -Arguments $args -Name '-InterfaceIndex')
+    if ([string[]]@($args | ForEach-Object { [string]$_ }) -contains '-ServerAddresses') {
+        $global:E.Add('dns-set:' + $index + ':' + ((@(Get-StubArgument -Arguments $args -Name '-ServerAddresses')) -join ','))
+        return
+    }
+    $global:E.Add('dns-reset:' + $index)
 }
 function global:Clear-DnsClientCache { }
+# Name resolution against one server: answers when "<server>|<name>" or "<server>|*" is in
+# dnsAnswers (with dnsAnswerIp, e.g. a captive portal address), else NXDOMAIN/timeout.
+function global:Resolve-DnsName {
+    $name = [string](Get-StubArgument -Arguments $args -Name '-Name')
+    $server = [string](Get-StubArgument -Arguments $args -Name '-Server')
+    $global:E.Add('resolve:' + $server + ':' + $name)
+    $answers = [string[]]@($global:Cfg.dnsAnswers)
+    if ($answers -contains "$server|$name" -or $answers -contains "$server|*") {
+        return [pscustomobject]@{ Name = $name; Type = 'A'; IPAddress = [string]$global:Cfg.dnsAnswerIp }
+    }
+    throw "$name : DNS name does not exist"
+}
+function global:Invoke-WebRequest { $global:E.Add('web:' + [string](Get-StubArgument -Arguments $args -Name '-Uri')); throw 'HTTPS is not reachable in tests' }
 
 # Firewall
 function global:Get-NetFirewallProfile { [pscustomobject]@{ Name = 'x'; DefaultOutboundAction = [string]$global:Cfg.outbound } }
@@ -140,7 +165,7 @@ function global:Set-NetFirewallProfile {
     if ($global:Cfg.firewallFail) { throw 'simulated firewall failure' }
     $global:E.Add('firewall-profile-set')
 }
-function global:Get-NetFirewallRule { @() }
+function global:Get-NetFirewallRule { foreach ($rule in @($global:Cfg.firewallRules)) { if ($rule) { $rule } } }
 function global:Remove-NetFirewallRule { $global:E.Add('firewall-rule-removed') }
 
 # AppLocker and local groups
@@ -189,6 +214,18 @@ exit $code
             param([string]$LibDirectory, [string]$Name, [string]$Label, [switch]$AppControl)
             New-Item -ItemType Directory -Path $LibDirectory -Force | Out-Null
             $body = "`$global:E.Add('module:$Name@$Label')`n"
+            if ($Name -eq 'Common') {
+                # The agent's own protected-state restore (Acrylic, local DNS 127.0.0.1, firewall).
+                $body += @'
+function Restore-OpenPathProtectedMode {
+    [CmdletBinding()] param([object]$Config, [switch]$SkipAcrylicRestart, [switch]$PassThru)
+    $global:E.Add('protected-mode-restore:' + [string]$Config.apiUrl)
+    $ok = -not $global:Cfg.protectedModeFails
+    return [pscustomobject]@{ Executed = $true; Restarted = $ok; Flushed = $ok; FirewallConfigured = $ok }
+}
+Export-ModuleMember -Function Restore-OpenPathProtectedMode
+'@
+            }
             if ($AppControl) {
                 $body += @'
 function Remove-OpenPathNonAdminAppControl {
@@ -213,7 +250,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             # Returns a sandbox with a runner copy of the uninstaller (+ the leaf scripts it
             # dot-sources) and an install root with a marker file. Fake modules go to the
             # runner lib unless -NoRunnerModules.
-            param([switch]$NoRunnerModules, [switch]$NoRoot)
+            param([switch]$NoRunnerModules, [switch]$NoRoot, [string]$ApiUrl = '')
             $sandbox = Join-Path $TestDrive ("sb-" + [guid]::NewGuid().ToString('N'))
             $runner = Join-Path $sandbox 'runner'
             $root = Join-Path $sandbox 'OpenPath'
@@ -225,6 +262,9 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             if (-not $NoRoot) {
                 New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
                 Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'marker.txt') -Value 'installed'
+                if ($ApiUrl) {
+                    Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'config.json') -Value (@{ apiUrl = $ApiUrl; primaryDNS = '10.77.0.53' } | ConvertTo-Json) -Encoding UTF8
+                }
             }
             if (-not $NoRunnerModules) {
                 foreach ($name in @('Common', 'DNS', 'Network', 'Firewall', 'Browser', 'Services')) {
@@ -242,10 +282,14 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $configPath = Join-Path $Sandbox ("cfg-" + [guid]::NewGuid().ToString('N') + '.json')
             $effective = @{
                 target = $Target; arguments = $Arguments; events = $eventsPath; sandbox = $Sandbox; root = $Root
-                tasks = @(); dnsEntries = @(); dnsFail = $false; outbound = 'Allow'; firewallFail = $false
+                tasks = @(); dnsFail = $false; outbound = 'Allow'; firewallFail = $false
                 appLockerRules = 0; appLockerRemovalFails = $false; groupPresent = $false; groupStays = $false
                 ackStatuses = @(); acrylic = $false; acrylicStatus = 'Running'; startProcessFails = $false
-                startProcessNullExitCode = $false
+                startProcessNullExitCode = $false; taskDisableFails = $false; protectedModeFails = $false
+                firewallRules = @()
+                # The network's DHCP DNS on the Up adapter (ifIndex 7) answers every name by default.
+                dnsEntries = @(@{ InterfaceIndex = 7; ServerAddresses = @('10.77.0.53') })
+                dnsAnswers = @('10.77.0.53|*'); dnsAnswerIp = '10.77.0.80'
             }
             foreach ($key in $Config.Keys) { $effective[$key] = $Config[$key] }
             Set-Content -LiteralPath $configPath -Value ($effective | ConvertTo-Json -Depth 6) -Encoding UTF8
@@ -480,6 +524,179 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
         }
     }
 
+    Context "Uninstall-OpenPath.ps1 -Decommission retires the agent only after the network works without it" {
+        BeforeAll {
+            # A live agent: a periodic task and a resident one that is running right now.
+            $script:AgentTasks = @(
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Ready' },
+                @{ TaskName = 'OpenPath-SSE'; TaskPath = '\OpenPath\'; State = 'Running' },
+                @{ TaskName = 'OpenPathDecommission'; TaskPath = '\'; State = 'Running' }
+            )
+            $script:FirewallRules = @(@{ DisplayName = 'OpenPath-DNS-Block-UDP' })
+
+            function script:Get-EventIndex {
+                param([string[]]$Events, [string]$Pattern, [switch]$Last)
+                $indexes = @(for ($i = 0; $i -lt $Events.Count; $i++) { if ($Events[$i] -like $Pattern) { $i } })
+                if ($indexes.Count -eq 0) { return -1 }
+                if ($Last) { return $indexes[-1] }
+                return $indexes[0]
+            }
+        }
+
+        It "agent tasks are disabled, not unregistered, before the firewall and DNS teardown" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $disabled = Get-EventIndex -Events $events -Pattern 'task-disable:OpenPath-SSE' -Last
+            $disabled | Should -BeGreaterThan -1
+            (Get-EventIndex -Events $events -Pattern 'task-disable:OpenPath-Update') | Should -BeLessThan (Get-EventIndex -Events $events -Pattern 'firewall-rule-removed')
+            $disabled | Should -BeLessThan (Get-EventIndex -Events $events -Pattern 'firewall-rule-removed')
+            $disabled | Should -BeLessThan (Get-EventIndex -Events $events -Pattern 'dns-reset:*')
+            # The runner's own task is never touched.
+            $events | Should -Not -Contain 'task-disable:OpenPathDecommission'
+            # Unregistering only happens once the network check passed.
+            $firstUnregister = Get-EventIndex -Events $events -Pattern 'task-unregister:OpenPath-*'
+            $firstUnregister | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'resolve:*' -Last)
+            $firstUnregister | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'dns-reset:*')
+            # Acrylic is only stopped in the open state; uninstalling it waits for the check.
+            (Get-EventIndex -Events $events -Pattern 'service-stop') | Should -BeLessThan (Get-EventIndex -Events $events -Pattern 'resolve:*')
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
+        }
+
+        It "a failed network check rolls back to the protected state and re-enables the agent tasks" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $restore = Get-EventIndex -Events $events -Pattern 'protected-mode-restore:https://api.school.test'
+            $restore | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'resolve:*' -Last)
+            # Tasks come back after the protection, and the resident task is started again.
+            (Get-EventIndex -Events $events -Pattern 'task-enable:OpenPath-Update') | Should -BeGreaterThan $restore
+            (Get-EventIndex -Events $events -Pattern 'task-enable:OpenPath-SSE') | Should -BeGreaterThan $restore
+            (Get-EventIndex -Events $events -Pattern 'task-start:OpenPath-SSE') | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'task-enable:OpenPath-SSE')
+            $events | Should -Not -Contain 'task-start:OpenPath-Update'
+            $events | Should -Not -Contain 'task-enable:OpenPathDecommission'
+            # Nothing of the agent was retired.
+            @($events | Where-Object { $_ -like 'task-unregister:*' }).Count | Should -Be 0
+            $events | Should -Not -Contain 'acrylic-uninstall'
+            $events | Should -Not -Contain 'appcontrol-remove'
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            # The check kept polling for the 60 s window before giving up.
+            @($events | Where-Object { $_ -like 'sleep:*' }).Count | Should -BeGreaterThan 1
+            $run.Output | Should -Match 'network-check-failed'
+        }
+
+        It "a failed rollback forces the open network state and exits as critical" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; dnsAnswers = @(); protectedModeFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $restore = Get-EventIndex -Events $events -Pattern 'protected-mode-restore:*'
+            $restore | Should -BeGreaterThan -1
+            # Open state again: firewall torn down, DHCP DNS, Acrylic stopped, all after the failed restore.
+            (Get-EventIndex -Events $events -Pattern 'firewall-rule-removed' -Last) | Should -BeGreaterThan $restore
+            (Get-EventIndex -Events $events -Pattern 'dns-reset:7' -Last) | Should -BeGreaterThan $restore
+            (Get-EventIndex -Events $events -Pattern 'service-stop' -Last) | Should -BeGreaterThan $restore
+            @($events | Where-Object { $_ -like 'dns-set:*' }).Count | Should -Be 0
+            # The agent stays frozen (a half-restored agent must not re-arm DNS), the root is kept.
+            @($events | Where-Object { $_ -like 'task-enable:*' }).Count | Should -Be 0
+            @($events | Where-Object { $_ -like 'task-unregister:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'UNINSTALL INCOMPLETE'
+            $run.Output | Should -Match 'could not be restored'
+        }
+
+        It "a failure after the network check leaves DHCP DNS and no OpenPath firewall rules" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; appLockerRules = 2; appLockerRemovalFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            $events | Should -Contain 'firewall-rule-removed'
+            $events | Should -Contain 'dns-reset:7'
+            # Never back to the local resolver or a restarted Acrylic once the agent is retired.
+            @($events | Where-Object { $_ -like 'dns-set:*' }).Count | Should -Be 0
+            @($events | Where-Object { $_ -like 'protected-mode-restore:*' }).Count | Should -Be 0
+            $events | Should -Not -Contain 'service-start'
+            # The open state is complete: Acrylic is stopped (no local resolver left to forward
+            # to a public or stale upstream) and the failure came after a passed check.
+            $events | Should -Contain 'service-stop'
+            (Get-EventIndex -Events $events -Pattern 'resolve:*') | Should -BeGreaterThan -1
+            $events | Should -Contain 'task-unregister:OpenPath-Update'
+            # The root is kept for the retry, as before.
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'AppLocker rules remain'
+        }
+
+        It "the network check accepts a captive-portal answer and does not require HTTPS" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            # The portal's DNS answers every name with the portal address; HTTPS goes nowhere.
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsAnswerIp = '10.77.0.1' } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'resolve:10.77.0.53:api.school.test'
+            $run.Events | Should -Contain 'resolve:10.77.0.53:www.msftconnecttest.com'
+            @($run.Events | Where-Object { $_ -like 'web:*' -or $_ -like 'ack:*' }).Count | Should -Be 0
+            @($run.Events | Where-Object { $_ -like 'protected-mode-restore:*' }).Count | Should -Be 0
+        }
+
+        It "the network check reads the DNS server from the adapter, never a fixed public resolver" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+            $entries = @(
+                @{ InterfaceIndex = 7; ServerAddresses = @('127.0.0.1', '10.77.0.53') },
+                # A disconnected adapter's resolver is not the network's.
+                @{ InterfaceIndex = 12; ServerAddresses = @('192.0.2.200') }
+            )
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsEntries = $entries } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $servers = @($run.Events | Where-Object { $_ -like 'resolve:*' } | ForEach-Object { $_.Split(':')[1] } | Select-Object -Unique)
+            $servers | Should -Be @('10.77.0.53')
+
+            # No DNS server on the adapter: the check fails without ever asking a public resolver.
+            $empty = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+            $run = Invoke-Harness -Target $empty.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsEntries = @(); dnsAnswers = @('8.8.8.8|*', '1.1.1.1|*') } -Sandbox $empty.Sandbox -Root $empty.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'resolve:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath (Join-Path (Join-Path $empty.Root 'data') 'marker.txt') | Should -BeTrue
+        }
+
+        It "a task that cannot be frozen aborts before touching the network and re-arms nothing it did not stop" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; taskDisableFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'dns-*' -or $_ -eq 'firewall-rule-removed' -or $_ -like 'task-stop:*' -or $_ -like 'task-unregister:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'Could not freeze'
+        }
+
+        It "without -Decommission the same order applies but nothing is checked or rolled back" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $events = [string[]]@($run.Events)
+            @($events | Where-Object { $_ -like 'resolve:*' -or $_ -like 'protected-mode-restore:*' }).Count | Should -Be 0
+            (Get-EventIndex -Events $events -Pattern 'task-disable:OpenPath-Update') | Should -BeLessThan (Get-EventIndex -Events $events -Pattern 'firewall-rule-removed')
+            (Get-EventIndex -Events $events -Pattern 'task-unregister:OpenPath-Update') | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'dns-reset:*')
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
+        }
+    }
+
     Context "Invoke-OpenPathDecommission.ps1" {
         BeforeEach {
             $script:Token = 'tok-' + [guid]::NewGuid().ToString('N')
@@ -614,6 +831,32 @@ exit $UninstallerExit
             (Get-Content -LiteralPath $script:StateFile -Raw | ConvertFrom-Json).attempt | Should -Be 2
             @($run.Events | Where-Object { $_ -like 'task-unregister:*' }).Count | Should -Be 0
             @($run.Events | Where-Object { $_ -like 'task-register:*' }).Count | Should -Be 0
+        }
+
+        It "the runner reports a rollback as failed with network-check-failed and keeps retrying" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 3 -PreviousAttempts 1 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.attempt | Should -Be 2
+            $acks[0].Body.final | Should -BeFalse
+            $acks[0].Body.error | Should -Be 'network-check-failed'
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+            @($run.Events | Where-Object { $_ -like 'task-unregister:*' }).Count | Should -Be 0
+
+            # The fifth rolled-back attempt is final and cleans up (the PC stays protected, agent alive).
+            New-RunnerFixture -UninstallerExit 3 -PreviousAttempts 4 | Out-Null
+            $run = Invoke-RunnerHarness
+            $acks = @(Get-AckEvents -Run $run)
+            $acks[0].Body.error | Should -Be 'network-check-failed'
+            $acks[0].Body.attempt | Should -Be 5
+            $acks[0].Body.final | Should -BeTrue
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
         }
 
         It "exit 2 (non-critical leftovers) also reports failed" -Skip:$script:SkipEndToEnd {
