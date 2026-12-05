@@ -27,6 +27,7 @@ case "$1" in
         systemctl disable openpath-agent-update.timer 2>/dev/null || true
         systemctl disable dnsmasq-watchdog.timer 2>/dev/null || true
         systemctl disable captive-portal-detector.service 2>/dev/null || true
+        systemctl disable openpath-firewall-restore.service 2>/dev/null || true
         
         # Wait for dnsmasq to stop and kill residual processes
         sleep 2

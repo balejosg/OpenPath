@@ -1,0 +1,346 @@
+#!/bin/bash
+
+# OpenPath - Strict Internet Access Control
+# Copyright (C) 2025 OpenPath Authors
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+################################################################################
+# openpath-decommission.sh - remote decommission runner
+#
+# The agent copies this script to /var/lib/openpath-decommission/run.sh and
+# runs it from decommission-openpath.service (fired by the matching timer) once
+# the server accepted a decommission request. It lives OUTSIDE the OpenPath
+# install tree on purpose: purging the package deletes /usr/local/lib/openpath
+# and /var/lib/openpath, and this runner must survive that to report the result.
+# It therefore sources nothing from the install and is fully self-contained.
+#
+# Per firing: take the lock, read request.json, bump the attempt counter in
+# state.json (max 5), purge the package (or run uninstall.sh), and ack the
+# server. completed / final failure removes the units and the directory; a
+# non-final failure leaves everything for the next timer firing.
+#
+# If the uninstall succeeded but the completed ack could not be delivered
+# (network down right after DNS was restored), state.json remembers it and the
+# next firings only retry the ack (bounded, then cleanup anyway).
+#
+# Test/override environment (defaults are the production values):
+#   OPENPATH_DECOMMISSION_DIR              state directory
+#   OPENPATH_DECOMMISSION_UNIT_DIR         systemd unit directory
+#   OPENPATH_DECOMMISSION_UNINSTALL        uninstall.sh path (non-package installs)
+#   OPENPATH_DECOMMISSION_LOCK_RETRY_SECONDS / _LOCK_MAX_RETRIES  dpkg lock wait
+#   OPENPATH_DECOMMISSION_ACK_RETRY_SECONDS                      ack retry gap
+################################################################################
+
+set -uo pipefail
+
+DECOMMISSION_DIR="${OPENPATH_DECOMMISSION_DIR:-/var/lib/openpath-decommission}"
+UNIT_DIR="${OPENPATH_DECOMMISSION_UNIT_DIR:-/etc/systemd/system}"
+UNINSTALL_SCRIPT="${OPENPATH_DECOMMISSION_UNINSTALL:-/usr/local/lib/openpath/uninstall.sh}"
+PACKAGE_NAME="openpath-dnsmasq"
+UNIT_BASENAME="decommission-openpath"
+LOCK_RETRY_SECONDS="${OPENPATH_DECOMMISSION_LOCK_RETRY_SECONDS:-30}"
+LOCK_MAX_RETRIES="${OPENPATH_DECOMMISSION_LOCK_MAX_RETRIES:-20}" # 20 x 30 s = 10 min
+ACK_RETRY_SECONDS="${OPENPATH_DECOMMISSION_ACK_RETRY_SECONDS:-10}"
+ACK_TRIES=3
+MAX_ATTEMPTS=5
+MAX_ACK_ONLY_FIRINGS=5
+MAX_ERROR_CHARS=500
+
+REQUEST_FILE="$DECOMMISSION_DIR/request.json"
+STATE_FILE="$DECOMMISSION_DIR/state.json"
+LOCK_FILE="$DECOMMISSION_DIR/run.lock"
+
+API_URL=""
+MACHINE_TOKEN=""
+COMMAND_ID=""
+ACK_RESULT=""
+
+log() {
+    echo "openpath-decommission: $*" >&2
+}
+
+# Replace every occurrence of the machine token and keep the text short and
+# printable, so it is safe to log and to send in an ack.
+sanitize_error() {
+    local text="$1"
+    if [[ -n "$MACHINE_TOKEN" ]]; then
+        text="${text//"$MACHINE_TOKEN"/[redacted]}"
+    fi
+    text="$(printf '%s' "$text" | tr -c '[:print:]' ' ' | tr -s ' ')"
+    # Keep the tail: the actual error is at the end of apt/dpkg output.
+    if [[ ${#text} -gt $MAX_ERROR_CHARS ]]; then
+        text="${text: -$MAX_ERROR_CHARS}"
+    fi
+    printf '%s' "$text"
+}
+
+# Sets API_URL, MACHINE_TOKEN and COMMAND_ID. Returns non-zero if the request
+# is missing or malformed.
+load_request() {
+    [[ -f "$REQUEST_FILE" ]] || return 1
+    local parsed
+    parsed="$(
+        python3 -I - "$REQUEST_FILE" 2>/dev/null <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+    api_url = data["apiUrl"].rstrip("/")
+    token = data["machineToken"]
+    command_id = data["commandId"]
+    assert isinstance(api_url, str) and re.fullmatch(r"https?://[^\s\"\\']+", api_url)
+    assert isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token)
+    assert isinstance(command_id, str) and re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", command_id
+    )
+except Exception:
+    sys.exit(1)
+print(api_url)
+print(token)
+print(command_id)
+PY
+    )" || return 1
+    API_URL="$(sed -n 1p <<<"$parsed")"
+    MACHINE_TOKEN="$(sed -n 2p <<<"$parsed")"
+    COMMAND_ID="$(sed -n 3p <<<"$parsed")"
+    [[ -n "$API_URL" && -n "$MACHINE_TOKEN" && -n "$COMMAND_ID" ]]
+}
+
+# state.json: {"attempt": N, "uninstalled": bool, "ackOnlyFirings": N}
+# Prints the field as a non-negative integer (booleans as 1/0); 0 when the
+# file or field is missing or malformed.
+read_state_field() {
+    local field="$1"
+    python3 -I - "$STATE_FILE" "$field" 2>/dev/null <<'PY' || echo 0
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle).get(sys.argv[2], 0)
+    value = int(value)
+    print(value if value > 0 else 0)
+except Exception:
+    print(0)
+PY
+}
+
+write_state() {
+    local attempt="$1" uninstalled="$2" ack_only="$3"
+    local tmp="$STATE_FILE.tmp"
+    (umask 077 && python3 -I - "$attempt" "$uninstalled" "$ack_only" >"$tmp" <<'PY') || return 1
+import json, sys
+print(json.dumps({
+    "attempt": int(sys.argv[1]),
+    "uninstalled": sys.argv[2] == "1",
+    "ackOnlyFirings": int(sys.argv[3]),
+}))
+PY
+    mv -f "$tmp" "$STATE_FILE"
+}
+
+# 0 if the apt/dpkg output says another process holds the dpkg lock (C locale).
+output_mentions_dpkg_lock() {
+    grep -Eiq 'Could not get lock|Unable to acquire the dpkg|dpkg frontend lock|is another process using it' <<<"$1"
+}
+
+package_installed() {
+    local status
+    status="$(LC_ALL=C dpkg -s "$PACKAGE_NAME" 2>/dev/null)" || return 1
+    grep -Eq '^Status: .* (installed|config-files)$' <<<"$status"
+}
+
+# Prints a failure description and returns non-zero on failure.
+purge_package() {
+    local tries=0 output rc
+    while true; do
+        output="$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get purge -y "$PACKAGE_NAME" 2>&1)"
+        rc=$?
+        if [[ $rc -eq 0 ]]; then
+            return 0
+        fi
+        if output_mentions_dpkg_lock "$output"; then
+            if [[ $tries -ge $LOCK_MAX_RETRIES ]]; then
+                echo "dpkg lock still busy after $tries retries: $(tail -n 2 <<<"$output")"
+                return 1
+            fi
+            tries=$((tries + 1))
+            log "dpkg lock busy, retry $tries/$LOCK_MAX_RETRIES in ${LOCK_RETRY_SECONDS}s"
+            sleep "$LOCK_RETRY_SECONDS"
+            continue
+        fi
+        echo "apt-get purge $PACKAGE_NAME exited $rc: $(tail -n 8 <<<"$output")"
+        return 1
+    done
+}
+
+run_uninstall_script() {
+    local output rc
+    if [[ ! -x "$UNINSTALL_SCRIPT" ]]; then
+        echo "package $PACKAGE_NAME not installed and $UNINSTALL_SCRIPT not found"
+        return 1
+    fi
+    output="$("$UNINSTALL_SCRIPT" --unattended 2>&1)"
+    rc=$?
+    if [[ $rc -ne 0 ]]; then
+        echo "uninstall.sh exited $rc: $(tail -n 3 <<<"$output")"
+        return 1
+    fi
+    return 0
+}
+
+# Sets ACK_RESULT to ok | stale | auth | transient. Three tries, ACK_RETRY_SECONDS
+# apart; redirects are never followed and a 200 only counts with success:true in
+# a JSON body (a captive portal answering 200 HTML is not a success).
+send_ack() {
+    local phase="$1" attempt="$2" final="$3" error="$4"
+    local payload body status try=1
+    ACK_RESULT="transient"
+    payload="$(
+        python3 -I - "$COMMAND_ID" "$phase" "$attempt" "$final" "$error" <<'PY'
+import json, sys
+command_id, phase, attempt, final, error = sys.argv[1:6]
+body = {"commandId": command_id, "phase": phase}
+if phase == "failed":
+    body["attempt"] = int(attempt)
+    body["final"] = final == "true"
+    body["error"] = error
+print(json.dumps(body))
+PY
+    )" || return 1
+
+    body="$(mktemp "$DECOMMISSION_DIR/ack-body.XXXXXX")" || return 1
+    while [[ $try -le $ACK_TRIES ]]; do
+        # The token goes through a curl config on stdin so it never shows in `ps`.
+        status="$(printf 'header = "Authorization: Bearer %s"\n' "$MACHINE_TOKEN" |
+            curl -sS -K - --connect-timeout 10 --max-time 20 --max-redirs 0 \
+                -X POST -H 'Content-Type: application/json' --data-binary "$payload" \
+                -o "$body" -w '%{http_code}' "$API_URL/api/machines/decommission/ack" 2>/dev/null)" || status="000"
+        case "$status" in
+            200)
+                if python3 -I - "$body" 2>/dev/null <<'PY'; then
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    sys.exit(0 if json.load(handle).get("success") is True else 1)
+PY
+                    ACK_RESULT="ok"
+                    break
+                fi
+                ;;
+            400)
+                ACK_RESULT="stale"
+                break
+                ;;
+            401 | 403)
+                ACK_RESULT="auth"
+                break
+                ;;
+        esac
+        if [[ $try -lt $ACK_TRIES ]]; then
+            sleep "$ACK_RETRY_SECONDS"
+        fi
+        try=$((try + 1))
+    done
+    rm -f "$body"
+    [[ "$ACK_RESULT" == "ok" ]]
+}
+
+cleanup() {
+    log "removing decommission units and state"
+    systemctl stop "$UNIT_BASENAME.timer" >/dev/null 2>&1 || true
+    systemctl disable "$UNIT_BASENAME.timer" >/dev/null 2>&1 || true
+    systemctl disable "$UNIT_BASENAME.service" >/dev/null 2>&1 || true
+    rm -f "${UNIT_DIR:?}/${UNIT_BASENAME:?}.timer"
+    rm -f "${UNIT_DIR:?}/${UNIT_BASENAME:?}.service"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    rm -rf "${DECOMMISSION_DIR:?}"
+}
+
+main() {
+    if [[ ! -d "$DECOMMISSION_DIR" ]] || ! load_request; then
+        log "missing or malformed request.json; nothing to do"
+        return 1
+    fi
+
+    exec 9>"$LOCK_FILE" || return 1
+    if ! flock -n 9; then
+        log "another decommission run is active"
+        return 0
+    fi
+    # A concurrent run may have finished (and removed the request) meanwhile.
+    if ! load_request; then
+        log "request.json vanished; nothing to do"
+        return 0
+    fi
+
+    local prev_attempt uninstalled ack_only attempt final failure
+    prev_attempt="$(read_state_field attempt)"
+    uninstalled="$(read_state_field uninstalled)"
+    ack_only="$(read_state_field ackOnlyFirings)"
+
+    # The package is already gone: only the completed ack is outstanding.
+    if [[ "$uninstalled" == "1" ]]; then
+        ack_only=$((ack_only + 1))
+        write_state "$prev_attempt" 1 "$ack_only" || true
+        send_ack completed 0 false "" || true
+        if [[ "$ACK_RESULT" != "transient" || $ack_only -ge $MAX_ACK_ONLY_FIRINGS ]]; then
+            cleanup
+            return 0
+        fi
+        log "completed ack not delivered; will retry on next firing"
+        return 1
+    fi
+
+    attempt=$((prev_attempt + 1))
+    if [[ $attempt -gt $MAX_ATTEMPTS ]]; then
+        attempt=$MAX_ATTEMPTS
+    fi
+    # Persist before doing anything so a crash mid-uninstall still counts.
+    write_state "$attempt" 0 0 || {
+        log "cannot write state.json"
+        return 1
+    }
+    log "decommission attempt $attempt/$MAX_ATTEMPTS"
+
+    if package_installed; then
+        failure="$(purge_package)"
+    else
+        failure="$(run_uninstall_script)"
+    fi
+    # shellcheck disable=SC2181
+    if [[ $? -eq 0 ]]; then
+        write_state "$attempt" 1 0 || true
+        send_ack completed 0 false "" || true
+        if [[ "$ACK_RESULT" != "transient" ]]; then
+            cleanup
+            return 0
+        fi
+        log "completed ack not delivered; will retry on next firing"
+        return 1
+    fi
+
+    failure="$(sanitize_error "$failure")"
+    log "attempt $attempt failed: $failure"
+    final=false
+    if [[ $attempt -ge $MAX_ATTEMPTS ]]; then
+        final=true
+    fi
+    send_ack failed "$attempt" "$final" "$failure" || true
+    if [[ "$final" == "true" || "$ACK_RESULT" == "stale" || "$ACK_RESULT" == "auth" ]]; then
+        cleanup
+    fi
+    return 1
+}
+
+main "$@"
+exit $?

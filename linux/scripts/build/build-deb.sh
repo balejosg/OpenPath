@@ -52,12 +52,14 @@ cp "$LINUX_DIR/lib/"*.sh "$BUILD_DIR/usr/local/lib/openpath/lib/"
 cp "$LINUX_DIR/lib/defaults.conf" "$BUILD_DIR/usr/local/lib/openpath/lib/"
 cp "$LINUX_DIR/libexec/browser-json.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/libexec/runtime-dependency-overlay.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
+cp "$LINUX_DIR/libexec/openpath-decommission.sh" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/../runtime/browser-policy-spec.json" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/uninstall.sh" "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
 printf '%s\n' "$VERSION" > "$BUILD_DIR/usr/local/lib/openpath/VERSION"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/lib/"*.sh
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/browser-json.py"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/runtime-dependency-overlay.py"
+chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/openpath-decommission.sh"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
 
 # Copy scripts

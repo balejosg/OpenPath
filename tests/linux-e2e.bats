@@ -853,3 +853,19 @@ EOF
     run grep -Fn 'ipv6_sinkhole_fail_closed' "$PROJECT_DIR/linux/lib/firewall-rule-helpers.sh"
     [ "$status" -eq 0 ]
 }
+
+@test "linux package purge removes generated openpath units and disables firewall-restore" {
+    run grep -nF 'rm -f /etc/systemd/system/openpath-firewall-restore.service' "$PROJECT_DIR/linux/uninstall.sh" "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    [ "$status" -eq 0 ]
+
+    run grep -nF 'rm -f /etc/systemd/system/openpath-sse-listener.service' "$PROJECT_DIR/linux/uninstall.sh" "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    [ "$status" -eq 0 ]
+
+    run grep -nF 'systemctl disable openpath-firewall-restore.service' "$PROJECT_DIR/linux/uninstall.sh" "$PROJECT_DIR/linux/debian-package/DEBIAN/prerm"
+    [ "$status" -eq 0 ]
+}
+
+@test "linux postrm purge survives a bind-mounted resolv.conf" {
+    run grep -nF 'if ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf' "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
+    [ "$status" -eq 0 ]
+}

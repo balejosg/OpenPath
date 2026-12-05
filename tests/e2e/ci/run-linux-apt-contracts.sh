@@ -285,13 +285,118 @@ run_contracts() {
         systemctl is-enabled openpath-dnsmasq.timer >/dev/null
     "
 
+    run_decommission_contract "$version"
+
+    # Reinstall so the classic uninstall.sh contract still runs against a live install.
+    docker exec "$CONTAINER_NAME" bash -lc "
+        set -euo pipefail
+        export OPENPATH_APT_REPO_URL='$repo_url'
+        /openpath/linux/scripts/build/apt-setup.sh --stable
+        /openpath/linux/scripts/build/apt-bootstrap.sh --skip-setup --package-version '$version'
+        dpkg -s openpath-dnsmasq >/dev/null
+    "
+
     docker exec "$CONTAINER_NAME" bash -lc '
         set -euo pipefail
         /openpath/linux/uninstall.sh --auto-yes
         test ! -e /etc/dnsmasq.d/openpath.conf
         test ! -e /usr/local/bin/openpath-update.sh
         test ! -d /usr/local/lib/openpath
+        test ! -e /etc/systemd/system/openpath-sse-listener.service
     '
+}
+
+run_decommission_contract() {
+    local version="$1"
+
+    # Mirrors what the agent stages for a remote decommission: a state directory
+    # outside the install tree, the runner copied there and persistent units.
+    docker exec -i "$CONTAINER_NAME" bash -s <<'EOS'
+set -euo pipefail
+cat > /tmp/ack-server.py <<'PY'
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode()
+        with open("/tmp/ack.log", "a") as log:
+            log.write(self.path + " " + self.headers.get("Authorization", "") + " " + body + "\n")
+        payload = json.dumps({"success": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):
+        pass
+
+HTTPServer(("127.0.0.1", 18091), Handler).serve_forever()
+PY
+rm -f /tmp/ack.log
+nohup python3 /tmp/ack-server.py >/tmp/ack-server.log 2>&1 &
+for _ in $(seq 1 20); do
+    if python3 -c "import socket; socket.create_connection(('127.0.0.1', 18091), 1)" 2>/dev/null; then
+        break
+    fi
+    sleep 0.5
+done
+
+install -d -m 0700 /var/lib/openpath-decommission
+cat > /var/lib/openpath-decommission/request.json <<'JSON'
+{"apiUrl":"http://127.0.0.1:18091","machineToken":"apt-contract-token","commandId":"123e4567-e89b-42d3-a456-426614174000","ack":"started"}
+JSON
+chmod 600 /var/lib/openpath-decommission/request.json
+install -m 0700 /usr/local/lib/openpath/libexec/openpath-decommission.sh /var/lib/openpath-decommission/run.sh
+cat > /etc/systemd/system/decommission-openpath.service <<'UNIT'
+[Unit]
+Description=OpenPath remote decommission
+[Service]
+Type=oneshot
+ExecStart=/var/lib/openpath-decommission/run.sh
+UNIT
+cat > /etc/systemd/system/decommission-openpath.timer <<'UNIT'
+[Unit]
+Description=OpenPath remote decommission retries
+[Timer]
+OnActiveSec=60s
+OnBootSec=2min
+OnUnitActiveSec=1h
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+
+# The purge removes /usr/local/lib/openpath and /var/lib/openpath; the runner
+# (and its state directory) must survive that long enough to ack.
+if ! systemctl start decommission-openpath.service; then
+    journalctl --no-pager -u decommission-openpath.service -n 80 >&2 || true
+    exit 1
+fi
+
+dpkg -s openpath-dnsmasq >/dev/null 2>&1 && { echo "package still installed" >&2; exit 1; }
+test ! -e /etc/dnsmasq.d/openpath.conf
+test ! -d /usr/local/lib/openpath
+test ! -d /var/lib/openpath
+if systemctl list-unit-files --no-legend 'openpath-*' | grep -q .; then
+    echo "openpath-* units remain" >&2
+    systemctl list-unit-files --no-legend 'openpath-*' >&2
+    exit 1
+fi
+test ! -e /etc/systemd/system/openpath-sse-listener.service
+# DNS restored: the resolver no longer points only at the (removed) local dnsmasq.
+grep -q '^nameserver' /etc/resolv.conf
+! grep -Eq '^nameserver (127\.0\.0\.1|::1)[[:space:]]*$' /etc/resolv.conf
+# The runner reached the ack and then removed its own units and directory.
+grep -q '^/api/machines/decommission/ack Bearer apt-contract-token .*"phase": "completed"' /tmp/ack.log
+test ! -e /var/lib/openpath-decommission
+test ! -e /etc/systemd/system/decommission-openpath.service
+test ! -e /etc/systemd/system/decommission-openpath.timer
+pkill -f ack-server.py || true
+EOS
+    echo "Decommission runner contract passed (version $version)"
 }
 
 main() {

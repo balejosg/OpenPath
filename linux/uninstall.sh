@@ -52,6 +52,7 @@ systemctl stop openpath-dnsmasq.timer 2>/dev/null || true
 systemctl stop openpath-agent-update.timer 2>/dev/null || true
 systemctl stop dnsmasq-watchdog.timer 2>/dev/null || true
 systemctl stop captive-portal-detector.service 2>/dev/null || true
+systemctl stop openpath-sse-listener.service 2>/dev/null || true
 systemctl stop openpath-runtime-dependency-apply.path 2>/dev/null || true
 # Stop the regenerator SERVICES too (not just their timer/path triggers): an
 # in-flight watchdog or runtime-dependency-apply run can otherwise finish and
@@ -90,6 +91,8 @@ systemctl disable openpath-dnsmasq.timer 2>/dev/null || true
 systemctl disable openpath-agent-update.timer 2>/dev/null || true
 systemctl disable dnsmasq-watchdog.timer 2>/dev/null || true
 systemctl disable captive-portal-detector.service 2>/dev/null || true
+systemctl disable openpath-sse-listener.service 2>/dev/null || true
+systemctl disable openpath-firewall-restore.service 2>/dev/null || true
 systemctl disable openpath-runtime-dependency-apply.path 2>/dev/null || true
 
 echo "[3/7] Removing systemd services..."
@@ -102,6 +105,8 @@ rm -f /etc/systemd/system/openpath-runtime-dependency-apply.path
 rm -f /etc/systemd/system/dnsmasq-watchdog.service
 rm -f /etc/systemd/system/dnsmasq-watchdog.timer
 rm -f /etc/systemd/system/captive-portal-detector.service
+rm -f /etc/systemd/system/openpath-sse-listener.service
+rm -f /etc/systemd/system/openpath-firewall-restore.service
 rm -rf /etc/systemd/system/dnsmasq.service.d
 systemctl daemon-reload
 

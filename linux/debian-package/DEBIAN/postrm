@@ -25,6 +25,10 @@ case "$1" in
         rm -f /etc/dnsmasq.d/openpath.conf
         rm -f /etc/systemd/system/openpath-runtime-dependency-apply.service
         rm -f /etc/systemd/system/openpath-runtime-dependency-apply.path
+        # Units generated into /etc/systemd/system at postinst time (the package
+        # only ships the /lib copies); without this a purge leaves openpath-* units.
+        rm -f /etc/systemd/system/openpath-firewall-restore.service
+        rm -f /etc/systemd/system/openpath-sse-listener.service
         rm -rf /etc/systemd/system/dnsmasq.service.d
         rm -f /var/log/openpath.log
         rm -f /var/log/captive-portal-detector.log
@@ -60,12 +64,19 @@ case "$1" in
         done
         
         # Restore resolv.conf
+        # A bind-mounted /etc/resolv.conf (containers) cannot be replaced by a
+        # symlink; fall back to writing it in place instead of aborting the purge
+        # (set -e), which would leave a half-removed package.
+        resolv_restored=0
         if [ -f /run/systemd/resolve/stub-resolv.conf ]; then
             rm -f /etc/resolv.conf 2>/dev/null || true
-            ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
-        else
+            if ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf 2>/dev/null; then
+                resolv_restored=1
+            fi
+        fi
+        if [ "$resolv_restored" != "1" ]; then
             # Fallback to basic DNS
-            cat > /etc/resolv.conf << 'EOF'
+            cat > /etc/resolv.conf << 'EOF' || true
 # Restored by openpath-dnsmasq removal
 nameserver 8.8.8.8
 nameserver 8.8.4.4
