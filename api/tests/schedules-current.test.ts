@@ -3,7 +3,9 @@ import assert from 'node:assert';
 
 import { config, setConfigForTests } from '../src/config.js';
 import * as scheduleStorage from '../src/lib/schedule-storage.js';
+import { schedules } from '../src/db/schema.js';
 import {
+  db,
   oneOffGroupId,
   registerSchedulesLifecycle,
   testClassroomId,
@@ -48,7 +50,7 @@ void describe('Schedule storage - current schedule resolution', () => {
     assert.strictEqual(result.recurrence, 'one_off');
   });
 
-  void test('one-off schedule takes precedence over weekly schedule', async () => {
+  void test('one-off schedule takes precedence over an overlapping legacy weekly schedule', async () => {
     await scheduleStorage.createSchedule({
       classroomId: testClassroomId,
       teacherId: testTeacherId,
@@ -58,12 +60,19 @@ void describe('Schedule storage - current schedule resolution', () => {
       endTime: '10:00',
     });
 
-    await scheduleStorage.createOneOffSchedule({
+    // The storage API now rejects weekly/one-off overlaps; rows written before
+    // that rule can still overlap and must keep resolving to the one-off.
+    await db.insert(schedules).values({
+      id: crypto.randomUUID(),
       classroomId: testClassroomId,
       teacherId: testTeacherId,
       groupId: oneOffGroupId,
+      dayOfWeek: null,
+      startTime: null,
+      endTime: null,
       startAt: new Date(2026, 1, 23, 9, 0, 0, 0),
       endAt: new Date(2026, 1, 23, 10, 0, 0, 0),
+      recurrence: 'one_off',
     });
 
     const monday = new Date(2026, 1, 23, 9, 30, 0, 0);

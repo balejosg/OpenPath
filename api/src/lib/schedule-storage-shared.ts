@@ -5,9 +5,15 @@
  * Shared schedule storage helpers and types.
  */
 
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
-import { assertQuarterHourTime, assertQuarterHourInstant } from '@openpath/shared';
+import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import {
+  assertQuarterHourTime,
+  assertQuarterHourInstant,
+  weeklySlotOverlapsInterval,
+  type WeeklyScheduleSlot,
+} from '@openpath/shared';
 import { db, schedules } from '../db/index.js';
+import { getConfiguredScheduleTimeZone } from './schedule-clock.js';
 
 export type DBSchedule = typeof schedules.$inferSelect;
 
@@ -165,4 +171,69 @@ export async function findConflict(
 
   const result = await db.select().from(schedules).where(conditions).limit(1);
   return result[0] ?? null;
+}
+
+/**
+ * A weekly schedule of the classroom with an occurrence inside [startAt, endAt).
+ * Weekly and one-off reservations of the same classroom must not overlap.
+ */
+export async function findWeeklyConflictForInterval(
+  classroomId: string,
+  startAt: Date,
+  endAt: Date
+): Promise<DBSchedule | null> {
+  const rows = await db
+    .select()
+    .from(schedules)
+    .where(and(eq(schedules.classroomId, classroomId), weeklyRecurrenceWhereClause()));
+  const timeZone = getConfiguredScheduleTimeZone();
+  return (
+    rows.find(
+      (row) =>
+        row.dayOfWeek !== null &&
+        row.startTime !== null &&
+        row.endTime !== null &&
+        weeklySlotOverlapsInterval(
+          { dayOfWeek: row.dayOfWeek, startTime: row.startTime, endTime: row.endTime },
+          startAt,
+          endAt,
+          timeZone
+        )
+    ) ?? null
+  );
+}
+
+/**
+ * A not-yet-finished one-off schedule of the classroom that overlaps some
+ * future occurrence of the weekly slot.
+ */
+export async function findOneOffConflictForWeeklySlot(
+  classroomId: string,
+  slot: WeeklyScheduleSlot,
+  now: Date = new Date()
+): Promise<DBSchedule | null> {
+  const rows = await db
+    .select()
+    .from(schedules)
+    .where(
+      and(
+        eq(schedules.classroomId, classroomId),
+        eq(schedules.recurrence, 'one_off'),
+        gt(schedules.endAt, now)
+      )
+    );
+  const timeZone = getConfiguredScheduleTimeZone();
+  return (
+    rows.find(
+      (row) =>
+        row.startAt !== null &&
+        row.endAt !== null &&
+        weeklySlotOverlapsInterval(
+          slot,
+          row.startAt.getTime() < now.getTime() ? now : row.startAt,
+          row.endAt,
+          timeZone
+        )
+    ) ?? null
+  );
 }

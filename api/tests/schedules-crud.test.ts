@@ -3,12 +3,15 @@ import assert from 'node:assert';
 
 import * as scheduleStorage from '../src/lib/schedule-storage.js';
 import {
+  db,
   registerSchedulesLifecycle,
   secondaryGroupId,
   testClassroomId,
   testGroupId,
   testTeacherId,
 } from './schedules-test-harness.js';
+import { schedules } from '../src/db/schema.js';
+import type { DBSchedule } from '../src/lib/schedule-storage-shared.js';
 
 registerSchedulesLifecycle();
 
@@ -347,5 +350,115 @@ void describe('Schedule storage - CRUD operations', () => {
         endTime: '09:00',
       });
     }, /\b5-minute increments/);
+  });
+
+  void describe('weekly and one-off schedules must not overlap', () => {
+    // Wednesday 2099-03-04, 10:00-11:00 local time: always in the future.
+    const futureWednesday = (hour: number, minute = 0): Date =>
+      new Date(2099, 2, 4, hour, minute, 0, 0);
+
+    async function createWeekly(
+      dayOfWeek: number,
+      startTime: string,
+      endTime: string
+    ): Promise<DBSchedule> {
+      return scheduleStorage.createSchedule({
+        classroomId: testClassroomId,
+        teacherId: testTeacherId,
+        groupId: testGroupId,
+        dayOfWeek,
+        startTime,
+        endTime,
+      });
+    }
+
+    async function createOneOff(startAt: Date, endAt: Date): Promise<DBSchedule> {
+      return scheduleStorage.createOneOffSchedule({
+        classroomId: testClassroomId,
+        teacherId: testTeacherId,
+        groupId: secondaryGroupId,
+        startAt,
+        endAt,
+      });
+    }
+
+    void test('rejects a weekly schedule that collides with a future one-off', async () => {
+      await createOneOff(futureWednesday(10), futureWednesday(11));
+      await assert.rejects(() => createWeekly(3, '10:30', '12:00'), /Schedule conflict/);
+      await assert.doesNotReject(() => createWeekly(3, '11:00', '12:00'));
+      await assert.doesNotReject(() => createWeekly(4, '10:00', '11:00'));
+    });
+
+    void test('ignores one-offs that already ended', async () => {
+      await createOneOff(new Date(2020, 0, 1, 10, 0, 0, 0), new Date(2020, 0, 1, 11, 0, 0, 0));
+      // 2020-01-01 was a Wednesday.
+      await assert.doesNotReject(() => createWeekly(3, '10:00', '11:00'));
+    });
+
+    void test('rejects a one-off that collides with a weekly occurrence', async () => {
+      await createWeekly(3, '10:00', '11:00');
+      await assert.rejects(
+        () => createOneOff(futureWednesday(10, 30), futureWednesday(12)),
+        /Schedule conflict/
+      );
+      await assert.doesNotReject(() => createOneOff(futureWednesday(11), futureWednesday(12)));
+    });
+
+    void test('rejects moving a weekly schedule onto a one-off', async () => {
+      await createOneOff(futureWednesday(10), futureWednesday(11));
+      const weekly = await createWeekly(3, '12:00', '13:00');
+      await assert.rejects(
+        () => scheduleStorage.updateSchedule(weekly.id, { startTime: '10:00', endTime: '11:00' }),
+        /Schedule conflict/
+      );
+      await assert.rejects(
+        () => scheduleStorage.updateSchedule(weekly.id, { startTime: '10:30' }),
+        /Schedule conflict/
+      );
+    });
+
+    void test('rejects moving a one-off onto a weekly occurrence', async () => {
+      await createWeekly(3, '10:00', '11:00');
+      const oneOff = await createOneOff(futureWednesday(12), futureWednesday(13));
+      await assert.rejects(
+        () =>
+          scheduleStorage.updateOneOffSchedule(oneOff.id, {
+            startAt: futureWednesday(10),
+            endAt: futureWednesday(11),
+          }),
+        /Schedule conflict/
+      );
+    });
+
+    void test('lets pre-existing overlaps change group without moving', async () => {
+      const weekly = await createWeekly(3, '10:00', '11:00');
+      const [legacy] = await db
+        .insert(schedules)
+        .values({
+          id: crypto.randomUUID(),
+          classroomId: testClassroomId,
+          teacherId: testTeacherId,
+          groupId: secondaryGroupId,
+          dayOfWeek: null,
+          startTime: null,
+          endTime: null,
+          startAt: futureWednesday(10),
+          endAt: futureWednesday(11),
+          recurrence: 'one_off',
+        })
+        .returning();
+      assert.ok(legacy);
+
+      await assert.doesNotReject(() =>
+        scheduleStorage.updateSchedule(weekly.id, {
+          groupId: secondaryGroupId,
+          startTime: '10:00',
+          endTime: '11:00',
+        })
+      );
+      await assert.doesNotReject(() =>
+        scheduleStorage.updateOneOffSchedule(legacy.id, { groupId: testGroupId })
+      );
+    });
   });
 });

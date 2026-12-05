@@ -7,6 +7,7 @@
 
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { normalizeTimeHHMM } from '@openpath/shared';
 import { db, schedules } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import {
@@ -15,6 +16,8 @@ import {
   createScheduleConflictError,
   findConflict,
   findOneOffConflict,
+  findOneOffConflictForWeeklySlot,
+  findWeeklyConflictForInterval,
   type CreateOneOffScheduleInput,
   type CreateScheduleInput,
   type DBSchedule,
@@ -30,7 +33,9 @@ export async function createOneOffSchedule(
 
   assertValidOneOffScheduleValues({ startAt, endAt });
 
-  const conflict = await findOneOffConflict(classroomId, startAt, endAt);
+  const conflict =
+    (await findOneOffConflict(classroomId, startAt, endAt)) ??
+    (await findWeeklyConflictForInterval(classroomId, startAt, endAt));
   if (conflict !== null) {
     throw createScheduleConflictError(conflict);
   }
@@ -64,7 +69,9 @@ export async function createSchedule(scheduleData: CreateScheduleInput): Promise
 
   assertValidScheduleValues({ dayOfWeek, startTime, endTime });
 
-  const conflict = await findConflict(classroomId, dayOfWeek, startTime, endTime);
+  const conflict =
+    (await findConflict(classroomId, dayOfWeek, startTime, endTime)) ??
+    (await findOneOffConflictForWeeklySlot(classroomId, { dayOfWeek, startTime, endTime }));
   if (conflict !== null) {
     throw createScheduleConflictError(conflict);
   }
@@ -121,13 +128,21 @@ export async function updateSchedule(
     endTime: newEndTime,
   });
 
-  const conflict = await findConflict(
-    schedule.classroomId,
-    newDayOfWeek,
-    newStartTime,
-    newEndTime,
-    id
-  );
+  const slotChanged =
+    newDayOfWeek !== baseDayOfWeek ||
+    normalizeTimeHHMM(newStartTime) !== normalizeTimeHHMM(baseStartTime) ||
+    normalizeTimeHHMM(newEndTime) !== normalizeTimeHHMM(baseEndTime);
+  // Only a moved slot is checked against one-offs, so an existing overlap never
+  // blocks unrelated edits such as changing the group.
+  const conflict =
+    (await findConflict(schedule.classroomId, newDayOfWeek, newStartTime, newEndTime, id)) ??
+    (slotChanged
+      ? await findOneOffConflictForWeeklySlot(schedule.classroomId, {
+          dayOfWeek: newDayOfWeek,
+          startTime: newStartTime,
+          endTime: newEndTime,
+        })
+      : null);
   if (conflict !== null) {
     throw createScheduleConflictError(conflict);
   }
@@ -183,7 +198,15 @@ export async function updateOneOffSchedule(
 
   assertValidOneOffScheduleValues({ startAt: newStartAt, endAt: newEndAt });
 
-  const conflict = await findOneOffConflict(schedule.classroomId, newStartAt, newEndAt, id);
+  const intervalChanged =
+    newStartAt.getTime() !== baseStartAt.getTime() || newEndAt.getTime() !== baseEndAt.getTime();
+  // Only a moved interval is checked against weekly schedules, so an existing
+  // overlap never blocks unrelated edits such as changing the group.
+  const conflict =
+    (await findOneOffConflict(schedule.classroomId, newStartAt, newEndAt, id)) ??
+    (intervalChanged
+      ? await findWeeklyConflictForInterval(schedule.classroomId, newStartAt, newEndAt)
+      : null);
   if (conflict !== null) {
     throw createScheduleConflictError(conflict);
   }

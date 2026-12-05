@@ -8,6 +8,7 @@ import {
   parseTimeParts,
   assertQuarterHourTime,
   assertQuarterHourInstant,
+  weeklySlotOverlapsInterval,
 } from '../src/schedule-time.js';
 
 describe('schedule-time', () => {
@@ -152,6 +153,96 @@ describe('schedule-time', () => {
           assert.match(err.message, /5-minute/i);
           return true;
         }
+      );
+    });
+  });
+
+  describe('weeklySlotOverlapsInterval', () => {
+    const madrid = 'Europe/Madrid';
+    // Thursday 2026-12-10, 12:00-14:00 Madrid (CET, UTC+1).
+    const oneOffStart = new Date('2026-12-10T11:00:00Z');
+    const oneOffEnd = new Date('2026-12-10T13:00:00Z');
+    const overlaps = (dayOfWeek: number, startTime: string, endTime: string, tz = madrid) =>
+      weeklySlotOverlapsInterval({ dayOfWeek, startTime, endTime }, oneOffStart, oneOffEnd, tz);
+
+    it('detects a weekly occurrence that partially overlaps the one-off', () => {
+      assert.strictEqual(overlaps(4, '13:00', '15:00'), true);
+      assert.strictEqual(overlaps(4, '11:00', '12:05'), true);
+      assert.strictEqual(overlaps(4, '12:30', '13:00:00'), true);
+    });
+
+    it('treats touching boundaries and other days or hours as free', () => {
+      assert.strictEqual(overlaps(4, '14:00', '15:00'), false);
+      assert.strictEqual(overlaps(4, '10:00', '12:00'), false);
+      assert.strictEqual(overlaps(3, '12:00', '14:00'), false);
+      assert.strictEqual(overlaps(5, '12:00', '14:00'), false);
+    });
+
+    it('reads weekly wall-clock times in the given timezone', () => {
+      assert.strictEqual(overlaps(4, '11:00', '12:00', 'UTC'), true);
+      assert.strictEqual(overlaps(4, '11:00', '12:00', madrid), false);
+    });
+
+    it('handles the day after a DST change', () => {
+      // Monday 2026-03-30 09:00-10:00 Madrid (CEST, UTC+2).
+      const start = new Date('2026-03-30T07:00:00Z');
+      const end = new Date('2026-03-30T08:00:00Z');
+      const slot = (startTime: string, endTime: string) =>
+        weeklySlotOverlapsInterval({ dayOfWeek: 1, startTime, endTime }, start, end, madrid);
+      assert.strictEqual(slot('09:00', '10:00'), true);
+      assert.strictEqual(slot('10:00', '11:00'), false);
+    });
+
+    it('checks every day of a multi-day one-off', () => {
+      // Friday 2026-12-11 20:00 -> Monday 2026-12-14 08:30 Madrid.
+      const start = new Date('2026-12-11T19:00:00Z');
+      const end = new Date('2026-12-14T07:30:00Z');
+      const slot = (dayOfWeek: number, startTime: string, endTime: string) =>
+        weeklySlotOverlapsInterval({ dayOfWeek, startTime, endTime }, start, end, madrid);
+      assert.strictEqual(slot(1, '08:00', '09:00'), true);
+      assert.strictEqual(slot(5, '19:00', '20:30'), true);
+      assert.strictEqual(slot(5, '08:00', '09:00'), false);
+      assert.strictEqual(slot(2, '08:00', '09:00'), false);
+    });
+
+    it('treats an interval of eight or more days as covering every slot', () => {
+      const start = new Date('2026-12-01T00:00:00Z');
+      const end = new Date('2026-12-09T00:00:00Z');
+      assert.strictEqual(
+        weeklySlotOverlapsInterval(
+          { dayOfWeek: 2, startTime: '09:00', endTime: '10:00' },
+          start,
+          end,
+          madrid
+        ),
+        true
+      );
+    });
+
+    it('ignores invalid slots and empty intervals', () => {
+      assert.strictEqual(overlaps(4, '15:00', '13:00'), false);
+      assert.strictEqual(overlaps(4, 'bad', '13:00'), false);
+      assert.strictEqual(
+        weeklySlotOverlapsInterval(
+          { dayOfWeek: 4, startTime: '12:00', endTime: '14:00' },
+          oneOffEnd,
+          oneOffStart,
+          madrid
+        ),
+        false
+      );
+    });
+
+    it('uses the process timezone when no timezone is given', () => {
+      const local = new Date(2026, 11, 10, 12, 0, 0, 0);
+      const localEnd = new Date(2026, 11, 10, 14, 0, 0, 0);
+      assert.strictEqual(
+        weeklySlotOverlapsInterval(
+          { dayOfWeek: 4, startTime: '13:00', endTime: '15:00' },
+          local,
+          localEnd
+        ),
+        true
       );
     });
   });
