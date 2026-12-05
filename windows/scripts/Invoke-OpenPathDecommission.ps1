@@ -23,7 +23,7 @@
 .SYNOPSIS
     Self-retrying runner of a remote machine decommission (uninstall request).
 .DESCRIPTION
-    Runs from %ProgramData%\OpenPath-Decommission\runner\ as the scheduled task
+    Runs from <Program Files>\OpenPath-Decommission\runner\ as the scheduled task
     \OpenPathDecommission (SYSTEM), outside the install root the uninstaller
     deletes. Each run is one attempt: it runs the runner copy of
     Uninstall-OpenPath.ps1 with -Decommission and reports the outcome to the API
@@ -41,7 +41,8 @@
     request.json, 4 request.json unusable, 5 uninstaller script missing.
 .PARAMETER DecommissionRoot
     Directory holding request.json, state.json and decommission.log. Defaults to
-    %ProgramData%\OpenPath-Decommission.
+    <Program Files>\OpenPath-Decommission (standard users cannot create folders there, so the
+    directory cannot be pre-created by one).
 .PARAMETER UninstallerPath
     Uninstaller to run. Defaults to Uninstall-OpenPath.ps1 next to this script.
 .PARAMETER AckRetryDelaySeconds
@@ -63,7 +64,7 @@ $script:TaskName = 'OpenPathDecommission'
 $script:CleanupTaskName = 'OpenPathDecommissionCleanup'
 
 if ([string]::IsNullOrWhiteSpace($DecommissionRoot)) {
-    $DecommissionRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'OpenPath-Decommission'
+    $DecommissionRoot = Join-Path $env:ProgramFiles 'OpenPath-Decommission'
 }
 if ([string]::IsNullOrWhiteSpace($UninstallerPath)) {
     $UninstallerPath = Join-Path $PSScriptRoot 'Uninstall-OpenPath.ps1'

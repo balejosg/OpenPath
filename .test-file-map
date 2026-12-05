@@ -273,6 +273,7 @@ windows/scripts/Start-RuntimeDependencyWorker.ps1|windows/tests/Windows.RuntimeD
 windows/lib/internal/RuntimeDependency.Worker.ps1|windows/tests/Windows.RuntimeDependency.Worker.Tests.ps1
 windows/scripts/Apply-RuntimeDependencyQueue.ps1|windows/tests/Windows.Update.Tests.ps1
 windows/scripts/Invoke-OpenPathDecommission.ps1|windows/tests/Windows.Decommission.Tests.ps1
+windows/lib/internal/Decommission.ps1|windows/tests/Windows.Decommission.Tests.ps1
 windows/scripts/Recover-CaptivePortal.ps1|windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.Browser.NativeHost.Tests.ps1,windows/tests/Windows.Services.Tests.ps1
 windows/lib/internal/CaptivePortal.RecoveryRunner.ps1|windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.Browser.NativeHost.Tests.ps1
 windows/scripts/Collect-WeduCaptivePortalDiagnostics.ps1|tests/wedu-captive-portal-diagnostics-script.test.mjs

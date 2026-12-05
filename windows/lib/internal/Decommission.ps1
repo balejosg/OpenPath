@@ -1,5 +1,5 @@
 # Remote machine decommission, agent side: accepts the server directive, hardens
-# %ProgramData%\OpenPath-Decommission and stages the detached runner that
+# <Program Files>\OpenPath-Decommission and stages the detached runner that
 # uninstalls OpenPath after this agent (and its install root) is gone.
 #
 # Dot-sourced by Update.Runtime.psm1. Everything that touches Windows-only
@@ -78,7 +78,9 @@ function Test-OpenPathDecommissionCapableUninstaller {
 }
 
 function Get-OpenPathDecommissionRoot {
-    return (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'OpenPath-Decommission')
+    # Program Files: standard users cannot create subfolders there, so they cannot pre-create
+    # (squat) this directory. The hardening below stays as defense in depth.
+    return (Join-Path $env:ProgramFiles 'OpenPath-Decommission')
 }
 
 function Get-OpenPathDecommissionPathAttributes {
@@ -156,11 +158,10 @@ function Get-OpenPathDecommissionAclSummary {
     }
 }
 
-function Set-OpenPathDecommissionDirectoryAcl {
-    # Applies the policy (Windows only): owner set, inheritance cut and no inherited ACEs
-    # copied, full control for the listed SIDs only.
+function New-OpenPathDecommissionDirectorySecurityObject {
+    # Windows only: owner set, inheritance cut with no inherited ACEs copied, full control for
+    # the listed SIDs only.
     param(
-        [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string]$OwnerSid,
         [Parameter(Mandatory = $true)][string[]]$FullControlSids
     )
@@ -177,7 +178,76 @@ function Set-OpenPathDecommissionDirectoryAcl {
             [System.Security.AccessControl.AccessControlType]::Allow)
         $security.AddAccessRule($rule)
     }
+    return $security
+}
+
+function Set-OpenPathDecommissionDirectoryAcl {
+    # Applies the policy to an existing directory (Windows only).
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$OwnerSid,
+        [Parameter(Mandatory = $true)][string[]]$FullControlSids
+    )
+
+    $security = New-OpenPathDecommissionDirectorySecurityObject -OwnerSid $OwnerSid -FullControlSids $FullControlSids
     Set-Acl -LiteralPath $Path -AclObject $security -ErrorAction Stop
+}
+
+function New-OpenPathDecommissionSecureDirectory {
+    # Creates the directory with its security descriptor in the same call, so there is no
+    # moment at which it exists with an inherited (user-writable) ACL. Windows only. Like
+    # CreateDirectory itself it succeeds silently when the path already exists, so the caller
+    # must check the owner of what it got.
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$OwnerSid,
+        [Parameter(Mandatory = $true)][string[]]$FullControlSids
+    )
+
+    $security = New-OpenPathDecommissionDirectorySecurityObject -OwnerSid $OwnerSid -FullControlSids $FullControlSids
+    $staticOverload = [System.IO.Directory].GetMethod('CreateDirectory', [type[]]@([string], [System.Security.AccessControl.DirectorySecurity]))
+    if ($null -ne $staticOverload) {
+        # .NET Framework (Windows PowerShell 5.1)
+        [void][System.IO.Directory]::CreateDirectory($Path, $security)
+    }
+    else {
+        # .NET (PowerShell 7+)
+        [void][System.IO.FileSystemAclExtensions]::Create((New-Object System.IO.DirectoryInfo($Path)), $security)
+    }
+}
+
+function Write-OpenPathDecommissionNewFile {
+    # Writes a file that must not exist yet (CreateNew), so bytes are never written into a
+    # file somebody else already created and owns.
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Text
+    )
+
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text)
+    $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try { $stream.Write($bytes, 0, $bytes.Length) }
+    finally { $stream.Dispose() }
+}
+
+function Test-OpenPathDecommissionTrustedOwner {
+    param([AllowNull()][string]$OwnerSid)
+
+    return ($OwnerSid -in @($script:OpenPathDecommissionSystemSid, $script:OpenPathDecommissionAdministratorsSid))
+}
+
+function Remove-OpenPathDecommissionUntrustedChildren {
+    # Removes every direct child that is a link or is not owned by SYSTEM/Administrators.
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    foreach ($child in @([System.IO.Directory]::GetFileSystemEntries($Path))) {
+        $attributes = Get-OpenPathDecommissionPathAttributes -Path $child
+        if ($null -eq $attributes) { continue }
+        $isLink = (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+        if ($isLink -or -not (Test-OpenPathDecommissionTrustedOwner -OwnerSid ([string](Get-OpenPathDecommissionAclSummary -Path $child).OwnerSid))) {
+            Remove-OpenPathDecommissionPath -Path $child
+        }
+    }
 }
 
 function Test-OpenPathDecommissionAclSummary {
@@ -209,49 +279,55 @@ function Initialize-OpenPathDecommissionDirectory {
     .SYNOPSIS
     Creates a directory only SYSTEM and Administrators can use, replacing anything unsafe.
     .DESCRIPTION
-    %ProgramData% lets standard users create their own subfolders, so the name can already
-    exist as a junction or as a directory they own. A link is removed without following it.
-    A directory not owned by SYSTEM or Administrators is deleted without following reparse
-    points. The directory is then created (or kept) with owner Administrators and a protected
-    ACL granting full control to SYSTEM and Administrators only, and the ACL is read back and
+    The staging root lives under Program Files, where standard users cannot create folders;
+    this is defense in depth should the name ever exist anyway. A link is removed without
+    following it. A directory not owned by SYSTEM or Administrators is deleted without
+    following reparse points, and if anything exists at the path afterwards the call fails
+    (somebody re-created it in the meantime). A missing directory is created atomically with
+    owner Administrators and a protected ACL granting full control to SYSTEM and Administrators
+    only. Whatever ends up at the path must be owned by SYSTEM or Administrators BEFORE the ACL
+    is (re)applied; children not owned by them are purged; the ACL is then read back and
     verified. Returns $false when any step or the verification fails.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Path)
 
     try {
+        $policy = Get-OpenPathDecommissionAclPolicy
+
         $attributes = Get-OpenPathDecommissionPathAttributes -Path $Path
         if ($null -ne $attributes) {
             $isDirectory = (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
             $isLink = (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
             $trusted = $false
             if ($isDirectory -and -not $isLink) {
-                $owner = [string](Get-OpenPathDecommissionAclSummary -Path $Path).OwnerSid
-                $trusted = $owner -in @($script:OpenPathDecommissionSystemSid, $script:OpenPathDecommissionAdministratorsSid)
+                $trusted = Test-OpenPathDecommissionTrustedOwner -OwnerSid ([string](Get-OpenPathDecommissionAclSummary -Path $Path).OwnerSid)
             }
             if (-not $trusted) {
                 Remove-OpenPathDecommissionPath -Path $Path
+                # Anything at the path now was put there after the delete.
                 if ($null -ne (Get-OpenPathDecommissionPathAttributes -Path $Path)) { return $false }
             }
         }
 
-        $created = $false
         if ($null -eq (Get-OpenPathDecommissionPathAttributes -Path $Path)) {
-            [void][System.IO.Directory]::CreateDirectory($Path)
-            $created = $true
+            New-OpenPathDecommissionSecureDirectory -Path $Path -OwnerSid $policy.OwnerSid -FullControlSids $policy.FullControlSids
         }
 
-        $policy = Get-OpenPathDecommissionAclPolicy
+        # What exists now is either the directory just created or one that was already trusted
+        # (or one somebody created in the race window, which the owner check rejects). Never
+        # apply an ACL to a directory this check has not accepted.
+        $current = Get-OpenPathDecommissionPathAttributes -Path $Path
+        if ($null -eq $current -or ($current -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or ($current -band [System.IO.FileAttributes]::Directory) -eq 0) { return $false }
+        if (-not (Test-OpenPathDecommissionTrustedOwner -OwnerSid ([string](Get-OpenPathDecommissionAclSummary -Path $Path).OwnerSid))) { return $false }
+
         Set-OpenPathDecommissionDirectoryAcl -Path $Path -OwnerSid $policy.OwnerSid -FullControlSids $policy.FullControlSids
 
         if (-not (Test-OpenPathDecommissionAclSummary -Summary (Get-OpenPathDecommissionAclSummary -Path $Path))) {
             return $false
         }
 
-        # Anything inside a directory created a moment ago was planted in the window before the
-        # ACL applied.
-        if ($created -and @([System.IO.Directory]::GetFileSystemEntries($Path)).Count -gt 0) { return $false }
-
+        Remove-OpenPathDecommissionUntrustedChildren -Path $Path
         return $true
     }
     catch {
@@ -360,19 +436,28 @@ function Invoke-OpenPathDecommissionRequest {
         commandId = $CommandId
     } | ConvertTo-Json -Compress
     $temporaryPath = "$requestPath.tmp"
-    [System.IO.File]::WriteAllText($temporaryPath, $requestJson, (New-Object System.Text.UTF8Encoding($false)))
+    # Never write the token into a file that already exists: drop any leftover first, then
+    # create the new one exclusively.
+    Remove-OpenPathDecommissionPath -Path $temporaryPath
+    Write-OpenPathDecommissionNewFile -Path $temporaryPath -Text $requestJson
     Move-Item -LiteralPath $temporaryPath -Destination $requestPath -Force -ErrorAction Stop
 
     # 5. The server must accept 'started' before anything can run.
     try {
-        Invoke-RestMethod `
+        # No redirects: a followed redirect or a captive-portal page must not count as the
+        # server accepting 'started'. Only a JSON object with success=true does.
+        $ackResponse = Invoke-RestMethod `
             -Uri "$apiUrl/api/machines/decommission/ack" `
             -Method Post `
             -Headers @{ Authorization = "Bearer $machineToken" } `
             -Body (@{ commandId = $CommandId; phase = 'started' } | ConvertTo-Json -Compress) `
             -ContentType 'application/json' `
             -TimeoutSec 15 `
-            -ErrorAction Stop | Out-Null
+            -MaximumRedirection 0 `
+            -ErrorAction Stop
+        if ($null -eq $ackResponse -or $ackResponse -is [string] -or -not $ackResponse.PSObject.Properties['success'] -or $ackResponse.success -ne $true) {
+            throw 'The acknowledgement response was not a JSON object with success=true.'
+        }
     }
     catch {
         $status = Get-OpenPathDecommissionAckStatus -ErrorRecord $_
@@ -386,8 +471,10 @@ function Invoke-OpenPathDecommissionRequest {
 
     try {
         # 6. The runner works outside the install root the uninstaller deletes.
-        $runnerLib = Join-Path $runner 'lib'
-        Remove-OpenPathDecommissionPath -Path $runnerLib
+        # Start from an empty runner directory: nothing left from an earlier attempt runs.
+        foreach ($leftover in @([System.IO.Directory]::GetFileSystemEntries($runner))) {
+            Remove-OpenPathDecommissionPath -Path $leftover
+        }
         Copy-Item -LiteralPath (Join-Path $OpenPathRoot 'Uninstall-OpenPath.ps1') -Destination $runner -Force -ErrorAction Stop
         Copy-Item -LiteralPath (Join-Path $OpenPathRoot 'lib') -Destination $runner -Recurse -Force -ErrorAction Stop
         Copy-Item -LiteralPath (Join-Path (Join-Path $OpenPathRoot 'scripts') 'Invoke-OpenPathDecommission.ps1') -Destination $runner -Force -ErrorAction Stop
