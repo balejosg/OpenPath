@@ -31,20 +31,53 @@
     Keep Acrylic DNS Proxy installed
 .PARAMETER KeepLogs
     Keep log files
+.PARAMETER Decommission
+    Non-interactive mode for the remote decommission runner. The exit code is
+    0 when everything was removed, 1 on a critical failure (DNS restore,
+    firewall teardown or AppLocker removal failed; the install root is kept so
+    a retry still has the complete installation) and 2 when only non-critical
+    leftovers remain. Without this switch a leftover exits 1.
 #>
 
 param(
     [switch]$KeepAcrylic,
-    [switch]$KeepLogs
+    [switch]$KeepLogs,
+    [switch]$Decommission
 )
 
 $ErrorActionPreference = "Stop"
+if ($Decommission) {
+    # Never block on a confirmation prompt: the runner has no console.
+    $ConfirmPreference = 'None'
+}
 . (Join-Path $PSScriptRoot 'lib\internal\WindowsRoot.ps1')
 # Shared reversion leaves: dependency-free, work with no OpenPath module loaded.
 . (Join-Path $PSScriptRoot 'lib\internal\DNS.AdapterSnapshot.ps1')
 . (Join-Path $PSScriptRoot 'lib\internal\Firewall.Teardown.ps1')
 $OpenPathRoot = Resolve-OpenPathWindowsRoot
 $script:OpenPathBrowserPolicyIssues = 0
+# Failures after which the install root must be kept: a retry then still has the
+# complete installation (modules, DNS snapshot, firewall state) to work from.
+$script:OpenPathUninstallCriticalFailures = [System.Collections.Generic.List[string]]::new()
+
+function Add-OpenPathUninstallCriticalFailure {
+    param([Parameter(Mandatory = $true)][string]$Message)
+
+    $script:OpenPathUninstallCriticalFailures.Add($Message)
+}
+
+function Resolve-OpenPathUninstallModulePath {
+    # Modules come from the directory this script runs from first (the
+    # decommission runner copy, or the install root itself), then from the install
+    # root. Returns $null when neither has the module.
+    param([Parameter(Mandatory = $true)][string]$ModuleFileName)
+
+    foreach ($libRoot in @((Join-Path $PSScriptRoot 'lib'), (Join-Path $OpenPathRoot 'lib'))) {
+        $candidate = Join-Path $libRoot $ModuleFileName
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return $null
+}
 
 function Convert-ToRegistryProviderPath {
     param(
@@ -222,8 +255,8 @@ function Get-OpenPathUninstallManagedAppLockerRuleCount {
 function Remove-OpenPathFallbackAppLockerRules {
     if ((Get-OpenPathUninstallManagedAppLockerRuleCount) -eq 0) { return $true }
 
-    $modulePath = Join-Path $OpenPathRoot 'lib\AppControl.psm1'
-    if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
+    $modulePath = Resolve-OpenPathUninstallModulePath -ModuleFileName 'AppControl.psm1'
+    if (-not $modulePath) {
         throw 'AppControl owner module is unavailable; manual recovery is required.'
     }
     Import-Module $modulePath -Force -Global -ErrorAction Stop
@@ -242,6 +275,8 @@ function Restore-OpenPathOriginalDns {
             Write-Host "  Snapshot DNS restore failed: $restoreError" -ForegroundColor Yellow
         }
     }
+    # The restore errors are the caller's failure signal (critical for a decommission).
+    return [string[]]@($restore.Errors)
 }
 
 function Remove-OpenPathFirefoxExtensionSettingsEntries {
@@ -447,6 +482,15 @@ function Remove-OpenPathFirewallRules {
     if ($teardown.Rules.ManifestError) {
         Write-Warning "Ignoring unreadable firewall manifest at $manifestPath; falling back to OpenPath firewall rule discovery. $($teardown.Rules.ManifestError)"
     }
+
+    # A profile left at Block or a rule that could not be removed is a failed teardown.
+    $teardownFailures = @()
+    $teardownFailures += @($teardown.Outbound.Errors | ForEach-Object { "Firewall outbound default not restored: $_" })
+    if ($teardown.RulesKept -and @($teardown.Outbound.Errors).Count -eq 0) {
+        $teardownFailures += 'Firewall rules were kept because an outbound profile could not be restored.'
+    }
+    $teardownFailures += @($teardown.Rules.Errors | ForEach-Object { "Firewall rule removal failed: $_" })
+    return [string[]]@($teardownFailures)
 }
 
 function Remove-OpenPathUninstallDnsFailureArtifacts {
@@ -559,30 +603,17 @@ Write-Host "  OpenPath DNS for Windows - Uninstaller" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
-# Import modules if available
-if (Test-Path "$OpenPathRoot\lib\Common.psm1") {
-    Import-Module "$OpenPathRoot\lib\Common.psm1" -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path "$OpenPathRoot\lib\DNS.psm1") {
-    Import-Module "$OpenPathRoot\lib\DNS.psm1" -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path "$OpenPathRoot\lib\Network.psm1") {
-    Import-Module "$OpenPathRoot\lib\Network.psm1" -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path "$OpenPathRoot\lib\Firewall.psm1") {
-    Import-Module "$OpenPathRoot\lib\Firewall.psm1" -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path "$OpenPathRoot\lib\Browser.psm1") {
-    Import-Module "$OpenPathRoot\lib\Browser.psm1" -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path "$OpenPathRoot\lib\Services.psm1") {
-    Import-Module "$OpenPathRoot\lib\Services.psm1" -Force -ErrorAction SilentlyContinue
-}
-# Import AppControl last: Browser.psm1 re-imports it with -Force into its own
-# scope, which on Windows PowerShell 5.1 drops the copy imported here and leaves
+# Import modules if available: from the directory this script runs from first
+# (the decommission runner copy), then from the install root. AppControl goes
+# last: Browser.psm1 re-imports it with -Force into its own scope, which on
+# Windows PowerShell 5.1 drops the copy imported here and leaves
 # Remove-OpenPathNonAdminAppControl and Remove-OpenPathRestrictedGroup undefined.
-if (Test-Path "$OpenPathRoot\lib\AppControl.psm1") {
-    Import-Module "$OpenPathRoot\lib\AppControl.psm1" -Force -ErrorAction SilentlyContinue
+# The loop stays at script scope so the imports are visible to the steps below.
+foreach ($uninstallModuleName in @('Common', 'DNS', 'Network', 'Firewall', 'Browser', 'Services', 'AppControl')) {
+    $uninstallModulePath = Resolve-OpenPathUninstallModulePath -ModuleFileName "$uninstallModuleName.psm1"
+    if ($uninstallModulePath) {
+        Import-Module $uninstallModulePath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Step 1: Remove scheduled tasks
@@ -605,8 +636,25 @@ $uninstallLeftovers = @()
 
 # Step 2: Restore DNS
 Write-Host "[2/6] Restoring DNS configuration..." -ForegroundColor Yellow
-Restore-OpenPathOriginalDns
-Write-Host "  DNS restored" -ForegroundColor Green
+if (Test-Path -LiteralPath $OpenPathRoot) {
+    $dnsRestoreErrors = @(Restore-OpenPathOriginalDns | Where-Object { $_ -is [string] })
+}
+else {
+    # A previous run already removed the install root, so the DNS snapshot is gone
+    # too and a full reset would overwrite DNS that was restored correctly. Only
+    # sweep the adapters that still point at a loopback resolver.
+    $dnsRestoreErrors = @()
+    Reset-OpenPathDnsLoopbackResolverAddresses | Out-Null
+}
+foreach ($dnsRestoreError in $dnsRestoreErrors) {
+    Add-OpenPathUninstallCriticalFailure "DNS restore failed: $dnsRestoreError"
+}
+if ($dnsRestoreErrors.Count -eq 0) {
+    Write-Host "  DNS restored" -ForegroundColor Green
+}
+else {
+    Write-Host "  DNS restore FAILED" -ForegroundColor Red
+}
 if (Get-Command -Name Restore-OpenPathOriginalBridgeFilters -ErrorAction SilentlyContinue) {
     Restore-OpenPathOriginalBridgeFilters
     Write-Host "  Bridged-adapter filters restored" -ForegroundColor Green
@@ -614,14 +662,27 @@ if (Get-Command -Name Restore-OpenPathOriginalBridgeFilters -ErrorAction Silentl
 
 # Step 3: Remove firewall rules
 Write-Host "[3/6] Removing firewall rules..." -ForegroundColor Yellow
-Remove-OpenPathFirewallRules
-Write-Host "  Firewall rules removed" -ForegroundColor Green
-
-if (Get-Command -Name Remove-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
-    Remove-OpenPathNonAdminAppControl | Out-Null
+$firewallTeardownFailures = @(Remove-OpenPathFirewallRules | Where-Object { $_ -is [string] })
+foreach ($firewallFailure in $firewallTeardownFailures) {
+    Add-OpenPathUninstallCriticalFailure $firewallFailure
+}
+if ($firewallTeardownFailures.Count -eq 0) {
+    Write-Host "  Firewall rules removed" -ForegroundColor Green
 }
 else {
-    Remove-OpenPathFallbackAppLockerRules
+    Write-Host "  Firewall teardown FAILED" -ForegroundColor Red
+}
+
+try {
+    if (Get-Command -Name Remove-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
+        Remove-OpenPathNonAdminAppControl | Out-Null
+    }
+    else {
+        Remove-OpenPathFallbackAppLockerRules | Out-Null
+    }
+}
+catch {
+    Add-OpenPathUninstallCriticalFailure "AppLocker removal failed: $_"
 }
 
 if (Get-Command -Name Remove-OpenPathRestrictedGroup -ErrorAction SilentlyContinue) {
@@ -635,8 +696,13 @@ if ((Get-Command -Name Get-LocalGroup -ErrorAction SilentlyContinue) -and
     (Get-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction SilentlyContinue)) {
     $uninstallLeftovers += 'OpenPath-Restricted group still exists after uninstall.'
 }
-if ((Get-OpenPathUninstallManagedAppLockerRuleCount) -gt 0) {
-    $uninstallLeftovers += 'OpenPath AppLocker rules remain in the local policy after uninstall.'
+try {
+    if ((Get-OpenPathUninstallManagedAppLockerRuleCount) -gt 0) {
+        Add-OpenPathUninstallCriticalFailure 'OpenPath AppLocker rules remain in the local policy after uninstall.'
+    }
+}
+catch {
+    Add-OpenPathUninstallCriticalFailure "AppLocker removal could not be verified: $_"
 }
 
 # Step 4: Remove browser policies
@@ -783,33 +849,50 @@ else {
 
 # Step 6: Remove whitelist files
 Write-Host "[6/6] Removing files..." -ForegroundColor Yellow
-if (Test-Path $OpenPathRoot) {
+$criticalFailures = @($script:OpenPathUninstallCriticalFailures)
+if ($criticalFailures.Count -gt 0) {
+    # Keep the install root: a retry needs its modules, DNS snapshot and firewall
+    # state, and deleting it would also destroy the uninstaller's own inputs.
+    Write-Host "  Install root kept because the removal above did not complete" -ForegroundColor Yellow
+}
+elseif (Test-Path $OpenPathRoot) {
     # Catch anything started from the install root since Step 1 before the
     # files are deleted.
     Stop-OpenPathRootedProcess
     Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
     Remove-OpenPathUninstallDnsFailureArtifacts
 
-    if ($KeepLogs) {
-        Remove-OpenPathInstallRoot -KeepLogs
-        Write-Host "  Files removed (logs preserved)" -ForegroundColor Green
+    try {
+        if ($KeepLogs) {
+            Remove-OpenPathInstallRoot -KeepLogs
+            Write-Host "  Files removed (logs preserved)" -ForegroundColor Green
+        }
+        else {
+            Remove-OpenPathInstallRoot
+            Write-Host "  Files removed" -ForegroundColor Green
+        }
     }
-    else {
-        Remove-OpenPathInstallRoot
-        Write-Host "  Files removed" -ForegroundColor Green
+    catch {
+        $uninstallLeftovers += "Install root could not be removed: $_"
     }
 }
 
-if ($uninstallLeftovers.Count -gt 0) {
+if ($criticalFailures.Count -gt 0 -or $uninstallLeftovers.Count -gt 0) {
     Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
     Write-Host ""
     Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
-    foreach ($leftover in $uninstallLeftovers) {
-        Write-Host "  $leftover" -ForegroundColor Red
+    foreach ($failure in @($criticalFailures) + @($uninstallLeftovers)) {
+        Write-Host "  $failure" -ForegroundColor Red
+    }
+    if ($criticalFailures.Count -gt 0) {
+        # The install root (and this script) is still there: fix the cause and re-run.
+        Write-Host "The install root was kept. Fix the cause above and run this uninstaller again; it is safe to re-run." -ForegroundColor Red
+        exit 1
     }
     # The install root (and this script) is already gone, so re-running is not
     # an option: name the manual fix instead.
     Write-Host "Remove them manually: Remove-LocalGroup -Name 'OpenPath-Restricted', and delete the 'OpenPath non-admin app control*' rules with secpol.msc or Set-AppLockerPolicy." -ForegroundColor Red
+    if ($Decommission) { exit 2 }
     exit 1
 }
 

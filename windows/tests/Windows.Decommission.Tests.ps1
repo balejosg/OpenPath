@@ -1,0 +1,671 @@
+Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
+
+# Decommission-capable uninstaller and self-retrying decommission runner.
+#
+# The uninstaller and the runner are run end to end in a child shell through a
+# wrapper script that defines global stubs for every host-mutating cmdlet
+# (scheduled tasks, DNS, firewall, AppLocker, local groups, registry reads, HTTP).
+# Real files are only touched inside $TestDrive. Windows-only cmdlets are stubs, so
+# these are mock-level tests; the real-host behavior is covered by the Windows
+# lanes.
+
+$script:UninstallerPath = Join-Path (Join-Path $PSScriptRoot '..') 'Uninstall-OpenPath.ps1'
+$script:RunnerPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'scripts') 'Invoke-OpenPathDecommission.ps1'
+$script:InternalLibPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+
+# The uninstaller removes the OpenPath control-plane valve from the real hosts file
+# (the one host path the wrapper cannot redirect); refuse to run where one is active.
+$script:SkipEndToEnd = $false
+$script:SkipReason = ''
+$realHostsPath = ''
+if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
+    $realHostsPath = Join-Path (Join-Path (Join-Path (Join-Path $env:SystemRoot 'System32') 'drivers') 'etc') 'hosts'
+}
+if ($realHostsPath -and (Test-Path -LiteralPath $realHostsPath)) {
+    $hostsText = ''
+    try { $hostsText = [System.IO.File]::ReadAllText($realHostsPath) } catch { $hostsText = '' }
+    if ($hostsText.Contains('# BEGIN OpenPath control-plane valve')) {
+        $script:SkipEndToEnd = $true
+        $script:SkipReason = 'this machine has an active OpenPath control-plane hosts valve'
+    }
+}
+if ($PSVersionTable.PSEdition -eq 'Desktop' -or ((Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -eq $true)) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $script:SkipEndToEnd = $true
+        $script:SkipReason = 'the uninstaller requires an elevated session'
+    }
+}
+
+Describe "Decommission-capable uninstaller and runner" {
+    BeforeAll {
+        $script:UninstallerPath = Join-Path (Join-Path $PSScriptRoot '..') 'Uninstall-OpenPath.ps1'
+        $script:RunnerPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'scripts') 'Invoke-OpenPathDecommission.ps1'
+        $script:InternalLibPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+        $script:ShellPath = (Get-Process -Id $PID).Path
+
+        # One wrapper for both scripts: it stubs every host mutator, runs the target
+        # script, writes the recorded events and exits with the target's exit code.
+        $script:WrapperPath = Join-Path $TestDrive 'harness-wrapper.ps1'
+        Set-Content -LiteralPath $script:WrapperPath -Encoding UTF8 -Value @'
+param([Parameter(Mandatory = $true)][string]$ConfigPath)
+$ErrorActionPreference = 'Stop'
+$global:Cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+$global:E = [System.Collections.Generic.List[string]]::new()
+$global:AppLockerRules = [int]$global:Cfg.appLockerRules
+$global:GroupPresent = [bool]$global:Cfg.groupPresent
+
+# Keep the child away from the real machine wherever the environment allows it.
+$env:OPENPATH_WINDOWS_ROOT = [string]$global:Cfg.root
+$env:ProgramFiles = [string]$global:Cfg.sandbox
+${env:ProgramFiles(x86)} = [string]$global:Cfg.sandbox
+
+function global:Test-Path {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath, [string]$PathType)
+    $target = @($Path) + @($LiteralPath)
+    if (@($target | Where-Object { $_ -match '^(HKLM|HKCU|HKEY_|Registry::)' }).Count -gt 0) { return $false }
+    Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+}
+function global:Get-ItemProperty {
+    [CmdletBinding()]
+    param([string[]]$Path, [string[]]$Name)
+    if (@($Path | Where-Object { $_ -match '^(HKLM|HKCU|HKEY_|Registry::)' }).Count -gt 0) {
+        $global:E.Add('registry-read-blocked')
+        throw 'registry access is blocked in tests'
+    }
+    Microsoft.PowerShell.Management\Get-ItemProperty @PSBoundParameters
+}
+function global:Get-StubArgument {
+    param([object[]]$Arguments, [string]$Name)
+    $index = [array]::IndexOf([string[]]@($Arguments | ForEach-Object { [string]$_ }), $Name)
+    if ($index -ge 0 -and ($index + 1) -lt $Arguments.Count) { return $Arguments[$index + 1] }
+    return $null
+}
+
+# Scheduled tasks
+function global:Get-ScheduledTask {
+    $pattern = [string](Get-StubArgument -Arguments $args -Name '-TaskName')
+    foreach ($task in @($global:Cfg.tasks)) {
+        if ($task.TaskName -like $pattern) { $task }
+    }
+}
+function global:Stop-ScheduledTask { $global:E.Add('task-stop:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:Unregister-ScheduledTask { $global:E.Add('task-unregister:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:New-ScheduledTaskAction { $global:E.Add('task-action:' + [string](Get-StubArgument -Arguments $args -Name '-Argument')); 'action' }
+function global:New-ScheduledTaskTrigger { 'trigger' }
+function global:New-ScheduledTaskPrincipal { 'principal' }
+function global:New-ScheduledTaskSettingsSet { 'settings' }
+function global:Register-ScheduledTask { $global:E.Add('task-register:' + [string](Get-StubArgument -Arguments $args -Name '-TaskName')) }
+function global:Start-Sleep { $global:E.Add('sleep:' + [string](Get-StubArgument -Arguments $args -Name '-Seconds')) }
+
+# Processes and services
+function global:Get-CimInstance { @() }
+function global:Get-Service { $null }
+function global:Stop-Service { $global:E.Add('service-stop') }
+
+# DNS
+function global:Get-NetAdapter { [pscustomobject]@{ Name = 'Ethernet'; ifIndex = 7; Status = 'Up'; InterfaceGuid = '{00000000-0000-0000-0000-000000000007}' } }
+function global:Get-DnsClientServerAddress { foreach ($entry in @($global:Cfg.dnsEntries)) { $entry } }
+function global:Set-DnsClientServerAddress {
+    if ($global:Cfg.dnsFail) { throw 'simulated DNS failure' }
+    $global:E.Add('dns-reset:' + [string](Get-StubArgument -Arguments $args -Name '-InterfaceIndex'))
+}
+function global:Clear-DnsClientCache { }
+
+# Firewall
+function global:Get-NetFirewallProfile { [pscustomobject]@{ Name = 'x'; DefaultOutboundAction = [string]$global:Cfg.outbound } }
+function global:Set-NetFirewallProfile {
+    if ($global:Cfg.firewallFail) { throw 'simulated firewall failure' }
+    $global:E.Add('firewall-profile-set')
+}
+function global:Get-NetFirewallRule { @() }
+function global:Remove-NetFirewallRule { $global:E.Add('firewall-rule-removed') }
+
+# AppLocker and local groups
+function global:Get-AppLockerPolicy {
+    $rules = (1..([Math]::Max($global:AppLockerRules, 1)) | ForEach-Object { "<FilePathRule Id=`"$_`" Name=`"OpenPath non-admin app control - $_`" />" }) -join ''
+    if ($global:AppLockerRules -eq 0) { $rules = '' }
+    "<AppLockerPolicy Version=`"1`"><RuleCollection Type=`"Exe`">$rules</RuleCollection></AppLockerPolicy>"
+}
+function global:Get-LocalGroup { if ($global:GroupPresent) { [pscustomobject]@{ Name = 'OpenPath-Restricted' } } }
+
+# HTTP (runner)
+function global:Invoke-RestMethod {
+    param($Uri, $Method, $Headers, $Body, $ContentType, $TimeoutSec, $ErrorAction)
+    $global:E.Add('ack:' + (@{ uri = [string]$Uri; auth = [string]$Headers.Authorization; timeout = $TimeoutSec; body = [string]$Body } | ConvertTo-Json -Compress))
+    $count = @($global:E | Where-Object { $_ -like 'ack:*' }).Count
+    $statuses = @($global:Cfg.ackStatuses)
+    $status = if ($count -le $statuses.Count) { [int]$statuses[$count - 1] } else { 200 }
+    if ($status -ne 200) {
+        $exception = [System.Exception]::new("HTTP $status")
+        if ($status -gt 0) { Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $status }) }
+        throw $exception
+    }
+}
+
+$code = 99
+try {
+    $targetArguments = @{}
+    foreach ($property in $global:Cfg.arguments.PSObject.Properties) { $targetArguments[$property.Name] = $property.Value }
+    & ([string]$global:Cfg.target) @targetArguments
+    $code = $LASTEXITCODE
+}
+catch {
+    $global:E.Add('threw:' + $_.Exception.Message)
+    $code = 99
+}
+Set-Content -LiteralPath ([string]$global:Cfg.events) -Value @($global:E) -Encoding UTF8
+exit $code
+'@
+
+        function script:New-FakeModule {
+            param([string]$LibDirectory, [string]$Name, [string]$Label, [switch]$AppControl)
+            New-Item -ItemType Directory -Path $LibDirectory -Force | Out-Null
+            $body = "`$global:E.Add('module:$Name@$Label')`n"
+            if ($AppControl) {
+                $body += @'
+function Remove-OpenPathNonAdminAppControl {
+    [CmdletBinding()] param([string]$OpenPathRoot)
+    $global:E.Add('appcontrol-remove')
+    if (-not $global:Cfg.appLockerRemovalFails) { $global:AppLockerRules = 0 }
+    return (-not $global:Cfg.appLockerRemovalFails)
+}
+function Remove-OpenPathRestrictedGroup {
+    [CmdletBinding()] param()
+    $global:E.Add('restricted-group-remove')
+    if (-not $global:Cfg.groupStays) { $global:GroupPresent = $false }
+    return $true
+}
+Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPathRestrictedGroup
+'@
+            }
+            Set-Content -LiteralPath (Join-Path $LibDirectory "$Name.psm1") -Value $body -Encoding UTF8
+        }
+
+        function script:New-UninstallSandbox {
+            # Returns a sandbox with a runner copy of the uninstaller (+ the leaf scripts it
+            # dot-sources) and an install root with a marker file. Fake modules go to the
+            # runner lib unless -NoRunnerModules.
+            param([switch]$NoRunnerModules, [switch]$NoRoot)
+            $sandbox = Join-Path $TestDrive ("sb-" + [guid]::NewGuid().ToString('N'))
+            $runner = Join-Path $sandbox 'runner'
+            $root = Join-Path $sandbox 'OpenPath'
+            New-Item -ItemType Directory -Path (Join-Path (Join-Path $runner 'lib') 'internal') -Force | Out-Null
+            Copy-Item -LiteralPath $script:UninstallerPath -Destination (Join-Path $runner 'Uninstall-OpenPath.ps1')
+            foreach ($leaf in @('WindowsRoot.ps1', 'DNS.AdapterSnapshot.ps1', 'Firewall.Teardown.ps1')) {
+                Copy-Item -LiteralPath (Join-Path $script:InternalLibPath $leaf) -Destination (Join-Path (Join-Path (Join-Path $runner 'lib') 'internal') $leaf)
+            }
+            if (-not $NoRoot) {
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'marker.txt') -Value 'installed'
+            }
+            if (-not $NoRunnerModules) {
+                foreach ($name in @('Common', 'DNS', 'Network', 'Firewall', 'Browser', 'Services')) {
+                    New-FakeModule -LibDirectory (Join-Path $runner 'lib') -Name $name -Label 'runner'
+                }
+                New-FakeModule -LibDirectory (Join-Path $runner 'lib') -Name 'AppControl' -Label 'runner' -AppControl
+            }
+            return [pscustomobject]@{ Sandbox = $sandbox; Runner = $runner; Root = $root; Uninstaller = (Join-Path $runner 'Uninstall-OpenPath.ps1') }
+        }
+
+        function script:Invoke-Harness {
+            # Runs -Target through the wrapper; returns ExitCode, Events and Output.
+            param([Parameter(Mandatory = $true)][string]$Target, [hashtable]$Arguments = @{}, [hashtable]$Config = @{}, [string]$Sandbox, [string]$Root)
+            $eventsPath = Join-Path $Sandbox ("events-" + [guid]::NewGuid().ToString('N') + '.txt')
+            $configPath = Join-Path $Sandbox ("cfg-" + [guid]::NewGuid().ToString('N') + '.json')
+            $effective = @{
+                target = $Target; arguments = $Arguments; events = $eventsPath; sandbox = $Sandbox; root = $Root
+                tasks = @(); dnsEntries = @(); dnsFail = $false; outbound = 'Allow'; firewallFail = $false
+                appLockerRules = 0; appLockerRemovalFails = $false; groupPresent = $false; groupStays = $false
+                ackStatuses = @()
+            }
+            foreach ($key in $Config.Keys) { $effective[$key] = $Config[$key] }
+            Set-Content -LiteralPath $configPath -Value ($effective | ConvertTo-Json -Depth 6) -Encoding UTF8
+            $output = @(& $script:ShellPath -NoProfile -ExecutionPolicy Bypass -File $script:WrapperPath -ConfigPath $configPath *>&1 | ForEach-Object { [string]$_ })
+            $exitCode = $LASTEXITCODE
+            $events = @()
+            if (Test-Path -LiteralPath $eventsPath) { $events = @(Get-Content -LiteralPath $eventsPath | Where-Object { $_ }) }
+            return [pscustomobject]@{ ExitCode = $exitCode; Events = $events; Output = ($output -join "`n") }
+        }
+    }
+
+    Context "Uninstall-OpenPath.ps1 capability marker and task cleanup" {
+        It "declares a [switch]`$Decommission parameter (the capability marker the update cycle parses for)" {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:UninstallerPath, [ref]$null, [ref]$null)
+            $parameter = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Decommission' })
+            $parameter.Count | Should -Be 1
+            $parameter[0].StaticType.Name | Should -Be 'SwitchParameter'
+        }
+
+        It "Stop-OpenPathScheduledTask leaves \OpenPathDecommission registered and running" {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:UninstallerPath, [ref]$null, [ref]$null)
+            $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-OpenPathScheduledTask' }, $true) | Select-Object -First 1
+            . ([scriptblock]::Create($fn.Extent.Text))
+
+            $global:DecommissionTestTasks = @(
+                [pscustomobject]@{ TaskName = 'OpenPath-Update'; TaskPath = '\' },
+                [pscustomobject]@{ TaskName = 'OpenPath-Watchdog'; TaskPath = '\OpenPath\' },
+                [pscustomobject]@{ TaskName = 'OpenPathDecommission'; TaskPath = '\' },
+                [pscustomobject]@{ TaskName = 'OpenPathDecommissionCleanup'; TaskPath = '\' }
+            )
+            $global:DecommissionTestStopped = [System.Collections.Generic.List[string]]::new()
+            $global:DecommissionTestUnregistered = [System.Collections.Generic.List[string]]::new()
+            function global:Get-ScheduledTask {
+                [CmdletBinding()] param([string]$TaskName)
+                # Like the real cmdlet, -TaskName is a wildcard pattern.
+                $global:DecommissionTestTasks | Where-Object { $_.TaskName -like $TaskName }
+            }
+            function global:Stop-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [string]$TaskPath) $global:DecommissionTestStopped.Add($TaskName) }
+            function global:Unregister-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [string]$TaskPath, [bool]$Confirm) $global:DecommissionTestUnregistered.Add($TaskName) }
+            try {
+                Stop-OpenPathScheduledTask
+
+                @($global:DecommissionTestStopped) | Should -Be @('OpenPath-Update', 'OpenPath-Watchdog')
+                @($global:DecommissionTestUnregistered) | Should -Be @('OpenPath-Update', 'OpenPath-Watchdog')
+                @($global:DecommissionTestStopped) | Should -Not -Contain 'OpenPathDecommission'
+                @($global:DecommissionTestUnregistered) | Should -Not -Contain 'OpenPathDecommission'
+            }
+            finally {
+                foreach ($name in 'Get-ScheduledTask', 'Stop-ScheduledTask', 'Unregister-ScheduledTask') { Remove-Item "Function:\$name" -ErrorAction SilentlyContinue }
+                Remove-Variable -Name DecommissionTestTasks, DecommissionTestStopped, DecommissionTestUnregistered -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    Context "Uninstall-OpenPath.ps1 -Decommission end to end (stubbed host)" {
+        It "with -Decommission, modules load from PSScriptRoot\lib when OpenPathRoot\lib is missing" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+            # The install root has no lib directory at all; the runner copy has the modules.
+            Test-Path -LiteralPath (Join-Path $sb.Root 'lib') | Should -BeFalse
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $loaded = @($run.Events | Where-Object { $_ -like 'module:*' })
+            $loaded | Should -Contain 'module:Common@runner'
+            $loaded | Should -Contain 'module:AppControl@runner'
+            # AppControl is imported last (Windows PowerShell 5.1 scope trap).
+            $loaded[-1] | Should -Be 'module:AppControl@runner'
+            $run.Events | Should -Contain 'appcontrol-remove'
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
+        }
+
+        It "falls back to OpenPathRoot\lib for a module the script directory does not have" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+            Remove-Item -LiteralPath (Join-Path (Join-Path $sb.Runner 'lib') 'Services.psm1')
+            New-FakeModule -LibDirectory (Join-Path $sb.Root 'lib') -Name 'Services' -Label 'root'
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'module:Services@root'
+            $run.Events | Should -Contain 'module:Common@runner'
+        }
+
+        It "with a failed DNS restore, the install root is kept and the exit code is 1" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ dnsFail = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'DNS restore failed'
+        }
+
+        It "without -Decommission, a failed DNS restore also keeps the install root and exits 1" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Config @{ dnsFail = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath (Join-Path $sb.Root 'data') | Should -BeTrue
+            $run.Output | Should -Match 'run this uninstaller again'
+        }
+
+        It "a failed firewall teardown keeps the install root and exits 1" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ outbound = 'Block'; firewallFail = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'Firewall outbound default not restored'
+        }
+
+        It "AppLocker rules that survive the removal keep the install root and exit 1" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ appLockerRules = 2; appLockerRemovalFails = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+            $run.Output | Should -Match 'AppLocker rules remain'
+        }
+
+        It "a non-critical leftover (restricted group) removes the root and exits 2 with -Decommission, 1 without" -Skip:$script:SkipEndToEnd {
+            $sbDecommission = New-UninstallSandbox
+            $run = Invoke-Harness -Target $sbDecommission.Uninstaller -Arguments @{ Decommission = $true } -Config @{ groupPresent = $true; groupStays = $true } -Sandbox $sbDecommission.Sandbox -Root $sbDecommission.Root
+            $run.ExitCode | Should -Be 2 -Because $run.Output
+            Test-Path -LiteralPath $sbDecommission.Root | Should -BeFalse
+
+            $sbInteractive = New-UninstallSandbox
+            $run = Invoke-Harness -Target $sbInteractive.Uninstaller -Config @{ groupPresent = $true; groupStays = $true } -Sandbox $sbInteractive.Sandbox -Root $sbInteractive.Root
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            Test-Path -LiteralPath $sbInteractive.Root | Should -BeFalse
+        }
+
+        It "removes the install root and exits 0 when everything is clean" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ appLockerRules = 2 } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
+        }
+
+        It "re-running after a partial uninstall exits 0 when everything is now clean" -Skip:$script:SkipEndToEnd {
+            # Partial state 1: the install root is already gone.
+            $absent = New-UninstallSandbox -NoRoot
+            Test-Path -LiteralPath $absent.Root | Should -BeFalse
+            $run = Invoke-Harness -Target $absent.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $absent.Sandbox -Root $absent.Root
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+
+            # Partial state 2: the root is present but emptied, tasks already deleted.
+            $emptied = New-UninstallSandbox
+            Remove-Item -LiteralPath (Join-Path (Join-Path $emptied.Root 'data') 'marker.txt')
+            $run = Invoke-Harness -Target $emptied.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $emptied.Sandbox -Root $emptied.Root
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+
+            # Running twice in a row: the second run finds nothing left to do.
+            $twice = New-UninstallSandbox
+            (Invoke-Harness -Target $twice.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $twice.Sandbox -Root $twice.Root).ExitCode | Should -Be 0
+            $second = Invoke-Harness -Target $twice.Uninstaller -Arguments @{ Decommission = $true } -Sandbox $twice.Sandbox -Root $twice.Root
+            $second.ExitCode | Should -Be 0 -Because $second.Output
+        }
+
+        It "with the install root already gone, only loopback resolvers are swept (a snapshot-less full DHCP reset would clobber restored DNS)" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -NoRoot
+            $entries = @(
+                @{ InterfaceIndex = 9; ServerAddresses = @('127.0.0.1') },
+                @{ InterfaceIndex = 11; ServerAddresses = @('10.0.0.1') }
+            )
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ dnsEntries = $entries } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'dns-reset:*' }) | Should -Be @('dns-reset:9')
+        }
+
+        It "never reads the real registry and leaves \OpenPathDecommission alone during a full run" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+            $tasks = @(
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\' },
+                @{ TaskName = 'OpenPathDecommission'; TaskPath = '\' }
+            )
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $tasks } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'task-unregister:OpenPath-Update'
+            $run.Events | Should -Not -Contain 'task-unregister:OpenPathDecommission'
+            $run.Events | Should -Not -Contain 'task-stop:OpenPathDecommission'
+        }
+    }
+
+    Context "Invoke-OpenPathDecommission.ps1" {
+        BeforeEach {
+            $script:Token = 'tok-' + [guid]::NewGuid().ToString('N')
+            $script:CommandId = [guid]::NewGuid().ToString()
+            $script:Sandbox = Join-Path $TestDrive ("rn-" + [guid]::NewGuid().ToString('N'))
+            $script:DecommissionRoot = Join-Path $script:Sandbox 'OpenPath-Decommission'
+            $script:RunnerDir = Join-Path $script:DecommissionRoot 'runner'
+            New-Item -ItemType Directory -Path $script:RunnerDir -Force | Out-Null
+            Copy-Item -LiteralPath $script:RunnerPath -Destination (Join-Path $script:RunnerDir 'Invoke-OpenPathDecommission.ps1')
+            $script:RunnerCopy = Join-Path $script:RunnerDir 'Invoke-OpenPathDecommission.ps1'
+            $script:RequestFile = Join-Path $script:DecommissionRoot 'request.json'
+            $script:StateFile = Join-Path $script:DecommissionRoot 'state.json'
+            $script:LogFile = Join-Path $script:DecommissionRoot 'decommission.log'
+            $script:UninstallerMarker = Join-Path $script:Sandbox 'uninstaller-ran.txt'
+        }
+
+        function script:New-RunnerFixture {
+            # Writes request.json, an optional state.json and a fake uninstaller that exits with
+            # -UninstallerExit after echoing the token (to prove it is redacted).
+            param([int]$UninstallerExit = 0, [int]$PreviousAttempts = 0, [switch]$NoRequest, [int]$LongLine = 0)
+            if (-not $NoRequest) {
+                $request = [ordered]@{ apiUrl = 'https://api.example.test'; machineToken = $script:Token; commandId = $script:CommandId }
+                Set-Content -LiteralPath $script:RequestFile -Value ($request | ConvertTo-Json) -Encoding UTF8
+            }
+            if ($PreviousAttempts -gt 0) {
+                Set-Content -LiteralPath $script:StateFile -Value ('{"attempt":' + $PreviousAttempts + '}') -Encoding ASCII
+            }
+            $long = if ($LongLine -gt 0) { "Write-Host ('x' * $LongLine)" } else { '' }
+            $fake = Join-Path $script:RunnerDir 'Uninstall-OpenPath.ps1'
+            Set-Content -LiteralPath $fake -Encoding UTF8 -Value @"
+param([switch]`$Decommission)
+Set-Content -LiteralPath '$($script:UninstallerMarker)' -Value ('decommission=' + `$Decommission.IsPresent)
+Write-Host 'UNINSTALL INCOMPLETE:'
+Write-Host '  DNS restore failed: boom (token $($script:Token))'
+$long
+exit $UninstallerExit
+"@
+            return $fake
+        }
+
+        function script:Invoke-RunnerHarness {
+            param([hashtable]$Config = @{}, [hashtable]$Arguments = @{})
+            $fake = Join-Path $script:RunnerDir 'Uninstall-OpenPath.ps1'
+            $runnerArguments = @{ DecommissionRoot = $script:DecommissionRoot; UninstallerPath = $fake }
+            foreach ($key in $Arguments.Keys) { $runnerArguments[$key] = $Arguments[$key] }
+            return Invoke-Harness -Target $script:RunnerCopy -Arguments $runnerArguments -Config $Config -Sandbox $script:Sandbox -Root (Join-Path $script:Sandbox 'unused')
+        }
+
+        function script:Get-AckEvents {
+            param($Run)
+            return @($Run.Events | Where-Object { $_ -like 'ack:*' } | ForEach-Object {
+                    $ack = $_.Substring(4) | ConvertFrom-Json
+                    [pscustomobject]@{ Uri = $ack.uri; Auth = $ack.auth; Timeout = $ack.timeout; Body = ($ack.body | ConvertFrom-Json) }
+                })
+        }
+
+        It "exit 0 posts completed, deletes request.json and unregisters the task" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Get-Content -LiteralPath $script:UninstallerMarker | Should -Be 'decommission=True'
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Uri | Should -Be 'https://api.example.test/api/machines/decommission/ack'
+            $acks[0].Auth | Should -Be "Bearer $($script:Token)"
+            $acks[0].Timeout | Should -BeGreaterThan 0
+            $acks[0].Body.commandId | Should -Be $script:CommandId
+            $acks[0].Body.phase | Should -Be 'completed'
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            Test-Path -LiteralPath $script:StateFile | Should -BeFalse
+            $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
+            # The runner directory is removed by a one-shot task; the log survives.
+            $run.Events | Should -Contain 'task-register:OpenPathDecommissionCleanup'
+            Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+        }
+
+        It "schedules the runner directory removal through an encoded one-shot command" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $action = @($run.Events | Where-Object { $_ -like 'task-action:*' })
+            $action.Count | Should -Be 1
+            $encoded = ($action[0] -replace '^.*-EncodedCommand\s+', '').Trim()
+            $decoded = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded))
+            $decoded | Should -Match ([regex]::Escape($script:RunnerDir))
+            $decoded | Should -Match 'Remove-Item'
+            $decoded | Should -Not -Match ([regex]::Escape($script:LogFile))
+        }
+
+        It "first attempt starts the counter at 1" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $ack = @(Get-AckEvents -Run $run)[0]
+            $ack.Body.attempt | Should -Be 1
+            $ack.Body.final | Should -BeFalse
+            (Get-Content -LiteralPath $script:StateFile -Raw | ConvertFrom-Json).attempt | Should -Be 1
+        }
+
+        It "exit 1 on attempt 2 posts failed final=false and keeps task and request.json" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 -PreviousAttempts 1 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.commandId | Should -Be $script:CommandId
+            $acks[0].Body.attempt | Should -Be 2
+            $acks[0].Body.final | Should -BeFalse
+            $acks[0].Body.error | Should -Match 'code 1'
+            $acks[0].Body.error | Should -Match 'DNS restore failed'
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+            (Get-Content -LiteralPath $script:StateFile -Raw | ConvertFrom-Json).attempt | Should -Be 2
+            @($run.Events | Where-Object { $_ -like 'task-unregister:*' }).Count | Should -Be 0
+            @($run.Events | Where-Object { $_ -like 'task-register:*' }).Count | Should -Be 0
+        }
+
+        It "exit 2 (non-critical leftovers) also reports failed" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 2 -PreviousAttempts 2 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $ack = @(Get-AckEvents -Run $run)[0]
+            $ack.Body.phase | Should -Be 'failed'
+            $ack.Body.attempt | Should -Be 3
+            $ack.Body.error | Should -Match 'code 2'
+        }
+
+        It "attempt 5 failure posts final=true and cleans up" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 -PreviousAttempts 4 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $acks = @(Get-AckEvents -Run $run)
+            $acks.Count | Should -Be 1
+            $acks[0].Body.phase | Should -Be 'failed'
+            $acks[0].Body.attempt | Should -Be 5
+            $acks[0].Body.final | Should -BeTrue
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            Test-Path -LiteralPath $script:StateFile | Should -BeFalse
+            $run.Events | Should -Contain 'task-unregister:OpenPathDecommission'
+            $run.Events | Should -Contain 'task-register:OpenPathDecommissionCleanup'
+            Test-Path -LiteralPath $script:LogFile | Should -BeTrue
+        }
+
+        It "the ack error never contains the machine token" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $ack = @(Get-AckEvents -Run $run)[0]
+            $ack.Body.error | Should -Not -BeNullOrEmpty
+            $ack.Body.error | Should -Not -Match ([regex]::Escape($script:Token))
+            # Neither do the log or the console output.
+            (Get-Content -LiteralPath $script:LogFile -Raw) | Should -Not -Match ([regex]::Escape($script:Token))
+            $run.Output | Should -Not -Match ([regex]::Escape($script:Token))
+            # The token only travels in the Authorization header.
+            $ack.Auth | Should -Be "Bearer $($script:Token)"
+        }
+
+        It "the ack error is at most 500 characters" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 -LongLine 3000 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $ack = @(Get-AckEvents -Run $run)[0]
+            $ack.Body.error.Length | Should -BeLessOrEqual 500
+        }
+
+        It "missing request.json exits non-zero without calling the uninstaller" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 -NoRequest | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Not -Be 0
+            Test-Path -LiteralPath $script:UninstallerMarker | Should -BeFalse
+            @(Get-AckEvents -Run $run).Count | Should -Be 0
+        }
+
+        It "a malformed request.json exits non-zero without calling the uninstaller" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 -NoRequest | Out-Null
+            Set-Content -LiteralPath $script:RequestFile -Value '{"apiUrl":"https://api.example.test","machineToken":"t","commandId":"not-a-uuid"}'
+
+            $run = Invoke-RunnerHarness
+
+            $run.ExitCode | Should -Not -Be 0
+            Test-Path -LiteralPath $script:UninstallerMarker | Should -BeFalse
+            @(Get-AckEvents -Run $run).Count | Should -Be 0
+        }
+
+        It "retries each ack 3 times with 10 s waits and succeeds on the third try" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 | Out-Null
+
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @(0, 503, 200) }
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            @(Get-AckEvents -Run $run).Count | Should -Be 3
+            @($run.Events | Where-Object { $_ -eq 'sleep:10' }).Count | Should -Be 2
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+        }
+
+        It "gives up after 3 failed tries; a completed run still cleans up" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 | Out-Null
+
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @(0, 0, 0, 0) }
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            @(Get-AckEvents -Run $run).Count | Should -Be 3
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+        }
+
+        It "a non-final failure whose ack never arrives keeps everything for the next trigger" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 | Out-Null
+
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @(0, 0, 0) }
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+            (Get-Content -LiteralPath $script:StateFile -Raw | ConvertFrom-Json).attempt | Should -Be 1
+        }
+
+        It "does not retry an ack the server rejected (400 stale or invalid)" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 0 | Out-Null
+
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @(400) }
+
+            @(Get-AckEvents -Run $run).Count | Should -Be 1
+            @($run.Events | Where-Object { $_ -like 'sleep:*' }).Count | Should -Be 0
+        }
+
+        It "never sends the started phase" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 | Out-Null
+
+            $run = Invoke-RunnerHarness
+
+            @(Get-AckEvents -Run $run | Where-Object { $_.Body.phase -eq 'started' }).Count | Should -Be 0
+        }
+
+        It "does not match the install-root cleanup wildcards" {
+            $content = Get-Content -LiteralPath $script:RunnerPath -Raw
+            $content | Should -Match "TaskName = 'OpenPathDecommission'"
+            $content | Should -Match "CleanupTaskName = 'OpenPathDecommissionCleanup'"
+            'OpenPathDecommission' | Should -Not -BeLike 'OpenPath-*'
+            'OpenPathDecommissionCleanup' | Should -Not -BeLike 'OpenPath-*'
+        }
+    }
+}

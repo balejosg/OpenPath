@@ -149,16 +149,17 @@ Describe "Installer cleanup helper" {
         $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
-        $appControlImport = $content.IndexOf('Import-Module "$OpenPathRoot\lib\AppControl.psm1"')
-        $browserImport = $content.IndexOf('Import-Module "$OpenPathRoot\lib\Browser.psm1"')
-        $servicesImport = $content.IndexOf('Import-Module "$OpenPathRoot\lib\Services.psm1"')
+        # The modules are imported by one loop (script directory first, then the
+        # install root); AppControl must be the last entry of its list.
+        $moduleLoop = [regex]::Match($content, 'foreach \(\$uninstallModuleName in @\(([^)]*)\)\)')
+        $moduleLoop.Success | Should -BeTrue
+        $moduleNames = @($moduleLoop.Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") })
+        $moduleNames | Should -Contain 'Browser'
+        $moduleNames | Should -Contain 'Services'
+        $moduleNames[-1] | Should -Be 'AppControl'
+        $content | Should -Match 'Resolve-OpenPathUninstallModulePath -ModuleFileName "\$uninstallModuleName\.psm1"'
         $firstStep = $content.IndexOf('[1/6] Removing scheduled tasks')
-
-        $browserImport | Should -BeGreaterThan -1
-        $servicesImport | Should -BeGreaterThan -1
-        $appControlImport | Should -BeGreaterThan $browserImport
-        $appControlImport | Should -BeGreaterThan $servicesImport
-        $firstStep | Should -BeGreaterThan $appControlImport
+        $firstStep | Should -BeGreaterThan $moduleLoop.Index
     }
 
     It "Stops OpenPath-rooted processes before removing AppControl and the restricted group" {
@@ -172,7 +173,7 @@ Describe "Installer cleanup helper" {
         $lockIndex = $content.IndexOf('$uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock')
         $appControlIndex = $content.IndexOf('Remove-OpenPathNonAdminAppControl | Out-Null')
         $groupIndex = $content.IndexOf('Remove-OpenPathRestrictedGroup | Out-Null')
-        $leftoverGateIndex = $content.IndexOf('if ($uninstallLeftovers.Count -gt 0)')
+        $leftoverGateIndex = $content.IndexOf('if ($criticalFailures.Count -gt 0 -or $uninstallLeftovers.Count -gt 0)')
         $successIndex = $content.IndexOf('UNINSTALL COMPLETED')
 
         $tasksIndex | Should -BeGreaterThan -1
