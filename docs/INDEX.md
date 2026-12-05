@@ -41,6 +41,7 @@
 ## Operations And Troubleshooting
 
 - How-to guide: [`docs/HOWTO.md`](HOWTO.md)
+- Removing a machine (decommission vs forget, runner paths, manual cleanup): [`docs/machine-decommission.md`](machine-decommission.md)
 - Troubleshooting: [`docs/TROUBLESHOOTING.md`](TROUBLESHOOTING.md)
 - CI/CD runner timing and artifact measurement: [`docs/ci-cd-runner-measurement.md`](ci-cd-runner-measurement.md)
 - Pre-push e2e scoping (path-scoped Playwright stage): [`docs/pre-push-e2e-scoping.md`](pre-push-e2e-scoping.md)
