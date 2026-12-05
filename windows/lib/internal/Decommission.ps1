@@ -435,7 +435,8 @@ function Invoke-OpenPathDecommissionRequest {
     .SYNOPSIS
     Accepts a decommission directive: hardens the directories, acknowledges 'started' and stages the runner.
     .DESCRIPTION
-    Returns 'scheduled', 'already-scheduled', 'uninstaller-too-old', 'unsafe-directory',
+    Returns 'scheduled', 'already-scheduled' (staged, runner idle between attempts),
+    'in-progress' (staged, an attempt is running), 'uninstaller-too-old', 'unsafe-directory',
     'ack-rejected' or 'ack-unreachable'. The server must accept the 'started' acknowledgement
     before anything is copied or registered, so the runner can never run for a command the
     server did not acknowledge. If staging fails after the acknowledgement, request.json is
@@ -465,7 +466,12 @@ function Invoke-OpenPathDecommissionRequest {
         }
         if ([string]::Equals($existingCommandId, $CommandId, [System.StringComparison]::OrdinalIgnoreCase)) {
             $task = Get-ScheduledTask -TaskName $script:OpenPathDecommissionTaskName -TaskPath '\' -ErrorAction SilentlyContinue
-            if ($null -ne $task) { return 'already-scheduled' }
+            if ($null -ne $task) {
+                # State is an enum name, never localized text. A running attempt freezes the
+                # agent; between attempts (for example after a rollback) the agent runs normally.
+                if ([string]$task.State -eq 'Running') { return 'in-progress' }
+                return 'already-scheduled'
+            }
         }
     }
 

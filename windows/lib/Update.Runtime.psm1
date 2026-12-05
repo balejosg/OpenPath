@@ -884,8 +884,12 @@ function Invoke-OpenPathUpdateCycle {
                     Write-OpenPathLog "Decommission request could not be staged: $($_.Exception.Message)" -Level ERROR
                 }
                 Write-OpenPathLog "Decommission directive outcome: $decommissionOutcome"
-                if ($decommissionOutcome -in @('scheduled', 'already-scheduled')) {
-                    # The detached runner takes over; applying a whitelist now would only fight it.
+                if ($decommissionOutcome -in @('scheduled', 'in-progress')) {
+                    # A fresh runner starts within a minute and a running attempt freezes the
+                    # agent; applying a whitelist now would only fight it. Between attempts
+                    # ('already-scheduled', e.g. after a rollback to the protected state) the
+                    # agent keeps its normal cycles. A cycle that races an attempt starting is
+                    # stopped by the attempt's freeze before the network is touched.
                     return 0
                 }
             }

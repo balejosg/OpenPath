@@ -29,10 +29,14 @@ if ($realHostsPath -and (Test-Path -LiteralPath $realHostsPath)) {
         $script:SkipReason = 'this machine has an active OpenPath control-plane hosts valve'
     }
 }
+# Pester 5 evaluates -Skip during discovery: anything a -Skip reads must be set out here,
+# never in BeforeAll (which only runs afterwards).
+$script:IsElevatedWindowsHost = $false
 if ($PSVersionTable.PSEdition -eq 'Desktop' -or ((Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -eq $true)) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $script:IsElevatedWindowsHost = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $script:IsElevatedWindowsHost) {
         $script:SkipEndToEnd = $true
         $script:SkipReason = 'the uninstaller requires an elevated session'
     }
@@ -1441,11 +1445,6 @@ Describe "Decommission directive on the agent" {
         }
 
         $script:IsWindowsHost = ($PSVersionTable.PSEdition -eq 'Desktop') -or ((Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -eq $true)
-        $script:IsElevatedWindows = $false
-        if ($script:IsWindowsHost) {
-            $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-            $script:IsElevatedWindows = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        }
         $script:CommandId = '3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b'
     }
 
@@ -1770,7 +1769,7 @@ Describe "Decommission directive on the agent" {
             Test-Path -LiteralPath (Join-Path $path 'decommission.log') | Should -BeFalse
         }
 
-        It "applies the real ACL on Windows and reads it back" -Skip:(-not $script:IsElevatedWindows) {
+        It "applies the real ACL on Windows and reads it back" -Skip:(-not $script:IsElevatedWindowsHost) {
             $path = Join-Path $script:Work 'OpenPath-Decommission'
             InModuleScope Update.Runtime -Parameters @{ Path = $path } {
                 param($Path)
@@ -1967,6 +1966,74 @@ Describe "Decommission directive on the agent" {
 
                 Should -Invoke Register-ScheduledTask -Times 1 -Exactly
                 Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+            }
+        }
+
+        It "reports in-progress while the runner task is running an attempt" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                $script:TaskState = 'Ready'
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask {}
+                Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'OpenPathDecommission'; State = $script:TaskState } }
+
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                New-Item -ItemType Directory -Path $Root -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Root 'request.json') -Value (@{ commandId = $CommandId } | ConvertTo-Json) -Encoding ASCII
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'already-scheduled'
+                $script:TaskState = 'Running'
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'in-progress'
+                Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+            }
+        }
+
+        It "the update cycle runs fully for an already-scheduled runner and yields to a fresh or running one" {
+            InModuleScope Update.Runtime -Parameters @{ Base = $TestDrive } {
+                param($Base)
+                $cycleRoot = Join-Path $Base ('cycle-' + [guid]::NewGuid().ToString('N'))
+                $internal = Join-Path (Join-Path $cycleRoot 'lib') 'internal'
+                New-Item -ItemType Directory -Path $internal -Force | Out-Null
+                foreach ($leaf in @('Update.Script.Config.ps1', 'Update.Script.Apply.ps1', 'Update.Script.Rollback.ps1')) {
+                    Set-Content -LiteralPath (Join-Path $internal $leaf) -Value '' -Encoding ASCII
+                }
+                foreach ($name in @('Handle-OpenPathWhitelistApply', 'Handle-OpenPathDownloadFailure', 'Handle-OpenPathNotModified', 'Handle-OpenPathDisabledWhitelist',
+                        'Get-OpenPathWhitelistDownloadResult', 'Backup-OpenPathWhitelistState', 'Get-OpenPathUpdatePolicySettings', 'Invoke-OpenPathUpdateRollback',
+                        'Send-OpenPathUpdateFailureHealth', 'Write-UpdateCatchLog', 'Write-OpenPathUpdatePortalActiveState', 'Invoke-OpenPathStartupLocalReconcile',
+                        'Invoke-OpenPathNativeHostPostCycleEnsure', 'Sync-OpenPathMachineClientConfig', 'Get-OpenPathConfig', 'Initialize-OpenPathUpdateRuntimeSession')) {
+                    if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:script:$name" -Value { param() }
+                    }
+                }
+                Mock Write-OpenPathLog {}
+                Mock Initialize-OpenPathUpdateRuntimeSession {}
+                Mock Get-OpenPathConfig { [pscustomobject]@{ apiUrl = 'https://api.example.test' } }
+                Mock Sync-OpenPathMachineClientConfig { [pscustomobject]@{ Config = [pscustomobject]@{ apiUrl = 'https://api.example.test' }; DecommissionCommandId = '3f2b8a52-6f1e-4c7d-9a0b-1c2d3e4f5a6b' } }
+                Mock Write-OpenPathUpdatePortalActiveState { [pscustomobject]@{ HealthAction = '' } }
+                Mock Get-OpenPathUpdatePolicySettings { [pscustomobject]@{ EnableCheckpointRollback = $false; MaxCheckpoints = 1; StaleWhitelistMaxAgeHours = 24; EnableStaleFailsafe = $false; StaleFailsafeMinConsecutiveFailures = 3 } }
+                Mock Invoke-OpenPathStartupLocalReconcile { 'ProtectedModeRestored' }
+                Mock Backup-OpenPathWhitelistState {}
+                Mock Get-OpenPathWhitelistDownloadResult { [pscustomobject]@{ DownloadFailed = $false; Whitelist = [pscustomobject]@{ IsDisabled = $false } } }
+                Mock Handle-OpenPathWhitelistApply { $true }
+                Mock Invoke-OpenPathNativeHostPostCycleEnsure {}
+
+                # Runs counts the full cycles so far (Should -Invoke counts across the whole It).
+                foreach ($case in @(
+                        @{ Outcome = 'in-progress'; Runs = 0 },
+                        @{ Outcome = 'scheduled'; Runs = 0 },
+                        @{ Outcome = 'already-scheduled'; Runs = 1 })) {
+                    $script:DirectiveOutcome = $case.Outcome
+                    Mock Invoke-OpenPathDecommissionRequest { $script:DirectiveOutcome }
+
+                    $exit = Invoke-OpenPathUpdateCycle -OpenPathRoot $cycleRoot -UpdateMutexName ('Local\OpenPathTestCycle-' + [guid]::NewGuid().ToString('N')) -LockWaitTimeoutSeconds 0
+
+                    $exit | Should -Be 0 -Because $case.Outcome
+                    Should -Invoke Get-OpenPathWhitelistDownloadResult -Times $case.Runs -Exactly -Because $case.Outcome
+                    Should -Invoke Handle-OpenPathWhitelistApply -Times $case.Runs -Exactly -Because $case.Outcome
+                    Should -Invoke Invoke-OpenPathStartupLocalReconcile -Times $case.Runs -Exactly -Because $case.Outcome
+                }
             }
         }
 
@@ -2215,6 +2282,17 @@ Describe "Decommission directive on the agent" {
     }
 
     Context "Wiring and delivery lists" {
+        It "every -Skip condition reads a variable set at discovery, not in BeforeAll" {
+            $source = Get-Content -LiteralPath $PSCommandPath -Raw
+            $firstDescribe = $source.IndexOf("`nDescribe ")
+            foreach ($match in [regex]::Matches($source, '-Skip:\(?-?n?o?t?\s*\$script:(\w+)')) {
+                $name = $match.Groups[1].Value
+                $assignment = $source.IndexOf('$script:' + $name + ' =')
+                $assignment | Should -BeGreaterThan -1 -Because $name
+                $assignment | Should -BeLessThan $firstDescribe -Because "$name must be computed before discovery reaches the tests"
+            }
+        }
+
         It "the update cycle stages the request right after the config sync and stops on scheduled" {
             $runtime = Get-Content -LiteralPath (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1') -Raw
             $cycleStart = $runtime.IndexOf('function Invoke-OpenPathUpdateCycle')
@@ -2223,7 +2301,9 @@ Describe "Decommission directive on the agent" {
 
             $cycle.IndexOf('Sync-OpenPathMachineClientConfig') | Should -BeLessThan $cycle.IndexOf('Invoke-OpenPathDecommissionRequest')
             $cycle.IndexOf('Invoke-OpenPathDecommissionRequest') | Should -BeLessThan $cycle.IndexOf('Invoke-OpenPathStartupLocalReconcile')
-            $cycle | Should -Match "-in @\('scheduled', 'already-scheduled'\)"
+            # A runner that is merely registered (for example after a rollback to the protected
+            # state) must not stop the cycles; only a fresh or a running attempt does.
+            $cycle | Should -Match "-in @\('scheduled', 'in-progress'\)"
         }
 
         It "the integrity baseline covers the uninstaller, the helper and the runner" {
