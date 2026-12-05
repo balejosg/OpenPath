@@ -275,7 +275,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             # Returns a sandbox with a runner copy of the uninstaller (+ the leaf scripts it
             # dot-sources) and an install root with a marker file. Fake modules go to the
             # runner lib unless -NoRunnerModules.
-            param([switch]$NoRunnerModules, [switch]$NoRoot, [string]$ApiUrl = '', [switch]$DecommissionRoot, [string]$Whitelist = '', [switch]$CaptivePortalActive)
+            param([switch]$NoRunnerModules, [switch]$NoRoot, [string]$ApiUrl = '', [switch]$DecommissionRoot, [string]$Whitelist = '', [switch]$CaptivePortalActive, [switch]$FirewallDisabled)
             $sandbox = Join-Path $TestDrive ("sb-" + [guid]::NewGuid().ToString('N'))
             $runner = Join-Path $sandbox 'runner'
             $root = Join-Path $sandbox 'OpenPath'
@@ -288,7 +288,9 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
                 Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'marker.txt') -Value 'installed'
                 if ($ApiUrl) {
-                    Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'config.json') -Value (@{ apiUrl = $ApiUrl; primaryDNS = '10.77.0.53' } | ConvertTo-Json) -Encoding UTF8
+                    $agentConfig = @{ apiUrl = $ApiUrl; primaryDNS = '10.77.0.53' }
+                    if ($FirewallDisabled) { $agentConfig.enableFirewall = $false }
+                    Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'config.json') -Value ($agentConfig | ConvertTo-Json) -Encoding UTF8
                 }
                 if ($Whitelist) {
                     Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'whitelist.txt') -Value $Whitelist -Encoding UTF8
@@ -754,14 +756,39 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $run.Events | Should -Contain 'acrylic-start'
         }
 
-        It "the network check skips site-local placeholder and zone-less link-local DNS servers" -Skip:$script:SkipEndToEnd {
+        It "the network check skips site-local placeholders and scopes zone-less link-local servers to their adapter" -Skip:$script:SkipEndToEnd {
             $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
             $entries = @(@{ InterfaceIndex = 7; ServerAddresses = @('fec0:0:0:ffff::1', 'fec0:0:0:ffff::2', 'fe80::1', '10.77.0.53') })
 
-            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsEntries = $entries; dnsAnswers = @('fec0:0:0:ffff::1|*', 'fe80::1|*', '10.77.0.53|*') } -Sandbox $sb.Sandbox -Root $sb.Root
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsEntries = $entries; dnsAnswers = @('fec0:0:0:ffff::1|*', 'fe80::1%7|*') } -Sandbox $sb.Sandbox -Root $sb.Root
 
             $run.ExitCode | Should -Be 0 -Because $run.Output
-            @($run.Events | Where-Object { $_ -like 'resolve:*' } | ForEach-Object { $_.Substring(8, $_.LastIndexOf(':') - 8) } | Select-Object -Unique) | Should -Be @('10.77.0.53')
+            @($run.Events | Where-Object { $_ -like 'resolve:*' } | ForEach-Object { $_.Substring(8, $_.LastIndexOf(':') - 8) } | Select-Object -Unique) | Should -Be @('fe80::1%7')
+        }
+
+        It "with every task disabled and no record, a rollback re-enables every agent task (never A without its agent)" -Skip:$script:SkipEndToEnd {
+            $allDisabled = @(
+                @{ TaskName = 'OpenPath-Update'; TaskPath = '\OpenPath\'; State = 'Disabled' },
+                @{ TaskName = 'OpenPath-Watchdog'; TaskPath = '\OpenPath\'; State = 'Disabled' }
+            )
+            foreach ($withRoot in @($true, $false)) {
+                $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -DecommissionRoot:$withRoot
+
+                $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $allDisabled; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+                $run.ExitCode | Should -Be 3 -Because $run.Output
+                @($run.Events | Where-Object { $_ -like 'task-enable:*' } | Sort-Object) | Should -Be @('task-enable:OpenPath-Update', 'task-enable:OpenPath-Watchdog')
+            }
+        }
+
+        It "a rollback with the agent's firewall disabled in its config does not require an active firewall" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test' -FirewallDisabled
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; dnsAnswers = @(); firewallInactiveAfterRestore = $true } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            $run.Events | Should -Not -Contain 'firewall-verify'
+            $run.Events | Should -Contain 'task-enable:OpenPath-Update'
         }
 
         It "a failure after the network check leaves DHCP DNS and no OpenPath firewall rules" -Skip:$script:SkipEndToEnd {

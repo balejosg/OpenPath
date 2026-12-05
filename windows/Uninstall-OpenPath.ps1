@@ -222,7 +222,8 @@ function Initialize-OpenPathUninstallFrozenTaskRecord {
     # The tasks a rollback re-enables: the ones that were enabled before the FIRST freeze. A
     # later attempt (after a forced open state left every task disabled) reads them back from
     # frozen-tasks.json instead of the current, all-disabled listing. Returns
-    # {Tasks, Created, Path}; a task named in the record that no longer exists is skipped.
+    # {Tasks, Created, Path}; a task named in the record that no longer exists is skipped. The
+    # set is never empty while agent tasks exist.
     param([AllowEmptyCollection()][object[]]$Tasks = @())
 
     $path = Get-OpenPathUninstallFrozenTaskRecordPath
@@ -230,11 +231,9 @@ function Initialize-OpenPathUninstallFrozenTaskRecord {
         try {
             $record = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
             $names = @($record.tasks | ForEach-Object { [string]$_.name })
-            return [pscustomobject]@{
-                Tasks = @($Tasks | Where-Object { $null -ne $_ -and $names -contains [string]$_.TaskName })
-                Created = $false
-                Path = $path
-            }
+            $recorded = @($Tasks | Where-Object { $null -ne $_ -and $names -contains [string]$_.TaskName })
+            if ($recorded.Count -eq 0) { $recorded = @($Tasks) }
+            return [pscustomobject]@{ Tasks = $recorded; Created = $false; Path = $path }
         }
         catch {
             # An unreadable record must not leave the agent dead after a rollback: every agent
@@ -245,6 +244,12 @@ function Initialize-OpenPathUninstallFrozenTaskRecord {
     }
 
     $enabled = @(Get-OpenPathUninstallEnabledAgentTask -Tasks $Tasks)
+    if ($enabled.Count -eq 0) {
+        # Every task is already disabled and nothing says which were enabled (an earlier attempt
+        # passed the check and dropped its record, or could not write one). A rollback must never
+        # leave the protection without its agent: every agent task comes back.
+        $enabled = @($Tasks)
+    }
     $created = $false
     if ($path) {
         try {
@@ -356,8 +361,7 @@ function Get-OpenPathUninstallNetworkCheckHostName {
 
 function Test-OpenPathUninstallQueryableDnsServer {
     # False for the addresses Windows lists that are no resolver of the network: the
-    # fec0:0:0:ffff::1-3 placeholders of an IPv6 adapter without DNS, and a link-local fe80::
-    # server without a zone (it cannot be addressed without one).
+    # fec0:0:0:ffff::1-3 placeholders of an IPv6 adapter without DNS.
     param([Parameter(Mandatory = $true)][string]$Address)
 
     $parsed = $null
@@ -369,9 +373,7 @@ function Test-OpenPathUninstallQueryableDnsServer {
     for ($i = 0; $i -lt $placeholderPrefix.Length; $i++) {
         if ($bytes[$i] -ne $placeholderPrefix[$i]) { $isPlaceholder = $false; break }
     }
-    if ($isPlaceholder) { return $false }
-    if ($parsed.IsIPv6LinkLocal -and $parsed.ScopeId -eq 0) { return $false }
-    return $true
+    return (-not $isPlaceholder)
 }
 
 function Get-OpenPathUninstallNetworkDnsServer {
@@ -388,8 +390,14 @@ function Get-OpenPathUninstallNetworkDnsServer {
         if ($null -eq $entry -or ([int]$entry.InterfaceIndex) -notin $upIndexes) { continue }
         foreach ($address in @($entry.ServerAddresses)) {
             $text = ([string]$address).Trim()
-            if (-not $text -or $text -eq '::' -or (Test-OpenPathDnsLoopbackAddress -Address $text) -or $servers.Contains($text)) { continue }
+            if (-not $text -or $text -eq '::' -or (Test-OpenPathDnsLoopbackAddress -Address $text)) { continue }
             if (-not (Test-OpenPathUninstallQueryableDnsServer -Address $text)) { continue }
+            # A link-local server is only reachable through its own adapter: give it that zone.
+            $parsed = $null
+            if ($text -notlike '*%*' -and [System.Net.IPAddress]::TryParse($text, [ref]$parsed) -and $parsed.IsIPv6LinkLocal) {
+                $text = '{0}%{1}' -f $text, ([int]$entry.InterfaceIndex)
+            }
+            if ($servers.Contains($text)) { continue }
             $servers.Add($text)
         }
     }
@@ -546,18 +554,22 @@ function Restore-OpenPathUninstallProtectedState {
     $errors = [System.Collections.Generic.List[string]]::new()
     $mode = Get-OpenPathUninstallAgentMode
     if ($mode -eq 'Protected') {
-        $missing = @('Restore-OpenPathProtectedMode', 'Set-OpenPathFirewall', 'Get-AcrylicPath', 'Test-FirewallActive' |
-                Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })
+        $config = Read-OpenPathUninstallConfig
+        # An agent configured without its DNS firewall (enableFirewall=false) is complete without one.
+        $firewallEnabled = -not ($config -and $config.PSObject.Properties['enableFirewall'] -and -not [bool]$config.enableFirewall)
+        $required = @('Restore-OpenPathProtectedMode')
+        if ($firewallEnabled) { $required += @('Set-OpenPathFirewall', 'Get-AcrylicPath', 'Test-FirewallActive') }
+        $missing = @($required | Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })
         if ($missing.Count -gt 0) {
             $errors.Add("the agent functions that restore the protection are unavailable: $($missing -join ', ')")
             return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode }
         }
         try {
-            $restore = Restore-OpenPathProtectedMode -Config (Read-OpenPathUninstallConfig) -PassThru
+            $restore = Restore-OpenPathProtectedMode -Config $config -PassThru
             if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add('Acrylic could not be started') }
             if ($null -eq $restore -or $restore.Flushed -ne $true) { $errors.Add('the adapters could not be pointed at the local DNS') }
             if ($null -eq $restore -or $restore.FirewallConfigured -ne $true) { $errors.Add('the DNS firewall could not be applied') }
-            if ($errors.Count -eq 0 -and -not (Test-FirewallActive)) {
+            if ($errors.Count -eq 0 -and $firewallEnabled -and -not (Test-FirewallActive)) {
                 $errors.Add('the DNS firewall is not active after the restore')
             }
         }
@@ -1089,7 +1101,7 @@ $decommissionNetworkCheck = ($Decommission -and $agentTasks.Count -gt 0)
 # The tasks enabled when this run started (what "nothing changed" gives back), and the ones
 # enabled before the first freeze of the decommission (what a rollback re-enables).
 $enabledAgentTasks = @(Get-OpenPathUninstallEnabledAgentTask -Tasks $agentTasks)
-$frozenTaskRecord = [pscustomobject]@{ Tasks = $enabledAgentTasks; Created = $false; Path = '' }
+$frozenTaskRecord = [pscustomobject]@{ Tasks = $(if ($enabledAgentTasks.Count -gt 0) { $enabledAgentTasks } else { $agentTasks }); Created = $false; Path = '' }
 if ($decommissionNetworkCheck) {
     $frozenTaskRecord = Initialize-OpenPathUninstallFrozenTaskRecord -Tasks $agentTasks
 }
