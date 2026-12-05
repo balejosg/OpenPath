@@ -8,6 +8,7 @@
 # localized account names. The machine token is never logged.
 
 $script:OpenPathDecommissionTaskName = 'OpenPathDecommission'
+$script:OpenPathDecommissionCleanupTaskName = 'OpenPathDecommissionCleanup'
 $script:OpenPathDecommissionSystemSid = 'S-1-5-18'
 $script:OpenPathDecommissionAdministratorsSid = 'S-1-5-32-544'
 # FileSystemRights.FullControl as an integer; compared as a number so the check does not
@@ -84,6 +85,7 @@ function Get-OpenPathDecommissionRoot {
     # lands on the folder the 64-bit runner task derives from its own location.
     $programFiles = $env:ProgramW6432
     if ([string]::IsNullOrWhiteSpace($programFiles)) { $programFiles = $env:ProgramFiles }
+    if ([string]::IsNullOrWhiteSpace($programFiles)) { return $null }
     return (Join-Path $programFiles 'OpenPath-Decommission')
 }
 
@@ -127,6 +129,56 @@ function Remove-OpenPathDecommissionPath {
         [System.IO.File]::SetAttributes($Path, [System.IO.FileAttributes]::Normal)
     }
     [System.IO.File]::Delete($Path)
+}
+
+function Remove-OpenPathDecommissionRunner {
+    <#
+    .SYNOPSIS
+    Cancels a decommission runner left on this PC (a reinstall supersedes the decommission).
+    .DESCRIPTION
+    Stops and unregisters the \OpenPathDecommission and \OpenPathDecommissionCleanup tasks,
+    then deletes request.json, state.json (and their temp files) and the runner directory
+    under the decommission root, never following a reparse point. A linked root is removed as
+    a link. decommission.log is kept. Without request.json a runner that survived the task
+    removal has nothing to do, so failures to unregister are only warnings; failing to delete
+    request.json throws.
+    #>
+    [CmdletBinding()]
+    param([string]$Root = (Get-OpenPathDecommissionRoot))
+
+    if (Get-Command -Name Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        foreach ($taskName in @($script:OpenPathDecommissionTaskName, $script:OpenPathDecommissionCleanupTaskName)) {
+            $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+            if ($null -eq $task) { continue }
+            try {
+                Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+            }
+            catch {
+                Write-Warning "Could not unregister the scheduled task $($taskName): $($_.Exception.Message)"
+            }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Root)) { return }
+    $attributes = Get-OpenPathDecommissionPathAttributes -Path $Root
+    if ($null -eq $attributes) { return }
+    if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or ($attributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
+        # Never look inside a linked root: drop the link (or stray file) itself.
+        Remove-OpenPathDecommissionPath -Path $Root
+        return
+    }
+    # request.json is what arms a runner: failing to delete it must stop the reinstall rather
+    # than leave a runner that would uninstall the new installation.
+    Remove-OpenPathDecommissionPath -Path (Join-Path $Root 'request.json')
+    foreach ($name in @('request.json.tmp', 'state.json', 'state.json.tmp', 'runner')) {
+        try {
+            Remove-OpenPathDecommissionPath -Path (Join-Path $Root $name)
+        }
+        catch {
+            Write-Warning "Could not remove $(Join-Path $Root $name): $($_.Exception.Message)"
+        }
+    }
 }
 
 function Get-OpenPathDecommissionAclPolicy {
@@ -397,6 +449,7 @@ function Invoke-OpenPathDecommissionRequest {
     )
 
     $root = Get-OpenPathDecommissionRoot
+    if ([string]::IsNullOrWhiteSpace($root)) { return 'unsafe-directory' }
     $runner = Join-Path $root 'runner'
     $requestPath = Join-Path $root 'request.json'
 

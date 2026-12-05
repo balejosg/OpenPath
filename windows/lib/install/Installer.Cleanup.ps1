@@ -2,6 +2,8 @@
 # file so that any caller that dot-sources this helper alone gets a working file.
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\DNS.AdapterSnapshot.ps1')
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Firewall.Teardown.ps1')
+# Decommission runner paths and task names (a reinstall cancels a pending decommission).
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Decommission.ps1')
 
 function ConvertTo-OpenPathInstallerRegistryProviderPath {
     <#
@@ -613,6 +615,13 @@ function Invoke-OpenPathInstallerExistingInstallCleanup {
 
         [switch]$KeepLogs
     )
+
+    # A decommission runner may outlive the install it removed (it waits to deliver its
+    # result): reinstalling supersedes the decommission, so it must never run against the new
+    # install. Done before the existing-install check because the root may already be gone.
+    if ($PSCmdlet.ShouldProcess('Pending OpenPath decommission runner', 'Cancel before reinstall')) {
+        Remove-OpenPathDecommissionRunner
+    }
 
     if (-not (Test-OpenPathExistingInstallation -OpenPathRoot $OpenPathRoot)) {
         return $false

@@ -962,7 +962,8 @@ Describe "Decommission directive on the agent" {
             function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
             function script:Set-OpenPathConfig { param([PSCustomObject]$Config) }
             function script:Get-ScheduledTask { param([string]$TaskName, [string]$TaskPath) }
-            function script:Unregister-ScheduledTask { param([string]$TaskName) }
+            function script:Unregister-ScheduledTask { param([string]$TaskName, [string]$TaskPath, [switch]$Confirm) }
+            function script:Stop-ScheduledTask { param([string]$TaskName, [string]$TaskPath) }
             function script:New-ScheduledTaskAction { param([string]$Execute, [string]$Argument, [string]$WorkingDirectory) }
             function script:New-ScheduledTaskTrigger { param([switch]$Once, [switch]$AtStartup, $At, $RepetitionInterval) }
             function script:New-ScheduledTaskPrincipal { param([string]$UserId, [string]$LogonType, [string]$RunLevel) }
@@ -1027,6 +1028,77 @@ Describe "Decommission directive on the agent" {
                 Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Legacy | Should -BeFalse
                 Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Broken | Should -BeFalse
                 Test-OpenPathDecommissionCapableUninstaller -OpenPathRoot $Missing | Should -BeFalse
+            }
+        }
+    }
+
+    Context "Remove-OpenPathDecommissionRunner (a reinstall cancels a lingering runner)" {
+        BeforeEach {
+            $script:Work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $script:Root = Join-Path $script:Work 'OpenPath-Decommission'
+            $script:Runner = Join-Path $script:Root 'runner'
+            New-Item -ItemType Directory -Path (Join-Path $script:Runner 'lib') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:Runner 'Invoke-OpenPathDecommission.ps1') -Value 'runner'
+            Set-Content -LiteralPath (Join-Path $script:Root 'request.json') -Value '{"machineToken":"tok"}'
+            Set-Content -LiteralPath (Join-Path $script:Root 'state.json') -Value '{"attempt":1}'
+            Set-Content -LiteralPath (Join-Path $script:Root 'decommission.log') -Value 'history'
+            $script:Victim = Join-Path $script:Work 'victim'
+            New-Item -ItemType Directory -Path $script:Victim | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:Victim 'keep.txt') -Value 'precious'
+            $script:LinkType = if ($script:IsWindowsHost) { 'Junction' } else { 'SymbolicLink' }
+        }
+
+        It "stops and unregisters both runner tasks and deletes request, state and runner without following links" {
+            New-Item -ItemType $script:LinkType -Path (Join-Path $script:Runner 'lib\linked') -Target $script:Victim | Out-Null
+
+            InModuleScope Update.Runtime -Parameters @{ Root = $script:Root } {
+                param($Root)
+                Mock Write-OpenPathLog {}
+                Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = $TaskName; TaskPath = '\' } }
+                Mock Stop-ScheduledTask {}
+                Mock Unregister-ScheduledTask {}
+
+                Remove-OpenPathDecommissionRunner -Root $Root
+
+                foreach ($name in @('OpenPathDecommission', 'OpenPathDecommissionCleanup')) {
+                    Should -Invoke Stop-ScheduledTask -Times 1 -Exactly -ParameterFilter { $TaskName -eq $name -and $TaskPath -eq '\' }
+                    Should -Invoke Unregister-ScheduledTask -Times 1 -Exactly -ParameterFilter { $TaskName -eq $name -and $TaskPath -eq '\' }
+                }
+            }
+
+            Test-Path -LiteralPath (Join-Path $script:Root 'request.json') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $script:Root 'state.json') | Should -BeFalse
+            Test-Path -LiteralPath $script:Runner | Should -BeFalse
+            # The log stays for diagnosis; the link target is never followed.
+            Test-Path -LiteralPath (Join-Path $script:Root 'decommission.log') | Should -BeTrue
+            (Get-Content -LiteralPath (Join-Path $script:Victim 'keep.txt') -Raw).Trim() | Should -Be 'precious'
+        }
+
+        It "removes a linked decommission root as a link and never touches its target" {
+            $linkedRoot = Join-Path $script:Work 'linked-root'
+            Set-Content -LiteralPath (Join-Path $script:Victim 'request.json') -Value 'not ours'
+            New-Item -ItemType $script:LinkType -Path $linkedRoot -Target $script:Victim | Out-Null
+
+            InModuleScope Update.Runtime -Parameters @{ Root = $linkedRoot } {
+                param($Root)
+                Mock Write-OpenPathLog {}
+                Mock Get-ScheduledTask {}
+                Remove-OpenPathDecommissionRunner -Root $Root
+            }
+
+            Test-Path -LiteralPath $linkedRoot | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $script:Victim 'request.json') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:Victim 'keep.txt') | Should -BeTrue
+        }
+
+        It "is a no-op when nothing was ever staged" {
+            InModuleScope Update.Runtime -Parameters @{ Root = (Join-Path $script:Work 'absent') } {
+                param($Root)
+                Mock Write-OpenPathLog {}
+                Mock Get-ScheduledTask {}
+                Mock Unregister-ScheduledTask {}
+                { Remove-OpenPathDecommissionRunner -Root $Root } | Should -Not -Throw
+                Should -Invoke Unregister-ScheduledTask -Times 0 -Exactly
             }
         }
     }

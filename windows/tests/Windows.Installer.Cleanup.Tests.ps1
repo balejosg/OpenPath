@@ -1202,6 +1202,29 @@ Describe "Installer cleanup helper" {
         }
     }
 
+    Context "Reinstall cleanup cancels a lingering decommission runner" {
+        It "Removes the decommission runner before anything else, even when no installation is left" {
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            $global:OpenPathReinstallTrace = [System.Collections.Generic.List[string]]::new()
+            try {
+                function Remove-OpenPathDecommissionRunner { $global:OpenPathReinstallTrace.Add('remove-decommission-runner') }
+                function Test-OpenPathExistingInstallation { param($OpenPathRoot) $global:OpenPathReinstallTrace.Add('detect'); $false }
+
+                Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot (Join-Path $TestDrive 'no-install') -KeepLogs -Confirm:$false | Should -BeFalse
+
+                @($global:OpenPathReinstallTrace) | Should -Be @('remove-decommission-runner', 'detect')
+            }
+            finally {
+                Remove-Variable -Name OpenPathReinstallTrace -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Loads the decommission helper that owns the runner paths and task names" {
+            $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1") -Raw
+            $content | Should -Match ([regex]::Escape("internal\Decommission.ps1"))
+        }
+    }
+
     Context "Reinstall cleanup imports the old Browser module" {
         BeforeAll {
             function New-OpenPathReinstallRoot {
