@@ -157,6 +157,14 @@ after staging, then every hour and at every boot. Each failed attempt sends
 `failed` (the fifth with `final: true`). A completed or final run cleans up
 after itself.
 
+The server keeps sending the directive while the decommission is `started`.
+The agent's update cycle yields to the runner only on the cycle that staged it
+and while an attempt is running (the `OpenPathDecommission` task is running, or
+`decommission-openpath.service` is activating). Between attempts, for example
+after a rollback to A, the cycles download and apply the whitelist as usual. A
+cycle that is running when an attempt starts is stopped by the attempt's freeze
+before the network is touched.
+
 If the uninstall succeeded but the `completed` acknowledgement could not be
 delivered, the runner records `uninstalled: true` in `state.json` and later
 firings only resend `completed` (they never run the uninstaller again). It

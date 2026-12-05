@@ -96,6 +96,10 @@ if [ -n "${SYSTEMCTL_FAIL:-}" ] && [ "$1" = "enable" ]; then
     exit 1
 fi
 case "$1" in
+    show)
+        # ActiveState of any unit asked for (SYSTEMCTL_ACTIVE_STATE, default inactive).
+        echo "${SYSTEMCTL_ACTIVE_STATE:-inactive}"
+        ;;
     restart)
         case " ${SYSTEMCTL_RESTART_FAIL:-} " in
             *" ${!#} "*) exit 1 ;;
@@ -1096,8 +1100,8 @@ assert data["commandId"] == sys.argv[3], data
     grep -qxF '# marker' "$service"
     grep -qxF '# marker' "$timer"
     grep -qxF '# marker' "$OPENPATH_DECOMMISSION_DIR/run.sh"
-    # No new ack, no systemctl.
-    [ ! -s "$CALLS_LOG" ]
+    # No new ack and no unit change: only the read-only query whether an attempt runs.
+    [ -z "$(grep -vxF 'systemctl show --property=ActiveState --value decommission-openpath.service' "$CALLS_LOG")" ]
 }
 
 @test "a different commandId restages and acknowledges it" {
@@ -1188,16 +1192,24 @@ assert_staging_absent_after_enable_failure() {
     grep -qF 'curl url=https://api.example.test/api/machines/decommission/ack' "$CALLS_LOG"
 }
 
-@test "process_decommission_directive stops the cycle only once the runner is scheduled" {
+@test "process_decommission_directive stops the cycle only for a fresh or a running attempt" {
     prepare_enrolled_machine
     export CLIENT_CONFIG_BODY="{\"success\":true,\"decommission\":{\"commandId\":\"$COMMAND_ID\"}}"
     lib_run process_decommission_directive
     [ "$status" -eq 0 ]
     [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
 
-    # Next cycle: still the directive, already scheduled, still stop.
+    # Next cycle, runner idle between attempts (e.g. rolled back to the protected
+    # state): the directive is still there, but the agent keeps filtering normally.
+    lib_run process_decommission_directive
+    [ "$status" -eq 1 ]
+    grep -qF 'systemctl show --property=ActiveState --value decommission-openpath.service' "$CALLS_LOG"
+
+    # An attempt is running: it freezes the agent, so the cycle yields.
+    export SYSTEMCTL_ACTIVE_STATE=activating
     lib_run process_decommission_directive
     [ "$status" -eq 0 ]
+    unset SYSTEMCTL_ACTIVE_STATE
 
     # Server rejects 'started': the cycle must continue with normal filtering.
     prepare_enrolled_machine

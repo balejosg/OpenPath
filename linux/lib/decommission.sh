@@ -39,7 +39,8 @@
 DECOMMISSION_UUID_REGEX='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 DECOMMISSION_UNIT_BASENAME="decommission-openpath"
 
-# Set by request_decommission: scheduled | already-scheduled | invalid-command-id |
+# Set by request_decommission: scheduled | already-scheduled (staged, runner idle
+# between attempts) | in-progress (staged, an attempt is running) | invalid-command-id |
 # unsafe-directory | runner-missing | no-credentials | ack-rejected |
 # ack-unreachable | stage-failed
 DECOMMISSION_OUTCOME=""
@@ -216,6 +217,13 @@ PY
     [[ "${existing,,}" == "${command_id,,}" ]]
 }
 
+# True while the runner's oneshot service is running an attempt.
+_decommission_attempt_in_progress() {
+    local state
+    state="$(systemctl show --property=ActiveState --value "$DECOMMISSION_UNIT_BASENAME.service" 2>/dev/null || true)"
+    [[ "$state" == "activating" || "$state" == "active" ]]
+}
+
 # Writes request.json (0600) as a fresh file: any leftover is removed first and
 # the create is exclusive, so the token never lands in a pre-existing file.
 _decommission_write_request() {
@@ -348,7 +356,11 @@ request_decommission() {
     fi
 
     if _decommission_already_scheduled "$command_id"; then
-        DECOMMISSION_OUTCOME="already-scheduled"
+        if _decommission_attempt_in_progress; then
+            DECOMMISSION_OUTCOME="in-progress"
+        else
+            DECOMMISSION_OUTCOME="already-scheduled"
+        fi
         return 0
     fi
 
@@ -405,16 +417,26 @@ request_decommission() {
     return 0
 }
 
-# Update-cycle entry point. Returns 0 when a decommission is scheduled (now or
-# already) and the cycle must stop without touching the filtering; 1 in every
-# other case (no directive, rejected ack, unsafe directory...), so the normal
-# cycle continues and the PC keeps filtering with its regular policy.
+# Update-cycle entry point. Returns 0 when a decommission was just scheduled or
+# an attempt is running, and the cycle must stop without touching the
+# filtering; 1 in every other case (no directive, runner idle between attempts,
+# rejected ack, unsafe directory...), so the normal cycle continues and the PC
+# keeps filtering with its regular policy.
 process_decommission_directive() {
     local command_id
     command_id="$(fetch_decommission_directive)"
     [[ -n "$command_id" ]] || return 1
 
     if request_decommission "$command_id"; then
+        # A fresh runner starts within a minute and a running attempt freezes the
+        # agent: the cycle yields. Between attempts (already-scheduled, e.g. after
+        # a rollback to the protected state) the agent keeps its normal cycles; a
+        # cycle racing an attempt that starts is stopped by its freeze before the
+        # network is touched.
+        if [[ "$DECOMMISSION_OUTCOME" == "already-scheduled" ]]; then
+            _decommission_log "Decommission directive $command_id: already-scheduled; the runner is idle, continuing this update cycle"
+            return 1
+        fi
         _decommission_log "Decommission directive $command_id: $DECOMMISSION_OUTCOME; skipping this update cycle"
         return 0
     fi
