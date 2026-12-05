@@ -77,13 +77,36 @@ export const groupManagementProcedures = {
     return result.data;
   }),
 
-  delete: adminProcedure.input(z.object({ id: z.string().min(1) })).mutation(async ({ input }) => {
-    const result = await GroupsService.deleteGroup(input.id);
-    if (!result.ok) {
-      throwServiceError(result.error);
+  deletionStatus: teacherGroupByIdProcedure(z.object({ id: z.string().min(1) })).query(
+    async ({ ctx, input }) => {
+      const result = await GroupsService.getGroupDeletionStatus(ctx.user, input.id);
+      if (!result.ok) {
+        throwServiceError(result.error);
+      }
+      return result.data;
     }
-    return result.data;
-  }),
+  ),
+
+  delete: teacherProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const groupResult = await GroupsService.getGroupById(input.id);
+      if (!groupResult.ok) {
+        throwServiceError(groupResult.error);
+      }
+      if (!GroupsService.canUserDeleteGroup(ctx.user, groupResult.data)) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Only the group creator or an admin can delete this group',
+        });
+      }
+
+      const result = await GroupsService.deleteGroup(input.id);
+      if (!result.ok) {
+        throwServiceError(result.error);
+      }
+      return result.data;
+    }),
 
   toggleSystem: adminProcedure
     .input(z.object({ enable: z.boolean() }))

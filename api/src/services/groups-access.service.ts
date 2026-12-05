@@ -1,6 +1,6 @@
 import * as auth from '../lib/auth.js';
 import * as groupsStorage from '../lib/groups-storage.js';
-import type { GroupWithCounts } from '../lib/groups-storage.js';
+import type { GroupUsage, GroupWithCounts } from '../lib/groups-storage.js';
 import type { JWTPayload } from '../lib/auth.js';
 import type { GroupsResult } from './groups-service-shared.js';
 
@@ -33,6 +33,40 @@ export function canUserViewGroup(user: JWTPayload, group: GroupViewShape): boole
   }
 
   return group.visibility === 'instance_public';
+}
+
+/** Only the group's creator (owner) or an admin may delete a group. */
+export function canUserDeleteGroup(
+  user: JWTPayload,
+  group: Pick<GroupWithCounts, 'ownerUserId'>
+): boolean {
+  if (auth.isAdminToken(user)) {
+    return true;
+  }
+  return group.ownerUserId !== null && group.ownerUserId === user.sub;
+}
+
+export interface GroupDeletionStatus {
+  canDelete: boolean;
+  usages: GroupUsage[];
+}
+
+export async function getGroupDeletionStatus(
+  user: JWTPayload,
+  groupId: string
+): Promise<GroupsResult<GroupDeletionStatus>> {
+  const groupResult = await getGroupById(groupId);
+  if (!groupResult.ok) {
+    return groupResult;
+  }
+
+  return {
+    ok: true,
+    data: {
+      canDelete: canUserDeleteGroup(user, groupResult.data),
+      usages: await groupsStorage.getGroupUsage(groupId),
+    },
+  };
 }
 
 export async function listGroups(): Promise<GroupWithCounts[]> {
@@ -136,6 +170,8 @@ export async function ensureUserCanViewGroupId(
 
 export const GroupsAccessService = {
   canUserAccessGroup,
+  canUserDeleteGroup,
+  getGroupDeletionStatus,
   canUserViewGroup,
   ensureUserCanAccessGroupId,
   ensureUserCanViewGroupId,

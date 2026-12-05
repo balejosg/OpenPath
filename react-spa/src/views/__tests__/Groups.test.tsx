@@ -104,17 +104,14 @@ describe('Groups view', () => {
     await screen.findByText('grupo-1');
     fireEvent.click(screen.getByRole('button', { name: /\+\s*new\s*group/i }));
 
-    fireEvent.change(screen.getByPlaceholderText('E.g. elementary-group'), {
-      target: { value: 'grupo-primaria' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('Group description...'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Primaria A' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create Group' }));
 
     await waitFor(() => {
       expect(mockCreateGroup).toHaveBeenCalledWith({
-        name: 'grupo-primaria',
+        name: 'primaria-a',
         displayName: 'Primaria A',
       });
     });

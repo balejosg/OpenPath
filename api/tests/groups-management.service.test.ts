@@ -121,6 +121,7 @@ await describe('groups management service', async () => {
           blockedSubdomainCount: 0,
           blockedPathCount: 0,
         }),
+      getGroupUsage: () => Promise.resolve([]),
       publishWhitelistChanged: (groupId) => {
         calls.push(`publishWhitelistChanged:${groupId}`);
       },
@@ -159,6 +160,7 @@ await describe('groups management service', async () => {
           blockedSubdomainCount: 0,
           blockedPathCount: 0,
         }),
+      getGroupUsage: () => Promise.resolve([]),
       publishWhitelistChanged: (groupId) => {
         calls.push(`publishWhitelistChanged:${groupId}`);
       },
@@ -170,6 +172,48 @@ await describe('groups management service', async () => {
 
     assert.deepEqual(result, { ok: true, data: { deleted: false } });
     assert.deepEqual(calls, ['deleteGroup']);
+  });
+
+  await test('refuses to delete a group still used by classrooms and names them', async () => {
+    const calls: string[] = [];
+    const result = await deleteGroup('group-in-use', {
+      deleteGroup: () => {
+        calls.push('deleteGroup');
+        return Promise.resolve(true);
+      },
+      getGroupById: () =>
+        Promise.resolve({
+          id: 'group-in-use',
+          name: 'group-in-use',
+          displayName: 'Group In Use',
+          enabled: true,
+          visibility: 'private',
+          ownerUserId: 'teacher-1',
+          createdAt: '2026-05-16T00:00:00.000Z',
+          updatedAt: '2026-05-16T00:00:00.000Z',
+          whitelistCount: 0,
+          blockedSubdomainCount: 0,
+          blockedPathCount: 0,
+        }),
+      getGroupUsage: () =>
+        Promise.resolve([
+          { classroomId: 'c1', classroomName: 'Aula 3', reasons: ['default', 'schedule'] },
+          { classroomId: 'c2', classroomName: 'Informática 2', reasons: ['active'] },
+        ]),
+      publishWhitelistChanged: (groupId) => {
+        calls.push(`publishWhitelistChanged:${groupId}`);
+      },
+      removeGroupFromAllRoles: (groupId) => {
+        calls.push(`removeGroupFromAllRoles:${groupId}`);
+        return Promise.resolve(1);
+      },
+    });
+
+    assert.ok(!result.ok);
+    assert.equal(result.error.code, 'CONFLICT');
+    assert.match(result.error.message, /Aula 3 \(default group, schedule\)/);
+    assert.match(result.error.message, /Informática 2 \(active group\)/);
+    assert.deepEqual(calls, []);
   });
 
   await test('publishes clone events after the transaction commits', async () => {

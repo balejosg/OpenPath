@@ -45,11 +45,9 @@ const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => 
         isOpen={viewModel.showNewModal}
         saving={viewModel.saving}
         name={viewModel.newGroupName}
-        description={viewModel.newGroupDescription}
         error={viewModel.newGroupError}
         onClose={viewModel.closeNewModal}
         onNameChange={viewModel.handleNewGroupNameChange}
-        onDescriptionChange={viewModel.setNewGroupDescription}
         onCreate={() => {
           void viewModel.handleCreateGroup();
         }}
@@ -59,11 +57,9 @@ const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => 
         isOpen={viewModel.showCloneModal}
         cloneSource={viewModel.cloneSource}
         saving={viewModel.saving}
-        name={viewModel.cloneName}
         displayName={viewModel.cloneDisplayName}
         error={viewModel.cloneError}
         onClose={viewModel.closeCloneModal}
-        onNameChange={viewModel.handleCloneNameChange}
         onDisplayNameChange={viewModel.handleCloneDisplayNameChange}
         onClone={() => {
           void viewModel.handleCloneGroup();

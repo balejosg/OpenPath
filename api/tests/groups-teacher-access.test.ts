@@ -176,4 +176,108 @@ await describe('Groups Router - teacher access control', { timeout: 30000 }, asy
       assert.strictEqual(exportAllResp.status, 403);
     });
   });
+
+  await describe('Teacher group deletion', async () => {
+    async function teacherCreatesGroup(token: string, prefix: string): Promise<string> {
+      const response = await getHarness().trpcMutate(
+        'groups.create',
+        { name: uniqueGroupName(prefix), displayName: `Grupo ${prefix}` },
+        bearerAuth(token)
+      );
+      assertStatus(response, 200);
+      const { data } = (await parseTRPC(response)) as { data?: { id: string } };
+      assert.ok(data?.id);
+      return data.id;
+    }
+
+    await test('lets a teacher delete a group they created', async () => {
+      const teacherToken = (await getHarness().createTeacherSession([])).accessToken;
+      const groupId = await teacherCreatesGroup(teacherToken, 'own-delete');
+
+      const statusResp = await getHarness().trpcQuery(
+        'groups.deletionStatus',
+        { id: groupId },
+        bearerAuth(teacherToken)
+      );
+      assertStatus(statusResp, 200);
+      const { data: status } = (await parseTRPC(statusResp)) as {
+        data?: { canDelete: boolean; usages: unknown[] };
+      };
+      assert.deepStrictEqual(status, { canDelete: true, usages: [] });
+
+      const deleteResp = await getHarness().trpcMutate(
+        'groups.delete',
+        { id: groupId },
+        bearerAuth(teacherToken)
+      );
+      assertStatus(deleteResp, 200);
+      const { data } = (await parseTRPC(deleteResp)) as { data?: { deleted: boolean } };
+      assert.strictEqual(data?.deleted, true);
+    });
+
+    await test('forbids a teacher from deleting an assigned group they did not create', async () => {
+      const assignedGroupId = (
+        await getHarness().createGroup({ name: uniqueGroupName('assigned-not-owned') })
+      ).id;
+      const teacherToken = (await getHarness().createTeacherSession([assignedGroupId])).accessToken;
+
+      const statusResp = await getHarness().trpcQuery(
+        'groups.deletionStatus',
+        { id: assignedGroupId },
+        bearerAuth(teacherToken)
+      );
+      assertStatus(statusResp, 200);
+      const { data: status } = (await parseTRPC(statusResp)) as {
+        data?: { canDelete: boolean };
+      };
+      assert.strictEqual(status?.canDelete, false);
+
+      const deleteResp = await getHarness().trpcMutate(
+        'groups.delete',
+        { id: assignedGroupId },
+        bearerAuth(teacherToken)
+      );
+      assert.strictEqual(deleteResp.status, 403);
+    });
+
+    await test('blocks deleting a group still used by a classroom and names the classroom', async () => {
+      const teacherToken = (await getHarness().createTeacherSession([])).accessToken;
+      const groupId = await teacherCreatesGroup(teacherToken, 'in-use');
+      const classroomName = `Aula en uso ${TEST_RUN_ID}`;
+
+      const classroomResp = await getHarness().trpcMutate(
+        'classrooms.create',
+        { name: classroomName, displayName: classroomName, defaultGroupId: groupId },
+        bearerAuth(getHarness().adminToken)
+      );
+      assert.ok([200, 201].includes(classroomResp.status));
+
+      const statusResp = await getHarness().trpcQuery(
+        'groups.deletionStatus',
+        { id: groupId },
+        bearerAuth(teacherToken)
+      );
+      assertStatus(statusResp, 200);
+      const { data: status } = (await parseTRPC(statusResp)) as {
+        data?: {
+          canDelete: boolean;
+          usages: { classroomName: string; reasons: string[] }[];
+        };
+      };
+      assert.strictEqual(status?.canDelete, true);
+      assert.deepStrictEqual(
+        status.usages.map((usage) => [usage.classroomName, usage.reasons]),
+        [[classroomName, ['default']]]
+      );
+
+      const deleteResp = await getHarness().trpcMutate(
+        'groups.delete',
+        { id: groupId },
+        bearerAuth(teacherToken)
+      );
+      assert.strictEqual(deleteResp.status, 409);
+      const body = (await deleteResp.json()) as { error?: { message?: string } };
+      assert.match(body.error?.message ?? '', new RegExp(classroomName));
+    });
+  });
 });

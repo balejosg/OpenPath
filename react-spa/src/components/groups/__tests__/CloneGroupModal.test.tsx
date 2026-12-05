@@ -4,7 +4,6 @@ import { CloneGroupModal } from '../CloneGroupModal';
 
 describe('CloneGroupModal', () => {
   it('renders the selected source and forwards edits and clone action', () => {
-    const onNameChange = vi.fn();
     const onDisplayNameChange = vi.fn();
     const onClone = vi.fn();
 
@@ -25,25 +24,19 @@ describe('CloneGroupModal', () => {
           visibility: 'instance_public',
         }}
         saving={false}
-        name="biblioteca-copia"
         displayName="Biblioteca Copia"
         error=""
         onClose={vi.fn()}
-        onNameChange={onNameChange}
         onDisplayNameChange={onDisplayNameChange}
         onClone={onClone}
       />
     );
 
-    fireEvent.change(screen.getByPlaceholderText('E.g. primary-policy'), {
-      target: { value: 'biblioteca-aula' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('Policy description...'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Biblioteca Aula' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
 
-    expect(onNameChange).toHaveBeenCalledWith('biblioteca-aula');
     expect(onDisplayNameChange).toHaveBeenCalledWith('Biblioteca Aula');
     expect(onClone).toHaveBeenCalled();
   });

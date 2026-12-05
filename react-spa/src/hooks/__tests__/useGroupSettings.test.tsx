@@ -4,6 +4,8 @@ import { useGroupSettings } from '../useGroupSettings';
 
 const mockRefetch = vi.fn().mockResolvedValue(undefined);
 const mockUpdate = vi.fn();
+const mockDeletionStatus = vi.fn();
+const mockDelete = vi.fn();
 const groupById = new Map([
   [
     'group-1',
@@ -22,13 +24,21 @@ vi.mock('../useAllowedGroups', () => ({
 }));
 
 vi.mock('../../lib/trpc', () => ({
-  trpc: { groups: { update: { mutate: (input: unknown): unknown => mockUpdate(input) } } },
+  trpc: {
+    groups: {
+      update: { mutate: (input: unknown): unknown => mockUpdate(input) },
+      deletionStatus: { query: (input: unknown): unknown => mockDeletionStatus(input) },
+      delete: { mutate: (input: unknown): unknown => mockDelete(input) },
+    },
+  },
 }));
 
 describe('useGroupSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUpdate.mockResolvedValue(undefined);
+    mockDeletionStatus.mockResolvedValue({ canDelete: true, usages: [] });
+    mockDelete.mockResolvedValue({ deleted: true });
   });
 
   it('exposes metadata from the allowed groups cache when active', () => {
@@ -82,5 +92,80 @@ describe('useGroupSettings', () => {
       expect(result.current.error).toBe('Review the group settings before saving.')
     );
     expect(result.current.isOpen).toBe(true);
+  });
+
+  it('loads the deletion status when opened', async () => {
+    mockDeletionStatus.mockResolvedValueOnce({
+      canDelete: true,
+      usages: [{ classroomId: 'c1', classroomName: 'Aula 3', reasons: ['default'] }],
+    });
+    const { result } = renderHook(() => useGroupSettings({ groupId: 'group-1', active: true }));
+
+    act(() => result.current.open());
+
+    await waitFor(() =>
+      expect(result.current.deletion).toEqual({
+        kind: 'ready',
+        canDelete: true,
+        usages: [{ classroomId: 'c1', classroomName: 'Aula 3', reasons: ['default'] }],
+      })
+    );
+    expect(mockDeletionStatus).toHaveBeenCalledWith({ id: 'group-1' });
+  });
+
+  it('hides deletion when the status cannot be loaded', async () => {
+    mockDeletionStatus.mockRejectedValueOnce(new Error('not found'));
+    const { result } = renderHook(() => useGroupSettings({ groupId: 'group-1', active: true }));
+
+    act(() => result.current.open());
+
+    await waitFor(() => expect(result.current.deletion).toEqual({ kind: 'unavailable' }));
+  });
+
+  it('deletes the group, refetches, closes and notifies the caller', async () => {
+    const onDeleted = vi.fn();
+    const { result } = renderHook(() =>
+      useGroupSettings({ groupId: 'group-1', active: true, onDeleted })
+    );
+
+    act(() => result.current.open());
+    await act(async () => {
+      await result.current.deleteGroup();
+    });
+
+    expect(mockDelete).toHaveBeenCalledWith({ id: 'group-1' });
+    expect(mockRefetch).toHaveBeenCalled();
+    expect(result.current.isOpen).toBe(false);
+    expect(onDeleted).toHaveBeenCalled();
+  });
+
+  it('reports in-use and reloads the usages when the server refuses the delete', async () => {
+    mockDelete.mockRejectedValueOnce({ data: { code: 'CONFLICT' } });
+    const onDeleted = vi.fn();
+    const { result } = renderHook(() =>
+      useGroupSettings({ groupId: 'group-1', active: true, onDeleted })
+    );
+
+    act(() => result.current.open());
+    await act(async () => {
+      await result.current.deleteGroup();
+    });
+
+    expect(result.current.deleteError).toBe('in-use');
+    expect(result.current.isOpen).toBe(true);
+    expect(onDeleted).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockDeletionStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('reports forbidden when the user did not create the group', async () => {
+    mockDelete.mockRejectedValueOnce({ data: { code: 'FORBIDDEN' } });
+    const { result } = renderHook(() => useGroupSettings({ groupId: 'group-1', active: true }));
+
+    act(() => result.current.open());
+    await act(async () => {
+      await result.current.deleteGroup();
+    });
+
+    expect(result.current.deleteError).toBe('forbidden');
   });
 });

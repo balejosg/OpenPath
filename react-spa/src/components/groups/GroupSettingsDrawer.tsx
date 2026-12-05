@@ -4,6 +4,7 @@ import type { GroupVisibility } from '@openpath/shared';
 import { Button } from '../ui/Button';
 import { useT } from '../../i18n/product-i18n';
 import { GroupSettingsForm } from './GroupSettingsForm';
+import type { GroupDeleteError, GroupDeletionState } from '../../hooks/useGroupSettings';
 
 export interface GroupSettingsDrawerProps {
   isOpen: boolean;
@@ -19,6 +20,10 @@ export interface GroupSettingsDrawerProps {
   onStatusChange: (value: 'Active' | 'Inactive') => void;
   onVisibilityChange: (value: GroupVisibility) => void;
   onSave: () => void;
+  deletion?: GroupDeletionState;
+  deleting?: boolean;
+  deleteError?: GroupDeleteError | null;
+  onDelete?: () => void;
 }
 
 export function GroupSettingsDrawer({
@@ -35,6 +40,10 @@ export function GroupSettingsDrawer({
   onStatusChange,
   onVisibilityChange,
   onSave,
+  deletion,
+  deleting,
+  deleteError,
+  onDelete,
 }: GroupSettingsDrawerProps) {
   const t = useT();
   if (!isOpen) return null;
@@ -76,6 +85,10 @@ export function GroupSettingsDrawer({
             onVisibilityChange={onVisibilityChange}
             onSave={onSave}
             onCancel={onClose}
+            deletion={deletion}
+            deleting={deleting}
+            deleteError={deleteError}
+            onDelete={onDelete}
           />
         </div>
       </div>

@@ -12,6 +12,7 @@ export interface GroupsManagementDependencies {
   exportGroup: typeof groupsStorage.exportGroup;
   getGroupById: typeof groupsStorage.getGroupById;
   getGroupMetaByName: typeof groupsStorage.getGroupMetaByName;
+  getGroupUsage: typeof groupsStorage.getGroupUsage;
   getStats: typeof groupsStorage.getStats;
   getSystemStatus: typeof groupsStorage.getSystemStatus;
   publishAllWhitelistsChanged: () => void;
@@ -31,6 +32,7 @@ export const defaultManagementDependencies: GroupsManagementDependencies = {
   exportGroup: groupsStorage.exportGroup,
   getGroupById: groupsStorage.getGroupById,
   getGroupMetaByName: groupsStorage.getGroupMetaByName,
+  getGroupUsage: groupsStorage.getGroupUsage,
   getStats: groupsStorage.getStats,
   getSystemStatus: groupsStorage.getSystemStatus,
   publishAllWhitelistsChanged:

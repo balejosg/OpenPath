@@ -14,6 +14,27 @@ interface UseGroupsViewModelActionsOptions {
   onNavigateToRules: (group: { id: string; name: string; readOnly?: boolean }) => void;
 }
 
+const MAX_SLUG_ATTEMPTS = 20;
+
+/**
+ * Creates a group whose internal identifier (slug) is derived from its name.
+ * Identifiers are unique across the instance, so on a collision retry with
+ * "-2", "-3", ... instead of asking the user to invent another identifier.
+ */
+async function createGroupWithAvailableSlug(baseSlug: string, displayName: string) {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_SLUG_ATTEMPTS; attempt += 1) {
+    const name = attempt === 1 ? baseSlug : `${baseSlug}-${String(attempt)}`;
+    try {
+      return await trpc.groups.create.mutate({ name, displayName });
+    } catch (err) {
+      if (!isDuplicateError(err)) throw err;
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
 export function useGroupsViewModelActions({
   state,
   data,
@@ -25,35 +46,24 @@ export function useGroupsViewModelActions({
       return;
     }
 
-    const slug = sanitizeSlug(state.newGroupName, { maxLength: 100, allowUnderscore: true });
-    if (!slug) {
-      state.setNewGroupError('Group slug is invalid');
-      return;
-    }
+    const displayName = state.newGroupName.trim();
+    // The internal identifier is derived from the name; users never type it.
+    const slug =
+      sanitizeSlug(displayName, { maxLength: 90, allowUnderscore: true }) ||
+      `group-${Date.now().toString(36)}`;
 
     try {
       state.setSaving(true);
       state.setNewGroupError('');
-      await trpc.groups.create.mutate({
-        name: slug,
-        displayName: state.newGroupDescription.trim() || state.newGroupName.trim(),
-      });
+      await createGroupWithAvailableSlug(slug, displayName);
       await data.refetchGroups();
       state.setNewGroupName('');
-      state.setNewGroupDescription('');
       state.setShowNewModal(false);
     } catch (err) {
       reportError('Failed to create group:', err);
-      if (isDuplicateError(err)) {
-        state.setNewGroupError(
-          `A group already exists with that identifier (slug): "${slug}". Try "${slug}-2".`
-        );
-        return;
-      }
-
       state.setNewGroupError(
         resolveTrpcErrorMessage(err, {
-          badRequest: 'Review the group name (slug) before creating.',
+          badRequest: 'Review the group name before creating.',
           forbidden: 'You do not have permission to create groups.',
           fallback: 'Unable to create group. Try again.',
         })
@@ -66,15 +76,8 @@ export function useGroupsViewModelActions({
   const handleCloneGroup = async () => {
     if (!state.cloneSource) return;
 
-    const trimmedName = state.cloneName.trim();
-    const sanitizedName = trimmedName
-      ? sanitizeSlug(trimmedName, { maxLength: 100, allowUnderscore: true })
-      : '';
-
-    if (trimmedName && !sanitizedName) {
-      state.setCloneError('Group slug is invalid');
-      return;
-    }
+    const displayName = state.cloneDisplayName.trim();
+    const sanitizedName = sanitizeSlug(displayName, { maxLength: 100, allowUnderscore: true });
 
     try {
       state.setSaving(true);
@@ -83,7 +86,7 @@ export function useGroupsViewModelActions({
       const result = await trpc.groups.clone.mutate({
         sourceGroupId: state.cloneSource.id,
         name: sanitizedName || undefined,
-        displayName: state.cloneDisplayName.trim() || undefined,
+        displayName: displayName || undefined,
       });
 
       await data.refetchGroups();
@@ -93,7 +96,7 @@ export function useGroupsViewModelActions({
 
       onNavigateToRules({
         id: result.id,
-        name: state.cloneDisplayName.trim() || result.name,
+        name: displayName || result.name,
       });
     } catch (err) {
       reportError('Failed to clone group:', err);
@@ -111,7 +114,6 @@ export function useGroupsViewModelActions({
 
   const openNewModal = () => {
     state.setNewGroupName('');
-    state.setNewGroupDescription('');
     state.setNewGroupError('');
     state.setShowNewModal(true);
   };
@@ -127,7 +129,6 @@ export function useGroupsViewModelActions({
     state.setCloneSource(group);
     const baseDisplayName = group.displayName || group.name;
     state.setCloneDisplayName(`${baseDisplayName} Copia`);
-    state.setCloneName(`${group.name}-copia`);
     state.setCloneError('');
     state.setShowCloneModal(true);
   };
@@ -143,11 +144,6 @@ export function useGroupsViewModelActions({
     if (state.newGroupError) state.setNewGroupError('');
   };
 
-  const handleCloneNameChange = (value: string) => {
-    state.setCloneName(value);
-    if (state.cloneError) state.setCloneError('');
-  };
-
   const handleCloneDisplayNameChange = (value: string) => {
     state.setCloneDisplayName(value);
     if (state.cloneError) state.setCloneError('');
@@ -161,7 +157,6 @@ export function useGroupsViewModelActions({
     openCloneModal,
     closeCloneModal,
     handleNewGroupNameChange,
-    handleCloneNameChange,
     handleCloneDisplayNameChange,
   };
 }

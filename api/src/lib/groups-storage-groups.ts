@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
-import { eq } from 'drizzle-orm';
-import { db, whitelistGroups, whitelistRules } from '../db/index.js';
+import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { classrooms, db, schedules, whitelistGroups, whitelistRules } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import { logger } from './logger.js';
@@ -9,6 +9,8 @@ import {
   dbGroupToMeta,
   type GroupMeta,
   type GroupStats,
+  type GroupUsage,
+  type GroupUsageReason,
   type GroupVisibility,
   type GroupWithCounts,
   type SystemStatus,
@@ -141,6 +143,66 @@ export async function deleteGroup(id: string): Promise<boolean> {
     logger.debug('Deleted group', { id });
   }
   return deleted;
+}
+
+/**
+ * Classrooms that still depend on a group: as their default group, as the
+ * manually applied (active) group, or through a weekly or not-yet-finished
+ * one-off schedule. Finished one-off schedules do not count.
+ */
+export async function getGroupUsage(
+  groupId: string,
+  now: Date = new Date()
+): Promise<GroupUsage[]> {
+  const classroomRows = await db
+    .select({
+      id: classrooms.id,
+      displayName: classrooms.displayName,
+      name: classrooms.name,
+      defaultGroupId: classrooms.defaultGroupId,
+      activeGroupId: classrooms.activeGroupId,
+    })
+    .from(classrooms)
+    .where(or(eq(classrooms.defaultGroupId, groupId), eq(classrooms.activeGroupId, groupId)));
+
+  const scheduleRows = await db
+    .select({
+      id: classrooms.id,
+      displayName: classrooms.displayName,
+      name: classrooms.name,
+    })
+    .from(schedules)
+    .innerJoin(classrooms, eq(schedules.classroomId, classrooms.id))
+    .where(
+      and(eq(schedules.groupId, groupId), or(isNull(schedules.endAt), gt(schedules.endAt, now)))
+    );
+
+  const byClassroom = new Map<string, GroupUsage>();
+  const add = (
+    row: { id: string; displayName: string; name: string },
+    reason: GroupUsageReason
+  ): void => {
+    const existing = byClassroom.get(row.id);
+    if (existing) {
+      if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
+      return;
+    }
+    byClassroom.set(row.id, {
+      classroomId: row.id,
+      classroomName: row.displayName || row.name,
+      reasons: [reason],
+    });
+  };
+
+  for (const row of classroomRows) {
+    if (row.defaultGroupId === groupId) add(row, 'default');
+    if (row.activeGroupId === groupId) add(row, 'active');
+  }
+  for (const row of scheduleRows) {
+    add(row, 'schedule');
+  }
+
+  return [...byClassroom.values()].sort((a, b) => a.classroomName.localeCompare(b.classroomName));
 }
 
 export async function getStats(): Promise<GroupStats> {

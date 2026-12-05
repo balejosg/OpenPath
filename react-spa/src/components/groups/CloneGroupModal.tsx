@@ -7,11 +7,9 @@ interface CloneGroupModalProps {
   isOpen: boolean;
   cloneSource: LibraryGroup | null;
   saving: boolean;
-  name: string;
   displayName: string;
   error: string;
   onClose: () => void;
-  onNameChange: (value: string) => void;
   onDisplayNameChange: (value: string) => void;
   onClone: () => void;
 }
@@ -20,11 +18,9 @@ export function CloneGroupModal({
   isOpen,
   cloneSource,
   saving,
-  name,
   displayName,
   error,
   onClose,
-  onNameChange,
   onDisplayNameChange,
   onClone,
 }: CloneGroupModalProps) {
@@ -40,28 +36,19 @@ export function CloneGroupModal({
     >
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label
+            htmlFor="clone-group-name"
+            className="block text-sm font-medium text-slate-700 mb-1"
+          >
             {t('groups.cloneModal.nameLabel')}
           </label>
           <input
+            id="clone-group-name"
             type="text"
             placeholder={t('groups.cloneModal.namePlaceholder')}
-            value={name}
-            onChange={(event) => onNameChange(event.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-          />
-          <p className="text-xs text-slate-500 mt-1">{t('groups.cloneModal.nameHint')}</p>
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
-            {t('groups.cloneModal.descriptionLabel')}
-          </label>
-          <textarea
-            placeholder={t('groups.cloneModal.descriptionPlaceholder')}
             value={displayName}
             onChange={(event) => onDisplayNameChange(event.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none h-20 resize-none"
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
           />
         </div>
 

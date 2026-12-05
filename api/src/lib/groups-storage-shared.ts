@@ -34,6 +34,16 @@ export interface GroupMeta {
   updatedAt: Date;
 }
 
+/** Why a classroom still depends on a group (blocks deleting the group). */
+export type GroupUsageReason = 'default' | 'active' | 'schedule';
+
+/** A classroom that still depends on a group. */
+export interface GroupUsage {
+  classroomId: string;
+  classroomName: string;
+  reasons: GroupUsageReason[];
+}
+
 /** Rule in API format */
 export interface Rule {
   id: string;

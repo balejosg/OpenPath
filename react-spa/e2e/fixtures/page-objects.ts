@@ -233,10 +233,9 @@ export class GroupsPage {
     await group.getByRole('button', { name: /Gestionar dominios|Manage domains/i }).click();
   }
 
-  async createGroup(name: string, description: string) {
+  async createGroup(name: string) {
     await this.newGroupButton.click();
     await this.page.getByLabel(/Nombre/i).fill(name);
-    await this.page.getByLabel(/Descripción/i).fill(description);
     await this.page.getByRole('button', { name: /Crear|Guardar/i }).click();
   }
 }

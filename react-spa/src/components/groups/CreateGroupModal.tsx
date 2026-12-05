@@ -6,11 +6,9 @@ interface CreateGroupModalProps {
   isOpen: boolean;
   saving: boolean;
   name: string;
-  description: string;
   error: string;
   onClose: () => void;
   onNameChange: (value: string) => void;
-  onDescriptionChange: (value: string) => void;
   onCreate: () => void;
 }
 
@@ -18,11 +16,9 @@ export function CreateGroupModal({
   isOpen,
   saving,
   name,
-  description,
   error,
   onClose,
   onNameChange,
-  onDescriptionChange,
   onCreate,
 }: CreateGroupModalProps) {
   const t = useT();
@@ -35,10 +31,14 @@ export function CreateGroupModal({
     >
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label
+            htmlFor="create-group-name"
+            className="block text-sm font-medium text-slate-700 mb-1"
+          >
             {t('groups.createModal.nameLabel')}
           </label>
           <input
+            id="create-group-name"
             type="text"
             placeholder={t('groups.createModal.namePlaceholder')}
             value={name}
@@ -51,17 +51,6 @@ export function CreateGroupModal({
               <AlertCircle size={12} /> {error}
             </p>
           )}
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
-            {t('groups.createModal.descriptionLabel')}
-          </label>
-          <textarea
-            placeholder={t('groups.createModal.descriptionPlaceholder')}
-            value={description}
-            onChange={(event) => onDescriptionChange(event.target.value)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none h-20 resize-none"
-          />
         </div>
         <div className="flex gap-3 pt-2">
           <button

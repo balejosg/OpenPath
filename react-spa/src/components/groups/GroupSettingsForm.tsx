@@ -1,6 +1,8 @@
 import type { GroupVisibility } from '@openpath/shared';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Loader2, Trash2 } from 'lucide-react';
 import { useT } from '../../i18n/product-i18n';
+import type { GroupDeleteError, GroupDeletionState } from '../../hooks/useGroupSettings';
 
 export interface GroupSettingsFormProps {
   saving: boolean;
@@ -14,6 +16,10 @@ export interface GroupSettingsFormProps {
   onVisibilityChange: (value: GroupVisibility) => void;
   onSave: () => void;
   onCancel: () => void;
+  deletion?: GroupDeletionState;
+  deleting?: boolean;
+  deleteError?: GroupDeleteError | null;
+  onDelete?: () => void;
 }
 
 export function GroupSettingsForm({
@@ -28,8 +34,30 @@ export function GroupSettingsForm({
   onVisibilityChange,
   onSave,
   onCancel,
+  deletion,
+  deleting = false,
+  deleteError = null,
+  onDelete,
 }: GroupSettingsFormProps) {
   const t = useT();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const showDeleteSection =
+    onDelete !== undefined && deletion?.kind === 'ready' && deletion.canDelete;
+  const usages = deletion?.kind === 'ready' ? deletion.usages : [];
+  const reasonLabel = (reason: string): string => {
+    if (reason === 'default') return t('groups.delete.reason.default');
+    if (reason === 'active') return t('groups.delete.reason.active');
+    return t('groups.delete.reason.schedule');
+  };
+  const deleteErrorMessage =
+    deleteError === 'in-use'
+      ? t('groups.delete.error.inUse')
+      : deleteError === 'forbidden'
+        ? t('groups.delete.error.forbidden')
+        : deleteError === 'failed'
+          ? t('groups.delete.error.failed')
+          : null;
+
   return (
     <div className="space-y-4">
       {slug && (
@@ -109,6 +137,64 @@ export function GroupSettingsForm({
           {t('common.saveChanges')}
         </button>
       </div>
+      {showDeleteSection && (
+        <div className="mt-6 border-t border-slate-200 pt-4" data-testid="group-delete-section">
+          <h3 className="text-sm font-semibold text-red-700">{t('groups.delete.title')}</h3>
+          {usages.length > 0 ? (
+            <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p>{t('groups.delete.inUseIntro')}</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {usages.map((usage) => (
+                  <li key={usage.classroomId}>
+                    <span className="font-medium">{usage.classroomName}</span>
+                    {' — '}
+                    {usage.reasons.map(reasonLabel).join(', ')}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2">{t('groups.delete.inUseHint')}</p>
+            </div>
+          ) : confirmingDelete ? (
+            <div className="mt-2 space-y-3">
+              <p className="text-sm text-slate-700">{t('groups.delete.confirm')}</p>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={deleting}
+                  className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  onClick={onDelete}
+                  disabled={deleting}
+                  className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {deleting && <Loader2 size={16} className="animate-spin" />}
+                  {t('groups.delete.confirmButton')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="mt-1 text-xs text-slate-500">{t('groups.delete.hint')}</p>
+              <button
+                onClick={() => setConfirmingDelete(true)}
+                className="mt-3 px-4 py-2 border border-red-200 rounded-lg text-red-700 hover:bg-red-50 text-sm font-medium flex items-center gap-2"
+              >
+                <Trash2 size={16} />
+                {t('groups.delete.button')}
+              </button>
+            </>
+          )}
+          {deleteErrorMessage && (
+            <p className="mt-2 text-sm text-red-600 flex items-start gap-2">
+              <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+              <span>{deleteErrorMessage}</span>
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

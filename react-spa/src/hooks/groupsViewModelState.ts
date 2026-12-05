@@ -8,9 +8,7 @@ export function useGroupsViewModelState() {
   const [selectedGroup, setSelectedGroup] = useState<AllowedGroup | null>(null);
   const [cloneSource, setCloneSource] = useState<LibraryGroup | null>(null);
   const [newGroupName, setNewGroupName] = useState('');
-  const [newGroupDescription, setNewGroupDescription] = useState('');
   const [newGroupError, setNewGroupError] = useState('');
-  const [cloneName, setCloneName] = useState('');
   const [cloneDisplayName, setCloneDisplayName] = useState('');
   const [cloneError, setCloneError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,12 +26,8 @@ export function useGroupsViewModelState() {
     setCloneSource,
     newGroupName,
     setNewGroupName,
-    newGroupDescription,
-    setNewGroupDescription,
     newGroupError,
     setNewGroupError,
-    cloneName,
-    setCloneName,
     cloneDisplayName,
     setCloneDisplayName,
     cloneError,

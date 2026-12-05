@@ -58,6 +58,8 @@ vi.mock('../../lib/reportError', () => ({
 
 describe('useGroupsViewModel', () => {
   beforeEach(() => {
+    vi.mocked(trpc.groups.create.mutate).mockClear();
+    vi.mocked(trpc.groups.clone.mutate).mockClear();
     isAdminMock.mockReturnValue(true);
     isTeacherMock.mockReturnValue(false);
   });
@@ -105,11 +107,30 @@ describe('useGroupsViewModel', () => {
     });
 
     expect(result.current.cloneSource?.id).toBe('library-1');
-    expect(result.current.cloneName).toBe('biblioteca-copia');
     expect(result.current.cloneDisplayName).toBe('Biblioteca Copia');
   });
 
-  it('rejects a new group name that sanitizes to an empty slug', async () => {
+  it('keeps spaces in the visible name and derives the identifier from it', async () => {
+    const { result } = renderHookWithQueryClient(() =>
+      useGroupsViewModel({ onNavigateToRules: vi.fn() })
+    );
+
+    act(() => {
+      result.current.setNewGroupName('  1º ESO A  ');
+    });
+
+    await act(async () => {
+      await result.current.handleCreateGroup();
+    });
+
+    expect(trpc.groups.create.mutate).toHaveBeenCalledWith({
+      name: '1o-eso-a',
+      displayName: '1º ESO A',
+    });
+    expect(result.current.newGroupError).toBe('');
+  });
+
+  it('falls back to a generated identifier when the name has no slug characters', async () => {
     const { result } = renderHookWithQueryClient(() =>
       useGroupsViewModel({ onNavigateToRules: vi.fn() })
     );
@@ -122,12 +143,16 @@ describe('useGroupsViewModel', () => {
       await result.current.handleCreateGroup();
     });
 
-    expect(result.current.newGroupError).toBe('Group slug is invalid');
-    expect(trpc.groups.create.mutate).not.toHaveBeenCalled();
+    expect(trpc.groups.create.mutate).toHaveBeenCalledWith({
+      name: expect.stringMatching(/^group-[a-z0-9]+$/) as unknown as string,
+      displayName: '===',
+    });
   });
 
-  it('surfaces a duplicate-slug error when create rejects with CONFLICT', async () => {
-    vi.mocked(trpc.groups.create.mutate).mockRejectedValueOnce({ data: { code: 'CONFLICT' } });
+  it('retries with a numeric suffix when the derived identifier already exists', async () => {
+    vi.mocked(trpc.groups.create.mutate)
+      .mockRejectedValueOnce({ data: { code: 'CONFLICT' } })
+      .mockRejectedValueOnce({ data: { code: 'CONFLICT' } });
 
     const { result } = renderHookWithQueryClient(() =>
       useGroupsViewModel({ onNavigateToRules: vi.fn() })
@@ -141,9 +166,12 @@ describe('useGroupsViewModel', () => {
       await result.current.handleCreateGroup();
     });
 
-    expect(result.current.newGroupError).toBe(
-      'A group already exists with that identifier (slug): "nuevo-grupo". Try "nuevo-grupo-2".'
-    );
+    expect(vi.mocked(trpc.groups.create.mutate).mock.calls.map((call) => call[0])).toEqual([
+      { name: 'nuevo-grupo', displayName: 'Nuevo Grupo' },
+      { name: 'nuevo-grupo-2', displayName: 'Nuevo Grupo' },
+      { name: 'nuevo-grupo-3', displayName: 'Nuevo Grupo' },
+    ]);
+    expect(result.current.newGroupError).toBe('');
   });
 
   it('surfaces a fallback error on create failure and clears it when the name changes', async () => {
@@ -171,7 +199,7 @@ describe('useGroupsViewModel', () => {
     expect(result.current.newGroupError).toBe('');
   });
 
-  it('rejects a clone name that sanitizes to an empty slug', async () => {
+  it('derives the clone identifier from the visible name', async () => {
     mockLibraryList.mockResolvedValueOnce([
       {
         id: 'library-1',
@@ -202,15 +230,18 @@ describe('useGroupsViewModel', () => {
     });
 
     act(() => {
-      result.current.setCloneName('===');
+      result.current.setCloneDisplayName('Biblioteca de 2º');
     });
 
     await act(async () => {
       await result.current.handleCloneGroup();
     });
 
-    expect(result.current.cloneError).toBe('Group slug is invalid');
-    expect(trpc.groups.clone.mutate).not.toHaveBeenCalled();
+    expect(trpc.groups.clone.mutate).toHaveBeenCalledWith({
+      sourceGroupId: 'library-1',
+      name: 'biblioteca-de-2o',
+      displayName: 'Biblioteca de 2º',
+    });
   });
 
   it('surfaces a fallback error on clone failure and clears it as the name fields change', async () => {
@@ -251,13 +282,9 @@ describe('useGroupsViewModel', () => {
     expect(result.current.cloneError).toBe('Unable to clone group. Try again.');
 
     act(() => {
-      result.current.handleCloneNameChange('nuevo-nombre');
-    });
-    expect(result.current.cloneError).toBe('');
-
-    act(() => {
       result.current.handleCloneDisplayNameChange('Nuevo Nombre');
     });
+    expect(result.current.cloneError).toBe('');
     expect(result.current.cloneDisplayName).toBe('Nuevo Nombre');
   });
 

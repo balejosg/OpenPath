@@ -12,7 +12,13 @@ import {
   defaultManagementDependencies,
   type GroupsManagementDependencies,
 } from './groups-management-shared.js';
-import type { GroupVisibility, GroupWithCounts, SystemStatus } from '../lib/groups-storage.js';
+import type {
+  GroupUsage,
+  GroupUsageReason,
+  GroupVisibility,
+  GroupWithCounts,
+  SystemStatus,
+} from '../lib/groups-storage.js';
 
 function sanitizeGroupName(raw: string): string {
   return sanitizeSlug(raw, { maxLength: 100, allowUnderscore: true });
@@ -126,16 +132,39 @@ export async function updateGroup(
   return { ok: true, data: updated };
 }
 
+const USAGE_REASON_LABELS: Record<GroupUsageReason, string> = {
+  default: 'default group',
+  active: 'active group',
+  schedule: 'schedule',
+};
+
+export function describeGroupUsage(usages: readonly GroupUsage[]): string {
+  const parts = usages.map(
+    (usage) =>
+      `${usage.classroomName} (${usage.reasons.map((reason) => USAGE_REASON_LABELS[reason]).join(', ')})`
+  );
+  return `The group is still used by these classrooms: ${parts.join('; ')}. Change the classroom group or remove the schedules first.`;
+}
+
 export async function deleteGroup(
   id: string,
   deps: Pick<
     GroupsManagementDependencies,
-    'deleteGroup' | 'getGroupById' | 'publishWhitelistChanged' | 'removeGroupFromAllRoles'
+    | 'deleteGroup'
+    | 'getGroupById'
+    | 'getGroupUsage'
+    | 'publishWhitelistChanged'
+    | 'removeGroupFromAllRoles'
   > = defaultManagementDependencies
 ): Promise<GroupsResult<{ deleted: boolean }>> {
   const existing = await deps.getGroupById(id);
   if (!existing) {
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Group not found' } };
+  }
+
+  const usages = await deps.getGroupUsage(id);
+  if (usages.length > 0) {
+    return { ok: false, error: { code: 'CONFLICT', message: describeGroupUsage(usages) } };
   }
 
   const dispatcher = DomainEventsService.createDispatcher({

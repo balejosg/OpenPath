@@ -7,11 +7,13 @@
 
 import {
   canUserAccessGroup,
+  canUserDeleteGroup,
   canUserViewGroup,
   ensureUserCanAccessGroupId,
   ensureUserCanViewGroupId,
   getGroupById,
   getGroupByName,
+  getGroupDeletionStatus,
   listGroups,
   listGroupsVisibleToUser,
   listLibraryGroups,
@@ -41,6 +43,7 @@ import {
   setRuleEnabled,
   updateRule,
 } from './groups-rules.service.js';
+export type { GroupDeletionStatus } from './groups-access.service.js';
 export type {
   BulkCreateRulesInput,
   CloneGroupInput,
@@ -70,7 +73,9 @@ export const GroupsService = {
   listGroupsVisibleToUser,
   listLibraryGroups,
   canUserAccessGroup,
+  canUserDeleteGroup,
   canUserViewGroup,
+  getGroupDeletionStatus,
   ensureUserCanAccessGroupId,
   ensureUserCanViewGroupId,
   getGroupById,

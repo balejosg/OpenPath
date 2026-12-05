@@ -40,7 +40,7 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
     onError: toastError,
   });
   const { collection } = viewModel;
-  const settings = useGroupSettings({ groupId, active: !readOnly });
+  const settings = useGroupSettings({ groupId, active: !readOnly, onDeleted: onBack });
 
   return (
     <div
@@ -187,6 +187,12 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
           onVisibilityChange={settings.setVisibility}
           onSave={() => {
             void settings.save();
+          }}
+          deletion={settings.deletion}
+          deleting={settings.deleting}
+          deleteError={settings.deleteError}
+          onDelete={() => {
+            void settings.deleteGroup();
           }}
         />
       )}
