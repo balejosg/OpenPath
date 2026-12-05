@@ -182,6 +182,32 @@ JSON
     chmod 600 "$OPENPATH_DECOMMISSION_DIR/request.json"
 }
 
+@test "refute_grep fails on a missing file and on a match, passes only on a real no-match" {
+    printf 'alpha\n' >"$TEST_TMP_DIR/sample"
+    run refute_grep -q beta "$TEST_TMP_DIR/missing"
+    [ "$status" -ne 0 ]
+    run refute_grep -q alpha "$TEST_TMP_DIR/sample"
+    [ "$status" -ne 0 ]
+    run refute_grep -q beta "$TEST_TMP_DIR/sample"
+    [ "$status" -eq 0 ]
+}
+
+# Asserts that grep finds NO match in an existing file. A bare
+# `if grep ...; then false; fi` also passes when the file is missing (grep exits
+# 2), so the assertion would prove nothing. The file is the last argument.
+refute_grep() {
+    local file="${!#}" rc=0
+    if [ ! -f "$file" ]; then
+        echo "refute_grep: missing file $file" >&2
+        return 1
+    fi
+    grep "$@" >/dev/null || rc=$?
+    if [ "$rc" -ne 1 ]; then
+        echo "refute_grep: unexpected match (or grep error $rc) for: $*" >&2
+        return 1
+    fi
+}
+
 set_apt_codes() {
     printf '%s\n' "$@" >"$TEST_TMP_DIR/apt-codes"
 }
@@ -212,7 +238,7 @@ run_runner() {
     run_runner
     [ "$status" -eq 0 ]
     grep -qF 'uninstall.sh --unattended' "$CALLS_LOG"
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -253,7 +279,8 @@ run_runner() {
     grep -qF 'fake apt failure' "$CALLS_LOG"
     grep -qF "[redacted]" "$CALLS_LOG"
     # Only the Authorization header line may carry the token.
-    if grep '^curl data=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
+    grep '^curl data=' "$CALLS_LOG" >"$TEST_TMP_DIR/selected-lines"
+    refute_grep -qF "$TOKEN" "$TEST_TMP_DIR/selected-lines"
     [[ "$output" != *"$TOKEN"* ]]
 }
 
@@ -301,7 +328,7 @@ print(len(json.loads(line)['error']))")"
     printf '{"attempt": 1, "uninstalled": true, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
     run_runner
     [ "$status" -eq 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -379,14 +406,14 @@ print(len(json.loads(line)['error']))")"
     set_apt_codes lock lock lock lock
     run_runner
     [ "$status" -ne 0 ]
-    if grep -q '^dpkg --purge' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^dpkg --purge' "$CALLS_LOG"
 }
 
 @test "not installed and no uninstall.sh counts as already uninstalled" {
     export DPKG_STATE=absent
     run_runner
     [ "$status" -eq 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
     grep -qF '"phase": "completed"' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -412,7 +439,7 @@ print(len(json.loads(line)['error']))")"
     rm -f "$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
     [ -d "$OPENPATH_DECOMMISSION_DIR" ]
 }
 
@@ -420,13 +447,13 @@ print(len(json.loads(line)['error']))")"
     echo '{"apiUrl": "https://api.example.test", "machineToken": "x"' >"$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
     [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
 
     echo '{"apiUrl":"https://api.example.test","machineToken":"x","commandId":"not-a-uuid"}' >"$OPENPATH_DECOMMISSION_DIR/request.json"
     run_runner
     [ "$status" -ne 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
 }
 
 @test "an overlapping firing exits without running a second purge" {
@@ -435,7 +462,7 @@ print(len(json.loads(line)['error']))")"
     run_runner
     exec 8>&-
     [ "$status" -eq 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
 }
 
 @test "uninstall.sh stops and removes openpath-sse-listener.service" {
@@ -457,8 +484,8 @@ print(len(json.loads(line)['error']))")"
         : >"$CALLS_LOG"
         run_runner
         [ "$status" -ne 0 ]
-        if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
-        if grep -qF '"phase": "completed"' "$CALLS_LOG"; then false; fi
+        refute_grep -q '^apt-get' "$CALLS_LOG"
+        refute_grep -qF '"phase": "completed"' "$CALLS_LOG"
         grep -qF '"phase": "failed"' "$CALLS_LOG"
         grep -qF 'cannot determine package state' "$CALLS_LOG"
         [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
@@ -474,8 +501,8 @@ print(len(json.loads(line)['error']))")"
     done
     PATH="$FAKE_BIN:$TEST_TMP_DIR/core-bin" run "$OPENPATH_DECOMMISSION_DIR/run.sh"
     [ "$status" -ne 0 ]
-    if grep -q '^apt-get' "$CALLS_LOG"; then false; fi
-    if grep -qF '"phase": "completed"' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^apt-get' "$CALLS_LOG"
+    refute_grep -qF '"phase": "completed"' "$CALLS_LOG"
     grep -qF '"phase": "failed"' "$CALLS_LOG"
 }
 
@@ -530,7 +557,7 @@ resolv_nameservers() {
         [ "$call" -lt "$wipe" ]
     done
     # The old public-DNS-only fallback is gone from postrm.
-    if grep -qF 'nameserver 8.8.4.4' "$POSTRM"; then false; fi
+    refute_grep -qF 'nameserver 8.8.4.4' "$POSTRM"
 }
 
 @test "restore links the systemd-resolved stub when resolved runs" {
@@ -675,7 +702,7 @@ assert_staging_absent() {
     [ ! -e "$OPENPATH_DECOMMISSION_DIR/run.sh" ]
     [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.service" ]
     [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
-    if grep -q '^systemctl enable' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^systemctl enable' "$CALLS_LOG"
 }
 
 @test "no directive for HTML body" {
@@ -736,7 +763,8 @@ assert_staging_absent() {
     [ "$output" = "$COMMAND_ID" ]
     grep -qF 'curl url=https://api.example.test/api/machines/client-config redirects=0' "$CALLS_LOG"
     grep -qF "Authorization: Bearer $TOKEN" "$CALLS_LOG"
-    if grep '^curl argv=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
+    grep '^curl argv=' "$CALLS_LOG" >"$TEST_TMP_DIR/selected-lines"
+    refute_grep -qF "$TOKEN" "$TEST_TMP_DIR/selected-lines"
 
     for code in 401 403 404 500 000; do
         export CLIENT_CONFIG_STATUS="$code"
@@ -757,7 +785,7 @@ assert_staging_absent() {
     export CLIENT_CONFIG_BODY="{\"success\":true,\"decommission\":{\"commandId\":\"$COMMAND_ID\"}}"
     lib_run fetch_decommission_directive
     [ -z "$output" ]
-    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^curl' "$CALLS_LOG"
 }
 
 @test "request_decommission stages the runner and enables a persistent timer after the started ack" {
@@ -781,7 +809,8 @@ assert data["commandId"] == sys.argv[3], data
     grep -qF 'curl url=https://api.example.test/api/machines/decommission/ack redirects=0' "$CALLS_LOG"
     grep -qF "curl data={\"commandId\":\"$COMMAND_ID\",\"phase\":\"started\"}" "$CALLS_LOG"
     grep -qF "Authorization: Bearer $TOKEN" "$CALLS_LOG"
-    if grep '^curl argv=' "$CALLS_LOG" | grep -qF "$TOKEN"; then false; fi
+    grep '^curl argv=' "$CALLS_LOG" >"$TEST_TMP_DIR/selected-lines"
+    refute_grep -qF "$TOKEN" "$TEST_TMP_DIR/selected-lines"
 
     # Runner copy.
     [ -x "$OPENPATH_DECOMMISSION_DIR/run.sh" ]
@@ -796,7 +825,7 @@ assert data["commandId"] == sys.argv[3], data
     grep -qxF 'OnBootSec=2min' "$timer"
     grep -qxF 'OnUnitActiveSec=1h' "$timer"
     grep -qxF 'WantedBy=timers.target' "$timer"
-    if grep -q 'systemd-run' "$CALLS_LOG"; then false; fi
+    refute_grep -q 'systemd-run' "$CALLS_LOG"
 
     # Order: ack, then daemon-reload, then enable --now.
     local ack reload enable
@@ -872,7 +901,7 @@ assert data["commandId"] == sys.argv[3], data
     [ "$status" -eq 1 ]
     # Nothing was written through the link and nothing was sent.
     [ -z "$(ls -A "$attacker")" ]
-    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^curl' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
     [ -L "$OPENPATH_DECOMMISSION_DIR" ]
 }
@@ -919,7 +948,7 @@ assert_staging_absent_after_enable_failure() {
     lib_run request_decommission "$COMMAND_ID"
     [ "$status" -eq 1 ]
 
-    if grep -q '^curl' "$CALLS_LOG"; then false; fi
+    refute_grep -q '^curl' "$CALLS_LOG"
     [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
 }
 
@@ -1063,12 +1092,15 @@ assert_staging_absent_after_enable_failure() {
     local name
     for name in decommission-openpath.service decommission-openpath.timer; do
         [[ "$name" != openpath-* ]]
-        if grep -qF "$name" "$postrm"; then false; fi
-        if grep -qF "$name" "$uninstall"; then false; fi
+        refute_grep -qF "$name" "$postrm"
+        refute_grep -qF "$name" "$uninstall"
     done
     # Cleanup removes units by exact name: no glob over systemd units, and no
     # glob that could swallow /var/lib/openpath-decommission.
-    if grep -E 'rm .*/etc/systemd/system/[^ ]*\*' "$postrm" "$uninstall"; then false; fi
-    if grep -E 'rm .*/var/lib/openpath[^ /]*\*' "$postrm" "$uninstall"; then false; fi
-    if grep -E 'rm .*/var/lib/openpath-' "$postrm" "$uninstall"; then false; fi
+    refute_grep -E 'rm .*/etc/systemd/system/[^ ]*\*' "$postrm"
+    refute_grep -E 'rm .*/etc/systemd/system/[^ ]*\*' "$uninstall"
+    refute_grep -E 'rm .*/var/lib/openpath[^ /]*\*' "$postrm"
+    refute_grep -E 'rm .*/var/lib/openpath[^ /]*\*' "$uninstall"
+    refute_grep -E 'rm .*/var/lib/openpath-' "$postrm"
+    refute_grep -E 'rm .*/var/lib/openpath-' "$uninstall"
 }
