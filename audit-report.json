@@ -972,10 +972,24 @@
           },
           "range": ">=9.0.0 <13.0.7"
         },
+        {
+          "source": 1251594,
+          "name": "glob",
+          "dependency": "glob",
+          "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+          "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g",
+          "severity": "moderate",
+          "cwe": ["CWE-20", "CWE-693"],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=14.0.5"
+        },
         "minimatch"
       ],
       "effects": ["swagger-jsdoc", "test-exclude"],
-      "range": "9.0.0 - 13.0.7",
+      "range": "<=14.0.5",
       "nodes": ["node_modules/glob", "node_modules/test-exclude/node_modules/glob"],
       "fixAvailable": {
         "name": "c8",
