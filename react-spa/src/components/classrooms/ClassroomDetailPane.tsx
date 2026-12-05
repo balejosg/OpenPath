@@ -53,6 +53,10 @@ interface ClassroomDetailPaneProps {
     groupId: string | null
   ) => void | Promise<void>;
   onDeleteExemption: (machineId: string) => void | Promise<void>;
+  onRequestDecommission: (machineId: string) => void | Promise<void>;
+  onCancelDecommission: (machineId: string) => void | Promise<void>;
+  onForgetMachine: (machineId: string) => void | Promise<void>;
+  removalMutating: boolean;
   onOpenScheduleCreate: (dayOfWeek?: number, startTime?: string) => void;
   onOpenScheduleEdit: (schedule: ScheduleWithPermissions) => void;
   onRequestScheduleDelete: (schedule: ScheduleWithPermissions) => void;
@@ -92,6 +96,10 @@ export default function ClassroomDetailPane({
   onCreateExemption,
   onCreateOperationalExemption,
   onDeleteExemption,
+  onRequestDecommission,
+  onCancelDecommission,
+  onForgetMachine,
+  removalMutating,
   onOpenScheduleCreate,
   onOpenScheduleEdit,
   onRequestScheduleDelete,
@@ -201,6 +209,10 @@ export default function ClassroomDetailPane({
             onCreateExemption={onCreateExemption}
             onCreateOperationalExemption={onCreateOperationalExemption}
             onDeleteExemption={onDeleteExemption}
+            onRequestDecommission={onRequestDecommission}
+            onCancelDecommission={onCancelDecommission}
+            onForgetMachine={onForgetMachine}
+            removalMutating={removalMutating}
           />
         </section>
 

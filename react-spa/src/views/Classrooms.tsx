@@ -118,6 +118,10 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     handleCreateExemption,
     handleCreateOperationalExemption,
     handleDeleteExemption,
+    handleRequestDecommission,
+    handleCancelDecommission,
+    handleForgetMachine,
+    removalMutating,
     loadingExemptions,
     sortedOneOffSchedules,
     enrollModal,
@@ -183,6 +187,10 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           onCreateExemption={handleCreateExemption}
           onCreateOperationalExemption={handleCreateOperationalExemption}
           onDeleteExemption={handleDeleteExemption}
+          onRequestDecommission={handleRequestDecommission}
+          onCancelDecommission={handleCancelDecommission}
+          onForgetMachine={handleForgetMachine}
+          removalMutating={removalMutating}
           onOpenScheduleCreate={openScheduleCreate}
           onOpenScheduleEdit={openScheduleEdit}
           onRequestScheduleDelete={requestScheduleDelete}

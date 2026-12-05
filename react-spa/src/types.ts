@@ -56,6 +56,17 @@ export interface Classroom {
       targetCount: number;
       lastCheckedAt?: string;
     } | null;
+    // Remote-uninstall (decommission) progress. Mirrors MachineDecommissionStatus
+    // in @openpath/shared (inline copy — never import runtime values from the
+    // shared barrel into react-spa).
+    decommission?: {
+      state: 'pending' | 'started' | 'failed';
+      requestedAt: string;
+      startedAt: string | null;
+      attempt: number | null;
+      failedAt: string | null;
+      lastError: string | null;
+    } | null;
   }[];
 }
 

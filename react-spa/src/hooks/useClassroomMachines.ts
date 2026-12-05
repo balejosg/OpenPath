@@ -4,6 +4,7 @@ import { getAuthTokenForHeader } from '../lib/auth-storage';
 import { reportError } from '../lib/reportError';
 import { useClipboard } from './useClipboard';
 import { useClassroomExemptions } from './useClassroomExemptions';
+import { useClassroomMachineRemoval } from './useClassroomMachineRemoval';
 import { useT } from '../i18n/product-i18n';
 
 export function findActiveSchedule(params: {
@@ -157,6 +158,9 @@ export function useClassroomMachines(params: {
     refetchClassrooms,
   });
 
+  const { requestDecommission, cancelDecommission, forgetMachine, removalMutating, removalError } =
+    useClassroomMachineRemoval(selectedClassroom, refetchClassrooms);
+
   const openEnrollModal = useCallback(async () => {
     setLoadingToken(true);
     try {
@@ -222,10 +226,15 @@ export function useClassroomMachines(params: {
     activeSchedule,
     exemptionByMachineId,
     exemptionMutating,
-    exemptionsError,
+    // Removal failures share the machines-card error banner.
+    exemptionsError: exemptionsError ?? removalError,
     handleCreateExemption,
     handleCreateOperationalExemption,
     handleDeleteExemption,
+    handleRequestDecommission: requestDecommission,
+    handleCancelDecommission: cancelDecommission,
+    handleForgetMachine: forgetMachine,
+    removalMutating,
     loadingExemptions,
     sortedOneOffSchedules,
     enrollModal: {

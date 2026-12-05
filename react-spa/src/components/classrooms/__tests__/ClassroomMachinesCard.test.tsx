@@ -68,6 +68,10 @@ function buildProps(overrides: Partial<React.ComponentProps<typeof ClassroomMach
     >['onCreateExemption'],
     onCreateOperationalExemption: vi.fn(),
     onDeleteExemption: vi.fn(),
+    onRequestDecommission: vi.fn(),
+    onCancelDecommission: vi.fn(),
+    onForgetMachine: vi.fn(),
+    removalMutating: false,
     ...overrides,
   };
 }
@@ -308,5 +312,87 @@ describe('ClassroomMachinesCard', () => {
     expect(label).not.toHaveAttribute('title');
     // machine-2 sent no firefoxRegistration (old agent): no Firefox line at all.
     expect(screen.getAllByText(/Firefox extension:/)).toHaveLength(1);
+  });
+
+  describe('machine removal', () => {
+    const decommission = (
+      overrides: Partial<NonNullable<NonNullable<Classroom['machines']>[number]['decommission']>>
+    ) => ({
+      state: 'pending' as const,
+      requestedAt: '2026-12-05T10:00:00.000Z',
+      startedAt: null,
+      attempt: null,
+      failedAt: null,
+      lastError: null,
+      ...overrides,
+    });
+
+    const withDecommission = (
+      value: ReturnType<typeof decommission> | null
+    ): Partial<React.ComponentProps<typeof ClassroomMachinesCard>> => {
+      const classroom = buildClassroom();
+      classroom.machines = classroom.machines?.map((m) =>
+        m.id === 'machine-1' ? { ...m, decommission: value } : m
+      );
+      return { classroom, exemptionByMachineId: new Map() };
+    };
+
+    it('opens the dialog from Remove PC and forwards the choice', () => {
+      const props = buildProps(withDecommission(null));
+      render(<ClassroomMachinesCard {...props} />);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Remove PC' })[0]);
+      fireEvent.click(screen.getByRole('radio', { name: /remove without uninstalling/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+      expect(props.onForgetMachine).toHaveBeenCalledWith('machine-1');
+    });
+
+    it('pending shows Cancel and forget, and Cancel calls onCancelDecommission', () => {
+      const props = buildProps(withDecommission(decommission({ state: 'pending' })));
+      render(<ClassroomMachinesCard {...props} />);
+      expect(screen.getByText(/Uninstall pending since/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(props.onCancelDecommission).toHaveBeenCalledWith('machine-1');
+      expect(screen.getAllByRole('button', { name: 'Remove without uninstalling' })).toHaveLength(
+        1
+      );
+    });
+
+    it('started hides Cancel and shows attempt n/5 with lastError', () => {
+      const props = buildProps(
+        withDecommission(decommission({ state: 'started', attempt: 2, lastError: 'access denied' }))
+      );
+      render(<ClassroomMachinesCard {...props} />);
+      expect(screen.getByText(/Uninstalling… since/)).toBeInTheDocument();
+      expect(screen.getByText(/attempt 2\/5 failed: access denied/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Remove without uninstalling' })
+      ).toBeInTheDocument();
+    });
+
+    it('failed shows lastError and only forget, with no retry', () => {
+      const props = buildProps(
+        withDecommission(decommission({ state: 'failed', lastError: 'locked' }))
+      );
+      render(<ClassroomMachinesCard {...props} />);
+      expect(screen.getByText('Uninstall failed: locked')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove without uninstalling' }));
+      expect(props.onForgetMachine).toHaveBeenCalledWith('machine-1');
+    });
+
+    it('removal actions are hidden when admin is false', () => {
+      const props = buildProps({
+        ...withDecommission(decommission({ state: 'pending' })),
+        admin: false,
+      });
+      render(<ClassroomMachinesCard {...props} />);
+      expect(screen.queryByRole('button', { name: 'Remove PC' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Remove without uninstalling' })
+      ).not.toBeInTheDocument();
+    });
   });
 });

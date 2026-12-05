@@ -4,6 +4,7 @@ import type { Classroom, ClassroomExemption } from '../../types';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { isGroupEnabled, type GroupLike } from '../groups/GroupLabel';
 import { configPostureEntries } from '../../lib/config-posture';
+import RemoveMachineDialog from './RemoveMachineDialog';
 
 interface ClassroomMachinesCardProps {
   admin: boolean;
@@ -24,6 +25,10 @@ interface ClassroomMachinesCardProps {
     groupId: string | null
   ) => void | Promise<void>;
   onDeleteExemption: (machineId: string) => void | Promise<void>;
+  onRequestDecommission: (machineId: string) => void | Promise<void>;
+  onCancelDecommission: (machineId: string) => void | Promise<void>;
+  onForgetMachine: (machineId: string) => void | Promise<void>;
+  removalMutating: boolean;
 }
 
 export default function ClassroomMachinesCard({
@@ -40,9 +45,17 @@ export default function ClassroomMachinesCard({
   onCreateExemption,
   onCreateOperationalExemption,
   onDeleteExemption,
+  onRequestDecommission,
+  onCancelDecommission,
+  onForgetMachine,
+  removalMutating,
 }: ClassroomMachinesCardProps) {
   const { locale, t } = useOpenPathI18n();
   const [operationalMachineId, setOperationalMachineId] = useState<string | null>(null);
+  const [removeMachineId, setRemoveMachineId] = useState<string | null>(null);
+  const removeMachine = removeMachineId
+    ? (classroom.machines?.find((m) => m.id === removeMachineId) ?? null)
+    : null;
   const [durationHours, setDurationHours] = useState('1');
   const [reason, setReason] = useState('');
   const [operationalGroupId, setOperationalGroupId] = useState('');
@@ -148,6 +161,16 @@ export default function ClassroomMachinesCard({
             const firefoxRegistrationDegraded =
               firefoxRegistration !== null &&
               firefoxRegistration.registered < firefoxRegistration.targetCount;
+            const decommission = machine.decommission ?? null;
+            const decommissionDate = decommission
+              ? new Date(
+                  decommission.state === 'started' && decommission.startedAt
+                    ? decommission.startedAt
+                    : decommission.requestedAt
+                ).toLocaleString(locale)
+              : '';
+            const decommissionError =
+              decommission?.lastError ?? t('classrooms.machines.removal.failedUnknown');
             const firefoxLastCheckedTitle = firefoxRegistration?.lastCheckedAt
               ? t('classrooms.machines.firefox.lastChecked', {
                   date: new Date(firefoxRegistration.lastCheckedAt).toLocaleString(locale),
@@ -184,6 +207,27 @@ export default function ClassroomMachinesCard({
                         {firefoxRegistrationLabel}
                       </p>
                     ) : null}
+                    {decommission?.state === 'pending' && (
+                      <p className="text-xs truncate text-amber-600">
+                        {t('classrooms.machines.removal.pending', { date: decommissionDate })}
+                      </p>
+                    )}
+                    {decommission?.state === 'started' && (
+                      <p className="text-xs text-amber-600">
+                        {t('classrooms.machines.removal.started', { date: decommissionDate })}
+                        {decommission.lastError
+                          ? ` (${t('classrooms.machines.removal.startedFailure', {
+                              attempt: decommission.attempt ?? 1,
+                              error: decommission.lastError,
+                            })})`
+                          : ''}
+                      </p>
+                    )}
+                    {decommission?.state === 'failed' && (
+                      <p className="text-xs text-red-600">
+                        {t('classrooms.machines.removal.failed', { error: decommissionError })}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -205,6 +249,37 @@ export default function ClassroomMachinesCard({
                         ? ` · ${exemption.reason}`
                         : ''}
                     </span>
+                  )}
+
+                  {admin && decommission?.state === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => void onCancelDecommission(machine.id)}
+                      disabled={removalMutating}
+                      className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-700 disabled:opacity-50"
+                    >
+                      {t('classrooms.machines.removal.cancelRequest')}
+                    </button>
+                  )}
+                  {admin && decommission !== null && (
+                    <button
+                      type="button"
+                      onClick={() => void onForgetMachine(machine.id)}
+                      disabled={removalMutating}
+                      className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
+                    >
+                      {t('classrooms.machines.removal.forget')}
+                    </button>
+                  )}
+                  {admin && decommission === null && (
+                    <button
+                      type="button"
+                      onClick={() => setRemoveMachineId(machine.id)}
+                      disabled={removalMutating}
+                      className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
+                    >
+                      {t('classrooms.machines.removal.remove')}
+                    </button>
                   )}
 
                   {isExempt ? (
@@ -281,6 +356,16 @@ export default function ClassroomMachinesCard({
             {t('classrooms.machines.emptyBody')}
           </p>
         </div>
+      )}
+
+      {admin && removeMachine && (
+        <RemoveMachineDialog
+          machine={removeMachine}
+          busy={removalMutating}
+          onRequestDecommission={onRequestDecommission}
+          onForgetMachine={onForgetMachine}
+          onClose={() => setRemoveMachineId(null)}
+        />
       )}
 
       {operationalMachineId && (
