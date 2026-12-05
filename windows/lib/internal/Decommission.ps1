@@ -79,8 +79,12 @@ function Test-OpenPathDecommissionCapableUninstaller {
 
 function Get-OpenPathDecommissionRoot {
     # Program Files: standard users cannot create subfolders there, so they cannot pre-create
-    # (squat) this directory. The hardening below stays as defense in depth.
-    return (Join-Path $env:ProgramFiles 'OpenPath-Decommission')
+    # (squat) this directory. The hardening below stays as defense in depth. The native
+    # Program Files (ProgramW6432) wins over a 32-bit host's ProgramFiles, so every caller
+    # lands on the folder the 64-bit runner task derives from its own location.
+    $programFiles = $env:ProgramW6432
+    if ([string]::IsNullOrWhiteSpace($programFiles)) { $programFiles = $env:ProgramFiles }
+    return (Join-Path $programFiles 'OpenPath-Decommission')
 }
 
 function Get-OpenPathDecommissionPathAttributes {

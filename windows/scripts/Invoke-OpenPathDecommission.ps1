@@ -28,10 +28,18 @@
     deletes. Each run is one attempt: it runs the runner copy of
     Uninstall-OpenPath.ps1 with -Decommission and reports the outcome to the API
     (completed, or failed with the attempt number and whether it was the last).
+    An attempt only counts as completed when the uninstaller exited 0 AND the
+    install root is gone AND no OpenPath-* scheduled task is left.
     A failure that is not final leaves the request, the attempt counter and the
     task in place so the next trigger retries. Completed and final failures clean
     up: request.json and state.json are deleted, the task is unregistered and the
     runner directory is removed by a one-shot task. decommission.log is kept.
+
+    If the uninstall succeeded but the completed acknowledgement could not be
+    delivered (the network may still be coming back), state.json records
+    uninstalled=true and the task stays: later firings only resend the completed
+    acknowledgement (never the uninstaller) and clean up once it is accepted or
+    rejected, or after 5 such firings.
 
     The agent has already acknowledged 'started' before this script ever runs, so
     it never sends that phase. The machine token is never logged and never put in
@@ -40,9 +48,11 @@
     Exit codes: 0 attempt processed (or another instance running), 3 no
     request.json, 4 request.json unusable, 5 uninstaller script missing.
 .PARAMETER DecommissionRoot
-    Directory holding request.json, state.json and decommission.log. Defaults to
-    <Program Files>\OpenPath-Decommission (standard users cannot create folders there, so the
-    directory cannot be pre-created by one).
+    Directory holding request.json, state.json and decommission.log. Defaults to the parent
+    of this script's directory: the agent stages the runner in
+    <Program Files>\OpenPath-Decommission\runner (standard users cannot create folders there,
+    so the directory cannot be pre-created by one). Deriving it from the script location
+    keeps the runner and the agent on the same directory whatever the process bitness.
 .PARAMETER UninstallerPath
     Uninstaller to run. Defaults to Uninstall-OpenPath.ps1 next to this script.
 .PARAMETER AckRetryDelaySeconds
@@ -58,13 +68,15 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $script:MaxAttempts = 5
+$script:MaxAckOnlyFirings = 5
 $script:AckTries = 3
 $script:AckTimeoutSeconds = 30
 $script:TaskName = 'OpenPathDecommission'
 $script:CleanupTaskName = 'OpenPathDecommissionCleanup'
+$script:SystemSid = 'S-1-5-18'
 
 if ([string]::IsNullOrWhiteSpace($DecommissionRoot)) {
-    $DecommissionRoot = Join-Path $env:ProgramFiles 'OpenPath-Decommission'
+    $DecommissionRoot = Split-Path -Parent $PSScriptRoot
 }
 if ([string]::IsNullOrWhiteSpace($UninstallerPath)) {
     $UninstallerPath = Join-Path $PSScriptRoot 'Uninstall-OpenPath.ps1'
@@ -125,24 +137,38 @@ function Read-DecommissionRequest {
     return [pscustomobject]@{ Valid = $valid; ApiUrl = $apiUrl; MachineToken = $token; CommandId = $commandId }
 }
 
-function Get-DecommissionAttempt {
-    # Attempts already started by earlier runs; unreadable state counts as none.
-    if (-not (Test-Path -LiteralPath $script:StatePath -PathType Leaf)) { return 0 }
+function Get-DecommissionState {
+    # state.json: {attempt, uninstalled, ackOnlyFirings}. Missing, unreadable or negative
+    # values count as 0 / false.
+    $result = [pscustomobject]@{ Attempt = 0; Uninstalled = $false; AckOnlyFirings = 0 }
+    if (-not (Test-Path -LiteralPath $script:StatePath -PathType Leaf)) { return $result }
     try {
         $state = Get-Content -LiteralPath $script:StatePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        $value = [int]$state.attempt
-        if ($value -lt 0) { return 0 }
-        return $value
     }
     catch {
-        return 0
+        return $result
     }
+    foreach ($field in @(@('attempt', 'Attempt'), @('ackOnlyFirings', 'AckOnlyFirings'))) {
+        try {
+            $value = [int]$state.($field[0])
+            if ($value -gt 0) { $result.($field[1]) = $value }
+        }
+        catch {
+            # A malformed field counts as 0.
+        }
+    }
+    $result.Uninstalled = ($state.uninstalled -eq $true)
+    return $result
 }
 
-function Save-DecommissionAttempt {
-    param([Parameter(Mandatory = $true)][int]$Attempt)
+function Save-DecommissionState {
+    param(
+        [Parameter(Mandatory = $true)][int]$Attempt,
+        [bool]$Uninstalled = $false,
+        [int]$AckOnlyFirings = 0
+    )
 
-    $json = ([pscustomobject]@{ attempt = $Attempt } | ConvertTo-Json -Compress)
+    $json = ([pscustomobject]@{ attempt = $Attempt; uninstalled = $Uninstalled; ackOnlyFirings = $AckOnlyFirings } | ConvertTo-Json -Compress)
     $tempPath = "$($script:StatePath).tmp"
     Set-Content -LiteralPath $tempPath -Value $json -Encoding ASCII -ErrorAction Stop
     Move-Item -LiteralPath $tempPath -Destination $script:StatePath -Force -ErrorAction Stop
@@ -163,8 +189,10 @@ function Get-DecommissionHttpStatus {
 
 function Send-DecommissionAck {
     # Posts one acknowledgement with 3 tries and a wait between them (the network may still be
-    # coming back). Returns 'accepted', 'rejected' (the server answered 400/401/403: stale,
-    # invalid or unauthorised, so retrying cannot help) or 'unreachable'.
+    # coming back). Redirects are never followed and only a JSON object with success=true
+    # counts (a captive portal answering 200 HTML does not). Returns 'accepted', 'rejected'
+    # (the server answered 400/401/403/404: stale, invalid, unauthorised or gone, so retrying
+    # cannot help) or 'unreachable'.
     param(
         [Parameter(Mandatory = $true)]$Request,
         [Parameter(Mandatory = $true)][hashtable]$Body
@@ -176,13 +204,16 @@ function Send-DecommissionAck {
 
     for ($try = 1; $try -le $script:AckTries; $try++) {
         try {
-            Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $payload -ContentType 'application/json' -TimeoutSec $script:AckTimeoutSeconds -ErrorAction Stop | Out-Null
-            return 'accepted'
+            $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $payload -ContentType 'application/json' -TimeoutSec $script:AckTimeoutSeconds -MaximumRedirection 0 -ErrorAction Stop
+            if ($null -ne $response -and $response -isnot [string] -and $response.PSObject.Properties['success'] -and $response.success -eq $true) {
+                return 'accepted'
+            }
+            Write-DecommissionLog "Ack '$($Body.phase)' try $try/$($script:AckTries) got a response that is not a JSON object with success=true."
         }
         catch {
             $status = Get-DecommissionHttpStatus -ErrorRecord $_
             Write-DecommissionLog "Ack '$($Body.phase)' try $try/$($script:AckTries) failed (HTTP $status): $($_.Exception.Message)"
-            if ($status -in @(400, 401, 403)) { return 'rejected' }
+            if ($status -in @(400, 401, 403, 404)) { return 'rejected' }
         }
         if ($try -lt $script:AckTries -and $AckRetryDelaySeconds -gt 0) {
             Start-Sleep -Seconds $AckRetryDelaySeconds
@@ -227,9 +258,17 @@ function Invoke-DecommissionUninstaller {
     $stderrPath = Join-Path $DecommissionRoot 'uninstaller.stderr.tmp'
     Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Decommission' -f $UninstallerPath
+    $exitCode = -1
     try {
-        $process = Start-Process -FilePath $shellPath -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -ErrorAction Stop
-        $exitCode = [int]$process.ExitCode
+        $process = Start-Process -FilePath $shellPath -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -ErrorAction Stop
+        # Windows PowerShell 5.1: the process object only keeps its exit code when its handle
+        # was opened before the process ended; touch it right away, then wait.
+        if ($null -ne $process) {
+            $null = $process.Handle
+            $process.WaitForExit()
+            # An exit code that still cannot be read is a failure, never a success ([int]$null is 0).
+            if ($null -ne $process.ExitCode) { $exitCode = [int]$process.ExitCode }
+        }
     }
     finally {
         $stdout = @(Read-DecommissionCapture -Path $stdoutPath)
@@ -256,7 +295,7 @@ Unregister-ScheduledTask -TaskName '$($script:CleanupTaskName)' -Confirm:`$false
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
     $trigger = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(2))
-    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest
+    $principal = New-ScheduledTaskPrincipal -UserId $script:SystemSid -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $script:CleanupTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 }
@@ -304,6 +343,70 @@ function Send-DecommissionFailure {
     }
 }
 
+function Get-DecommissionInstallRoot {
+    # The install root as the uninstaller resolves it: the runner copy of lib\internal carries
+    # the same helper the uninstaller dot-sources.
+    $helper = Join-Path (Join-Path (Join-Path $PSScriptRoot 'lib') 'internal') 'WindowsRoot.ps1'
+    if (Test-Path -LiteralPath $helper -PathType Leaf) {
+        . $helper
+        return (Resolve-OpenPathWindowsRoot)
+    }
+    foreach ($candidate in @($env:OPENPATH_WINDOWS_ROOT, $env:OPENPATH_ROOT)) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) { return ([string]$candidate).TrimEnd('\') }
+    }
+    return 'C:\OpenPath'
+}
+
+function Get-DecommissionPostconditionFailure {
+    # '' when OpenPath is really gone (install root absent, no OpenPath-* scheduled task left),
+    # else a description of what remains. A check that cannot run is a failure too.
+    $installRoot = Get-DecommissionInstallRoot
+    if (Test-Path -LiteralPath $installRoot) {
+        return "the install root $installRoot still exists"
+    }
+    try {
+        # List every task and filter here: a -TaskName wildcard with no match is an error for
+        # some ScheduledTasks module versions, which would look like a failed check.
+        $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $null -ne $_ -and ([string]$_.TaskName) -like 'OpenPath-*' })
+    }
+    catch {
+        return "could not list scheduled tasks: $($_.Exception.Message)"
+    }
+    if ($tasks.Count -gt 0) {
+        return ('scheduled tasks still registered: {0}' -f ((@($tasks | ForEach-Object { [string]$_.TaskName }) | Sort-Object -Unique) -join ', '))
+    }
+    return ''
+}
+
+function Send-DecommissionCompleted {
+    # Sends the completed acknowledgement. Accepted or rejected (the server will never take it)
+    # ends the decommission; an unreachable server keeps the task and request.json and marks
+    # the state uninstalled so later firings only retry this acknowledgement, at most
+    # MaxAckOnlyFirings times.
+    param(
+        [Parameter(Mandatory = $true)]$Request,
+        [Parameter(Mandatory = $true)][int]$Attempt,
+        [int]$AckOnlyFirings = 0
+    )
+
+    $ack = Send-DecommissionAck -Request $Request -Body @{ commandId = $Request.CommandId; phase = 'completed' }
+    Write-DecommissionLog "Completed acknowledgement: $ack."
+    if ($ack -ne 'unreachable' -or $AckOnlyFirings -ge $script:MaxAckOnlyFirings) {
+        Complete-DecommissionCleanup
+        return
+    }
+    try {
+        Save-DecommissionState -Attempt $Attempt -Uninstalled $true -AckOnlyFirings $AckOnlyFirings
+        Write-DecommissionLog 'Completed acknowledgement not delivered; the next firing retries it.'
+    }
+    catch {
+        # Without a persisted state the next firing would run the uninstaller again on a clean
+        # machine (and fail): give up on the acknowledgement instead.
+        Write-DecommissionLog "Could not record the uninstalled state: $($_.Exception.Message)"
+        Complete-DecommissionCleanup
+    }
+}
+
 function Invoke-OpenPathDecommissionAttempt {
     $request = Read-DecommissionRequest
     if ($null -eq $request) {
@@ -320,8 +423,17 @@ function Invoke-OpenPathDecommissionAttempt {
         return 5
     }
 
-    $attempt = [Math]::Min((Get-DecommissionAttempt) + 1, $script:MaxAttempts)
-    Save-DecommissionAttempt -Attempt $attempt
+    $state = Get-DecommissionState
+    if ($state.Uninstalled) {
+        # OpenPath is already gone: only the completed acknowledgement is outstanding.
+        $ackOnlyFirings = $state.AckOnlyFirings + 1
+        Write-DecommissionLog "Uninstall already done; resending the completed acknowledgement (firing $ackOnlyFirings/$($script:MaxAckOnlyFirings))."
+        Send-DecommissionCompleted -Request $request -Attempt $state.Attempt -AckOnlyFirings $ackOnlyFirings
+        return 0
+    }
+
+    $attempt = [Math]::Min($state.Attempt + 1, $script:MaxAttempts)
+    Save-DecommissionState -Attempt $attempt
     $script:CurrentRequest = $request
     $script:CurrentAttempt = $attempt
     Write-DecommissionLog "Attempt $attempt/$($script:MaxAttempts) for command $($request.CommandId)."
@@ -337,9 +449,13 @@ function Invoke-OpenPathDecommissionAttempt {
     Write-DecommissionLog "Uninstaller exited with code $($run.ExitCode)."
 
     if ($run.ExitCode -eq 0) {
-        $ack = Send-DecommissionAck -Request $request -Body @{ commandId = $request.CommandId; phase = 'completed' }
-        Write-DecommissionLog "Completed acknowledgement: $ack."
-        Complete-DecommissionCleanup
+        $remaining = Get-DecommissionPostconditionFailure
+        if (-not $remaining) {
+            Send-DecommissionCompleted -Request $request -Attempt $attempt
+            return 0
+        }
+        Write-DecommissionLog "Uninstaller exited 0 but OpenPath is not gone: $remaining."
+        Send-DecommissionFailure -Detail "Uninstaller exited with code 0 but $remaining"
         return 0
     }
 
