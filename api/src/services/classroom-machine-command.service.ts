@@ -1,6 +1,8 @@
+import type { MachineDecommissionAckInput } from '@openpath/shared';
 import * as classroomStorage from '../lib/classroom-storage.js';
 import { config } from '../config.js';
 import { logger } from '../lib/logger.js';
+import { notifyMachinesRefresh } from '../lib/rule-events.js';
 import {
   buildWhitelistUrl,
   generateMachineToken,
@@ -73,6 +75,78 @@ export async function deleteMachine(hostname: string): Promise<ClassroomResult<{
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Machine not found' } };
   }
 
+  return { ok: true, data: { success: true } };
+}
+
+export async function forgetMachine(
+  machineId: string,
+  classroomId: string
+): Promise<ClassroomResult<{ success: true }>> {
+  if (!(await classroomStorage.deleteMachineInClassroom(machineId, classroomId))) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Machine not found' } };
+  }
+  return { ok: true, data: { success: true } };
+}
+
+export async function requestMachineDecommission(
+  machineId: string,
+  classroomId: string,
+  userId: string
+): Promise<ClassroomResult<{ commandId: string }>> {
+  const result = await classroomStorage.requestMachineDecommission(machineId, classroomId, userId);
+  if (result === 'not_found') {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Machine not found' } };
+  }
+  if (result === 'already_failed') {
+    return {
+      ok: false,
+      error: {
+        code: 'CONFLICT',
+        message: 'Decommission already failed; forget the machine instead',
+      },
+    };
+  }
+
+  const machine = await classroomStorage.getMachineById(machineId);
+  if (machine) {
+    await notifyMachinesRefresh([machine.hostname]);
+  }
+  return { ok: true, data: { commandId: result.commandId } };
+}
+
+export async function cancelMachineDecommission(
+  machineId: string,
+  classroomId: string
+): Promise<ClassroomResult<{ success: true }>> {
+  const result = await classroomStorage.cancelMachineDecommission(machineId, classroomId);
+  if (result === 'not_found') {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Machine not found' } };
+  }
+  if (result === 'not_pending') {
+    return {
+      ok: false,
+      error: { code: 'CONFLICT', message: 'Decommission is not pending and cannot be cancelled' },
+    };
+  }
+
+  const machine = await classroomStorage.getMachineById(machineId);
+  if (machine) {
+    await notifyMachinesRefresh([machine.hostname]);
+  }
+  return { ok: true, data: { success: true } };
+}
+
+export async function acknowledgeMachineDecommission(
+  machine: classroomStorage.DBMachine,
+  input: MachineDecommissionAckInput
+): Promise<ClassroomResult<{ success: true }>> {
+  const result = await classroomStorage.acknowledgeMachineDecommission(machine.id, input);
+  if (result === 'stale_command') {
+    return {
+      ok: false,
+      error: { code: 'BAD_REQUEST', message: 'Decommission command is no longer current' },
+    };
+  }
   return { ok: true, data: { success: true } };
 }
 

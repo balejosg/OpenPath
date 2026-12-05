@@ -5,6 +5,7 @@ import {
   type ClassroomStatus as SharedClassroomStatus,
   type CurrentGroupSource as SharedCurrentGroupSource,
 } from '@openpath/shared/classroom-status';
+import { deriveMachineDecommissionState, type MachineDecommissionStatus } from '@openpath/shared';
 import type { JWTPayload } from '../types/index.js';
 
 export type MachineStatus = SharedMachineStatus;
@@ -25,6 +26,7 @@ export interface MachineInfo {
   status: MachineStatus;
   configPosture: Record<string, string> | null;
   firefoxRegistration: { registered: number; targetCount: number; lastCheckedAt?: string } | null;
+  decommission: MachineDecommissionStatus | null;
 }
 
 export interface MachineRegistrationResult {
@@ -154,13 +156,47 @@ export function normalizeCurrentGroupSource(value: unknown): CurrentGroupSource 
     : 'none';
 }
 
-export function toMachineInfo(machine: {
-  id: string;
-  hostname: string;
-  lastSeen: Date | null;
-  configPosture?: Record<string, string> | null;
-  firefoxRegistration?: { registered: number; targetCount: number; lastCheckedAt?: string } | null;
-}): MachineInfo {
+export interface MachineDecommissionColumns {
+  decommissionCommandId?: string | null;
+  decommissionRequestedAt?: Date | null;
+  decommissionStartedAt?: Date | null;
+  decommissionAttempt?: number | null;
+  decommissionFailedAt?: Date | null;
+  decommissionLastError?: string | null;
+}
+
+export function toMachineDecommissionStatus(
+  machine: MachineDecommissionColumns
+): MachineDecommissionStatus | null {
+  const state = deriveMachineDecommissionState({
+    commandId: machine.decommissionCommandId ?? null,
+    startedAt: machine.decommissionStartedAt ?? null,
+    failedAt: machine.decommissionFailedAt ?? null,
+  });
+  if (state === null) return null;
+  return {
+    state,
+    requestedAt: (machine.decommissionRequestedAt ?? new Date(0)).toISOString(),
+    startedAt: machine.decommissionStartedAt?.toISOString() ?? null,
+    attempt: machine.decommissionAttempt ?? null,
+    failedAt: machine.decommissionFailedAt?.toISOString() ?? null,
+    lastError: machine.decommissionLastError ?? null,
+  };
+}
+
+export function toMachineInfo(
+  machine: MachineDecommissionColumns & {
+    id: string;
+    hostname: string;
+    lastSeen: Date | null;
+    configPosture?: Record<string, string> | null;
+    firefoxRegistration?: {
+      registered: number;
+      targetCount: number;
+      lastCheckedAt?: string;
+    } | null;
+  }
+): MachineInfo {
   return {
     id: machine.id,
     hostname: machine.hostname,
@@ -168,6 +204,7 @@ export function toMachineInfo(machine: {
     status: calculateMachineStatus(machine.lastSeen),
     configPosture: machine.configPosture ?? null,
     firefoxRegistration: machine.firefoxRegistration ?? null,
+    decommission: toMachineDecommissionStatus(machine),
   };
 }
 
@@ -184,7 +221,7 @@ export function buildClassroomWithMachines(
     createdAt?: Date | null;
     updatedAt?: Date | null;
   },
-  rawMachines: {
+  rawMachines: (MachineDecommissionColumns & {
     id: string;
     hostname: string;
     lastSeen: Date | null;
@@ -194,7 +231,7 @@ export function buildClassroomWithMachines(
       targetCount: number;
       lastCheckedAt?: string;
     } | null;
-  }[],
+  })[],
   scope?: {
     currentGroupId: string | null;
     currentGroupSource: unknown;

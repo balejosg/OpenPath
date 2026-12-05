@@ -267,6 +267,18 @@ async function ensureUserFavoriteClassroomsSchema(): Promise<void> {
   }
 }
 
+async function ensureMachineDecommissionSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0030_machine_decommission.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -276,6 +288,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureEmailVerificationSchema();
   await ensureWindowsOfflineInstallerSchema();
   await ensureUserFavoriteClassroomsSchema();
+  await ensureMachineDecommissionSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }

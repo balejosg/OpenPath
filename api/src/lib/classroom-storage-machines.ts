@@ -1,8 +1,20 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
+import type { MachineDecommissionAckInput } from '@openpath/shared';
 import { db, machines } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import type { DBMachine } from './classroom-storage-shared.js';
+
+const CLEARED_DECOMMISSION_COLUMNS = {
+  decommissionCommandId: null,
+  decommissionRequestedAt: null,
+  decommissionRequestedBy: null,
+  decommissionStartedAt: null,
+  decommissionAttempt: null,
+  decommissionFailedAt: null,
+  decommissionLastError: null,
+} as const;
 
 export async function getAllMachines(classroomId?: string): Promise<DBMachine[]> {
   if (classroomId) {
@@ -92,6 +104,7 @@ export async function registerMachine(machineData: {
         reportedHostname: normalizedReportedHostname,
         version: version ?? existing.version,
         lastSeen: new Date(),
+        ...CLEARED_DECOMMISSION_COLUMNS,
       })
       .where(eq(machines.id, existing.id))
       .returning();
@@ -202,4 +215,111 @@ export async function getMachineTokenStatus(machineId: string): Promise<{
     hasToken: result[0].downloadTokenHash !== null,
     lastRotatedAt: result[0].downloadTokenLastRotatedAt,
   };
+}
+
+export async function deleteMachineInClassroom(
+  machineId: string,
+  classroomId: string
+): Promise<boolean> {
+  const deleted = await db
+    .delete(machines)
+    .where(and(eq(machines.id, machineId), eq(machines.classroomId, classroomId)))
+    .returning({ id: machines.id });
+  return deleted.length > 0;
+}
+
+/**
+ * Marks a machine for remote decommission. Idempotent: a pending/started request
+ * keeps its original commandId; a finally failed one reports 'already_failed'.
+ */
+export async function requestMachineDecommission(
+  machineId: string,
+  classroomId: string,
+  userId: string
+): Promise<{ commandId: string } | 'not_found' | 'already_failed'> {
+  const scope = and(eq(machines.id, machineId), eq(machines.classroomId, classroomId));
+  await db
+    .update(machines)
+    .set({
+      decommissionCommandId: randomUUID(),
+      decommissionRequestedAt: new Date(),
+      decommissionRequestedBy: userId,
+    })
+    .where(and(scope, isNull(machines.decommissionCommandId)));
+
+  const [row] = await db
+    .select({
+      commandId: machines.decommissionCommandId,
+      failedAt: machines.decommissionFailedAt,
+    })
+    .from(machines)
+    .where(scope)
+    .limit(1);
+
+  if (!row) return 'not_found';
+  if (row.failedAt !== null) return 'already_failed';
+  return row.commandId === null ? 'not_found' : { commandId: row.commandId };
+}
+
+/** Cancels a decommission that the agent has not started yet. */
+export async function cancelMachineDecommission(
+  machineId: string,
+  classroomId: string
+): Promise<'cancelled' | 'not_pending' | 'not_found'> {
+  const scope = and(eq(machines.id, machineId), eq(machines.classroomId, classroomId));
+  const cancelled = await db
+    .update(machines)
+    .set({ ...CLEARED_DECOMMISSION_COLUMNS })
+    .where(
+      and(
+        scope,
+        sql`${machines.decommissionCommandId} IS NOT NULL`,
+        isNull(machines.decommissionStartedAt),
+        isNull(machines.decommissionFailedAt)
+      )
+    )
+    .returning({ id: machines.id });
+  if (cancelled.length > 0) return 'cancelled';
+
+  const [row] = await db.select({ id: machines.id }).from(machines).where(scope).limit(1);
+  return row ? 'not_pending' : 'not_found';
+}
+
+/** Applies an agent ack as a single statement conditioned on the commandId. */
+export async function acknowledgeMachineDecommission(
+  machineId: string,
+  ack: MachineDecommissionAckInput
+): Promise<'ok' | 'stale_command'> {
+  const matchesCommand = and(
+    eq(machines.id, machineId),
+    eq(machines.decommissionCommandId, ack.commandId)
+  );
+
+  let affected: number;
+  if (ack.phase === 'completed') {
+    const deleted = await db.delete(machines).where(matchesCommand).returning({ id: machines.id });
+    affected = deleted.length;
+  } else if (ack.phase === 'started') {
+    const updated = await db
+      .update(machines)
+      .set({
+        decommissionStartedAt: sql`COALESCE(${machines.decommissionStartedAt}, now())`,
+      })
+      .where(matchesCommand)
+      .returning({ id: machines.id });
+    affected = updated.length;
+  } else {
+    const updated = await db
+      .update(machines)
+      .set({
+        decommissionAttempt: ack.attempt ?? null,
+        decommissionLastError: ack.error ?? null,
+        ...(ack.final === true ? { decommissionFailedAt: new Date() } : {}),
+      })
+      .where(matchesCommand)
+      .returning({ id: machines.id });
+    affected = updated.length;
+  }
+
+  return affected > 0 ? 'ok' : 'stale_command';
 }

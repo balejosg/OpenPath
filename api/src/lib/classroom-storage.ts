@@ -29,7 +29,11 @@ import {
   updateClassroom,
 } from './classroom-storage-classrooms.js';
 import {
+  acknowledgeMachineDecommission,
+  cancelMachineDecommission,
   deleteMachine,
+  deleteMachineInClassroom,
+  requestMachineDecommission,
   getAllMachines,
   getMachineByDownloadTokenHash,
   getMachineByHostname,
@@ -62,7 +66,11 @@ import type {
 } from '../types/storage.js';
 
 export {
+  acknowledgeMachineDecommission,
   buildMachineKey,
+  cancelMachineDecommission,
+  deleteMachineInClassroom,
+  requestMachineDecommission,
   createClassroom,
   deleteClassroom,
   deleteMachine,
