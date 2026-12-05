@@ -34,11 +34,16 @@ setup() {
     write_request
 
     # dpkg-query: package state comes from DPKG_STATE (default: installed);
-    # "absent" mimics a package dpkg has never heard of (exit 1).
+    # "absent" mimics a package dpkg has never heard of (exit 1); DPKG_QUERY_CODE
+    # forces an arbitrary failure exit code.
     cat >"$FAKE_BIN/dpkg-query" <<'STUB'
 #!/bin/bash
 echo "dpkg-query $*" >>"$CALLS_LOG"
 state="${DPKG_STATE:-installed}"
+if [ -n "${DPKG_QUERY_CODE:-}" ]; then
+    echo "dpkg-query: error: unexpected failure" >&2
+    exit "$DPKG_QUERY_CODE"
+fi
 if [ "$state" = "absent" ]; then
     echo "dpkg-query: no packages found matching openpath-dnsmasq" >&2
     exit 1
@@ -393,4 +398,32 @@ print(len(json.loads(line)['error']))")"
     run grep -nF 'libexec/openpath-decommission.sh' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
     [ "$status" -eq 0 ]
     [ -x "$PROJECT_DIR/linux/libexec/openpath-decommission.sh" ]
+}
+
+@test "an unexpected dpkg-query failure reports failed, never completed" {
+    for code in 2 3 127; do
+        export DPKG_QUERY_CODE="$code"
+        : >"$CALLS_LOG"
+        run_runner
+        [ "$status" -ne 0 ]
+        ! grep -q '^apt-get' "$CALLS_LOG"
+        ! grep -qF '"phase": "completed"' "$CALLS_LOG"
+        grep -qF '"phase": "failed"' "$CALLS_LOG"
+        grep -qF 'cannot determine package state' "$CALLS_LOG"
+        [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
+    done
+}
+
+@test "a missing dpkg-query reports failed, never completed" {
+    rm -f "$FAKE_BIN/dpkg-query"
+    # Hide any real dpkg-query: a PATH with only the fakes and core utilities.
+    mkdir -p "$TEST_TMP_DIR/core-bin"
+    for tool in bash python3 grep sed tr tail head cat mktemp rm mv flock mkdir date; do
+        ln -sf "$(command -v "$tool")" "$TEST_TMP_DIR/core-bin/$tool"
+    done
+    PATH="$FAKE_BIN:$TEST_TMP_DIR/core-bin" run "$OPENPATH_DECOMMISSION_DIR/run.sh"
+    [ "$status" -ne 0 ]
+    ! grep -q '^apt-get' "$CALLS_LOG"
+    ! grep -qF '"phase": "completed"' "$CALLS_LOG"
+    grep -qF '"phase": "failed"' "$CALLS_LOG"
 }

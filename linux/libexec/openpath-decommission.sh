@@ -154,14 +154,31 @@ output_mentions_dpkg_lock() {
     grep -Eiq 'Could not get lock|Unable to acquire the dpkg|dpkg frontend lock|is another process using it' <<<"$1"
 }
 
-# Any dpkg state other than not-installed counts as installed: a purge that
-# failed partway leaves half-installed / half-configured / unpacked /
+# Sets PKG_STATE to installed | absent | unknown (and PKG_STATE_ERROR for
+# unknown). Any dpkg state other than not-installed counts as installed: a
+# purge that failed partway leaves half-installed / half-configured / unpacked /
 # config-files, and those must be purged again, not routed to uninstall.sh
-# (usually already gone by then).
-package_installed() {
-    local state
-    state="$(LC_ALL=C dpkg-query -W -f='${db:Status-Status}' "$PACKAGE_NAME" 2>/dev/null)" || return 1
-    [[ -n "$state" && "$state" != "not-installed" ]]
+# (usually already gone by then). "absent" is ONLY dpkg-query's explicit
+# not-installed answer or its exit-1 "no packages found"; a missing command, a
+# corrupt status database or any other error is "unknown" and must fail the
+# attempt rather than be mistaken for an already-clean machine.
+PKG_STATE=""
+PKG_STATE_ERROR=""
+package_state() {
+    local out rc
+    PKG_STATE_ERROR=""
+    out="$(LC_ALL=C dpkg-query -W -f='${db:Status-Status}' "$PACKAGE_NAME" 2>&1)"
+    rc=$?
+    if [[ $rc -eq 0 && "$out" == "not-installed" ]]; then
+        PKG_STATE="absent"
+    elif [[ $rc -eq 0 && -n "$out" && "$out" != *[[:space:]]* ]]; then
+        PKG_STATE="installed"
+    elif [[ $rc -eq 1 ]] && grep -qi 'no packages found' <<<"$out"; then
+        PKG_STATE="absent"
+    else
+        PKG_STATE="unknown"
+        PKG_STATE_ERROR="dpkg-query exited $rc: $(tail -n 3 <<<"$out")"
+    fi
 }
 
 # Prints a failure description and returns non-zero on failure.
@@ -321,9 +338,13 @@ main() {
     }
     log "decommission attempt $attempt/$MAX_ATTEMPTS"
 
-    if package_installed; then
+    package_state
+    if [[ "$PKG_STATE" == "installed" ]]; then
         failure="$(purge_package)"
         uninstall_rc=$?
+    elif [[ "$PKG_STATE" == "unknown" ]]; then
+        failure="cannot determine package state: $PKG_STATE_ERROR"
+        uninstall_rc=1
     elif [[ ! -x "$UNINSTALL_SCRIPT" ]]; then
         # Not installed and no uninstaller left: the machine is already clean.
         log "package not installed and no uninstall.sh; treating as already uninstalled"
