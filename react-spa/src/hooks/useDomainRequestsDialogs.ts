@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { DomainRequest } from '@openpath/api';
-import { DEFAULT_APPROVAL_SCOPE, type ApprovalScope } from '@openpath/shared/schemas';
+import type { ApprovalScope } from '@openpath/shared/schemas';
 import { reportError } from '../lib/reportError';
+import { DEFAULT_APPROVAL_SCOPE } from '../lib/approval-scope';
 
 interface RequestModalState {
   open: boolean;

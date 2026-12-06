@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { DomainRequest } from '@openpath/api';
-import { DEFAULT_APPROVAL_SCOPE, type ApprovalScope } from '@openpath/shared/schemas';
+import type { ApprovalScope } from '@openpath/shared/schemas';
 
 import { useT } from '../i18n/product-i18n';
+import { DEFAULT_APPROVAL_SCOPE } from '../lib/approval-scope';
 
 export interface BulkFailure {
   id: string;

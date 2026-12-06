@@ -65,10 +65,13 @@ export default tseslint.config(
   // Guard against importing a runtime VALUE from the @openpath/shared barrel: it previously
   // pulled the whole shared package into the SPA bundle and regressed the e2e memory test
   // (react-spa/e2e/performance.spec.ts, "no memory leaks on navigation @performance @memory")
-  // from ~21MB to ~50MB growth. `import type` and subpath imports (e.g.
-  // '@openpath/shared/rules-validation') are unaffected.
+  // from ~21MB to ~50MB growth. The '@openpath/shared/schemas' subpath is just as heavy (zod plus
+  // every shared schema; a single DEFAULT_APPROVAL_SCOPE value import regressed it ~17MB -> ~46MB).
+  // `import type` and light subpath imports (e.g. '@openpath/shared/rules-validation') are
+  // unaffected; tests may import the real values to assert local mirrors stay in sync.
   {
     files: ['react-spa/src/**/*.{ts,tsx}'],
+    ignores: ['react-spa/src/**/__tests__/**', 'react-spa/src/**/*.test.{ts,tsx}'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
@@ -79,6 +82,12 @@ export default tseslint.config(
               allowTypeImports: true,
               message:
                 "Importing a runtime value from the '@openpath/shared' barrel pulls the whole shared package into the SPA bundle. Use a subpath import instead (e.g. '@openpath/shared/rules-validation') or 'import type' if you only need types.",
+            },
+            {
+              name: '@openpath/shared/schemas',
+              allowTypeImports: true,
+              message:
+                "Importing a runtime value from '@openpath/shared/schemas' pulls zod and every shared schema into the SPA bundle. Use 'import type', or mirror the constant locally with a sync test (see react-spa/src/lib/approval-scope.ts).",
             },
           ],
         },
