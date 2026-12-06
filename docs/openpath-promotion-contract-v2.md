@@ -239,10 +239,14 @@ asset is downloaded and compared byte-for-byte with the newly built local
 asset before the release action is skipped. Missing, inaccessible, or
 incompatible assets fail closed.
 
-### Release train (single dispatch)
+### Release train (every main push)
 
 `release-scripts.yml` runs the promotion chain inside the same `Release
-Installation Scripts` dispatch for the exact dispatched SHA:
+Installation Scripts` run for its exact SHA. The train runs on every push to
+`main` (no path filter), so each main SHA a downstream wrapper may pin gets its
+exact-SHA v2 contract without an operator dispatch. A manual
+`workflow_dispatch` on `main` runs the same train, for example to retry a SHA
+whose push run failed:
 
 ```text
 same-run Windows qualification
@@ -267,10 +271,15 @@ same-run Windows qualification
   evidence. An already published v2 contract skips the APT/v2 republication,
   so re-dispatching a promoted SHA publishes nothing new; a completed green
   `WEDU captive portal lab` check-run skips the WEDU dispatch.
-- The APT publish runs inside the dispatch run because the `github-pages`
+- The APT publish runs inside the release run because the `github-pages`
   environment only allows the `main` and `gh-pages` refs to deploy, and the
-  APT publisher deploys Pages. The dispatch ref is `main` and its
-  `github.sha` is the exact SHA, so the v1 contract is keyed to that SHA.
+  APT publisher deploys Pages. The run ref is `main` and its `github.sha` is
+  the exact SHA, so the v1 contract is keyed to that SHA.
+- APT publishes (`openpath-apt-publish`) and v2 publishes
+  (`openpath-promotion-contract-v2`) serialize across runs. GitHub keeps only
+  one pending job per concurrency group, so in a burst of pushes an
+  intermediate SHA's publish can be replaced by a newer one; dispatch that SHA
+  manually if it is ever needed.
 - The WEDU lab is dispatched on the immutable `scripts-v<version>-<short-sha>`
   tag, so its check-run lands on the exact SHA without needing Pages access.
 - `scripts/require-release-quality-gate.mjs` prefers the current run

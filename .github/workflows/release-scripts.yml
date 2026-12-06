@@ -3,23 +3,6 @@ name: Release Installation Scripts
 on:
   push:
     branches: [main]
-    paths:
-      - 'VERSION'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'patches/**'
-      - 'tsconfig.base.json'
-      - 'turbo.json'
-      - '.github/actions/**'
-      - 'api/**'
-      - 'linux/**'
-      - 'runtime/**'
-      - 'firefox-extension/**'
-      - 'tests/e2e/**'
-      - 'tests/selenium/**'
-      - 'scripts/windows-offline-installer-canary.mjs'
-      - 'windows/**'
-      - '.github/workflows/release-scripts.yml'
   workflow_dispatch:
 
 permissions:
@@ -530,7 +513,7 @@ jobs:
         windows-personalized-http-e2e,
         windows-desktop-survival,
       ]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success' }}
+    if: ${{ needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success' }}
     outputs:
       tag: ${{ steps.vars.outputs.tag }}
 
@@ -910,7 +893,8 @@ jobs:
           echo "🔗 [View Release](https://github.com/${{ github.repository }}/releases/tag/${{ steps.vars.outputs.tag }})" >> $GITHUB_STEP_SUMMARY
 
   # ============================================
-  # Single-dispatch release train for the exact dispatched SHA.
+  # Release train for the exact SHA of this run (every main push or a manual
+  # dispatch), so each pinnable main SHA gets its v2 contract automatically.
   # Execution order: release -> Release Scripts Success -> promotion state
   # -> build .deb -> APT unstable + v1 contract -> v2 contract -> WEDU lab
   # dispatch. The Release Scripts Success summary job stays below.
@@ -919,7 +903,7 @@ jobs:
     name: Resolve Promotion State
     runs-on: ubuntu-latest
     needs: [release, release-scripts-success]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.release-scripts-success.result == 'success' }}
+    if: ${{ needs.release-scripts-success.result == 'success' }}
     permissions:
       actions: read
       # The WEDU evidence lookup reads commit check runs.
@@ -953,7 +937,7 @@ jobs:
     name: Build Prerelease Package
     runs-on: ubuntu-latest
     needs: promotion-state
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.promotion-state.outputs.v2_exists == 'false' }}
+    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' }}
     outputs:
       version: ${{ steps.build.outputs.version }}
 
@@ -971,7 +955,7 @@ jobs:
   publish-prerelease:
     name: Publish Prerelease to APT Repository
     needs: [build-prerelease-deb]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.build-prerelease-deb.result == 'success' }}
+    if: ${{ needs.build-prerelease-deb.result == 'success' }}
     permissions:
       actions: read
       contents: write
@@ -990,7 +974,7 @@ jobs:
   promotion-contract:
     name: Publish Promotion Contract v2
     needs: [publish-prerelease]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.publish-prerelease.result == 'success' }}
+    if: ${{ needs.publish-prerelease.result == 'success' }}
     permissions:
       actions: read
       contents: write
@@ -1002,7 +986,7 @@ jobs:
     name: Dispatch WEDU Captive Portal Lab
     runs-on: ubuntu-latest
     needs: [release, promotion-state]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.promotion-state.outputs.wedu_green == 'false' }}
+    if: ${{ needs.promotion-state.outputs.wedu_green == 'false' }}
     permissions:
       actions: write
       contents: read
@@ -1030,7 +1014,7 @@ jobs:
         windows-desktop-survival,
         release,
       ]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ always() }}
 
     steps:
       - name: Require the complete canonical release chain

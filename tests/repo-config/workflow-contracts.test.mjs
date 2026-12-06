@@ -2186,7 +2186,7 @@ test('release artifact workflows wait for same-commit quality evidence before pu
   );
 });
 
-test('release publication jobs are manual-only while push validation remains enabled', () => {
+test('the release-scripts train publishes on push; standalone publishers stay manual-only', () => {
   const prereleaseWorkflow = readText('.github/workflows/prerelease-deb.yml');
   const scriptsReleaseWorkflow = readText('.github/workflows/release-scripts.yml');
   const extensionReleaseWorkflow = readText('.github/workflows/release-extension.yml');
@@ -2196,29 +2196,33 @@ test('release publication jobs are manual-only while push validation remains ena
     assert.notEqual(start, -1, `workflow should define a ${jobId} job block`);
     return workflowText.slice(start);
   };
-  const scriptsReleaseJob = finalJobBlock(scriptsReleaseWorkflow, 'release');
   const prereleasePublishJob = finalJobBlock(prereleaseWorkflow, 'publish-prerelease');
   const extensionReleaseJob = finalJobBlock(extensionReleaseWorkflow, 'release');
-  const manualOnlyCondition = /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'/;
+  const manualOnlyCondition = /github\.event_name\s*==\s*'workflow_dispatch'/;
 
   assert.ok(
     !manualOnlyCondition.test(templateJob),
     'the Windows offline template job must continue running on push so the real EXE E2E remains automatic'
   );
+  // Every main SHA must get its exact-SHA v2 contract without an operator
+  // dispatch, or ClassroomPath release candidates for that SHA cannot resolve.
+  for (const jobId of [
+    'release',
+    'release-scripts-success',
+    'promotion-state',
+    'build-prerelease-deb',
+    'publish-prerelease',
+    'promotion-contract',
+    'dispatch-wedu-lab',
+  ]) {
+    const jobBlock = extractWorkflowJobBlock(scriptsReleaseWorkflow, jobId);
+    const ifLine = jobBlock.split('\n').find((line) => /^ {4}if:/.test(line)) ?? '';
+    assert.ok(
+      !manualOnlyCondition.test(ifLine),
+      `release-scripts ${jobId} must also run on main push, not only on workflow_dispatch`
+    );
+  }
   for (const [jobName, jobBlock] of [
-    ['release-scripts release', scriptsReleaseJob],
-    [
-      'release-scripts APT publish',
-      extractWorkflowJobBlock(scriptsReleaseWorkflow, 'publish-prerelease'),
-    ],
-    [
-      'release-scripts promotion contract',
-      extractWorkflowJobBlock(scriptsReleaseWorkflow, 'promotion-contract'),
-    ],
-    [
-      'release-scripts WEDU dispatch',
-      extractWorkflowJobBlock(scriptsReleaseWorkflow, 'dispatch-wedu-lab'),
-    ],
     ['prerelease deb publish', prereleasePublishJob],
     ['Firefox extension release', extensionReleaseJob],
   ]) {
@@ -2280,28 +2284,23 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
   }
 });
 
-test('release scripts workflow triggers for every packaged installer input', () => {
+test('release scripts workflow runs the release train for every main push', () => {
   const scriptsReleaseWorkflow = readText('.github/workflows/release-scripts.yml');
+  const onBlock = scriptsReleaseWorkflow.slice(
+    scriptsReleaseWorkflow.indexOf('on:\n'),
+    scriptsReleaseWorkflow.indexOf('\npermissions:')
+  );
 
-  for (const pathPattern of [
-    'VERSION',
-    'package.json',
-    'package-lock.json',
-    'api/**',
-    'linux/**',
-    'windows/**',
-    'runtime/**',
-    'firefox-extension/**',
-    'tests/e2e/**',
-    'tests/selenium/**',
-    'scripts/windows-offline-installer-canary.mjs',
-    '.github/workflows/release-scripts.yml',
-  ]) {
-    assert.ok(
-      scriptsReleaseWorkflow.includes(`- '${pathPattern}'`),
-      `release-scripts.yml should trigger when ${pathPattern} changes`
-    );
-  }
+  assert.match(
+    onBlock,
+    /push:\n {4}branches: \[main\]\n {2}workflow_dispatch:/,
+    'release-scripts.yml should run on every main push so each pinnable SHA gets an exact v2 contract'
+  );
+  assert.doesNotMatch(
+    onBlock,
+    /paths(-ignore)?:/,
+    'a push path filter would leave main SHAs without a v2 contract that ClassroomPath cannot pin'
+  );
 });
 
 test('personalized HTTP evidence is validated before upload even after lane failure', () => {
@@ -2515,7 +2514,7 @@ test('promotion contract publication requires the canonical same-SHA Windows rel
   }
   assert.match(
     releaseWorkflow,
-    /release-scripts-success:\n[\s\S]*?if: \$\{\{ always\(\) && github\.event_name == 'workflow_dispatch' \}\}[\s\S]*?needs\.windows-offline-template\.result \}\}" != "success"[\s\S]*?needs\.policy-converter-contrast\.result \}\}" != "success"[\s\S]*?needs\.windows-personalized-http-e2e\.result \}\}" != "success"[\s\S]*?needs\.release\.result \}\}" != "success"/,
+    /release-scripts-success:\n[\s\S]*?if: \$\{\{ always\(\) \}\}[\s\S]*?needs\.windows-offline-template\.result \}\}" != "success"[\s\S]*?needs\.policy-converter-contrast\.result \}\}" != "success"[\s\S]*?needs\.windows-personalized-http-e2e\.result \}\}" != "success"[\s\S]*?needs\.release\.result \}\}" != "success"/,
     'the canonical release summary must fail closed unless every required same-run result succeeded'
   );
   for (const requiredJob of [
@@ -2585,25 +2584,11 @@ test('canonical release input definitions are referenced by the promotion workfl
   for (const component of Object.keys(RELEASE_INPUT_DEFINITIONS)) {
     assert.ok(workflow.includes(component), `promotion workflow should name ${component}`);
   }
-  for (const pathPattern of [
-    'VERSION',
-    'package.json',
-    'package-lock.json',
-    'patches/**',
-    'tsconfig.base.json',
-    'turbo.json',
-    '.github/actions/**',
-    'linux/**',
-    'windows/**',
-    'runtime/**',
-    'firefox-extension/**',
-    '.github/workflows/release-scripts.yml',
-  ]) {
-    assert.ok(
-      releaseWorkflow.includes(`- '${pathPattern}'`),
-      `release-scripts.yml should remain triggered by canonical producer root ${pathPattern}`
-    );
-  }
+  assert.doesNotMatch(
+    releaseWorkflow.slice(0, releaseWorkflow.indexOf('\npermissions:')),
+    /paths(-ignore)?:/,
+    'release-scripts.yml should stay triggered by every main push, covering every canonical producer root'
+  );
 });
 
 test('Windows profileless PowerShell evidence is mandatory and source-bound', () => {

@@ -1166,7 +1166,7 @@ test('canonical Windows release gate runs fail-closed for skipped jobs and missi
   const workflow = readText('.github/workflows/release-scripts.yml');
   const gate = workflow.slice(workflow.indexOf('  release-scripts-success:'));
 
-  assert.match(gate, /if: \$\{\{ always\(\) && github\.event_name == 'workflow_dispatch' \}\}/);
+  assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
   for (const job of [
     'windows-offline-template',
     'policy-converter-contrast',
