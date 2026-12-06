@@ -296,7 +296,7 @@ Description=OpenPath decommission retry timer
 [Timer]
 OnActiveSec=60s
 OnBootSec=2min
-OnUnitActiveSec=1h
+OnUnitInactiveSec=1h
 Unit=$DECOMMISSION_UNIT_BASENAME.service
 
 [Install]
@@ -337,6 +337,7 @@ cancel_pending_decommission() {
         rm -rf "${dir:?}"
         _decommission_log "Cancelled a pending decommission runner"
     fi
+    rm -f "${dir:?}.finished"
     return 0
 }
 

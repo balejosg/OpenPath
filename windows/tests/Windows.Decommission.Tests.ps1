@@ -2025,6 +2025,21 @@ Describe "Decommission directive on the agent" {
             }
         }
 
+        It "ignores an empty finished-command marker without throwing" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                New-Item -ItemType Directory -Path $Root -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $Root 'finished-command'), '')
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask {}
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'scheduled'
+            }
+        }
+
         It "second call with the same commandId returns already-scheduled and registers nothing" {
             InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
                 param($Install, $Root, $CommandId)

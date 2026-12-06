@@ -1141,7 +1141,7 @@ assert data["commandId"] == sys.argv[3], data
     grep -qxF "ExecStart=$OPENPATH_DECOMMISSION_DIR/run.sh" "$service"
     grep -qxF 'OnActiveSec=60s' "$timer"
     grep -qxF 'OnBootSec=2min' "$timer"
-    grep -qxF 'OnUnitActiveSec=1h' "$timer"
+    grep -qxF 'OnUnitInactiveSec=1h' "$timer"
     grep -qxF 'WantedBy=timers.target' "$timer"
     refute_grep -q 'systemd-run' "$CALLS_LOG"
 

@@ -171,7 +171,7 @@ function Remove-OpenPathDecommissionRunner {
     # request.json is what arms a runner: failing to delete it must stop the reinstall rather
     # than leave a runner that would uninstall the new installation.
     Remove-OpenPathDecommissionPath -Path (Join-Path $Root 'request.json')
-    foreach ($name in @('request.json.tmp', 'state.json', 'state.json.tmp', 'runner')) {
+    foreach ($name in @('request.json.tmp', 'state.json', 'state.json.tmp', 'finished-command', 'finished-command.tmp', 'runner')) {
         try {
             Remove-OpenPathDecommissionPath -Path (Join-Path $Root $name)
         }
@@ -460,8 +460,13 @@ function Invoke-OpenPathDecommissionRequest {
         $finishedPath = Join-Path $root 'finished-command'
         $finishedAttributes = Get-OpenPathDecommissionPathAttributes -Path $finishedPath
         if ($null -ne $finishedAttributes -and ($finishedAttributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and ($finishedAttributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
-            $finished = (Get-Content -LiteralPath $finishedPath -Raw -ErrorAction Stop).Trim()
-            if ([string]::Equals($finished, $CommandId, [System.StringComparison]::OrdinalIgnoreCase)) { return 'already-finished' }
+            try {
+                $finished = ([string](Get-Content -LiteralPath $finishedPath -Raw -ErrorAction Stop)).Trim()
+                if ([string]::Equals($finished, $CommandId, [System.StringComparison]::OrdinalIgnoreCase)) { return 'already-finished' }
+            }
+            catch {
+                # Unreadable marker: ignore and let the normal flow proceed.
+            }
         }
     }
 
