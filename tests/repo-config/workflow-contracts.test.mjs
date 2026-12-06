@@ -2610,3 +2610,31 @@ test('Windows profileless PowerShell evidence is mandatory and source-bound', ()
   assert.match(workflow, /sourceCommitSha[\s\S]*github\.sha/);
   assert.match(workflow, /installerSha256/);
 });
+
+test('APT publisher retries a transient GitHub Pages deploy failure once', () => {
+  const workflow = readText('.github/workflows/reusable-deb-publish.yml');
+  const firstStart = workflow.indexOf('- name: Deploy to GitHub Pages\n');
+  const retryStart = workflow.indexOf(
+    '- name: Retry GitHub Pages deploy after a transient failure'
+  );
+  const syncStart = workflow.indexOf('- name: Sync deployed Pages source back to gh-pages');
+  assert.ok(
+    firstStart !== -1 && retryStart > firstStart && syncStart > retryStart,
+    'the Pages deploy must be followed by a single retry before the gh-pages sync'
+  );
+  const firstAttempt = workflow.slice(firstStart, retryStart);
+  const retry = workflow.slice(retryStart, syncStart);
+  // "Deployment failed, try again later." is transient, and a run-level rerun cannot
+  // recover it (duplicate github-pages artifact), so the retry must live in the job.
+  assert.match(
+    firstAttempt,
+    /id: deployment\n\s+continue-on-error: true\n\s+uses: actions\/deploy-pages@v4/
+  );
+  assert.match(retry, /if: steps\.deployment\.outcome == 'failure'/);
+  assert.match(
+    firstAttempt,
+    /- name: Wait before retrying the GitHub Pages deploy\n\s+if: steps\.deployment\.outcome == 'failure'\n\s+run: sleep 60/
+  );
+  assert.match(retry, /uses: actions\/deploy-pages@v4/);
+  assert.doesNotMatch(retry, /continue-on-error/, 'a second failure must fail the job');
+});

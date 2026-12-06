@@ -342,8 +342,20 @@ jobs:
         with:
           path: ./gh-pages
 
+      # GitHub Pages intermittently answers "Deployment failed, try again later.".
+      # A run-level rerun cannot recover it (duplicate github-pages artifact), and
+      # main pushes publish automatically, so retry once inside the job.
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before retrying the GitHub Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - name: Retry GitHub Pages deploy after a transient failure
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       - name: Sync deployed Pages source back to gh-pages
