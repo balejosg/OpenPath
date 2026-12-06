@@ -454,6 +454,17 @@ function Invoke-OpenPathDecommissionRequest {
     $runner = Join-Path $root 'runner'
     $requestPath = Join-Path $root 'request.json'
 
+    # Keep exhausted final commands from being accepted again after cleanup.
+    $rootAttributes = Get-OpenPathDecommissionPathAttributes -Path $root
+    if ($null -ne $rootAttributes -and ($rootAttributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and ($rootAttributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
+        $finishedPath = Join-Path $root 'finished-command'
+        $finishedAttributes = Get-OpenPathDecommissionPathAttributes -Path $finishedPath
+        if ($null -ne $finishedAttributes -and ($finishedAttributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and ($finishedAttributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
+            $finished = (Get-Content -LiteralPath $finishedPath -Raw -ErrorAction Stop).Trim()
+            if ([string]::Equals($finished, $CommandId, [System.StringComparison]::OrdinalIgnoreCase)) { return 'already-finished' }
+        }
+    }
+
     # 1. Already staged for this very command and the task still exists.
     if (Test-Path -LiteralPath $requestPath -PathType Leaf) {
         $existingCommandId = ''

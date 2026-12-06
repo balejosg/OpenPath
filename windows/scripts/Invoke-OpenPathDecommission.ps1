@@ -94,6 +94,7 @@ if ([string]::IsNullOrWhiteSpace($UninstallerPath)) {
 }
 $script:RequestPath = Join-Path $DecommissionRoot 'request.json'
 $script:StatePath = Join-Path $DecommissionRoot 'state.json'
+$script:FinishedPath = Join-Path $DecommissionRoot 'finished-command'
 $script:LogPath = Join-Path $DecommissionRoot 'decommission.log'
 # Written by the uninstaller on its first freeze: the agent tasks a rollback re-enables.
 $script:FrozenTasksPath = Join-Path $DecommissionRoot 'frozen-tasks.json'
@@ -153,7 +154,7 @@ function Read-DecommissionRequest {
 function Get-DecommissionState {
     # state.json: {attempt, uninstalled, ackOnlyFirings}. Missing, unreadable or negative
     # values count as 0 / false.
-    $result = [pscustomobject]@{ Attempt = 0; Uninstalled = $false; AckOnlyFirings = 0 }
+    $result = [pscustomobject]@{ Attempt = 0; Uninstalled = $false; AckOnlyFirings = 0; FinalError = '' }
     if (-not (Test-Path -LiteralPath $script:StatePath -PathType Leaf)) { return $result }
     try {
         $state = Get-Content -LiteralPath $script:StatePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -171,6 +172,7 @@ function Get-DecommissionState {
         }
     }
     $result.Uninstalled = ($state.uninstalled -eq $true)
+    if ($state.PSObject.Properties['finalError']) { $result.FinalError = [string]$state.finalError }
     return $result
 }
 
@@ -178,12 +180,13 @@ function Save-DecommissionState {
     param(
         [Parameter(Mandatory = $true)][int]$Attempt,
         [bool]$Uninstalled = $false,
-        [int]$AckOnlyFirings = 0
+        [int]$AckOnlyFirings = 0,
+        [string]$FinalError = ''
     )
 
-    $json = ([pscustomobject]@{ attempt = $Attempt; uninstalled = $Uninstalled; ackOnlyFirings = $AckOnlyFirings } | ConvertTo-Json -Compress)
+    $json = ([pscustomobject]@{ attempt = $Attempt; uninstalled = $Uninstalled; ackOnlyFirings = $AckOnlyFirings; finalError = $FinalError } | ConvertTo-Json -Compress)
     $tempPath = "$($script:StatePath).tmp"
-    Set-Content -LiteralPath $tempPath -Value $json -Encoding ASCII -ErrorAction Stop
+    Set-Content -LiteralPath $tempPath -Value $json -Encoding UTF8 -ErrorAction Stop
     Move-Item -LiteralPath $tempPath -Destination $script:StatePath -Force -ErrorAction Stop
 }
 
@@ -198,6 +201,20 @@ function Get-DecommissionHttpStatus {
         # No usable response object: treat as a transport failure.
     }
     return 0
+}
+
+function Test-DecommissionStaleResponse {
+    param([Parameter(Mandatory = $true)]$ErrorRecord)
+    try {
+        $body = [string]$ErrorRecord.ErrorDetails.Message
+        if (-not $body -and $ErrorRecord.Exception.Response -is [System.Net.HttpWebResponse]) {
+            $reader = [System.IO.StreamReader]::new($ErrorRecord.Exception.Response.GetResponseStream())
+            try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        }
+        $parsed = $body | ConvertFrom-Json -ErrorAction Stop
+        return ($parsed.success -eq $false -and $parsed.error -ceq 'Decommission command is no longer current')
+    }
+    catch { return $false }
 }
 
 function Send-DecommissionAck {
@@ -226,6 +243,7 @@ function Send-DecommissionAck {
         catch {
             $status = Get-DecommissionHttpStatus -ErrorRecord $_
             Write-DecommissionLog "Ack '$($Body.phase)' try $try/$($script:AckTries) failed (HTTP $status): $($_.Exception.Message)"
+            if ($status -eq 400 -and (Test-DecommissionStaleResponse -ErrorRecord $_)) { return 'stale' }
             if ($status -in @(400, 401, 403, 404)) { return 'rejected' }
         }
         if ($try -lt $script:AckTries -and $AckRetryDelaySeconds -gt 0) {
@@ -343,6 +361,11 @@ function Send-DecommissionFailure {
     $attempt = $script:CurrentAttempt
     $final = ($attempt -ge $script:MaxAttempts)
     $errorText = Protect-DecommissionText -Text $Detail -MaxLength 500
+    if ($final) {
+        Save-DecommissionState -Attempt $attempt -FinalError $errorText
+        Send-DecommissionFinalFailure -Request $script:CurrentRequest -Attempt $attempt -ErrorText $errorText
+        return
+    }
     $ack = Send-DecommissionAck -Request $script:CurrentRequest -Body @{
         commandId = $script:CurrentRequest.CommandId
         phase = 'failed'
@@ -351,7 +374,22 @@ function Send-DecommissionFailure {
         error = $errorText
     }
     Write-DecommissionLog "Failed acknowledgement (attempt $attempt, final=$final): $ack."
-    if ($final) {
+}
+
+function Send-DecommissionFinalFailure {
+    param($Request, [int]$Attempt, [string]$ErrorText, [int]$AckOnlyFirings = 0)
+    $ack = Send-DecommissionAck -Request $Request -Body @{
+        commandId = $Request.CommandId; phase = 'failed'; attempt = $Attempt; final = $true; error = $ErrorText
+    }
+    Write-DecommissionLog "Final failure acknowledgement: $ack."
+    if ($ack -in @('accepted', 'stale')) {
+        Complete-DecommissionCleanup
+    }
+    elseif ($AckOnlyFirings -ge $script:MaxAckOnlyFirings) {
+        # Record before cleanup; if writing fails the pending state remains armed.
+        $temporary = Join-Path $DecommissionRoot 'finished-command.tmp'
+        Set-Content -LiteralPath $temporary -Value $Request.CommandId -Encoding ASCII -ErrorAction Stop
+        Move-Item -LiteralPath $temporary -Destination $script:FinishedPath -Force -ErrorAction Stop
         Complete-DecommissionCleanup
     }
 }
@@ -431,18 +469,24 @@ function Invoke-OpenPathDecommissionAttempt {
         return 4
     }
     $script:MachineToken = $request.MachineToken
-    if (-not (Test-Path -LiteralPath $UninstallerPath -PathType Leaf)) {
-        Write-DecommissionLog "Uninstaller not found at $UninstallerPath."
-        return 5
-    }
-
     $state = Get-DecommissionState
+    if ($state.FinalError) {
+        $ackOnlyFirings = $state.AckOnlyFirings + 1
+        Save-DecommissionState -Attempt $state.Attempt -AckOnlyFirings $ackOnlyFirings -FinalError $state.FinalError
+        Send-DecommissionFinalFailure -Request $request -Attempt $state.Attempt -ErrorText $state.FinalError -AckOnlyFirings $ackOnlyFirings
+        return 0
+    }
     if ($state.Uninstalled) {
         # OpenPath is already gone: only the completed acknowledgement is outstanding.
         $ackOnlyFirings = $state.AckOnlyFirings + 1
         Write-DecommissionLog "Uninstall already done; resending the completed acknowledgement (firing $ackOnlyFirings/$($script:MaxAckOnlyFirings))."
         Send-DecommissionCompleted -Request $request -Attempt $state.Attempt -AckOnlyFirings $ackOnlyFirings
         return 0
+    }
+
+    if (-not (Test-Path -LiteralPath $UninstallerPath -PathType Leaf)) {
+        Write-DecommissionLog "Uninstaller not found at $UninstallerPath."
+        return 5
     }
 
     $attempt = [Math]::Min($state.Attempt + 1, $script:MaxAttempts)

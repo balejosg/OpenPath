@@ -355,6 +355,18 @@ request_decommission() {
         return 1
     fi
 
+    # An unconfirmed final failure exhausted its ack retries. Do not start the
+    # same command again even though the runner and request were removed.
+    local finished_file finished_id
+    finished_file="$(_decommission_dir).finished"
+    if [[ -f "$finished_file" && ! -L "$finished_file" ]]; then
+        finished_id="$(cat "$finished_file" 2>/dev/null || true)"
+        if [[ "${finished_id,,}" == "${command_id,,}" ]]; then
+            DECOMMISSION_OUTCOME="already-finished"
+            return 1
+        fi
+    fi
+
     if _decommission_already_scheduled "$command_id"; then
         if _decommission_attempt_in_progress; then
             DECOMMISSION_OUTCOME="in-progress"

@@ -108,7 +108,7 @@ dns-rc`, then once more with `conf dns-full` for a NetworkManager that
    gets its tasks and Acrylic back, and with an active captive-portal marker
    the watchdog task is started to reconcile the portal state. Linux restarts
    `openpath-firewall-restore.service` (the agent's saved ruleset and its
-   ipsets), writes OpenPath's `resolv.conf`, stops and disables
+   ipsets) in protected mode, writes OpenPath's `resolv.conf`, stops and disables
    systemd-resolved again (as the install does), starts `dnsmasq` and starts
    the agent's enabled units again. The attempt is reported as failed with the
    error `network-check-failed`. The Windows egress floor (when enabled) is not
@@ -116,6 +116,16 @@ dns-rc`, then once more with `conf dns-full` for a NetworkManager that
    rollback itself fails, the agent is frozen again (so no re-enabled task
    re-arms DNS or the firewall), B is forced again and the attempt is reported
    as failed with the reason.
+
+   Linux disabled and default portal modes already use passthrough dnsmasq and
+   save permissive IPv4 rules. The boot-time restore service can nevertheless
+   install a fail-closed seed if those saved rules are missing or invalid, or
+   restore an older IPv6 ruleset. During rollback the runner therefore leaves
+   the firewall open for a disabled classroom and for a portal whose live IPv4
+   and IPv6 chains were both unambiguously permissive. A scoped or ambiguous
+   portal continues to restore the saved firewall; the detector reconciles the
+   portal state after the agent resumes.
+
 5. **Only then retires the agent:** Windows unregisters the tasks, removes
    AppLocker rules and browser policies, uninstalls Acrylic and deletes the
    files; Linux purges the package (or runs `uninstall.sh`). A failure here
@@ -135,7 +145,9 @@ After a final `network-check-failed` the agent is alive and filtering, so
 **Remove without uninstalling** sends it to fail-open (the documented
 behavior of forget). A PC whose network only works with static DNS servers
 (no DHCP DNS) always ends this way: the check never falls back to the static
-servers of the agent's DNS snapshot.
+servers of the agent's DNS snapshot. Windows remote decommission assumes the
+active adapters obtain DNS through DHCP; static DNS can make the network check
+fail with `network-check-failed`.
 
 The Linux check is only proven in the apt lane, where a stand-in `nmcli`
 pushes the link DNS; acceptance needs a real NetworkManager desktop (ideally on
@@ -154,8 +166,13 @@ After `started` the agent stages a self-contained runner outside the install
 tree (the uninstaller deletes the install tree and every `OpenPath-*` task or
 `openpath-*` unit). The runner makes up to 5 attempts: the first about 60 s
 after staging, then every hour and at every boot. Each failed attempt sends
-`failed` (the fifth with `final: true`). A completed or final run cleans up
-after itself.
+`failed` (the fifth with `final: true`). A completed run cleans up after itself.
+A final failure cleans up when its acknowledgement is accepted or explicitly
+stale. An undelivered final failure is stored without the machine token and
+retried on up to five subsequent firings without reopening the network or
+rerunning the uninstaller. If those retries are exhausted, cleanup leaves a
+marker containing only the command ID so the agent cannot schedule that same
+command again.
 
 The server keeps sending the directive while the decommission is `started`.
 The agent's update cycle yields to the runner only on the cycle that staged it

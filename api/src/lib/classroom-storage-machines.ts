@@ -316,7 +316,7 @@ export async function acknowledgeMachineDecommission(
         decommissionLastError: ack.error ?? null,
         ...(ack.final === true ? { decommissionFailedAt: new Date() } : {}),
       })
-      .where(matchesCommand)
+      .where(and(matchesCommand, isNull(machines.decommissionFailedAt)))
       .returning({ id: machines.id });
     affected = updated.length;
   }

@@ -195,6 +195,13 @@ function global:Invoke-RestMethod {
     # 'html' and 'nosuccess' are 200 answers that are not an API success (captive portal, error body).
     if ($reply -eq 'html') { return '<html><body>Login to the network</body></html>' }
     if ($reply -eq 'nosuccess') { return [pscustomobject]@{ success = $false } }
+    if ($reply -eq 'stale') {
+        $exception = [System.Exception]::new('HTTP 400')
+        Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 400 })
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'stale', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"success":false,"error":"Decommission command is no longer current"}')
+        throw $record
+    }
     $status = [int]$reply
     if ($status -eq 200) { return [pscustomobject]@{ success = $true } }
     if ($status -ne 200) {
@@ -1118,6 +1125,57 @@ exit $UninstallerExit
             Test-Path -LiteralPath $frozen | Should -BeFalse
         }
 
+        It "an unconfirmed final failure retries only the sanitized failed ack after HTTP <Status>" -Skip:$script:SkipEndToEnd -ForEach @(
+            @{ Status = 0 }
+            @{ Status = 400 }
+            @{ Status = 403 }
+        ) {
+            New-RunnerFixture -UninstallerExit 1 -PreviousAttempts 4 | Out-Null
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @($Status, $Status, $Status) }
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+            (Get-Content -LiteralPath $script:StateFile -Raw) | Should -Not -Match ([regex]::Escape($script:Token))
+            Remove-Item -LiteralPath $script:UninstallerMarker -Force
+
+            $retry = Invoke-RunnerHarness
+            Test-Path -LiteralPath $script:UninstallerMarker | Should -BeFalse
+            $ack = @(Get-AckEvents -Run $retry)[0]
+            $ack.Body.phase | Should -Be 'failed'
+            $ack.Body.final | Should -BeTrue
+            $ack.Body.attempt | Should -Be 5
+            $ack.Body.error | Should -Match 'DNS restore failed'
+            $ack.Body.error | Should -Not -Match ([regex]::Escape($script:Token))
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+        }
+
+        It "exhausting final failure ack retries cleans up and retains the command marker" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -UninstallerExit 1 -PreviousAttempts 4 | Out-Null
+            $null = Invoke-RunnerHarness -Config @{ ackStatuses = @(403) }
+            Test-Path -LiteralPath $script:RequestFile | Should -BeTrue
+            Remove-Item -LiteralPath $script:UninstallerMarker -Force
+            for ($i = 0; $i -lt 5; $i++) {
+                $null = Invoke-RunnerHarness -Config @{ ackStatuses = @(403) }
+            }
+            Test-Path -LiteralPath $script:UninstallerMarker | Should -BeFalse
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            (Get-Content -LiteralPath (Join-Path $script:DecommissionRoot 'finished-command') -Raw).Trim() | Should -Be $script:CommandId
+        }
+
+        It "an explicit stale response cleans up an outstanding final failure" -Skip:$script:SkipEndToEnd {
+            New-RunnerFixture -StateJson '{"attempt":5,"finalError":"network-check-failed","ackOnlyFirings":0}' | Out-Null
+            $run = Invoke-RunnerHarness -Config @{ ackStatuses = @('stale') }
+            Test-Path -LiteralPath $script:UninstallerMarker | Should -BeFalse
+            Test-Path -LiteralPath $script:RequestFile | Should -BeFalse
+            @(Get-AckEvents -Run $run)[0].Body.phase | Should -Be 'failed'
+        }
+
+        It "preserves Unicode in an undelivered final failure" -Skip:$script:SkipEndToEnd {
+            $message = "fall$([char]0x00F3) la conexi$([char]0x00F3)n"
+            New-RunnerFixture -PreviousAttempts 4 -Body "Write-Host '$message'; exit 1" | Out-Null
+            $null = Invoke-RunnerHarness -Config @{ ackStatuses = @(403) }
+            $retry = Invoke-RunnerHarness
+            @(Get-AckEvents -Run $retry)[0].Body.error | Should -Match ([regex]::Escape($message))
+        }
+
         It "the ack error never contains the machine token" -Skip:$script:SkipEndToEnd {
             New-RunnerFixture -UninstallerExit 1 | Out-Null
 
@@ -1946,6 +2004,24 @@ Describe "Decommission directive on the agent" {
                 $once[0].RepetitionInterval | Should -Be ([TimeSpan]::FromHours(1))
                 ($once[0].At - $before).TotalSeconds | Should -BeGreaterThan 50
                 ($once[0].At - $before).TotalSeconds | Should -BeLessThan 120
+            }
+        }
+
+        It "does not restage an exhausted final command" {
+            InModuleScope Update.Runtime -Parameters @{ Install = $script:InstallRoot; Root = $script:DecommissionRoot; CommandId = $script:CommandId } {
+                param($Install, $Root, $CommandId)
+                New-Item -ItemType Directory -Path $Root -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Root 'finished-command') -Value $CommandId -Encoding ASCII
+                Mock Write-OpenPathLog {}
+                Mock Get-OpenPathDecommissionRoot { $Root }
+                Mock Initialize-OpenPathDecommissionDirectory { New-Item -ItemType Directory -Path $Path -Force | Out-Null; $true }
+                Mock Invoke-RestMethod { [pscustomobject]@{ success = $true } }
+                Mock Register-ScheduledTask {}
+                $config = [pscustomobject]@{ apiUrl = 'https://api.example.test'; whitelistUrl = 'https://api.example.test/w/tok-secret-123/whitelist.txt' }
+                Invoke-OpenPathDecommissionRequest -Config $config -CommandId $CommandId -OpenPathRoot $Install | Should -Be 'already-finished'
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+                Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+                Test-Path -LiteralPath (Join-Path $Root 'request.json') | Should -BeFalse
             }
         }
 

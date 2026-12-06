@@ -155,6 +155,24 @@ STUB
     for tool in iptables ip6tables ipset; do
         printf '#!/bin/bash\necho "%s $*" >>"$CALLS_LOG"\nexit "${FAKE_%s_CODE:-0}"\n' "$tool" "$(echo "$tool" | tr 'a-z6' 'A-Z6')" >"$FAKE_BIN/$tool"
     done
+    # `-S OUTPUT` exposes the machine-readable current policy for portal-mode rollback.
+    for tool in iptables ip6tables; do
+        cat >"$FAKE_BIN/$tool" <<'STUB'
+#!/bin/bash
+echo "$(basename "$0") $*" >>"$CALLS_LOG"
+if [ "$1 $2" = '-S OUTPUT' ]; then
+    printf '%s\n' "${FAKE_OUTPUT_RULES:--P OUTPUT DROP}"
+    exit 0
+fi
+if [ "$1 $2" = '-S FORWARD' ]; then
+    printf '%s\n' "${FAKE_FORWARD_RULES:--P FORWARD ACCEPT}"
+    exit 0
+fi
+tool="$(basename "$0" | tr 'a-z' 'A-Z')"
+name="FAKE_${tool}_CODE"
+exit "${!name:-0}"
+STUB
+    done
     # One DNS question to one server: answers (exit 0) when "<server>|<name>" or
     # "<server>|*" is listed in DNS_ANSWERS. The network's DHCP DNS answers everything
     # by default.
@@ -410,13 +428,59 @@ print(len(json.loads(line)['error']))")"
     done
 }
 
-@test "a rejected failed ack still ends at the final attempt" {
-    printf '{"attempt": 4, "uninstalled": false, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
+@test "an unconfirmed final failure retries only the same sanitized ack on the next firing" {
+    for code in 000 400 403; do
+        printf '{"attempt": 4, "uninstalled": false, "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
+        export CURL_STATUS="$code" TOKEN_LEAK="$TOKEN"
+        set_apt_codes 4
+        run_runner
+        [ "$status" -ne 0 ]
+        [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+        [ -f "$OPENPATH_DECOMMISSION_DIR/state.json" ]
+        refute_grep -qF "$TOKEN" "$OPENPATH_DECOMMISSION_DIR/state.json"
+        : >"$CALLS_LOG"
+        export CURL_STATUS=200
+        run_runner
+        [ "$status" -eq 0 ]
+        grep -qF '"phase": "failed"' "$CALLS_LOG"
+        grep -qF '"final": true' "$CALLS_LOG"
+        grep -qF '[redacted]' "$CALLS_LOG"
+        refute_grep -q '^apt-get' "$CALLS_LOG"
+        refute_grep -q '^iptables' "$CALLS_LOG"
+        [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+        mkdir -p "$OPENPATH_DECOMMISSION_DIR"
+        cp "$RUNNER_SOURCE" "$OPENPATH_DECOMMISSION_DIR/run.sh"
+        chmod +x "$OPENPATH_DECOMMISSION_DIR/run.sh"
+        write_request
+    done
+}
+
+@test "exhausting final failure ack retries prevents the same directive from being staged again" {
+    prepare_enrolled_machine
+    lib_run request_decommission "$COMMAND_ID"
+    [ "$status" -eq 0 ]
+    printf '{"attempt": 4}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
     export CURL_STATUS=403
     set_apt_codes 4
     run_runner
-    [ "$status" -ne 0 ]
-    [ ! -e "$OPENPATH_DECOMMISSION_DIR" ]
+    [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    for _ in 1 2 3 4 5; do run_runner; done
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    : >"$CALLS_LOG"
+    export CURL_STATUS=200
+    lib_run request_decommission "$COMMAND_ID"
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    refute_grep -q '^curl' "$CALLS_LOG"
+    refute_grep -q '^systemctl enable' "$CALLS_LOG"
+}
+
+@test "an explicit stale response cleans up an outstanding final failure" {
+    printf '{"attempt": 5, "finalError": "network-check-failed", "ackOnlyFirings": 0}\n' >"$OPENPATH_DECOMMISSION_DIR/state.json"
+    export CURL_STATUS=400 CURL_BODY='{"success":false,"error":"Decommission command is no longer current"}'
+    run_runner
+    [ "$status" -eq 0 ]
+    [ ! -e "$OPENPATH_DECOMMISSION_DIR/request.json" ]
+    refute_grep -q '^apt-get' "$CALLS_LOG"
 }
 
 @test "half-installed and half-configured packages go through the purge path" {
@@ -741,6 +805,36 @@ resolv_nameservers() {
     [ -f "$OPENPATH_DECOMMISSION_DIR/request.json" ]
     [ -f "$OPENPATH_DECOMMISSION_UNIT_DIR/decommission-openpath.timer" ]
     refute_grep -qF 'apt-get purge' "$CALLS_LOG"
+}
+
+@test "disabled mode rollback keeps the firewall open and restores passthrough dnsmasq" {
+    touch "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/system-disabled.flag"
+    export SYSTEMCTL_ACTIVE="dnsmasq" DNS_ANSWERS=""
+    run_runner
+    [ "$status" -ne 0 ]
+    refute_grep -qF 'systemctl restart openpath-firewall-restore.service' "$CALLS_LOG"
+    grep -qF 'systemctl start dnsmasq' "$CALLS_LOG"
+    [ "$(resolv_nameservers)" = '127.0.0.1' ]
+    grep -qF '"error": "network-check-failed"' "$CALLS_LOG"
+}
+
+@test "portal rollback preserves the live permissive firewall instead of applying the fail-closed seed" {
+    touch "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/captive-portal-active.state"
+    export SYSTEMCTL_ACTIVE="dnsmasq" DNS_ANSWERS="" FAKE_OUTPUT_RULES='-P OUTPUT ACCEPT'
+    run_runner
+    [ "$status" -ne 0 ]
+    refute_grep -qF 'systemctl restart openpath-firewall-restore.service' "$CALLS_LOG"
+    grep -qF 'systemctl start dnsmasq' "$CALLS_LOG"
+    [ "$(resolv_nameservers)" = '127.0.0.1' ]
+}
+
+@test "scoped portal rollback restores its restrictive firewall" {
+    touch "$OPENPATH_DECOMMISSION_AGENT_STATE_DIR/captive-portal-active.state"
+    export SYSTEMCTL_ACTIVE="dnsmasq" DNS_ANSWERS="" FAKE_OUTPUT_RULES='-P OUTPUT DROP'
+    run_runner
+    [ "$status" -ne 0 ]
+    grep -qF 'systemctl restart openpath-firewall-restore.service' "$CALLS_LOG"
+    grep -qF 'systemctl start dnsmasq' "$CALLS_LOG"
 }
 
 use_resolved_stub() {

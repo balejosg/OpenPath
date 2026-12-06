@@ -83,4 +83,22 @@ describe('RemoveMachineDialog', () => {
     setup('2026-12-04T12:00:00.000Z');
     expect(screen.getByText(/it will browse without a filter/)).toBeInTheDocument();
   });
+
+  it('forceForget shows only forget, including when the prop changes while open', () => {
+    const props = {
+      machine: { id: 'm', hostname: 'pc', lastSeen: '2026-12-04T12:00:00.000Z' },
+      busy: false,
+      onRequestDecommission: vi.fn(),
+      onForgetMachine: vi.fn(),
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(<RemoveMachineDialog {...props} />);
+    rerender(<RemoveMachineDialog {...props} forceForget />);
+    expect(screen.queryByRole('radio', { name: /uninstall and remove/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /remove without uninstalling/i })).toBeChecked();
+    expect(screen.getByText(/it will browse without a filter/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(props.onForgetMachine).toHaveBeenCalledWith('m');
+    expect(props.onRequestDecommission).not.toHaveBeenCalled();
+  });
 });

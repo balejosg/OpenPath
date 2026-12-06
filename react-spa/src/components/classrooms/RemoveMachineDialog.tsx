@@ -36,7 +36,7 @@ export default function RemoveMachineDialog({
   );
 
   const confirm = () => {
-    if (choice === 'uninstall') {
+    if (!forceForget && choice === 'uninstall') {
       void onRequestDecommission(machine.id);
     } else {
       void onForgetMachine(machine.id);
@@ -86,22 +86,24 @@ export default function RemoveMachineDialog({
         <p className="text-xs text-slate-500 mb-4">{lastSeenLabel}</p>
 
         <div className="space-y-3 mb-5">
-          {options.map((option) => (
-            <label key={option.value} className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="machine-removal-choice"
-                value={option.value}
-                checked={choice === option.value}
-                onChange={() => setChoice(option.value)}
-                className="mt-1"
-              />
-              <span>
-                <span className="block text-sm font-medium text-slate-900">{option.label}</span>
-                <span className="block text-xs text-slate-600">{option.hint}</span>
-              </span>
-            </label>
-          ))}
+          {options
+            .filter((option) => !forceForget || option.value === 'forget')
+            .map((option) => (
+              <label key={option.value} className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="machine-removal-choice"
+                  value={option.value}
+                  checked={(forceForget ? 'forget' : choice) === option.value}
+                  onChange={() => setChoice(option.value)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-slate-900">{option.label}</span>
+                  <span className="block text-xs text-slate-600">{option.hint}</span>
+                </span>
+              </label>
+            ))}
         </div>
 
         <div className="flex justify-end gap-2">

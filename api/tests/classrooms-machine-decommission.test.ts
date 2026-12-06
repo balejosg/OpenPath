@@ -213,6 +213,37 @@ await describe('machine decommission storage and service', async () => {
     assert.equal(row.decommissionAttempt, 5);
   });
 
+  await test('late failed acknowledgements cannot overwrite a final failure', async () => {
+    const { classroom, machine } = await setup();
+    const req = await machineCommands.requestMachineDecommission(machine.id, classroom.id, 'u');
+    assert.ok(req.ok);
+    const commandId = req.data.commandId;
+    assert.ok(
+      (
+        await machineCommands.acknowledgeMachineDecommission(machine, {
+          commandId,
+          phase: 'failed',
+          attempt: 5,
+          final: true,
+          error: 'final failure',
+        })
+      ).ok
+    );
+    const finalRow = await readRow(machine.id);
+    for (const final of [false, true]) {
+      const late = await machineCommands.acknowledgeMachineDecommission(machine, {
+        commandId,
+        phase: 'failed',
+        attempt: 2,
+        final,
+        error: 'late failure',
+      });
+      assert.ok(!late.ok);
+      assert.equal(late.error.code, 'BAD_REQUEST');
+      assert.deepEqual(await readRow(machine.id), finalRow);
+    }
+  });
+
   await test('ack completed deletes the row', async () => {
     const { classroom, machine } = await setup();
     const req = await machineCommands.requestMachineDecommission(machine.id, classroom.id, 'u');

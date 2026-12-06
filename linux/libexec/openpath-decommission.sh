@@ -78,6 +78,7 @@ MAX_ERROR_CHARS=500
 
 REQUEST_FILE="$DECOMMISSION_DIR/request.json"
 STATE_FILE="$DECOMMISSION_DIR/state.json"
+FINISHED_FILE="$DECOMMISSION_DIR.finished"
 LOCK_FILE="$DECOMMISSION_DIR/run.lock"
 
 API_URL=""
@@ -121,6 +122,7 @@ DNS_QUERY_COMMAND="${OPENPATH_DECOMMISSION_DNS_QUERY:-}"
 NETWORK_CHECK_FAILED="network-check-failed"
 NETWORK_CHECK_DETAIL=""
 ROLLBACK_ERROR=""
+ROLLBACK_PERMISSIVE=false
 
 # BEGIN openpath_restore_resolv_conf
 # Restores the system resolver once OpenPath's local dnsmasq is gone. Kept
@@ -461,13 +463,33 @@ free_resolved_port() {
     return 0
 }
 
+# Identify an already-open mode before touching the firewall. The disabled
+# flag always means fail-open. Portal mode can instead be scoped: skip the
+# restore only when both current chains are unambiguously permissive.
+detect_permissive_rollback() {
+    local tool output forward
+    ROLLBACK_PERMISSIVE=false
+    if [[ -f "$AGENT_STATE_DIR/system-disabled.flag" ]]; then
+        ROLLBACK_PERMISSIVE=true
+        return
+    fi
+    [[ -f "$AGENT_STATE_DIR/captive-portal-active.state" ]] || return
+    for tool in iptables ip6tables; do
+        command -v "$tool" >/dev/null 2>&1 || continue
+        output="$("$tool" -S OUTPUT 2>/dev/null)" || return
+        forward="$("$tool" -S FORWARD 2>/dev/null)" || return
+        [[ "$output" == '-P OUTPUT ACCEPT' && "$forward" == '-P FORWARD ACCEPT' ]] || return
+    done
+    ROLLBACK_PERMISSIVE=true
+}
+
 # State A again: the agent's saved firewall (its boot-time restore unit also
 # recreates the ipsets the rules name), OpenPath's resolv.conf, systemd-resolved
 # stopped and disabled again, dnsmasq and the
 # agent's units. Sets ROLLBACK_ERROR and returns non-zero when it fails.
 restore_protected_state() {
     ROLLBACK_ERROR=""
-    if ! systemctl restart "$FIREWALL_RESTORE_UNIT" >/dev/null 2>&1; then
+    if [[ "$ROLLBACK_PERMISSIVE" != true ]] && ! systemctl restart "$FIREWALL_RESTORE_UNIT" >/dev/null 2>&1; then
         ROLLBACK_ERROR="$FIREWALL_RESTORE_UNIT failed"
     elif ! write_openpath_resolv_conf; then
         ROLLBACK_ERROR="resolv.conf could not be written"
@@ -489,6 +511,7 @@ prepare_network_for_removal() {
     NETWORK_FAILURE=""
     NETWORK_CHECK_DETAIL=""
     freeze_agent
+    detect_permissive_rollback
     if open_network; then
         if check_network; then
             log "the network works without OpenPath"
@@ -580,17 +603,36 @@ PY
 }
 
 write_state() {
-    local attempt="$1" uninstalled="$2" ack_only="$3"
+    local attempt="$1" uninstalled="$2" ack_only="$3" final_error="${4:-}"
     local tmp="$STATE_FILE.tmp"
-    (umask 077 && python3 -I - "$attempt" "$uninstalled" "$ack_only" >"$tmp" <<'PY') || return 1
+    (umask 077 && python3 -I - "$attempt" "$uninstalled" "$ack_only" "$final_error" >"$tmp" <<'PY') || return 1
 import json, sys
 print(json.dumps({
     "attempt": int(sys.argv[1]),
     "uninstalled": sys.argv[2] == "1",
     "ackOnlyFirings": int(sys.argv[3]),
+    "finalError": sys.argv[4],
 }))
 PY
     mv -f "$tmp" "$STATE_FILE"
+}
+
+read_final_error() {
+    python3 -I - "$STATE_FILE" 2>/dev/null <<'PY' || true
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle).get("finalError", "")
+    if isinstance(value, str):
+        print(value, end="")
+except Exception:
+    pass
+PY
+}
+
+record_finished_command() {
+    local tmp="$DECOMMISSION_DIR/finished.tmp"
+    (umask 077 && printf '%s\n' "$COMMAND_ID" >"$tmp") && mv -f "$tmp" "$FINISHED_FILE"
 }
 
 # 0 if the apt/dpkg output says another process holds the dpkg lock (C locale).
@@ -708,7 +750,19 @@ PY
                 fi
                 ;;
             400)
-                ACK_RESULT="stale"
+                # Only the API's explicit stale response is decisive for a final
+                # failure; proxies and portals can also return HTTP 400.
+                if [[ "$phase" != "failed" || "$final" != "true" ]] || python3 -I - "$body" 2>/dev/null <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    body = json.load(handle)
+sys.exit(0 if body.get("success") is False and body.get("error") == "Decommission command is no longer current" else 1)
+PY
+                then
+                    ACK_RESULT="stale"
+                else
+                    ACK_RESULT="auth"
+                fi
                 break
                 ;;
             401 | 403)
@@ -753,10 +807,27 @@ main() {
         return 0
     fi
 
-    local prev_attempt uninstalled ack_only attempt final failure uninstall_rc
+    local prev_attempt uninstalled ack_only attempt final failure uninstall_rc final_error
     prev_attempt="$(read_state_field attempt)"
     uninstalled="$(read_state_field uninstalled)"
     ack_only="$(read_state_field ackOnlyFirings)"
+    final_error="$(read_final_error)"
+
+    if [[ -n "$final_error" ]]; then
+        ack_only=$((ack_only + 1))
+        write_state "$prev_attempt" 0 "$ack_only" "$final_error" || return 1
+        send_ack failed "$prev_attempt" true "$final_error" || true
+        if [[ "$ACK_RESULT" == "ok" || "$ACK_RESULT" == "stale" ]]; then
+            cleanup
+            return 0
+        fi
+        if [[ $ack_only -ge $MAX_ACK_ONLY_FIRINGS ]]; then
+            record_finished_command || return 1
+            cleanup
+            return 0
+        fi
+        return 1
+    fi
 
     # The package is already gone: only the completed ack is outstanding.
     if [[ "$uninstalled" == "1" ]]; then
@@ -819,12 +890,14 @@ main() {
     final=false
     if [[ $attempt -ge $MAX_ATTEMPTS ]]; then
         final=true
+        # Persist before sending: even an interruption must not rerun removal.
+        write_state "$attempt" 0 0 "$failure" || return 1
     fi
     send_ack failed "$attempt" "$final" "$failure" || true
     # A rejected failed-ack (400/401/403) must not end the retries: a proxy, WAF
     # or portal can answer those, and the machine may be half-uninstalled.
     # Only the final attempt gives up.
-    if [[ "$final" == "true" ]]; then
+    if [[ "$final" == "true" && ( "$ACK_RESULT" == "ok" || "$ACK_RESULT" == "stale" ) ]]; then
         cleanup
     fi
     return 1
