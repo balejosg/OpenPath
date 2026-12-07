@@ -522,7 +522,11 @@ function Invoke-OpenPathOpenClassroomPostureRepair {
             if ($failureModeState -and [string]$failureModeState.mode -in @('protected', 'open')) {
                 return 'dns_failure_mode_active'
             }
-            if (Test-Path -LiteralPath (Join-Path $dataRoot 'stale-failsafe-state.json') -PathType Leaf) {
+            $staleFailsafeActive = $false
+            if (Get-Command -Name 'Get-OpenPathStaleFailsafeStatePath' -ErrorAction SilentlyContinue) {
+                $staleFailsafeActive = [bool](Read-OpenPathStaleFailsafeState -Path (Get-OpenPathStaleFailsafeStatePath -OpenPathRoot $OpenPathRoot)).Active
+            }
+            if ($staleFailsafeActive) {
                 return 'stale_failsafe_active'
             }
             return ''

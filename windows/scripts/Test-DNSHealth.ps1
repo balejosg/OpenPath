@@ -89,13 +89,8 @@ $watchdogFailCountPath = "$OpenPathRoot\data\watchdog-fails.txt"
 $staleFailsafeStatePath = Get-OpenPathStaleFailsafeStatePath -OpenPathRoot $OpenPathRoot
 $config = $null
 
-$failureModeSetting = 'protected'
 try {
     $config = Get-OpenPathConfig
-    if ($config -and $config.PSObject.Properties['failureMode'] -and $config.failureMode) {
-        $failureModeSetting = ([string]$config.failureMode).Trim().ToLowerInvariant()
-        if ($failureModeSetting -notin @('protected', 'open')) { $failureModeSetting = 'protected' }
-    }
 }
 catch {
     $issues += "Configuration load failed"
@@ -155,23 +150,13 @@ $checkResult = Invoke-OpenPathWatchdogChecks `
 $issues += @($checkResult.Issues)
 $recoveryEligibleIssues += @($checkResult.RecoveryEligibleIssues)
 
-$failureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $OpenPathRoot
-$failureModeActive = [bool]($failureModeState -and [string]$failureModeState.mode -in @('protected', 'open'))
-$failureModeOpenActive = [bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')
-if (
-    $failureModeActive -and
-    $checkResult.DnsProxyState -and
-    $checkResult.DnsProxyState.State -eq 'listening' -and
-    $checkResult.DnsResolutionHealthy -eq $true
-) {
-    Close-OpenPathDnsFailureMode `
-        -Config $config `
-        -OpenPathRoot $OpenPathRoot `
-        -ProtectedModeSuppressed ([bool]$checkResult.FailOpenActive) | Out-Null
-    Reset-WatchdogFailCount -WatchdogFailCountPath $watchdogFailCountPath | Out-Null
-    $failureModeActive = $false
-    $failureModeOpenActive = $false
-}
+$failureModeExit = Invoke-OpenPathWatchdogDnsFailureModeExit `
+    -CheckResult $checkResult `
+    -Config $config `
+    -OpenPathRoot $OpenPathRoot `
+    -WatchdogFailCountPath $watchdogFailCountPath
+$failureModeActive = $failureModeExit.FailureModeActive
+$failureModeOpenActive = $failureModeExit.FailureModeOpenActive
 
 $outcome = Get-OpenPathWatchdogOutcome `
     -Config $config `
@@ -188,50 +173,11 @@ $outcome = Get-OpenPathWatchdogOutcome `
     -WatchdogFailCountPath $watchdogFailCountPath `
     -OpenPathRoot $OpenPathRoot
 
-if ($outcome.EnterDnsFailureMode) {
-    $entryReasonCodes = @($outcome.ReasonCodes)
-    if ($checkResult.DnsFailureClass) {
-        $entryReasonCodes += [string]$checkResult.DnsFailureClass
-    }
-
-    if ($failureModeSetting -eq 'open') {
-        $openResult = Enable-OpenPathDnsFailureOpenMode `
-            -Reason ([string]$checkResult.DnsFailureClass) `
-            -Config $config `
-            -OpenPathRoot $OpenPathRoot
-        if ($openResult.Activated) {
-            $outcome.Status = 'FAIL_OPEN'
-            $entryReasonCodes += 'fail_open_activated'
-            $outcome.Actions = if ($outcome.Actions -eq 'watchdog_ok') {
-                'fail_open_activated'
-            }
-            else {
-                "$($outcome.Actions); fail_open_activated"
-            }
-        }
-    }
-    else {
-        $valveResult = Enable-OpenPathControlPlaneValve `
-            -Reason ([string]$checkResult.DnsFailureClass) `
-            -Config $config `
-            -OpenPathRoot $OpenPathRoot
-        if ($valveResult.Activated) {
-            $outcome.Status = 'PROTECTED'
-            $entryReasonCodes += 'control_plane_valve_active'
-            $outcome.Actions = if ($outcome.Actions -eq 'watchdog_ok') {
-                'control_plane_valve_active'
-            }
-            else {
-                "$($outcome.Actions); control_plane_valve_active"
-            }
-        }
-        else {
-            $entryReasonCodes += 'control_plane_valve_unavailable'
-        }
-    }
-
-    $outcome.ReasonCodes = @($entryReasonCodes | Where-Object { $_ } | Select-Object -Unique)
-}
+$outcome = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+    -Outcome $outcome `
+    -CheckResult $checkResult `
+    -Config $config `
+    -OpenPathRoot $OpenPathRoot
 
 # An open classroom that still has protection active fails browsing silently,
 # and a Windows edition/build that ignores AppLocker leaves students

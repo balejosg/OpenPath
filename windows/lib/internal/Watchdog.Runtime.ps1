@@ -2267,6 +2267,122 @@ function Get-OpenPathWatchdogOutcome {
     }
 }
 
+function Invoke-OpenPathWatchdogDnsFailureModeExit {
+    # closes the DNS failure mode when the proxy listens and resolution recovered; returns the
+    # failure-mode flags the watchdog still has to report.
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$CheckResult,
+
+        [AllowNull()]
+        [PSCustomObject]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$WatchdogFailCountPath
+    )
+
+    $failureModeState = $null
+    if (Get-Command -Name 'Read-OpenPathDnsFailureModeState' -ErrorAction SilentlyContinue) {
+        try {
+            $failureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $OpenPathRoot
+        }
+        catch {
+            $failureModeState = $null
+        }
+    }
+    $failureModeActive = [bool]($failureModeState -and [string]$failureModeState.mode -in @('protected', 'open'))
+    $failureModeOpenActive = [bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')
+    $closed = $false
+
+    if (Test-OpenPathDnsFailureModeExitDue `
+            -ModeState $failureModeState `
+            -ProxyState $CheckResult.DnsProxyState `
+            -DnsResolutionHealthy $CheckResult.DnsResolutionHealthy) {
+        Close-OpenPathDnsFailureMode `
+            -Config $Config `
+            -OpenPathRoot $OpenPathRoot `
+            -ProtectedModeSuppressed ([bool]$CheckResult.FailOpenActive) | Out-Null
+        Reset-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath | Out-Null
+        $failureModeActive = $false
+        $failureModeOpenActive = $false
+        $closed = $true
+    }
+
+    return [PSCustomObject]@{
+        Closed = $closed
+        FailureModeActive = $failureModeActive
+        FailureModeOpenActive = $failureModeOpenActive
+    }
+}
+
+function Invoke-OpenPathWatchdogDnsFailureModeEntry {
+    # enters the configured DNS failure mode and updates the outcome status, actions and reason codes.
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$Outcome,
+
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$CheckResult,
+
+        [AllowNull()]
+        [PSCustomObject]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot
+    )
+
+    if (-not $Outcome.EnterDnsFailureMode) {
+        return $Outcome
+    }
+
+    $entryReasonCodes = @($Outcome.ReasonCodes)
+    if ($CheckResult.DnsFailureClass) {
+        $entryReasonCodes += [string]$CheckResult.DnsFailureClass
+    }
+
+    if ((Get-OpenPathFailureModeSetting -Config $Config) -eq 'open') {
+        $openResult = Enable-OpenPathDnsFailureOpenMode `
+            -Reason ([string]$CheckResult.DnsFailureClass) `
+            -Config $Config `
+            -OpenPathRoot $OpenPathRoot
+        if ($openResult.Activated) {
+            $Outcome.Status = 'FAIL_OPEN'
+            $entryReasonCodes += 'fail_open_activated'
+            $Outcome.Actions = if ($Outcome.Actions -eq 'watchdog_ok') {
+                'fail_open_activated'
+            }
+            else {
+                "$($Outcome.Actions); fail_open_activated"
+            }
+        }
+    }
+    else {
+        $valveResult = Enable-OpenPathControlPlaneValve `
+            -Reason ([string]$CheckResult.DnsFailureClass) `
+            -Config $Config `
+            -OpenPathRoot $OpenPathRoot
+        if ($valveResult.Activated) {
+            $Outcome.Status = 'PROTECTED'
+            $entryReasonCodes += 'control_plane_valve_active'
+            $Outcome.Actions = if ($Outcome.Actions -eq 'watchdog_ok') {
+                'control_plane_valve_active'
+            }
+            else {
+                "$($Outcome.Actions); control_plane_valve_active"
+            }
+        }
+        else {
+            $entryReasonCodes += 'control_plane_valve_unavailable'
+        }
+    }
+
+    $Outcome.ReasonCodes = @($entryReasonCodes | Where-Object { $_ } | Select-Object -Unique)
+    return $Outcome
+}
+
 function Test-OpenPathWatchdogEgressFloorLatchRelease {
     # A latch left by a transient cause (unresolved restricted group or an
     # unavailable active-store query) is released once that cause is gone.

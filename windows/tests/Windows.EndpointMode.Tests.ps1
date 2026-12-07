@@ -321,3 +321,195 @@ Describe "DNS failure-mode marker reader" {
     }
 }
 
+Describe "Watchdog DNS failure-mode transitions" {
+    BeforeAll {
+        $script:internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+        . (Join-Path $script:internalPath "EndpointPolicyState.ps1")
+        . (Join-Path $script:internalPath "Watchdog.Runtime.ps1")
+
+        function Assert-ReasonCodesAreClean {
+            param([string[]]$ReasonCodes)
+
+            @($ReasonCodes | Where-Object { -not $_ }).Count | Should -Be 0
+            @($ReasonCodes).Count | Should -Be @($ReasonCodes | Select-Object -Unique).Count
+        }
+    }
+
+    BeforeEach {
+        $script:dnsFailureModeStub = $null
+        $script:closeCalls = 0
+        $script:closeSuppressed = $null
+        $script:resetCalls = 0
+        $script:valveCalls = 0
+        $script:valveActivated = $true
+        $script:openCalls = 0
+        $script:openActivated = $true
+
+        function Read-OpenPathDnsFailureModeState {
+            param([string]$OpenPathRoot = '')
+            return $script:dnsFailureModeStub
+        }
+        function Close-OpenPathDnsFailureMode {
+            param($Config, $OpenPathRoot, $ProtectedModeSuppressed)
+            $script:closeCalls++
+            $script:closeSuppressed = $ProtectedModeSuppressed
+            return $true
+        }
+        function Reset-WatchdogFailCount {
+            param($WatchdogFailCountPath)
+            $script:resetCalls++
+            return 0
+        }
+        function Enable-OpenPathControlPlaneValve {
+            param($Reason, $Config, $OpenPathRoot)
+            $script:valveCalls++
+            return [pscustomobject]@{ Activated = $script:valveActivated }
+        }
+        function Enable-OpenPathDnsFailureOpenMode {
+            param($Reason, $Config, $OpenPathRoot)
+            $script:openCalls++
+            return [pscustomobject]@{ Activated = $script:openActivated }
+        }
+    }
+
+    Context "Exit transition" {
+        It "closes the failure mode when the proxy and resolution recovered" {
+            $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'protected' }
+            $checkResult = [pscustomobject]@{
+                FailOpenActive       = $true
+                DnsProxyState        = [pscustomobject]@{ State = 'listening' }
+                DnsResolutionHealthy = $true
+            }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeExit `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = 'protected' }) `
+                -OpenPathRoot $TestDrive `
+                -WatchdogFailCountPath (Join-Path $TestDrive 'watchdog-fails.txt')
+
+            $result.Closed | Should -BeTrue
+            $result.FailureModeActive | Should -BeFalse
+            $result.FailureModeOpenActive | Should -BeFalse
+            $script:closeCalls | Should -Be 1
+            $script:closeSuppressed | Should -BeTrue
+            $script:resetCalls | Should -Be 1
+        }
+
+        It "leaves the failure mode alone when it is not due" {
+            $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'open' }
+            $checkResult = [pscustomobject]@{
+                FailOpenActive       = $false
+                DnsProxyState        = [pscustomobject]@{ State = 'stopped' }
+                DnsResolutionHealthy = $false
+            }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeExit `
+                -CheckResult $checkResult `
+                -Config $null `
+                -OpenPathRoot $TestDrive `
+                -WatchdogFailCountPath (Join-Path $TestDrive 'watchdog-fails.txt')
+
+            $result.Closed | Should -BeFalse
+            $result.FailureModeActive | Should -BeTrue
+            $result.FailureModeOpenActive | Should -BeTrue
+            $script:closeCalls | Should -Be 0
+            $script:resetCalls | Should -Be 0
+        }
+    }
+
+    Context "Entry transition" {
+        It "activates the valve and reports PROTECTED" {
+            $outcome = [pscustomobject]@{
+                Status              = 'CRITICAL'
+                Actions             = 'watchdog_ok'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $true
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                -Outcome $outcome `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = 'protected' }) `
+                -OpenPathRoot $TestDrive
+
+            $result.Status | Should -Be 'PROTECTED'
+            $result.Actions | Should -Be 'control_plane_valve_active'
+            $result.ReasonCodes | Should -Contain 'dns_proxy_down'
+            $result.ReasonCodes | Should -Contain 'control_plane_valve_active'
+            $script:valveCalls | Should -Be 1
+            $script:openCalls | Should -Be 0
+            Assert-ReasonCodesAreClean -ReasonCodes $result.ReasonCodes
+        }
+
+        It "reports the valve as unavailable without changing the status" {
+            $script:valveActivated = $false
+            $outcome = [pscustomobject]@{
+                Status              = 'CRITICAL'
+                Actions             = 'watchdog_ok'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $true
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                -Outcome $outcome `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = 'protected' }) `
+                -OpenPathRoot $TestDrive
+
+            $result.Status | Should -Be 'CRITICAL'
+            $result.Actions | Should -Be 'watchdog_ok'
+            $result.ReasonCodes | Should -Contain 'dns_proxy_down'
+            $result.ReasonCodes | Should -Contain 'control_plane_valve_unavailable'
+            $result.ReasonCodes | Should -Not -Contain 'control_plane_valve_active'
+            Assert-ReasonCodesAreClean -ReasonCodes $result.ReasonCodes
+        }
+
+        It "activates the escape hatch and reports FAIL_OPEN" {
+            $outcome = [pscustomobject]@{
+                Status              = 'CRITICAL'
+                Actions             = 'download_failed'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $true
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                -Outcome $outcome `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = ' Open ' }) `
+                -OpenPathRoot $TestDrive
+
+            $result.Status | Should -Be 'FAIL_OPEN'
+            $result.Actions | Should -Be 'download_failed; fail_open_activated'
+            $result.ReasonCodes | Should -Contain 'dns_proxy_down'
+            $result.ReasonCodes | Should -Contain 'fail_open_activated'
+            $script:valveCalls | Should -Be 0
+            $script:openCalls | Should -Be 1
+            Assert-ReasonCodesAreClean -ReasonCodes $result.ReasonCodes
+        }
+
+        It "returns the outcome unchanged when no entry is due" {
+            $outcome = [pscustomobject]@{
+                Status              = 'DEGRADED'
+                Actions             = 'watchdog_ok'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $false
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                -Outcome $outcome `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = 'open' }) `
+                -OpenPathRoot $TestDrive
+
+            $result.Status | Should -Be 'DEGRADED'
+            $result.Actions | Should -Be 'watchdog_ok'
+            @($result.ReasonCodes) | Should -Be @('dns_proxy_down')
+            $script:valveCalls | Should -Be 0
+            $script:openCalls | Should -Be 0
+        }
+    }
+}

@@ -365,27 +365,32 @@ Describe "DNS control-plane valve" {
     }
 
     Context "Watchdog script ordering" {
-        It "Enters the valve before sending the report and cleans orphans before checks" {
+        It "Runs the failure-mode transitions before sending the report and cleans orphans before checks" {
             $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Test-DNSHealth.ps1"
+            $runtimePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1"
             $content = Get-Content $scriptPath -Raw
+            $runtimeContent = Get-Content $runtimePath -Raw
 
             $orphanIndex = $content.IndexOf('Remove-OpenPathOrphanControlPlaneValve -OpenPathRoot')
             $checksIndex = $content.IndexOf('Invoke-OpenPathWatchdogChecks `')
-            $enableIndex = $content.IndexOf('$valveResult = Enable-OpenPathControlPlaneValve')
-            $openEnableIndex = $content.IndexOf('$openResult = Enable-OpenPathDnsFailureOpenMode')
-            $closeIndex = $content.IndexOf('Close-OpenPathDnsFailureMode `')
+            $exitIndex = $content.IndexOf('Invoke-OpenPathWatchdogDnsFailureModeExit `')
+            $entryIndex = $content.IndexOf('Invoke-OpenPathWatchdogDnsFailureModeEntry `')
             $sendIndex = $content.IndexOf('Send-OpenPathHealthReport -Status $outcome.Status')
 
             $orphanIndex | Should -BeGreaterThan -1
             $checksIndex | Should -BeGreaterThan -1
-            $enableIndex | Should -BeGreaterThan -1
-            $openEnableIndex | Should -BeGreaterThan -1
-            $closeIndex | Should -BeGreaterThan -1
+            $exitIndex | Should -BeGreaterThan -1
+            $entryIndex | Should -BeGreaterThan -1
             $sendIndex | Should -BeGreaterThan -1
             $orphanIndex | Should -BeLessThan $checksIndex
-            $enableIndex | Should -BeLessThan $sendIndex
-            $openEnableIndex | Should -BeLessThan $sendIndex
-            $closeIndex | Should -BeLessThan $sendIndex
+            $exitIndex | Should -BeLessThan $sendIndex
+            $entryIndex | Should -BeLessThan $sendIndex
+
+            Assert-ContentContainsAll -Content $runtimeContent -Needles @(
+                '$valveResult = Enable-OpenPathControlPlaneValve',
+                '$openResult = Enable-OpenPathDnsFailureOpenMode',
+                'Close-OpenPathDnsFailureMode `'
+            )
         }
     }
 }
