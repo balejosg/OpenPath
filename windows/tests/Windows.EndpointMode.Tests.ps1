@@ -168,6 +168,96 @@ Describe "Endpoint failure-mode owner" {
         }
     }
 
+    Context "Stale fail-safe entry rule" {
+        It "does not enter while disabled" {
+            Test-OpenPathStaleFailsafeEntryDue -Enabled $false -MaxAgeHours 24 -CachedAgeHours 100 |
+                Should -BeFalse
+        }
+
+        It "does not enter with a zero limit" {
+            Test-OpenPathStaleFailsafeEntryDue -Enabled $true -MaxAgeHours 0 -CachedAgeHours 100 |
+                Should -BeFalse
+        }
+
+        It "does not enter below the limit" {
+            Test-OpenPathStaleFailsafeEntryDue -Enabled $true -MaxAgeHours 24 -CachedAgeHours 23.99 |
+                Should -BeFalse
+        }
+
+        It "enters at the limit" {
+            Test-OpenPathStaleFailsafeEntryDue -Enabled $true -MaxAgeHours 24 -CachedAgeHours 24 |
+                Should -BeTrue
+        }
+
+        It "enters above the limit" {
+            Test-OpenPathStaleFailsafeEntryDue -Enabled $true -MaxAgeHours 24 -CachedAgeHours 100 |
+                Should -BeTrue
+        }
+    }
+
+    Context "DNS failure-mode exit rule" {
+        It "does not exit without an active mode" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState $null `
+                -ProxyState ([pscustomobject]@{ State = 'listening' }) `
+                -DnsResolutionHealthy $true | Should -BeFalse
+        }
+
+        It "exits when the proxy listens and resolution is healthy" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState ([pscustomobject]@{ mode = 'protected' }) `
+                -ProxyState ([pscustomobject]@{ State = 'listening' }) `
+                -DnsResolutionHealthy $true | Should -BeTrue
+        }
+
+        It "does not exit while resolution is unhealthy" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState ([pscustomobject]@{ mode = 'open' }) `
+                -ProxyState ([pscustomobject]@{ State = 'listening' }) `
+                -DnsResolutionHealthy $false | Should -BeFalse
+        }
+
+        It "does not exit while resolution is unknown" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState ([pscustomobject]@{ mode = 'protected' }) `
+                -ProxyState ([pscustomobject]@{ State = 'listening' }) `
+                -DnsResolutionHealthy $null | Should -BeFalse
+        }
+
+        It "does not exit while the proxy is stopped" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState ([pscustomobject]@{ mode = 'protected' }) `
+                -ProxyState ([pscustomobject]@{ State = 'stopped' }) `
+                -DnsResolutionHealthy $true | Should -BeFalse
+        }
+
+        It "does not exit without proxy state" {
+            Test-OpenPathDnsFailureModeExitDue `
+                -ModeState ([pscustomobject]@{ mode = 'protected' }) `
+                -ProxyState $null `
+                -DnsResolutionHealthy $true | Should -BeFalse
+        }
+    }
+
+    Context "DNS failure-mode entry rule" {
+        It "resolves '<Expected>' for status <Status>, rollback <RollbackFailed>, class '<FailureClass>', portal <Portal>, setting <Setting>" -TestCases @(
+            @{ Status = 'CRITICAL'; RollbackFailed = $true; FailureClass = 'dns_proxy_down'; Portal = $false; Setting = 'protected'; Expected = 'valve' }
+            @{ Status = 'CRITICAL'; RollbackFailed = $true; FailureClass = 'dns_proxy_down'; Portal = $false; Setting = 'open'; Expected = 'open' }
+            @{ Status = 'CRITICAL'; RollbackFailed = $true; FailureClass = 'dns_proxy_down'; Portal = $true; Setting = 'protected'; Expected = 'none' }
+            @{ Status = 'CRITICAL'; RollbackFailed = $true; FailureClass = ''; Portal = $false; Setting = 'protected'; Expected = 'none' }
+            @{ Status = 'CRITICAL'; RollbackFailed = $false; FailureClass = 'dns_proxy_down'; Portal = $false; Setting = 'protected'; Expected = 'none' }
+            @{ Status = 'DEGRADED'; RollbackFailed = $true; FailureClass = 'dns_proxy_down'; Portal = $false; Setting = 'protected'; Expected = 'none' }
+        ) {
+            param($Status, $RollbackFailed, $FailureClass, $Portal, $Setting, $Expected)
+
+            Resolve-OpenPathDnsFailureModeEntry `
+                -Status $Status `
+                -CheckpointRollbackFailed $RollbackFailed `
+                -DnsFailureClass $FailureClass `
+                -PortalModeActive $Portal `
+                -FailureModeSetting $Setting | Should -Be $Expected
+        }
+    }
 }
 
 Describe "DNS failure-mode marker reader" {

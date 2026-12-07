@@ -438,7 +438,10 @@ function Handle-OpenPathDownloadFailure {
     Invoke-OpenPathEndpointStateRepairPlan -Plan $repairPlan -Config $Config | Out-Null
 
     $cachedAgeHours = Get-OpenPathCachedWhitelistAgeHours -WhitelistPath $WhitelistPath
-    $ageThresholdReached = $EnableStaleFailsafe -and $StaleWhitelistMaxAgeHours -gt 0 -and $cachedAgeHours -ge $StaleWhitelistMaxAgeHours
+    $ageThresholdReached = Test-OpenPathStaleFailsafeEntryDue `
+        -Enabled $EnableStaleFailsafe `
+        -MaxAgeHours $StaleWhitelistMaxAgeHours `
+        -CachedAgeHours $cachedAgeHours
     $failureThresholdReached = $consecutiveFailures -ge $failureThreshold
     if (-not $policyState.IsDisabled -and $ageThresholdReached -and ($staleFailsafeCurrentlyActive -or $failureThresholdReached)) {
         Enter-StaleWhitelistFailsafe -Config $Config -WhitelistAgeHours $cachedAgeHours -StaleFailsafeStatePath $StaleFailsafeStatePath

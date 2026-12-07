@@ -149,6 +149,89 @@ function Get-OpenPathFailureModeSetting {
     return 'protected'
 }
 
+function Test-OpenPathStaleFailsafeEntryDue {
+    # returns true when the stale-whitelist fail-safe must be entered.
+    [CmdletBinding()]
+    param(
+        [bool]$Enabled,
+
+        [double]$MaxAgeHours,
+
+        [double]$CachedAgeHours
+    )
+
+    if (-not $Enabled) {
+        return $false
+    }
+    if ($MaxAgeHours -le 0) {
+        return $false
+    }
+    return ($CachedAgeHours -ge $MaxAgeHours)
+}
+
+function Test-OpenPathDnsFailureModeExitDue {
+    # returns true when the DNS failure mode can be closed: the proxy listens and resolution recovered.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$ModeState,
+
+        [AllowNull()]
+        [object]$ProxyState,
+
+        [Nullable[bool]]$DnsResolutionHealthy = $null
+    )
+
+    $modeActive = $false
+    if ($ModeState -and $ModeState.PSObject.Properties['mode']) {
+        $modeActive = [string]$ModeState.mode -in @('protected', 'open')
+    }
+    if (-not $modeActive) {
+        return $false
+    }
+    if (-not $ProxyState -or -not $ProxyState.PSObject.Properties['State']) {
+        return $false
+    }
+    if ([string]$ProxyState.State -ne 'listening') {
+        return $false
+    }
+    return ($DnsResolutionHealthy -eq $true)
+}
+
+function Resolve-OpenPathDnsFailureModeEntry {
+    # resolves whether the watchdog enters the DNS failure mode and which variant to use.
+    [CmdletBinding()]
+    param(
+        [string]$Status,
+
+        [bool]$CheckpointRollbackFailed,
+
+        [AllowNull()]
+        [string]$DnsFailureClass,
+
+        [bool]$PortalModeActive,
+
+        [string]$FailureModeSetting
+    )
+
+    if ($Status -ne 'CRITICAL') {
+        return 'none'
+    }
+    if (-not $CheckpointRollbackFailed) {
+        return 'none'
+    }
+    if ([string]::IsNullOrWhiteSpace($DnsFailureClass)) {
+        return 'none'
+    }
+    if ($PortalModeActive) {
+        return 'none'
+    }
+    if ($FailureModeSetting -eq 'open') {
+        return 'open'
+    }
+    return 'valve'
+}
+
 function Get-OpenPathEndpointModeState {
     # combines the whitelist, portal, stale fail-safe and DNS failure-mode signals into the
     # existing policy fields plus the DNS failure mode and the watchdog-reported status.

@@ -2206,15 +2206,12 @@ function Get-OpenPathWatchdogOutcome {
         }
     }
 
-    $enterDnsFailureMode = $false
-    if (
-        $status -eq 'CRITICAL' -and
-        $checkpointRollbackFailed -and
-        -not [string]::IsNullOrWhiteSpace([string]$DnsFailureClass) -and
-        -not $PortalModeActive
-    ) {
-        $enterDnsFailureMode = $true
-    }
+    $enterDnsFailureMode = (Resolve-OpenPathDnsFailureModeEntry `
+            -Status $status `
+            -CheckpointRollbackFailed $checkpointRollbackFailed `
+            -DnsFailureClass $DnsFailureClass `
+            -PortalModeActive $PortalModeActive `
+            -FailureModeSetting 'protected') -ne 'none'
 
     $actions = if ($issuesList.Count -gt 0) {
         ($issuesList | Sort-Object -Unique) -join '; '
