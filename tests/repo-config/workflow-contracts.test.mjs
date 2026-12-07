@@ -1060,8 +1060,20 @@ test('required Windows CI runs Pester in an untracked child host without success
     'ci.yml should route changed paths through the lane selector'
   );
   assert.ok(
+    detectBlock.includes('name: Resolve push diff base') &&
+      detectBlock.includes('scripts/select-e2e-tests-diff-base.mjs') &&
+      detectBlock.includes('--workflow ci.yml') &&
+      detectBlock.includes('PUSH_DIFF_BASE_SHA: ${{ steps.diff-base.outputs.base_sha }}') &&
+      detectBlock.includes('PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}'),
+    'ci.yml should resolve the push diff base from the last successful run'
+  );
+  assert.ok(
     !detectBlock.includes('grep -Eq'),
     'the ci detect job should not keep inline lane rules after moving to the selector'
+  );
+  assert.ok(
+    !ciWorkflow.includes('github.event.before'),
+    'ci.yml must not fall back to the previous push SHA, which drops coverage after failed runs'
   );
 
   assert.ok(
@@ -1544,13 +1556,25 @@ test('installer contracts selects lanes through the lane selector', () => {
   assert.ok(
     detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
       detectBlock.includes('--workflow installer-contracts') &&
-      detectBlock.includes('--base-sha "$BEFORE_SHA"') &&
+      detectBlock.includes('--base-sha "$PUSH_DIFF_BASE_SHA"') &&
       detectBlock.includes('--output "$GITHUB_OUTPUT"'),
     'installer-contracts.yml should route changed paths through the lane selector'
   );
   assert.ok(
+    detectBlock.includes('name: Resolve push diff base') &&
+      detectBlock.includes('scripts/select-e2e-tests-diff-base.mjs') &&
+      detectBlock.includes('--workflow installer-contracts.yml') &&
+      detectBlock.includes('PUSH_DIFF_BASE_SHA: ${{ steps.diff-base.outputs.base_sha }}') &&
+      detectBlock.includes('PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}'),
+    'installer-contracts.yml should resolve the push diff base from the last successful run'
+  );
+  assert.ok(
     !detectBlock.includes('grep -Eq'),
     'the installer detect job should not keep inline lane rules after moving to the selector'
+  );
+  assert.ok(
+    !workflow.includes('github.event.before'),
+    'installer-contracts.yml must not fall back to the previous push SHA, which drops coverage after failed runs'
   );
 });
 
@@ -1959,10 +1983,16 @@ test('E2E push diff base recovers coverage from the last successful main push ru
       detectBlock.includes('PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}'),
     'changed-path detection should consume the resolved diff base and its reason'
   );
-  assert.ok(
-    !e2eWorkflow.includes('github.event.before'),
-    'push lane selection must not fall back to the previous push SHA, which drops coverage after cancelled or failed runs'
-  );
+  for (const workflowFile of [
+    '.github/workflows/e2e-tests.yml',
+    '.github/workflows/ci.yml',
+    '.github/workflows/installer-contracts.yml',
+  ]) {
+    assert.ok(
+      !readText(workflowFile).includes('github.event.before'),
+      `${workflowFile} must not fall back to the previous push SHA, which drops coverage after failed runs`
+    );
+  }
   assert.ok(
     detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
       detectBlock.includes('--workflow e2e-tests') &&

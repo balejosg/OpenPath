@@ -26,6 +26,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve push diff base
+        id: diff-base
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/select-e2e-tests-diff-base.mjs \
+            --head-sha "${{ github.sha }}" \
+            --repo "${{ github.repository }}" \
+            --workflow installer-contracts.yml \
+            --output "$GITHUB_OUTPUT"
+
       - name: Detect changed paths
         id: filter
         shell: bash
@@ -34,7 +48,8 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_SHA: ${{ github.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
+          PUSH_DIFF_BASE_SHA: ${{ steps.diff-base.outputs.base_sha }}
+          PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}
         run: |
           set -euo pipefail
           node scripts/select-ci-lanes.mjs \
@@ -43,7 +58,8 @@ jobs:
             --pr-base-sha "$PR_BASE_SHA" \
             --pr-head-sha "$PR_HEAD_SHA" \
             --head-sha "$HEAD_SHA" \
-            --base-sha "$BEFORE_SHA" \
+            --base-sha "$PUSH_DIFF_BASE_SHA" \
+            --base-reason "$PUSH_DIFF_BASE_REASON" \
             --output "$GITHUB_OUTPUT" \
             --summary "$GITHUB_STEP_SUMMARY"
 
