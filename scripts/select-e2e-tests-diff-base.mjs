@@ -57,7 +57,12 @@ export function buildWorkflowRunsUrl({
   return url;
 }
 
-export function selectPushDiffBase({ runs = [], headSha, isAncestor }) {
+export function selectPushDiffBase({
+  runs = [],
+  headSha,
+  isAncestor,
+  workflow = E2E_WORKFLOW_FILE,
+}) {
   if (typeof isAncestor !== 'function') {
     throw new TypeError(
       'selectPushDiffBase requires an isAncestor(candidateSha, headSha) function'
@@ -80,7 +85,7 @@ export function selectPushDiffBase({ runs = [], headSha, isAncestor }) {
       baseSha: null,
       mode: 'all-lanes',
       runId: null,
-      reason: `no successful ${E2E_WORKFLOW_FILE} push run on ${E2E_PUSH_BRANCH} was found; selecting all lanes`,
+      reason: `no successful ${workflow} push run on ${E2E_PUSH_BRANCH} was found; selecting all lanes`,
     };
   }
 
@@ -101,7 +106,7 @@ export function selectPushDiffBase({ runs = [], headSha, isAncestor }) {
     baseSha: null,
     mode: 'all-lanes',
     runId: null,
-    reason: `no successful push run on ${E2E_PUSH_BRANCH} is an ancestor of ${headSha.slice(0, 8)}; the base is unreachable (zero SHA or force-push), selecting all lanes`,
+    reason: `no successful ${workflow} push run on ${E2E_PUSH_BRANCH} is an ancestor of ${headSha.slice(0, 8)}; the base is unreachable (zero SHA or force-push), selecting all lanes`,
   };
 }
 
@@ -251,6 +256,7 @@ async function main() {
       runs,
       headSha: args.headSha,
       isAncestor: gitIsAncestor,
+      workflow: args.workflow,
     });
   } catch (error) {
     resolution = {

@@ -116,6 +116,19 @@ test('push diff base falls back to all lanes when no successful run is an ancest
   assert.match(resolution.reason, /base is unreachable \(zero SHA or force-push\)/);
 });
 
+test('push diff base names the calling workflow when no successful run exists', () => {
+  const resolution = selectPushDiffBase({
+    runs: [],
+    headSha: HEAD_SHA,
+    isAncestor: () => true,
+    workflow: 'ci.yml',
+  });
+
+  assert.equal(resolution.baseSha, null);
+  assert.equal(resolution.mode, 'all-lanes');
+  assert.match(resolution.reason, /no successful ci\.yml push run on main/);
+});
+
 test('push diff base rejects zero and malformed head SHAs', () => {
   for (const headSha of ['', ZERO_SHA, 'not-a-sha']) {
     const resolution = selectPushDiffBase({
