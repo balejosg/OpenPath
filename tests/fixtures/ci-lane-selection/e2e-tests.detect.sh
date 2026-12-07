@@ -13,6 +13,8 @@
 #   $PR_BASE_SHA  <-  ${{ github.event.pull_request.base.sha }}
 #   $PR_HEAD_SHA  <-  ${{ github.event.pull_request.head.sha }}
 #   $HEAD_SHA  <-  ${{ github.sha }}
+# Task 3 extended the release-infrastructure alternation with the lane selector
+# and its catalog; the guard test was removed together with the workflow shell.
 # --- oracle body ---
 set -euo pipefail
 
@@ -125,10 +127,10 @@ release_infra_only=false
 firefox_runtime_pattern='firefox-extension/(manifest\.json|package\.json|tsconfig(\.build)?\.json|src/|blocked/|popup/|icons/)'
 windows_offline_installer_pattern='(api/(src/(lib/windows-offline-installer[^/]*|routes/windows-offline-installer\.ts|services/windows-offline-installer-[^/]+\.service\.ts|server-runtime\.ts)|tests/(windows-offline-installer-[^/]+\.test\.ts|server-runtime\.test\.ts))|scripts/windows-offline-installer-canary\.mjs|tests/windows-offline-installer-canary\.test\.mjs|tests/e2e/ci/run-windows-personalized-offline-installer-e2e\.ps1)'
 
-if [ -n "$changed_files" ] && echo "$changed_files" | grep -Eq '^(.github/workflows/(installer-contracts|prerelease-deb|release-extension|release-scripts)\.yml|scripts/(require-release-quality-gate|select-windows-student-policy-sse-group)\.mjs|tests/repo-config/)'; then
+if [ -n "$changed_files" ] && echo "$changed_files" | grep -Eq '^(.github/workflows/(installer-contracts|prerelease-deb|release-extension|release-scripts)\.yml|scripts/(require-release-quality-gate|select-windows-student-policy-sse-group|select-ci-lanes)\.mjs|scripts/lib/ci-lane-catalog\.mjs|tests/repo-config/)'; then
   non_release_infra_files="$(
     echo "$changed_files" |
-      grep -Ev '^(.github/workflows/(installer-contracts|prerelease-deb|release-extension|release-scripts)\.yml|scripts/(require-release-quality-gate|select-windows-student-policy-sse-group)\.mjs|tests/repo-config/)' || true
+      grep -Ev '^(.github/workflows/(installer-contracts|prerelease-deb|release-extension|release-scripts)\.yml|scripts/(require-release-quality-gate|select-windows-student-policy-sse-group|select-ci-lanes)\.mjs|scripts/lib/ci-lane-catalog\.mjs|tests/repo-config/)' || true
   )"
   if [ -z "$non_release_infra_files" ]; then
     release_infra_only=true

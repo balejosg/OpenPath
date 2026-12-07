@@ -1682,17 +1682,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
     /workflow_dispatch:[\s\S]*student_policy_sse_group:\s*\n[\s\S]*default: auto[\s\S]*options:\s*\n\s+- auto\s*\n\s+- full\s*\n\s+- request-lifecycle\s*\n\s+- path-blocking\s*\n\s+- exemptions/,
     'manual Windows student-policy diagnostics should expose an SSE scenario group selector defaulting to auto'
   );
-  assert.ok(
-    e2eWorkflow.includes('manual_platform="${{ github.event.inputs.platform || \'windows\' }}"') &&
-      e2eWorkflow.includes('manual_suite="${{ github.event.inputs.suite || \'student-policy\' }}"'),
-    'workflow_dispatch should route only the selected platform and suite instead of forcing every E2E lane'
-  );
-  assert.doesNotMatch(
-    e2eWorkflow,
-    /if \[ "\$\{\{ github\.event_name \}\}" = "workflow_dispatch" \]; then[\s\S]*echo "linux_e2e=true"[\s\S]*echo "windows_e2e=true"[\s\S]*echo "linux_student_policy=true"[\s\S]*echo "windows_student_policy=true"/,
-    'workflow_dispatch must not unconditionally consume every E2E runner lane'
-  );
-
   for (const outputName of [
     'linux_e2e',
     'windows_e2e',
@@ -1707,54 +1696,39 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
       e2eWorkflow.includes(outputExpression),
       `e2e-tests.yml should expose ${outputName} from Detect Relevant Changes`
     );
-    assert.ok(
-      e2eWorkflow.includes(`echo "${outputName}=$${outputName}" >> "$GITHUB_OUTPUT"`),
-      `e2e-tests.yml should emit selected ${outputName} during workflow_dispatch runs`
-    );
   }
 
   assert.ok(
     e2eWorkflow.includes('release_infra_only: ${{ steps.filter.outputs.release_infra_only }}'),
     'e2e-tests.yml should expose release_infra_only from Detect Relevant Changes'
   );
+
+  const detectBlock = extractWorkflowJobBlock(e2eWorkflow, 'detect-relevant-changes');
   assert.ok(
-    e2eWorkflow.includes('release_infra_only=true') &&
-      e2eWorkflow.includes('release_infra_only=false'),
-    'e2e-tests.yml should classify release-infrastructure-only diffs explicitly'
+    detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
+      detectBlock.includes('--workflow e2e-tests') &&
+      detectBlock.includes('--output "$GITHUB_OUTPUT"') &&
+      detectBlock.includes('--summary "$GITHUB_STEP_SUMMARY"'),
+    'e2e-tests.yml should route changed paths through the lane selector'
   );
   assert.ok(
-    e2eWorkflow.includes(
-      '^(.github/workflows/(installer-contracts|prerelease-deb|release-extension|release-scripts)\\.yml|scripts/(require-release-quality-gate|select-windows-student-policy-sse-group)\\.mjs|tests/repo-config/)'
-    ),
-    'release-infrastructure-only classification should stay limited to release workflows, release gate helpers, route selector, and repo-config contracts'
+    !detectBlock.includes('grep -Eq'),
+    'the E2E detect job should not keep inline lane rules after moving to the selector'
   );
   assert.ok(
-    e2eWorkflow.includes(
-      "firefox_runtime_pattern='firefox-extension/(manifest\\.json|package\\.json|tsconfig(\\.build)?\\.json|src/|blocked/|popup/|icons/)'"
-    ),
-    'Firefox path routing should identify only runtime extension files'
+    detectBlock.includes('PUSH_DIFF_BASE_SHA: ${{ steps.diff-base.outputs.base_sha }}') &&
+      detectBlock.includes('PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}'),
+    'changed-path detection should consume the resolved diff base and its reason'
   );
   assert.ok(
-    e2eWorkflow.includes('|$firefox_runtime_pattern|'),
-    'E2E lane routing should use the shared Firefox runtime path pattern'
-  );
-  assert.ok(
-    !e2eWorkflow.includes('^(linux/|runtime/|firefox-extension/|tests/e2e/(Dockerfile|') &&
-      !e2eWorkflow.includes(
-        '^(api/|shared/|linux/|runtime/|firefox-extension/|tests/e2e/(Dockerfile\\.student'
-      ) &&
-      !e2eWorkflow.includes(
-        '^(api/|shared/|windows/|runtime/|firefox-extension/|tests/e2e/(ci/run-windows-student-flow'
-      ),
-    'non-captive E2E lane routing should not treat every Firefox extension file as runtime behavior'
-  );
-  assert.ok(
-    !e2eWorkflow.includes('firefox-extension/sign-firefox-release.mjs'),
-    'Firefox signing tooling should not trigger expensive E2E platform lanes'
-  );
-  assert.ok(
-    e2eWorkflow.includes('[ "$release_infra_only" != "true" ] && echo "$changed_files" | grep -Eq'),
-    'expensive E2E lane routing should skip release-infrastructure-only diffs'
+    detectBlock.includes('EVENT_NAME: ${{ github.event_name }}') &&
+      detectBlock.includes('PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}') &&
+      detectBlock.includes('PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}') &&
+      detectBlock.includes('HEAD_SHA: ${{ github.sha }}') &&
+      detectBlock.includes('MANUAL_PLATFORM: ${{ github.event.inputs.platform }}') &&
+      detectBlock.includes('MANUAL_SUITE: ${{ github.event.inputs.suite }}') &&
+      detectBlock.includes('MANUAL_SSE_GROUP: ${{ github.event.inputs.student_policy_sse_group }}'),
+    'the selector should receive event, diff base and manual inputs through env'
   );
   assert.ok(
     linuxE2eBlock.includes("needs.detect-relevant-changes.outputs.linux_e2e == 'true'"),
@@ -1775,23 +1749,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
   assert.ok(
     windowsE2eBlock.includes('runs-on: [self-hosted, Windows, X64, proxmox, openpath]'),
     'windows-e2e should run on the pinned OpenPath self-hosted Windows runner'
-  );
-  assert.ok(
-    e2eWorkflow.includes(
-      '^(windows/|runtime/|tests/e2e/(Windows-E2E\\.Tests\\.ps1|ci/run-windows-e2e\\.ps1|ci/report-windows-processes\\.ps1|validation/)|package\\.json$|package-lock\\.json$|scripts/require-release-quality-gate\\.mjs$|\\.github/workflows/(e2e-tests|installer-contracts|prerelease-deb|release-extension|release-scripts)\\.yml$)'
-    ),
-    'windows-e2e should stay focused on installer, runtime, and Windows-specific destructive paths'
-  );
-  assert.ok(
-    e2eWorkflow.includes(WINDOWS_OFFLINE_INSTALLER_PATH_PATTERN) &&
-      e2eWorkflow.includes('grep -Eq "^($windows_offline_installer_pattern)$"'),
-    'e2e-tests.yml should route offline-installer API changes to the real Windows EXE E2E'
-  );
-  assert.ok(
-    !e2eWorkflow.includes(
-      '^(windows/|runtime/|firefox-extension/|tests/e2e/(Windows-E2E\\.Tests\\.ps1|ci/run-windows-e2e\\.ps1|ci/report-windows-processes\\.ps1|validation/)|package\\.json$|package-lock\\.json$|scripts/require-release-quality-gate\\.mjs$|\\.github/workflows/(e2e-tests|installer-contracts|prerelease-deb|release-extension|release-scripts)\\.yml$)'
-    ),
-    'windows-e2e should not trigger on Firefox extension diffs because browser readiness lives in Windows student-policy'
   );
   assert.ok(
     !windowsE2eBlock.includes('${{ matrix.os }}') && !windowsE2eBlock.includes('matrix:'),
@@ -1829,12 +1786,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
   );
   assert.ok(
     e2eWorkflow.includes(
-      '^(windows/|firefox-extension/|tests/e2e/ci/(run-windows-captive-portal-navigation\\.ps1|windows-direct-runtime-staging\\.ps1|acrylic-dns-spike-helpers\\.ps1)$|scripts/run-windows-runner-direct\\.mjs$|scripts/lib/windows-direct-diagnostic-modes\\.mjs$|\\.github/workflows/e2e-tests\\.yml$)'
-    ),
-    'windows captive-portal routing should cover Windows, Firefox extension, direct-runner harness, and workflow changes'
-  );
-  assert.ok(
-    e2eWorkflow.includes(
       'windows_student_policy_sse_group: ${{ steps.filter.outputs.windows_student_policy_sse_group }}'
     ),
     'e2e-tests.yml should expose the selected Windows student-policy SSE group'
@@ -1844,20 +1795,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
       'windows_student_policy_sse_reason: ${{ steps.filter.outputs.windows_student_policy_sse_reason }}'
     ),
     'e2e-tests.yml should expose the Windows student-policy SSE routing reason'
-  );
-  assert.ok(
-    e2eWorkflow.includes('scripts/select-windows-student-policy-sse-group.mjs'),
-    'changed-path detection should use the maintained Windows student-policy SSE selector'
-  );
-  assert.ok(
-    e2eWorkflow.includes('scripts/select-windows-student-policy-sse-group.mjs') &&
-      e2eWorkflow.includes('--reason'),
-    'changed-path detection should ask the maintained selector for a routing reason'
-  );
-  assert.ok(
-    e2eWorkflow.includes('Windows Student Policy SSE group:') &&
-      e2eWorkflow.includes('Windows Student Policy SSE routing reason:'),
-    'E2E summaries should show selected Windows student-policy SSE group and routing reason'
   );
   for (const [selector, result] of [
     ['windows_e2e', 'windows-e2e'],
@@ -1871,13 +1808,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
       `a selected ${result} security lane must fail the summary for skipped or any non-success result`
     );
   }
-  assert.ok(
-    e2eWorkflow.includes('Release infrastructure only:') &&
-      e2eWorkflow.includes(
-        'Release-infrastructure-only diff: target-platform lanes skipped by contract.'
-      ),
-    'E2E summaries should make the release-infrastructure-only cheap path explicit'
-  );
   assert.ok(
     windowsStudentPolicyBlock.includes(
       'OPENPATH_WINDOWS_STUDENT_SSE_GROUP: ${{ needs.detect-relevant-changes.outputs.windows_student_policy_sse_group }}'
@@ -1997,18 +1927,6 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
     'e2e-tests.yml should stop using hosted windows-2022 runners for Windows lanes'
   );
   assert.ok(
-    e2eWorkflow.includes('run-windows-student-flow\\.ps1'),
-    'windows-student-policy should be triggered by its own runner script'
-  );
-  assert.ok(
-    e2eWorkflow.includes('tests/selenium/|'),
-    'student-policy lanes should be triggered by shared Selenium student-policy helpers'
-  );
-  assert.ok(
-    e2eWorkflow.includes('ci/run-linux-student-flow\\.sh'),
-    'linux-student-policy should be triggered by its own runner script'
-  );
-  assert.ok(
     e2eWorkflow.includes('SKIPPED'),
     'E2E summary should report skipped lanes explicitly instead of printing them as failures'
   );
@@ -2051,19 +1969,16 @@ test('E2E push diff base recovers coverage from the last successful main push ru
     'push lane selection must not fall back to the previous push SHA, which drops coverage after cancelled or failed runs'
   );
   assert.ok(
-    detectBlock.includes('base_sha="${{ github.event.pull_request.base.sha }}"') &&
-      detectBlock.includes('if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then'),
-    'pull_request and workflow_dispatch routing must stay unchanged'
-  );
-  assert.match(
-    detectBlock,
-    /if \[ "\$select_all_lanes" = "true" \]; then[\s\S]*linux_e2e=true[\s\S]*windows_e2e=true[\s\S]*linux_student_policy=true[\s\S]*windows_student_policy=true[\s\S]*windows_captive_portal=true[\s\S]*linux_contract_scenarios=true[\s\S]*windows_contract_scenarios=true[\s\S]*windows_student_policy_sse_group=full[\s\S]*Push diff base unavailable \(\$diff_base_reason\); selecting every E2E lane for full coverage\./,
-    'an unresolvable push diff base should select every E2E lane with full SSE coverage'
+    detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
+      detectBlock.includes('--workflow e2e-tests') &&
+      detectBlock.includes('--event "$EVENT_NAME"') &&
+      detectBlock.includes('--pr-base-sha "$PR_BASE_SHA"') &&
+      detectBlock.includes('--pr-head-sha "$PR_HEAD_SHA"'),
+    'push, pull_request and workflow_dispatch routing should be decided by the selector'
   );
   assert.ok(
-    e2eWorkflow.includes('echo "- Diff base: ${base_sha:-none}"') &&
-      e2eWorkflow.includes('echo "- Diff base reason: $diff_base_reason"'),
-    'E2E route summary should print the diff base and why it was selected'
+    !detectBlock.includes('grep -Eq'),
+    'the E2E detect job should not keep inline lane rules after moving to the selector'
   );
   assert.ok(
     e2eWorkflow.includes("'scripts/select-e2e-tests-diff-base.mjs'"),
@@ -2076,16 +1991,6 @@ test('Firefox runtime extension changes exercise platform readiness gates before
   const linuxStudentPolicyBlock = extractWorkflowJobBlock(e2eWorkflow, 'linux-student-policy');
   const windowsStudentPolicyBlock = extractWorkflowJobBlock(e2eWorkflow, 'windows-student-policy');
 
-  assert.match(
-    e2eWorkflow,
-    /linux_student_policy=[\s\S]*\$firefox_runtime_pattern/,
-    'Firefox runtime extension changes should trigger Linux student-policy so native-host readiness is validated on Linux'
-  );
-  assert.match(
-    e2eWorkflow,
-    /windows_student_policy=[\s\S]*\$firefox_runtime_pattern/,
-    'Firefox runtime extension changes should trigger Windows student-policy so browser readiness is validated on Windows'
-  );
   assert.ok(
     linuxStudentPolicyBlock.includes('run-linux-student-flow.sh'),
     'Linux student-policy workflow should continue using the runner that gates Selenium on DNS and Firefox readiness'
@@ -2593,18 +2498,10 @@ test('canonical release input definitions are referenced by the promotion workfl
 
 test('Windows profileless PowerShell evidence is mandatory and source-bound', () => {
   const workflow = readText('.github/workflows/e2e-tests.yml');
-  for (const harness of [
-    'run-windows-browser-boundary-ci\\.ps1',
-    'DisposableWindowsTarget\\.psm1',
-    'BrowserBoundaryProbe\\.psm1',
-    'Test-InstalledBoundaryNative\\.ps1',
-    'run-windows-offline-installer-exe\\.ps1',
-  ]) {
-    assert.ok(
-      workflow.includes(harness),
-      `Windows security harness ${harness} must select the real student-policy lane`
-    );
-  }
+  assert.ok(
+    workflow.includes('node scripts/select-ci-lanes.mjs'),
+    'Windows security harness routing should live in the lane selector'
+  );
   assert.match(workflow, /Require profileless PowerShell installation evidence/);
   assert.match(workflow, /windows-profileless-powershell-install-evidence\.json/);
   assert.match(workflow, /sourceCommitSha[\s\S]*github\.sha/);

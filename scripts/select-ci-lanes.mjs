@@ -260,6 +260,8 @@ function parseArgs(argv) {
     workflow: '',
     event: process.env.GITHUB_EVENT_NAME || 'push',
     baseSha: '',
+    prBaseSha: '',
+    prHeadSha: '',
     headSha: process.env.GITHUB_SHA || 'HEAD',
     baseReason: '',
     manualPlatform: process.env.MANUAL_PLATFORM || '',
@@ -286,6 +288,10 @@ function parseArgs(argv) {
       args.event = value();
     } else if (arg === '--base-sha') {
       args.baseSha = value();
+    } else if (arg === '--pr-base-sha') {
+      args.prBaseSha = value();
+    } else if (arg === '--pr-head-sha') {
+      args.prHeadSha = value();
     } else if (arg === '--head-sha') {
       args.headSha = value();
     } else if (arg === '--base-reason') {
@@ -328,16 +334,21 @@ function computeChangedFiles(args) {
   if (args.event === 'workflow_dispatch') {
     return null;
   }
-  if (!args.baseSha) {
+
+  const pullRequest = args.event === 'pull_request';
+  const baseSha = pullRequest ? args.prBaseSha : args.baseSha;
+  const headSha = pullRequest ? args.prHeadSha || args.headSha : args.headSha;
+
+  if (!baseSha) {
     return null;
   }
 
-  const diffFiles = splitFiles(gitExec(['diff', '--name-only', args.baseSha, args.headSha]));
+  const diffFiles = splitFiles(gitExec(['diff', '--name-only', baseSha, headSha]));
   if (diffFiles.length > 0) {
     return diffFiles;
   }
 
-  return splitFiles(gitExec(['show', '--pretty=', '--name-only', args.headSha]));
+  return splitFiles(gitExec(['show', '--pretty=', '--name-only', headSha]));
 }
 
 function printChangedFiles({ workflow, event, changedFiles }) {
@@ -419,6 +430,7 @@ function main() {
   }
 
   let baseReason = args.baseReason;
+  const summaryBaseSha = args.event === 'pull_request' ? args.prBaseSha : args.baseSha;
   if (!baseReason) {
     if (args.event === 'pull_request') {
       baseReason = 'pull_request base';
@@ -434,7 +446,7 @@ function main() {
       event: 'push',
       changedFiles: null,
       baseReason: `lane selection failed (${errorMessage})`,
-      baseSha: args.baseSha,
+      baseSha: summaryBaseSha,
       manual: {
         platform: args.manualPlatform,
         suite: args.manualSuite,
@@ -448,7 +460,7 @@ function main() {
       event: args.event,
       changedFiles,
       baseReason,
-      baseSha: args.baseSha,
+      baseSha: summaryBaseSha,
       manual: {
         platform: args.manualPlatform,
         suite: args.manualSuite,

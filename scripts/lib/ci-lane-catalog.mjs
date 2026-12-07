@@ -45,6 +45,8 @@ export const CI_PATH_GROUPS = {
     { exact: '.github/workflows/release-scripts.yml' },
     { exact: 'scripts/require-release-quality-gate.mjs' },
     { exact: 'scripts/select-windows-student-policy-sse-group.mjs' },
+    { exact: 'scripts/select-ci-lanes.mjs' },
+    { exact: 'scripts/lib/ci-lane-catalog.mjs' },
     { prefix: 'tests/repo-config/' },
   ],
 };

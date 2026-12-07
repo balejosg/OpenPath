@@ -261,6 +261,23 @@ describe('e2e-tests lane selector', () => {
     const sibling = outputsOf({ workflow: 'e2e-tests', changedFiles: ['linux-notes/readme.txt'] });
     assert.equal(sibling.linux_e2e, 'false');
   });
+
+  test('student-policy runners and Windows security harnesses select their lanes', () => {
+    for (const [file, lane] of [
+      ['tests/e2e/ci/run-linux-student-flow.sh', 'linux_student_policy'],
+      ['tests/e2e/ci/run-windows-student-flow.ps1', 'windows_student_policy'],
+      ['tests/selenium/student-policy-flow.e2e.ts', 'linux_student_policy'],
+      ['tests/selenium/student-policy-flow.e2e.ts', 'windows_student_policy'],
+      ['tests/e2e/ci/run-windows-browser-boundary-ci.ps1', 'windows_student_policy'],
+      ['tests/e2e/ci/DisposableWindowsTarget.psm1', 'windows_student_policy'],
+      ['tests/e2e/ci/BrowserBoundaryProbe.psm1', 'windows_student_policy'],
+      ['tests/e2e/ci/Test-InstalledBoundaryNative.ps1', 'windows_student_policy'],
+      ['tests/e2e/ci/run-windows-offline-installer-exe.ps1', 'windows_student_policy'],
+    ]) {
+      const outputs = outputsOf({ workflow: 'e2e-tests', changedFiles: [file] });
+      assert.equal(outputs[lane], 'true', `${file} should select ${lane}`);
+    }
+  });
 });
 
 describe('ci lane selector', () => {
@@ -329,7 +346,7 @@ function fakeGitScript() {
   ].join('\n');
 }
 
-function runCli({ args, diffFiles = [], showFiles = [], gitStatus = 0 }) {
+function runCli({ args, diffFiles = [], showFiles = [], gitStatus = 0, extraEnv = {} }) {
   const tempDir = mkdtempSync(join(tmpdir(), 'openpath-ci-lane-cli-'));
   const outputPath = join(tempDir, 'github-output');
   const summaryPath = join(tempDir, 'github-summary');
@@ -354,6 +371,7 @@ function runCli({ args, diffFiles = [], showFiles = [], gitStatus = 0 }) {
           ORACLE_GIT_STATUS: String(gitStatus),
           ORACLE_DIFF_FILES: list(diffFiles),
           ORACLE_SHOW_FILES: list(showFiles),
+          ...extraEnv,
         },
       }
     );
@@ -423,6 +441,43 @@ describe('ci lane selector command line', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.outputs.windows_e2e, 'true');
     assert.equal(result.outputs.linux_e2e, 'false');
+  });
+
+  test('a pull request uses the pull request base and head', () => {
+    const result = runCli({
+      args: [
+        '--workflow',
+        'e2e-tests',
+        '--event',
+        'pull_request',
+        '--pr-base-sha',
+        'base',
+        '--pr-head-sha',
+        'head',
+      ],
+      diffFiles: ['linux/lib/dns.sh'],
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.outputs.linux_e2e, 'true');
+    assert.match(result.summary, /- Diff base: base/);
+    assert.match(result.summary, /- Diff base reason: pull_request base/);
+  });
+
+  test('a manual dispatch reads its inputs from the environment', () => {
+    const result = runCli({
+      args: ['--workflow', 'e2e-tests', '--event', 'workflow_dispatch'],
+      extraEnv: {
+        MANUAL_PLATFORM: 'windows',
+        MANUAL_SUITE: 'student-policy',
+        MANUAL_SSE_GROUP: 'exemptions',
+      },
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.outputs.windows_student_policy, 'true');
+    assert.equal(result.outputs.linux_e2e, 'false');
+    assert.equal(result.outputs.windows_student_policy_sse_group, 'exemptions');
   });
 
   test('a git failure fails closed with every lane selected and exit code 0', () => {

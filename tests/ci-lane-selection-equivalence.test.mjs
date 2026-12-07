@@ -186,7 +186,9 @@ export function runOracle({
 }
 
 describe('ci lane selection oracle', () => {
-  for (const fixture of ORACLE_FIXTURES) {
+  // The e2e-tests workflow shell was replaced by the selector in Task 3, so its
+  // fixture has no workflow text left to guard. ci and installer-contracts still do.
+  for (const fixture of ORACLE_FIXTURES.filter((entry) => entry.workflow !== 'e2e-tests')) {
     test(`${fixture.workflow} fixture body still equals the workflow run block`, () => {
       const fixtureText = readFileSync(fixturePath(fixture.workflow), 'utf8');
       const markerIndex = fixtureText.indexOf(bodyMarker);
