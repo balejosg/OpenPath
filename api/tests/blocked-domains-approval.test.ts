@@ -323,7 +323,7 @@ void describe('Blocked domains - approval matrix', () => {
     );
     assert.strictEqual(
       (await requestRow(requestId)).resolutionNote,
-      `Added to ${current.teacherGroupName}`
+      `Re-enabled in ${current.teacherGroupName}`
     );
   });
 
