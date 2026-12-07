@@ -2098,6 +2098,12 @@ Describe "Decommission directive on the agent" {
                         Set-Item -Path "function:script:$name" -Value { param() }
                     }
                 }
+                if (-not (Get-Command -Name Get-OpenPathStaleFailsafeStatePath -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path 'function:script:Get-OpenPathStaleFailsafeStatePath' -Value {
+                        param($OpenPathRoot)
+                        Join-Path $OpenPathRoot 'data\stale-failsafe-state.json'
+                    }
+                }
                 Mock Write-OpenPathLog {}
                 Mock Initialize-OpenPathUpdateRuntimeSession {}
                 Mock Get-OpenPathConfig { [pscustomobject]@{ apiUrl = 'https://api.example.test' } }
