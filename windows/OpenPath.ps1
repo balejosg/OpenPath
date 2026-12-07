@@ -149,8 +149,7 @@ function Show-OpenPathStatus {
     )
 
     $configPath = "$OpenPathRoot\data\config.json"
-    $staleStatePath = "$OpenPathRoot\data\stale-failsafe-state.json"
-    $failureModePath = "$OpenPathRoot\data\dns-failure-mode.json"
+    $staleStatePath = Get-OpenPathStaleFailsafeStatePath -OpenPathRoot $OpenPathRoot
     $watchdogFailPath = "$OpenPathRoot\data\watchdog-fails.txt"
 
     $config = $null
@@ -209,16 +208,8 @@ function Show-OpenPathStatus {
         }
     }
 
-    $staleFailsafe = Test-Path $staleStatePath
-    $failureModeState = $null
-    if (Test-Path $failureModePath) {
-        try {
-            $failureModeState = Get-Content $failureModePath -Raw | ConvertFrom-Json
-        }
-        catch {
-            $failureModeState = $null
-        }
-    }
+    $staleFailsafe = [bool](Read-OpenPathStaleFailsafeState -Path $staleStatePath).Active
+    $failureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $OpenPathRoot
 
     $watchdogTaskHealth = $null
     try {

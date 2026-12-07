@@ -304,7 +304,7 @@ windows/lib/internal/WindowsRoot.ps1|windows/tests/Windows.Update.Tests.ps1
 windows/lib/internal/Watchdog.FailCount.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/Watchdog.Runtime.ps1|windows/tests/Windows.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.Update.Recovery.Tests.ps1
 windows/lib/internal/Watchdog.CaptivePortalPolicy.ps1|windows/tests/Windows.Watchdog.Tests.ps1
-windows/lib/internal/EndpointPolicyState.ps1|windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
+windows/lib/internal/EndpointPolicyState.ps1|windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.EndpointMode.Tests.ps1
 windows/lib/internal/EndpointStateReconciler.ps1|windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
 windows/lib/internal/EndpointPosture.ps1|windows/tests/Windows.EndpointPosture.Tests.ps1,windows/tests/Windows.Update.Tests.ps1
 windows/lib/internal/AgentReleaseSignature.ps1|windows/tests/Windows.AgentReleaseSignature.Tests.ps1,windows/tests/Windows.Update.Tests.ps1

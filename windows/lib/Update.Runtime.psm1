@@ -814,7 +814,7 @@ function Invoke-OpenPathUpdateCycle {
     $config = $null
     $whitelistPath = Join-Path $OpenPathRoot 'data\whitelist.txt'
     $backupPath = Join-Path $OpenPathRoot 'data\whitelist.backup.txt'
-    $staleFailsafeStatePath = Join-Path $OpenPathRoot 'data\stale-failsafe-state.json'
+    $staleFailsafeStatePath = Get-OpenPathStaleFailsafeStatePath -OpenPathRoot $OpenPathRoot
     $downloadFailureStatePath = Join-Path $OpenPathRoot 'data\whitelist-download-failures.json'
 
     try {
@@ -1108,7 +1108,7 @@ function Clear-StaleFailsafeState {
     #>
     [CmdletBinding()]
     param(
-        [string]$StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+        [string]$StaleFailsafeStatePath = (Get-OpenPathStaleFailsafeStatePath)
     )
 
     if (Test-Path $StaleFailsafeStatePath) {
@@ -1134,7 +1134,7 @@ function Enter-StaleWhitelistFailsafe {
         [Parameter(Mandatory = $true)]
         [double]$WhitelistAgeHours,
 
-        [string]$StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+        [string]$StaleFailsafeStatePath = (Get-OpenPathStaleFailsafeStatePath)
     )
 
     $controlDomains = @()
@@ -1177,7 +1177,7 @@ function Restore-OpenPathCheckpoint {
 
         [string]$WhitelistPath = 'C:\OpenPath\data\whitelist.txt',
 
-        [string]$StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+        [string]$StaleFailsafeStatePath = (Get-OpenPathStaleFailsafeStatePath)
     )
 
     $restoreResult = Restore-OpenPathLatestCheckpoint -Config $Config -WhitelistPath $WhitelistPath

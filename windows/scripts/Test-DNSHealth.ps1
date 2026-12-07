@@ -86,7 +86,7 @@ Initialize-OpenPathScriptSession `
 $issues = @()
 $recoveryEligibleIssues = @()
 $watchdogFailCountPath = "$OpenPathRoot\data\watchdog-fails.txt"
-$staleFailsafeStatePath = "$OpenPathRoot\data\stale-failsafe-state.json"
+$staleFailsafeStatePath = Get-OpenPathStaleFailsafeStatePath -OpenPathRoot $OpenPathRoot
 $config = $null
 
 $failureModeSetting = 'protected'

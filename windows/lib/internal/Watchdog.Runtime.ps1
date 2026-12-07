@@ -1564,7 +1564,7 @@ function Invoke-OpenPathWatchdogChecks {
 
     try {
         $localWhitelistSections = Get-OpenPathWhitelistSectionsFromFile -Path $localWhitelistPath
-        $staleFailsafeCurrentlyActive = Test-Path $StaleFailsafeStatePath
+        $staleFailsafeCurrentlyActive = [bool](Read-OpenPathStaleFailsafeState -Path $StaleFailsafeStatePath).Active
         $policyState = Get-OpenPathEndpointPolicyState `
             -WhitelistSections $localWhitelistSections `
             -PortalModeActive:$PortalModeActive `
@@ -1633,7 +1633,7 @@ function Invoke-OpenPathWatchdogChecks {
             $currentPolicy = Get-OpenPathEndpointPolicyState `
                 -WhitelistSections $currentSections `
                 -PortalModeActive:$PortalModeActive `
-                -StaleFailsafeActive:(Test-Path $StaleFailsafeStatePath) `
+                -StaleFailsafeActive:([bool](Read-OpenPathStaleFailsafeState -Path $StaleFailsafeStatePath).Active) `
                 -FailureModeState $failureModeState
             if (-not $currentPolicy.ProtectedModeEligible) {
                 Write-OpenPathLog "Watchdog: protection no longer applies (classroom disabled or portal mode since this cycle began); skipping protected-mode repair ($(@($RepairPlan.Actions) -join ', '))" -Level WARN
@@ -1904,7 +1904,7 @@ function Invoke-OpenPathWatchdogChecks {
     }
 
     $staleFailsafeActive = $false
-    if (Test-Path $StaleFailsafeStatePath) {
+    if ((Read-OpenPathStaleFailsafeState -Path $StaleFailsafeStatePath).Active) {
         $staleFailsafeActive = $true
         Write-OpenPathLog "Watchdog: stale whitelist fail-safe mode is currently active" -Level WARN
     }

@@ -119,7 +119,7 @@ Describe "Operational Command Script" {
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
-                'dns-failure-mode.json',
+                'Read-OpenPathDnsFailureModeState',
                 'DNS failure mode:',
                 'DNS failure reason:',
                 'DNS failure since:',
@@ -145,6 +145,9 @@ Describe "Operational Command Script" {
             New-Item -ItemType Directory -Path (Join-Path $testRoot 'data') -Force | Out-Null
             '{}' | Set-Content -LiteralPath (Join-Path $testRoot 'data\config.json')
             function global:Get-OpenPathConfig { [pscustomobject]@{ enableNonAdminAppControl = $true } }
+            function global:Get-OpenPathStaleFailsafeStatePath { param([string]$OpenPathRoot) return (Join-Path $OpenPathRoot 'data\stale-failsafe-state.json') }
+            function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = (Test-Path $Path); Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
+            function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
             function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = 'Running' } }
             function global:Test-DNSResolution { return $true }
             function global:Test-DNSSinkhole { param($Domain) return $true }
@@ -171,7 +174,8 @@ Describe "Operational Command Script" {
                 $output | Should -Match 'Overall: DEGRADED'
             }
             finally {
-                Remove-Item Function:\Get-OpenPathConfig, Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
                 Remove-Item Function:\Register-ScheduledTask, Function:\Start-ScheduledTask, Function:\Enable-ScheduledTask, Function:\Disable-ScheduledTask, Function:\Unregister-ScheduledTask -ErrorAction SilentlyContinue
@@ -194,6 +198,9 @@ Describe "Operational Command Script" {
             '{}' | Set-Content -LiteralPath (Join-Path $testRoot 'data\config.json')
             $global:opCliHealthConfig = [pscustomobject]@{ enableNonAdminAppControl = $true; appControlCommitState = 'committed'; installState = 'complete' }
             function global:Get-OpenPathConfig { $global:opCliHealthConfig }
+            function global:Get-OpenPathStaleFailsafeStatePath { param([string]$OpenPathRoot) return (Join-Path $OpenPathRoot 'data\stale-failsafe-state.json') }
+            function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = (Test-Path $Path); Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
+            function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
             function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = 'Running' } }
             function global:Test-DNSResolution { return $true }
             function global:Test-DNSSinkhole { param($Domain) return $true }
@@ -230,7 +237,8 @@ Describe "Operational Command Script" {
                 $output | Should -Match 'Overall: HEALTHY'
             }
             finally {
-                Remove-Item Function:\Get-OpenPathConfig, Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
                 Remove-Variable -Name opCliHealthConfig -Scope Global -ErrorAction SilentlyContinue
