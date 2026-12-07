@@ -8,9 +8,6 @@ import { describe, test } from 'node:test';
 import { RELEASE_INPUT_DEFINITIONS } from '../../scripts/openpath-release-inputs.mjs';
 import { extractWorkflowJobBlock, projectRoot, readText } from './support.mjs';
 
-const WINDOWS_OFFLINE_INSTALLER_PATH_PATTERN =
-  "windows_offline_installer_pattern='(api/(src/(lib/windows-offline-installer[^/]*|routes/windows-offline-installer\\.ts|services/windows-offline-installer-[^/]+\\.service\\.ts|server-runtime\\.ts)|tests/(windows-offline-installer-[^/]+\\.test\\.ts|server-runtime\\.test\\.ts))|scripts/windows-offline-installer-canary\\.mjs|tests/windows-offline-installer-canary\\.test\\.mjs|tests/e2e/ci/run-windows-personalized-offline-installer-e2e\\.ps1)'";
-
 describe('repository verification contract', () => {
   test('workflow helpers pin Node 24 compatible GitHub Action majors', () => {
     const cases = [
@@ -1055,40 +1052,16 @@ test('required Windows CI runs Pester in an untracked child host without success
     ciWorkflow.includes('windows_bound: ${{ steps.filter.outputs.windows_bound }}'),
     'ci.yml should publish a dedicated windows_bound output from Detect Relevant Changes'
   );
+  const detectBlock = extractWorkflowJobBlock(ciWorkflow, 'detect-relevant-changes');
   assert.ok(
-    ciWorkflow.includes('echo "linux_bound=true" >> "$GITHUB_OUTPUT"'),
-    'ci.yml should mark linux_bound true during workflow_dispatch runs'
+    detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
+      detectBlock.includes('--workflow ci') &&
+      detectBlock.includes('--output "$GITHUB_OUTPUT"'),
+    'ci.yml should route changed paths through the lane selector'
   );
   assert.ok(
-    ciWorkflow.includes('echo "windows_bound=true" >> "$GITHUB_OUTPUT"'),
-    'ci.yml should mark windows_bound true during workflow_dispatch runs'
-  );
-  assert.ok(
-    ciWorkflow.includes('linux_bound=false') && ciWorkflow.includes('windows_bound=false'),
-    'ci.yml should initialize linux_bound and windows_bound independently'
-  );
-  assert.ok(
-    ciWorkflow.includes(
-      "grep -Eq '^(linux/|tests/[^/]+\\.bats$|tests/e2e/agent-integration\\.bats$|tests/e2e/ci/run-linux-[^/]+\\.sh|tests/e2e/Dockerfile|\\.github/workflows/ci\\.yml$)'"
-    ),
-    'ci.yml should route Linux code and Linux-specific tests to the Linux lane without treating every tests/ change as Linux-bound'
-  );
-  assert.ok(
-    ciWorkflow.includes(
-      'tests/e2e/ci/DisposableWindowsTarget\\.psm1|tests/e2e/ci/run-windows-[^/]+\\.ps1'
-    ) &&
-      ciWorkflow.includes('tests/e2e/ci/run-windows-[^/]+\\.ps1') &&
-      ciWorkflow.includes('tests/windows-(desktop-survival|policy-converter-contrast)-') &&
-      ciWorkflow.includes('tests/e2e/ci/desktop-survival/') &&
-      ciWorkflow.includes(
-        'scripts/(lib/windows-desktop-survival-evidence|validate-windows-(desktop-survival|policy-converter-contrast)-evidence)\\.mjs'
-      ),
-    'ci.yml should route Windows code, the disposable target helper, and every Windows evidence helper to the Windows lane'
-  );
-  assert.ok(
-    ciWorkflow.includes(WINDOWS_OFFLINE_INSTALLER_PATH_PATTERN) &&
-      ciWorkflow.includes('grep -Eq "^($windows_offline_installer_pattern)$"'),
-    'ci.yml should route offline-installer API changes to Windows Pester coverage'
+    !detectBlock.includes('grep -Eq'),
+    'the ci detect job should not keep inline lane rules after moving to the selector'
   );
 
   assert.ok(
@@ -1557,6 +1530,28 @@ test('required Windows CI runs Pester in an untracked child host without success
       `${relativePath} should resolve browser module paths from PSScriptRoot inside the executable Pester scope`
     );
   }
+});
+
+test('installer contracts selects lanes through the lane selector', () => {
+  const workflow = readText('.github/workflows/installer-contracts.yml');
+  const detectBlock = extractWorkflowJobBlock(workflow, 'detect-relevant-changes');
+
+  assert.match(
+    detectBlock,
+    /permissions:\n\s+actions: read\n\s+contents: read/,
+    'installer lane selection should keep actions: read for the push diff base lookup'
+  );
+  assert.ok(
+    detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
+      detectBlock.includes('--workflow installer-contracts') &&
+      detectBlock.includes('--base-sha "$BEFORE_SHA"') &&
+      detectBlock.includes('--output "$GITHUB_OUTPUT"'),
+    'installer-contracts.yml should route changed paths through the lane selector'
+  );
+  assert.ok(
+    !detectBlock.includes('grep -Eq'),
+    'the installer detect job should not keep inline lane rules after moving to the selector'
+  );
 });
 
 test('documents hosted Windows Pester teardown history without repo-side cleanup hacks', () => {

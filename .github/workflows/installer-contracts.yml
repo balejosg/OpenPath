@@ -14,6 +14,9 @@ jobs:
   detect-relevant-changes:
     name: Detect Installer Changes
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       installer_contracts: ${{ steps.filter.outputs.installer_contracts }}
 
@@ -26,41 +29,23 @@ jobs:
       - name: Detect changed paths
         id: filter
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "installer_contracts=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base_sha="${{ github.event.pull_request.base.sha }}"
-            head_sha="${{ github.event.pull_request.head.sha }}"
-          else
-            base_sha="${{ github.event.before }}"
-            head_sha="${{ github.sha }}"
-          fi
-
-          changed_files="$(git diff --name-only "$base_sha" "$head_sha" || true)"
-          if [ -z "$changed_files" ]; then
-            changed_files="$(git show --pretty='' --name-only "$head_sha")"
-          fi
-
-          echo "Changed files:"
-          if [ -n "$changed_files" ]; then
-            echo "$changed_files"
-          else
-            echo "(none)"
-          fi
-
-          installer_contracts=false
-
-          if echo "$changed_files" | grep -Eq '^(VERSION|package(-lock)?\.json|linux/|firefox-extension/|tests/e2e/|tests/install\.bats|scripts/require-release-quality-gate\.mjs$|\.github/workflows/(installer-contracts|release-scripts|release-extension|prerelease-deb|e2e-tests)\.yml$)'; then
-            installer_contracts=true
-          fi
-
-          echo "installer_contracts=$installer_contracts" >> "$GITHUB_OUTPUT"
+          node scripts/select-ci-lanes.mjs \
+            --workflow installer-contracts \
+            --event "$EVENT_NAME" \
+            --pr-base-sha "$PR_BASE_SHA" \
+            --pr-head-sha "$PR_HEAD_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --base-sha "$BEFORE_SHA" \
+            --output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
 
   linux-installer-contracts:
     name: Linux Installer Contracts

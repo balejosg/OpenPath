@@ -11,7 +11,6 @@ import { selectCiLanes } from '../scripts/select-ci-lanes.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureRoot = resolve(projectRoot, 'tests/fixtures/ci-lane-selection');
-const bodyMarker = '# --- oracle body ---\n';
 
 export const ORACLE_FIXTURES = [
   {
@@ -53,38 +52,6 @@ export const ORACLE_FIXTURES = [
 
 function fixturePath(workflow) {
   return join(fixtureRoot, `${workflow}.detect.sh`);
-}
-
-export function extractRunBlock(workflowText) {
-  const lines = workflowText.split('\n');
-  const stepIndex = lines.indexOf('      - name: Detect changed paths');
-  assert.notEqual(stepIndex, -1, 'workflow should contain the Detect changed paths step');
-
-  let index = stepIndex;
-  while (index < lines.length && lines[index] !== '        run: |') {
-    index += 1;
-  }
-  assert.ok(index < lines.length, 'Detect changed paths should have a run block');
-  index += 1;
-
-  const body = [];
-  for (; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line === '') {
-      body.push('');
-      continue;
-    }
-    if (!line.startsWith('          ')) {
-      break;
-    }
-    body.push(line.slice(10));
-  }
-
-  while (body.length > 0 && body[body.length - 1] === '') {
-    body.pop();
-  }
-
-  return `${body.join('\n')}\n`;
 }
 
 function fakeGitScript() {
@@ -186,27 +153,9 @@ export function runOracle({
 }
 
 describe('ci lane selection oracle', () => {
-  // The e2e-tests workflow shell was replaced by the selector in Task 3, so its
-  // fixture has no workflow text left to guard. ci and installer-contracts still do.
-  for (const fixture of ORACLE_FIXTURES.filter((entry) => entry.workflow !== 'e2e-tests')) {
-    test(`${fixture.workflow} fixture body still equals the workflow run block`, () => {
-      const fixtureText = readFileSync(fixturePath(fixture.workflow), 'utf8');
-      const markerIndex = fixtureText.indexOf(bodyMarker);
-      assert.notEqual(markerIndex, -1, 'fixture should contain the oracle body marker');
-
-      let body = fixtureText.slice(markerIndex + bodyMarker.length);
-      for (const [variable, expression] of fixture.mappings) {
-        body = body.split(variable).join(expression);
-      }
-
-      const workflowText = readFileSync(resolve(projectRoot, fixture.workflowPath), 'utf8');
-      assert.equal(
-        body,
-        extractRunBlock(workflowText),
-        `${fixture.workflow} fixture drifted from ${fixture.workflowPath}`
-      );
-    });
-  }
+  // All three workflow shells have been replaced by the selector, so the
+  // fixtures no longer have workflow text to guard. The equivalence corpus below
+  // still runs them until Task 7 deletes the fixtures.
 
   test('e2e-tests oracle routes a Windows module to windows_e2e', () => {
     const { outputs } = runOracle({
