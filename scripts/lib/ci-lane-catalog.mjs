@@ -189,7 +189,11 @@ export const CI_LANE_CATALOG = {
           { exact: '.github/workflows/e2e-tests.yml' },
         ],
         examples: {
-          positive: ['windows/lib/DNS.psm1', 'scripts/run-windows-runner-direct.mjs'],
+          positive: [
+            'windows/lib/DNS.psm1',
+            'scripts/run-windows-runner-direct.mjs',
+            'scripts/lib/windows-direct-diagnostic-modes.mjs',
+          ],
           negative: ['api/src/routes/health.ts', 'docs/INDEX.md'],
         },
       },
@@ -284,7 +288,9 @@ export const CI_LANE_CATALOG = {
         examples: {
           positive: [
             'windows/lib/DNS.psm1',
+            'scripts/lib/windows-desktop-survival-evidence.mjs',
             'scripts/validate-windows-desktop-survival-evidence.mjs',
+            'scripts/validate-windows-policy-converter-contrast-evidence.mjs',
           ],
           negative: ['linux/lib/dns.sh', 'docs/INDEX.md'],
         },
