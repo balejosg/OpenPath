@@ -229,10 +229,18 @@ target-platform coverage, or a cheap release-infrastructure-only route.
 Release-infrastructure-only diffs now stay on the `E2E Summary` evidence path
 without consuming destructive target-platform runners. The `Detect Relevant
 Changes` job publishes `release_infra_only=true` only when the diff is limited
-to release workflows, the release quality-gate helper, or repo-config contract
-tests. In that case the expensive Linux and Windows E2E/student-policy lanes
-are skipped explicitly; product, runtime, installer, browser, API, shared, and
-Selenium changes still route to the full relevant platform lanes.
+to release workflows, the release quality-gate helper, the SSE and lane
+selectors with their catalog, or repo-config contract tests. In that case the
+expensive Linux and Windows E2E/student-policy lanes are skipped explicitly;
+product, runtime, installer, browser, API, shared, and Selenium changes still
+route to the full relevant platform lanes.
+
+Lane routing itself is data: `scripts/lib/ci-lane-catalog.mjs` lists each lane's
+paths and examples, and `scripts/select-ci-lanes.mjs` applies them and publishes
+the workflow outputs. The workflow steps pass the event, the resolved push diff
+base and the manual inputs; they no longer contain inline lane rules. Adding a
+lane path is one catalog rule with examples plus the trigger entry that
+`tests/ci-lane-trigger-coverage.test.mjs` checks.
 
 ## Windows Runner Queue Update - 2026-04-29
 

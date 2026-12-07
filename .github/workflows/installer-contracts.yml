@@ -1,3 +1,6 @@
+# This workflow's text is read by tests/repo-config/workflow-contracts.test.mjs.
+# Lane routing rules live in scripts/lib/ci-lane-catalog.mjs. Add a path and its
+# examples there, and make sure the workflow triggers cover it.
 name: Installer Contracts
 
 on:
