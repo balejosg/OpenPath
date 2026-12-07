@@ -181,6 +181,17 @@ with `# END OpenPath control-plane valve`. The agent removes it automatically
 after Acrylic listens again and a protected domain resolves through
 `127.0.0.1`.
 
+The mode has a single owner: `lib/internal/EndpointPolicyState.ps1` resolves
+and reads the stale fail-safe marker, normalizes `failureMode`, and holds the
+pure entry and exit rules (`Get-OpenPathEndpointModeState`,
+`Test-OpenPathStaleFailsafeEntryDue`, `Test-OpenPathDnsFailureModeExitDue`,
+`Resolve-OpenPathDnsFailureModeEntry`). `lib/internal/Watchdog.Runtime.ps1`
+performs the transition and `scripts/Test-DNSHealth.ps1` only wires the cycle.
+Vocabulary: policy disabled (whitelist `IsDisabled` sentinel), portal mode
+(captive portal handled), stale fail-safe
+(`data\stale-failsafe-state.json`), DNS protected and DNS open
+(`data\dns-failure-mode.json`, `mode` `protected` or `open`).
+
 Manual recovery:
 
 ```powershell

@@ -167,9 +167,14 @@ describe('ADR 0011: unified failure semantics — both platforms implement prote
 
   test('Windows stale-failsafe state is persisted to a known path', () => {
     const updateRuntime = readText('windows/lib/Update.Runtime.psm1');
+    const policyState = readText('windows/lib/internal/EndpointPolicyState.ps1');
     assert.ok(
-      updateRuntime.includes('stale-failsafe-state.json'),
-      'windows/lib/Update.Runtime.psm1 must persist protected-mode state to stale-failsafe-state.json'
+      policyState.includes('stale-failsafe-state.json'),
+      'windows/lib/internal/EndpointPolicyState.ps1 must own the stale-failsafe-state.json marker path'
+    );
+    assert.ok(
+      updateRuntime.includes('Get-OpenPathStaleFailsafeStatePath'),
+      'windows/lib/Update.Runtime.psm1 must resolve the protected-mode state path through EndpointPolicyState.ps1'
     );
   });
 
@@ -207,15 +212,15 @@ describe('ADR 0011: unified failure semantics — both platforms implement prote
 
   test('both platforms write a protected-mode state marker file', () => {
     const linuxWatchdog = readText('linux/scripts/runtime/dnsmasq-watchdog.sh');
-    const windowsRuntime = readText('windows/lib/Update.Runtime.psm1');
+    const windowsPolicyState = readText('windows/lib/internal/EndpointPolicyState.ps1');
 
     assert.ok(
       linuxWatchdog.includes('watchdog-protected.flag'),
       'Linux watchdog must write the watchdog-protected.flag state marker'
     );
     assert.ok(
-      windowsRuntime.includes('stale-failsafe-state.json'),
-      'Windows runtime must write the stale-failsafe-state.json state marker'
+      windowsPolicyState.includes('stale-failsafe-state.json'),
+      'Windows policy state must own the stale-failsafe-state.json state marker'
     );
   });
 

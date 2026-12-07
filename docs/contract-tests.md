@@ -364,10 +364,11 @@ Note: if a function is renamed in `linux/lib/*.sh`, these tests will fail becaus
 
 Uses `Get-Content -Raw`.
 
-| Source files read                                | Needle kinds                                                                                           | Before renaming or editing                                      |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `windows/scripts/Test-DNSHealth.ps1`             | Call ordering (`Remove-OpenPathOrphanControlPlaneValve` before checks, valve entry/exit before report) | Update the ordering needles when moving the failure-mode block. |
-| `windows/lib/internal/DNS.ControlPlaneValve.ps1` | Protected-mode restore call and `ProtectedModeSuppressed` exit guard                                   | Update the test if the exit helper is renamed.                  |
+| Source files read                                | Needle kinds                                                                                                        | Before renaming or editing                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `windows/scripts/Test-DNSHealth.ps1`             | Call ordering (`Remove-OpenPathOrphanControlPlaneValve` before checks; failure-mode transition calls before report) | Update the ordering needles when moving the failure-mode transitions. |
+| `windows/lib/internal/Watchdog.Runtime.ps1`      | Concrete valve, open-mode and close calls inside the DNS failure-mode transition functions                          | Update the test if the transition functions move.                     |
+| `windows/lib/internal/DNS.ControlPlaneValve.ps1` | Protected-mode restore call and `ProtectedModeSuppressed` exit guard                                                | Update the test if the exit helper is renamed.                        |
 
 ### windows/tests/Windows.DNS.ProxyHealth.Tests.ps1
 
@@ -381,14 +382,14 @@ Uses `Get-Content -Raw`.
 
 Uses `Get-Content -Raw` extensively.
 
-| Source files read                                 | Needle kinds                                                                                                               | Before renaming or editing                                                                             |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `windows/scripts/Test-DNSHealth.ps1`              | Bootstrap import strings, required command name list, function name strings                                                | Same as above.                                                                                         |
-| `windows/lib/internal/Watchdog.Runtime.ps1`       | Function names, log message strings, absent pattern (`Should -Not -Match`), ordering assertions via `IndexOf`              | Renaming a function or reordering blocks in this file can break both presence and ordering assertions. |
-| `windows/lib/CaptivePortal.psm1`                  | Function body slices via `IndexOf`, ordering assertions, absent patterns                                                   | Same as above.                                                                                         |
-| `windows/lib/internal/Common.Domains.Catalog.ps1` | Function definition presence for `function Get-OpenPathCaptivePortalProbeDomains` (moved here from Common.Domains.ps1)     | Same as above.                                                                                         |
-| `windows/lib/internal/Common.Domains.ps1`         | Call-site needle `Domains = @(Get-OpenPathCaptivePortalProbeDomains)` (definition now lives in Common.Domains.Catalog.ps1) | Same as above.                                                                                         |
-| `windows/lib/internal/Common.Network.ps1`         | `Get-OpenPathCaptivePortalOriginalDnsCandidates` reads the v3 snapshot `adapters[].ServerAddresses` shape                  | Keep the candidate reader compatible with `adapters[].ServerAddresses`.                                |
+| Source files read                                 | Needle kinds                                                                                                                                   | Before renaming or editing                                                                             |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `windows/scripts/Test-DNSHealth.ps1`              | Bootstrap import strings, required command name list, failure-mode transition call names (concrete transitions live in `Watchdog.Runtime.ps1`) | Same as above; behavioural transition coverage is in `windows/tests/Windows.EndpointMode.Tests.ps1`.   |
+| `windows/lib/internal/Watchdog.Runtime.ps1`       | Function names, log message strings, absent pattern (`Should -Not -Match`), ordering assertions via `IndexOf`                                  | Renaming a function or reordering blocks in this file can break both presence and ordering assertions. |
+| `windows/lib/CaptivePortal.psm1`                  | Function body slices via `IndexOf`, ordering assertions, absent patterns                                                                       | Same as above.                                                                                         |
+| `windows/lib/internal/Common.Domains.Catalog.ps1` | Function definition presence for `function Get-OpenPathCaptivePortalProbeDomains` (moved here from Common.Domains.ps1)                         | Same as above.                                                                                         |
+| `windows/lib/internal/Common.Domains.ps1`         | Call-site needle `Domains = @(Get-OpenPathCaptivePortalProbeDomains)` (definition now lives in Common.Domains.Catalog.ps1)                     | Same as above.                                                                                         |
+| `windows/lib/internal/Common.Network.ps1`         | `Get-OpenPathCaptivePortalOriginalDnsCandidates` reads the v3 snapshot `adapters[].ServerAddresses` shape                                      | Keep the candidate reader compatible with `adapters[].ServerAddresses`.                                |
 
 **Ordering assertions in this test are especially fragile:** `$content.IndexOf('A') | Should -BeLessThan $content.IndexOf('B')` fails if either string moves past the other, even within the same logical function. Do not reorder code blocks in guarded files without checking for `IndexOf` ordering asserts first.
 
