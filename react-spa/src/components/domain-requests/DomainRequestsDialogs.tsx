@@ -17,6 +17,8 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
       ? getBroaderBlockRuleBase(blockedRule, approveRequest.domain)
       : null;
   const alreadyAllowedRule = blockCause?.kind === 'already_allowed' ? blockCause.matchedRule : null;
+  const disabledWhitelistRule =
+    blockCause?.kind === 'disabled_in_whitelist' ? blockCause.matchedRule : null;
   const approvalRoot = approveRequest ? getRootDomain(approveRequest.domain) : '';
   const disableApprove = blockedRule !== null && !model.approveUnblock;
 
@@ -163,6 +165,14 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
             <p className="text-sm text-amber-700">
               {t('domainRequests.dialogs.alreadyAllowedWarning', {
                 rule: alreadyAllowedRule,
+              })}
+            </p>
+          ) : null}
+
+          {disabledWhitelistRule ? (
+            <p className="text-sm text-amber-700">
+              {t('domainRequests.dialogs.disabledInWhitelistWarning', {
+                rule: disabledWhitelistRule,
               })}
             </p>
           ) : null}

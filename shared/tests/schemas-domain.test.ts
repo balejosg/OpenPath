@@ -80,11 +80,17 @@ describe('DomainRequest blockCause', () => {
     });
   });
 
-  it('accepts already_allowed and not_allowed causes', () => {
+  it('accepts already_allowed, disabled_in_whitelist, and not_allowed causes', () => {
     assert.doesNotThrow(() =>
       DomainRequest.parse({
         ...domainRequestBase,
         blockCause: { kind: 'already_allowed', matchedRule: 'google.com' },
+      })
+    );
+    assert.doesNotThrow(() =>
+      DomainRequest.parse({
+        ...domainRequestBase,
+        blockCause: { kind: 'disabled_in_whitelist', matchedRule: 'google.com' },
       })
     );
     assert.doesNotThrow(() =>

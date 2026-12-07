@@ -6,6 +6,7 @@ import type { Rule } from './groups-storage-shared.js';
 interface GroupRules {
   blocked: Rule[];
   whitelist: Rule[];
+  disabledWhitelist: Rule[];
 }
 
 export interface RequestBlockCauseInput {
@@ -69,16 +70,31 @@ function evaluateCause(host: string, rules: GroupRules): RequestBlockCause {
     return { kind: 'already_allowed', matchedRule: allowedRule };
   }
 
+  const disabledRule = findAllowedRule(host, rules.disabledWhitelist);
+  if (disabledRule !== null) {
+    return { kind: 'disabled_in_whitelist', matchedRule: disabledRule };
+  }
+
   return { kind: 'not_allowed' };
 }
 
 async function loadGroupRules(groupId: string): Promise<GroupRules> {
-  const [blocked, whitelist] = await Promise.all([
+  const [blocked, allWhitelist] = await Promise.all([
     getRulesByGroup(groupId, 'blocked_subdomain', true),
-    getRulesByGroup(groupId, 'whitelist', true),
+    getRulesByGroup(groupId, 'whitelist'),
   ]);
 
-  return { blocked, whitelist };
+  const whitelist: Rule[] = [];
+  const disabledWhitelist: Rule[] = [];
+  for (const rule of allWhitelist) {
+    if (rule.enabled) {
+      whitelist.push(rule);
+    } else {
+      disabledWhitelist.push(rule);
+    }
+  }
+
+  return { blocked, whitelist, disabledWhitelist };
 }
 
 /**

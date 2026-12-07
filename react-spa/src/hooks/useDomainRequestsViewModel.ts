@@ -113,6 +113,8 @@ export function useDomainRequestsViewModel({
         return t('domainRequests.cause.blockedByRule', { rule: cause.matchedRule });
       case 'already_allowed':
         return t('domainRequests.cause.alreadyAllowed', { rule: cause.matchedRule });
+      case 'disabled_in_whitelist':
+        return t('domainRequests.cause.disabledInWhitelist', { rule: cause.matchedRule });
       case 'not_allowed':
         return t('domainRequests.cause.notAllowed');
     }

@@ -307,6 +307,7 @@ export const productI18nCatalogs = {
     'domainRequests.table.delete': 'Delete',
     'domainRequests.cause.blockedByRule': 'Blocked by rule {rule}',
     'domainRequests.cause.alreadyAllowed': 'Already allowed by {rule}',
+    'domainRequests.cause.disabledInWhitelist': 'Disabled in whitelist ({rule})',
     'domainRequests.cause.notAllowed': 'Not allowed',
     'domainRequests.pagination.showing': 'Showing {start}-{end} of {total}',
     'domainRequests.pagination.page': 'Page {current} of {total}',
@@ -335,6 +336,8 @@ export const productI18nCatalogs = {
       'Removing {rule} unblocks all of {base} and its subdomains, not only {host}',
     'domainRequests.dialogs.alreadyAllowedWarning':
       'Already allowed by {rule}; the block comes from somewhere else',
+    'domainRequests.dialogs.disabledInWhitelistWarning':
+      'Rule {rule} is currently disabled in this whitelist; approving will re-enable or allow access again',
     'domainRequests.dialogs.originalGroup':
       'The request will be approved in the original group: {group}',
     'domainRequests.dialogs.rejectionReasonLabel': 'Rejection reason (optional)',
@@ -1127,6 +1130,7 @@ export const productI18nCatalogs = {
     'domainRequests.table.delete': 'Eliminar',
     'domainRequests.cause.blockedByRule': 'Bloqueado por regla {rule}',
     'domainRequests.cause.alreadyAllowed': 'Ya permitido por {rule}',
+    'domainRequests.cause.disabledInWhitelist': 'Deshabilitado en whitelist ({rule})',
     'domainRequests.cause.notAllowed': 'No permitido',
     'domainRequests.pagination.showing': 'Mostrando {start}-{end} de {total}',
     'domainRequests.pagination.page': 'Página {current} de {total}',
@@ -1155,6 +1159,8 @@ export const productI18nCatalogs = {
       'Quitar {rule} desbloquea todo {base} y sus subdominios, no solo {host}',
     'domainRequests.dialogs.alreadyAllowedWarning':
       'Ya está permitido por {rule}; el bloqueo viene de otro sitio',
+    'domainRequests.dialogs.disabledInWhitelistWarning':
+      'La regla {rule} está deshabilitada en esta whitelist; al aprobar se reactivará o volverá a permitirse el acceso',
     'domainRequests.dialogs.originalGroup':
       'La solicitud se aprobará en el grupo original: {group}',
     'domainRequests.dialogs.rejectionReasonLabel': 'Motivo del rechazo (opcional)',

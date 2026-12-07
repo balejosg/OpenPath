@@ -14,6 +14,7 @@ export const DEFAULT_APPROVAL_SCOPE = 'family' satisfies z.infer<typeof Approval
 export const RequestBlockCause = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('blocked_by_rule'), matchedRule: z.string() }),
   z.object({ kind: z.literal('already_allowed'), matchedRule: z.string() }),
+  z.object({ kind: z.literal('disabled_in_whitelist'), matchedRule: z.string() }),
   z.object({ kind: z.literal('not_allowed') }),
 ]);
 export const MachineStatus = z.enum(['online', 'offline', 'unknown']);

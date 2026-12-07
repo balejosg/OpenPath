@@ -214,11 +214,12 @@ export async function approveWhitelistRequest(
         ? await deps.enableRuleByValue(input.targetGroup.id, 'whitelist', input.domain, tx)
         : false;
 
+    const actionLabel = reenabledRule ? 'Re-enabled in' : 'Added to';
     const resolutionNote =
       input.resolutionNote ??
       (removeBlockedRules.length > 0
-        ? `Added to ${input.targetGroup.name}; removed blocking rule ${removeBlockedRules.join(', ')}`
-        : `Added to ${input.targetGroup.name}`);
+        ? `${actionLabel} ${input.targetGroup.name}; removed blocking rule ${removeBlockedRules.join(', ')}`
+        : `${actionLabel} ${input.targetGroup.name}`);
 
     const updated = await deps.updateRequestStatus(
       input.requestId,

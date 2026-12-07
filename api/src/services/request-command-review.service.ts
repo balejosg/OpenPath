@@ -85,11 +85,9 @@ export async function approveRequest(
   const blockedList = blockedRules.join(', ');
   const allowedBy = await findAllowingRule(resolvedTarget.id, ruleValue);
 
-  let resolutionNote = `Added to ${resolvedTarget.name}`;
+  let resolutionNote: string | undefined;
   if (blockedList && allowedBy) {
     resolutionNote = `Removed blocking rule ${blockedList}; already allowed by ${allowedBy}`;
-  } else if (blockedList) {
-    resolutionNote = `Added to ${resolvedTarget.name}; removed blocking rule ${blockedList}`;
   } else if (allowedBy) {
     resolutionNote = `Already allowed by ${allowedBy}`;
   }
@@ -100,7 +98,7 @@ export async function approveRequest(
       requestId: request.id,
       resolvedBy: user.name,
       targetGroup: resolvedTarget,
-      resolutionNote,
+      ...(resolutionNote ? { resolutionNote } : {}),
       ...(blockedRules.length > 0 ? { removeBlockedRules: blockedRules } : {}),
       ...(allowedBy ? { skipRuleCreation: true } : {}),
     });

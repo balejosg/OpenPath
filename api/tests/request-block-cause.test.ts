@@ -102,7 +102,7 @@ void describe('request block cause', () => {
     });
   });
 
-  void test('ignores disabled rules', async () => {
+  void test('ignores disabled blocked rules and reports disabled_in_whitelist', async () => {
     const blocked = await groupsStorage.createRule(
       GROUP_ID,
       'blocked_subdomain',
@@ -115,6 +115,10 @@ void describe('request block cause', () => {
     await groupsStorage.setRuleEnabled(allowed.id, false);
 
     assert.deepEqual(await getRequestBlockCause(GROUP_ID, 'gemini.google.com'), {
+      kind: 'disabled_in_whitelist',
+      matchedRule: 'google.com',
+    });
+    assert.deepEqual(await getRequestBlockCause(GROUP_ID, 'unlisted.example.org'), {
       kind: 'not_allowed',
     });
   });
