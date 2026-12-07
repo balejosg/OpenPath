@@ -1,6 +1,7 @@
 import { createElement, useCallback, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Ban, Check, PowerOff } from 'lucide-react';
+import { useT } from '../i18n/product-i18n';
 import { detectRuleType, validateRuleValue } from '../lib/ruleDetection';
 import { readMultipleFiles } from '../lib/fileReader';
 import {
@@ -10,24 +11,28 @@ import {
   type ManagedRulesFilterType,
 } from './useManagedRulesCollection';
 
-export function buildRulesManagerTabs(counts: ManagedRulesCounts) {
+export function buildRulesManagerTabs(counts: ManagedRulesCounts, t?: ReturnType<typeof useT>) {
   return [
-    { id: 'all' as ManagedRulesFilterType, label: 'Todos', count: counts.all },
+    {
+      id: 'all' as ManagedRulesFilterType,
+      label: t ? t('rulesManager.tabs.all') : 'All',
+      count: counts.all,
+    },
     {
       id: 'allowed' as ManagedRulesFilterType,
-      label: 'Permitidas',
+      label: t ? t('rulesManager.tabs.allowed') : 'Allowed',
       count: counts.allowed,
       icon: createElement(Check, { size: 14 }),
     },
     {
       id: 'blocked' as ManagedRulesFilterType,
-      label: 'Bloqueadas',
+      label: t ? t('rulesManager.tabs.blocked') : 'Blocked',
       count: counts.blocked,
       icon: createElement(Ban, { size: 14 }),
     },
     {
       id: 'disabled' as ManagedRulesFilterType,
-      label: 'Inhabilitadas',
+      label: t ? t('rulesManager.tabs.disabled') : 'Disabled',
       count: counts.disabled,
       icon: createElement(PowerOff, { size: 14 }),
     },
@@ -47,6 +52,7 @@ export function useRulesManagerViewModel({
   onToast,
   onError,
 }: UseRulesManagerViewModelOptions) {
+  const t = useT();
   const [newValue, setNewValue] = useState('');
   const [inputError, setInputError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -183,7 +189,7 @@ export function useRulesManagerViewModel({
           ? 'No disabled rules'
           : 'No rules configured. Add one to get started.';
 
-  const tabs = buildRulesManagerTabs(collection.filters.counts);
+  const tabs = buildRulesManagerTabs(collection.filters.counts, t);
 
   return {
     viewMode,

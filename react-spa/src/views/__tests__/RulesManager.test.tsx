@@ -167,9 +167,10 @@ describe('RulesManager View', () => {
   it('renders filter tabs', () => {
     render(<RulesManager {...defaultProps} />);
 
-    expect(screen.getByRole('tab', { name: /todos/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /permitidas/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /bloqueadas/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^all\s*\d+$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /allowed/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /blocked/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /disabled/i })).toBeInTheDocument();
   });
 
   it('renders rules table with data', () => {
