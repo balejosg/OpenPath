@@ -421,14 +421,6 @@ function main() {
   }
 
   let changedFiles = null;
-  let errorMessage = '';
-
-  try {
-    changedFiles = computeChangedFiles(args);
-  } catch (error) {
-    errorMessage = sanitizeMessage(error.message);
-  }
-
   let baseReason = args.baseReason;
   const summaryBaseSha = args.event === 'pull_request' ? args.prBaseSha : args.baseSha;
   if (!baseReason) {
@@ -439,34 +431,34 @@ function main() {
     }
   }
 
+  const manual = {
+    platform: args.manualPlatform,
+    suite: args.manualSuite,
+    sseGroup: args.manualSseGroup,
+  };
+
   let result;
-  if (errorMessage) {
-    result = selectCiLanes({
-      workflow: args.workflow,
-      event: 'push',
-      changedFiles: null,
-      baseReason: `lane selection failed (${errorMessage})`,
-      baseSha: summaryBaseSha,
-      manual: {
-        platform: args.manualPlatform,
-        suite: args.manualSuite,
-        sseGroup: args.manualSseGroup,
-      },
-    });
-    result.summaryLines.push(`- Lane selection error: ${errorMessage}`);
-  } else {
+  try {
+    changedFiles = computeChangedFiles(args);
     result = selectCiLanes({
       workflow: args.workflow,
       event: args.event,
       changedFiles,
       baseReason,
       baseSha: summaryBaseSha,
-      manual: {
-        platform: args.manualPlatform,
-        suite: args.manualSuite,
-        sseGroup: args.manualSseGroup,
-      },
+      manual,
     });
+  } catch (error) {
+    const errorMessage = sanitizeMessage(error.message);
+    result = selectCiLanes({
+      workflow: args.workflow,
+      event: 'push',
+      changedFiles: null,
+      baseReason: `lane selection failed (${errorMessage})`,
+      baseSha: summaryBaseSha,
+      manual,
+    });
+    result.summaryLines.push(`- Lane selection error: ${errorMessage}`);
   }
 
   printChangedFiles({ workflow: args.workflow, event: args.event, changedFiles });

@@ -480,6 +480,29 @@ describe('ci lane selector command line', () => {
     assert.equal(result.outputs.windows_student_policy_sse_group, 'exemptions');
   });
 
+  test('an invalid manual SSE group fails closed with every lane selected', () => {
+    const result = runCli({
+      args: [
+        '--workflow',
+        'e2e-tests',
+        '--event',
+        'workflow_dispatch',
+        '--manual-platform',
+        'windows',
+        '--manual-suite',
+        'student-policy',
+        '--manual-sse-group',
+        'not-a-group',
+      ],
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    for (const lane of E2E_LANES) {
+      assert.equal(result.outputs[lane], 'true', `${lane} should be selected`);
+    }
+    assert.match(result.summary, /not-a-group|must be one of/);
+  });
+
   test('a git failure fails closed with every lane selected and exit code 0', () => {
     const result = runCli({
       args: [
