@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
+
+import { CI_LANE_CATALOG, CI_PATH_GROUPS } from '../scripts/lib/ci-lane-catalog.mjs';
+import { selectCiLanes } from '../scripts/select-ci-lanes.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureRoot = resolve(projectRoot, 'tests/fixtures/ci-lane-selection');
@@ -237,4 +240,163 @@ describe('ci lane selection oracle', () => {
 
     assert.equal(outputs.installer_contracts, 'false');
   });
+});
+
+function representativeTrackedFiles() {
+  const tracked = execFileSync('git', ['ls-files'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n');
+  const seen = new Set();
+  const files = [];
+
+  for (const file of tracked.sort()) {
+    const segments = file.split('/');
+    const key = `${segments.slice(0, 2).join('/')}|${extname(file)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      files.push(file);
+    }
+  }
+
+  return files;
+}
+
+function catalogLiteralFiles() {
+  const files = new Set();
+
+  function addRules(rules) {
+    for (const rule of rules) {
+      if (rule.group) {
+        addRules(CI_PATH_GROUPS[rule.group]);
+      } else if (rule.exact) {
+        files.add(rule.exact);
+      } else if (rule.prefix && !rule.prefix.endsWith('/')) {
+        files.add(rule.prefix);
+      }
+    }
+  }
+
+  for (const catalog of Object.values(CI_LANE_CATALOG)) {
+    for (const lane of catalog.lanes) {
+      addRules(lane.rules);
+      for (const example of [...lane.examples.positive, ...lane.examples.negative]) {
+        files.add(example);
+      }
+    }
+    if (catalog.releaseInfraOnly) {
+      addRules(CI_PATH_GROUPS[catalog.releaseInfraOnly.group]);
+    }
+  }
+
+  return [...files];
+}
+
+function corpusCasesFor(workflow) {
+  const cases = [];
+
+  for (const file of corpusFiles) {
+    cases.push({ name: `single file ${file}`, changedFiles: [file], baseSha: 'base' });
+  }
+
+  const releaseFiles = [
+    '.github/workflows/release-scripts.yml',
+    'tests/repo-config/workflow-contracts.test.mjs',
+  ];
+  cases.push({ name: 'release infrastructure only', changedFiles: releaseFiles, baseSha: 'base' });
+  cases.push({
+    name: 'release infrastructure plus one product file',
+    changedFiles: [...releaseFiles, 'windows/OpenPath.ps1'],
+    baseSha: 'base',
+  });
+  cases.push({
+    name: 'empty diff falls back to the head commit files',
+    changedFiles: ['linux/lib/dns.sh'],
+    diffFiles: [],
+    showFiles: ['linux/lib/dns.sh'],
+    baseSha: 'base',
+  });
+  cases.push({
+    name: 'pull request base',
+    event: 'pull_request',
+    changedFiles: ['windows/lib/DNS.psm1'],
+    prBaseSha: 'base',
+    prHeadSha: 'head',
+  });
+
+  if (workflow === 'e2e-tests') {
+    cases.push({
+      name: 'no usable push diff base',
+      changedFiles: null,
+      baseReason: 'no usable base for oracle test',
+    });
+
+    for (const platform of ['all', 'linux', 'windows']) {
+      for (const suite of ['all', 'e2e', 'student-policy', 'captive-portal']) {
+        cases.push({
+          name: `workflow_dispatch ${platform}/${suite}`,
+          event: 'workflow_dispatch',
+          manual: { platform, suite, sseGroup: 'auto' },
+        });
+      }
+    }
+
+    for (const sseGroup of ['auto', 'full', 'request-lifecycle', 'path-blocking', 'exemptions']) {
+      cases.push({
+        name: `workflow_dispatch SSE ${sseGroup}`,
+        event: 'workflow_dispatch',
+        manual: { platform: 'windows', suite: 'student-policy', sseGroup },
+      });
+    }
+  } else {
+    cases.push({ name: 'workflow_dispatch', event: 'workflow_dispatch', manual: {} });
+  }
+
+  return cases;
+}
+
+const corpusFiles = [
+  ...new Set([...representativeTrackedFiles(), ...catalogLiteralFiles()]),
+].sort();
+
+describe('ci lane selector matches the frozen oracle', () => {
+  for (const workflow of Object.keys(CI_LANE_CATALOG)) {
+    test(`${workflow} agrees on the oracle corpus`, () => {
+      const cases = corpusCasesFor(workflow);
+
+      for (const testCase of cases) {
+        const oracle = runOracle({
+          workflow,
+          event: testCase.event ?? 'push',
+          changedFiles: testCase.changedFiles ?? [],
+          diffFiles: testCase.diffFiles,
+          showFiles: testCase.showFiles,
+          baseSha: testCase.baseSha ?? '',
+          prBaseSha: testCase.prBaseSha,
+          prHeadSha: testCase.prHeadSha,
+          manualPlatform: testCase.manual?.platform,
+          manualSuite: testCase.manual?.suite,
+          manualSseGroup: testCase.manual?.sseGroup,
+          pushDiffBaseReason: testCase.baseReason,
+        });
+
+        const selected = selectCiLanes({
+          workflow,
+          event: testCase.event ?? 'push',
+          changedFiles: testCase.changedFiles === undefined ? [] : testCase.changedFiles,
+          baseReason: testCase.baseReason ?? '',
+          baseSha: testCase.baseSha ?? '',
+          manual: testCase.manual ?? {},
+        });
+
+        assert.deepEqual(
+          selected.outputs,
+          oracle.outputs,
+          `${workflow}: ${testCase.name} should agree with the oracle`
+        );
+      }
+    });
+  }
 });
