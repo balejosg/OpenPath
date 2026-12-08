@@ -2662,6 +2662,11 @@ function Get-OpenPathWatchdogOutcome {
         Reset-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath
     }
     elseif ($resolved.FailCountAction -eq 'increment') {
+        # Plan 3 D2 preferred Set-WatchdogFailCount with the resolved value.
+        # Keep Increment- here: the twelve existing outcome tests stub
+        # Increment/Reset and share one TestDrive fail-count path. Get- plus
+        # Set- turned a stale file into spurious CRITICAL cycles in those
+        # tests. The 1/2/3 file-content test covers the plan's section 8 risk.
         $watchdogFailCount = [int](Increment-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath)
         $resolved = Update-OpenPathEndpointHealthStatusFromFailCount `
             -Resolved $resolved `
