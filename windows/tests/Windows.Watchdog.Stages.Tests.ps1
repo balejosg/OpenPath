@@ -555,10 +555,10 @@ Describe "Watchdog check stages" {
                 -StaleFailsafeStatePath 'C:\OpenPath\data\stale-failsafe-state.json'
 
             $expected = @(
-                'Invoke-OpenPathWatchdogEgressFloorInvariantStage',
                 'Invoke-OpenPathWatchdogTaskHealthStage',
                 'Invoke-OpenPathWatchdogPolicyStateStage',
                 'Invoke-OpenPathWatchdogInstallStateStage',
+                'Invoke-OpenPathWatchdogEgressFloorInvariantStage',
                 'Invoke-OpenPathWatchdogAcrylicServiceStage',
                 'Invoke-OpenPathWatchdogDnsResolutionStage',
                 'Invoke-OpenPathWatchdogDnsProxyStage',

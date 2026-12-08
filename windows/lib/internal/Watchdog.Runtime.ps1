@@ -2504,9 +2504,6 @@ function Invoke-OpenPathWatchdogChecks {
     $recoveryEligibleIssues = [System.Collections.Generic.List[string]]::new()
     $facts = @{}
 
-    $stage = Invoke-OpenPathWatchdogEgressFloorInvariantStage -Config $Config -OpenPathRoot $OpenPathRoot
-    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
-
     $stage = Invoke-OpenPathWatchdogTaskHealthStage -OpenPathRoot $OpenPathRoot
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
@@ -2521,6 +2518,9 @@ function Invoke-OpenPathWatchdogChecks {
         -PortalModeActive:$PortalModeActive `
         -CaptiveState $CaptiveState
     $stage = New-OpenPathWatchdogStageResult -Issues $passthroughEmergency.Issues
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogEgressFloorInvariantStage -Config $Config -OpenPathRoot $OpenPathRoot
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
     $stage = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $Config -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
