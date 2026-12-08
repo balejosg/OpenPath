@@ -31,6 +31,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\agent-release-public-key.xml",
         "$script:OpenPathRoot\lib\internal\CapabilityStorage.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointPolicyState.ps1",
+        "$script:OpenPathRoot\lib\internal\EndpointHealth.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointPosture.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointStateReconciler.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.ps1",
