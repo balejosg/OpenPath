@@ -5,6 +5,7 @@ if (-not (Get-Command -Name 'Write-OpenPathAtomicJsonFile' -ErrorAction Silently
     }
 }
 
+
 function Invoke-OpenPathWatchdogFirefoxPolicySync {
     # Per-minute Firefox policy sync. The policy store only rewrites Registry.pol and bumps
     # gpt.ini when the value changes, so an unchanged cycle causes no Group Policy churn.
@@ -2139,133 +2140,80 @@ function Get-OpenPathWatchdogOutcome {
         [string]$OpenPathRoot
     )
 
-    $reasonCodesList = [System.Collections.Generic.List[string]]::new()
-    foreach ($code in @($ReasonCodes)) {
-        if (-not [string]::IsNullOrWhiteSpace([string]$code) -and -not $reasonCodesList.Contains([string]$code)) {
-            [void]$reasonCodesList.Add([string]$code)
-        }
-    }
-
-    $status = 'HEALTHY'
+    $modeReportedStatus = ''
     if ($FailOpenActive -or $FailureModeOpenActive) {
-        $status = 'FAIL_OPEN'
-    }
-    elseif ($IntegrityTampered) {
-        $status = 'TAMPERED'
+        $modeReportedStatus = 'FAIL_OPEN'
     }
     elseif ($FailureModeActive) {
-        $status = 'PROTECTED'
+        $modeReportedStatus = 'PROTECTED'
     }
     elseif ($StaleFailsafeActive) {
-        $status = 'STALE_FAILSAFE'
-    }
-    elseif ($Issues.Count -gt 0 -or $reasonCodesList.Count -gt 0) {
-        $status = 'DEGRADED'
+        $modeReportedStatus = 'STALE_FAILSAFE'
     }
 
-    $watchdogFailCount = 0
-    $shouldIncrementFailCount = $status -eq 'DEGRADED' -and $RecoveryEligibleIssues.Count -gt 0
-    if (
-        $status -eq 'HEALTHY' -or
-        $status -eq 'FAIL_OPEN' -or
-        $status -eq 'PROTECTED' -or
-        $status -eq 'STALE_FAILSAFE' -or
-        ($PortalModeActive -and $status -eq 'DEGRADED') -or
-        (-not $shouldIncrementFailCount)
-    ) {
+    $checkpointRollbackEnabled = [bool]$Config
+    if ($Config -and $Config.PSObject.Properties['enableCheckpointRollback']) {
+        $checkpointRollbackEnabled = [bool]$Config.enableCheckpointRollback
+    }
+
+    $currentFailCount = 0
+    if (Get-Command -Name 'Get-WatchdogFailCount' -ErrorAction SilentlyContinue) {
+        $currentFailCount = [int](Get-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath)
+    }
+
+    $resolved = Resolve-OpenPathEndpointHealthStatus `
+        -Issues $Issues `
+        -ReasonCodes $ReasonCodes `
+        -RecoveryEligibleIssues $RecoveryEligibleIssues `
+        -ModeReportedStatus $modeReportedStatus `
+        -IntegrityTampered:$IntegrityTampered `
+        -PortalModeActive:$PortalModeActive `
+        -CurrentFailCount $currentFailCount `
+        -FailCountMode 'Advance' `
+        -CheckpointRollbackEnabled:$checkpointRollbackEnabled
+
+    if ($resolved.FailCountAction -eq 'reset') {
         Reset-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath
     }
-    else {
-        $watchdogFailCount = Increment-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath
-        if ($status -eq 'DEGRADED' -and $watchdogFailCount -ge 3) {
-            $status = 'CRITICAL'
+    elseif ($resolved.FailCountAction -eq 'increment') {
+        $watchdogFailCount = [int](Increment-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath)
+        $resolved.FailCount = $watchdogFailCount
+        if ($watchdogFailCount -ge 3) {
+            $resolved.Status = 'CRITICAL'
         }
+        elseif ($resolved.Status -eq 'CRITICAL') {
+            $resolved.Status = 'DEGRADED'
+        }
+        $resolved.CheckpointRollbackDue = [bool]($resolved.Status -eq 'CRITICAL' -and $checkpointRollbackEnabled)
     }
 
-    $issuesList = @($Issues)
+    $checkpointAttempted = $false
     $checkpointRecovered = $false
-    $checkpointRollbackFailed = $false
-    if ($status -eq 'CRITICAL' -and $Config) {
-        $checkpointRollbackEnabled = $true
-        if ($Config.PSObject.Properties['enableCheckpointRollback']) {
-            $checkpointRollbackEnabled = [bool]$Config.enableCheckpointRollback
-        }
-
-        if ($checkpointRollbackEnabled) {
-            Write-OpenPathLog "Watchdog: CRITICAL state reached, attempting checkpoint recovery" -Level WARN
-            if (Restore-CheckpointFromWatchdog -Config $Config -OpenPathRoot $OpenPathRoot) {
-                $checkpointRecovered = $true
-                $status = 'DEGRADED'
-                $watchdogFailCount = 0
-                Reset-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath
-                $issuesList += "Checkpoint rollback restored DNS state"
-            }
-            else {
-                $issuesList += "Checkpoint rollback failed"
-                $checkpointRollbackFailed = $true
-            }
-        }
+    if ($resolved.CheckpointRollbackDue) {
+        Write-OpenPathLog "Watchdog: CRITICAL state reached, attempting checkpoint recovery" -Level WARN
+        $checkpointAttempted = $true
+        $checkpointRecovered = [bool](Restore-CheckpointFromWatchdog -Config $Config -OpenPathRoot $OpenPathRoot)
     }
 
-    $enterDnsFailureMode = (Resolve-OpenPathDnsFailureModeEntry `
-            -Status $status `
-            -CheckpointRollbackFailed $checkpointRollbackFailed `
-            -DnsFailureClass $DnsFailureClass `
-            -PortalModeActive $PortalModeActive `
-            -FailureModeSetting 'protected') -ne 'none'
+    $completed = Complete-OpenPathEndpointHealthStatus `
+        -Resolved $resolved `
+        -Issues $Issues `
+        -ReasonCodes $ReasonCodes `
+        -StaleFailsafeActive:$StaleFailsafeActive `
+        -IntegrityTampered:$IntegrityTampered `
+        -FailOpenActive:$FailOpenActive `
+        -FailureModeActive:$FailureModeActive `
+        -FailureModeOpenActive:$FailureModeOpenActive `
+        -DnsFailureClass $DnsFailureClass `
+        -PortalModeActive:$PortalModeActive `
+        -CheckpointAttempted:$checkpointAttempted `
+        -CheckpointRecovered:$checkpointRecovered
 
-    $actions = if ($issuesList.Count -gt 0) {
-        ($issuesList | Sort-Object -Unique) -join '; '
-    }
-    else {
-        'watchdog_ok'
-    }
-
-    if ($StaleFailsafeActive) {
-        $actions = if ($actions -eq 'watchdog_ok') { 'stale_failsafe_active' } else { "$actions; stale_failsafe_active" }
-    }
-
-    if ($IntegrityTampered) {
-        $actions = if ($actions -eq 'watchdog_ok') { 'integrity_tampered' } else { "$actions; integrity_tampered" }
+    if ($completed.ResetFailCount) {
+        Reset-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath
     }
 
-    if ($FailOpenActive) {
-        $actions = if ($actions -eq 'watchdog_ok') { 'fail_open_active' } else { "$actions; fail_open_active" }
-    }
-
-    if ($FailureModeOpenActive) {
-        if (-not $reasonCodesList.Contains('fail_open_activated')) {
-            [void]$reasonCodesList.Add('fail_open_activated')
-        }
-        if (-not [string]::IsNullOrWhiteSpace([string]$DnsFailureClass) -and -not $reasonCodesList.Contains([string]$DnsFailureClass)) {
-            [void]$reasonCodesList.Add([string]$DnsFailureClass)
-        }
-        $actions = if ($actions -eq 'watchdog_ok') { 'fail_open_activated' } else { "$actions; fail_open_activated" }
-    }
-    elseif ($FailureModeActive) {
-        if (-not $reasonCodesList.Contains('control_plane_valve_active')) {
-            [void]$reasonCodesList.Add('control_plane_valve_active')
-        }
-        if (-not [string]::IsNullOrWhiteSpace([string]$DnsFailureClass) -and -not $reasonCodesList.Contains([string]$DnsFailureClass)) {
-            [void]$reasonCodesList.Add([string]$DnsFailureClass)
-        }
-        $actions = if ($actions -eq 'watchdog_ok') { 'control_plane_valve_active' } else { "$actions; control_plane_valve_active" }
-    }
-
-    if ($checkpointRecovered) {
-        $actions = if ($actions -eq 'watchdog_ok') { 'checkpoint_recovery_applied' } else { "$actions; checkpoint_recovery_applied" }
-    }
-
-    return [PSCustomObject]@{
-        Status = $status
-        WatchdogFailCount = $watchdogFailCount
-        Actions = $actions
-        ReasonCodes = @($reasonCodesList.ToArray())
-        EnterDnsFailureMode = $enterDnsFailureMode
-        DnsFailureClass = [string]$DnsFailureClass
-        FailureModeActive = $FailureModeActive
-        FailureModeOpenActive = $FailureModeOpenActive
-    }
+    return $completed
 }
 
 function Invoke-OpenPathWatchdogDnsFailureModeExit {

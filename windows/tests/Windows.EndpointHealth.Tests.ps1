@@ -99,6 +99,207 @@ Describe "Endpoint health verdict" {
         }
     }
 
+    Context "Complete-OpenPathEndpointHealthStatus" {
+        BeforeAll {
+            $script:policyStatePath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointPolicyState.ps1"
+        }
+
+        BeforeEach {
+            . $script:leafPath
+            . $script:policyStatePath
+        }
+
+        It "reports watchdog_ok when there are no issues" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus -CurrentFailCount 0 -FailCountMode 'Advance'
+            $completed = Complete-OpenPathEndpointHealthStatus -Resolved $resolved -Issues @() -ReasonCodes @()
+
+            $completed.Actions | Should -Be 'watchdog_ok'
+            $completed.Status | Should -Be 'HEALTHY'
+            $completed.WatchdogFailCount | Should -Be 0
+            $completed.ResetFailCount | Should -BeFalse
+        }
+
+        It "sorts and deduplicates the issue actions" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus -Issues @('b', 'a') -CurrentFailCount 0 -FailCountMode 'Advance'
+            $completed = Complete-OpenPathEndpointHealthStatus -Resolved $resolved -Issues @('b', 'a', 'a') -ReasonCodes @()
+
+            $completed.Actions | Should -Be 'a; b'
+        }
+
+        It "uses <Suffix> alone on watchdog_ok" -TestCases @(
+            @{ Suffix = 'stale_failsafe_active'; Parameter = 'StaleFailsafeActive' }
+            @{ Suffix = 'integrity_tampered'; Parameter = 'IntegrityTampered' }
+            @{ Suffix = 'fail_open_active'; Parameter = 'FailOpenActive' }
+            @{ Suffix = 'control_plane_valve_active'; Parameter = 'FailureModeActive' }
+        ) {
+            param($Suffix, $Parameter)
+
+            $resolved = Resolve-OpenPathEndpointHealthStatus -CurrentFailCount 0 -FailCountMode 'Advance'
+            $parameters = @{
+                Resolved = $resolved
+                Issues = @()
+                ReasonCodes = @()
+                StaleFailsafeActive = $false
+                IntegrityTampered = $false
+                FailOpenActive = $false
+                FailureModeActive = $false
+                FailureModeOpenActive = $false
+                DnsFailureClass = ''
+                PortalModeActive = $false
+                CheckpointAttempted = $false
+                CheckpointRecovered = $false
+            }
+            $parameters[$Parameter] = $true
+
+            $completed = Complete-OpenPathEndpointHealthStatus @parameters
+            $completed.Actions | Should -Be $Suffix
+        }
+
+        It "appends each suffix after the existing actions" -TestCases @(
+            @{ Suffix = 'stale_failsafe_active'; Parameter = 'StaleFailsafeActive' }
+            @{ Suffix = 'integrity_tampered'; Parameter = 'IntegrityTampered' }
+            @{ Suffix = 'fail_open_active'; Parameter = 'FailOpenActive' }
+            @{ Suffix = 'control_plane_valve_active'; Parameter = 'FailureModeActive' }
+        ) {
+            param($Suffix, $Parameter)
+
+            $resolved = Resolve-OpenPathEndpointHealthStatus -Issues @('issue') -CurrentFailCount 0 -FailCountMode 'Advance'
+            $parameters = @{
+                Resolved = $resolved
+                Issues = @('issue')
+                ReasonCodes = @()
+                StaleFailsafeActive = $false
+                IntegrityTampered = $false
+                FailOpenActive = $false
+                FailureModeActive = $false
+                FailureModeOpenActive = $false
+                DnsFailureClass = ''
+                PortalModeActive = $false
+                CheckpointAttempted = $false
+                CheckpointRecovered = $false
+            }
+            $parameters[$Parameter] = $true
+
+            $completed = Complete-OpenPathEndpointHealthStatus @parameters
+            $completed.Actions | Should -Be "issue; $Suffix"
+        }
+
+        It "adds fail-open activation reason codes once" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus -CurrentFailCount 0 -FailCountMode 'Advance'
+            $completed = Complete-OpenPathEndpointHealthStatus `
+                -Resolved $resolved `
+                -Issues @() `
+                -ReasonCodes @('fail_open_activated', 'dns_proxy_unresponsive') `
+                -FailureModeOpenActive $true `
+                -DnsFailureClass 'dns_proxy_unresponsive'
+
+            $completed.ReasonCodes | Should -Contain 'fail_open_activated'
+            @($completed.ReasonCodes | Where-Object { $_ -eq 'fail_open_activated' }).Count | Should -Be 1
+            @($completed.ReasonCodes | Where-Object { $_ -eq 'dns_proxy_unresponsive' }).Count | Should -Be 1
+            $completed.Actions | Should -Be 'fail_open_activated'
+        }
+
+        It "adds protected-mode valve reason codes once" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus -CurrentFailCount 0 -FailCountMode 'Advance'
+            $completed = Complete-OpenPathEndpointHealthStatus `
+                -Resolved $resolved `
+                -Issues @() `
+                -ReasonCodes @('control_plane_valve_active', 'dns_proxy_unresponsive') `
+                -FailureModeActive $true `
+                -DnsFailureClass 'dns_proxy_unresponsive'
+
+            $completed.ReasonCodes | Should -Contain 'control_plane_valve_active'
+            @($completed.ReasonCodes | Where-Object { $_ -eq 'control_plane_valve_active' }).Count | Should -Be 1
+            @($completed.ReasonCodes | Where-Object { $_ -eq 'dns_proxy_unresponsive' }).Count | Should -Be 1
+            $completed.Actions | Should -Be 'control_plane_valve_active'
+        }
+
+        It "ends a recovered checkpoint cycle degraded with a reset count" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -Issues @('issue') `
+                -RecoveryEligibleIssues @('issue') `
+                -CurrentFailCount 2 `
+                -FailCountMode 'Advance' `
+                -CheckpointRollbackEnabled $true
+            $resolved.Status | Should -Be 'CRITICAL'
+
+            $completed = Complete-OpenPathEndpointHealthStatus `
+                -Resolved $resolved `
+                -Issues @('issue') `
+                -ReasonCodes @() `
+                -CheckpointAttempted $true `
+                -CheckpointRecovered $true
+
+            $completed.Status | Should -Be 'DEGRADED'
+            $completed.WatchdogFailCount | Should -Be 0
+            $completed.ResetFailCount | Should -BeTrue
+            $completed.Actions | Should -Match 'Checkpoint rollback restored DNS state'
+        }
+
+        It "keeps a failed checkpoint cycle critical" {
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -Issues @('issue') `
+                -RecoveryEligibleIssues @('issue') `
+                -CurrentFailCount 2 `
+                -FailCountMode 'Advance' `
+                -CheckpointRollbackEnabled $true
+
+            $completed = Complete-OpenPathEndpointHealthStatus `
+                -Resolved $resolved `
+                -Issues @('issue') `
+                -ReasonCodes @() `
+                -CheckpointAttempted $true `
+                -CheckpointRecovered $false
+
+            $completed.Status | Should -Be 'CRITICAL'
+            $completed.ResetFailCount | Should -BeFalse
+            $completed.Actions | Should -Match 'Checkpoint rollback failed'
+        }
+    }
+
+    Context "Watchdog outcome writes the fail count" {
+        BeforeAll {
+            $script:runtimePath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+        }
+
+        It "stores one, two and three consecutive failures and promotes the third" {
+            . $script:runtimePath
+            . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.FailCount.ps1")
+            function global:Restore-CheckpointFromWatchdog { param($Config, $OpenPathRoot) return $false }
+            function global:Write-OpenPathLog { param($Message, $Level) }
+
+            $failCountPath = Join-Path $TestDrive ('fail-count-' + [guid]::NewGuid().ToString('N') + '.txt')
+            $config = [pscustomobject]@{ enableCheckpointRollback = $false }
+            $statuses = @()
+            try {
+                1..3 | ForEach-Object {
+                    $outcome = Get-OpenPathWatchdogOutcome `
+                        -Config $config `
+                        -Issues @('DNS proxy failure: dns_proxy_down') `
+                        -ReasonCodes @() `
+                        -RecoveryEligibleIssues @('DNS proxy failure: dns_proxy_down') `
+                        -StaleFailsafeActive $false `
+                        -IntegrityTampered $false `
+                        -FailOpenActive $false `
+                        -PortalModeActive $false `
+                        -DnsFailureClass '' `
+                        -FailureModeActive $false `
+                        -WatchdogFailCountPath $failCountPath `
+                        -OpenPathRoot $TestDrive
+                    $statuses += $outcome.Status
+                }
+
+                (Get-Content -LiteralPath $failCountPath -Raw).Trim() | Should -Be '3'
+                $statuses[0] | Should -Be 'DEGRADED'
+                $statuses[1] | Should -Be 'DEGRADED'
+                $statuses[2] | Should -Be 'CRITICAL'
+            }
+            finally {
+                Remove-Item Function:\Restore-CheckpointFromWatchdog, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     Context "Checkpoint rollback due" {
         It "is due only for a critical status when rollback is enabled" {
             . $script:leafPath

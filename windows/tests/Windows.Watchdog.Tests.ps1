@@ -3015,11 +3015,15 @@ Describe "Watchdog Script" {
     Context "Integrity checks" {
         It "Verifies baseline integrity and handles tampering" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+            $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
             $content = Get-Content $helperPath -Raw
+            $healthContent = Get-Content $healthPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 'Test-OpenPathIntegrity',
-                'Restore-OpenPathIntegrity',
+                'Restore-OpenPathIntegrity'
+            )
+            Assert-ContentContainsAll -Content $healthContent -Needles @(
                 'TAMPERED'
             )
         }
@@ -3229,10 +3233,13 @@ Describe "Watchdog Script" {
                 '$policyState = Get-OpenPathEndpointPolicyState',
                 '$shouldRunProtectedModeChecks = [bool]$policyState.ProtectedModeEligible',
                 'Watchdog: local fail-open whitelist marker active; skipping protected-mode DNS/firewall recovery',
-                'FailOpenActive = [bool]$policyState.FailOpenActive',
-                '$status = ''FAIL_OPEN''',
-                'fail_open_active'
+                'FailOpenActive = [bool]$policyState.FailOpenActive'
             )
+
+            $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
+            $healthContent = Get-Content $healthPath -Raw
+            $healthContent | Should -Match "\`$status = 'FAIL_OPEN'"
+            $healthContent | Should -Match 'fail_open_active'
         }
 
         It "Runs the egress floor invariant before the network-dependent watchdog prechecks" {
@@ -3332,20 +3339,24 @@ Describe "Watchdog Script" {
 
             Assert-ContentContainsAll -Content $helperContent -Needles @(
                 'enableCheckpointRollback',
-                'Restore-CheckpointFromWatchdog',
-                'Checkpoint rollback restored DNS state'
+                'Restore-CheckpointFromWatchdog'
             )
+
+            $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
+            (Get-Content $healthPath -Raw) | Should -Match 'Checkpoint rollback restored DNS state'
         }
 
         It "Does not let SSE listener failures alone trigger checkpoint rollback" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+            $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
             $content = Get-Content $helperPath -Raw
+            $healthContent = Get-Content $healthPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 '$recoveryEligibleIssues = @()',
-                '$shouldIncrementFailCount = $status -eq ''DEGRADED'' -and $RecoveryEligibleIssues.Count -gt 0',
                 '$issues += "SSE listener not running"'
             )
+            $healthContent | Should -Match '(?s)\$shouldIncrementFailCount = .*RecoveryEligibleIssues.*PortalModeActive'
             $content.Contains('$recoveryEligibleIssues += "SSE listener not running"') | Should -BeFalse
         }
     }

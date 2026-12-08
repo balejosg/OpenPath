@@ -80,3 +80,121 @@ function Resolve-OpenPathEndpointHealthStatus {
         CheckpointRollbackDue = $checkpointRollbackDue
     }
 }
+
+function Complete-OpenPathEndpointHealthStatus {
+    # Completes a resolved verdict with the report fields, action suffixes and
+    # failure-mode transition. It applies no fail-count or checkpoint effect:
+    # the caller owns those.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Resolved,
+
+        [AllowEmptyCollection()]
+        [string[]]$Issues = @(),
+
+        [AllowEmptyCollection()]
+        [string[]]$ReasonCodes = @(),
+
+        [bool]$StaleFailsafeActive = $false,
+
+        [bool]$IntegrityTampered = $false,
+
+        [bool]$FailOpenActive = $false,
+
+        [bool]$FailureModeActive = $false,
+
+        [bool]$FailureModeOpenActive = $false,
+
+        [string]$DnsFailureClass = '',
+
+        [bool]$PortalModeActive = $false,
+
+        [bool]$CheckpointAttempted = $false,
+
+        [bool]$CheckpointRecovered = $false
+    )
+
+    $reasonCodesList = [System.Collections.Generic.List[string]]::new()
+    foreach ($code in @($ReasonCodes)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$code) -and -not $reasonCodesList.Contains([string]$code)) {
+            [void]$reasonCodesList.Add([string]$code)
+        }
+    }
+
+    $status = [string]$Resolved.Status
+    $watchdogFailCount = [int]$Resolved.FailCount
+    $resetFailCount = $false
+    $issuesList = @($Issues)
+    if ($CheckpointRecovered) {
+        $status = 'DEGRADED'
+        $watchdogFailCount = 0
+        $resetFailCount = $true
+        $issuesList += 'Checkpoint rollback restored DNS state'
+    }
+    elseif ($CheckpointAttempted) {
+        $issuesList += 'Checkpoint rollback failed'
+    }
+
+    $checkpointRollbackFailed = [bool]($CheckpointAttempted -and -not $CheckpointRecovered)
+    $enterDnsFailureMode = (Resolve-OpenPathDnsFailureModeEntry `
+            -Status $status `
+            -CheckpointRollbackFailed $checkpointRollbackFailed `
+            -DnsFailureClass $DnsFailureClass `
+            -PortalModeActive $PortalModeActive `
+            -FailureModeSetting 'protected') -ne 'none'
+
+    $actions = if ($issuesList.Count -gt 0) {
+        ($issuesList | Sort-Object -Unique) -join '; '
+    }
+    else {
+        'watchdog_ok'
+    }
+
+    if ($StaleFailsafeActive) {
+        $actions = if ($actions -eq 'watchdog_ok') { 'stale_failsafe_active' } else { "$actions; stale_failsafe_active" }
+    }
+
+    if ($IntegrityTampered) {
+        $actions = if ($actions -eq 'watchdog_ok') { 'integrity_tampered' } else { "$actions; integrity_tampered" }
+    }
+
+    if ($FailOpenActive) {
+        $actions = if ($actions -eq 'watchdog_ok') { 'fail_open_active' } else { "$actions; fail_open_active" }
+    }
+
+    if ($FailureModeOpenActive) {
+        if (-not $reasonCodesList.Contains('fail_open_activated')) {
+            [void]$reasonCodesList.Add('fail_open_activated')
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$DnsFailureClass) -and -not $reasonCodesList.Contains([string]$DnsFailureClass)) {
+            [void]$reasonCodesList.Add([string]$DnsFailureClass)
+        }
+        $actions = if ($actions -eq 'watchdog_ok') { 'fail_open_activated' } else { "$actions; fail_open_activated" }
+    }
+    elseif ($FailureModeActive) {
+        if (-not $reasonCodesList.Contains('control_plane_valve_active')) {
+            [void]$reasonCodesList.Add('control_plane_valve_active')
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$DnsFailureClass) -and -not $reasonCodesList.Contains([string]$DnsFailureClass)) {
+            [void]$reasonCodesList.Add([string]$DnsFailureClass)
+        }
+        $actions = if ($actions -eq 'watchdog_ok') { 'control_plane_valve_active' } else { "$actions; control_plane_valve_active" }
+    }
+
+    if ($CheckpointRecovered) {
+        $actions = if ($actions -eq 'watchdog_ok') { 'checkpoint_recovery_applied' } else { "$actions; checkpoint_recovery_applied" }
+    }
+
+    return [PSCustomObject]@{
+        Status = $status
+        WatchdogFailCount = $watchdogFailCount
+        Actions = $actions
+        ReasonCodes = @($reasonCodesList.ToArray())
+        EnterDnsFailureMode = $enterDnsFailureMode
+        DnsFailureClass = [string]$DnsFailureClass
+        FailureModeActive = $FailureModeActive
+        FailureModeOpenActive = $FailureModeOpenActive
+        ResetFailCount = $resetFailCount
+    }
+}
