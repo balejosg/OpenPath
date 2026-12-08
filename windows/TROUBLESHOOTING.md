@@ -16,7 +16,9 @@ Run as Administrator from `C:\OpenPath\`:
 Get-Content C:\OpenPath\data\logs\openpath.log -Tail 100
 ```
 
-`.\OpenPath.ps1 status` prints an `Overall:` line of `HEALTHY`, `DEGRADED`, `CRITICAL`, `STALE_FAILSAFE`, `PROTECTED`, or `FAIL_OPEN`. The individual fields it checks are Acrylic service state, DNS resolution, sinkhole state, firewall rule presence, and the DNS failure-mode marker.
+`.\OpenPath.ps1 status` prints an `Overall:` line of `HEALTHY`, `DEGRADED`, `CRITICAL`, `STALE_FAILSAFE`, `PROTECTED`, or `FAIL_OPEN`. It uses the same verdict as the watchdog: `FAIL_OPEN` wins when the whitelist policy is disabled or the DNS failure mode is open; then `TAMPERED` (the CLI does not run the integrity check, so it does not print it); then `PROTECTED` and `STALE_FAILSAFE` from the failure-mode markers; then `DEGRADED` when any issue or reason code remains; otherwise `HEALTHY`.
+
+`CRITICAL` is not an immediate probe failure. It means the watchdog has stored three consecutive `DEGRADED` cycles with a recovery-eligible issue. A stopped Acrylic service or inactive firewall rules therefore show `DEGRADED` in `status` until that threshold is reached. The CLI reads the stored fail count and never increments it, so it observes the same verdict the watchdog reports instead of creating a second one.
 
 ## Important Scheduled Tasks
 
