@@ -37,6 +37,54 @@ Describe "AppControl Module" {
         Mock Get-OpenPathAdministratorUserSids { @('S-1-5-21-0-0-0-1500') } -ModuleName AppControl
     }
 
+    Context "AppControl health from config" {
+        It "uses the watchdog defaults when the config is missing" {
+            InModuleScope AppControl {
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+
+                Get-OpenPathAppControlHealthFromConfig -Config $null -OpenPathRoot 'C:\OpenPath' | Out-Null
+
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -ParameterFilter {
+                    $Mode -eq 'Enforced' -and
+                    (@($ApprovedBrowsers) -join ',') -eq 'Firefox' -and
+                    $Profile -eq 'ManagedBrowserCompatibility' -and
+                    $null -eq $ApplicationCatalog -and
+                    $OpenPathRoot -eq 'C:\OpenPath'
+                }
+            }
+        }
+
+        It "passes every configured value and falls back for an empty browser list" {
+            InModuleScope AppControl {
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $config = [pscustomobject]@{
+                    nonAdminAppControlMode = 'AuditOnly'
+                    approvedStudentBrowsers = @('Firefox', 'Edge')
+                    appControlProfile = 'StrictApplicationAllowlist'
+                    approvedApplicationCatalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
+                }
+
+                Get-OpenPathAppControlHealthFromConfig -Config $config -OpenPathRoot 'D:\OpenPath' | Out-Null
+
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -ParameterFilter {
+                    $Mode -eq 'AuditOnly' -and
+                    (@($ApprovedBrowsers) -join ',') -eq 'Firefox,Edge' -and
+                    $Profile -eq 'StrictApplicationAllowlist' -and
+                    $ApplicationCatalog.schemaVersion -eq 1 -and
+                    $OpenPathRoot -eq 'D:\OpenPath'
+                }
+
+                $emptyConfig = [pscustomobject]@{
+                    approvedStudentBrowsers = @()
+                }
+                Get-OpenPathAppControlHealthFromConfig -Config $emptyConfig -OpenPathRoot 'D:\OpenPath' | Out-Null
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -ParameterFilter {
+                    (@($ApprovedBrowsers) -join ',') -eq 'Firefox'
+                }
+            }
+        }
+    }
+
     Context 'issue 256 strict application allowlist' -Tag 'AppControlShardB2' {
         BeforeAll {
             Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-32-545' } -ModuleName AppControl

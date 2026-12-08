@@ -41,6 +41,26 @@ Describe "Browser Module - Enforcement status" {
         )
     }
 
+    Context "AppControl health arguments" {
+        It "evaluates health for every configured approved browser" {
+            Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
+            InModuleScope Browser.EnforcementStatus {
+                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @() } }
+                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{} }
+                Mock Get-OpenPathAppLockerStatus { 'Enforced' }
+                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{} }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } } -ModuleName AppControl
+
+                $config = [pscustomobject]@{ approvedStudentBrowsers = @('Firefox', 'Edge') }
+                Get-OpenPathBrowserEnforcementStatus -Config $config | Out-Null
+
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -ModuleName AppControl -Times 1 -ParameterFilter {
+                    (@($ApprovedBrowsers) -join ',') -eq 'Firefox,Edge'
+                }
+            }
+        }
+    }
+
     Context "Get-OpenPathAppLockerStatus lifecycle gating" {
         BeforeAll {
             if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) {

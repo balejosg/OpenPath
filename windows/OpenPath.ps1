@@ -240,18 +240,24 @@ function Show-OpenPathStatus {
     }
     $appControlHealth = [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
     if ($appControlRequired) {
-        if (Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue) {
+        if ((Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) -or
+            (Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue)) {
             try {
-                $appControlMode = if ($config -and $config.PSObject.Properties['nonAdminAppControlMode'] -and $config.nonAdminAppControlMode) { [string]$config.nonAdminAppControlMode } else { 'Enforced' }
-                $approvedBrowsers = if ($config -and $config.PSObject.Properties['approvedStudentBrowsers'] -and $config.approvedStudentBrowsers) { @($config.approvedStudentBrowsers) } else { @('Firefox') }
-                $appControlProfile = if ($config -and $config.PSObject.Properties['appControlProfile'] -and $config.appControlProfile) { [string]$config.appControlProfile } else { 'ManagedBrowserCompatibility' }
-                $approvedApplicationCatalog = if ($config -and $config.PSObject.Properties['approvedApplicationCatalog']) { $config.approvedApplicationCatalog } else { $null }
-                $appControlHealth = Get-OpenPathNonAdminAppControlHealth `
-                    -Mode $appControlMode `
-                    -ApprovedBrowsers $approvedBrowsers `
-                    -Profile $appControlProfile `
-                    -ApplicationCatalog $approvedApplicationCatalog `
-                    -OpenPathRoot $openPathRoot
+                if (Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) {
+                    $appControlHealth = Get-OpenPathAppControlHealthFromConfig -Config $config -OpenPathRoot $openPathRoot
+                }
+                else {
+                    $appControlMode = if ($config -and $config.PSObject.Properties['nonAdminAppControlMode'] -and $config.nonAdminAppControlMode) { [string]$config.nonAdminAppControlMode } else { 'Enforced' }
+                    $approvedBrowsers = if ($config -and $config.PSObject.Properties['approvedStudentBrowsers'] -and $config.approvedStudentBrowsers) { @($config.approvedStudentBrowsers) } else { @('Firefox') }
+                    $appControlProfile = if ($config -and $config.PSObject.Properties['appControlProfile'] -and $config.appControlProfile) { [string]$config.appControlProfile } else { 'ManagedBrowserCompatibility' }
+                    $approvedApplicationCatalog = if ($config -and $config.PSObject.Properties['approvedApplicationCatalog']) { $config.approvedApplicationCatalog } else { $null }
+                    $appControlHealth = Get-OpenPathNonAdminAppControlHealth `
+                        -Mode $appControlMode `
+                        -ApprovedBrowsers $approvedBrowsers `
+                        -Profile $appControlProfile `
+                        -ApplicationCatalog $approvedApplicationCatalog `
+                        -OpenPathRoot $openPathRoot
+                }
                 if (-not $appControlHealth -or -not $appControlHealth.PSObject.Properties['Healthy']) {
                     throw 'structured AppControl health result is invalid'
                 }

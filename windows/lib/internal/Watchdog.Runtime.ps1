@@ -758,50 +758,6 @@ function Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks {
     }
 }
 
-function Invoke-OpenPathWatchdogHealthCommand {
-    param(
-        [Parameter(Mandatory = $true)][string]$mode,
-        [Parameter(Mandatory = $true)][string[]]$approvedStudentBrowsers,
-        [string]$profile = 'ManagedBrowserCompatibility',
-        [AllowNull()][object]$applicationCatalog = $null,
-        [string]$openPathRoot = ''
-    )
-
-    $command = Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction Stop
-    # Keep the base call explicit for older/public test shims and only pass
-    # optional arguments when the resolved command actually declares them.
-    if (-not $command.Parameters.ContainsKey('Mode') -and
-        -not $command.Parameters.ContainsKey('ApprovedBrowsers')) {
-        try {
-            return Get-OpenPathNonAdminAppControlHealth -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers
-        }
-        catch [System.Management.Automation.ParameterBindingException] {
-            return Get-OpenPathNonAdminAppControlHealth
-        }
-    }
-    if (-not $command.Parameters.ContainsKey('Profile') -and
-        -not $command.Parameters.ContainsKey('ApplicationCatalog') -and
-        -not $command.Parameters.ContainsKey('OpenPathRoot')) {
-        return Get-OpenPathNonAdminAppControlHealth -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers
-    }
-
-    $parameters = @{ Mode = $mode; ApprovedBrowsers = $approvedStudentBrowsers }
-    if ($command.Parameters.ContainsKey('Profile')) { $parameters.Profile = $profile }
-    if ($command.Parameters.ContainsKey('ApplicationCatalog')) { $parameters.ApplicationCatalog = $applicationCatalog }
-    if ($command.Parameters.ContainsKey('OpenPathRoot')) { $parameters.OpenPathRoot = $openPathRoot }
-    try {
-        return Get-OpenPathNonAdminAppControlHealth @parameters
-    }
-    catch [System.Management.Automation.ParameterBindingException] {
-        try {
-            return Get-OpenPathNonAdminAppControlHealth -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers
-        }
-        catch [System.Management.Automation.ParameterBindingException] {
-            return Get-OpenPathNonAdminAppControlHealth
-        }
-    }
-}
-
 function Invoke-OpenPathWatchdogAppControlHealth {
     <#
         Runs the AppControl/group observation and repair transaction. Findings
@@ -970,12 +926,26 @@ function Invoke-OpenPathWatchdogAppControlHealth {
     $appControlProfile = if ($Config.PSObject.Properties['appControlProfile'] -and $Config.appControlProfile) { [string]$Config.appControlProfile } else { 'ManagedBrowserCompatibility' }
     $approvedApplicationCatalog = if ($Config.PSObject.Properties['approvedApplicationCatalog']) { $Config.approvedApplicationCatalog } else { $null }
 
+    $getHealth = {
+        if (Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) {
+            return Get-OpenPathAppControlHealthFromConfig -Config $Config -OpenPathRoot $OpenPathRoot
+        }
+        # Standalone/dot-sourced callers without the AppControl module keep the
+        # explicit shape for their health stubs.
+        return Get-OpenPathNonAdminAppControlHealth `
+            -Mode $mode `
+            -ApprovedBrowsers $approvedStudentBrowsers `
+            -Profile $appControlProfile `
+            -ApplicationCatalog $approvedApplicationCatalog `
+            -OpenPathRoot $OpenPathRoot
+    }
+
     $healthCommandAvailable = [bool](Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue)
     $initialHealthHealthy = $false
     $initialHealthCodes = @()
     if ($healthCommandAvailable) {
         try {
-            $initialHealth = Invoke-OpenPathWatchdogHealthCommand -Mode $mode -ApprovedStudentBrowsers $approvedStudentBrowsers -Profile $appControlProfile -ApplicationCatalog $approvedApplicationCatalog -OpenPathRoot $OpenPathRoot
+            $initialHealth = & $getHealth
             if (-not $initialHealth -or -not $initialHealth.PSObject.Properties['Healthy']) {
                 throw 'structured AppControl health result is invalid'
             }
@@ -1058,7 +1028,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
                 if (-not $healthCommandAvailable) {
                     throw 'structured AppControl health check unavailable after repair'
                 }
-                $postRepairHealth = Invoke-OpenPathWatchdogHealthCommand -Mode $mode -ApprovedStudentBrowsers $approvedStudentBrowsers -Profile $appControlProfile -ApplicationCatalog $approvedApplicationCatalog -OpenPathRoot $OpenPathRoot
+                $postRepairHealth = & $getHealth
                 if (-not $postRepairHealth -or -not $postRepairHealth.PSObject.Properties['Healthy']) {
                     throw 'structured AppControl post-repair health result is invalid'
                 }

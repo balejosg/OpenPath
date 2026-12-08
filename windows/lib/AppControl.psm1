@@ -2746,6 +2746,50 @@ function Get-OpenPathNonAdminAppControlHealth {
     }
 }
 
+function Get-OpenPathAppControlHealthFromConfig {
+    <#
+    .SYNOPSIS
+    Derives the AppControl health arguments from the agent configuration.
+    .DESCRIPTION
+    Keeps the watchdog defaults in one place so the watchdog, the CLI and the
+    browser status evaluate the same policy for the same configuration.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config = $null,
+
+        [string]$OpenPathRoot = $script:OpenPathRoot
+    )
+
+    $mode = 'Enforced'
+    if ($Config -and $Config.PSObject.Properties['nonAdminAppControlMode'] -and $Config.nonAdminAppControlMode) {
+        $mode = [string]$Config.nonAdminAppControlMode
+    }
+
+    $approvedBrowsers = @('Firefox')
+    if ($Config -and $Config.PSObject.Properties['approvedStudentBrowsers'] -and @($Config.approvedStudentBrowsers).Count -gt 0) {
+        $approvedBrowsers = @($Config.approvedStudentBrowsers)
+    }
+
+    $profile = 'ManagedBrowserCompatibility'
+    if ($Config -and $Config.PSObject.Properties['appControlProfile'] -and $Config.appControlProfile) {
+        $profile = [string]$Config.appControlProfile
+    }
+
+    $applicationCatalog = $null
+    if ($Config -and $Config.PSObject.Properties['approvedApplicationCatalog']) {
+        $applicationCatalog = $Config.approvedApplicationCatalog
+    }
+
+    return Get-OpenPathNonAdminAppControlHealth `
+        -Mode $mode `
+        -ApprovedBrowsers $approvedBrowsers `
+        -Profile $profile `
+        -ApplicationCatalog $applicationCatalog `
+        -OpenPathRoot $OpenPathRoot
+}
+
 function Write-OpenPathAppControlDiagnosticFile {
     param(
         [string]$Path,
@@ -3892,6 +3936,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAppControlAvailable',
     'Set-OpenPathNonAdminAppControl',
     'Get-OpenPathNonAdminAppControlHealth',
+    'Get-OpenPathAppControlHealthFromConfig',
     'Test-OpenPathNonAdminAppControlActive',
     'Remove-OpenPathNonAdminAppControl',
     'Get-OpenPathRestrictedGroupSid',

@@ -188,12 +188,11 @@ function Get-OpenPathBrowserEnforcementStatus {
     $readiness = Get-OpenPathBrowserRequestReadiness -Config $resolvedConfig
     $appLocker = Get-OpenPathAppLockerStatus -Config $resolvedConfig
     $appControlHealth = $null
-    if (Get-Command -Name Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue) {
+    if (Get-Command -Name Get-OpenPathAppControlHealthFromConfig -ErrorAction SilentlyContinue) {
         try {
-            $configuredMode = [string](Get-OpenPathBrowserStatusConfigValue -Config $resolvedConfig -PropertyName 'nonAdminAppControlMode' -DefaultValue 'Enforced')
-            $configuredProfile = [string](Get-OpenPathBrowserStatusConfigValue -Config $resolvedConfig -PropertyName 'appControlProfile' -DefaultValue 'ManagedBrowserCompatibility')
-            $configuredCatalog = Get-OpenPathBrowserStatusConfigValue -Config $resolvedConfig -PropertyName 'approvedApplicationCatalog' -DefaultValue $null
-            $appControlHealth = Get-OpenPathNonAdminAppControlHealth -Mode $configuredMode -Profile $configuredProfile -ApplicationCatalog $configuredCatalog
+            # C2: evaluate the configured approved browsers and root, not the
+            # health command's defaults.
+            $appControlHealth = Get-OpenPathAppControlHealthFromConfig -Config $resolvedConfig
         }
         catch {
             $appControlHealth = [pscustomobject][ordered]@{

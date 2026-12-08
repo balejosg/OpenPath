@@ -271,7 +271,8 @@ Describe "Watchdog Script" {
                 '$approvedStudentBrowsers = @(''Firefox'')',
                 '$Config.PSObject.Properties[''approvedStudentBrowsers'']',
                 '$approvedStudentBrowsers = @($Config.approvedStudentBrowsers)',
-                'Get-OpenPathNonAdminAppControlHealth -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers',
+                'Get-OpenPathAppControlHealthFromConfig -Config $Config -OpenPathRoot $OpenPathRoot',
+                '-ApprovedBrowsers $approvedStudentBrowsers',
                 'Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers'
             )
         }
