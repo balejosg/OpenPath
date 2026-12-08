@@ -102,7 +102,9 @@ function Initialize-OpenPathUpdateRuntimeSession {
     Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPolicyState.ps1') `
         -FunctionNames @(
-        'Get-OpenPathEndpointPolicyState'
+        'Get-OpenPathEndpointPolicyState',
+        'Get-OpenPathStaleFailsafeStatePath',
+        'Test-OpenPathStaleFailsafeEntryDue'
     )
     Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPosture.ps1') `

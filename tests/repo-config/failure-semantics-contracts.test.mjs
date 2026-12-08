@@ -178,6 +178,31 @@ describe('ADR 0011: unified failure semantics — both platforms implement prote
     );
   });
 
+  test('Windows update cycle promotes every EndpointPolicyState function it calls', () => {
+    const policyState = readText('windows/lib/internal/EndpointPolicyState.ps1');
+    const updateRuntime = readText('windows/lib/Update.Runtime.psm1');
+    const callers = [
+      updateRuntime,
+      readText('windows/lib/internal/Update.Script.Config.ps1'),
+      readText('windows/lib/internal/Update.Script.Apply.ps1'),
+      readText('windows/lib/internal/Update.Script.Rollback.ps1'),
+    ].join('\n');
+    const importBlock = updateRuntime.match(
+      /EndpointPolicyState\.ps1'\)\s*`\s*-FunctionNames @\(([^)]*)\)/
+    );
+    assert.ok(importBlock, 'Update.Runtime.psm1 must import EndpointPolicyState.ps1 helpers');
+    const promoted = new Set([...importBlock[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]));
+    const defined = [...policyState.matchAll(/^function ([\w-]+)/gm)].map((m) => m[1]);
+    const missing = defined.filter(
+      (name) => new RegExp(`\\b${name}\\b`).test(callers) && !promoted.has(name)
+    );
+    assert.deepEqual(
+      missing,
+      [],
+      'Update.Runtime.psm1 calls EndpointPolicyState.ps1 functions it never promotes into module scope'
+    );
+  });
+
   test('Windows EndpointPolicyState.ps1 defines ProtectedModeEligible', () => {
     const policyState = readText('windows/lib/internal/EndpointPolicyState.ps1');
     assert.ok(
