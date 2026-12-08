@@ -65,7 +65,7 @@ Describe "Operational Command Script" {
     }
 
     Context "Module import order" {
-        It "Keeps Test-FirewallActive available after the CLI imports every module" {
+        It "Keeps Firewall, AppControl and CaptivePortal commands after every module import" {
             # Browser's enforcement-status module force-imports Firewall into its
             # own scope, unloading an earlier session import; status then always
             # reported "Firewall active: False". Replay the CLI's real import
@@ -74,12 +74,15 @@ Describe "Operational Command Script" {
             $openPathRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
             $importLines = @(Select-String -Path $scriptPath -Pattern '^\s*Import-Module "\$openPathRoot\\lib\\' | ForEach-Object { $_.Line.Trim() })
             $importLines.Count | Should -BeGreaterThan 0
-            ($importLines -join "`n") | Should -Match 'Firewall\.psm1'
+            $importText = $importLines -join "`n"
+            $importText | Should -Match 'Firewall\.psm1'
+            $importText | Should -Match 'CaptivePortal\.psm1'
+            $importText.IndexOf('CaptivePortal.psm1') | Should -BeLessThan $importText.IndexOf('Firewall.psm1')
 
             $replay = @(
                 "`$openPathRoot = '$($openPathRoot.Replace("'", "''"))'"
                 foreach ($line in $importLines) { "$line 3>`$null 2>`$null" }
-                "[bool](Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue)"
+                "([bool](Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Get-OpenPathAppControlHealthFromConfig -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue))"
             ) -join "`n"
             $shell = (Get-Process -Id $PID).Path
             $output = @(& $shell -NoProfile -NonInteractive -Command $replay 2>$null)
@@ -341,6 +344,83 @@ Describe "Operational Command Script" {
             $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
 
             $output | Should -Match 'Overall: FAIL_OPEN'
+        }
+
+        It "does not close an expired portal marker while observing status" {
+            Remove-Item Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
+            Import-Module (Join-Path (Join-Path $PSScriptRoot '..') 'lib\CaptivePortal.psm1') -Force -Global -ErrorAction Stop
+            (Get-Command -Name Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
+
+            $markerPath = Join-Path $script:cliVerdictRoot 'data\captive-portal-active.json'
+            @{
+                active = $true
+                mode = 'passthrough'
+                state = 'Portal'
+                expiresAt = ([DateTime]::UtcNow.AddMinutes(-5)).ToString('o')
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $markerPath -Encoding UTF8
+            InModuleScope CaptivePortal -Parameters @{ Marker = $markerPath } {
+                param($Marker)
+                $script:savedCliMarker = $script:CaptivePortalStatePath
+                $script:CaptivePortalStatePath = $Marker
+            }
+
+            $global:portalDisableCalls = 0
+            $global:setLocalDnsCalls = 0
+            Mock Disable-OpenPathCaptivePortalMode -ModuleName CaptivePortal { $global:portalDisableCalls++ }
+            function global:Set-LocalDNS { $global:setLocalDnsCalls++ }
+            $global:opCliVerdictFirewall = $false
+
+            try {
+                $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+                # If the expired marker were closed, or treated as inactive, the
+                # inactive firewall would make this DEGRADED.
+                $output | Should -Match 'Overall: HEALTHY'
+                $global:portalDisableCalls | Should -Be 0
+                $global:setLocalDnsCalls | Should -Be 0
+            }
+            finally {
+                InModuleScope CaptivePortal { $script:CaptivePortalStatePath = $script:savedCliMarker }
+                Remove-Item Function:\Set-LocalDNS -ErrorAction SilentlyContinue
+                Remove-Module CaptivePortal -Force -ErrorAction SilentlyContinue
+                Remove-Variable -Name portalDisableCalls, setLocalDnsCalls -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "matches the watchdog verdict while portal mode is active" {
+            Remove-Item Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
+            Import-Module (Join-Path (Join-Path $PSScriptRoot '..') 'lib\CaptivePortal.psm1') -Force -Global -ErrorAction Stop
+
+            $markerPath = Join-Path $script:cliVerdictRoot 'data\captive-portal-active.json'
+            @{
+                active = $true
+                mode = 'limited'
+                state = 'Portal'
+                expiresAt = ([DateTime]::UtcNow.AddMinutes(5)).ToString('o')
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $markerPath -Encoding UTF8
+            InModuleScope CaptivePortal -Parameters @{ Marker = $markerPath } {
+                param($Marker)
+                $script:savedCliMarker = $script:CaptivePortalStatePath
+                $script:CaptivePortalStatePath = $Marker
+            }
+
+            $failCountPath = Join-Path $script:cliVerdictRoot 'data\watchdog-fails.txt'
+            Set-Content -LiteralPath $failCountPath -Value '3'
+            $global:opCliVerdictFirewall = $false
+
+            try {
+                $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+                # The watchdog skips protected-mode checks in portal mode, so the
+                # inactive firewall is not an issue and the stored count must not
+                # promote the verdict to CRITICAL.
+                $output | Should -Match 'Overall: HEALTHY'
+                (Get-Content -LiteralPath $failCountPath -Raw).Trim() | Should -Be '3'
+            }
+            finally {
+                InModuleScope CaptivePortal { $script:CaptivePortalStatePath = $script:savedCliMarker }
+                Remove-Module CaptivePortal -Force -ErrorAction SilentlyContinue
+            }
         }
 
         AfterAll {

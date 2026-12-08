@@ -318,7 +318,7 @@ function Show-OpenPathStatus {
 
     $portalModeActive = $false
     if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
-        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive) } catch { $portalModeActive = $false }
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalModeActive = $false }
     }
 
     $modeState = Get-OpenPathEndpointModeState `
@@ -418,6 +418,10 @@ try {
     Import-Module "$openPathRoot\lib\Common.psm1" -Force -Global
     . "$openPathRoot\lib\internal\Common.Redaction.ps1"
     Import-Module "$openPathRoot\lib\AppControl.psm1" -Force -Global -ErrorAction Stop
+    # Status reads the captive-portal marker without closing an expired one, so
+    # the observer never changes DNS. CaptivePortal imports Common in its own
+    # scope; keep it ahead of the final Firewall import, which must stay last.
+    Import-Module "$openPathRoot\lib\CaptivePortal.psm1" -Force -Global -ErrorAction Stop
     # Browser's enforcement-status module force-imports Firewall into its own
     # scope, which unloads an earlier session import (status then reports the
     # firewall inactive). Import it last, as ScriptBootstrap does.
