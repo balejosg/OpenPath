@@ -15,6 +15,25 @@ if [[ -z "${OPENPATH_VERIFY_BASE:-}" ]]; then
   export OPENPATH_VERIFY_BASE
 fi
 
+# Give this checkout its own test database. Coverage and e2e recreate it with
+# `down -v`, so two checkouts (the shared one and an agent worktree) sharing the
+# default project, container name and port 5433 would destroy each other's
+# database or fail with "port is already allocated". The name is stable per
+# checkout so a later run cleans up one that was interrupted; the port is any
+# free one. Callers that export these variables keep their values.
+if [[ -z "${OPENPATH_TEST_DB_CONTAINER:-}" ]]; then
+  checkout_id="$(printf '%s' "$PWD" | sha1sum | cut -c1-8)"
+  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-openpath-verify-$checkout_id}"
+  export OPENPATH_TEST_DB_CONTAINER="openpath-test-db-$checkout_id"
+fi
+if [[ -z "${OPENPATH_TEST_DB_PORT:-}" ]]; then
+  OPENPATH_TEST_DB_PORT="$(node -e "const s=require('node:net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});")"
+  export OPENPATH_TEST_DB_PORT
+fi
+export DB_PORT="$OPENPATH_TEST_DB_PORT"
+echo "Test database: project ${COMPOSE_PROJECT_NAME:-default}, container $OPENPATH_TEST_DB_CONTAINER, port $OPENPATH_TEST_DB_PORT"
+trap 'docker compose -f docker-compose.test.yml down -v >/dev/null 2>&1 || true' EXIT
+
 npx concurrently --group --names 'static,checks,security' 'npm:verify:static' 'npm:verify:checks' 'npm:verify:security'
 npm run verify:coverage
 npm run verify:unit

@@ -3,7 +3,7 @@
 export NODE_ENV="${NODE_ENV:-test}"
 export JWT_SECRET="${JWT_SECRET:-openpath-e2e-secret}"
 export DB_HOST="${DB_HOST:-localhost}"
-export DB_PORT="${DB_PORT:-5433}"
+export DB_PORT="${OPENPATH_TEST_DB_PORT:-${DB_PORT:-5433}}"
 export DB_NAME="${DB_NAME:-openpath_test}"
 export DB_USER="${DB_USER:-openpath}"
 export DB_PASSWORD="${DB_PASSWORD:-openpath_test}"

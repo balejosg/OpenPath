@@ -1,16 +1,19 @@
 # Docker Compose for local E2E testing
 # Usage: docker compose -f docker-compose.test.yml up -d
+# scripts/verify-full.sh sets COMPOSE_PROJECT_NAME, OPENPATH_TEST_DB_CONTAINER and
+# OPENPATH_TEST_DB_PORT so parallel checkouts never share this database; manual runs
+# keep the defaults below.
 
 services:
   postgres-test:
     image: postgres:16-alpine
-    container_name: openpath-test-db
+    container_name: ${OPENPATH_TEST_DB_CONTAINER:-openpath-test-db}
     environment:
       POSTGRES_USER: openpath
       POSTGRES_PASSWORD: openpath_test
       POSTGRES_DB: openpath_test
     ports:
-      - '5433:5432'
+      - '${OPENPATH_TEST_DB_PORT:-5433}:5432'
     volumes:
       - openpath-test-data:/var/lib/postgresql/data
     healthcheck:

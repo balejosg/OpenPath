@@ -14,7 +14,8 @@ const API_DIR = resolve(ROOT_DIR, 'api');
 const shell = process.env.SHELL || '/bin/sh';
 
 const dbHost = process.env.DB_HOST ?? 'localhost';
-const dbPort = process.env.DB_PORT ?? '5433';
+const dbPort = process.env.OPENPATH_TEST_DB_PORT ?? process.env.DB_PORT ?? '5433';
+const dbContainer = process.env.OPENPATH_TEST_DB_CONTAINER ?? 'openpath-test-db';
 const dbName = process.env.DB_NAME ?? 'openpath_test';
 const dbUser = process.env.DB_USER ?? 'openpath';
 const dbPassword = process.env.DB_PASSWORD ?? 'openpath_test';
@@ -121,7 +122,7 @@ function wait(ms) {
 async function waitForPostgresHealthy() {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const result = runCapture(
-      "docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}' openpath-test-db"
+      `docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}' ${dbContainer}`
     );
 
     if (result.status === 0 && result.stdout.trim() === 'healthy') {
@@ -131,7 +132,7 @@ async function waitForPostgresHealthy() {
     await wait(1000);
   }
 
-  throw new Error('Timed out waiting for openpath-test-db to become healthy');
+  throw new Error(`Timed out waiting for ${dbContainer} to become healthy`);
 }
 
 let failureCode = 0;
