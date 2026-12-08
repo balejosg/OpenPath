@@ -129,6 +129,59 @@ Describe "Watchdog check stages" {
             }
         }
 
+        It "keeps the repair closure bound to the cycle facts" {
+            $script:policyStageRoot = Join-Path $TestDrive ('policy-stage-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $script:policyStageRoot 'data') -Force | Out-Null
+            $script:policyStageWhitelistPath = ''
+            $script:policyStageRepairApplied = $false
+            function global:Read-OpenPathDnsFailureModeState { $null }
+            function global:Read-OpenPathStaleFailsafeState { param($Path) [pscustomobject]@{ Active = $false } }
+            function global:Get-OpenPathEndpointPolicyState {
+                param($WhitelistSections, $PortalModeActive, $StaleFailsafeActive, $FailureModeState)
+                [pscustomobject]@{
+                    IsDisabled = $false
+                    FailOpenActive = $false
+                    PortalModeActive = $false
+                    StaleFailsafeActive = $false
+                    FailureModeOpenActive = $false
+                    ProtectedModeEligible = $true
+                }
+            }
+            function global:Enter-OpenPathPostureNamedMutex { param($Name) [pscustomobject]@{ Acquired = $true } }
+            function global:Exit-OpenPathPostureNamedMutex { param($Lock) }
+            Mock Invoke-OpenPathEndpointStateRepairPlan { $script:policyStageRepairApplied = $true }
+            function global:Get-OpenPathWhitelistSectionsFromFile {
+                param($Path)
+                $script:policyStageWhitelistPath = [string]$Path
+                return [pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }
+            }
+            function global:Clear-OpenPathOpenClassroomPostureState { }
+
+            try {
+                $stalePath = Join-Path $script:policyStageRoot 'data\stale-failsafe-state.json'
+                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $false -OpenPathRoot $script:policyStageRoot -StaleFailsafeStatePath $stalePath
+                $script:policyStageWhitelistPath = ''
+
+                $expectedWhitelistPath = Join-Path $script:policyStageRoot 'data\whitelist.txt'
+                & $result.Facts.InvokeProtectedModeRepair `
+                    ([pscustomobject]@{ Actions = @('SetLocalDns') }) `
+                    $expectedWhitelistPath `
+                    $false `
+                    $stalePath `
+                    $null `
+                    $null
+
+                $script:policyStageWhitelistPath | Should -Be $expectedWhitelistPath
+                $script:policyStageRepairApplied | Should -BeTrue
+            }
+            finally {
+                Remove-Item Function:\Read-OpenPathDnsFailureModeState, Function:\Read-OpenPathStaleFailsafeState, Function:\Get-OpenPathEndpointPolicyState -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\Clear-OpenPathOpenClassroomPostureState -ErrorAction SilentlyContinue
+                Remove-Item Function:\Enter-OpenPathPostureNamedMutex, Function:\Exit-OpenPathPostureNamedMutex -ErrorAction SilentlyContinue
+                Remove-Variable -Name policyStageRoot, policyStageWhitelistPath, policyStageRepairApplied -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+
         It "keeps the protected-mode gate closed in portal mode" {
             Mock Read-OpenPathDnsFailureModeState { $null }
             Mock Read-OpenPathStaleFailsafeState { [pscustomobject]@{ Active = $false } }
@@ -522,6 +575,10 @@ Describe "Watchdog check stages" {
                                 ShouldRunProtectedModeChecks = $true
                                 ShouldRunDnsProxyChecks = $true
                                 InvokeProtectedModeRepair = { param($Plan) }
+                                LocalWhitelistPath = 'C:\OpenPath\data\whitelist.txt'
+                                PortalModeActive = $false
+                                StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+                                FailureModeState = $null
                             }
                         }
                     }
