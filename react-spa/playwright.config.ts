@@ -25,7 +25,9 @@ const isCI = !!process.env.CI;
 // E2E API port (3001 locally to avoid conflict with Docker containers on 3000)
 // On CI, API runs on 3000 (no Docker conflict)
 // Locally, Vite runs on 5173, API on 3001
-const apiPort = isCI ? 3000 : 3001;
+// scripts/verify-full.sh sets OPENPATH_E2E_API_PORT to a free port so parallel checkouts
+// running the pre-push e2e stage never bind the same API port.
+const apiPort = Number(process.env.OPENPATH_E2E_API_PORT) || (isCI ? 3000 : 3001);
 const baseURL = process.env.BASE_URL || `http://localhost:${apiPort}/`;
 
 function resolveChromiumExecutablePath(): string | undefined {

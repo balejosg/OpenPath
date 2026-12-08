@@ -31,7 +31,11 @@ if [[ -z "${OPENPATH_TEST_DB_PORT:-}" ]]; then
   export OPENPATH_TEST_DB_PORT
 fi
 export DB_PORT="$OPENPATH_TEST_DB_PORT"
-echo "Test database: project ${COMPOSE_PROJECT_NAME:-default}, container $OPENPATH_TEST_DB_CONTAINER, port $OPENPATH_TEST_DB_PORT"
+if [[ -z "${OPENPATH_E2E_API_PORT:-}" ]]; then
+  OPENPATH_E2E_API_PORT="$(node -e "const s=require('node:net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});")"
+  export OPENPATH_E2E_API_PORT
+fi
+echo "Test database: project ${COMPOSE_PROJECT_NAME:-default}, container $OPENPATH_TEST_DB_CONTAINER, port $OPENPATH_TEST_DB_PORT; e2e API port $OPENPATH_E2E_API_PORT"
 trap 'docker compose -f docker-compose.test.yml down -v >/dev/null 2>&1 || true' EXIT
 
 npx concurrently --group --names 'static,checks,security' 'npm:verify:static' 'npm:verify:checks' 'npm:verify:security'

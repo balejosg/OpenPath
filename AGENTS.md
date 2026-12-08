@@ -79,7 +79,7 @@ Technical enforcement lives in `.husky/pre-commit`, `.husky/pre-push`, and `scri
   doubt (new ref, deleted ref, multi-ref push, unresolvable range, non-matching file) means e2e
   runs, and the hook prints the per-file rule matches. Force e2e with
   `OPENPATH_VERIFY_E2E=1 git push`. Details: [`docs/pre-push-e2e-scoping.md`](docs/pre-push-e2e-scoping.md)
-- `verify:full` gives each checkout its own test database (Compose project and container named from a hash of the checkout path, a free host port), so parallel checkouts never share `openpath-test-db` on 5433. Manual `e2e:setup` and coverage runs keep the defaults unless `OPENPATH_TEST_DB_PORT` / `OPENPATH_TEST_DB_CONTAINER` / `COMPOSE_PROJECT_NAME` are exported.
+- `verify:full` gives each checkout its own test database (Compose project and container named from a hash of the checkout path, a free host port) and a free e2e API port, so parallel checkouts never share `openpath-test-db` on 5433 or the API on 3001. Manual `e2e:setup` and coverage runs keep the defaults unless `OPENPATH_TEST_DB_PORT` / `OPENPATH_TEST_DB_CONTAINER` / `COMPOSE_PROJECT_NAME` are exported.
 
 Do not run `npm run verify:full` manually immediately before every push just to duplicate the hook. Run it manually only when debugging a failure or when the user explicitly asks for it.
 
