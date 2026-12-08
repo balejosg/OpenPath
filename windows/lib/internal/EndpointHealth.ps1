@@ -81,6 +81,32 @@ function Resolve-OpenPathEndpointHealthStatus {
     }
 }
 
+function Update-OpenPathEndpointHealthStatusFromFailCount {
+    # Applies the fail count the watchdog actually stored to a resolved verdict.
+    # The caller owns the file write; this keeps the status literals out of the
+    # watchdog outcome function.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Resolved,
+
+        [int]$ObservedFailCount = 0,
+
+        [bool]$CheckpointRollbackEnabled = $false
+    )
+
+    $Resolved.FailCount = $ObservedFailCount
+    if ($ObservedFailCount -ge 3) {
+        $Resolved.Status = 'CRITICAL'
+    }
+    elseif ($Resolved.Status -eq 'CRITICAL') {
+        $Resolved.Status = 'DEGRADED'
+    }
+    $Resolved.CheckpointRollbackDue = [bool]($Resolved.Status -eq 'CRITICAL' -and $CheckpointRollbackEnabled)
+
+    return $Resolved
+}
+
 function Get-OpenPathEndpointHealthFindings {
     # Builds the CLI findings from the observed facts. The protected-mode issue
     # strings come from the same repair planner the watchdog uses; this function

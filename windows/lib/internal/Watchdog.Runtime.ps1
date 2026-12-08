@@ -2663,14 +2663,10 @@ function Get-OpenPathWatchdogOutcome {
     }
     elseif ($resolved.FailCountAction -eq 'increment') {
         $watchdogFailCount = [int](Increment-WatchdogFailCount -WatchdogFailCountPath $WatchdogFailCountPath)
-        $resolved.FailCount = $watchdogFailCount
-        if ($watchdogFailCount -ge 3) {
-            $resolved.Status = 'CRITICAL'
-        }
-        elseif ($resolved.Status -eq 'CRITICAL') {
-            $resolved.Status = 'DEGRADED'
-        }
-        $resolved.CheckpointRollbackDue = [bool]($resolved.Status -eq 'CRITICAL' -and $checkpointRollbackEnabled)
+        $resolved = Update-OpenPathEndpointHealthStatusFromFailCount `
+            -Resolved $resolved `
+            -ObservedFailCount $watchdogFailCount `
+            -CheckpointRollbackEnabled:$checkpointRollbackEnabled
     }
 
     $checkpointAttempted = $false
