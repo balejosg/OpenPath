@@ -108,9 +108,10 @@ Describe "Operational Command Script" {
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 'Get-OpenPathWatchdogTaskHealth',
-                'Get-OpenPathNonAdminAppControlHealth',
+                'Get-OpenPathAppControlHealthFromConfig',
                 'requiredBoundaryHealthy',
-                '-not $requiredBoundaryHealthy'
+                'Get-OpenPathEndpointHealthFindings',
+                'Resolve-OpenPathEndpointHealthStatus'
             )
         }
 
@@ -123,8 +124,9 @@ Describe "Operational Command Script" {
                 'DNS failure mode:',
                 'DNS failure reason:',
                 'DNS failure since:',
-                "`$overallStatus = 'FAIL_OPEN'",
-                "`$overallStatus = 'PROTECTED'"
+                'Get-OpenPathEndpointModeState',
+                'Resolve-OpenPathEndpointHealthStatus',
+                'ModeReportedStatus'
             )
         }
 
@@ -140,6 +142,10 @@ Describe "Operational Command Script" {
             $functionAst | Should -Not -BeNullOrEmpty
             $functionAst.Body.GetType().Name | Should -Be 'ScriptBlockAst'
             . ([scriptblock]::Create($functionAst.Extent.Text))
+            $internalPath = Join-Path (Join-Path $PSScriptRoot '..') 'lib\internal'
+            . (Join-Path $internalPath 'EndpointPolicyState.ps1')
+            . (Join-Path $internalPath 'EndpointHealth.ps1')
+            . (Join-Path $internalPath 'EndpointStateReconciler.ps1')
 
             $testRoot = Join-Path $TestDrive 'cli-health'
             New-Item -ItemType Directory -Path (Join-Path $testRoot 'data') -Force | Out-Null
@@ -158,8 +164,12 @@ Describe "Operational Command Script" {
                 [pscustomobject]@{ Healthy = $false; ReasonCodes = @('watchdog_task_missing') }
             }
             function global:Get-OpenPathNonAdminAppControlHealth {
-                param($Mode, $ApprovedBrowsers)
+                param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot)
                 [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') }
+            }
+            function global:Get-OpenPathWhitelistSectionsFromFile {
+                param($Path)
+                [pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }
             }
             function global:ConvertTo-OpenPathRedactedValue { param([string]$Value) return '<redacted>' }
             function global:Write-OpenPathLog {}
@@ -177,7 +187,7 @@ Describe "Operational Command Script" {
                 Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
-                Remove-Item Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
                 Remove-Item Function:\Register-ScheduledTask, Function:\Start-ScheduledTask, Function:\Enable-ScheduledTask, Function:\Disable-ScheduledTask, Function:\Unregister-ScheduledTask -ErrorAction SilentlyContinue
             }
         }
@@ -192,6 +202,10 @@ Describe "Operational Command Script" {
                     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Show-OpenPathStatus'
                 }, $true)
             . ([scriptblock]::Create($functionAst.Extent.Text))
+            $internalPath = Join-Path (Join-Path $PSScriptRoot '..') 'lib\internal'
+            . (Join-Path $internalPath 'EndpointPolicyState.ps1')
+            . (Join-Path $internalPath 'EndpointHealth.ps1')
+            . (Join-Path $internalPath 'EndpointStateReconciler.ps1')
 
             $testRoot = Join-Path $TestDrive 'cli-health-healthy'
             New-Item -ItemType Directory -Path (Join-Path $testRoot 'data') -Force | Out-Null
@@ -207,7 +221,11 @@ Describe "Operational Command Script" {
             function global:Test-FirewallActive { return $true }
             function global:Get-OpenPathTaskStatus { return @() }
             function global:Get-OpenPathWatchdogTaskHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
-            function global:Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+            function global:Get-OpenPathNonAdminAppControlHealth { param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot) [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+            function global:Get-OpenPathWhitelistSectionsFromFile {
+                param($Path)
+                [pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }
+            }
             function global:ConvertTo-OpenPathRedactedValue { param([string]$Value) return '<redacted>' }
             function global:Write-OpenPathLog {}
 
@@ -240,9 +258,98 @@ Describe "Operational Command Script" {
                 Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
-                Remove-Item Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
                 Remove-Variable -Name opCliHealthConfig -Scope Global -ErrorAction SilentlyContinue
             }
+        }
+    }
+
+    Context "Status verdict parity" {
+        BeforeAll {
+            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $tokens = $null
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
+            $functionAst = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Show-OpenPathStatus'
+                }, $true)
+            . ([scriptblock]::Create($functionAst.Extent.Text))
+            $internalPath = Join-Path (Join-Path $PSScriptRoot '..') 'lib\internal'
+            . (Join-Path $internalPath 'EndpointPolicyState.ps1')
+            . (Join-Path $internalPath 'EndpointHealth.ps1')
+            . (Join-Path $internalPath 'EndpointStateReconciler.ps1')
+        }
+
+        BeforeEach {
+            $script:cliVerdictRoot = Join-Path $TestDrive ('cli-verdict-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $script:cliVerdictRoot 'data') -Force | Out-Null
+            '{}' | Set-Content -LiteralPath (Join-Path $script:cliVerdictRoot 'data\config.json')
+            $global:opCliVerdictConfig = [pscustomobject]@{ enableNonAdminAppControl = $true; appControlCommitState = 'committed'; installState = 'complete' }
+            $global:opCliVerdictWhitelist = [pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }
+            $global:opCliVerdictAcrylic = 'Running'
+            $global:opCliVerdictDns = $true
+            $global:opCliVerdictSinkhole = $true
+            $global:opCliVerdictFirewall = $true
+
+            function global:Get-OpenPathConfig { $global:opCliVerdictConfig }
+            function global:Get-OpenPathStaleFailsafeStatePath { param([string]$OpenPathRoot) return (Join-Path $OpenPathRoot 'data\stale-failsafe-state.json') }
+            function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = $false; Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
+            function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
+            function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = $global:opCliVerdictAcrylic } }
+            function global:Test-DNSResolution { return [bool]$global:opCliVerdictDns }
+            function global:Test-DNSSinkhole { param($Domain) return [bool]$global:opCliVerdictSinkhole }
+            function global:Test-FirewallActive { return [bool]$global:opCliVerdictFirewall }
+            function global:Get-OpenPathTaskStatus { return @() }
+            function global:Get-OpenPathWatchdogTaskHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+            function global:Get-OpenPathNonAdminAppControlHealth { param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot) [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+            function global:Get-OpenPathWhitelistSectionsFromFile { param($Path) $global:opCliVerdictWhitelist }
+            function global:Test-OpenPathCaptivePortalModeActive { return $false }
+            function global:ConvertTo-OpenPathRedactedValue { param([string]$Value) return '<redacted>' }
+            function global:Write-OpenPathLog { param($Message, $Level) }
+        }
+
+        It "reports DEGRADED when firewall rules are inactive" {
+            $global:opCliVerdictFirewall = $false
+
+            $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+            $output | Should -Match 'Overall: DEGRADED'
+        }
+
+        It "reports DEGRADED for a stopped Acrylic service before the critical threshold" {
+            $global:opCliVerdictAcrylic = 'Stopped'
+            Set-Content -LiteralPath (Join-Path $script:cliVerdictRoot 'data\watchdog-fails.txt') -Value '0'
+
+            $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+            $output | Should -Match 'Overall: DEGRADED'
+        }
+
+        It "reports CRITICAL for a stopped Acrylic service at the stored threshold" {
+            $global:opCliVerdictAcrylic = 'Stopped'
+            Set-Content -LiteralPath (Join-Path $script:cliVerdictRoot 'data\watchdog-fails.txt') -Value '3'
+
+            $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+            $output | Should -Match 'Overall: CRITICAL'
+        }
+
+        It "reports FAIL_OPEN when the server disabled the policy" {
+            $global:opCliVerdictWhitelist = [pscustomobject]@{ IsDisabled = $true; Whitelist = @(); BlockedSubdomains = @() }
+
+            $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+            $output | Should -Match 'Overall: FAIL_OPEN'
+        }
+
+        AfterAll {
+            Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
+            Remove-Item Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
+            Remove-Variable -Name opCliVerdictConfig, opCliVerdictWhitelist, opCliVerdictAcrylic, opCliVerdictDns, opCliVerdictSinkhole, opCliVerdictFirewall -Scope Global -ErrorAction SilentlyContinue
         }
     }
 

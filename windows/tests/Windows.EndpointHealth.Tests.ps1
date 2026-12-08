@@ -257,6 +257,49 @@ Describe "Endpoint health verdict" {
         }
     }
 
+    Context "CLI findings" {
+        BeforeAll {
+            $script:reconcilerPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointStateReconciler.ps1"
+        }
+
+        BeforeEach {
+            . $script:leafPath
+            . $script:reconcilerPath
+        }
+
+        It "returns three empty lists when every fact is healthy" {
+            $findings = Get-OpenPathEndpointHealthFindings -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true })
+
+            @($findings.Issues).Count | Should -Be 0
+            @($findings.ReasonCodes).Count | Should -Be 0
+            @($findings.RecoveryEligibleIssues).Count | Should -Be 0
+        }
+
+        It "reports inactive firewall rules as a recovery-eligible issue" {
+            $findings = Get-OpenPathEndpointHealthFindings -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -FirewallActive $false
+
+            $findings.Issues | Should -Contain 'Firewall rules not active'
+            $findings.RecoveryEligibleIssues | Should -Contain 'Firewall rules not active'
+        }
+
+        It "does not report protected-mode issues when the policy is not eligible" {
+            $findings = Get-OpenPathEndpointHealthFindings -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -FirewallActive $false -AcrylicServiceRunning $false
+
+            @($findings.Issues).Count | Should -Be 0
+            @($findings.RecoveryEligibleIssues).Count | Should -Be 0
+        }
+
+        It "passes watchdog, AppControl and configuration reason codes through without duplicates" {
+            $findings = Get-OpenPathEndpointHealthFindings `
+                -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) `
+                -WatchdogTaskReasonCodes @('watchdog_task_missing', 'shared_code') `
+                -AppControlHealth ([pscustomobject]@{ ReasonCodes = @('appcontrol_profile_mismatch', 'shared_code') }) `
+                -ConfigurationReasonCodes @('configuration_unavailable', 'shared_code')
+
+            @($findings.ReasonCodes) | Should -Be @('watchdog_task_missing', 'shared_code', 'appcontrol_profile_mismatch', 'configuration_unavailable')
+        }
+    }
+
     Context "Watchdog outcome writes the fail count" {
         BeforeAll {
             $script:runtimePath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"

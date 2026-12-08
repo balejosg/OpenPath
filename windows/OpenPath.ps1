@@ -305,28 +305,45 @@ function Show-OpenPathStatus {
     }
     $requiredBoundaryHealthy = [bool]($watchdogTaskHealth.Healthy -and $appControlHealth.Healthy -and $configurationReasonCodes.Count -eq 0)
 
-    $overallStatus = if ($acrylicState -eq 'Running' -and $dnsResolving -and $sinkholeWorking) {
-        'HEALTHY'
+    $localWhitelistSections = $null
+    try {
+        $localWhitelistPath = Join-Path $OpenPathRoot 'data\whitelist.txt'
+        if (Get-Command -Name 'Get-OpenPathWhitelistSectionsFromFile' -ErrorAction SilentlyContinue) {
+            $localWhitelistSections = Get-OpenPathWhitelistSectionsFromFile -Path $localWhitelistPath
+        }
     }
-    elseif ($acrylicState -eq 'Running' -and $dnsResolving) {
-        'DEGRADED'
-    }
-    else {
-        'CRITICAL'
+    catch {
+        Write-OpenPathLog "Unable to read local whitelist sections for status: $_" -Level WARN
     }
 
-    if ($failureModeState -and [string]$failureModeState.mode -eq 'open') {
-        $overallStatus = 'FAIL_OPEN'
+    $portalModeActive = $false
+    if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive) } catch { $portalModeActive = $false }
     }
-    elseif ($failureModeState) {
-        $overallStatus = 'PROTECTED'
-    }
-    elseif ($staleFailsafe) {
-        $overallStatus = 'STALE_FAILSAFE'
-    }
-    elseif (-not $requiredBoundaryHealthy -and $overallStatus -eq 'HEALTHY') {
-        $overallStatus = 'DEGRADED'
-    }
+
+    $modeState = Get-OpenPathEndpointModeState `
+        -OpenPathRoot $OpenPathRoot `
+        -WhitelistSections $localWhitelistSections `
+        -PortalModeActive:$portalModeActive `
+        -StaleFailsafeStatePath $staleStatePath
+    $healthFindings = Get-OpenPathEndpointHealthFindings `
+        -PolicyState $modeState `
+        -AcrylicServiceRunning:($acrylicState -eq 'Running') `
+        -DnsResolutionHealthy:$dnsResolving `
+        -DnsSinkholeHealthy:$sinkholeWorking `
+        -FirewallActive:$firewallActive `
+        -WatchdogTaskReasonCodes @($watchdogTaskHealth.ReasonCodes) `
+        -AppControlHealth $appControlHealth `
+        -ConfigurationReasonCodes $configurationReasonCodes
+    $overallStatus = (Resolve-OpenPathEndpointHealthStatus `
+            -Issues $healthFindings.Issues `
+            -ReasonCodes $healthFindings.ReasonCodes `
+            -RecoveryEligibleIssues $healthFindings.RecoveryEligibleIssues `
+            -ModeReportedStatus $modeState.ReportedStatus `
+            -IntegrityTampered $false `
+            -PortalModeActive:$portalModeActive `
+            -CurrentFailCount $watchdogFails `
+            -FailCountMode 'Observe').Status
 
     Write-Host '==========================================' -ForegroundColor Cyan
     Write-Host '  OpenPath Windows Status' -ForegroundColor Cyan

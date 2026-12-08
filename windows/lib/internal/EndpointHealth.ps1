@@ -81,6 +81,61 @@ function Resolve-OpenPathEndpointHealthStatus {
     }
 }
 
+function Get-OpenPathEndpointHealthFindings {
+    # Builds the CLI findings from the observed facts. The protected-mode issue
+    # strings come from the same repair planner the watchdog uses; this function
+    # never repairs anything.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [bool]$AcrylicServiceRunning = $true,
+
+        [bool]$DnsResolutionHealthy = $true,
+
+        [bool]$DnsSinkholeHealthy = $true,
+
+        [bool]$FirewallActive = $true,
+
+        [AllowEmptyCollection()]
+        [string[]]$WatchdogTaskReasonCodes = @(),
+
+        [AllowNull()]
+        [object]$AppControlHealth = $null,
+
+        [AllowEmptyCollection()]
+        [string[]]$ConfigurationReasonCodes = @()
+    )
+
+    $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
+        -PolicyState $PolicyState `
+        -AcrylicServiceRunning:$AcrylicServiceRunning `
+        -DnsResolutionHealthy:$DnsResolutionHealthy `
+        -DnsSinkholeHealthy:$DnsSinkholeHealthy `
+        -FirewallActive:$FirewallActive
+
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $candidates = @()
+    $candidates += @($WatchdogTaskReasonCodes)
+    if ($AppControlHealth -and $AppControlHealth.PSObject.Properties['ReasonCodes']) {
+        $candidates += @($AppControlHealth.ReasonCodes)
+    }
+    $candidates += @($ConfigurationReasonCodes)
+    foreach ($code in $candidates) {
+        $text = [string]$code
+        if (-not [string]::IsNullOrWhiteSpace($text) -and -not $reasonCodes.Contains($text)) {
+            [void]$reasonCodes.Add($text)
+        }
+    }
+
+    return [PSCustomObject]@{
+        Issues = @($repairPlan.Issues)
+        ReasonCodes = @($reasonCodes.ToArray())
+        RecoveryEligibleIssues = @($repairPlan.RecoveryEligibleIssues)
+    }
+}
+
 function Complete-OpenPathEndpointHealthStatus {
     # Completes a resolved verdict with the report fields, action suffixes and
     # failure-mode transition. It applies no fail-count or checkpoint effect:
