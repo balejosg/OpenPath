@@ -191,6 +191,27 @@ Describe "Browser Module - Inventory" {
         $inventory.DiscoveryErrors | Should -Contain 'registry access denied'
     }
 
+    It "treats an absent uninstall registry key as no entries rather than a discovery error" {
+        # SYSTEM's HKCU often has no Uninstall key; that must not degrade the inventory.
+        $missingKeyPath = Join-Path (Join-Path $TestDrive 'missing-uninstall-key') '*'
+        $originalOs = $env:OS
+        try {
+            $env:OS = 'Windows_NT'
+            InModuleScope Browser.Inventory -Parameters @{ MissingKeyPath = $missingKeyPath } {
+                param($MissingKeyPath)
+                $script:OpenPathBrowserInventoryDiscoveryErrors = @()
+
+                $entries = @(Get-OpenPathBrowserInventoryUninstallEntries -RegistryPaths @($MissingKeyPath))
+
+                $entries.Count | Should -Be 0
+                @($script:OpenPathBrowserInventoryDiscoveryErrors).Count | Should -Be 0
+            }
+        }
+        finally {
+            $env:OS = $originalOs
+        }
+    }
+
     It "uses App Paths as a canonical executable identity source" {
         $appPaths = Get-OpenPathBrowserInventoryAppPathEntries -Items @([pscustomobject]@{ '(default)'='D:\Browsers\Brave\brave.exe' })
         $inventory = Get-OpenPathBrowserInventory -UninstallEntries @() -FileCandidates @() -AppPathEntries $appPaths

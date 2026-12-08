@@ -27,8 +27,13 @@ function Get-OpenPathBrowserInventoryUninstallEntries {
     $entries = @()
 
     foreach ($registryPath in $RegistryPaths) {
+        # An absent key (common for SYSTEM's HKCU) means no entries, not a discovery failure.
+        $registryRoot = $registryPath.TrimEnd('*').TrimEnd('\', '/')
         try {
-            $items = @(Get-ItemProperty -Path $registryPath -ErrorAction Stop)
+            $items = @()
+            if (Test-Path -LiteralPath $registryRoot -ErrorAction Stop) {
+                $items = @(Get-ItemProperty -Path $registryPath -ErrorAction Stop)
+            }
         }
         catch {
             if ($env:OS -eq 'Windows_NT') { $script:OpenPathBrowserInventoryDiscoveryErrors += "Uninstall registry read failed: $registryPath" }
