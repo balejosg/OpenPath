@@ -295,7 +295,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -376,7 +376,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -448,7 +448,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -510,7 +510,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -574,7 +574,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -668,7 +668,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -732,7 +732,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -812,7 +812,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -876,7 +876,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -959,7 +959,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -1008,7 +1008,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -1085,7 +1085,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -1143,7 +1143,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $true }
@@ -1218,7 +1218,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathCaptivePortalMarker { return $null }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $false }
@@ -1334,7 +1334,7 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
             function global:Get-OpenPathCaptivePortalMarker { return $null }
             function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
             function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
             function global:Test-FirewallActive { return $false }
@@ -3633,7 +3633,7 @@ Describe "AppControl and watchdog health contract" {
         function global:Test-OpenPathCaptivePortalModeActive { return $false }
         function global:Test-OpenPathCaptivePortalState { return 'Direct' }
         function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
         function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
         function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
         function global:Test-FirewallActive { return $true }
@@ -3705,7 +3705,7 @@ Describe "AppControl and watchdog health contract" {
         function global:Test-OpenPathCaptivePortalModeActive { return $false }
         function global:Test-OpenPathCaptivePortalState { return 'Direct' }
         function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
         function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
         function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
         function global:Test-FirewallActive { return $true }
@@ -3838,7 +3838,7 @@ Describe "AppControl and watchdog health contract" {
         function global:Test-OpenPathCaptivePortalModeActive { return $false }
         function global:Test-OpenPathCaptivePortalState { return 'Direct' }
         function global:Get-OpenPathConfiguredCaptivePortalDomains { return @() }
-        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
         function global:Test-OpenPathStudentEgressFloorDrift { return [pscustomobject]@{ Drifted = $false } }
         function global:Test-OpenPathRuntimeDependencyQueue { return [pscustomobject]@{ Issues = @() } }
         function global:Test-FirewallActive { return $true }
@@ -4164,7 +4164,7 @@ Describe "Watchdog checks the egress floor invariant outside the protected-mode 
         function global:Test-FirewallActive { return $true }
         function Get-OpenPathActiveIpv4AdaptersMissingLocalDns { return @() }
         function global:Get-OpenPathAdaptersWithBridgeFilters { param($ExtraComponentIds, $Allowlist) return @() }
-        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+        function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
         function Invoke-OpenPathWatchdogAppControlHealth { param($Config, $OpenPathRoot, $GroupSyncFailed) [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() } }
         function Invoke-OpenPathWatchdogFirefoxPolicySync { }
         function global:Test-OpenPathSplitDnsTopologyDrift { return [pscustomobject]@{ Drifted = $false; Reason = '' } }
@@ -4240,7 +4240,7 @@ Describe "Watchdog protected-mode repairs re-check the classroom state" {
             return @([pscustomobject]@{ Name = 'Wi-Fi' })
         }
         function Get-OpenPathAdaptersWithBridgeFilters { param($ExtraComponentIds, $Allowlist) return @() }
-        function Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+        function Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
         function Invoke-OpenPathWatchdogAppControlHealth { param($Config, $OpenPathRoot, $GroupSyncFailed) [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() } }
         function Invoke-OpenPathWatchdogFirefoxPolicySync { }
         function Test-OpenPathSplitDnsTopologyDrift { return [pscustomobject]@{ Drifted = $false; Reason = '' } }
@@ -4765,7 +4765,7 @@ Describe "Watchdog committed update journal" {
             function global:Test-FirewallActive { return $true }
             function Get-OpenPathActiveIpv4AdaptersMissingLocalDns { return @() }
             function global:Get-OpenPathAdaptersWithBridgeFilters { param($ExtraComponentIds, $Allowlist) return @() }
-            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false } }
+            function global:Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
             function Invoke-OpenPathWatchdogAppControlHealth {
                 param($Config, $OpenPathRoot, $GroupSyncFailed)
                 [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() }
