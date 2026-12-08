@@ -3233,7 +3233,7 @@ Describe "Watchdog Script" {
                 '$policyState = Get-OpenPathEndpointPolicyState',
                 '$shouldRunProtectedModeChecks = [bool]$policyState.ProtectedModeEligible',
                 'Watchdog: local fail-open whitelist marker active; skipping protected-mode DNS/firewall recovery',
-                'FailOpenActive = [bool]$policyState.FailOpenActive'
+                "FailOpenActive = [bool]`$facts['PolicyState'].FailOpenActive"
             )
 
             $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
@@ -3300,7 +3300,7 @@ Describe "Watchdog Script" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 'Test-OpenPathSplitDnsTopologyDrift',
                 'split-DNS portal upstreams drifted',
-                'Update-AcrylicHost -WhitelistedDomains @($localWhitelistSections.Whitelist)',
+                'Update-AcrylicHost -WhitelistedDomains @($WhitelistSections.Whitelist)',
                 'Set-OpenPathFirewall -UpstreamDNS $splitDnsUpstream'
             )
 

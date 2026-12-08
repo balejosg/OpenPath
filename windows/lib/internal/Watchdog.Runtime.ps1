@@ -1492,27 +1492,80 @@ function Invoke-OpenPathWatchdogBlockedUpdateRepair {
     }
 }
 
-function Invoke-OpenPathWatchdogChecks {
-    # main body of the per-minute watchdog cycle
-    # checks acrylic, dns resolution, sinkhole, firewall, local dns adapters, split-dns drift,
-    # sse listener, integrity, firefox extension policy, and applocker app control
-    # protected-mode checks are gated on the policy state so portal mode and fail-open are respected
+function New-OpenPathWatchdogStageResult {
+    # one result shape for every watchdog check stage
+    [CmdletBinding()]
+    param(
+        [AllowEmptyCollection()]
+        [string[]]$Issues = @(),
+
+        [AllowEmptyCollection()]
+        [string[]]$ReasonCodes = @(),
+
+        [AllowEmptyCollection()]
+        [string[]]$RecoveryEligibleIssues = @(),
+
+        [AllowNull()]
+        [hashtable]$Facts = @{}
+    )
+
+    return [PSCustomObject]@{
+        Issues = @($Issues)
+        ReasonCodes = @($ReasonCodes)
+        RecoveryEligibleIssues = @($RecoveryEligibleIssues)
+        Facts = $Facts
+    }
+}
+
+function Add-OpenPathWatchdogStageResult {
+    # merges a stage result into the cycle accumulators; reason codes stay unique
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$StageResult,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Issues,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$ReasonCodes,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$RecoveryEligibleIssues,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Facts
+    )
+
+    foreach ($issue in @($StageResult.Issues)) {
+        [void]$Issues.Add([string]$issue)
+    }
+    foreach ($code in @($StageResult.ReasonCodes)) {
+        $text = [string]$code
+        if (-not [string]::IsNullOrWhiteSpace($text) -and -not $ReasonCodes.Contains($text)) {
+            [void]$ReasonCodes.Add($text)
+        }
+    }
+    foreach ($issue in @($StageResult.RecoveryEligibleIssues)) {
+        [void]$RecoveryEligibleIssues.Add([string]$issue)
+    }
+    foreach ($key in @($StageResult.Facts.Keys)) {
+        $Facts[$key] = $StageResult.Facts[$key]
+    }
+}
+
+function Invoke-OpenPathWatchdogEgressFloorInvariantStage {
+    # safety invariant, deliberately outside the protected-mode and whitelist gates
+    [CmdletBinding()]
     param(
         [AllowNull()]
-        [PSCustomObject]$Config,
+        [object]$Config,
 
         [Parameter(Mandatory = $true)]
-        [bool]$PortalModeActive,
-
-        [string]$CaptiveState = 'Unknown',
-
-        [Parameter(Mandatory = $true)]
-        [string]$OpenPathRoot,
-
-        [Parameter(Mandatory = $true)]
-        [string]$StaleFailsafeStatePath,
-
-        [bool]$GroupSyncFailed = $false
+        [string]$OpenPathRoot
     )
 
     $issues = @()
@@ -1523,24 +1576,45 @@ function Invoke-OpenPathWatchdogChecks {
             [void]$reasonCodes.Add($Code)
         }
     }
-    $recoveryEligibleIssues = @()
-    $dnsFailureClass = $null
-    $dnsResolutionHealthy = $null
-    $dnsProxyState = $null
-    $failureModeState = $null
-    if (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue) {
-        try {
-            $failureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $OpenPathRoot
-        }
-        catch {
-            $failureModeState = $null
+
+    try {
+        # Safety invariant, deliberately OUTSIDE the protected-mode/whitelist gate and
+        # before the network-dependent DNS/repair checks: the floor does not depend on
+        # the whitelist, and Block without an effective non-student Allow cuts every
+        # user's egress (portal mode and DNS fail-open included). Running it first also
+        # repairs the floor before a DNS repair path can block on missing connectivity.
+        # It never calls DNS, Acrylic or whitelist policy code.
+        $egressFloorInvariant = Invoke-OpenPathWatchdogEgressFloorInvariantCheck -Config $Config -OpenPathRoot $OpenPathRoot
+        if ($egressFloorInvariant -and $egressFloorInvariant.PSObject.Properties['ReasonCode'] -and $egressFloorInvariant.ReasonCode) {
+            & $addReasonCode ([string]$egressFloorInvariant.ReasonCode)
+            if ($egressFloorInvariant.PSObject.Properties['Issue'] -and $egressFloorInvariant.Issue) {
+                $issues += [string]$egressFloorInvariant.Issue
+            }
         }
     }
-    $failureModeActive = [bool]($failureModeState -and [string]$failureModeState.mode -in @('protected', 'open'))
-    $failureModeOpenActive = [bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')
-    $localWhitelistPath = Join-Path $OpenPathRoot 'data\whitelist.txt'
-    $localWhitelistSections = $null
-    $policyState = Get-OpenPathEndpointPolicyState -PortalModeActive:$PortalModeActive -FailureModeState $failureModeState
+    catch {
+        Write-OpenPathLog "Watchdog: Error checking the outbound egress floor invariant: $_" -Level ERROR
+    }
+
+    return New-OpenPathWatchdogStageResult -Issues $issues -ReasonCodes $reasonCodes.ToArray()
+}
+
+function Invoke-OpenPathWatchdogTaskHealthStage {
+    # reports the scheduled watchdog task's own readiness
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot
+    )
+
+    $issues = @()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
 
     try {
         $watchdogTaskHealth = Get-OpenPathWatchdogTaskHealth -OpenPathRoot $OpenPathRoot
@@ -1563,6 +1637,51 @@ function Invoke-OpenPathWatchdogChecks {
             default { 'OpenPath-Watchdog task health is unavailable'; break }
         }
     }
+
+    return New-OpenPathWatchdogStageResult -Issues $issues -ReasonCodes $reasonCodes.ToArray()
+}
+
+function Invoke-OpenPathWatchdogPolicyStateStage {
+    # reads the failure-mode marker, the local whitelist and the fail-open posture,
+    # and publishes the policy facts every later stage depends on
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$PortalModeActive,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$StaleFailsafeStatePath
+    )
+
+    $issues = @()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
+
+    $failureModeState = $null
+    if (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue) {
+        try {
+            $failureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $OpenPathRoot
+        }
+        catch {
+            $failureModeState = $null
+        }
+    }
+    $failureModeActive = [bool]($failureModeState -and [string]$failureModeState.mode -in @('protected', 'open'))
+    $failureModeOpenActive = [bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')
+    $localWhitelistPath = Join-Path $OpenPathRoot 'data\whitelist.txt'
+    $localWhitelistSections = $null
+    $policyState = Get-OpenPathEndpointPolicyState -PortalModeActive:$PortalModeActive -FailureModeState $failureModeState
 
     try {
         $localWhitelistSections = Get-OpenPathWhitelistSectionsFromFile -Path $localWhitelistPath
@@ -1602,17 +1721,6 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error reading local whitelist state: $_" -Level WARN
     }
 
-    if ($Config -and $Config.PSObject.Properties['installState'] -and $Config.installState -in @('installing', 'failed')) {
-        $issues += "Installation incomplete (state: $($Config.installState))"
-        Write-OpenPathLog "Watchdog: OpenPath installation is incomplete (state: $($Config.installState))" -Level WARN
-    }
-
-    $passthroughEmergency = Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks `
-        -Config $Config `
-        -PortalModeActive:$PortalModeActive `
-        -CaptiveState $CaptiveState
-    $issues += @($passthroughEmergency.Issues)
-
     $shouldRunProtectedModeChecks = [bool]$policyState.ProtectedModeEligible
 
     # The checks below take tens of seconds, and the protected-mode decision above is
@@ -1649,64 +1757,151 @@ function Invoke-OpenPathWatchdogChecks {
     }
     $shouldRunDnsProxyChecks = [bool]($shouldRunProtectedModeChecks -or $failureModeActive)
 
-    try {
-        # Safety invariant, deliberately OUTSIDE the protected-mode/whitelist gate and
-        # before the network-dependent DNS/repair checks: the floor does not depend on
-        # the whitelist, and Block without an effective non-student Allow cuts every
-        # user's egress (portal mode and DNS fail-open included). Running it first also
-        # repairs the floor before a DNS repair path can block on missing connectivity.
-        # It never calls DNS, Acrylic or whitelist policy code.
-        $egressFloorInvariant = Invoke-OpenPathWatchdogEgressFloorInvariantCheck -Config $Config -OpenPathRoot $OpenPathRoot
-        if ($egressFloorInvariant -and $egressFloorInvariant.PSObject.Properties['ReasonCode'] -and $egressFloorInvariant.ReasonCode) {
-            & $addReasonCode ([string]$egressFloorInvariant.ReasonCode)
-            if ($egressFloorInvariant.PSObject.Properties['Issue'] -and $egressFloorInvariant.Issue) {
-                $issues += [string]$egressFloorInvariant.Issue
-            }
+    return New-OpenPathWatchdogStageResult `
+        -Issues $issues `
+        -ReasonCodes $reasonCodes.ToArray() `
+        -Facts @{
+            PolicyState = $policyState
+            WhitelistSections = $localWhitelistSections
+            FailureModeState = $failureModeState
+            FailureModeActive = $failureModeActive
+            FailureModeOpenActive = $failureModeOpenActive
+            ShouldRunProtectedModeChecks = $shouldRunProtectedModeChecks
+            ShouldRunDnsProxyChecks = $shouldRunDnsProxyChecks
+            InvokeProtectedModeRepair = $invokeProtectedModeRepair
         }
-    }
-    catch {
-        Write-OpenPathLog "Watchdog: Error checking the outbound egress floor invariant: $_" -Level ERROR
+}
+
+function Invoke-OpenPathWatchdogInstallStateStage {
+    # reports an installer that did not reach the complete state
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config
+    )
+
+    $issues = @()
+    if ($Config -and $Config.PSObject.Properties['installState'] -and $Config.installState -in @('installing', 'failed')) {
+        $issues += "Installation incomplete (state: $($Config.installState))"
+        Write-OpenPathLog "Watchdog: OpenPath installation is incomplete (state: $($Config.installState))" -Level WARN
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues
+}
+
+function Invoke-OpenPathWatchdogAcrylicServiceStage {
+    # reports and repairs a stopped or manual-start Acrylic service
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$InvokeProtectedModeRepair
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
     try {
-        $acrylicService = if ($shouldRunProtectedModeChecks) { Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        $acrylicService = if ($ShouldRunProtectedModeChecks) { Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
         $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-            -PolicyState $policyState `
-            -AcrylicServiceRunning:(-not $shouldRunProtectedModeChecks -or ($acrylicService -and $acrylicService.Status -eq 'Running')) `
+            -PolicyState $PolicyState `
+            -AcrylicServiceRunning:(-not $ShouldRunProtectedModeChecks -or ($acrylicService -and $acrylicService.Status -eq 'Running')) `
             -AcrylicServiceAutoStart:(-not $acrylicService -or -not $acrylicService.PSObject.Properties['StartType'] -or ([string]$acrylicService.StartType) -eq 'Automatic')
         if ($repairPlan.Actions.Count -gt 0) {
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
-            & $invokeProtectedModeRepair $repairPlan
+            & $InvokeProtectedModeRepair $repairPlan
         }
     }
     catch {
         Write-OpenPathLog "Watchdog: Error checking Acrylic service: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogDnsResolutionStage {
+    # probes DNS resolution and repairs it when protected mode applies
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunDnsProxyChecks,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$InvokeProtectedModeRepair
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
+    $dnsResolutionHealthy = $null
     try {
-        if ($shouldRunDnsProxyChecks) {
+        if ($ShouldRunDnsProxyChecks) {
             $dnsResolutionHealthy = [bool](Test-DNSResolution)
         }
-        if ($shouldRunProtectedModeChecks -and -not $dnsResolutionHealthy) {
+        if ($ShouldRunProtectedModeChecks -and -not $dnsResolutionHealthy) {
             $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-                -PolicyState $policyState `
+                -PolicyState $PolicyState `
                 -DnsResolutionHealthy:$false
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
-            & $invokeProtectedModeRepair $repairPlan
+            & $InvokeProtectedModeRepair $repairPlan
         }
     }
     catch {
         Write-OpenPathLog "Watchdog: Error checking DNS resolution: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult `
+        -Issues $issues `
+        -RecoveryEligibleIssues $recoveryEligibleIssues `
+        -Facts @{ DnsResolutionHealthy = $dnsResolutionHealthy }
+}
+
+function Invoke-OpenPathWatchdogDnsProxyStage {
+    # classifies and repairs the Acrylic proxy failure when the proxy checks run
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunDnsProxyChecks,
+
+        [AllowNull()]
+        [object]$DnsResolutionHealthy
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $dnsProxyState = $null
+    $dnsFailureClass = $null
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
+
     try {
-        if ($shouldRunDnsProxyChecks -and (Get-Command -Name Get-OpenPathDnsProxyState -ErrorAction SilentlyContinue)) {
+        if ($ShouldRunDnsProxyChecks -and (Get-Command -Name Get-OpenPathDnsProxyState -ErrorAction SilentlyContinue)) {
             $dnsProxyState = Get-OpenPathDnsProxyState
             $dnsFailureClass = Get-OpenPathDnsFailureClass `
                 -ProxyState $dnsProxyState `
-                -LocalResolutionHealthy $dnsResolutionHealthy
+                -LocalResolutionHealthy $DnsResolutionHealthy
             if ($dnsFailureClass) {
                 & $addReasonCode $dnsFailureClass
                 $dnsFailureIssue = "DNS proxy failure: $dnsFailureClass"
@@ -1725,14 +1920,14 @@ function Invoke-OpenPathWatchdogChecks {
                     }
                 }
             }
-            elseif ($dnsProxyState -and $dnsProxyState.State -eq 'listening' -and $dnsResolutionHealthy -eq $true) {
+            elseif ($dnsProxyState -and $dnsProxyState.State -eq 'listening' -and $DnsResolutionHealthy -eq $true) {
                 if (Get-Command -Name Update-OpenPathControlPlaneDnsCache -ErrorAction SilentlyContinue) {
                     Update-OpenPathControlPlaneDnsCache -Config $Config | Out-Null
                 }
                 if (Get-Command -Name Invoke-OpenPathAcrylicArtifactCacheSeed -ErrorAction SilentlyContinue) {
                     Invoke-OpenPathAcrylicArtifactCacheSeed `
                         -ProxyState $dnsProxyState `
-                        -LocalResolutionHealthy $dnsResolutionHealthy | Out-Null
+                        -LocalResolutionHealthy $DnsResolutionHealthy | Out-Null
                 }
             }
         }
@@ -1741,10 +1936,33 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error checking DNS proxy state: $_" -Level WARN
     }
 
+    return New-OpenPathWatchdogStageResult `
+        -Issues $issues `
+        -ReasonCodes $reasonCodes.ToArray() `
+        -RecoveryEligibleIssues $recoveryEligibleIssues `
+        -Facts @{
+            DnsProxyState = $dnsProxyState
+            DnsFailureClass = $dnsFailureClass
+        }
+}
+
+function Invoke-OpenPathWatchdogSinkholeStage {
+    # probes the blocked-domain sinkhole
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
     try {
-        if ($shouldRunProtectedModeChecks -and -not (Test-DNSSinkhole -Domain "this-should-be-blocked-test-12345.com")) {
+        if ($ShouldRunProtectedModeChecks -and -not (Test-DNSSinkhole -Domain "this-should-be-blocked-test-12345.com")) {
             $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-                -PolicyState $policyState `
+                -PolicyState $PolicyState `
                 -DnsSinkholeHealthy:$false
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
@@ -1755,46 +1973,106 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error checking DNS sinkhole: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogFirewallStage {
+    # probes and repairs the OpenPath firewall rules
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$InvokeProtectedModeRepair
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
     try {
-        if ($shouldRunProtectedModeChecks -and -not (Test-FirewallActive)) {
+        if ($ShouldRunProtectedModeChecks -and -not (Test-FirewallActive)) {
             $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-                -PolicyState $policyState `
+                -PolicyState $PolicyState `
                 -FirewallActive:$false
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
-            & $invokeProtectedModeRepair $repairPlan
+            & $InvokeProtectedModeRepair $repairPlan
         }
     }
     catch {
         Write-OpenPathLog "Watchdog: Error checking/reconfiguring firewall: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogLocalDnsStage {
+    # probes and repairs adapter DNS pointed away from loopback
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$InvokeProtectedModeRepair
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
     try {
         $adaptersMissingLocalDns = @(Get-OpenPathActiveIpv4AdaptersMissingLocalDns)
 
-        if ($shouldRunProtectedModeChecks -and $adaptersMissingLocalDns.Count -gt 0) {
+        if ($ShouldRunProtectedModeChecks -and $adaptersMissingLocalDns.Count -gt 0) {
             $affectedAdapterNames = @($adaptersMissingLocalDns | ForEach-Object { $_.Name })
             Write-OpenPathLog "Watchdog: active IPv4 adapters missing local DNS: $($affectedAdapterNames -join ', ')" -Level WARN
             $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-                -PolicyState $policyState `
+                -PolicyState $PolicyState `
                 -LocalDnsConfigured:$false `
                 -AffectedLocalDnsAdapterNames $affectedAdapterNames
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
-            & $invokeProtectedModeRepair $repairPlan
+            & $InvokeProtectedModeRepair $repairPlan
         }
     }
     catch {
         Write-OpenPathLog "Watchdog: Error checking local DNS: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogBridgeFilterStage {
+    # probes and neutralizes bridged VM networking filters
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [object]$PolicyState,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$InvokeProtectedModeRepair
+    )
+
+    $issues = @()
+    $recoveryEligibleIssues = @()
     try {
         $blockBridgedAdapters = $false
         if ($Config -and $Config.PSObject.Properties['blockBridgedAdapters']) {
             $blockBridgedAdapters = [bool]$Config.blockBridgedAdapters
         }
 
-        if ($shouldRunProtectedModeChecks -and $blockBridgedAdapters) {
+        if ($ShouldRunProtectedModeChecks -and $blockBridgedAdapters) {
             $bridgeExtraComponentIds = @()
             $bridgeAllowlist = @()
             if ($Config -and $Config.PSObject.Properties['bridgeFilterComponentIds']) {
@@ -1809,12 +2087,12 @@ function Invoke-OpenPathWatchdogChecks {
                 $affectedBridgeAdapterNames = @($adaptersWithBridgeFilters | ForEach-Object { $_.Name })
                 Write-OpenPathLog "Watchdog: bridged VM networking detected on adapters: $($affectedBridgeAdapterNames -join ', ')" -Level WARN
                 $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
-                    -PolicyState $policyState `
+                    -PolicyState $PolicyState `
                     -BridgeFiltersDetected:$true `
                     -AffectedBridgeFilterAdapterNames $affectedBridgeAdapterNames
                 $issues += @($repairPlan.Issues)
                 $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
-                & $invokeProtectedModeRepair $repairPlan
+                & $InvokeProtectedModeRepair $repairPlan
             }
         }
     }
@@ -1822,6 +2100,24 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error checking bridged adapter filters: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogSplitDnsStage {
+    # refreshes the Acrylic split-DNS topology when DHCP resolvers drift
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [AllowNull()]
+        [object]$WhitelistSections,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks
+    )
+
+    $issues = @()
     try {
         # Roaming: when the network's DHCP resolvers change, the third/fourth
         # Acrylic upstreams that answer the declared captive-portal domains go
@@ -1829,14 +2125,14 @@ function Invoke-OpenPathWatchdogChecks {
         # network. Skipped while portal mode is active (ProtectedModeEligible
         # gates it) and when the local whitelist could not be read -- a refresh
         # must never render from an unknown whitelist.
-        if ($shouldRunProtectedModeChecks -and
-            $null -ne $localWhitelistSections -and
-            -not $localWhitelistSections.IsDisabled -and
+        if ($ShouldRunProtectedModeChecks -and
+            $null -ne $WhitelistSections -and
+            -not $WhitelistSections.IsDisabled -and
             (Get-Command -Name 'Test-OpenPathSplitDnsTopologyDrift' -ErrorAction SilentlyContinue)) {
             $splitDnsDrift = Test-OpenPathSplitDnsTopologyDrift
             if ([bool]$splitDnsDrift.Drifted) {
                 Write-OpenPathLog "Watchdog: split-DNS portal upstreams drifted ($($splitDnsDrift.Reason)); refreshing Acrylic topology" -Level WARN
-                if (Update-AcrylicHost -WhitelistedDomains @($localWhitelistSections.Whitelist) -BlockedSubdomains @($localWhitelistSections.BlockedSubdomains)) {
+                if (Update-AcrylicHost -WhitelistedDomains @($WhitelistSections.Whitelist) -BlockedSubdomains @($WhitelistSections.BlockedSubdomains)) {
                     Restart-AcrylicService | Out-Null
                     $enableFirewallForSplitDns = $true
                     if ($Config -and $Config.PSObject.Properties['enableFirewall']) {
@@ -1863,13 +2159,33 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error refreshing split-DNS topology: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult -Issues $issues
+}
+
+function Invoke-OpenPathWatchdogEgressFloorStage {
+    # reapplies the user-scoped egress floor only while enforcement applies
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [AllowNull()]
+        [object]$WhitelistSections,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$ShouldRunProtectedModeChecks,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot
+    )
+
     try {
         # User-scoped outbound egress floor: reapply on drift, remove leftovers when the
         # flag is off. Never touched while OpenPath enforcement is disabled or in an
         # unknown whitelist state (the firewall itself is not enforced then).
-        if ($shouldRunProtectedModeChecks -and
-            $null -ne $localWhitelistSections -and
-            -not $localWhitelistSections.IsDisabled) {
+        if ($ShouldRunProtectedModeChecks -and
+            $null -ne $WhitelistSections -and
+            -not $WhitelistSections.IsDisabled) {
             Invoke-OpenPathWatchdogEgressFloorCheck -Config $Config -OpenPathRoot $OpenPathRoot | Out-Null
         }
     }
@@ -1877,6 +2193,15 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Error checking outbound egress floor: $_" -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult
+}
+
+function Invoke-OpenPathWatchdogResidentTaskStage {
+    # restarts the SSE listener and the resident runtime dependency worker
+    [CmdletBinding()]
+    param()
+
+    $issues = @()
     try {
         $sseTask = Get-ScheduledTask -TaskName "OpenPath-SSE" -ErrorAction SilentlyContinue
         if ($sseTask -and $sseTask.State -ne 'Running') {
@@ -1903,6 +2228,32 @@ function Invoke-OpenPathWatchdogChecks {
     }
     catch {
         Write-OpenPathLog "Watchdog: Error checking runtime dependency worker: $_" -Level ERROR
+    }
+
+    return New-OpenPathWatchdogStageResult -Issues $issues
+}
+
+function Invoke-OpenPathWatchdogIntegrityStage {
+    # defers, verifies and restores the agent tree under the update lock
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$StaleFailsafeStatePath
+    )
+
+    $issues = @()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
     }
 
     $staleFailsafeActive = $false
@@ -2026,7 +2377,37 @@ function Invoke-OpenPathWatchdogChecks {
         }
     }
 
-    Invoke-OpenPathWatchdogFirefoxPolicySync
+    return New-OpenPathWatchdogStageResult `
+        -Issues $issues `
+        -ReasonCodes $reasonCodes.ToArray() `
+        -Facts @{
+            StaleFailsafeActive = $staleFailsafeActive
+            IntegrityTampered = $integrityTampered
+        }
+}
+
+function Invoke-OpenPathWatchdogAppControlStage {
+    # runs the AppControl observation and repair transaction
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [bool]$GroupSyncFailed = $false
+    )
+
+    $issues = @()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $recoveryEligibleIssues = @()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
 
     try {
         $appControlResult = Invoke-OpenPathWatchdogAppControlHealth `
@@ -2046,6 +2427,28 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog 'Watchdog: AppLocker non-admin app control refresh failed' -Level ERROR
     }
 
+    return New-OpenPathWatchdogStageResult `
+        -Issues $issues `
+        -ReasonCodes $reasonCodes.ToArray() `
+        -RecoveryEligibleIssues $recoveryEligibleIssues
+}
+
+function Invoke-OpenPathWatchdogNativeHostStage {
+    # reports a boundary-active native host that is not the compiled executable
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config
+    )
+
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
+
     # Phase 5.2 D3: with the boundary active, a registered host that is not the
     # healthy compiled executable means the Firefox path rules fail open. The
     # reason code alone turns the report DEGRADED; it is not recovery-eligible
@@ -2060,6 +2463,25 @@ function Invoke-OpenPathWatchdogChecks {
     }
     catch {
         Write-OpenPathLog "Watchdog: compiled native host health check failed: $_" -Level WARN
+    }
+
+    return New-OpenPathWatchdogStageResult -ReasonCodes $reasonCodes.ToArray()
+}
+
+function Invoke-OpenPathWatchdogSmartAppControlStage {
+    # reports enforced Smart App Control while the classroom boundary is active
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config
+    )
+
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
     }
 
     # Phase 8e E3: Smart App Control enforcement is a health fact of its own.
@@ -2081,18 +2503,112 @@ function Invoke-OpenPathWatchdogChecks {
         Write-OpenPathLog "Watchdog: Smart App Control state check failed: $_" -Level WARN
     }
 
+    return New-OpenPathWatchdogStageResult -ReasonCodes $reasonCodes.ToArray()
+}
+
+function Invoke-OpenPathWatchdogChecks {
+    # main body of the per-minute watchdog cycle
+    # checks acrylic, dns resolution, sinkhole, firewall, local dns adapters, split-dns drift,
+    # sse listener, integrity, firefox extension policy, and applocker app control
+    # protected-mode checks are gated on the policy state so portal mode and fail-open are respected
+    param(
+        [AllowNull()]
+        [PSCustomObject]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$PortalModeActive,
+
+        [string]$CaptiveState = 'Unknown',
+
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$StaleFailsafeStatePath,
+
+        [bool]$GroupSyncFailed = $false
+    )
+
+    $issues = [System.Collections.Generic.List[string]]::new()
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $recoveryEligibleIssues = [System.Collections.Generic.List[string]]::new()
+    $facts = @{}
+
+    $stage = Invoke-OpenPathWatchdogEgressFloorInvariantStage -Config $Config -OpenPathRoot $OpenPathRoot
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogTaskHealthStage -OpenPathRoot $OpenPathRoot
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogPolicyStateStage -Config $Config -PortalModeActive:$PortalModeActive -OpenPathRoot $OpenPathRoot -StaleFailsafeStatePath $StaleFailsafeStatePath
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogInstallStateStage -Config $Config
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $passthroughEmergency = Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks `
+        -Config $Config `
+        -PortalModeActive:$PortalModeActive `
+        -CaptiveState $CaptiveState
+    $stage = New-OpenPathWatchdogStageResult -Issues $passthroughEmergency.Issues
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $Config -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -ShouldRunDnsProxyChecks $facts['ShouldRunDnsProxyChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogDnsProxyStage -Config $Config -ShouldRunDnsProxyChecks $facts['ShouldRunDnsProxyChecks'] -DnsResolutionHealthy $facts['DnsResolutionHealthy']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogSinkholeStage -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogFirewallStage -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogLocalDnsStage -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogBridgeFilterStage -Config $Config -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -InvokeProtectedModeRepair $facts['InvokeProtectedModeRepair']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogSplitDnsStage -Config $Config -WhitelistSections $facts['WhitelistSections'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogEgressFloorStage -Config $Config -WhitelistSections $facts['WhitelistSections'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -OpenPathRoot $OpenPathRoot
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogResidentTaskStage
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogIntegrityStage -Config $Config -OpenPathRoot $OpenPathRoot -StaleFailsafeStatePath $StaleFailsafeStatePath
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    Invoke-OpenPathWatchdogFirefoxPolicySync
+
+    $stage = Invoke-OpenPathWatchdogAppControlStage -Config $Config -OpenPathRoot $OpenPathRoot -GroupSyncFailed:$GroupSyncFailed
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogNativeHostStage -Config $Config
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogSmartAppControlStage -Config $Config
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
     return [PSCustomObject]@{
-        Issues = @($issues)
+        Issues = @($issues.ToArray())
         ReasonCodes = @($reasonCodes.ToArray())
-        RecoveryEligibleIssues = @($recoveryEligibleIssues)
-        StaleFailsafeActive = $staleFailsafeActive
-        IntegrityTampered = $integrityTampered
-        FailOpenActive = [bool]$policyState.FailOpenActive
-        DnsFailureClass = $dnsFailureClass
-        DnsProxyState = $dnsProxyState
-        DnsResolutionHealthy = $dnsResolutionHealthy
-        FailureModeActive = $failureModeActive
-        FailureModeOpenActive = $failureModeOpenActive
+        RecoveryEligibleIssues = @($recoveryEligibleIssues.ToArray())
+        StaleFailsafeActive = [bool]$facts['StaleFailsafeActive']
+        IntegrityTampered = [bool]$facts['IntegrityTampered']
+        FailOpenActive = [bool]$facts['PolicyState'].FailOpenActive
+        DnsFailureClass = $facts['DnsFailureClass']
+        DnsProxyState = $facts['DnsProxyState']
+        DnsResolutionHealthy = $facts['DnsResolutionHealthy']
+        FailureModeActive = [bool]$facts['FailureModeActive']
+        FailureModeOpenActive = [bool]$facts['FailureModeOpenActive']
     }
 }
 
