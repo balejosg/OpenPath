@@ -269,6 +269,20 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "runtime dependency apply service outlives the shared update lock wait" {
+    local apply_block
+    apply_block="$(sed -n '/^create_runtime_dependency_apply_service()/,/^}/p' "$PROJECT_DIR/linux/lib/services.sh")"
+
+    run grep -F "Environment=OPENPATH_LOCK_TIMEOUT_SEC=120" <<< "$apply_block"
+    [ "$status" -eq 0 ]
+
+    run grep -F "TimeoutStartSec=150" <<< "$apply_block"
+    [ "$status" -eq 0 ]
+
+    run grep -F "ExecStart=/usr/local/bin/openpath-runtime-dependency-apply.sh" <<< "$apply_block"
+    [ "$status" -eq 0 ]
+}
+
 @test "tmpfiles config provisions runtime dependency queue with root-owned sticky dropbox permissions" {
     run grep -nF "d /var/lib/openpath/runtime-dependency-queue 1733 root root -" "$PROJECT_DIR/linux/lib/services.sh"
     [ "$status" -eq 0 ]
@@ -438,6 +452,29 @@ data = json.load(open(sys.argv[1]))
 assert data["generation"] == 1, data
 assert data["appliedGeneration"] == 1, data
 PY
+    [ "$status" -eq 0 ]
+}
+
+@test "runtime dependency apply logs when the locked apply does not complete" {
+    local install_dir="$TEST_TMP_DIR/install-runtime-apply-lock"
+    local script_path="$PROJECT_DIR/linux/scripts/runtime/openpath-runtime-dependency-apply.sh"
+
+    mkdir -p "$install_dir/lib" "$install_dir/libexec"
+    cp "$PROJECT_DIR/linux/lib/"*.sh "$install_dir/lib/"
+    cp "$PROJECT_DIR/linux/libexec/"*.py "$install_dir/libexec/"
+    cp "$PROJECT_DIR/runtime/browser-policy-spec.json" "$install_dir/libexec/"
+    printf '4.1.0\n' > "$install_dir/VERSION"
+    : > "$install_dir/lib/defaults.conf"
+
+    cat >> "$install_dir/lib/dns.sh" <<'EOF'
+with_openpath_lock() { return 1; }
+log_warn() { printf 'WARN: %s\n' "$*" >> "$WARN_LOG"; }
+EOF
+
+    run env INSTALL_DIR="$install_dir" WARN_LOG="$TEST_TMP_DIR/warnings.log" bash "$script_path"
+    [ "$status" -eq 1 ]
+
+    run grep -F "Runtime dependency apply did not complete under the OpenPath lock" "$TEST_TMP_DIR/warnings.log"
     [ "$status" -eq 0 ]
 }
 

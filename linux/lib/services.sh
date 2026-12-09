@@ -244,8 +244,9 @@ StartLimitBurst=20
 
 [Service]
 Type=oneshot
+Environment=OPENPATH_LOCK_TIMEOUT_SEC=120
 ExecStart=/usr/local/bin/openpath-runtime-dependency-apply.sh
-TimeoutStartSec=30
+TimeoutStartSec=150
 StandardOutput=journal
 StandardError=journal
 

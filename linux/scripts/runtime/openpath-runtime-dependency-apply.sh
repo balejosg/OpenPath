@@ -54,7 +54,10 @@ run_runtime_dependency_apply_locked() {
 }
 
 if declare -F with_openpath_lock >/dev/null 2>&1; then
-    with_openpath_lock run_runtime_dependency_apply_locked
+    if ! with_openpath_lock run_runtime_dependency_apply_locked; then
+        log_warn "Runtime dependency apply did not complete under the OpenPath lock"
+        exit 1
+    fi
 else
     run_runtime_dependency_apply_locked
 fi
