@@ -486,6 +486,13 @@ jobs:
     steps:
       - name: Check all jobs
         run: |
+          if [[ "${{ needs.detect-relevant-changes.result }}" == "failure" ]] || \
+             [[ "${{ needs.detect-relevant-changes.result }}" == "cancelled" ]]; then
+            echo "Change detection (detect-relevant-changes) ended as ${{ needs.detect-relevant-changes.result }}"
+            echo "CI Failed"
+            exit 1
+          fi
+
           if [[ "${{ needs.test-linux-dnsmasq.result }}" != "skipped" ]] && \
              [[ "${{ needs.test-linux-dnsmasq.outputs.tests_passed }}" != "true" ]]; then
             echo "Linux Agent Tests (BATS) failed"

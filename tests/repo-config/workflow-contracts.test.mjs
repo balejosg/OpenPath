@@ -1544,6 +1544,37 @@ test('required Windows CI runs Pester in an untracked child host without success
   }
 });
 
+test('ci success fails closed when change detection fails or is cancelled', () => {
+  const ciWorkflow = readText('.github/workflows/ci.yml');
+  const ciSuccessBlock = extractWorkflowJobBlock(ciWorkflow, 'ci-success');
+
+  assert.ok(
+    ciSuccessBlock.includes('needs.detect-relevant-changes.result'),
+    'CI Success should inspect the change detection job result'
+  );
+
+  for (const result of ['failure', 'cancelled']) {
+    assert.match(
+      ciSuccessBlock,
+      new RegExp(`\\$\\{\\{ needs\\.detect-relevant-changes\\.result \\}\\}" == "${result}"`),
+      `CI Success should treat a ${result} change detection job as a failure`
+    );
+  }
+
+  const changeDetectionCheckIndex = ciSuccessBlock.indexOf('needs.detect-relevant-changes.result');
+  const linuxCheckIndex = ciSuccessBlock.indexOf('needs.test-linux-dnsmasq.result');
+  const passedMessageIndex = ciSuccessBlock.indexOf('All CI checks passed');
+
+  assert.ok(
+    changeDetectionCheckIndex < linuxCheckIndex,
+    'CI Success should report the change detection result before the test lane results'
+  );
+  assert.ok(
+    changeDetectionCheckIndex < passedMessageIndex,
+    'CI Success should check change detection before reporting all checks passed'
+  );
+});
+
 test('installer contracts selects lanes through the lane selector', () => {
   const workflow = readText('.github/workflows/installer-contracts.yml');
   const detectBlock = extractWorkflowJobBlock(workflow, 'detect-relevant-changes');
