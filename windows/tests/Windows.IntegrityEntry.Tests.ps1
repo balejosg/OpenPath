@@ -118,6 +118,22 @@ Describe "Invoke-OpenPathFirefoxNativeHostCompiledEnsure integrity refresh" {
         Should -Invoke -ModuleName Browser.FirefoxNativeHost Update-OpenPathIntegrityEntry -Times 0 -Exactly
     }
 
+    It "Leaves the baseline alone when the agent update lock is held by someone else" {
+        # A concurrent self-update owns the lock and is about to write a whole new
+        # baseline; a read-modify-write of the old one here would clobber it.
+        $exe = $script:ExePath
+        Mock -ModuleName Browser.FirefoxNativeHost Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $false } }
+        Mock -ModuleName Browser.FirefoxNativeHost Exit-OpenPathAgentUpdateLock { }
+        Mock -ModuleName Browser.FirefoxNativeHost Build-OpenPathFirefoxNativeHostExecutable {
+            [pscustomobject]@{ Status = 'Built'; BuiltNow = $true; ExecutablePath = $exe; ExecutableSha256 = 'x'; HostSource = 'c' }
+        }.GetNewClosure()
+
+        Invoke-OpenPathFirefoxNativeHostCompiledEnsure -NativeRoot $script:EnsureNative -OpenPathRoot $TestDrive -ManifestPath $script:EnsureManifest | Out-Null
+
+        Should -Invoke -ModuleName Browser.FirefoxNativeHost Build-OpenPathFirefoxNativeHostExecutable -Times 1 -Exactly
+        Should -Invoke -ModuleName Browser.FirefoxNativeHost Update-OpenPathIntegrityEntry -Times 0 -Exactly
+    }
+
     It "Holds the agent update lock during the build and releases it afterwards" {
         $exe = $script:ExePath
         $probe = [pscustomobject]@{ Held = $false }

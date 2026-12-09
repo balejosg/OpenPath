@@ -401,12 +401,19 @@ function Invoke-OpenPathFirefoxNativeHostCompiledEnsure {
         # The compiled exe is integrity-protected: if the watchdog checks between the
         # swap and the baseline refresh it restores the old exe and the next cycle
         # rebuilds forever. Hold the agent update lock (re-entrant on the self-update
-        # thread) around both; if it cannot be taken still build, availability wins.
+        # thread) around both; if it cannot be taken still build, availability wins,
+        # but leave the baseline alone: the lock holder is a self-update that writes
+        # a whole new baseline, and rewriting the one read here would put the old
+        # entry set back over it (permanent integrity mismatch). If the exe then
+        # differs from the new baseline the watchdog restores it and the next cycle
+        # rebuilds it under the lock.
         $integrityLock = $null
+        $mayRefreshIntegrity = $true
         if (Get-Command -Name 'Enter-OpenPathAgentUpdateLock' -ErrorAction SilentlyContinue) {
             try { $integrityLock = Enter-OpenPathAgentUpdateLock -TimeoutMilliseconds 60000 } catch { $integrityLock = $null }
             if (-not $integrityLock -or -not $integrityLock.Acquired) {
-                Write-OpenPathLog 'Native host ensure: agent update lock unavailable - integrity refresh may race the watchdog' -Level WARN
+                $mayRefreshIntegrity = $false
+                Write-OpenPathLog 'Native host ensure: agent update lock unavailable - integrity baseline left to the lock holder' -Level WARN
             }
         }
         try {
@@ -420,7 +427,7 @@ function Invoke-OpenPathFirefoxNativeHostCompiledEnsure {
                     SourceSha256 = ''; ExecutableSha256 = ''; Health = $null
                 }
             }
-            if ($result.BuiltNow -and $result.ExecutablePath -and (Get-Command -Name 'Update-OpenPathIntegrityEntry' -ErrorAction SilentlyContinue)) {
+            if ($mayRefreshIntegrity -and $result.BuiltNow -and $result.ExecutablePath -and (Get-Command -Name 'Update-OpenPathIntegrityEntry' -ErrorAction SilentlyContinue)) {
                 try { Update-OpenPathIntegrityEntry -Path ([string]$result.ExecutablePath) | Out-Null } catch { }
             }
         }
