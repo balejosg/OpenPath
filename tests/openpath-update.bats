@@ -267,6 +267,115 @@ EOF
     [[ "$output" == *"parse queue dns"* ]]
 }
 
+@test "openpath update marks runtime dependency overlay applied on reload or unchanged config, not on restart failure" {
+    local helper_script="$TEST_TMP_DIR/run-main-runtime-dependency-mark.sh"
+    local state_dir="$TEST_TMP_DIR/update-runtime-dependency-mark-state"
+
+    mkdir -p "$state_dir"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+config_changed="$3"
+restart_result="$4"
+extracted_script="$state_dir/openpath-update-main.sh"
+
+export VAR_STATE_DIR="$state_dir/var/lib/openpath"
+export RUNTIME_DEPENDENCY_QUEUE_DIR="$VAR_STATE_DIR/runtime-dependency-queue"
+export RUNTIME_DEPENDENCY_OVERLAY_FILE="$VAR_STATE_DIR/runtime-dependency-overlay.json"
+export WHITELIST_FILE="$state_dir/whitelist.txt"
+export DNSMASQ_CONF="$state_dir/openpath.conf"
+export DNSMASQ_CONF_HASH="$state_dir/openpath.conf.hash"
+export BROWSER_POLICIES_HASH="$state_dir/browser.hash"
+export SYSTEM_DISABLED_FLAG="$state_dir/system-disabled.flag"
+export INSTALL_DIR="$state_dir/install"
+export LOG_FILE="$state_dir/openpath.log"
+
+rm -rf "$state_dir"
+mkdir -p "$RUNTIME_DEPENDENCY_QUEUE_DIR" "$INSTALL_DIR/lib" "$INSTALL_DIR/libexec"
+chmod 1733 "$RUNTIME_DEPENDENCY_QUEUE_DIR"
+cat > "$WHITELIST_FILE" <<'WHITELIST'
+## WHITELIST
+allowed.example
+WHITELIST
+: > "$DNSMASQ_CONF"
+cp "$project_dir/linux/lib/common.sh" "$INSTALL_DIR/lib/"
+cp "$project_dir/linux/libexec/runtime-dependency-overlay.py" "$INSTALL_DIR/libexec/"
+: > "$INSTALL_DIR/VERSION"
+: > "$INSTALL_DIR/lib/defaults.conf"
+
+source "$project_dir/linux/lib/common.sh"
+source "$project_dir/linux/lib/runtime-dependency-policy.sh"
+source "$project_dir/linux/lib/runtime-dependency-overlay.sh"
+source "$project_dir/linux/lib/runtime-dependency-queue.sh"
+
+write_runtime_dependency_queue_request "allowed.example" "cdn.example" "fetch" >/dev/null
+
+{
+    cat "$project_dir/linux/lib/openpath-update-runtime.sh"
+    awk '/^main\(\) \{/,/^}/' \
+        "$project_dir/linux/scripts/runtime/openpath-update.sh"
+} > "$extracted_script"
+source "$extracted_script"
+
+events=()
+log() { :; }
+log_warn() { echo "$1"; }
+init_directories() { :; }
+detect_primary_dns() { echo "8.8.8.8"; }
+get_captive_portal_state() { echo "CLEAR"; }
+download_whitelist() { return 0; }
+check_emergency_disable() { return 1; }
+parse_whitelist_sections() { WHITELIST_DOMAINS=("allowed.example"); BLOCKED_SUBDOMAINS=(); }
+check_firewall_status() { echo "active"; }
+save_checkpoint() { :; }
+generate_dnsmasq_config() { events+=("dns"); }
+sync_runtime_browser_integrations() { :; }
+get_policies_hash() { echo "policies-hash"; }
+has_config_changed() { return "$config_changed"; }
+restart_dnsmasq() { events+=("restart"); return "$restart_result"; }
+verify_dns() { return 0; }
+activate_firewall() { :; }
+deactivate_firewall() { :; }
+cleanup_system() { events+=("cleanup"); }
+flush_connections() { :; }
+force_browser_close() { :; }
+sha256sum() { printf 'deadbeef  %s\n' "$1"; }
+
+main
+
+python3 - "$RUNTIME_DEPENDENCY_OVERLAY_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+print(f"gen={data['generation']} applied={data['appliedGeneration']}")
+PY
+printf 'events=%s\n' "${events[*]}"
+EOF
+    chmod +x "$helper_script"
+
+    # Case 1: config changed and restart_dnsmasq fails -> appliedGeneration remains 0
+    run "$helper_script" "$PROJECT_DIR" "$state_dir-fail" 0 1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"gen=1 applied=0"* ]]
+    [[ "$output" == *"events=dns restart cleanup"* ]]
+
+    # Case 2: config changed and restart_dnsmasq succeeds -> appliedGeneration advances to 1
+    run "$helper_script" "$PROJECT_DIR" "$state_dir-reload" 0 0
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"gen=1 applied=1"* ]]
+    [[ "$output" == *"events=dns restart"* ]]
+
+    # Case 3: config unchanged -> appliedGeneration advances to 1 without restarting
+    run "$helper_script" "$PROJECT_DIR" "$state_dir-unchanged" 1 0
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"gen=1 applied=1"* ]]
+    [[ "$output" == *"events=dns"* ]]
+    [[ "$output" != *"restart"* ]]
+}
+
 @test "main keeps enforcement path when captive portal state is NO_NETWORK" {
     local helper_script="$TEST_TMP_DIR/run-main-no-network.sh"
     local state_dir="$TEST_TMP_DIR/update-state-no-network"

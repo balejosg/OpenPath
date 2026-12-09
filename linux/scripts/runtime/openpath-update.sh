@@ -155,6 +155,12 @@ main() {
 
         if restart_dnsmasq; then
             sha256sum "$DNSMASQ_CONF" | cut -d' ' -f1 > "$DNSMASQ_CONF_HASH"
+            # Mark any runtime dependency overlay entries rendered into dnsmasq as applied
+            # so a concurrent openpath-update.sh run draining the queue does not leave
+            # appliedGeneration behind generation for the browser native host.
+            if declare -F mark_runtime_dependency_overlay_applied >/dev/null 2>&1; then
+                mark_runtime_dependency_overlay_applied
+            fi
 
             if verify_dns; then
                 dns_healthy=true
@@ -168,6 +174,12 @@ main() {
             return
         fi
     else
+        # Effective dnsmasq config is unchanged, so any overlay entries rendered
+        # above are already operative and can be marked as applied.
+        if declare -F mark_runtime_dependency_overlay_applied >/dev/null 2>&1; then
+            mark_runtime_dependency_overlay_applied
+        fi
+
         if verify_dns; then
             dns_healthy=true
         else
