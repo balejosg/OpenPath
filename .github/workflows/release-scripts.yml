@@ -15,6 +15,52 @@ concurrency:
 
 jobs:
   # ============================================
+  # Same-SHA quality watch: cancel the train as soon as CI, E2E or
+  # Installer Contracts is red. The release job keeps its own gate and
+  # timeout; this job only removes the wasted Windows build time.
+  # ============================================
+  quality-watch:
+    name: Watch Release Quality
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          install-deps: 'false'
+
+      - name: Cancel the train when same-commit evidence is red
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          node scripts/require-release-quality-gate.mjs \
+            --mode watch \
+            --sha "${{ github.sha }}" \
+            --require "CI::CI Success" \
+            --require "E2E Tests::E2E Summary" \
+            --require "Installer Contracts::Installer Contracts Success" \
+            --timeout-minutes 90 \
+            --poll-seconds 30
+          status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::error::Same-SHA release quality requirements failed; cancelling the release train."
+            gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}"
+            exit 1
+          fi
+          if [ "$status" -eq 3 ]; then
+            echo "Quality watch timed out; the release job's own gate still decides."
+            exit 0
+          fi
+          exit "$status"
+
+  # ============================================
   # Windows offline installer template (pinned NSIS)
   # ============================================
   windows-offline-template:

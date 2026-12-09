@@ -2147,6 +2147,66 @@ test('release artifact workflows wait for same-commit quality evidence before pu
   );
 });
 
+test('release train cancels itself when a same-SHA quality requirement fails', () => {
+  const workflow = readText('.github/workflows/release-scripts.yml');
+  const watchJob = extractWorkflowJobBlock(workflow, 'quality-watch');
+  const releaseJob = extractWorkflowJobBlock(workflow, 'release');
+
+  assert.ok(
+    !/^ {4}needs:/m.test(watchJob),
+    'quality-watch should start with the release run instead of waiting for another job'
+  );
+  assert.ok(
+    watchJob.includes('runs-on: ubuntu-latest'),
+    'quality-watch should run on a GitHub-hosted Linux runner'
+  );
+  assert.match(
+    watchJob,
+    /permissions:\n\s+actions: write/,
+    'quality-watch needs actions: write in its own job permissions so it can cancel its run'
+  );
+  assert.ok(
+    watchJob.includes('node scripts/require-release-quality-gate.mjs') &&
+      watchJob.includes('--mode watch'),
+    'quality-watch should run the release quality gate in watch mode'
+  );
+  for (const requirement of [
+    'CI::CI Success',
+    'E2E Tests::E2E Summary',
+    'Installer Contracts::Installer Contracts Success',
+  ]) {
+    assert.ok(
+      releaseJob.includes(`--require "${requirement}"`),
+      `the release job should keep requiring ${requirement}`
+    );
+    assert.ok(
+      watchJob.includes(`--require "${requirement}"`),
+      `quality-watch should require the same ${requirement} pair as the release job`
+    );
+  }
+  const failureBranchStart = watchJob.indexOf('if [ "$status" -eq 2 ]; then');
+  const timeoutBranchStart = watchJob.indexOf('if [ "$status" -eq 3 ]; then');
+  const failureBranch = watchJob.slice(failureBranchStart, timeoutBranchStart);
+  assert.equal(
+    watchJob.split('gh run cancel').length - 1,
+    1,
+    'quality-watch should call gh run cancel exactly once'
+  );
+  assert.ok(
+    failureBranchStart !== -1 && failureBranch.includes('gh run cancel "${{ github.run_id }}"'),
+    'quality-watch should cancel the run only inside the exit-code-2 branch'
+  );
+  assert.ok(
+    /if \[ "\$status" -eq 3 \]; then[\s\S]*?exit 0/.test(watchJob),
+    'quality-watch should exit clean on timeout so the release job keeps owning the wait'
+  );
+  assert.match(
+    workflow,
+    /^permissions:\n {2}actions: read\n {2}contents: write/m,
+    'the workflow-level permissions should stay read-only for Actions metadata'
+  );
+});
+
 test('the release-scripts train publishes on push; standalone publishers stay manual-only', () => {
   const prereleaseWorkflow = readText('.github/workflows/prerelease-deb.yml');
   const scriptsReleaseWorkflow = readText('.github/workflows/release-scripts.yml');
