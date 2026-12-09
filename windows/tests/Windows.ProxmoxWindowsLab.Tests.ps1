@@ -777,4 +777,13 @@ function Write-OpenPathLabTestConfigFile {
             $window | Should -Match 'criticalUnexpectedDenials' -Because $code
         }
     }
+
+    It 'polls for allowed executable startup instead of relying on a single post-sleep snapshot' {
+        $guestPath = Join-Path $PSScriptRoot '..\..\tests\e2e\ci\desktop-survival\Invoke-OpenPathDesktopSurvivalGuest.ps1'
+        $text = Get-Content -LiteralPath $guestPath -Raw
+        $text | Should -Match 'call :ProbeExe allowed-browser "C:\\Program Files\\Mozilla Firefox\\firefox\.exe" "-foreground" firefox\.exe "" 20'
+        $text | Should -Match ':ProbePollLoop'
+        $text | Should -Match 'if "%P_STARTED%"=="1" goto :ProbePollDone'
+        $text | Should -Match 'if %P_LEFT% GTR 0 goto :ProbePollLoop'
+    }
 }

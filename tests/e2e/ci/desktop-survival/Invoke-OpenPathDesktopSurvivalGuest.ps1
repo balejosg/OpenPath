@@ -638,11 +638,11 @@ if /I not "%USERNAME%"=="__STUDENT__" (
 )
 > "%ROOT%\probe-suite.started" echo started=%USERNAME%
 
-call :ProbeExe allowed-browser "C:\Program Files\Mozilla Firefox\firefox.exe" "-foreground" firefox.exe "" 10
-call :ProbeExe allowed-system-exe "%SystemRoot%\System32\charmap.exe" "" charmap.exe "" 4
+call :ProbeExe allowed-browser "C:\Program Files\Mozilla Firefox\firefox.exe" "-foreground" firefox.exe "" 20
+call :ProbeExe allowed-system-exe "%SystemRoot%\System32\charmap.exe" "" charmap.exe "" 6
 call :ProbeExe denied-browser "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" "about:blank" msedge.exe "" 4
 call :ProbeExe denied-user-exe "%ROOT%\fixture-user-exe.exe" "" fixture-user-exe.exe "" 4
-call :ProbeExe packaged-app "%SystemRoot%\System32\calc.exe" "" CalculatorApp.exe Calculator.exe 6
+call :ProbeExe packaged-app "%SystemRoot%\System32\calc.exe" "" CalculatorApp.exe Calculator.exe 10
 
 del /q "%ROOT%\script-marker.txt" >nul 2>&1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\fixture-script.ps1" >"%ROOT%\script-probe.out" 2>&1
@@ -683,22 +683,29 @@ echo done > "%ROOT%\probe-suite.done"
 exit /b 0
 
 :ProbeExe
-rem %1=name %2=path %3=args %4=primary-image %5=fallback-image %6=grace-seconds
+rem %1=name %2=path %3=args %4=primary-image %5=fallback-image %6=max-wait-seconds
 set "P_NAME=%~1"
 set "P_PATH=%~2"
 set "P_ARGS=%~3"
 set "P_IMAGE=%~4"
 set "P_FALLBACK=%~5"
-set "P_GRACE=%~6"
+set /a "P_LEFT=%~6"
+if %P_LEFT% LSS 1 set "P_LEFT=1"
 set "P_STARTED=0"
 if not exist "%P_PATH%" goto :ProbeExeResult
 start "" /b "%P_PATH%" %P_ARGS% >nul 2>&1
-call :ProbeSleep %P_GRACE%
+:ProbePollLoop
+call :ProbeSleep 2
 tasklist /FI "IMAGENAME eq %P_IMAGE%" /NH 2>nul | find /I "%P_IMAGE%" >nul && set "P_STARTED=1"
 if "%P_STARTED%"=="0" if not "%P_FALLBACK%"=="" (
   tasklist /FI "IMAGENAME eq %P_FALLBACK%" /NH 2>nul | find /I "%P_FALLBACK%" >nul && set "P_STARTED=1"
 )
+if "%P_STARTED%"=="1" goto :ProbePollDone
+set /a "P_LEFT-=1"
+if %P_LEFT% GTR 0 goto :ProbePollLoop
+:ProbePollDone
 if "%P_STARTED%"=="1" taskkill /IM "%P_IMAGE%" /F >nul 2>&1
+if "%P_STARTED%"=="1" if not "%P_FALLBACK%"=="" taskkill /IM "%P_FALLBACK%" /F >nul 2>&1
 :ProbeExeResult
 (
   echo name=%P_NAME%
@@ -707,8 +714,8 @@ if "%P_STARTED%"=="1" taskkill /IM "%P_IMAGE%" /F >nul 2>&1
 exit /b 0
 
 :ProbeSleep
-set /a "P_N=%~1-1"
-if %P_N% LEQ 0 exit /b 0
+set /a "P_N=%~1"
+if %P_N% LEQ 1 exit /b 0
 ping -n %P_N% 127.0.0.1 >nul
 exit /b 0
 '@
