@@ -166,6 +166,14 @@ function Copy-OpenPathInstallerRuntime {
         throw "Required installer helper was not staged into OpenPath runtime: Installer.Cleanup.ps1"
     }
 
+    # The canary release verifier reads this data file; the extension-filtered copies
+    # above skip it, and without it every signed canary release is rejected.
+    $releasePublicKeySource = Join-Path $ScriptDir 'lib\agent-release-public-key.xml'
+    if (-not (Test-Path -LiteralPath $releasePublicKeySource -PathType Leaf)) {
+        throw "Agent release public key not found in installer package: $releasePublicKeySource"
+    }
+    Copy-Item -LiteralPath $releasePublicKeySource -Destination "$OpenPathRoot\lib\" -Force -ErrorAction Stop
+
     $browserPolicySpecCandidates = @(
         (Join-Path $ScriptDir 'runtime\browser-policy-spec.json'),
         [System.IO.Path]::GetFullPath((Join-Path $ScriptDir '..\runtime\browser-policy-spec.json'))

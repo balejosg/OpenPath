@@ -2744,6 +2744,17 @@ exit `$installerExitCode
             $content | Should -Match '\$validationOutput\s*\|\s*Where-Object\s*\{\s*-not\s*\[string\]::IsNullOrWhiteSpace\(\$_\)\s*\}\s*\|\s*ForEach-Object\s*\{\s*Write-InstallerError\s+"\$_"\s*\}'
         }
 
+        It "Stages the agent release public key so a fresh install can verify canary releases" {
+            # The extension-filtered lib copy skips data files; without the key the
+            # canary verifier rejects every signed release (fresh enrollments never
+            # leave the stable build).
+            $stagingPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $content = Get-Content $stagingPath -Raw
+
+            $content | Should -Match '(?s)function Copy-OpenPathInstallerRuntime.*?lib\\agent-release-public-key\.xml.*?Copy-Item.*?\$OpenPathRoot\\lib\\'
+            $content | Should -Match 'Agent release public key not found in installer package'
+        }
+
         It "Defines reinstall cleanup as full OpenPath removal while preserving Acrylic and logs" {
             $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
             Test-Path $cleanupHelperPath | Should -BeTrue
