@@ -2,10 +2,12 @@
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 function parseArgs(argv) {
   const requirements = [];
   const options = {
+    mode: 'gate',
     pollSeconds: 30,
     repo: process.env.GITHUB_REPOSITORY ?? '',
     sha: '',
@@ -16,6 +18,14 @@ function parseArgs(argv) {
     const arg = argv[index];
     const next = argv[index + 1];
 
+    if (arg === '--mode' && next) {
+      if (next !== 'gate' && next !== 'watch') {
+        throw new Error(`Invalid --mode value "${next}". Expected "gate" or "watch".`);
+      }
+      options.mode = next;
+      index += 1;
+      continue;
+    }
     if (arg === '--repo' && next) {
       options.repo = next;
       index += 1;
@@ -107,7 +117,13 @@ function selectRunForRequirement(runs, sha, currentRunId) {
   return newestMatchingRun(runs, sha);
 }
 
-function listWorkflowRuns({ repo, workflowName, sha, useCommitFilter }) {
+function listWorkflowRuns({
+  repo,
+  workflowName,
+  sha,
+  useCommitFilter,
+  ghJson: ghJsonImpl = ghJson,
+}) {
   const args = [
     'run',
     'list',
@@ -125,7 +141,7 @@ function listWorkflowRuns({ repo, workflowName, sha, useCommitFilter }) {
     args.splice(6, 0, '--commit', sha);
   }
 
-  return ghJson(args);
+  return ghJsonImpl(args);
 }
 
 async function waitForRequirement({
@@ -207,6 +223,113 @@ async function waitForRequirement({
   throw new Error(`Timed out waiting for ${workflowName} / ${jobName} on ${sha}.`);
 }
 
+export function classifyRequirementState(runDetails, jobName) {
+  if (runDetails.status !== 'completed') {
+    return 'pending';
+  }
+
+  const job = runDetails.jobs?.find((candidate) => candidate.name === jobName);
+  if (!job) {
+    return 'failure';
+  }
+
+  return job.conclusion === 'success' ? 'success' : 'failure';
+}
+
+export async function watchRequirements({
+  repo,
+  sha,
+  requirements,
+  timeoutAt,
+  pollSeconds,
+  ghJson: ghJsonImpl = ghJson,
+  sleep: sleepImpl = sleep,
+  now = Date.now,
+}) {
+  const settled = new Set();
+  const requirementKey = (requirement) => `${requirement.workflowName}::${requirement.jobName}`;
+
+  while (now() < timeoutAt) {
+    const failures = [];
+    const pending = [];
+
+    for (const requirement of requirements) {
+      if (settled.has(requirementKey(requirement))) {
+        continue;
+      }
+
+      let runs = listWorkflowRuns({
+        repo,
+        workflowName: requirement.workflowName,
+        sha,
+        useCommitFilter: true,
+        ghJson: ghJsonImpl,
+      });
+      let run = selectRunForRequirement(runs, sha);
+
+      if (!run) {
+        runs = listWorkflowRuns({
+          repo,
+          workflowName: requirement.workflowName,
+          sha,
+          useCommitFilter: false,
+          ghJson: ghJsonImpl,
+        });
+        run = selectRunForRequirement(runs, sha);
+      }
+
+      if (!run) {
+        pending.push(`${requirement.workflowName} (no run)`);
+        continue;
+      }
+
+      const details = ghJsonImpl([
+        'run',
+        'view',
+        String(run.databaseId),
+        '--repo',
+        repo,
+        '--json',
+        'status,conclusion,headSha,jobs,url,workflowName',
+      ]);
+      const state = classifyRequirementState(details, requirement.jobName);
+
+      if (state === 'success') {
+        settled.add(requirementKey(requirement));
+        console.log(
+          `Quality watch satisfied: ${requirement.workflowName} / ${requirement.jobName} (${details.url})`
+        );
+        continue;
+      }
+
+      if (state === 'failure') {
+        const job = details.jobs?.find((candidate) => candidate.name === requirement.jobName);
+        failures.push({
+          workflowName: requirement.workflowName,
+          jobName: requirement.jobName,
+          conclusion: job?.conclusion ?? details.conclusion ?? 'missing',
+          url: details.url,
+        });
+        continue;
+      }
+
+      pending.push(`${requirement.workflowName} (${details.status})`);
+    }
+
+    if (failures.length > 0) {
+      return { outcome: 'terminal_failure', failures };
+    }
+    if (settled.size === requirements.length) {
+      return { outcome: 'success', failures: [] };
+    }
+
+    console.log(`Waiting for same-commit release quality: ${pending.join(', ')}`);
+    await sleepImpl(pollSeconds * 1000);
+  }
+
+  return { outcome: 'timeout', failures: [] };
+}
+
 function appendReleaseGateSummary({ sha, results, error }) {
   if (!process.env.GITHUB_STEP_SUMMARY) {
     return;
@@ -239,9 +362,43 @@ function appendReleaseGateSummary({ sha, results, error }) {
 }
 
 async function main() {
-  const { repo, sha, requirements, timeoutMinutes, pollSeconds } = parseArgs(process.argv.slice(2));
+  const { mode, repo, sha, requirements, timeoutMinutes, pollSeconds } = parseArgs(
+    process.argv.slice(2)
+  );
   const currentRunId = String(process.env.GITHUB_RUN_ID ?? '').trim();
   const timeoutAt = Date.now() + timeoutMinutes * 60 * 1000;
+
+  if (mode === 'watch') {
+    const result = await watchRequirements({
+      repo,
+      sha,
+      requirements,
+      timeoutAt,
+      pollSeconds,
+    });
+
+    if (result.outcome === 'terminal_failure') {
+      for (const failure of result.failures) {
+        console.error(
+          `${failure.workflowName} / ${failure.jobName} concluded "${failure.conclusion}" for ${sha}: ${failure.url}`
+        );
+      }
+      process.exitCode = 2;
+      return;
+    }
+
+    if (result.outcome === 'timeout') {
+      console.log(
+        `Quality watch timed out after ${timeoutMinutes} minutes for ${sha}; the release job's own gate decides.`
+      );
+      process.exitCode = 3;
+      return;
+    }
+
+    console.log(`Quality watch satisfied: all required same-commit evidence is green for ${sha}.`);
+    return;
+  }
+
   const results = [];
 
   try {
@@ -263,7 +420,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
+const isEntryPoint =
+  process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (isEntryPoint) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}
