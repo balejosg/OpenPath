@@ -185,6 +185,11 @@ describe('publish Windows canary workflow contract', () => {
               'openpath-agent-release-v2\n'
             );
           }
+          mkdirSync(path.join(scratch, 'scripts'));
+          writeFileSync(
+            path.join(scratch, SCRIPT_PATH),
+            "else if (arg === '--if-none-active') args.ifNoneActive = true;\n"
+          );
           // A stand-in node records the publish arguments instead of
           // running the target SHA's script.
           const binDir = path.join(scratch, 'bin');
@@ -228,6 +233,69 @@ describe('publish Windows canary workflow contract', () => {
       }
     }
   );
+
+  // The publish script also comes from the target SHA. One that predates the
+  // canary slot latch rejects --if-none-active ("unknown argument"), which made
+  // the 2026-12-10 canary publication of 7f4027b5 fail.
+  test('passes --if-none-active only to a target script that knows it', () => {
+    const workflow = readText(WORKFLOW_PATH);
+    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const template = extractStepRunScript(publish, 'Publish the signed canary release');
+
+    const cases = [
+      { replaceActive: 'false', knowsLatch: true, ok: true, latch: true },
+      { replaceActive: 'false', knowsLatch: false, ok: false, latch: false },
+      { replaceActive: 'true', knowsLatch: false, ok: true, latch: false },
+      { replaceActive: 'true', knowsLatch: true, ok: true, latch: false },
+    ];
+    for (const { replaceActive, knowsLatch, ok, latch } of cases) {
+      const label = `replace_active=${replaceActive} knowsLatch=${String(knowsLatch)}`;
+      const scratch = mkdtempSync(path.join(tmpdir(), 'canary-latch-'));
+      try {
+        mkdirSync(path.join(scratch, 'scripts'));
+        writeFileSync(
+          path.join(scratch, SCRIPT_PATH),
+          knowsLatch
+            ? "else if (arg === '--if-none-active') args.ifNoneActive = true;\n"
+            : "else if (arg === '--publish-only') args.publishOnly = true;\n"
+        );
+        const binDir = path.join(scratch, 'bin');
+        mkdirSync(binDir);
+        writeFileSync(
+          path.join(binDir, 'node'),
+          '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/node-args.txt"\n',
+          { mode: 0o755 }
+        );
+        const env = {
+          ...process.env,
+          PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+          RUNNER_TEMP: scratch,
+          TARGET_SHA: 'a'.repeat(40),
+        };
+        const script = template.replaceAll('${{ inputs.replace_active }}', replaceActive);
+        let output = '';
+        let succeeded = true;
+        try {
+          execFileSync('bash', ['-c', script], { cwd: scratch, env, stdio: 'pipe' });
+        } catch (error) {
+          succeeded = false;
+          output = `${String(error.stdout)}${String(error.stderr)}`;
+        }
+
+        assert.equal(succeeded, ok, label);
+        const argsFile = path.join(scratch, 'node-args.txt');
+        if (!ok) {
+          assert.equal(existsSync(argsFile), false, `${label}: must not publish`);
+          assert.match(output, /replace_active=true/, label);
+          continue;
+        }
+        const args = readFileSync(argsFile, 'utf8').split('\n');
+        assert.equal(args.includes('--if-none-active'), latch, label);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    }
+  });
 
   test('the published signature is the raw openssl output, never base64 text', () => {
     const workflow = readText(WORKFLOW_PATH);

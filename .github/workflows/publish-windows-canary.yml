@@ -175,7 +175,14 @@ jobs:
           if [ -f "$RUNNER_TEMP/canary-bundle-signature.bin" ]; then
             publish_args+=(--bundle-signature-file "$RUNNER_TEMP/canary-bundle-signature.bin")
           fi
+          # The canary slot latch (--if-none-active) is likewise newer than
+          # some targets: an older script rejects it and would replace the
+          # active canary unconditionally, so without replace_active it stops.
           if [ "${{ inputs.replace_active }}" != "true" ]; then
+            if ! grep -q -- "'--if-none-active'" scripts/build-windows-agent-release.mjs; then
+              echo "::error::${TARGET_SHA} predates the canary slot latch (--if-none-active): dispatch again with replace_active=true to replace the active canary on purpose"
+              exit 1
+            fi
             publish_args+=(--if-none-active)
           fi
           node scripts/build-windows-agent-release.mjs "${publish_args[@]}"
