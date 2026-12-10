@@ -290,12 +290,13 @@ Describe "Sse.Coalescer" {
             # Raised on every lost connection.
             $content | Should -Match '\$missedEventsPossible = \$true\s+Write-OpenPathLog "SSE: Connection lost'
 
-            # The next "connected" event lowers it and runs one coalesced update.
+            # The next "connected" event lowers it and runs one coalesced whitelist update
+            # followed by one coalesced canary self-update check.
             $connectedIndex = $content.IndexOf('elseif ($payload -match ''"connected"'')')
             $catchUpIndex = $content.IndexOf('if ($missedEventsPossible) {')
             $connectedIndex | Should -BeGreaterThan -1
             $catchUpIndex | Should -BeGreaterThan $connectedIndex
-            $content | Should -Match 'if \(\$missedEventsPossible\) \{\s+\$missedEventsPossible = \$false\s+Write-OpenPathLog "SSE: Reconnected after an outage - triggering catch-up update"\s+Invoke-DebouncedUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown'
+            $content | Should -Match 'if \(\$missedEventsPossible\) \{\s+\$missedEventsPossible = \$false\s+Write-OpenPathLog "SSE: Reconnected after an outage - triggering catch-up update"\s+Invoke-DebouncedUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown\s+Invoke-DebouncedAgentUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown'
         }
 
         It "Start-SSEListener.ps1 checks once for a canary release at startup" {

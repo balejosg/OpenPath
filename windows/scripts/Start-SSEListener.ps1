@@ -246,8 +246,9 @@ function Start-SSEConnection {
     $sseUrl = Get-SSEUrl -WhitelistUrl $sseConfig.WhitelistUrl
     $machineToken = Get-MachineToken -WhitelistUrl $sseConfig.WhitelistUrl
     $backoff = $sseConfig.ReconnectMin
-    # Set once a connection drops: rule changes published while disconnected (sleep, Wi-Fi
-    # down) were never delivered, so the next successful connect must catch up explicitly.
+    # Set once a connection drops: rule changes and canary releases published while
+    # disconnected (sleep, Wi-Fi down) were never delivered, so the next successful
+    # connect must catch up explicitly.
     $missedEventsPossible = $false
 
     Write-OpenPathLog "SSE listener starting (endpoint: $sseUrl)"
@@ -322,6 +323,7 @@ function Start-SSEConnection {
                             $missedEventsPossible = $false
                             Write-OpenPathLog "SSE: Reconnected after an outage - triggering catch-up update"
                             Invoke-DebouncedUpdate -CooldownSeconds $sseConfig.UpdateCooldown
+                            Invoke-DebouncedAgentUpdate -CooldownSeconds $sseConfig.UpdateCooldown
                         }
                     }
                 }
