@@ -95,8 +95,24 @@ void describe('SSE agent-update-available targeting', { timeout: 60000 }, () => 
     const build = 'e'.repeat(64);
     await agentReleaseRepository.publishRelease(
       { build, ring: 'canary', sourceSha: 'a'.repeat(40), signature: 'stored' },
-      [{ path: 'lib/Alpha.psm1', sha256: 'f'.repeat(64), size: 5, content: Buffer.from('alpha') }]
+      [{ path: 'lib/Alpha.psm1', sha256: 'f'.repeat(64), size: 5, content: Buffer.from('alpha') }],
+      {
+        content: Buffer.from('bundle'),
+        sha256: '0'.repeat(64),
+        size: 6,
+        fileCount: 1,
+        signature: null,
+      }
     );
+    const activeRelease = await agentReleaseRepository.getActiveRelease('canary');
+    assert.ok(activeRelease);
+    assert.strictEqual(activeRelease.build, build);
+    assert.ok(activeRelease.bundle);
+    assert.strictEqual(activeRelease.bundle.sha256, '0'.repeat(64));
+    const storedBundle = await agentReleaseRepository.getReleaseBundle(build);
+    assert.ok(storedBundle);
+    assert.strictEqual(storedBundle.content.toString('utf8'), 'bundle');
+    assert.strictEqual(storedBundle.fileCount, 1);
     const client = connect(canary);
 
     try {

@@ -16,11 +16,22 @@ import { createHash, type KeyObject } from 'node:crypto';
 
 import { and, asc, desc, eq } from 'drizzle-orm';
 
-import { agentReleaseFiles, agentReleases, db, machines, withTransaction } from '../db/index.js';
 import {
+  agentReleaseBundles,
+  agentReleaseFiles,
+  agentReleases,
+  db,
+  machines,
+  withTransaction,
+} from '../db/index.js';
+import {
+  AGENT_RELEASE_BUNDLE_PATH,
+  buildAgentReleaseBundleUrl,
   readAgentReleasePublicKey,
+  verifyAgentReleaseBundleSignature,
   verifyAgentReleaseSignature,
 } from '../lib/agent-release-signature.js';
+import { buildStoredZip } from '../lib/server-asset-windows.js';
 
 export type AgentRing = 'stable' | 'canary';
 
@@ -30,11 +41,21 @@ export interface AgentReleaseManifestFile {
   size: number;
 }
 
+export interface AgentReleaseBundleDescriptor {
+  path: string;
+  url: string;
+  sha256: string;
+  size: number;
+  fileCount: number;
+}
+
 export interface ActiveAgentRelease {
   build: string;
   ring: 'canary';
   sourceSha: string;
   signature: string;
+  bundle?: AgentReleaseBundleDescriptor | undefined;
+  bundleSignature?: string | undefined;
   publishedAt?: string | null | undefined;
   files: AgentReleaseManifestFile[];
 }
@@ -45,6 +66,13 @@ export interface PublishedAgentRelease {
   sourceSha: string;
   fileCount: number;
   publishedAt: string | null;
+  bundle?: {
+    path: string;
+    url: string;
+    sha256: string;
+    size: number;
+    fileCount: number;
+  };
 }
 
 export interface PublishAgentReleaseFileInput {
@@ -53,10 +81,20 @@ export interface PublishAgentReleaseFileInput {
   contentBase64: string;
 }
 
+export interface PublishAgentReleaseBundleInput {
+  path?: string | undefined;
+  url?: string | undefined;
+  sha256: string;
+  size: number;
+  fileCount?: number | undefined;
+}
+
 export interface PublishAgentReleaseInput {
   build?: string | undefined;
   sourceSha: string;
   signature: string;
+  bundleSignature?: string | undefined;
+  bundle?: PublishAgentReleaseBundleInput | undefined;
   ifNoneActive?: boolean | undefined;
   files: PublishAgentReleaseFileInput[];
 }
@@ -67,14 +105,29 @@ export interface AgentReleaseFileRecord {
   size: number;
 }
 
+export interface AgentReleaseBundleRecord {
+  content: Buffer;
+  sha256: string;
+  size: number;
+  fileCount: number;
+}
+
+export interface AgentReleaseBundleWrite extends AgentReleaseBundleRecord {
+  signature: string | null;
+}
+
 export interface AgentReleaseRepository {
   getActiveRelease(ring: AgentRing): Promise<ActiveAgentRelease | null>;
   getMachineRing(hostname: string): Promise<AgentRing | null>;
   listMachineHostnamesByRing(ring: AgentRing): Promise<string[]>;
   getReleaseFile(build: string, path: string): Promise<AgentReleaseFileRecord | null>;
+  getReleaseBundle(build: string): Promise<AgentReleaseBundleRecord | null>;
   publishRelease(
-    release: Omit<ActiveAgentRelease, 'files' | 'ring'> & { ring: AgentRing },
+    release: Omit<ActiveAgentRelease, 'files' | 'ring' | 'bundle' | 'bundleSignature'> & {
+      ring: AgentRing;
+    },
     files: (AgentReleaseManifestFile & { content: Buffer })[],
+    bundle: AgentReleaseBundleWrite,
     options?: { ifNoneActive?: boolean | undefined }
   ): Promise<{ published: boolean }>;
   retireRelease(build: string): Promise<boolean>;
@@ -116,6 +169,7 @@ export function validateAgentReleaseInput(input: PublishAgentReleaseInput):
       ok: true;
       build: string;
       files: (AgentReleaseManifestFile & { content: Buffer })[];
+      bundle: AgentReleaseBundleRecord;
     }
   | { ok: false; error: AgentReleaseError } {
   const sourceSha = input.sourceSha.trim();
@@ -207,7 +261,49 @@ export function validateAgentReleaseInput(input: PublishAgentReleaseInput):
     };
   }
 
-  return { ok: true, build, files };
+  const bundleBody = buildStoredZip(
+    files.map((file) => ({ relativePath: file.path, body: file.content }))
+  );
+  const bundleSha256 = createHash('sha256').update(bundleBody).digest('hex');
+  const bundle: AgentReleaseBundleRecord = {
+    content: bundleBody,
+    sha256: bundleSha256,
+    size: bundleBody.length,
+    fileCount: files.length,
+  };
+
+  if (input.bundle) {
+    const declaredBundleSha = input.bundle.sha256.trim().toLowerCase();
+    if (!SHA256_PATTERN.test(declaredBundleSha)) {
+      return { ok: false, error: { code: 'BAD_REQUEST', message: 'invalid bundle sha256' } };
+    }
+    if (declaredBundleSha !== bundleSha256) {
+      return {
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'bundle sha256 does not match the file set' },
+      };
+    }
+    if (input.bundle.size !== bundle.size) {
+      return {
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'bundle size does not match the file set' },
+      };
+    }
+    if (input.bundle.fileCount !== undefined && input.bundle.fileCount !== files.length) {
+      return {
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'bundle fileCount does not match the file set' },
+      };
+    }
+    if (input.bundle.path !== undefined && input.bundle.path !== AGENT_RELEASE_BUNDLE_PATH) {
+      return { ok: false, error: { code: 'BAD_REQUEST', message: 'invalid bundle path' } };
+    }
+    if (input.bundle.url !== undefined && input.bundle.url !== buildAgentReleaseBundleUrl(build)) {
+      return { ok: false, error: { code: 'BAD_REQUEST', message: 'invalid bundle url' } };
+    }
+  }
+
+  return { ok: true, build, files, bundle };
 }
 
 export const agentReleaseRepository: AgentReleaseRepository = {
@@ -232,11 +328,34 @@ export const agentReleaseRepository: AgentReleaseRepository = {
       .where(eq(agentReleaseFiles.build, release.build))
       .orderBy(asc(agentReleaseFiles.path));
 
+    const [bundle] = await db
+      .select({
+        sha256: agentReleaseBundles.sha256,
+        size: agentReleaseBundles.size,
+        fileCount: agentReleaseBundles.fileCount,
+        signature: agentReleaseBundles.signature,
+      })
+      .from(agentReleaseBundles)
+      .where(eq(agentReleaseBundles.build, release.build))
+      .limit(1);
+
     return {
       build: release.build,
       ring: 'canary',
       sourceSha: release.sourceSha,
       signature: release.signature,
+      ...(bundle
+        ? {
+            bundle: {
+              path: AGENT_RELEASE_BUNDLE_PATH,
+              url: buildAgentReleaseBundleUrl(release.build),
+              sha256: bundle.sha256,
+              size: bundle.size,
+              fileCount: bundle.fileCount,
+            },
+            ...(bundle.signature ? { bundleSignature: bundle.signature } : {}),
+          }
+        : {}),
       publishedAt: release.publishedAt ? release.publishedAt.toISOString() : null,
       files,
     };
@@ -272,7 +391,21 @@ export const agentReleaseRepository: AgentReleaseRepository = {
     return file ?? null;
   },
 
-  async publishRelease(release, files, options = {}) {
+  async getReleaseBundle(build) {
+    const [bundle] = await db
+      .select({
+        content: agentReleaseBundles.content,
+        sha256: agentReleaseBundles.sha256,
+        size: agentReleaseBundles.size,
+        fileCount: agentReleaseBundles.fileCount,
+      })
+      .from(agentReleaseBundles)
+      .where(eq(agentReleaseBundles.build, build))
+      .limit(1);
+    return bundle ?? null;
+  },
+
+  async publishRelease(release, files, bundle, options = {}) {
     return withTransaction(async (tx) => {
       if (options.ifNoneActive) {
         const [existing] = await tx
@@ -311,6 +444,14 @@ export const agentReleaseRepository: AgentReleaseRepository = {
           }))
         );
       }
+      await tx.insert(agentReleaseBundles).values({
+        build: release.build,
+        sha256: bundle.sha256,
+        size: bundle.size,
+        fileCount: bundle.fileCount,
+        signature: bundle.signature,
+        content: bundle.content,
+      });
       return { published: true };
     });
   },
@@ -372,6 +513,35 @@ export async function publishAgentRelease(
     };
   }
 
+  const bundleSignature = input.bundleSignature?.trim() ?? '';
+  if (bundleSignature) {
+    const bundleSignatureValid = verifyAgentReleaseBundleSignature(
+      {
+        ring: 'canary',
+        build: validated.build,
+        sourceSha: input.sourceSha.trim(),
+        files: validated.files,
+        bundle: {
+          path: AGENT_RELEASE_BUNDLE_PATH,
+          url: buildAgentReleaseBundleUrl(validated.build),
+          sha256: validated.bundle.sha256,
+          size: validated.bundle.size,
+        },
+        bundleSignature,
+      },
+      publicKey
+    );
+    if (!bundleSignatureValid) {
+      return {
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'bundle signature does not verify against the agent release public key',
+        },
+      };
+    }
+  }
+
   const publishResult = await repository.publishRelease(
     {
       build: validated.build,
@@ -380,6 +550,13 @@ export async function publishAgentRelease(
       signature: input.signature.trim(),
     },
     validated.files,
+    {
+      content: validated.bundle.content,
+      sha256: validated.bundle.sha256,
+      size: validated.bundle.size,
+      fileCount: validated.bundle.fileCount,
+      signature: bundleSignature || null,
+    },
     { ifNoneActive: input.ifNoneActive === true }
   );
   if (!publishResult.published) {
@@ -400,6 +577,17 @@ export async function publishAgentRelease(
       sourceSha: input.sourceSha.trim(),
       fileCount: validated.files.length,
       publishedAt: new Date().toISOString(),
+      ...(bundleSignature
+        ? {
+            bundle: {
+              path: AGENT_RELEASE_BUNDLE_PATH,
+              url: buildAgentReleaseBundleUrl(validated.build),
+              sha256: validated.bundle.sha256,
+              size: validated.bundle.size,
+              fileCount: validated.bundle.fileCount,
+            },
+          }
+        : {}),
     },
   };
 }
@@ -445,6 +633,20 @@ export async function setMachineAgentRing(
   return { ok: true, data: { hostname: normalizedHostname, ring: ring as AgentRing } };
 }
 
+function parseAgentCapabilities(capabilityHeader: string | undefined): string[] {
+  return (capabilityHeader ?? '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function hasAgentCapability(
+  capabilityHeader: string | undefined,
+  capability: string
+): boolean {
+  return parseAgentCapabilities(capabilityHeader).includes(capability.toLowerCase());
+}
+
 export async function resolveAgentReleaseForMachine(params: {
   hostname: string;
   capabilityHeader?: string | undefined;
@@ -457,11 +659,7 @@ export async function resolveAgentReleaseForMachine(params: {
     }
 > {
   const repository = params.repository ?? agentReleaseRepository;
-  const capabilities = (params.capabilityHeader ?? '')
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
-  if (!capabilities.includes('signed-release-v1')) {
+  if (!hasAgentCapability(params.capabilityHeader, 'signed-release-v1')) {
     return { ring: 'stable' };
   }
 
@@ -502,6 +700,17 @@ export async function getAgentReleaseFile(
   const record = await repository.getReleaseFile(build.trim().toLowerCase(), path);
   if (!record) {
     return { ok: false, error: { code: 'NOT_FOUND', message: 'file not found in the release' } };
+  }
+  return { ok: true, data: record };
+}
+
+export async function getAgentReleaseBundle(
+  build: string,
+  repository: AgentReleaseRepository = agentReleaseRepository
+): Promise<AgentReleaseResult<AgentReleaseBundleRecord>> {
+  const record = await repository.getReleaseBundle(build.trim().toLowerCase());
+  if (!record) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'bundle not found in the release' } };
   }
   return { ok: true, data: record };
 }

@@ -3,9 +3,13 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import {
+  AGENT_RELEASE_BUNDLE_PATH,
+  buildAgentReleaseBundleCanonicalText,
+  buildAgentReleaseBundleUrl,
   buildAgentReleaseCanonicalText,
   parseRsaPublicKeyXml,
   readAgentReleasePublicKey,
+  verifyAgentReleaseBundleSignature,
   verifyAgentReleaseSignature,
 } from '../src/lib/agent-release-signature.js';
 
@@ -69,6 +73,76 @@ await describe('agent release signature', async () => {
     );
     assert.equal(verifyAgentReleaseSignature({ ...release, signature: 'not base64!' }, key), false);
     assert.equal(verifyAgentReleaseSignature({ ...release, signature: '' }, key), false);
+  });
+
+  await test('the v2 canonical text binds the bundle metadata before the file hashes', () => {
+    const bundle = {
+      path: AGENT_RELEASE_BUNDLE_PATH,
+      url: buildAgentReleaseBundleUrl(release.build),
+      sha256: 'c'.repeat(64),
+      size: 12345,
+    };
+
+    assert.equal(
+      buildAgentReleaseBundleCanonicalText({ ...release, bundle }),
+      [
+        'openpath-agent-release-v2',
+        'canary',
+        release.build,
+        release.sourceSha,
+        `bundle\t${bundle.path}\t${bundle.url}\t${bundle.sha256}\t${String(bundle.size)}`,
+        `lib/Alpha.psm1\t${'0'.repeat(64)}`,
+        `lib/Zeta.psm1\t${'1'.repeat(64)}`,
+        `scripts/Run.ps1\t${'2'.repeat(64)}`,
+        '',
+      ].join('\n')
+    );
+  });
+
+  await test('the v2 bundle signature verifies and every bundle field is covered', () => {
+    const key = parseRsaPublicKeyXml(toXml());
+    assert.ok(key);
+    const bundle = {
+      path: AGENT_RELEASE_BUNDLE_PATH,
+      url: buildAgentReleaseBundleUrl(release.build),
+      sha256: 'c'.repeat(64),
+      size: 12345,
+    };
+    const bundleSignature = sign(
+      'sha256',
+      Buffer.from(buildAgentReleaseBundleCanonicalText({ ...release, bundle }), 'utf8'),
+      privateKey
+    ).toString('base64');
+
+    assert.equal(
+      verifyAgentReleaseBundleSignature({ ...release, bundle, bundleSignature }, key),
+      true
+    );
+    assert.equal(
+      verifyAgentReleaseBundleSignature(
+        { ...release, bundle: { ...bundle, sha256: 'd'.repeat(64) }, bundleSignature },
+        key
+      ),
+      false
+    );
+    assert.equal(
+      verifyAgentReleaseBundleSignature(
+        { ...release, bundle: { ...bundle, size: bundle.size + 1 }, bundleSignature },
+        key
+      ),
+      false
+    );
+    assert.equal(
+      verifyAgentReleaseBundleSignature(
+        { ...release, bundle: { ...bundle, url: '/other' }, bundleSignature },
+        key
+      ),
+      false
+    );
+    assert.equal(
+      verifyAgentReleaseBundleSignature({ ...release, bundle, bundleSignature: '' }, key),
+      false
+    );
   });
 
   await test('an unusable XML key is null', () => {

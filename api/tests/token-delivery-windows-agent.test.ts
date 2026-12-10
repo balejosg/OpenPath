@@ -52,6 +52,11 @@ void describe('Windows agent delivery', { timeout: 30000 }, async () => {
       assert.strictEqual(response.status, 401);
     });
 
+    await test('should require machine bearer token for the agent bundle', async () => {
+      const response = await fetch(`${harness.apiUrl}/api/agent/windows/bundle.zip`);
+      assert.strictEqual(response.status, 401);
+    });
+
     await test('should return manifest using server version and file hashes', async () => {
       const response = await fetch(`${harness.apiUrl}/api/agent/windows/manifest`, {
         headers: { Authorization: `Bearer ${machineToken}` },
@@ -109,6 +114,70 @@ void describe('Windows agent delivery', { timeout: 30000 }, async () => {
         .update(first.files.map((file) => `${file.path}\t${file.sha256}\n`).join(''))
         .digest('hex');
       assert.strictEqual(first.build, expected);
+    });
+
+    await test('should serve the stable zip bundle advertised by the manifest', async () => {
+      const manifestResponse = await fetch(`${harness.apiUrl}/api/agent/windows/manifest`, {
+        headers: {
+          Authorization: `Bearer ${machineToken}`,
+          'X-OpenPath-Agent-Capabilities': 'signed-release-v1,agent-bundle-v1',
+        },
+      });
+      assert.strictEqual(manifestResponse.status, 200);
+      const manifest = (await manifestResponse.json()) as {
+        build: string;
+        files: { path: string; sha256: string }[];
+        bundle: { path: string; url: string; sha256: string; size: number; fileCount: number };
+      };
+
+      assert.strictEqual(manifest.bundle.path, '/api/agent/windows/bundle.zip');
+      assert.match(manifest.bundle.url, /\/api\/agent\/windows\/bundle\.zip\?build=[0-9a-f]{64}$/);
+      assert.strictEqual(manifest.bundle.fileCount, manifest.files.length);
+
+      const bundleResponse = await fetch(`${harness.apiUrl}${manifest.bundle.url}`, {
+        headers: { Authorization: `Bearer ${machineToken}` },
+      });
+      assert.strictEqual(bundleResponse.status, 200);
+      assert.match(bundleResponse.headers.get('content-type') ?? '', /application\/zip/);
+      assert.strictEqual(bundleResponse.headers.get('etag'), `"${manifest.bundle.sha256}"`);
+
+      const bundleBytes = Buffer.from(await bundleResponse.arrayBuffer());
+      assert.strictEqual(bundleBytes.length, manifest.bundle.size);
+      assert.strictEqual(
+        createHash('sha256').update(bundleBytes).digest('hex'),
+        manifest.bundle.sha256
+      );
+      const bundleText = bundleBytes.toString('latin1');
+      assert.match(bundleText, /OpenPath\.ps1/);
+      assert.match(bundleText, /runtime\/browser-policy-spec\.json/);
+
+      const cachedResponse = await fetch(`${harness.apiUrl}${manifest.bundle.url}`, {
+        headers: {
+          Authorization: `Bearer ${machineToken}`,
+          'If-None-Match': `"${manifest.bundle.sha256}"`,
+        },
+      });
+      assert.strictEqual(cachedResponse.status, 304);
+      assert.strictEqual(await cachedResponse.text(), '');
+
+      const legacyResponse = await fetch(`${harness.apiUrl}/api/agent/windows/manifest`, {
+        headers: { Authorization: `Bearer ${machineToken}` },
+      });
+      assert.strictEqual(legacyResponse.status, 200);
+      const legacyManifest = (await legacyResponse.json()) as { bundle?: unknown };
+      assert.strictEqual(legacyManifest.bundle, undefined);
+
+      const filePath = manifest.files[0]?.path;
+      assert.ok(filePath);
+      const fileResponse = await fetch(
+        `${harness.apiUrl}/api/agent/windows/files/${filePath
+          .split('/')
+          .map((segment) => encodeURIComponent(segment))
+          .join('/')}?build=${manifest.build}`,
+        { headers: { Authorization: `Bearer ${machineToken}` } }
+      );
+      assert.strictEqual(fileResponse.status, 200);
+      assert.ok((await fileResponse.arrayBuffer()).byteLength > 0);
     });
 
     await test('should download manifest file by relative path', async () => {

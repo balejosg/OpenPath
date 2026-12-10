@@ -131,20 +131,30 @@ jobs:
           name: windows-canary-release-${{ inputs.sha }}
           path: ${{ runner.temp }}/canary-release
 
-      # The signature file stays raw bytes: the publish script base64-encodes
-      # it exactly once and verifies it with the agent's public key first.
-      - name: Sign the canonical release text
+      # The signature files stay raw bytes: the publish script base64-encodes
+      # each exactly once and verifies it with the agent's public key first.
+      # This workflow runs from the dispatch ref, but the payload comes from the
+      # target SHA: a SHA that predates the agent bundle writes no
+      # canonical-bundle.txt, so it is signed only when present.
+      - name: Sign the canonical release texts
         env:
           OPENPATH_AGENT_RELEASE_SIGNING_KEY: ${{ secrets.OPENPATH_AGENT_RELEASE_SIGNING_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           key="$RUNNER_TEMP/canary-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "$OPENPATH_AGENT_RELEASE_SIGNING_KEY" > "$key")
           openssl dgst -sha256 -sign "$key" \
             -out "$RUNNER_TEMP/canary-signature.bin" \
             "$RUNNER_TEMP/canary-release/canonical.txt"
-          rm -f "$key"
+          if [ -f "$RUNNER_TEMP/canary-release/canonical-bundle.txt" ]; then
+            openssl dgst -sha256 -sign "$key" \
+              -out "$RUNNER_TEMP/canary-bundle-signature.bin" \
+              "$RUNNER_TEMP/canary-release/canonical-bundle.txt"
+          else
+            echo "::notice::The target SHA predates the agent bundle; publishing the v1 release only"
+          fi
 
       - name: Publish the signed canary release
         env:
@@ -160,6 +170,11 @@ jobs:
             --signature-file "$RUNNER_TEMP/canary-signature.bin"
             --publish-only
           )
+          # An older target script rejects --bundle-signature-file; a newer one
+          # refuses a bundle without its signature, so the flag follows the file.
+          if [ -f "$RUNNER_TEMP/canary-bundle-signature.bin" ]; then
+            publish_args+=(--bundle-signature-file "$RUNNER_TEMP/canary-bundle-signature.bin")
+          fi
           if [ "${{ inputs.replace_active }}" != "true" ]; then
             publish_args+=(--if-none-active)
           fi

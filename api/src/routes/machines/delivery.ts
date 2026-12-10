@@ -6,6 +6,7 @@ import { config } from '../../config.js';
 import { isAgentReleaseTokenAuthorized } from '../../lib/agent-release-auth.js';
 import { logger } from '../../lib/logger.js';
 import { emitAgentUpdateAvailable } from '../../lib/rule-events.js';
+import { matchesIfNoneMatch } from '../../lib/server-asset-http.js';
 import {
   getActiveAgentRelease,
   publishAgentRelease,
@@ -20,6 +21,7 @@ import {
 import {
   getLinuxAgentManifest,
   getLinuxAgentPackage,
+  getWindowsAgentBundle,
   getWindowsAgentFile,
   getWindowsAgentManifest,
   getWindowsBootstrapBundle,
@@ -44,6 +46,16 @@ const publishAgentReleaseSchema = z.object({
   build: z.string().optional(),
   sourceSha: z.string().min(7).max(64),
   signature: z.string().min(1),
+  bundleSignature: z.string().min(1).optional(),
+  bundle: z
+    .object({
+      path: z.string().max(512).optional(),
+      url: z.string().max(1024).optional(),
+      sha256: z.string().length(64),
+      size: z.number().int().positive(),
+      fileCount: z.number().int().positive().optional(),
+    })
+    .optional(),
   ifNoneActive: z.boolean().optional(),
   files: z
     .array(
@@ -298,6 +310,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
           build: result.data.build,
           generatedAt: result.data.generatedAt,
           files: result.data.files,
+          ...(result.data.bundle ? { bundle: result.data.bundle } : {}),
           ...(result.data.ring === 'canary'
             ? {
                 ring: result.data.ring,
@@ -306,6 +319,43 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
               }
             : {}),
         });
+      }
+    )
+  );
+
+  app.get(
+    '/api/agent/windows/bundle.zip',
+    createRouteHandler(
+      'Error serving Windows agent bundle',
+      sendJsonInternalError,
+      async (req: Request, res: Response): Promise<void> => {
+        const machine = await authenticateMachineToken(req, res);
+        if (!machine) {
+          return;
+        }
+
+        const requestedBuild = typeof req.query.build === 'string' ? req.query.build : undefined;
+        const result = await getWindowsAgentBundle(machine.hostname, {
+          build: requestedBuild,
+          capabilityHeader: getAgentCapabilities(req),
+        });
+        if (!result.ok) {
+          sendMachineServiceError(res, result.error);
+          return;
+        }
+
+        const etag = `"${result.data.sha256}"`;
+        res.setHeader('ETag', etag);
+        res.setHeader(
+          'Cache-Control',
+          requestedBuild ? 'private, max-age=31536000, immutable' : 'private, no-cache'
+        );
+        if (matchesIfNoneMatch(req, etag)) {
+          res.status(304).end();
+          return;
+        }
+
+        res.type('application/zip').send(result.data.body);
       }
     )
   );

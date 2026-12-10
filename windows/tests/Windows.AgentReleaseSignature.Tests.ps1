@@ -41,6 +41,20 @@ BeforeAll {
         }
     }
 
+    function New-TestBundle {
+        param(
+            [string]$Path = '/api/agent/windows/bundle.zip',
+            [string]$Url = '',
+            [string]$Sha256 = ('c' * 64),
+            [long]$Size = 1234
+        )
+
+        if ([string]::IsNullOrWhiteSpace($Url)) {
+            $Url = "${Path}?build=a1b2c3d4"
+        }
+        return [pscustomobject]@{ path = $Path; url = $Url; sha256 = $Sha256; size = $Size }
+    }
+
     function New-TestCanonicalText {
         param([object]$Manifest)
 
@@ -55,6 +69,24 @@ BeforeAll {
         return $text
     }
 
+    function New-TestBundleCanonicalText {
+        param([object]$Manifest)
+
+        $lines = @(
+            $Manifest.files |
+                ForEach-Object { ([string]$_.path) + "`t" + ([string]$_.sha256) } |
+                Sort-Object -CaseSensitive
+        )
+        $bundleLine = 'bundle' + "`t" + [string]$Manifest.bundle.path + "`t" +
+            [string]$Manifest.bundle.url + "`t" + [string]$Manifest.bundle.sha256 + "`t" +
+            [string]$Manifest.bundle.size
+        $text = "openpath-agent-release-v2`n" + [string]$Manifest.ring + "`n" +
+            [string]$Manifest.build + "`n" + [string]$Manifest.sourceSha + "`n" +
+            $bundleLine + "`n"
+        foreach ($line in $lines) { $text += $line + "`n" }
+        return $text
+    }
+
     function New-SignedManifest {
         param(
             [string]$Ring = 'canary',
@@ -63,11 +95,21 @@ BeforeAll {
             [object[]]$Files = @(
                 [pscustomobject]@{ path = 'lib/Alpha.psm1'; sha256 = ('a' * 64) },
                 [pscustomobject]@{ path = 'scripts/Run.ps1'; sha256 = ('b' * 64) }
-            )
+            ),
+            [object]$Bundle = $null
         )
 
         $manifest = New-TestManifest -Ring $Ring -Build $Build -SourceSha $SourceSha -Files $Files
-        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes((New-TestCanonicalText $manifest))
+        if ($null -ne $Bundle) {
+            $manifest | Add-Member -NotePropertyName bundle -NotePropertyValue $Bundle
+        }
+        $canonical = if ($null -ne $Bundle) {
+            New-TestBundleCanonicalText $manifest
+        }
+        else {
+            New-TestCanonicalText $manifest
+        }
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($canonical)
         $manifest.signature = [Convert]::ToBase64String(
             $script:rsa.SignData(
                 $bytes,
@@ -179,6 +221,44 @@ Describe 'Test-OpenPathAgentReleaseSignature' {
             "lib/Alpha.psm1`t" + ('a' * 64) + "`n" +
             "scripts/Run.ps1`t" + ('b' * 64) + "`n"
         )
+    }
+
+    It 'accepts a valid v2 bundle signature' {
+        $manifest = New-SignedManifest -Bundle (New-TestBundle)
+        Test-Signature $manifest | Should -BeTrue
+    }
+
+    It 'covers the bundle path, URL, hash and size in the v2 text' {
+        $manifest = New-TestManifest
+        $manifest | Add-Member -NotePropertyName bundle -NotePropertyValue (New-TestBundle)
+        $text = Get-OpenPathAgentReleaseBundleCanonicalText -Manifest $manifest
+
+        $text | Should -Be (
+            "openpath-agent-release-v2`n" +
+            "canary`n" +
+            "a1b2c3d4`n" +
+            "0123456789abcdef0123456789abcdef01234567`n" +
+            "bundle`t/api/agent/windows/bundle.zip`t/api/agent/windows/bundle.zip?build=a1b2c3d4`t" + ('c' * 64) + "`t1234`n" +
+            "lib/Alpha.psm1`t" + ('a' * 64) + "`n" +
+            "scripts/Run.ps1`t" + ('b' * 64) + "`n"
+        )
+    }
+
+    It 'rejects a v2 manifest when a bundle field changes after signing' -ForEach @(
+        @{ Field = 'sha256'; Value = ('d' * 64) },
+        @{ Field = 'size'; Value = 1235 },
+        @{ Field = 'path'; Value = '/api/agent/windows/other.zip' },
+        @{ Field = 'url'; Value = '/api/agent/windows/bundle.zip?build=ffff' }
+    ) {
+        $manifest = New-SignedManifest -Bundle (New-TestBundle)
+        $manifest.bundle.$Field = $Value
+        Test-Signature $manifest | Should -BeFalse
+    }
+
+    It 'rejects a v1 signature when the manifest advertises a bundle' {
+        $manifest = New-SignedManifest
+        $manifest | Add-Member -NotePropertyName bundle -NotePropertyValue (New-TestBundle)
+        Test-Signature $manifest | Should -BeFalse
     }
 }
 

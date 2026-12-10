@@ -497,6 +497,20 @@ export const agentReleaseFiles = pgTable(
   (table) => [primaryKey({ columns: [table.build, table.path] })]
 );
 
+// One deterministic zip per release. The bytes are stored instead of rebuilt
+// per request so the SHA-256 covered by the v2 signature is exactly what the
+// agent downloads. Older releases keep working through /files/*path.
+export const agentReleaseBundles = pgTable('agent_release_bundles', {
+  build: varchar('build', { length: 64 })
+    .primaryKey()
+    .references(() => agentReleases.build, { onDelete: 'cascade' }),
+  sha256: varchar('sha256', { length: 64 }).notNull(),
+  size: integer('size').notNull(),
+  fileCount: integer('file_count').notNull(),
+  signature: text('signature'),
+  content: bytea('content').notNull(),
+});
+
 // =============================================================================
 // Whitelist Groups Table (Dashboard)
 // =============================================================================
@@ -608,6 +622,8 @@ export type AgentRelease = typeof agentReleases.$inferSelect;
 export type NewAgentRelease = typeof agentReleases.$inferInsert;
 export type AgentReleaseFile = typeof agentReleaseFiles.$inferSelect;
 export type NewAgentReleaseFile = typeof agentReleaseFiles.$inferInsert;
+export type AgentReleaseBundle = typeof agentReleaseBundles.$inferSelect;
+export type NewAgentReleaseBundle = typeof agentReleaseBundles.$inferInsert;
 
 export type WhitelistGroup = typeof whitelistGroups.$inferSelect;
 export type NewWhitelistGroup = typeof whitelistGroups.$inferInsert;

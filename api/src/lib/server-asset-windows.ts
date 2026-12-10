@@ -211,12 +211,17 @@ function uint32(value: number): Buffer {
   return buffer;
 }
 
-function buildStoredZip(entries: { relativePath: string; body: Buffer }[]): Buffer {
+export function buildStoredZip(entries: { relativePath: string; body: Buffer }[]): Buffer {
+  // Ordinal path order makes the bundle byte-for-byte deterministic for one
+  // file set, so the SHA-256 signed in the manifest is reproducible.
+  const sortedEntries = [...entries].sort((left, right) =>
+    left.relativePath < right.relativePath ? -1 : left.relativePath > right.relativePath ? 1 : 0
+  );
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
 
-  for (const entry of entries) {
+  for (const entry of sortedEntries) {
     const name = Buffer.from(entry.relativePath, 'utf8');
     const checksum = crc32(entry.body);
     const localHeader = Buffer.concat([

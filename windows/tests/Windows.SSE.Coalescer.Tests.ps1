@@ -307,6 +307,17 @@ Describe "Sse.Coalescer" {
             $startupIndex | Should -BeGreaterThan -1
             $startupIndex | Should -BeLessThan $connectionIndex
         }
+
+        It "Start-SSEListener.ps1 applies a short jitter when an agent-update-available event starts the update" {
+            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $content = Get-Content $listenerPath -Raw
+
+            $content | Should -Match 'Get-OpenPathSseAgentUpdateJitterMilliseconds'
+            $content | Should -Match 'Start-OpenPathSseSelfUpdateProcess -Jitter'
+            $content | Should -Match 'Start-Sleep -Milliseconds \$jitterMilliseconds'
+            # The startup check stays immediate; only SSE-triggered runs jitter.
+            $content | Should -Match 'Start-OpenPathSseSelfUpdateProcess\s*\r?\n\s*\r?\nStart-SSEConnection'
+        }
     }
 
     # -------------------------------------------------------------------------

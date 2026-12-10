@@ -15,17 +15,26 @@ import {
   setMachineAgentRing,
   validateAgentReleaseInput,
   type ActiveAgentRelease,
+  type AgentReleaseBundleRecord,
+  type AgentReleaseBundleWrite,
   type AgentReleaseFileRecord,
   type AgentReleaseManifestFile,
   type AgentReleaseRepository,
   type AgentRing,
 } from '../src/services/agent-release.service.js';
 import {
+  getWindowsAgentBundle,
   getWindowsAgentFile,
   getWindowsAgentManifest,
 } from '../src/services/machine-agent-delivery.service.js';
 import { sendMachineServiceError } from '../src/routes/machines/helpers.js';
-import { buildAgentReleaseCanonicalText } from '../src/lib/agent-release-signature.js';
+import {
+  buildAgentReleaseBundleCanonicalText,
+  buildAgentReleaseBundleUrl,
+  buildAgentReleaseCanonicalText,
+  AGENT_RELEASE_BUNDLE_PATH,
+} from '../src/lib/agent-release-signature.js';
+import { buildStoredZip } from '../src/lib/server-asset-windows.js';
 import { getAvailablePort } from './test-utils.js';
 
 const noopSeen = (): Promise<void> => Promise.resolve();
@@ -34,6 +43,7 @@ class FakeRepository implements AgentReleaseRepository {
   ring: AgentRing | null = 'stable';
   active: ActiveAgentRelease | null = null;
   files = new Map<string, AgentReleaseFileRecord>();
+  bundles = new Map<string, AgentReleaseBundleWrite>();
 
   getActiveRelease(): Promise<ActiveAgentRelease | null> {
     return Promise.resolve(this.active);
@@ -51,9 +61,25 @@ class FakeRepository implements AgentReleaseRepository {
     return Promise.resolve(this.files.get(`${build}:${path}`) ?? null);
   }
 
+  getReleaseBundle(build: string): Promise<AgentReleaseBundleRecord | null> {
+    const bundle = this.bundles.get(build);
+    if (!bundle) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve({
+      content: bundle.content,
+      sha256: bundle.sha256,
+      size: bundle.size,
+      fileCount: bundle.fileCount,
+    });
+  }
+
   publishRelease(
-    release: Omit<ActiveAgentRelease, 'files' | 'ring'> & { ring: AgentRing },
+    release: Omit<ActiveAgentRelease, 'files' | 'ring' | 'bundle' | 'bundleSignature'> & {
+      ring: AgentRing;
+    },
     files: (AgentReleaseManifestFile & { content: Buffer })[],
+    bundle: AgentReleaseBundleWrite,
     options: { ifNoneActive?: boolean | undefined } = {}
   ): Promise<{ published: boolean }> {
     if (options.ifNoneActive && this.active !== null) {
@@ -64,9 +90,22 @@ class FakeRepository implements AgentReleaseRepository {
       ring: 'canary',
       sourceSha: release.sourceSha,
       signature: release.signature,
+      ...(bundle.signature
+        ? {
+            bundle: {
+              path: AGENT_RELEASE_BUNDLE_PATH,
+              url: buildAgentReleaseBundleUrl(release.build),
+              sha256: bundle.sha256,
+              size: bundle.size,
+              fileCount: bundle.fileCount,
+            },
+            bundleSignature: bundle.signature,
+          }
+        : {}),
       publishedAt: new Date().toISOString(),
       files: files.map((file) => ({ path: file.path, sha256: file.sha256, size: file.size })),
     };
+    this.bundles.set(release.build, bundle);
     for (const file of files) {
       this.files.set(`${release.build}:${file.path}`, {
         content: file.content,
@@ -107,7 +146,9 @@ const SOURCE_SHA = '0123456789abcdef0123456789abcdef01234567';
 const { privateKey: testPrivateKey, publicKey: testPublicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
 });
-const { publicKey: otherPublicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const { privateKey: otherPrivateKey, publicKey: otherPublicKey } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+});
 
 function signRelease(
   files: { path: string; sha256: string }[],
@@ -118,6 +159,46 @@ function signRelease(
     build: computeAgentBuild(files),
     sourceSha: SOURCE_SHA,
     files,
+  });
+  return sign('sha256', Buffer.from(canonical, 'utf8'), privateKey).toString('base64');
+}
+
+function fixtureBundle(files: { path: string; sha256: string; contentBase64: string }[]): {
+  path: string;
+  url: string;
+  sha256: string;
+  size: number;
+  fileCount: number;
+  content: Buffer;
+} {
+  const content = buildStoredZip(
+    files.map((file) => ({
+      relativePath: file.path,
+      body: Buffer.from(file.contentBase64, 'base64'),
+    }))
+  );
+  const build = computeAgentBuild(files);
+  return {
+    path: AGENT_RELEASE_BUNDLE_PATH,
+    url: buildAgentReleaseBundleUrl(build),
+    sha256: createHash('sha256').update(content).digest('hex'),
+    size: content.length,
+    fileCount: files.length,
+    content,
+  };
+}
+
+function signBundleRelease(
+  files: { path: string; sha256: string }[],
+  bundle: { path: string; url: string; sha256: string; size: number },
+  privateKey: KeyObject = testPrivateKey
+): string {
+  const canonical = buildAgentReleaseBundleCanonicalText({
+    ring: 'canary',
+    build: computeAgentBuild(files),
+    sourceSha: SOURCE_SHA,
+    files,
+    bundle,
   });
   return sign('sha256', Buffer.from(canonical, 'utf8'), privateKey).toString('base64');
 }
@@ -213,6 +294,140 @@ await describe('canary agent releases', { concurrency: false }, async () => {
       manifest.data.files.map((file) => file.path),
       ['lib/Alpha.psm1', 'scripts/Run.ps1']
     );
+  });
+
+  await test('a canary machine that advertises bundle support gets the signed zip metadata', async () => {
+    const repository = new FakeRepository();
+    repository.ring = 'canary';
+    const files = fixtureFiles();
+    const bundle = fixtureBundle(files);
+    const bundleSignature = signBundleRelease(files, bundle);
+    const published = await publishAgentRelease(
+      {
+        sourceSha: SOURCE_SHA,
+        signature: signRelease(files),
+        bundleSignature,
+        bundle,
+        files,
+      },
+      repository,
+      { publicKey: testPublicKey }
+    );
+    assert.ok(published.ok);
+
+    const bundleManifest = await getWindowsAgentManifest('pc-canary', {
+      capabilityHeader: 'signed-release-v1,agent-bundle-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(bundleManifest.ok);
+    assert.equal(bundleManifest.data.ring, 'canary');
+    assert.equal(bundleManifest.data.signature, bundleSignature);
+    assert.deepEqual(bundleManifest.data.bundle, {
+      path: AGENT_RELEASE_BUNDLE_PATH,
+      url: buildAgentReleaseBundleUrl(published.data.build),
+      sha256: bundle.sha256,
+      size: bundle.size,
+      fileCount: files.length,
+    });
+
+    const legacyManifest = await getWindowsAgentManifest('pc-canary', {
+      capabilityHeader: 'signed-release-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(legacyManifest.ok);
+    assert.equal(legacyManifest.data.bundle, undefined);
+    assert.equal(legacyManifest.data.signature, signRelease(files));
+
+    const served = await getWindowsAgentBundle('pc-canary', {
+      build: published.data.build,
+      capabilityHeader: 'signed-release-v1,agent-bundle-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(served.ok);
+    assert.equal(createHash('sha256').update(served.data.body).digest('hex'), bundle.sha256);
+    assert.equal(served.data.size, bundle.size);
+
+    const stale = await getWindowsAgentBundle('pc-canary', {
+      build: 'f'.repeat(64),
+      capabilityHeader: 'signed-release-v1,agent-bundle-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.error.code, 'CONFLICT');
+  });
+
+  await test('a bundle hash or signature that does not match is rejected at publish', async () => {
+    const repository = new FakeRepository();
+    const files = fixtureFiles();
+    const bundle = fixtureBundle(files);
+    const wrongHash = await publishAgentRelease(
+      {
+        sourceSha: SOURCE_SHA,
+        signature: signRelease(files),
+        bundleSignature: signBundleRelease(files, bundle),
+        bundle: { ...bundle, sha256: 'f'.repeat(64) },
+        files,
+      },
+      repository,
+      { publicKey: testPublicKey }
+    );
+    assert.equal(wrongHash.ok, false);
+    assert.equal(wrongHash.error.code, 'BAD_REQUEST');
+    assert.match(wrongHash.error.message, /bundle sha256/);
+
+    const badSignature = await publishAgentRelease(
+      {
+        sourceSha: SOURCE_SHA,
+        signature: signRelease(files),
+        bundleSignature: signBundleRelease(files, bundle, otherPrivateKey),
+        bundle,
+        files,
+      },
+      repository,
+      { publicKey: testPublicKey }
+    );
+    assert.equal(badSignature.ok, false);
+    assert.equal(badSignature.error.code, 'BAD_REQUEST');
+    assert.match(badSignature.error.message, /bundle signature/);
+    assert.equal(repository.active, null);
+  });
+
+  await test('the stable manifest advertises a reproducible bundle and the files endpoint keeps working', async () => {
+    const repository = new FakeRepository();
+    repository.ring = 'stable';
+    const manifest = await getWindowsAgentManifest('pc-stable', {
+      capabilityHeader: 'signed-release-v1,agent-bundle-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(manifest.ok);
+    assert.ok(manifest.data.bundle);
+    assert.equal(manifest.data.bundle.path, AGENT_RELEASE_BUNDLE_PATH);
+    assert.match(manifest.data.bundle.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(manifest.data.bundle.size > 0);
+
+    const bundle = await getWindowsAgentBundle('pc-stable', {
+      build: manifest.data.build,
+      capabilityHeader: 'signed-release-v1,agent-bundle-v1',
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(bundle.ok);
+    assert.equal(bundle.data.sha256, manifest.data.bundle.sha256);
+    assert.equal(bundle.data.size, manifest.data.bundle.size);
+    assert.equal(bundle.data.body.subarray(0, 2).toString('utf8'), 'PK');
+
+    const file = await getWindowsAgentFile('pc-stable', 'OpenPath.ps1', {
+      build: manifest.data.build,
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(file.ok);
+    assert.ok(file.data.body.length > 0);
   });
 
   await test('a canary machine without an active release gets stable', async () => {
@@ -442,6 +657,7 @@ await describe('canary agent releases', { concurrency: false }, async () => {
 
   await test('release validation rejects every malformed input branch', () => {
     const validFile = fileInput('lib/Alpha.psm1', 'alpha');
+    const validBundle = fixtureBundle([validFile]);
     const cases: {
       input: Parameters<typeof validateAgentReleaseInput>[0];
       message: RegExp;
@@ -523,6 +739,60 @@ await describe('canary agent releases', { concurrency: false }, async () => {
           build: 'f'.repeat(64),
         },
         message: /declared build does not match/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { sha256: 'zz', size: 10 },
+        },
+        message: /invalid bundle sha256/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { sha256: 'f'.repeat(64), size: 10 },
+        },
+        message: /bundle sha256 does not match/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { ...validBundle, path: '/elsewhere' },
+        },
+        message: /invalid bundle path/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { ...validBundle, url: '/elsewhere' },
+        },
+        message: /invalid bundle url/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { ...validBundle, fileCount: 2 },
+        },
+        message: /bundle fileCount/,
+      },
+      {
+        input: {
+          sourceSha: SOURCE_SHA,
+          signature: 'sig',
+          files: [validFile],
+          bundle: { ...validBundle, size: validBundle.size + 1 },
+        },
+        message: /bundle size does not match/,
       },
     ];
 

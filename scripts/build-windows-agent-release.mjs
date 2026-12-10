@@ -6,19 +6,23 @@
  * serves, so a canary converges on exactly the file set a stable release would
  * publish. The script writes:
  *
- *   <out>/files.json         [{ path, sha256, size, contentBase64 }]
- *   <out>/canonical.txt      the exact RSA/SHA-256 signed text
- *   <out>/publication.json   the POST body for /api/agent/windows/releases
- *   <out>/meta.json          build, sourceSha, fileCount
+ *   <out>/files.json           [{ path, sha256, size, contentBase64 }]
+ *   <out>/agent-files.zip      deterministic complete file-set bundle
+ *   <out>/canonical.txt        the exact RSA/SHA-256 signed v1 text
+ *   <out>/canonical-bundle.txt the exact v2 text that also covers the bundle
+ *   <out>/publication.json     the POST body for /api/agent/windows/releases
+ *   <out>/meta.json            build, sourceSha, fileCount, bundle
  *
  * Signing happens outside this script, in a protected GitHub environment. The
- * signature file is the RAW signature (`openssl dgst -out`), never base64 text:
- * this script base64-encodes it exactly once, and verifies it against the
- * agent's committed public key before anything is published.
+ * signature files are the RAW signatures (`openssl dgst -out`), never base64
+ * text: this script base64-encodes each exactly once and verifies both against
+ * the agent's committed public key before anything is published.
  *
  *   openssl dgst -sha256 -sign key.pem -out signature.bin <out>/canonical.txt
+ *   openssl dgst -sha256 -sign key.pem -out bundle-signature.bin <out>/canonical-bundle.txt
  *   node scripts/build-windows-agent-release.mjs --sha <commit> --out <out> \
- *     --signature-file signature.bin --publish-only
+ *     --signature-file signature.bin --bundle-signature-file bundle-signature.bin \
+ *     --publish-only
  *
  * The browser release entries (the AMO-signed Firefox release and its metadata)
  * must be present, so a canary carries the same browser release as stable; a
@@ -50,6 +54,26 @@ export const AGENT_RELEASE_PUBLIC_KEY_PATH = path.join(
   'lib',
   'agent-release-public-key.xml'
 );
+export const AGENT_RELEASE_BUNDLE_CANONICAL_HEADER = 'openpath-agent-release-v2';
+export const AGENT_RELEASE_BUNDLE_PATH = '/api/agent/windows/bundle.zip';
+
+export function buildAgentReleaseBundleUrl(build) {
+  return `${AGENT_RELEASE_BUNDLE_PATH}?build=${encodeURIComponent(build)}`;
+}
+
+export function buildBundleCanonicalText(files, build, sourceSha, bundle) {
+  const sorted = [...files].sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  );
+  const bundleLine = ['bundle', bundle.path, bundle.url, bundle.sha256, String(bundle.size)].join(
+    '\t'
+  );
+  let text = `${AGENT_RELEASE_BUNDLE_CANONICAL_HEADER}\ncanary\n${build}\n${sourceSha}\n${bundleLine}\n`;
+  for (const file of sorted) {
+    text += `${file.path}\t${file.sha256}\n`;
+  }
+  return text;
+}
 
 function fail(message) {
   console.error(`[build-windows-agent-release] ${message}`);
@@ -61,6 +85,7 @@ function parseArgs(argv) {
     sha: '',
     out: '',
     signatureFile: '',
+    bundleSignatureFile: '',
     publish: false,
     publishOnly: false,
     omitChromiumManaged: false,
@@ -71,6 +96,7 @@ function parseArgs(argv) {
     if (arg === '--sha') args.sha = argv[++index] ?? '';
     else if (arg === '--out') args.out = argv[++index] ?? '';
     else if (arg === '--signature-file') args.signatureFile = argv[++index] ?? '';
+    else if (arg === '--bundle-signature-file') args.bundleSignatureFile = argv[++index] ?? '';
     else if (arg === '--publish') args.publish = true;
     else if (arg === '--publish-only') args.publishOnly = true;
     else if (arg === '--omit-chromium-managed') args.omitChromiumManaged = true;
@@ -173,6 +199,26 @@ export function verifyPublicationSignature(publication, publicKeyXml) {
   return verify('sha256', Buffer.from(canonical, 'utf8'), publicKey, signature);
 }
 
+/** Verifies the v2 signature that also covers the deterministic zip bundle. */
+export function verifyPublicationBundleSignature(publication, publicKeyXml) {
+  if (!publication.bundle) {
+    return false;
+  }
+  const publicKey = parsePublicKeyXml(publicKeyXml);
+  const signature = Buffer.from(String(publication.bundleSignature ?? ''), 'base64');
+  const modulusBytes = Math.ceil((publicKey.asymmetricKeyDetails?.modulusLength ?? 0) / 8);
+  if (signature.length !== modulusBytes) {
+    return false;
+  }
+  const canonical = buildBundleCanonicalText(
+    publication.files,
+    publication.build,
+    publication.sourceSha,
+    publication.bundle
+  );
+  return verify('sha256', Buffer.from(canonical, 'utf8'), publicKey, signature);
+}
+
 /** Fails unless every required browser release entry is in the file set. */
 export function assertBrowserReleaseEntries(files, { omitChromiumManaged }) {
   const present = new Set(files.map((file) => file.path));
@@ -203,7 +249,13 @@ async function loadManifestBuilder() {
   return import(modulePath);
 }
 
-async function publishPreparedRelease({ out, expectedSha, signatureFile, ifNoneActive = false }) {
+async function publishPreparedRelease({
+  out,
+  expectedSha,
+  signatureFile,
+  bundleSignatureFile,
+  ifNoneActive = false,
+}) {
   const publicationPath = path.join(out, 'publication.json');
   if (!fs.existsSync(publicationPath)) {
     fail(`prepared release not found: ${publicationPath}`);
@@ -215,6 +267,9 @@ async function publishPreparedRelease({ out, expectedSha, signatureFile, ifNoneA
   if (signatureFile) {
     publication.signature = readSignatureBase64(signatureFile);
   }
+  if (bundleSignatureFile) {
+    publication.bundleSignature = readSignatureBase64(bundleSignatureFile);
+  }
   if (!publication.signature) {
     fail('the prepared release has no signature');
   }
@@ -225,6 +280,22 @@ async function publishPreparedRelease({ out, expectedSha, signatureFile, ifNoneA
       'the signature does not verify against windows/lib/agent-release-public-key.xml; ' +
         'pass the raw openssl signature file and check that the signing key matches the agent key'
     );
+  }
+  if (publication.bundle) {
+    if (!publication.bundleSignature) {
+      fail('the prepared release has a bundle but no bundle signature');
+    }
+    if (
+      !verifyPublicationBundleSignature(
+        publication,
+        fs.readFileSync(AGENT_RELEASE_PUBLIC_KEY_PATH, 'utf8')
+      )
+    ) {
+      fail(
+        'the bundle signature does not verify against the agent release public key; ' +
+          'sign canonical-bundle.txt with the same key and pass --bundle-signature-file'
+      );
+    }
   }
 
   const apiUrl = (process.env.OPENPATH_API_URL ?? '').trim().replace(/\/+$/, '');
@@ -272,6 +343,7 @@ async function main() {
       out: args.out,
       expectedSha: args.sha.trim(),
       signatureFile: args.signatureFile,
+      bundleSignatureFile: args.bundleSignatureFile,
       ifNoneActive: args.ifNoneActive,
     });
     return;
@@ -284,7 +356,7 @@ async function main() {
   assertCleanWorkingTree();
 
   setArtifactRoots();
-  const { buildWindowsAgentFileManifest } = await loadManifestBuilder();
+  const { buildWindowsAgentFileManifest, buildStoredZip } = await loadManifestBuilder();
   const manifest = buildWindowsAgentFileManifest();
   if (manifest.length === 0) {
     fail('the Windows agent file set is empty');
@@ -309,6 +381,23 @@ async function main() {
   const build = computeBuild(files);
   const canonical = buildCanonicalText(files, build, args.sha.trim());
 
+  // One deterministic zip carries the complete file set. The API stores these
+  // exact bytes, so the hash signed below is the hash the agent downloads.
+  const bundleBody = buildStoredZip(
+    files.map((file) => ({
+      relativePath: file.path,
+      body: Buffer.from(file.contentBase64, 'base64'),
+    }))
+  );
+  const bundle = {
+    path: AGENT_RELEASE_BUNDLE_PATH,
+    url: buildAgentReleaseBundleUrl(build),
+    sha256: createHash('sha256').update(bundleBody).digest('hex'),
+    size: bundleBody.length,
+    fileCount: files.length,
+  };
+  const canonicalBundle = buildBundleCanonicalText(files, build, args.sha.trim(), bundle);
+
   let browserRelease;
   try {
     browserRelease = assertBrowserReleaseEntries(files, {
@@ -325,14 +414,21 @@ async function main() {
   }
 
   const signature = args.signatureFile ? readSignatureBase64(args.signatureFile) : '';
+  const bundleSignature = args.bundleSignatureFile
+    ? readSignatureBase64(args.bundleSignatureFile)
+    : '';
 
   fs.mkdirSync(args.out, { recursive: true });
   fs.writeFileSync(path.join(args.out, 'files.json'), JSON.stringify(files), 'utf8');
   fs.writeFileSync(path.join(args.out, 'canonical.txt'), canonical, 'utf8');
+  fs.writeFileSync(path.join(args.out, 'canonical-bundle.txt'), canonicalBundle, 'utf8');
+  fs.writeFileSync(path.join(args.out, 'agent-files.zip'), bundleBody);
   const publication = {
     build,
     sourceSha: args.sha.trim(),
     signature,
+    bundleSignature,
+    bundle,
     files: files.map((file) => ({
       path: file.path,
       sha256: file.sha256,
@@ -347,6 +443,7 @@ async function main() {
         build,
         sourceSha: args.sha.trim(),
         fileCount: files.length,
+        bundle,
         browserRelease: browserRelease.required,
         omitted: browserRelease.omitted,
       },
@@ -358,14 +455,19 @@ async function main() {
 
   console.log(`build=${build}`);
   console.log(`files=${String(files.length)}`);
+  console.log(`bundleSha256=${bundle.sha256}`);
+  console.log(`bundleSize=${String(bundle.size)}`);
   console.log(`canonical=${path.join(args.out, 'canonical.txt')}`);
+  console.log(`canonicalBundle=${path.join(args.out, 'canonical-bundle.txt')}`);
 
   if (args.publish) {
     if (!signature) fail('--publish requires --signature-file');
+    if (!bundleSignature) fail('--publish requires --bundle-signature-file');
     await publishPreparedRelease({
       out: args.out,
       expectedSha: args.sha.trim(),
       signatureFile: args.signatureFile,
+      bundleSignatureFile: args.bundleSignatureFile,
       ifNoneActive: args.ifNoneActive,
     });
   } else {

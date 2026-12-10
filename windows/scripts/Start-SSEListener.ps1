@@ -174,6 +174,19 @@ function Start-OpenPathSseUpdateProcess {
     }
 }
 
+function Get-OpenPathSseAgentUpdateJitterMilliseconds {
+    <#
+    .SYNOPSIS
+        Returns a short jitter so a classroom does not start every update at once
+    #>
+    param([int]$MaximumMilliseconds = 5000)
+
+    if ($MaximumMilliseconds -le 0) {
+        return 0
+    }
+    return Get-Random -Minimum 0 -Maximum ($MaximumMilliseconds + 1)
+}
+
 function Start-OpenPathSseSelfUpdateProcess {
     <#
     .SYNOPSIS
@@ -186,12 +199,27 @@ function Start-OpenPathSseSelfUpdateProcess {
         it downloads is pinned to the manifest build by the update code.
     #>
     param(
-        [int]$DelaySeconds = 0
+        [int]$DelaySeconds = 0,
+        [switch]$Jitter,
+        [int]$JitterMilliseconds = -1
     )
 
     if ($DelaySeconds -gt 0) {
         Write-OpenPathLog "SSE: Waiting ${DelaySeconds}s before starting canary self-update"
         Start-Sleep -Seconds $DelaySeconds
+    }
+
+    if ($Jitter -or $JitterMilliseconds -ge 0) {
+        $jitterMilliseconds = if ($JitterMilliseconds -ge 0) {
+            $JitterMilliseconds
+        }
+        else {
+            Get-OpenPathSseAgentUpdateJitterMilliseconds
+        }
+        if ($jitterMilliseconds -gt 0) {
+            Write-OpenPathLog "SSE: Waiting ${jitterMilliseconds}ms of update jitter"
+            Start-Sleep -Milliseconds $jitterMilliseconds
+        }
     }
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -217,12 +245,12 @@ function Invoke-DebouncedAgentUpdate {
     $deferAction = {
         param([int]$DelaySeconds, [scriptblock]$UpdateAction)
         Write-OpenPathLog "SSE: Queuing canary self-update in ${DelaySeconds}s"
-        Start-OpenPathSseSelfUpdateProcess -DelaySeconds $DelaySeconds
+        Start-OpenPathSseSelfUpdateProcess -DelaySeconds $DelaySeconds -Jitter
     }
 
     $script:SseAgentUpdateCoalescerState = Invoke-SseCoalescerUpdate `
         -State $script:SseAgentUpdateCoalescerState `
-        -UpdateAction { Start-OpenPathSseSelfUpdateProcess } `
+        -UpdateAction { Start-OpenPathSseSelfUpdateProcess -Jitter } `
         -CooldownSeconds $CooldownSeconds `
         -DeferAction $deferAction
 }

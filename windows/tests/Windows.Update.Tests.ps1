@@ -5325,7 +5325,7 @@ Describe "Canary self-update" {
             $result = Invoke-OpenPathAgentSelfUpdate -Silent
 
             $result.Success | Should -BeTrue
-            $script:Captured.ManifestHeaders['X-OpenPath-Agent-Capabilities'] | Should -Be 'signed-release-v1'
+            $script:Captured.ManifestHeaders['X-OpenPath-Agent-Capabilities'] | Should -Be 'signed-release-v1,agent-bundle-v1'
             $script:Captured.FileUris.Count | Should -Be 1
             $script:Captured.FileUris[0] | Should -Match ([regex]::Escape('?build=build-new'))
         }
@@ -5629,6 +5629,609 @@ Describe "Canary self-update" {
             $record = New-Object System.Management.Automation.ErrorRecord($exception, 'test', 'NotSpecified', $null)
 
             Get-OpenPathAgentUpdateHttpStatusCode -ErrorRecord $record | Should -Be 409
+        }
+    }
+}
+
+Describe "Self-update zip bundle" {
+    BeforeAll {
+        Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Common.psm1") -Force -Global
+
+        function New-UpdateTestBundle {
+            param(
+                [Parameter(Mandatory = $true)][string]$Path,
+                [Parameter(Mandatory = $true)][string]$SourceRoot,
+                [Parameter(Mandatory = $true)][string[]]$EntryPaths,
+                [hashtable]$ExtraEntries = @{}
+            )
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+            $archive = [System.IO.Compression.ZipFile]::Open($Path, 'Create')
+            try {
+                foreach ($relativePath in $EntryPaths) {
+                    $absolutePath = Join-Path $SourceRoot ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+                    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $absolutePath, $relativePath)
+                }
+                foreach ($name in $ExtraEntries.Keys) {
+                    $entry = $archive.CreateEntry([string]$name)
+                    $stream = $entry.Open()
+                    try {
+                        $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$ExtraEntries[$name])
+                        $stream.Write($bytes, 0, $bytes.Length)
+                    }
+                    finally {
+                        $stream.Dispose()
+                    }
+                }
+            }
+            finally {
+                $archive.Dispose()
+            }
+
+            $item = Get-Item -LiteralPath $Path
+            return [PSCustomObject]@{
+                Path      = $Path
+                Sha256    = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+                Size      = $item.Length
+                FileCount = $EntryPaths.Count
+            }
+        }
+
+        function New-UpdateTestManifestFiles {
+            param(
+                [Parameter(Mandatory = $true)][string]$SourceRoot,
+                [Parameter(Mandatory = $true)][string[]]$EntryPaths
+            )
+
+            $files = foreach ($relativePath in $EntryPaths) {
+                $absolutePath = Join-Path $SourceRoot ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+                $item = Get-Item -LiteralPath $absolutePath
+                [PSCustomObject]@{
+                    path   = $relativePath
+                    sha256 = (Get-FileHash -LiteralPath $absolutePath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    size   = $item.Length
+                }
+            }
+            return @($files)
+        }
+
+        function New-UpdateTestBundleManifest {
+            param(
+                [Parameter(Mandatory = $true)][object]$Bundle,
+                [Parameter(Mandatory = $true)][object[]]$Files,
+                [string]$Version = '9.9.9',
+                [string]$Build = 'build-bundle'
+            )
+
+            return [PSCustomObject]@{
+                version = $Version
+                build   = $Build
+                files   = $Files
+                bundle  = [PSCustomObject]@{
+                    path      = '/api/agent/windows/bundle.zip'
+                    url       = "/api/agent/windows/bundle.zip?build=$Build"
+                    sha256    = $Bundle.Sha256
+                    size      = $Bundle.Size
+                    fileCount = $Bundle.FileCount
+                }
+            }
+        }
+    }
+
+    It "downloads one bundle and installs every manifest file without a per-file request" {
+        $root = Join-Path $TestDrive ('bundle-install-' + [guid]::NewGuid().ToString('N'))
+        $stagedRoot = Join-Path $TestDrive ('bundle-staged-' + [guid]::NewGuid().ToString('N'))
+        $destination = Join-Path $root 'lib/existing.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+        New-Item -ItemType Directory -Path (Join-Path $stagedRoot 'lib') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $stagedRoot 'lib/existing.ps1') -Value 'Write-Output "new"' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $stagedRoot 'lib/new.ps1') -Value 'Write-Output "brand-new"' -Encoding ASCII
+        $entryPaths = @('lib/existing.ps1', 'lib/new.ps1')
+        $bundlePath = Join-Path $TestDrive ('bundle-' + [guid]::NewGuid().ToString('N') + '.zip')
+        $bundle = New-UpdateTestBundle -Path $bundlePath -SourceRoot $stagedRoot -EntryPaths $entryPaths
+        $files = New-UpdateTestManifestFiles -SourceRoot $stagedRoot -EntryPaths $entryPaths
+        $manifest = New-UpdateTestBundleManifest -Bundle $bundle -Files $files
+
+        InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; BundlePath = $bundlePath } {
+            $script:OpenPathRoot = $Root
+            $script:TestManifest = $Manifest
+            $script:TestBundlePath = $BundlePath
+            $script:Captured = @{ Requests = @() }
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{
+                    apiUrl       = 'https://api.test'
+                    whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                    version      = '9.9.8'
+                    agentBuild   = 'build-old'
+                }
+            }
+            Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+            Mock Invoke-RestMethod { $script:TestManifest }
+            Mock Invoke-WebRequest {
+                param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                $script:Captured.Requests += $Uri
+                if ($Uri -match 'bundle\.zip') {
+                    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestBundlePath -Destination $OutFile -Force
+                    return
+                }
+                throw "unexpected per-file request: $Uri"
+            }
+            Mock Write-OpenPathLog { }
+            Mock Set-OpenPathConfig { }
+            Mock Save-OpenPathIntegrityBackup { }
+            Mock New-OpenPathIntegrityBaseline { }
+            Mock Restore-OpenPathProtectedMode { }
+            Mock Send-OpenPathHealthReport { }
+            Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+            foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                }
+            }
+            Mock Register-OpenPathTask { }
+            Mock Enable-OpenPathTask { }
+            Mock Start-OpenPathTask { }
+
+            $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+            $result.Success | Should -BeTrue
+            $result.Updated | Should -BeTrue
+            $script:Captured.Requests.Count | Should -Be 1
+            $script:Captured.Requests[0] | Should -Match ([regex]::Escape('/api/agent/windows/bundle.zip?build=build-bundle'))
+            (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+            (Get-Content -LiteralPath (Join-Path $Root 'lib/new.ps1') -Raw).Trim() | Should -Be 'Write-Output "brand-new"'
+        }
+    }
+
+    It "falls back to the per-file endpoint when the bundle SHA-256 does not match the manifest" {
+        $root = Join-Path $TestDrive ('bundle-hash-' + [guid]::NewGuid().ToString('N'))
+        $stagedRoot = Join-Path $TestDrive ('bundle-hash-staged-' + [guid]::NewGuid().ToString('N'))
+        $destination = Join-Path $root 'lib/existing.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+        New-Item -ItemType Directory -Path (Join-Path $stagedRoot 'lib') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $stagedRoot 'lib/existing.ps1') -Value 'Write-Output "new"' -Encoding ASCII
+        $entryPaths = @('lib/existing.ps1')
+        $bundlePath = Join-Path $TestDrive ('bundle-hash-' + [guid]::NewGuid().ToString('N') + '.zip')
+        $bundle = New-UpdateTestBundle -Path $bundlePath -SourceRoot $stagedRoot -EntryPaths $entryPaths
+        $files = New-UpdateTestManifestFiles -SourceRoot $stagedRoot -EntryPaths $entryPaths
+        $manifest = New-UpdateTestBundleManifest -Bundle $bundle -Files $files
+        $manifest.bundle.sha256 = ('f' * 64)
+
+        InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; BundlePath = $bundlePath; StagedSource = (Join-Path $stagedRoot 'lib/existing.ps1') } {
+            $script:OpenPathRoot = $Root
+            $script:TestManifest = $Manifest
+            $script:TestBundlePath = $BundlePath
+            $script:TestStagedSource = $StagedSource
+            $script:Captured = @{ Requests = @(); Logs = @() }
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{
+                    apiUrl       = 'https://api.test'
+                    whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                    version      = '9.9.8'
+                    agentBuild   = 'build-old'
+                }
+            }
+            Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+            Mock Invoke-RestMethod { $script:TestManifest }
+            Mock Invoke-WebRequest {
+                param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                $script:Captured.Requests += $Uri
+                $source = if ($Uri -match 'bundle\.zip') { $script:TestBundlePath } else { $script:TestStagedSource }
+                Microsoft.PowerShell.Management\Copy-Item -LiteralPath $source -Destination $OutFile -Force
+            }
+            Mock Write-OpenPathLog { param($Message, $Level) $script:Captured.Logs += [string]$Message }
+            Mock Set-OpenPathConfig { }
+            Mock Save-OpenPathIntegrityBackup { }
+            Mock New-OpenPathIntegrityBaseline { }
+            Mock Restore-OpenPathProtectedMode { }
+            Mock Send-OpenPathHealthReport { }
+            Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+            foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                }
+            }
+            Mock Register-OpenPathTask { }
+            Mock Enable-OpenPathTask { }
+            Mock Start-OpenPathTask { }
+
+            $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+            $result.Success | Should -BeTrue
+            $result.Updated | Should -BeTrue
+            $script:Captured.Requests.Count | Should -Be 2
+            $script:Captured.Requests[0] | Should -Match 'bundle\.zip'
+            $script:Captured.Requests[1] | Should -Match 'files/lib/existing\.ps1'
+            ($script:Captured.Logs -join "`n") | Should -Match 'Bundle checksum mismatch'
+            ($script:Captured.Logs -join "`n") | Should -Match 'falling back to the per-file update'
+            (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+        }
+    }
+
+    It "falls back to the per-file endpoint after rejecting an extra zip entry or a Zip Slip entry" {
+        $stagedRoot = Join-Path $TestDrive ('bundle-slip-staged-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $stagedRoot 'lib') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $stagedRoot 'lib/existing.ps1') -Value 'Write-Output "new"' -Encoding ASCII
+        $entryPaths = @('lib/existing.ps1')
+        $files = New-UpdateTestManifestFiles -SourceRoot $stagedRoot -EntryPaths $entryPaths
+
+        foreach ($case in @(
+                @{ Name = 'extra'; Extra = @{ 'lib/extra.ps1' = 'Write-Output "extra"' }; Message = 'not listed in the manifest' },
+                @{ Name = 'slip'; Extra = @{ '../evil.ps1' = 'Write-Output "evil"' }; Message = 'path traversal' }
+            )) {
+            $root = Join-Path $TestDrive ("bundle-$($case.Name)-root-" + [guid]::NewGuid().ToString('N'))
+            $destination = Join-Path $root 'lib/existing.ps1'
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+            Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+            $bundlePath = Join-Path $TestDrive ("bundle-$($case.Name)-" + [guid]::NewGuid().ToString('N') + '.zip')
+            $bundle = New-UpdateTestBundle -Path $bundlePath -SourceRoot $stagedRoot -EntryPaths $entryPaths -ExtraEntries $case.Extra
+            $manifest = New-UpdateTestBundleManifest -Bundle $bundle -Files $files
+
+            InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; BundlePath = $bundlePath; StagedSource = (Join-Path $stagedRoot 'lib/existing.ps1'); Expected = $case.Message } {
+                $script:OpenPathRoot = $Root
+                $script:TestManifest = $Manifest
+                $script:TestBundlePath = $BundlePath
+                $script:TestStagedSource = $StagedSource
+                $script:Captured = @{ Requests = @(); Logs = @() }
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-old'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest {
+                    param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                    $script:Captured.Requests += $Uri
+                    $source = if ($Uri -match 'bundle\.zip') { $script:TestBundlePath } else { $script:TestStagedSource }
+                    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $source -Destination $OutFile -Force
+                }
+                Mock Write-OpenPathLog { param($Message, $Level) $script:Captured.Logs += [string]$Message }
+                Mock Set-OpenPathConfig { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Restore-OpenPathProtectedMode { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Start-OpenPathTask { }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeTrue
+                $script:Captured.Requests[-1] | Should -Match 'files/lib/existing\.ps1'
+                ($script:Captured.Logs -join "`n") | Should -Match $Expected
+                ($script:Captured.Logs -join "`n") | Should -Match 'falling back to the per-file update'
+                (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+                Test-Path -LiteralPath (Join-Path $Root 'lib/extra.ps1') | Should -BeFalse
+                Test-Path -LiteralPath (Join-Path (Split-Path $Root -Parent) 'evil.ps1') | Should -BeFalse
+            }
+        }
+    }
+
+    It "falls back to the per-file endpoint when the bundle is refused or its metadata is unusable" {
+        $stagedSource = Join-Path $TestDrive ('refused-' + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $stagedSource -Value 'Write-Output "new"' -Encoding ASCII
+        $stagedHash = (Get-FileHash -LiteralPath $stagedSource -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedSize = (Get-Item -LiteralPath $stagedSource).Length
+
+        foreach ($case in @(
+                @{ Name = 'forbidden'; StatusCode = 403; BundleSha = ('a' * 64); Message = 'HTTP 403' },
+                @{ Name = 'media-type'; StatusCode = 415; BundleSha = ('a' * 64); Message = 'HTTP 415' },
+                @{ Name = 'metadata'; StatusCode = 0; BundleSha = 'not-a-sha256'; Message = 'bundle metadata is invalid' }
+            )) {
+            $root = Join-Path $TestDrive ("bundle-refused-$($case.Name)-" + [guid]::NewGuid().ToString('N'))
+            $destination = Join-Path $root 'lib/existing.ps1'
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+            Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+            $manifest = [PSCustomObject]@{
+                version = '9.9.9'
+                build   = 'build-refused'
+                files   = @([PSCustomObject]@{ path = 'lib/existing.ps1'; sha256 = $stagedHash; size = $stagedSize })
+                bundle  = [PSCustomObject]@{
+                    path      = '/api/agent/windows/bundle.zip'
+                    url       = '/api/agent/windows/bundle.zip?build=build-refused'
+                    sha256    = $case.BundleSha
+                    size      = 1234
+                    fileCount = 1
+                }
+            }
+
+            InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; StagedSource = $stagedSource; StatusCode = $case.StatusCode; Expected = $case.Message } {
+                $script:OpenPathRoot = $Root
+                $script:TestManifest = $Manifest
+                $script:TestStagedSource = $StagedSource
+                $script:TestStatusCode = $StatusCode
+                $script:Captured = @{ Requests = @(); Logs = @() }
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-old'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest {
+                    param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                    $script:Captured.Requests += $Uri
+                    if ($Uri -match 'bundle\.zip') {
+                        $response = [PSCustomObject]@{ StatusCode = $script:TestStatusCode }
+                        $exception = New-Object System.Exception('refused')
+                        $exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+                        throw $exception
+                    }
+                    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestStagedSource -Destination $OutFile -Force
+                }
+                Mock Write-OpenPathLog { param($Message, $Level) $script:Captured.Logs += [string]$Message }
+                Mock Set-OpenPathConfig { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Restore-OpenPathProtectedMode { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Start-OpenPathTask { }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeTrue
+                $script:Captured.Requests[-1] | Should -Match 'files/lib/existing\.ps1'
+                ($script:Captured.Logs -join "`n") | Should -Match $Expected
+                ($script:Captured.Logs -join "`n") | Should -Match 'falling back to the per-file update'
+                (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+            }
+        }
+    }
+
+    It "aborts without any per-file request when the bundle download fails transiently or the build moved" {
+        $stagedSource = Join-Path $TestDrive ('transient-' + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $stagedSource -Value 'Write-Output "new"' -Encoding ASCII
+        $stagedHash = (Get-FileHash -LiteralPath $stagedSource -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedSize = (Get-Item -LiteralPath $stagedSource).Length
+
+        foreach ($case in @(
+                @{ Name = 'unavailable'; StatusCode = 503; Message = '' },
+                @{ Name = 'timeout'; StatusCode = 0; Message = '' },
+                @{ Name = 'rate-limited'; StatusCode = 429; Message = '' },
+                @{ Name = 'moved'; StatusCode = 409; Message = 'no longer assigned' }
+            )) {
+            $root = Join-Path $TestDrive ("bundle-transient-$($case.Name)-" + [guid]::NewGuid().ToString('N'))
+            $destination = Join-Path $root 'lib/existing.ps1'
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+            Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+            $manifest = [PSCustomObject]@{
+                version = '9.9.9'
+                build   = 'build-transient'
+                files   = @([PSCustomObject]@{ path = 'lib/existing.ps1'; sha256 = $stagedHash; size = $stagedSize })
+                bundle  = [PSCustomObject]@{
+                    path      = '/api/agent/windows/bundle.zip'
+                    url       = '/api/agent/windows/bundle.zip?build=build-transient'
+                    sha256    = ('a' * 64)
+                    size      = 1234
+                    fileCount = 1
+                }
+            }
+
+            InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; StagedSource = $stagedSource; StatusCode = $case.StatusCode; Expected = $case.Message } {
+                $script:OpenPathRoot = $Root
+                $script:TestManifest = $Manifest
+                $script:TestStagedSource = $StagedSource
+                $script:TestStatusCode = $StatusCode
+                $script:Captured = @{ Requests = @() }
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-old'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest {
+                    param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                    $script:Captured.Requests += $Uri
+                    if ($Uri -match 'bundle\.zip') {
+                        $exception = New-Object System.Exception('transient failure')
+                        if ($script:TestStatusCode -gt 0) {
+                            $response = [PSCustomObject]@{ StatusCode = $script:TestStatusCode }
+                            $exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+                        }
+                        throw $exception
+                    }
+                    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestStagedSource -Destination $OutFile -Force
+                }
+                Mock Wait-OpenPathAgentUpdateRetryDelay { }
+                Mock Write-OpenPathLog { }
+                Mock Send-OpenPathHealthReport { }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeFalse
+                if ($Expected) { $result.Message | Should -Match $Expected }
+                @($script:Captured.Requests | Where-Object { $_ -notmatch 'bundle\.zip' }).Count | Should -Be 0
+                (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "old"'
+                Test-Path -LiteralPath (Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $Root) | Should -BeFalse
+            }
+        }
+    }
+
+    It "falls back to the per-file endpoint when the bundle endpoint is missing" {
+        $root = Join-Path $TestDrive ('bundle-fallback-' + [guid]::NewGuid().ToString('N'))
+        $destination = Join-Path $root 'lib/existing.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+        $stagedSource = Join-Path $TestDrive ('fallback-' + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $stagedSource -Value 'Write-Output "new"' -Encoding ASCII
+        $stagedHash = (Get-FileHash -LiteralPath $stagedSource -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedSize = (Get-Item -LiteralPath $stagedSource).Length
+        $manifest = [PSCustomObject]@{
+            version = '9.9.9'
+            build   = 'build-fallback'
+            files   = @([PSCustomObject]@{ path = 'lib/existing.ps1'; sha256 = $stagedHash; size = $stagedSize })
+            bundle  = [PSCustomObject]@{
+                path      = '/api/agent/windows/bundle.zip'
+                url       = '/api/agent/windows/bundle.zip?build=build-fallback'
+                sha256    = ('a' * 64)
+                size      = 1234
+                fileCount = 1
+            }
+        }
+
+        InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; StagedSource = $stagedSource } {
+            $script:OpenPathRoot = $Root
+            $script:TestManifest = $Manifest
+            $script:TestStagedSource = $StagedSource
+            $script:Captured = @{ Requests = @() }
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{
+                    apiUrl       = 'https://api.test'
+                    whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                    version      = '9.9.8'
+                    agentBuild   = 'build-old'
+                }
+            }
+            Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+            Mock Invoke-RestMethod { $script:TestManifest }
+            Mock Invoke-WebRequest {
+                param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                $script:Captured.Requests += $Uri
+                if ($Uri -match 'bundle\.zip') {
+                    $response = [PSCustomObject]@{ StatusCode = 404 }
+                    $exception = New-Object System.Exception('not found')
+                    $exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+                    throw $exception
+                }
+                Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestStagedSource -Destination $OutFile -Force
+            }
+            Mock Write-OpenPathLog { }
+            Mock Set-OpenPathConfig { }
+            Mock Save-OpenPathIntegrityBackup { }
+            Mock New-OpenPathIntegrityBaseline { }
+            Mock Restore-OpenPathProtectedMode { }
+            Mock Send-OpenPathHealthReport { }
+            Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+            foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                }
+            }
+            Mock Register-OpenPathTask { }
+            Mock Enable-OpenPathTask { }
+            Mock Start-OpenPathTask { }
+
+            $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+            $result.Success | Should -BeTrue
+            $result.Updated | Should -BeTrue
+            $script:Captured.Requests.Count | Should -Be 2
+            $script:Captured.Requests[0] | Should -Match 'bundle\.zip'
+            $script:Captured.Requests[1] | Should -Match 'files/lib/existing\.ps1'
+            (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+        }
+    }
+
+    It "retries HTTP 429 using Retry-After before downloading the file set" {
+        $root = Join-Path $TestDrive ('bundle-429-' + [guid]::NewGuid().ToString('N'))
+        $destination = Join-Path $root 'lib/existing.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+        $stagedSource = Join-Path $TestDrive ('retry-' + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $stagedSource -Value 'Write-Output "new"' -Encoding ASCII
+        $stagedHash = (Get-FileHash -LiteralPath $stagedSource -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedSize = (Get-Item -LiteralPath $stagedSource).Length
+        $manifest = [PSCustomObject]@{
+            version = '9.9.9'
+            build   = 'build-retry'
+            files   = @([PSCustomObject]@{ path = 'lib/existing.ps1'; sha256 = $stagedHash; size = $stagedSize })
+        }
+
+        InModuleScope Common -Parameters @{ Root = $root; Manifest = $manifest; StagedSource = $stagedSource } {
+            $script:OpenPathRoot = $Root
+            $script:TestManifest = $Manifest
+            $script:TestStagedSource = $StagedSource
+            $script:Attempts = 0
+            $script:Waits = @()
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{
+                    apiUrl       = 'https://api.test'
+                    whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                    version      = '9.9.8'
+                    agentBuild   = 'build-old'
+                }
+            }
+            Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+            Mock Invoke-RestMethod { $script:TestManifest }
+            Mock Invoke-WebRequest {
+                param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                $script:Attempts++
+                if ($script:Attempts -le 2) {
+                    $response = [PSCustomObject]@{
+                        StatusCode = 429
+                        Headers    = @{ 'Retry-After' = '1' }
+                    }
+                    $exception = New-Object System.Exception('rate limited')
+                    $exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+                    throw $exception
+                }
+                Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestStagedSource -Destination $OutFile -Force
+            }
+            Mock Wait-OpenPathAgentUpdateRetryDelay { param($Milliseconds) $script:Waits += $Milliseconds }
+            Mock Write-OpenPathLog { }
+            Mock Set-OpenPathConfig { }
+            Mock Save-OpenPathIntegrityBackup { }
+            Mock New-OpenPathIntegrityBaseline { }
+            Mock Restore-OpenPathProtectedMode { }
+            Mock Send-OpenPathHealthReport { }
+            Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+            foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                }
+            }
+            Mock Register-OpenPathTask { }
+            Mock Enable-OpenPathTask { }
+            Mock Start-OpenPathTask { }
+
+            $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+            $result.Success | Should -BeTrue
+            $script:Attempts | Should -Be 3
+            $script:Waits.Count | Should -Be 2
+            $script:Waits[0] | Should -BeGreaterOrEqual 1000
+            (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
+        }
+    }
+
+    It "honors retryAfterMs without waiting for the generic backoff" {
+        InModuleScope Common {
+            $exception = New-Object System.Exception('rate limited')
+            $exception | Add-Member -NotePropertyName retryAfterMs -NotePropertyValue 2500
+            $record = New-Object System.Management.Automation.ErrorRecord($exception, 'test', 'NotSpecified', $null)
+
+            $delay = Get-OpenPathAgentUpdateRetryDelayMilliseconds -ErrorRecord $record
+            $delay | Should -BeGreaterOrEqual 2500
+            $delay | Should -BeLessThan 2800
         }
     }
 }

@@ -32,6 +32,7 @@ export default defineConfig({
     'health_reports',
     'agent_releases',
     'agent_release_files',
+    'agent_release_bundles',
     'whitelist_groups',
     'whitelist_rules',
     'dashboard_users',

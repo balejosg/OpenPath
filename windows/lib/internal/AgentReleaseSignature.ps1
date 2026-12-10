@@ -9,6 +9,14 @@
 #   <sourceSha>
 #   <path>\t<sha256>        (sorted by path, ordinal)
 #
+# When the manifest carries a zip bundle, the signature covers the v2 text:
+#   openpath-agent-release-v2
+#   <ring>
+#   <build>
+#   <sourceSha>
+#   bundle\t<path>\t<url>\t<sha256>\t<size>
+#   <path>\t<sha256>        (sorted by path, ordinal)
+#
 # Stable manifests keep the behavior they had before this leaf existed: only a
 # non-stable ring requires a valid RSA/SHA-256 signature over that text.
 
@@ -39,6 +47,50 @@ function Get-OpenPathAgentReleaseCanonicalText {
     [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
 
     $canonical = "openpath-agent-release-v1`n" + $ring + "`n" + $build + "`n" + $sourceSha + "`n"
+    foreach ($line in $sorted) {
+        $canonical += $line + "`n"
+    }
+    return $canonical
+}
+
+function Get-OpenPathAgentReleaseBundleCanonicalText {
+    <#
+    .SYNOPSIS
+        Builds the exact UTF-8 v2 text a release bundle signature covers.
+    .DESCRIPTION
+        The bundle line binds the zip path, URL, SHA-256 and size to the same
+        file hashes as the v1 text. The agent uses this text only when the
+        manifest carries `bundle`; older manifests keep the v1 text.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Manifest
+    )
+
+    $ring = if ($Manifest.PSObject.Properties['ring'] -and $null -ne $Manifest.ring) { [string]$Manifest.ring } else { '' }
+    $build = if ($Manifest.PSObject.Properties['build'] -and $null -ne $Manifest.build) { [string]$Manifest.build } else { '' }
+    $sourceSha = if ($Manifest.PSObject.Properties['sourceSha'] -and $null -ne $Manifest.sourceSha) { [string]$Manifest.sourceSha } else { '' }
+    $bundle = $Manifest.bundle
+
+    $bundlePath = if ($bundle.PSObject.Properties['path'] -and $null -ne $bundle.path) { [string]$bundle.path } else { '' }
+    $bundleUrl = if ($bundle.PSObject.Properties['url'] -and $null -ne $bundle.url) { [string]$bundle.url } else { '' }
+    $bundleSha256 = if ($bundle.PSObject.Properties['sha256'] -and $null -ne $bundle.sha256) { [string]$bundle.sha256 } else { '' }
+    $bundleSize = if ($bundle.PSObject.Properties['size'] -and $null -ne $bundle.size) { [string]$bundle.size } else { '' }
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in @($Manifest.files)) {
+        if ($null -eq $file) { continue }
+        $path = if ($file.PSObject.Properties['path'] -and $null -ne $file.path) { [string]$file.path } else { '' }
+        $sha256 = if ($file.PSObject.Properties['sha256'] -and $null -ne $file.sha256) { [string]$file.sha256 } else { '' }
+        [void]$lines.Add($path + "`t" + $sha256)
+    }
+
+    $sorted = $lines.ToArray()
+    [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+
+    $canonical = "openpath-agent-release-v2`n" + $ring + "`n" + $build + "`n" + $sourceSha + "`n"
+    $canonical += "bundle`t" + $bundlePath + "`t" + $bundleUrl + "`t" + $bundleSha256 + "`t" + $bundleSize + "`n"
     foreach ($line in $sorted) {
         $canonical += $line + "`n"
     }
@@ -105,7 +157,13 @@ function Test-OpenPathAgentReleaseSignature {
         $parameters.Exponent = [Convert]::FromBase64String($exponentNode.InnerText)
 
         $signature = [Convert]::FromBase64String($signatureText.Trim())
-        $canonical = Get-OpenPathAgentReleaseCanonicalText -Manifest $Manifest
+        $hasBundle = $Manifest.PSObject.Properties['bundle'] -and $null -ne $Manifest.bundle
+        $canonical = if ($hasBundle) {
+            Get-OpenPathAgentReleaseBundleCanonicalText -Manifest $Manifest
+        }
+        else {
+            Get-OpenPathAgentReleaseCanonicalText -Manifest $Manifest
+        }
         $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($canonical)
 
         $rsa = [System.Security.Cryptography.RSA]::Create()

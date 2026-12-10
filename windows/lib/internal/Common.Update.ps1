@@ -2358,6 +2358,416 @@ function Get-OpenPathAgentUpdateHttpStatusCode {
     return 0
 }
 
+function Get-OpenPathAgentUpdateHeaderValue {
+    <#
+    .SYNOPSIS
+        Reads a response header from a failed web request, including test doubles
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object]$ErrorRecord,
+        [Parameter(Mandatory = $true)][string[]]$Names
+    )
+
+    try {
+        $sources = [System.Collections.Generic.List[object]]::new()
+        [void]$sources.Add($ErrorRecord)
+        [void]$sources.Add($ErrorRecord.Exception)
+        $exception = $ErrorRecord.Exception
+        while ($null -ne $exception) {
+            if ($null -ne $exception.Response) {
+                [void]$sources.Add($exception.Response)
+                if ($null -ne $exception.Response.Headers) {
+                    [void]$sources.Add($exception.Response.Headers)
+                }
+            }
+            $exception = $exception.InnerException
+        }
+
+        foreach ($source in $sources) {
+            if ($null -eq $source) { continue }
+            foreach ($name in $Names) {
+                if ($source.PSObject.Properties[$name]) {
+                    $value = [string]$source.$name
+                    if (-not [string]::IsNullOrWhiteSpace($value)) {
+                        return $value.Trim()
+                    }
+                }
+                try {
+                    $value = $source[$name]
+                    if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) {
+                        return ([string]$value).Trim()
+                    }
+                }
+                catch {
+                    # A test double without an indexer is not a failure here.
+                }
+            }
+        }
+    }
+    catch {
+        return ''
+    }
+    return ''
+}
+
+function Get-OpenPathAgentUpdateRetryAfterMilliseconds {
+    <#
+    .SYNOPSIS
+        Reads an explicit retryAfterMs value from the error, response or JSON body
+    #>
+    param([Parameter(Mandatory = $true)][object]$ErrorRecord)
+
+    $sources = [System.Collections.Generic.List[object]]::new()
+    [void]$sources.Add($ErrorRecord)
+    [void]$sources.Add($ErrorRecord.Exception)
+    try {
+        $exception = $ErrorRecord.Exception
+        while ($null -ne $exception) {
+            if ($null -ne $exception.Response) { [void]$sources.Add($exception.Response) }
+            $exception = $exception.InnerException
+        }
+    }
+    catch {
+        # Keep the sources collected so far.
+    }
+
+    foreach ($source in $sources) {
+        if ($null -eq $source) { continue }
+        if ($source.PSObject.Properties['retryAfterMs']) {
+            try {
+                $value = [double]$source.retryAfterMs
+                if ($value -gt 0) { return [int][Math]::Ceiling($value) }
+            }
+            catch {
+                # Ignore an unusable test double and try the next source.
+            }
+        }
+    }
+
+    if ($ErrorRecord.ErrorDetails -and -not [string]::IsNullOrWhiteSpace([string]$ErrorRecord.ErrorDetails.Message)) {
+        if ([string]$ErrorRecord.ErrorDetails.Message -match '"retryAfterMs"\s*:\s*(\d+)') {
+            return [int]$Matches[1]
+        }
+    }
+    return -1
+}
+
+function Get-OpenPathAgentUpdateRetryDelayMilliseconds {
+    <#
+    .SYNOPSIS
+        Chooses the next 429 wait from Retry-After, RateLimit-Reset or backoff
+    .DESCRIPTION
+        Honors Retry-After seconds or an HTTP date and an explicit retryAfterMs.
+        A short jitter prevents a classroom of PCs from retrying in lockstep.
+        The wait is capped so a malformed header cannot park an update forever.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object]$ErrorRecord,
+        [int]$Attempt = 0,
+        [int]$MaxDelayMilliseconds = 30000
+    )
+
+    $explicitMilliseconds = Get-OpenPathAgentUpdateRetryAfterMilliseconds -ErrorRecord $ErrorRecord
+    if ($explicitMilliseconds -gt 0) {
+        $delayMilliseconds = $explicitMilliseconds
+    }
+    else {
+        $delayMilliseconds = 0
+        $retryAfter = Get-OpenPathAgentUpdateHeaderValue -ErrorRecord $ErrorRecord -Names @('Retry-After')
+        if (-not [string]::IsNullOrWhiteSpace($retryAfter)) {
+            [double]$seconds = 0
+            if ([double]::TryParse($retryAfter, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) {
+                $delayMilliseconds = [int][Math]::Ceiling($seconds * 1000)
+            }
+            else {
+                [DateTimeOffset]$retryAt = [DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse($retryAfter, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$retryAt)) {
+                    $delayMilliseconds = [int][Math]::Ceiling(($retryAt - [DateTimeOffset]::UtcNow).TotalMilliseconds)
+                }
+            }
+        }
+
+        if ($delayMilliseconds -le 0) {
+            $reset = Get-OpenPathAgentUpdateHeaderValue -ErrorRecord $ErrorRecord -Names @('RateLimit-Reset', 'X-RateLimit-Reset')
+            [double]$seconds = 0
+            if (-not [string]::IsNullOrWhiteSpace($reset) -and
+                [double]::TryParse($reset, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) {
+                $delayMilliseconds = [int][Math]::Ceiling($seconds * 1000)
+            }
+        }
+    }
+
+    if ($delayMilliseconds -le 0) {
+        $delayMilliseconds = [int]([Math]::Min(30000, 1000 * [Math]::Pow(2, [Math]::Min($Attempt, 5))))
+    }
+
+    $delayMilliseconds = [Math]::Min([Math]::Max($delayMilliseconds, 250), $MaxDelayMilliseconds)
+    return $delayMilliseconds + (Get-Random -Minimum 0 -Maximum 251)
+}
+
+function Wait-OpenPathAgentUpdateRetryDelay {
+    <#
+    .SYNOPSIS
+        Sleeps before a 429 retry; a separate function keeps Pester fast
+    #>
+    param([int]$Milliseconds = 0)
+
+    if ($Milliseconds -gt 0) {
+        Start-Sleep -Milliseconds $Milliseconds
+    }
+}
+
+function Invoke-OpenPathAgentUpdateWithRetry {
+    <#
+    .SYNOPSIS
+        Runs one agent delivery request, retrying 429 responses with backoff
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [int]$MaxAttempts = 3,
+        [string]$Description = 'agent update request'
+    )
+
+    if ($MaxAttempts -lt 1) { $MaxAttempts = 1 }
+    for ($attempt = 0; $attempt -lt $MaxAttempts; $attempt++) {
+        try {
+            return (& $Action)
+        }
+        catch {
+            $statusCode = Get-OpenPathAgentUpdateHttpStatusCode -ErrorRecord $_
+            if ($statusCode -ne 429 -or $attempt -ge ($MaxAttempts - 1)) {
+                throw
+            }
+            $delayMilliseconds = Get-OpenPathAgentUpdateRetryDelayMilliseconds -ErrorRecord $_ -Attempt $attempt
+            $delaySeconds = [Math]::Round($delayMilliseconds / 1000, 1)
+            try {
+                Write-OpenPathLog "Self-update: $Description was rate limited (HTTP 429); retrying in ${delaySeconds}s" -Level WARN
+            }
+            catch {
+                # Logging must not replace the retry decision.
+            }
+            Wait-OpenPathAgentUpdateRetryDelay -Milliseconds $delayMilliseconds
+        }
+    }
+}
+
+function Test-OpenPathAgentUpdateManifestBundle {
+    <#
+    .SYNOPSIS
+        Tells whether a manifest carries well-formed zip bundle metadata
+    #>
+    param([object]$Manifest)
+
+    if ($null -eq $Manifest -or -not $Manifest.PSObject.Properties['bundle'] -or $null -eq $Manifest.bundle) {
+        return $false
+    }
+
+    $bundle = $Manifest.bundle
+    foreach ($name in @('path', 'url', 'sha256', 'size')) {
+        if (-not $bundle.PSObject.Properties[$name] -or $null -eq $bundle.$name -or
+            [string]::IsNullOrWhiteSpace([string]$bundle.$name)) {
+            return $false
+        }
+    }
+
+    if ([string]$bundle.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        return $false
+    }
+
+    [long]$size = 0
+    if (-not [long]::TryParse([string]$bundle.size, [ref]$size) -or $size -le 0) {
+        return $false
+    }
+
+    return $true
+}
+
+function Test-OpenPathAgentUpdateBundleFailureAllowsFallback {
+    <#
+    .SYNOPSIS
+        Tells whether a failed bundle download may fall back to per-file requests
+    .DESCRIPTION
+        A refusal that recurs on every cycle falls back: a missing endpoint
+        (404/405/501) or a 4xx such as a filtering proxy's 403 or 415. A moved
+        build (409) and a rate limit (429) abort, because hundreds of per-file
+        requests would not help; a 5xx or a network failure (status 0) is
+        transient and aborts so the next cycle tries the bundle again.
+    #>
+    param([int]$StatusCode)
+
+    if ($StatusCode -eq 501) {
+        return $true
+    }
+    if ($StatusCode -lt 400 -or $StatusCode -ge 500) {
+        return $false
+    }
+    return (@(409, 429) -notcontains $StatusCode)
+}
+
+function Get-OpenPathAgentUpdateBundleUri {
+    <#
+    .SYNOPSIS
+        Resolves the manifest bundle path or URL against the API base URL
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object]$Manifest,
+        [Parameter(Mandatory = $true)][string]$ApiBaseUrl,
+        [string]$TargetBuild = ''
+    )
+
+    $bundle = $Manifest.bundle
+    $candidate = if ($bundle.PSObject.Properties['url'] -and $null -ne $bundle.url) { [string]$bundle.url } else { '' }
+    if ([string]::IsNullOrWhiteSpace($candidate) -and $bundle.PSObject.Properties['path']) {
+        $candidate = [string]$bundle.path
+    }
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        throw 'Manifest bundle has no path or URL'
+    }
+
+    if ($candidate -match '^(?i)https?://') {
+        return $candidate
+    }
+
+    $uri = $ApiBaseUrl.TrimEnd('/') + '/' + $candidate.TrimStart('/')
+    if (-not [string]::IsNullOrWhiteSpace($TargetBuild) -and $uri -notmatch '[?&]build=') {
+        $separator = if ($uri.Contains('?')) { '&' } else { '?' }
+        $uri = $uri + $separator + 'build=' + [System.Uri]::EscapeDataString($TargetBuild)
+    }
+    return $uri
+}
+
+function Expand-OpenPathAgentUpdateBundle {
+    <#
+    .SYNOPSIS
+        Extracts a release bundle after validating every entry against the manifest
+    .DESCRIPTION
+        The zip is untrusted input. Every entry must match a manifest path
+        exactly; absolute paths, `..`, backslashes, Windows drive/ADS syntax and
+        duplicates are rejected before a byte reaches the staging tree. The
+        staging full path is checked again after joining to stop Zip Slip.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$BundlePath,
+        [Parameter(Mandatory = $true)][string]$StagingRoot,
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [Parameter(Mandatory = $true)][string]$BackupRoot,
+        [Parameter(Mandatory = $true)][object[]]$ManifestFiles
+    )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+
+    $manifestByPath = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    foreach ($file in @($ManifestFiles)) {
+        if ($null -eq $file -or -not $file.PSObject.Properties['path']) {
+            throw 'Manifest included an entry without a path'
+        }
+        $manifestPath = [string]$file.path
+        if ([string]::IsNullOrWhiteSpace($manifestPath)) {
+            throw 'Manifest included empty file path'
+        }
+        if ($manifestPath.Contains('..')) {
+            throw "Rejected unsafe file path from manifest: $manifestPath"
+        }
+        $relativePath = $manifestPath -replace '/', '\'
+        if ([System.IO.Path]::IsPathRooted($relativePath)) {
+            throw "Rejected rooted file path from manifest: $manifestPath"
+        }
+        $declaredHash = if ($file.PSObject.Properties['sha256']) { [string]$file.sha256 } else { '' }
+        if ([string]::IsNullOrWhiteSpace($declaredHash) -or $declaredHash -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "Manifest entry missing/invalid sha256 for $manifestPath"
+        }
+        if ($manifestByPath.ContainsKey($manifestPath)) {
+            throw "Manifest included a duplicate path: $manifestPath"
+        }
+        $manifestByPath.Add($manifestPath, $file)
+    }
+
+    $stagingFullPath = [System.IO.Path]::GetFullPath($StagingRoot)
+    $stagingPrefix = $stagingFullPath.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $downloadedFiles = [System.Collections.Generic.List[object]]::new()
+
+    $archive = $null
+    try {
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($BundlePath)
+        foreach ($entry in $archive.Entries) {
+            $entryPath = [string]$entry.FullName
+            if ([string]::IsNullOrWhiteSpace($entryPath)) {
+                throw 'Bundle included an entry without a name'
+            }
+            if ($entryPath.Contains('\')) {
+                throw "Rejected bundle entry with a backslash: $entryPath"
+            }
+            if ([System.IO.Path]::IsPathRooted($entryPath)) {
+                throw "Rejected rooted bundle entry: $entryPath"
+            }
+
+            foreach ($segment in $entryPath.Split('/')) {
+                if ([string]::IsNullOrWhiteSpace($segment) -or $segment -eq '.' -or $segment -eq '..') {
+                    throw "Rejected bundle path traversal: $entryPath"
+                }
+                if ($segment.Contains(':') -or $segment.EndsWith('.') -or $segment.EndsWith(' ')) {
+                    throw "Rejected unsafe bundle entry: $entryPath"
+                }
+            }
+
+            if (-not $manifestByPath.ContainsKey($entryPath)) {
+                throw "Bundle entry is not listed in the manifest: $entryPath"
+            }
+            if (-not $seen.Add($entryPath)) {
+                throw "Bundle included a duplicate entry: $entryPath"
+            }
+
+            $manifestEntry = $manifestByPath[$entryPath]
+            if ($manifestEntry.PSObject.Properties['size']) {
+                [long]$expectedSize = 0
+                if ([long]::TryParse([string]$manifestEntry.size, [ref]$expectedSize) -and
+                    [long]$entry.Length -ne $expectedSize) {
+                    throw "Bundle size mismatch for $entryPath"
+                }
+            }
+
+            $nativeRelativePath = $entryPath -replace '/', [System.IO.Path]::DirectorySeparatorChar
+            $stagedPath = [System.IO.Path]::GetFullPath((Join-Path $StagingRoot $nativeRelativePath))
+            if (-not $stagedPath.StartsWith($stagingPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Rejected bundle path traversal: $entryPath"
+            }
+
+            $stagedDirectory = Split-Path $stagedPath -Parent
+            if (-not (Test-Path $stagedDirectory)) {
+                New-Item -ItemType Directory -Path $stagedDirectory -Force | Out-Null
+            }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $stagedPath, $true)
+
+            $expectedHash = [string]$manifestEntry.sha256
+            $actualHash = (Get-FileHash -Path $stagedPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash.ToLowerInvariant()) {
+                throw "Checksum mismatch for $entryPath"
+            }
+
+            $downloadedFiles.Add([PSCustomObject]@{
+                RelativePath    = ($entryPath -replace '/', '\')
+                StagedPath      = $stagedPath
+                DestinationPath = Join-Path $OpenPathRoot $nativeRelativePath
+                BackupPath      = Join-Path $BackupRoot $nativeRelativePath
+                ExpectedSha256  = $expectedHash.ToLowerInvariant()
+            })
+        }
+    }
+    finally {
+        if ($null -ne $archive) { $archive.Dispose() }
+    }
+
+    if ($seen.Count -ne $manifestByPath.Count) {
+        $missing = @($manifestByPath.Keys | Where-Object { -not $seen.Contains($_) } | Sort-Object)
+        throw "Bundle is missing manifest files: $($missing -join ', ')"
+    }
+
+    return @($downloadedFiles.ToArray())
+}
+
 function Test-OpenPathAgentInstalledFromCanaryRelease {
     <#
     .SYNOPSIS
@@ -2412,7 +2822,9 @@ function Get-OpenPathAgentCanaryOnlyDecision {
         'X-OpenPath-Agent-Capabilities' = 'signed-release-v1'
     }
     try {
-        $manifest = Invoke-RestMethod -Uri "$($apiUrl.TrimEnd('/'))/api/agent/windows/manifest" -Method Get -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+        $manifest = Invoke-OpenPathAgentUpdateWithRetry -Description 'canary manifest' -Action {
+            Invoke-RestMethod -Uri "$($apiUrl.TrimEnd('/'))/api/agent/windows/manifest" -Method Get -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+        }
     }
     catch {
         return [PSCustomObject]@{ Proceed = $false; Success = $false; Message = "Canary-only self-update skipped: manifest unavailable ($($_.Exception.GetType().Name))" }
@@ -2665,12 +3077,14 @@ function Invoke-OpenPathAgentSelfUpdate {
     $apiBaseUrl = $apiUrl.TrimEnd('/')
     $headers = @{
         Authorization = "Bearer $machineToken"
-        'X-OpenPath-Agent-Capabilities' = 'signed-release-v1'
+        'X-OpenPath-Agent-Capabilities' = 'signed-release-v1,agent-bundle-v1'
     }
 
     $manifest = $null
     try {
-        $manifest = Invoke-RestMethod -Uri "$apiBaseUrl/api/agent/windows/manifest" -Method Get -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+        $manifest = Invoke-OpenPathAgentUpdateWithRetry -Description 'agent manifest' -Action {
+            Invoke-RestMethod -Uri "$apiBaseUrl/api/agent/windows/manifest" -Method Get -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+        }
     }
     catch {
         if ($pendingFinalizationFailure) {
@@ -2925,63 +3339,150 @@ function Invoke-OpenPathAgentSelfUpdate {
 
         New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
 
-        $downloadedFiles = @()
-        foreach ($file in $manifestFiles) {
-            $manifestPath = [string]$file.path
-            if ([string]::IsNullOrWhiteSpace($manifestPath)) {
-                throw 'Manifest included empty file path'
+        $downloadedFiles = $null
+        # A capable server advertises the complete file set as one zip. The
+        # manifest signature was verified above; the bundle hash checks the
+        # download and Expand-OpenPathAgentUpdateBundle checks every entry
+        # against the manifest before a byte reaches the installed tree.
+        #
+        # A bundle that cannot be used falls back to the per-file update, which
+        # verifies every file against the same manifest, so the fallback costs
+        # no integrity. Only the failures that would recur on the next cycle
+        # fall back (see Test-OpenPathAgentUpdateBundleFailureAllowsFallback);
+        # a moved build, a rate limit or a transient failure aborts instead.
+        $hasBundleMetadata = $manifest.PSObject.Properties['bundle'] -and $null -ne $manifest.bundle
+        if ($hasBundleMetadata) {
+            $bundleFallbackReason = ''
+            if (-not (Test-OpenPathAgentUpdateManifestBundle -Manifest $manifest)) {
+                $bundleFallbackReason = 'the manifest bundle metadata is invalid'
             }
-
-            if ($manifestPath.Contains('..')) {
-                throw "Rejected unsafe file path from manifest: $manifestPath"
-            }
-
-            $relativePath = $manifestPath -replace '/', '\'
-            if ([System.IO.Path]::IsPathRooted($relativePath)) {
-                throw "Rejected rooted file path from manifest: $manifestPath"
-            }
-
-            $declaredHash = if ($file.PSObject.Properties['sha256']) { [string]$file.sha256 } else { '' }
-            if ([string]::IsNullOrWhiteSpace($declaredHash) -or $declaredHash -notmatch '^[0-9a-fA-F]{64}$') {
-                throw "Manifest entry missing/invalid sha256 for $manifestPath"
-            }
-
-            $nativeRelativePath = ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar) -replace '\\', [System.IO.Path]::DirectorySeparatorChar
-            $stagedPath = Join-Path $stagingRoot $nativeRelativePath
-            $stagedDirectory = Split-Path $stagedPath -Parent
-            if (-not (Test-Path $stagedDirectory)) {
-                New-Item -ItemType Directory -Path $stagedDirectory -Force | Out-Null
-            }
-
-            $encodedPath = (($manifestPath -split '/') | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
-            $buildQuery = if ($targetBuild) { '?build=' + [System.Uri]::EscapeDataString($targetBuild) } else { '' }
-            $fileUrl = "$apiBaseUrl/api/agent/windows/files/$encodedPath$buildQuery"
-
-            try {
-                Invoke-WebRequest -Uri $fileUrl -Method Get -Headers $headers -OutFile $stagedPath -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
-            }
-            catch {
-                $statusCode = Get-OpenPathAgentUpdateHttpStatusCode -ErrorRecord $_
-                if ($statusCode -eq 409) {
-                    throw "Release build $targetBuild is no longer assigned to this machine (HTTP 409); no file was replaced"
+            else {
+                $bundleUrl = Get-OpenPathAgentUpdateBundleUri -Manifest $manifest -ApiBaseUrl $apiBaseUrl -TargetBuild $targetBuild
+                $bundlePath = Join-Path $stagingRoot 'agent-bundle.zip'
+                $bundleDownloaded = $false
+                try {
+                    Invoke-OpenPathAgentUpdateWithRetry -Description 'agent bundle download' -Action {
+                        Invoke-WebRequest -Uri $bundleUrl -Method Get -Headers $headers -OutFile $bundlePath -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
+                    }
+                    $bundleDownloaded = $true
                 }
-                throw
+                catch {
+                    $statusCode = Get-OpenPathAgentUpdateHttpStatusCode -ErrorRecord $_
+                    if ($statusCode -eq 409) {
+                        throw "Release build $targetBuild is no longer assigned to this machine (HTTP 409); no file was replaced"
+                    }
+                    if (-not (Test-OpenPathAgentUpdateBundleFailureAllowsFallback -StatusCode $statusCode)) {
+                        throw
+                    }
+                    $bundleFallbackReason = "the bundle endpoint answered HTTP $statusCode"
+                }
+
+                if ($bundleDownloaded) {
+                    try {
+                        [long]$expectedBundleSize = 0
+                        [void][long]::TryParse([string]$manifest.bundle.size, [ref]$expectedBundleSize)
+                        $actualBundleSize = (Get-Item -LiteralPath $bundlePath -ErrorAction Stop).Length
+                        if ($expectedBundleSize -gt 0 -and $actualBundleSize -ne $expectedBundleSize) {
+                            throw "Bundle size mismatch: expected $expectedBundleSize bytes, received $actualBundleSize"
+                        }
+
+                        $expectedBundleHash = ([string]$manifest.bundle.sha256).ToLowerInvariant()
+                        $actualBundleHash = (Get-FileHash -Path $bundlePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                        if ($actualBundleHash -ne $expectedBundleHash) {
+                            throw "Bundle checksum mismatch: expected $expectedBundleHash, received $actualBundleHash"
+                        }
+
+                        $downloadedFiles = @(Expand-OpenPathAgentUpdateBundle `
+                            -BundlePath $bundlePath `
+                            -StagingRoot $stagingRoot `
+                            -OpenPathRoot $script:OpenPathRoot `
+                            -BackupRoot $backupRoot `
+                            -ManifestFiles $manifestFiles)
+                        Remove-Item -LiteralPath $bundlePath -Force -ErrorAction SilentlyContinue
+                        if ($downloadedFiles.Count -eq 0) {
+                            throw 'Bundle did not contain the manifest file set'
+                        }
+                    }
+                    catch {
+                        # A rejected bundle is the same answer on the next
+                        # cycle (wrong bytes from a proxy, a bad zip), so the
+                        # per-file path is the only way this PC converges.
+                        $downloadedFiles = $null
+                        $bundleFallbackReason = [string]$_.Exception.Message
+                    }
+                }
             }
 
-            $expectedHash = if ($file.PSObject.Properties['sha256']) { [string]$file.sha256 } else { '' }
-            $actualHash = (Get-FileHash -Path $stagedPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-            if ($actualHash -ne $expectedHash.ToLowerInvariant()) {
-                throw "Checksum mismatch for $manifestPath"
+            if ($null -eq $downloadedFiles) {
+                Write-SelfUpdateMessage -Message "Agent bundle unusable ($bundleFallbackReason); falling back to the per-file update" -Level WARN
+                # A rejected bundle may have left extracted entries behind; the
+                # per-file path starts from an empty staging tree.
+                Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
+                New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
             }
+        }
 
-            $destinationPath = Join-Path $script:OpenPathRoot $nativeRelativePath
-            $backupPath = Join-Path $backupRoot $nativeRelativePath
-            $downloadedFiles += [PSCustomObject]@{
-                RelativePath   = $relativePath
-                StagedPath     = $stagedPath
-                DestinationPath = $destinationPath
-                BackupPath     = $backupPath
-                ExpectedSha256 = $expectedHash.ToLowerInvariant()
+        if ($null -eq $downloadedFiles) {
+            $downloadedFiles = @()
+            foreach ($file in $manifestFiles) {
+                $manifestPath = [string]$file.path
+                if ([string]::IsNullOrWhiteSpace($manifestPath)) {
+                    throw 'Manifest included empty file path'
+                }
+
+                if ($manifestPath.Contains('..')) {
+                    throw "Rejected unsafe file path from manifest: $manifestPath"
+                }
+
+                $relativePath = $manifestPath -replace '/', '\'
+                if ([System.IO.Path]::IsPathRooted($relativePath)) {
+                    throw "Rejected rooted file path from manifest: $manifestPath"
+                }
+
+                $declaredHash = if ($file.PSObject.Properties['sha256']) { [string]$file.sha256 } else { '' }
+                if ([string]::IsNullOrWhiteSpace($declaredHash) -or $declaredHash -notmatch '^[0-9a-fA-F]{64}$') {
+                    throw "Manifest entry missing/invalid sha256 for $manifestPath"
+                }
+
+                $nativeRelativePath = ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar) -replace '\\', [System.IO.Path]::DirectorySeparatorChar
+                $stagedPath = Join-Path $stagingRoot $nativeRelativePath
+                $stagedDirectory = Split-Path $stagedPath -Parent
+                if (-not (Test-Path $stagedDirectory)) {
+                    New-Item -ItemType Directory -Path $stagedDirectory -Force | Out-Null
+                }
+
+                $encodedPath = (($manifestPath -split '/') | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
+                $buildQuery = if ($targetBuild) { '?build=' + [System.Uri]::EscapeDataString($targetBuild) } else { '' }
+                $fileUrl = "$apiBaseUrl/api/agent/windows/files/$encodedPath$buildQuery"
+
+                try {
+                    Invoke-OpenPathAgentUpdateWithRetry -Description "file $manifestPath" -Action {
+                        Invoke-WebRequest -Uri $fileUrl -Method Get -Headers $headers -OutFile $stagedPath -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+                    }
+                }
+                catch {
+                    $statusCode = Get-OpenPathAgentUpdateHttpStatusCode -ErrorRecord $_
+                    if ($statusCode -eq 409) {
+                        throw "Release build $targetBuild is no longer assigned to this machine (HTTP 409); no file was replaced"
+                    }
+                    throw
+                }
+
+                $expectedHash = if ($file.PSObject.Properties['sha256']) { [string]$file.sha256 } else { '' }
+                $actualHash = (Get-FileHash -Path $stagedPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                if ($actualHash -ne $expectedHash.ToLowerInvariant()) {
+                    throw "Checksum mismatch for $manifestPath"
+                }
+
+                $destinationPath = Join-Path $script:OpenPathRoot $nativeRelativePath
+                $backupPath = Join-Path $backupRoot $nativeRelativePath
+                $downloadedFiles += [PSCustomObject]@{
+                    RelativePath   = $relativePath
+                    StagedPath     = $stagedPath
+                    DestinationPath = $destinationPath
+                    BackupPath     = $backupPath
+                    ExpectedSha256 = $expectedHash.ToLowerInvariant()
+                }
             }
         }
 

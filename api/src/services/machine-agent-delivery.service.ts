@@ -1,12 +1,15 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import * as classroomStorage from '../lib/classroom-storage.js';
 import { config } from '../config.js';
+import { logger } from '../lib/logger.js';
 import {
   buildLinuxAgentPackageManifest,
   buildLinuxAgentPackageManifestFromApt,
   downloadLinuxAgentPackageFromApt,
+  buildStoredZip,
   buildWindowsBootstrapBundle,
   buildWindowsAgentFileManifest,
   readServerVersion,
@@ -15,9 +18,16 @@ import {
 } from '../lib/server-assets.js';
 
 import {
+  AGENT_RELEASE_BUNDLE_PATH,
+  buildAgentReleaseBundleUrl,
+} from '../lib/agent-release-signature.js';
+import {
   computeAgentBuild,
+  getAgentReleaseBundle,
   getAgentReleaseFile,
+  hasAgentCapability,
   resolveAgentReleaseForMachine,
+  type AgentReleaseBundleDescriptor,
   type AgentReleaseRepository,
 } from './agent-release.service.js';
 
@@ -65,6 +75,15 @@ export interface WindowsAgentManifestOutput {
   ring?: 'canary';
   sourceSha?: string;
   signature?: string;
+  /** Present when the client advertises agent-bundle-v1 and a bundle exists. */
+  bundle?: AgentReleaseBundleDescriptor;
+}
+
+export interface WindowsAgentBundleOutput {
+  body: Buffer;
+  sha256: string;
+  size: number;
+  fileCount: number;
 }
 
 export interface LinuxAgentManifestOutput {
@@ -113,6 +132,15 @@ export function computeWindowsAgentBuild(files: readonly ManifestFileDescriptor[
 const STABLE_BUILD_CACHE_MS = 30_000;
 let stableBuildCache: { value: string; expiresAt: number } | null = null;
 
+// A stable bundle is derived from the local package, so it is cached with the
+// same short window as the build fingerprint. The cache key includes the build
+// to avoid serving bytes that no longer match the manifest.
+let stableBundleCache: {
+  build: string;
+  bundle: WindowsAgentBundleOutput;
+  expiresAt: number;
+} | null = null;
+
 function getStableWindowsAgentBuild(): string {
   const now = Date.now();
   if (stableBuildCache && now < stableBuildCache.expiresAt) {
@@ -122,6 +150,45 @@ function getStableWindowsAgentBuild(): string {
   const value = computeWindowsAgentBuild(toManifestFiles(files));
   stableBuildCache = { value, expiresAt: now + STABLE_BUILD_CACHE_MS };
   return value;
+}
+
+function getStableWindowsAgentBundle(
+  files: ReturnType<typeof buildWindowsAgentFileManifest> = buildWindowsAgentFileManifest()
+): WindowsAgentBundleOutput & { build: string } {
+  const now = Date.now();
+  const manifestFiles = toManifestFiles(files);
+  const build = computeWindowsAgentBuild(manifestFiles);
+  if (stableBundleCache && now < stableBundleCache.expiresAt && stableBundleCache.build === build) {
+    return { ...stableBundleCache.bundle, build };
+  }
+
+  const body = buildStoredZip(
+    files.map((file) => ({
+      relativePath: file.relativePath,
+      body: fs.readFileSync(file.absolutePath),
+    }))
+  );
+  const bundle: WindowsAgentBundleOutput = {
+    body,
+    sha256: createHash('sha256').update(body).digest('hex'),
+    size: body.length,
+    fileCount: files.length,
+  };
+  stableBundleCache = { build, bundle, expiresAt: now + STABLE_BUILD_CACHE_MS };
+  return { ...bundle, build };
+}
+
+function getStableBundleDescriptor(
+  build: string,
+  bundle: WindowsAgentBundleOutput
+): AgentReleaseBundleDescriptor {
+  return {
+    path: AGENT_RELEASE_BUNDLE_PATH,
+    url: buildAgentReleaseBundleUrl(build),
+    sha256: bundle.sha256,
+    size: bundle.size,
+    fileCount: bundle.fileCount,
+  };
 }
 
 async function touchMachine(hostname: string): Promise<void> {
@@ -225,17 +292,28 @@ export async function getWindowsAgentManifest(
     capabilityHeader: options.capabilityHeader,
     repository: options.repository,
   });
+  const wantsBundle = hasAgentCapability(options.capabilityHeader, 'agent-bundle-v1');
   if (assignment.ring === 'canary') {
+    const release = assignment.release;
+    const bundle = release.bundle;
+    const bundleSignature = release.bundleSignature;
+    const serveBundle =
+      wantsBundle &&
+      bundle !== undefined &&
+      typeof bundleSignature === 'string' &&
+      bundleSignature.length > 0;
+    const servedBundle = serveBundle ? bundle : undefined;
     return {
       ok: true,
       data: {
         version: readServerVersion(),
-        build: assignment.release.build,
+        build: release.build,
         generatedAt: new Date().toISOString(),
-        files: assignment.release.files,
+        files: release.files,
         ring: 'canary',
-        sourceSha: assignment.release.sourceSha,
-        signature: assignment.release.signature,
+        sourceSha: release.sourceSha,
+        signature: serveBundle ? bundleSignature : release.signature,
+        ...(servedBundle !== undefined ? { bundle: servedBundle } : {}),
       },
     };
   }
@@ -243,6 +321,18 @@ export async function getWindowsAgentManifest(
   const manifestFiles = toManifestFiles(files);
   const stableBuild = computeWindowsAgentBuild(manifestFiles);
   stableBuildCache = { value: stableBuild, expiresAt: Date.now() + STABLE_BUILD_CACHE_MS };
+  let stableBundle: (WindowsAgentBundleOutput & { build: string }) | null = null;
+  if (wantsBundle) {
+    try {
+      stableBundle = getStableWindowsAgentBundle(files);
+    } catch (error) {
+      // A bundle build failure must not turn a valid stable manifest into a
+      // failed update; the agent can still follow the per-file manifest.
+      logger.warn('Failed to build the stable Windows agent bundle', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
   return {
     ok: true,
     data: {
@@ -250,6 +340,7 @@ export async function getWindowsAgentManifest(
       build: stableBuild,
       generatedAt: new Date().toISOString(),
       files: manifestFiles,
+      ...(stableBundle ? { bundle: getStableBundleDescriptor(stableBuild, stableBundle) } : {}),
     },
   };
 }
@@ -342,6 +433,90 @@ export async function getWindowsAgentFile(
   };
 }
 
+export async function getWindowsAgentBundle(
+  machineHostname: string,
+  options: {
+    build?: string | undefined;
+    capabilityHeader?: string | undefined;
+    repository?: AgentReleaseRepository | undefined;
+    onMachineSeen?: ((hostname: string) => Promise<void>) | undefined;
+  } = {}
+): Promise<MachineAgentDeliveryResult<WindowsAgentBundleOutput>> {
+  const repository = options.repository;
+  const assignment = await resolveAgentReleaseForMachine({
+    hostname: machineHostname,
+    capabilityHeader: options.capabilityHeader,
+    repository,
+  });
+  const pinnedBuild = options.build?.trim().toLowerCase() ?? '';
+
+  if (pinnedBuild) {
+    if (assignment.ring === 'canary') {
+      if (pinnedBuild !== assignment.release.build) {
+        return {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message: `Release ${pinnedBuild} is not the build assigned to this machine`,
+          },
+        };
+      }
+    } else {
+      const stableBuild = getStableWindowsAgentBuild();
+      if (pinnedBuild !== stableBuild) {
+        return {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message: `Release ${pinnedBuild} is not the build assigned to this machine`,
+          },
+        };
+      }
+    }
+  }
+
+  await (options.onMachineSeen ?? touchMachine)(machineHostname);
+
+  if (assignment.ring === 'canary') {
+    const releaseBundle = await getAgentReleaseBundle(assignment.release.build, repository);
+    if (!releaseBundle.ok) {
+      return {
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'Bundle not found in the assigned release' },
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        body: releaseBundle.data.content,
+        sha256: releaseBundle.data.sha256,
+        size: releaseBundle.data.size,
+        fileCount: releaseBundle.data.fileCount,
+      },
+    };
+  }
+
+  const bundle = getStableWindowsAgentBundle();
+  if (pinnedBuild && bundle.build !== pinnedBuild) {
+    return {
+      ok: false,
+      error: {
+        code: 'CONFLICT',
+        message: `Release ${pinnedBuild} is not the build assigned to this machine`,
+      },
+    };
+  }
+  return {
+    ok: true,
+    data: {
+      body: bundle.body,
+      sha256: bundle.sha256,
+      size: bundle.size,
+      fileCount: bundle.fileCount,
+    },
+  };
+}
+
 export async function getLinuxAgentManifest(
   machineHostname: string
 ): Promise<MachineAgentDeliveryResult<LinuxAgentManifestOutput>> {
@@ -421,6 +596,7 @@ export async function getLinuxAgentPackage(
 export default {
   getLinuxAgentManifest,
   getLinuxAgentPackage,
+  getWindowsAgentBundle,
   getWindowsAgentFile,
   getWindowsAgentManifest,
   getWindowsBootstrapBundle,

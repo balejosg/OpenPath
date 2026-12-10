@@ -10,6 +10,18 @@
  *   <sourceSha>
  *   <path>\t<sha256>        (sorted by path, ordinal)
  *
+ * A release that also ships a deterministic zip bundle has a second signature
+ * over the v2 text. Agents that advertise `agent-bundle-v1` receive the bundle
+ * and this signature; agents that do not keep verifying the v1 text exactly as
+ * before, so a bundle never breaks an already installed client.
+ *
+ *   openpath-agent-release-v2
+ *   <ring>
+ *   <build>
+ *   <sourceSha>
+ *   bundle\t<path>\t<url>\t<sha256>\t<size>
+ *   <path>\t<sha256>        (sorted by path, ordinal)
+ *
  * The public key is the agent's own `lib/agent-release-public-key.xml`
  * (.NET `RSAKeyValue`), so a release the API accepts is one the agents accept.
  */
@@ -20,12 +32,30 @@ import path from 'node:path';
 import { getAgentArtifactRoots } from './server-asset-roots.js';
 
 export const AGENT_RELEASE_CANONICAL_HEADER = 'openpath-agent-release-v1';
+export const AGENT_RELEASE_BUNDLE_CANONICAL_HEADER = 'openpath-agent-release-v2';
+export const AGENT_RELEASE_BUNDLE_PATH = '/api/agent/windows/bundle.zip';
 
 export interface AgentReleaseSignedFields {
   ring: string;
   build: string;
   sourceSha: string;
   files: readonly { path: string; sha256: string }[];
+}
+
+export interface AgentReleaseBundleSignedFields {
+  path: string;
+  url: string;
+  sha256: string;
+  size: number;
+}
+
+export interface AgentReleaseBundleSignedRelease extends AgentReleaseSignedFields {
+  bundle: AgentReleaseBundleSignedFields;
+}
+
+/** The relative bundle URL carried by the manifest and covered by the v2 signature. */
+export function buildAgentReleaseBundleUrl(build: string): string {
+  return `${AGENT_RELEASE_BUNDLE_PATH}?build=${encodeURIComponent(build)}`;
 }
 
 function compareOrdinal(left: string, right: string): number {
@@ -35,6 +65,25 @@ function compareOrdinal(left: string, right: string): number {
 export function buildAgentReleaseCanonicalText(release: AgentReleaseSignedFields): string {
   const lines = release.files.map((file) => `${file.path}\t${file.sha256}`).sort(compareOrdinal);
   let text = `${AGENT_RELEASE_CANONICAL_HEADER}\n${release.ring}\n${release.build}\n${release.sourceSha}\n`;
+  for (const line of lines) {
+    text += `${line}\n`;
+  }
+  return text;
+}
+
+/** The v2 text for a release that also ships the deterministic zip bundle. */
+export function buildAgentReleaseBundleCanonicalText(
+  release: AgentReleaseBundleSignedRelease
+): string {
+  const lines = release.files.map((file) => `${file.path}\t${file.sha256}`).sort(compareOrdinal);
+  const bundleLine = [
+    'bundle',
+    release.bundle.path,
+    release.bundle.url,
+    release.bundle.sha256,
+    String(release.bundle.size),
+  ].join('\t');
+  let text = `${AGENT_RELEASE_BUNDLE_CANONICAL_HEADER}\n${release.ring}\n${release.build}\n${release.sourceSha}\n${bundleLine}\n`;
   for (const line of lines) {
     text += `${line}\n`;
   }
@@ -82,6 +131,27 @@ export function readAgentReleasePublicKey(): KeyObject | null {
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
+function verifySignatureOverCanonicalText(
+  canonicalText: string,
+  signatureText: string,
+  publicKey: KeyObject
+): boolean {
+  const trimmed = signatureText.trim();
+  if (!trimmed || trimmed.length % 4 !== 0 || !BASE64_PATTERN.test(trimmed)) {
+    return false;
+  }
+  const signature = Buffer.from(trimmed, 'base64');
+  const modulusBits = publicKey.asymmetricKeyDetails?.modulusLength ?? 0;
+  if (modulusBits === 0 || signature.length !== Math.ceil(modulusBits / 8)) {
+    return false;
+  }
+  try {
+    return verify('sha256', Buffer.from(canonicalText, 'utf8'), publicKey, signature);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verifies a base64 RSA PKCS#1 v1.5 / SHA-256 signature over the canonical text.
  * The decoded signature must be exactly one modulus long, so a signature that
@@ -91,23 +161,21 @@ export function verifyAgentReleaseSignature(
   release: AgentReleaseSignedFields & { signature: string },
   publicKey: KeyObject
 ): boolean {
-  const signatureText = release.signature.trim();
-  if (!signatureText || signatureText.length % 4 !== 0 || !BASE64_PATTERN.test(signatureText)) {
-    return false;
-  }
-  const signature = Buffer.from(signatureText, 'base64');
-  const modulusBits = publicKey.asymmetricKeyDetails?.modulusLength ?? 0;
-  if (modulusBits === 0 || signature.length !== Math.ceil(modulusBits / 8)) {
-    return false;
-  }
-  try {
-    return verify(
-      'sha256',
-      Buffer.from(buildAgentReleaseCanonicalText(release), 'utf8'),
-      publicKey,
-      signature
-    );
-  } catch {
-    return false;
-  }
+  return verifySignatureOverCanonicalText(
+    buildAgentReleaseCanonicalText(release),
+    release.signature,
+    publicKey
+  );
+}
+
+/** Verifies the v2 signature that also covers the zip bundle metadata. */
+export function verifyAgentReleaseBundleSignature(
+  release: AgentReleaseBundleSignedRelease & { bundleSignature: string },
+  publicKey: KeyObject
+): boolean {
+  return verifySignatureOverCanonicalText(
+    buildAgentReleaseBundleCanonicalText(release),
+    release.bundleSignature,
+    publicKey
+  );
 }

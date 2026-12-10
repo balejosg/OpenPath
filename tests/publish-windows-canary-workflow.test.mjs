@@ -4,16 +4,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
+  AGENT_RELEASE_BUNDLE_PATH,
   assertBrowserReleaseEntries,
+  buildBundleCanonicalText,
   buildCanonicalText,
   computeBuild,
   readSignatureBase64,
+  verifyPublicationBundleSignature,
   verifyPublicationSignature,
 } from '../scripts/build-windows-agent-release.mjs';
 import { extractWorkflowJobBlock, projectRoot, readText } from './repo-config/support.mjs';
@@ -25,6 +28,32 @@ function hasOpenssl() {
   } catch {
     return false;
   }
+}
+
+/** The literal `run: |` body of one named step inside a workflow job block. */
+function extractStepRunScript(jobBlock, stepName) {
+  const lines = jobBlock.split('\n');
+  const stepIndex = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  assert.ok(stepIndex >= 0, `step not found: ${stepName}`);
+  let runIndex = -1;
+  for (let index = stepIndex + 1; index < lines.length; index += 1) {
+    if (lines[index].trim().startsWith('- name:')) break;
+    if (/^\s+run: \|\s*$/.test(lines[index])) {
+      runIndex = index;
+      break;
+    }
+  }
+  assert.ok(runIndex > stepIndex, `run block not found for step: ${stepName}`);
+  const runIndent = lines[runIndex].search(/\S/);
+  const body = [];
+  for (const line of lines.slice(runIndex + 1)) {
+    if (line.trim() !== '' && line.search(/\S/) <= runIndent) break;
+    body.push(line);
+  }
+  const bodyIndent = Math.min(
+    ...body.filter((line) => line.trim() !== '').map((line) => line.search(/\S/))
+  );
+  return body.map((line) => line.slice(bodyIndent)).join('\n');
 }
 
 function publicKeyXml(publicKey) {
@@ -39,7 +68,21 @@ function samplePublication() {
     { path: 'lib/Alpha.psm1', sha256: '0'.repeat(64), contentBase64: 'YQ==' },
     { path: 'scripts/Run.ps1', sha256: '1'.repeat(64), contentBase64: 'Yg==' },
   ];
-  return { build: computeBuild(files), sourceSha: 'a'.repeat(40), signature: '', files };
+  const build = computeBuild(files);
+  return {
+    build,
+    sourceSha: 'a'.repeat(40),
+    signature: '',
+    bundleSignature: '',
+    bundle: {
+      path: AGENT_RELEASE_BUNDLE_PATH,
+      url: `${AGENT_RELEASE_BUNDLE_PATH}?build=${build}`,
+      sha256: 'c'.repeat(64),
+      size: 1234,
+      fileCount: files.length,
+    },
+    files,
+  };
 }
 
 const WORKFLOW_PATH = '.github/workflows/publish-windows-canary.yml';
@@ -93,11 +136,98 @@ describe('publish Windows canary workflow contract', () => {
     assert.match(workflow, /--out "\$RUNNER_TEMP\/canary-release"/);
     assert.match(script, /buildWindowsAgentFileManifest/);
     assert.match(script, /openpath-agent-release-v1/);
+    assert.match(script, /openpath-agent-release-v2/);
+    assert.match(script, /buildStoredZip/);
+    assert.match(script, /canonical-bundle\.txt/);
+    assert.match(script, /agent-files\.zip/);
     assert.match(script, /files\.sort\(\(left, right\)/);
     assert.match(script, /computeBuild/);
     assert.match(script, /contentBase64/);
     assert.match(script, /console\.log\(`build=\$\{build\}`\)/);
   });
+
+  test('the workflow signs both the v1 and bundle canonical texts', () => {
+    const workflow = readText(WORKFLOW_PATH);
+    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+
+    assert.match(publish, /canonical-bundle\.txt/);
+    assert.match(publish, /canary-bundle-signature\.bin/);
+    assert.match(publish, /--bundle-signature-file "\$RUNNER_TEMP\/canary-bundle-signature\.bin"/);
+  });
+
+  // The workflow comes from the dispatch ref but the build script comes from
+  // the target SHA. A SHA that predates the bundle writes no
+  // canonical-bundle.txt and its script rejects --bundle-signature-file, so
+  // re-publishing it (a canary rollback) must still sign and publish v1.
+  test(
+    'signs and passes the bundle signature only when the target SHA built a bundle',
+    { skip: !hasOpenssl() },
+    () => {
+      const workflow = readText(WORKFLOW_PATH);
+      const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+      const signScript = extractStepRunScript(publish, 'Sign the canonical release texts');
+      const publishScript = extractStepRunScript(
+        publish,
+        'Publish the signed canary release'
+      ).replaceAll('${{ inputs.replace_active }}', 'false');
+      const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const signingKey = privateKey.export({ type: 'pkcs1', format: 'pem' });
+
+      for (const withBundle of [false, true]) {
+        const scratch = mkdtempSync(path.join(tmpdir(), 'canary-legacy-sha-'));
+        try {
+          const releaseDir = path.join(scratch, 'canary-release');
+          mkdirSync(releaseDir);
+          writeFileSync(path.join(releaseDir, 'canonical.txt'), 'openpath-agent-release-v1\n');
+          if (withBundle) {
+            writeFileSync(
+              path.join(releaseDir, 'canonical-bundle.txt'),
+              'openpath-agent-release-v2\n'
+            );
+          }
+          // A stand-in node records the publish arguments instead of
+          // running the target SHA's script.
+          const binDir = path.join(scratch, 'bin');
+          mkdirSync(binDir);
+          writeFileSync(
+            path.join(binDir, 'node'),
+            '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$RUNNER_TEMP/node-args.txt"\n',
+            { mode: 0o755 }
+          );
+          const env = {
+            ...process.env,
+            PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+            RUNNER_TEMP: scratch,
+            OPENPATH_AGENT_RELEASE_SIGNING_KEY: signingKey,
+            OPENPATH_API_URL: 'https://api.invalid',
+            OPENPATH_AGENT_RELEASE_TOKEN: 'token',
+            TARGET_SHA: 'a'.repeat(40),
+          };
+
+          execFileSync('bash', ['-c', signScript], { cwd: scratch, env, stdio: 'pipe' });
+          execFileSync('bash', ['-c', publishScript], { cwd: scratch, env, stdio: 'pipe' });
+
+          const args = readFileSync(path.join(scratch, 'node-args.txt'), 'utf8').split('\n');
+          assert.ok(existsSync(path.join(scratch, 'canary-signature.bin')));
+          assert.ok(args.includes('--signature-file'));
+          assert.ok(args.includes('--publish-only'));
+          assert.equal(
+            existsSync(path.join(scratch, 'canary-bundle-signature.bin')),
+            withBundle,
+            `bundle signature file when withBundle=${String(withBundle)}`
+          );
+          assert.equal(
+            args.includes('--bundle-signature-file'),
+            withBundle,
+            `--bundle-signature-file when withBundle=${String(withBundle)}`
+          );
+          assert.equal(existsSync(path.join(scratch, 'canary-signing-key.pem')), false);
+        } finally {
+          rmSync(scratch, { recursive: true, force: true });
+        }
+      }
+    }
+  );
 
   test('the published signature is the raw openssl output, never base64 text', () => {
     const workflow = readText(WORKFLOW_PATH);
@@ -146,6 +276,46 @@ describe('publish Windows canary workflow contract', () => {
       publication.signature = readSignatureBase64(signaturePath);
       assert.equal(Buffer.from(publication.signature, 'base64').length, 384);
       assert.equal(verifyPublicationSignature(publication, xml), true);
+
+      const bundleCanonicalPath = path.join(scratch, 'canonical-bundle.txt');
+      writeFileSync(
+        bundleCanonicalPath,
+        buildBundleCanonicalText(
+          publication.files,
+          publication.build,
+          publication.sourceSha,
+          publication.bundle
+        ),
+        'utf8'
+      );
+      const bundleSignaturePath = path.join(scratch, 'bundle-signature.bin');
+      if (hasOpenssl()) {
+        const keyPath = path.join(scratch, 'key.pem');
+        writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+        execFileSync('openssl', [
+          'dgst',
+          '-sha256',
+          '-sign',
+          keyPath,
+          '-out',
+          bundleSignaturePath,
+          bundleCanonicalPath,
+        ]);
+      } else {
+        writeFileSync(
+          bundleSignaturePath,
+          sign('sha256', readFileSync(bundleCanonicalPath), privateKey)
+        );
+      }
+      publication.bundleSignature = readSignatureBase64(bundleSignaturePath);
+      assert.equal(verifyPublicationBundleSignature(publication, xml), true);
+
+      // Any changed bundle field invalidates only the v2 signature.
+      const signedBundle = { ...publication.bundle };
+      publication.bundle.sha256 = 'd'.repeat(64);
+      assert.equal(verifyPublicationBundleSignature(publication, xml), false);
+      assert.equal(verifyPublicationSignature(publication, xml), true);
+      publication.bundle = signedBundle;
 
       // The defect this guards: a base64 text file passed as the signature file.
       const base64TextPath = path.join(scratch, 'canary-signature.b64');
