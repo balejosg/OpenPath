@@ -1085,6 +1085,7 @@ void test('linux native host announces the persistent transport protocol and cap
     'message-id-echo',
     'runtime-dependency-auto-reload',
     'extension-diagnostics',
+    'browser-activity',
   ]);
 });
 
@@ -1111,6 +1112,7 @@ void test('linux native host extension-diagnostics switch retires only that acti
     'runtime-dependency-check-batch',
     'message-id-echo',
     'runtime-dependency-auto-reload',
+    'browser-activity',
   ]);
 });
 

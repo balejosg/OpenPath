@@ -542,7 +542,56 @@ def get_native_host_capabilities():
         capabilities.append("runtime-dependency-auto-reload")
     if not persistent_transport_disabled() and not extension_diagnostics_disabled():
         capabilities.append("extension-diagnostics")
+    if not persistent_transport_disabled():
+        capabilities.append("browser-activity")
     return capabilities
+
+
+def get_browser_activity_path():
+    override = os.environ.get("OPENPATH_BROWSER_ACTIVITY_PATH", "").strip()
+    if override:
+        return Path(override)
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg_state:
+        return Path(xdg_state) / "openpath" / "browser-activity.json"
+    home = os.environ.get("HOME", "").strip()
+    if home:
+        return Path(home) / ".local" / "state" / "openpath" / "browser-activity.json"
+    return Path("/tmp") / f"openpath-browser-activity-{os.getuid()}.json"
+
+
+def handle_record_browser_activity():
+    path = get_browser_activity_path()
+    count = 0
+    try:
+        if path.exists():
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and isinstance(existing.get("activityCount"), int) and existing["activityCount"] > 0:
+                count = existing["activityCount"]
+    except (OSError, ValueError):
+        count = 0
+
+    count += 1
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {"lastActivityAt": now_iso, "activityCount": count}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(temp_path, path)
+    except OSError as exc:
+        return {
+            "success": False,
+            "action": "record-browser-activity",
+            "error": f"browser activity failed: {exc}",
+        }
+
+    return {
+        "success": True,
+        "action": "record-browser-activity",
+        "lastActivityAt": now_iso,
+        "activityCount": count,
+    }
 
 
 def get_extension_diagnostics_conf_path():
@@ -1697,6 +1746,9 @@ def dispatch_message(message):
 
     elif action == "report-extension-diagnostics":
         return handle_report_extension_diagnostics(message)
+
+    elif action == "record-browser-activity":
+        return handle_record_browser_activity()
 
     elif action == "allow-local-runtime-dependency-batch":
         mode = str(message.get("mode", "")).strip().lower()

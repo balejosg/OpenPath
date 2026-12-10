@@ -27,6 +27,12 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         $script:ParityReferenceFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'parity-reference')
         $script:ParityCandidateFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'parity-candidate')
         $referenceTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityReferenceFixture.Data 'captive-portal-active.json') }
+        # Each host session counts heartbeats in its own file; the variable is
+        # read by the host process, so it is set right before each session starts.
+        $script:ParityPreviousActivityPath = $env:OPENPATH_BROWSER_ACTIVITY_PATH
+        $script:ParityReferenceActivityPath = Join-Path $script:ParityReferenceFixture.Root 'browser-activity.json'
+        $script:ParityCandidateActivityPath = Join-Path $script:ParityCandidateFixture.Root 'browser-activity.json'
+        $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityReferenceActivityPath
         $script:ParityReferenceResponses = @(Invoke-NativeHostParitySession `
                 -FilePath $script:ParityHostCommand.FilePath `
                 -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $script:ParityReferenceFixture.Native 'OpenPath-NativeHost.ps1')) `
@@ -40,12 +46,14 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         $script:ParityCandidateResponses = @()
         if ($script:ParityCompiledExecutable) {
             $candidateTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityCandidateFixture.Data 'captive-portal-active.json') }
+            $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityCandidateActivityPath
             $script:ParityCandidateResponses = @(Invoke-NativeHostParitySession `
                     -FilePath $script:ParityCompiledExecutable `
                     -Cases $script:ParityCases `
                     -PerMessageTimeoutSeconds 60 `
                     -TouchFilesByCase $candidateTouch)
         }
+        $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityPreviousActivityPath
     }
 
     Context 'Reference protocol contract' {
@@ -63,6 +71,20 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $byName['ping'].PSObject.Properties['id'] | Should -BeNullOrEmpty
             $byName['ping-id-number'].id | Should -Be 42
             $byName['ping-id-string'].id | Should -Be 'client-7'
+        }
+
+        It 'Counts browser-activity heartbeats and stores only a timestamp and a counter' {
+            $byName = @{}
+            foreach ($entry in $script:ParityReferenceResponses) { $byName[$entry.name] = $entry.response }
+            $counts = @('record-browser-activity-first', 'record-browser-activity-second', 'record-browser-activity-extra-field') |
+                ForEach-Object { [long]$byName[$_].activityCount }
+            $counts | Should -Be @(1, 2, 3)
+            $byName['record-browser-activity-extra-field'].PSObject.Properties['url'] | Should -BeNullOrEmpty
+            $stored = Get-Content -LiteralPath $script:ParityReferenceActivityPath -Raw
+            $stored | Should -Not -Match 'example\.invalid'
+            @(($stored | ConvertFrom-Json).PSObject.Properties.Name | Sort-Object) | Should -Be @('activityCount', 'lastActivityAt')
+            ([regex]::Match($stored, '"lastActivityAt"\s*:\s*"([^"]+)"').Groups[1].Value) |
+                Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
         }
 
         It 'Fails closed on malformed JSON and idles until stdin closes' {

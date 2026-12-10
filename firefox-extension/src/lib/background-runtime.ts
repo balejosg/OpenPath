@@ -52,7 +52,9 @@ import {
   recordExtensionDiagnostic,
 } from './extension-diagnostics.js';
 import { createExtensionDiagnosticsReporter } from './extension-diagnostics-reporter.js';
+import { createBrowserActivityReporter } from './browser-activity-reporter.js';
 import {
+  BROWSER_ACTIVITY_INTERVAL_MS,
   EXTENSION_DIAGNOSTICS_BATCH_MAX,
   EXTENSION_DIAGNOSTICS_INTERVAL_MS,
 } from './runtime-dependency-protocol.js';
@@ -542,6 +544,17 @@ export function createBackgroundRuntime(
     onExtensionDiagnostic(() => {
       diagnosticsReporter.notify();
     });
+    const browserActivityReporter = createBrowserActivityReporter({
+      send: () => nativeMessagingClient.recordBrowserActivity(),
+      isCapable: () => nativeMessagingClient.isBrowserActivityCapable(),
+      intervalMs: BROWSER_ACTIVITY_INTERVAL_MS,
+      now,
+      onError: (error) => {
+        logger.debug('[Monitor] Browser activity heartbeat failed', {
+          error: getErrorMessage(error),
+        });
+      },
+    });
     // Pre-warm the native connection so the first blocked-screen confirmation does not pay the
     // connect() cost while the user waits for the page. Fire-and-forget; warmUp never throws.
     void nativeMessagingClient.warmUp();
@@ -572,15 +585,21 @@ export function createBackgroundRuntime(
       navigationState,
       noteMainFrameNavigation: (context) => {
         runtimeDependencyAutoReload.noteNavigationStarted(context);
+        browserActivityReporter.noteActivity();
       },
       noteMainFrameRequest: (context) => {
         runtimeDependencyAutoReload.noteMainFrameRequest(context);
       },
       noteNavigationCommitted: (context) => {
         runtimeDependencyAutoReload.noteNavigationCommitted(context);
+        browserActivityReporter.noteActivity();
       },
       noteHistoryStateUpdated: (context) => {
         runtimeDependencyAutoReload.noteHistoryStateUpdated(context);
+        browserActivityReporter.noteActivity();
+      },
+      noteBrowserActivity: () => {
+        browserActivityReporter.noteActivity();
       },
       onRuntimeDependencyCancelled: (context) => {
         runtimeDependencyAutoReload.noteDependencyCancelled(context);

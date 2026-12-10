@@ -22,6 +22,7 @@ import {
   LOCAL_RUNTIME_DEPENDENCY_PORT_WAIT_FIRST_MS,
   LOCAL_RUNTIME_DEPENDENCY_PORT_WAIT_MS,
   LOCAL_RUNTIME_DEPENDENCY_QUEUED_DEDUPE_TTL_MS,
+  BROWSER_ACTIVITY_HOST_TIMEOUT_MS,
   EXTENSION_DIAGNOSTICS_HOST_TIMEOUT_MS,
   NATIVE_HOST_CAPABILITIES,
   NATIVE_TRANSPORT_CHECK_TIMEOUT_MS,
@@ -151,10 +152,14 @@ export interface NativeMessagingClient {
   isAutoReloadCapable: () => boolean;
   /** Phase 2E E1: true when the host announced the extension-diagnostics capability. */
   isExtensionDiagnosticsCapable: () => boolean;
+  /** True when the host announced the local browser-activity capability. */
+  isBrowserActivityCapable: () => boolean;
   /** Current persistent transport state (diagnostics/tests). */
   getTransportState: () => string;
   /** Phase 2E E1: best-effort diagnostic batch over the persistent port. */
   reportExtensionDiagnostics: (events: unknown[]) => Promise<unknown>;
+  /** Best-effort local browser-activity heartbeat over the persistent port. */
+  recordBrowserActivity: () => Promise<unknown>;
   /**
    * True when the port is ready or a connect/probe is still in flight, i.e. the
    * persistent budget family should apply (the decision is not known yet).
@@ -248,6 +253,24 @@ export function createNativeMessagingClient(options: {
         events,
       },
       { timeoutMs: EXTENSION_DIAGNOSTICS_HOST_TIMEOUT_MS }
+    );
+  }
+
+  function isBrowserActivityCapable(): boolean {
+    return (
+      isPersistentTransportReady() && transport.supports(NATIVE_HOST_CAPABILITIES.browserActivity)
+    );
+  }
+
+  async function recordBrowserActivity(): Promise<unknown> {
+    if (!isBrowserActivityCapable()) {
+      return { success: false, skipped: true };
+    }
+    return transport.call(
+      {
+        action: RUNTIME_DEPENDENCY_ACTIONS.recordBrowserActivity,
+      },
+      { timeoutMs: BROWSER_ACTIVITY_HOST_TIMEOUT_MS }
     );
   }
 
@@ -960,11 +983,13 @@ export function createNativeMessagingClient(options: {
     connect,
     isAvailable,
     isAutoReloadCapable,
+    isBrowserActivityCapable,
     isExtensionDiagnosticsCapable,
     isPersistentTransportPending,
     isPersistentTransportReady,
     getTransportState,
     onRuntimeDependencyApplied,
+    recordBrowserActivity,
     recoverCaptivePortalNavigation,
     reportExtensionDiagnostics,
     requestLocalWhitelistUpdate,

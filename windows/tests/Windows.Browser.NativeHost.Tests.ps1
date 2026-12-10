@@ -2328,6 +2328,111 @@ Describe "Browser Module - Native Host" {
             }
         }
 
+        It "Announces the browser-activity capability and retires it only with the persistent transport" {
+            $nativeHostActionsPath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.Actions.ps1")
+
+            $previousOpenPathRoot = if (Get-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue) { $script:OpenPathRoot } else { $null }
+            $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-native-activity-capabilities-" + [Guid]::NewGuid().ToString("N"))
+            $script:OpenPathRoot = $tempRoot
+            try {
+                New-Item -ItemType Directory -Path (Join-Path $tempRoot 'data') -Force | Out-Null
+                $script:StatePath = Join-Path $tempRoot 'native-state.json'
+                $script:WhitelistPath = Join-Path $tempRoot 'whitelist.txt'
+                Set-Content -Path $script:WhitelistPath -Value '## WHITELIST' -Encoding ASCII
+                . $nativeHostActionsPath
+                $null = . ((Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.State.ps1"))
+
+                @((Handle-Message -Message ([PSCustomObject]@{ action = 'ping' })).capabilities) |
+                    Should -Contain 'browser-activity'
+
+                # The diagnostics switch is not the heartbeat's: it stays announced.
+                @{ extensionDiagnosticsDisabled = $true } |
+                    ConvertTo-Json | Set-Content -Path (Join-Path $tempRoot 'data\config.json') -Encoding UTF8
+                @((Handle-Message -Message ([PSCustomObject]@{ action = 'ping' })).capabilities) |
+                    Should -Contain 'browser-activity'
+
+                # The heartbeat rides the persistent port, so its retirement drops it.
+                @{ runtimeDependencyPersistentTransportDisabled = $true } |
+                    ConvertTo-Json | Set-Content -Path (Join-Path $tempRoot 'data\config.json') -Encoding UTF8
+                @((Handle-Message -Message ([PSCustomObject]@{ action = 'ping' })).capabilities) |
+                    Should -Not -Contain 'browser-activity'
+            }
+            finally {
+                if ($null -ne $previousOpenPathRoot) { $script:OpenPathRoot = $previousOpenPathRoot }
+                else { Remove-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue }
+                Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Records a browser-activity heartbeat as a timestamp and a counter only" {
+            $nativeHostActionsPath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.Actions.ps1")
+
+            $previousOpenPathRoot = if (Get-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue) { $script:OpenPathRoot } else { $null }
+            $previousActivityPath = $env:OPENPATH_BROWSER_ACTIVITY_PATH
+            $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-native-activity-" + [Guid]::NewGuid().ToString("N"))
+            $script:OpenPathRoot = $tempRoot
+            $activityPath = Join-Path (Join-Path $tempRoot 'profile') 'browser-activity.json'
+            $env:OPENPATH_BROWSER_ACTIVITY_PATH = $activityPath
+            try {
+                New-Item -ItemType Directory -Path (Join-Path $tempRoot 'data') -Force | Out-Null
+                $script:StatePath = Join-Path $tempRoot 'native-state.json'
+                $script:WhitelistPath = Join-Path $tempRoot 'whitelist.txt'
+                Set-Content -Path $script:WhitelistPath -Value '## WHITELIST' -Encoding ASCII
+                . $nativeHostActionsPath
+                $null = . ((Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.State.ps1"))
+
+                $before = [DateTimeOffset]::UtcNow.AddSeconds(-2)
+                # The extension never sends a URL; one that arrives is not stored.
+                $first = Handle-Message -Message ([PSCustomObject]@{ action = 'record-browser-activity'; url = 'https://example.invalid/private' })
+                $second = Handle-Message -Message ([PSCustomObject]@{ action = 'record-browser-activity' })
+                $after = [DateTimeOffset]::UtcNow.AddSeconds(2)
+
+                $first.success | Should -BeTrue
+                $first.action | Should -Be 'record-browser-activity'
+                [long]$first.activityCount | Should -Be 1
+                [long]$second.activityCount | Should -Be 2
+
+                $stored = [System.IO.File]::ReadAllText($activityPath)
+                $stored | Should -Not -Match 'example\.invalid'
+                @(($stored | ConvertFrom-Json).PSObject.Properties.Name | Sort-Object) | Should -Be @('activityCount', 'lastActivityAt')
+                $stamp = [regex]::Match($stored, '"lastActivityAt"\s*:\s*"([^"]+)"').Groups[1].Value
+                $stamp | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+                $written = [DateTimeOffset]::Parse($stamp, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal)
+                ($written -ge $before.AddSeconds(-1) -and $written -le $after) | Should -BeTrue -Because "$stamp is the time of the write"
+                [System.IO.File]::ReadAllBytes($activityPath)[0] | Should -Not -Be 0xEF -Because 'no UTF-8 preamble'
+
+                # An unreadable file restarts the counter instead of failing the pulse.
+                [System.IO.File]::WriteAllText($activityPath, '{not json')
+                $recovered = Handle-Message -Message ([PSCustomObject]@{ action = 'record-browser-activity' })
+                $recovered.success | Should -BeTrue
+                [long]$recovered.activityCount | Should -Be 1
+                @(Get-ChildItem -LiteralPath (Split-Path $activityPath -Parent) -Filter '*.tmp') | Should -HaveCount 0
+            }
+            finally {
+                $env:OPENPATH_BROWSER_ACTIVITY_PATH = $previousActivityPath
+                if ($null -ne $previousOpenPathRoot) { $script:OpenPathRoot = $previousOpenPathRoot }
+                else { Remove-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue }
+                Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Keeps the heartbeat in the user's LOCALAPPDATA\OpenPath, where the fleet probe reads it" {
+            . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.Actions.ps1")
+            $previousActivityPath = $env:OPENPATH_BROWSER_ACTIVITY_PATH
+            $previousLocalAppData = $env:LOCALAPPDATA
+            $localAppData = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-localappdata-" + [Guid]::NewGuid().ToString("N"))
+            try {
+                $env:OPENPATH_BROWSER_ACTIVITY_PATH = $null
+                $env:LOCALAPPDATA = $localAppData
+                Get-NativeHostBrowserActivityPath |
+                    Should -Be (Join-Path (Join-Path $localAppData 'OpenPath') 'browser-activity.json')
+            }
+            finally {
+                $env:OPENPATH_BROWSER_ACTIVITY_PATH = $previousActivityPath
+                $env:LOCALAPPDATA = $previousLocalAppData
+            }
+        }
+
         It "Writes sanitized stage=extension-diagnostic lines and caps the batch at 50" {
             $nativeHostActionsPath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.Actions.ps1")
 

@@ -168,6 +168,10 @@ function Invoke-NativeHostMessageAction {
             return (Invoke-NativeHostReportExtensionDiagnostics -Message $Message)
         }
 
+        'record-browser-activity' {
+            return (Invoke-NativeHostRecordBrowserActivity)
+        }
+
         default {
             return @{
                 success = $false

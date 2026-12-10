@@ -22,6 +22,7 @@ The OpenPath extension is designed to operate locally in the browser. It is used
 - Firefox Core does not include Android support, remote automatic AJAX/page-resource allowlisting, or live/automatic AMO upload
 - clipboard access is used only when the user copies a blocked-domain list
 - `nativeMessaging` communicates only with the local OpenPath native host on the same machine
+- throttled browser-activity heartbeats send no URLs, domains, or browsing content and write only a local timestamp/counter on the same machine
 
 The extension is intended for managed OpenPath deployments. It does not operate
 as a general-purpose consumer blocker and does not sell, share, or monetize

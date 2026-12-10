@@ -237,7 +237,8 @@ $script:NativeHostChattyActions = @(
     'get-blocked-paths',
     'get-blocked-subdomains',
     'get-allowed-paths',
-    'report-extension-diagnostics'
+    'report-extension-diagnostics',
+    'record-browser-activity'
 )
 
 function Test-NativeHostChattyAction {
@@ -348,6 +349,9 @@ function Get-NativeHostCapabilities {
     }
     if (-not (Test-NativeHostPersistentTransportDisabled) -and -not (Test-NativeHostExtensionDiagnosticsDisabled)) {
         $capabilities.Add('extension-diagnostics')
+    }
+    if (-not (Test-NativeHostPersistentTransportDisabled)) {
+        $capabilities.Add('browser-activity')
     }
     return $capabilities.ToArray()
 }
@@ -520,6 +524,74 @@ function Invoke-NativeHostReportExtensionDiagnostics {
         action = 'report-extension-diagnostics'
         written = $written
         dropped = $dropped
+    }
+}
+
+function Get-NativeHostBrowserActivityPath {
+    if (-not [string]::IsNullOrWhiteSpace($env:OPENPATH_BROWSER_ACTIVITY_PATH)) {
+        return $env:OPENPATH_BROWSER_ACTIVITY_PATH.Trim()
+    }
+    $basePath = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($basePath)) {
+        $basePath = [System.IO.Path]::GetTempPath()
+    }
+    return (Join-Path (Join-Path $basePath 'OpenPath') 'browser-activity.json')
+}
+
+function Invoke-NativeHostRecordBrowserActivity {
+    $path = Get-NativeHostBrowserActivityPath
+    $count = [long]0
+    try {
+        if (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue) {
+            $existing = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($existing -and $existing.PSObject.Properties['activityCount']) {
+                $parsed = [long]$existing.activityCount
+                if ($parsed -gt 0) { $count = $parsed }
+            }
+        }
+    }
+    catch {
+        $count = [long]0
+    }
+
+    $count = $count + 1
+    $nowIso = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+
+    try {
+        $dir = Split-Path -Path $path -Parent
+        if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir -ErrorAction SilentlyContinue)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $payload = [ordered]@{
+            lastActivityAt = $nowIso
+            activityCount = $count
+        }
+        $json = $payload | ConvertTo-Json -Compress
+        $tempPath = "$path.$([Guid]::NewGuid().ToString('N')).tmp"
+        [System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
+        try {
+            Move-Item -LiteralPath $tempPath -Destination $path -Force -ErrorAction Stop
+        }
+        catch {
+            [System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))
+            if (Test-Path -LiteralPath $tempPath -ErrorAction SilentlyContinue) {
+                Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    catch {
+        return @{
+            success = $false
+            action = 'record-browser-activity'
+            error = "browser activity failed: $($_.Exception.Message)"
+        }
+    }
+
+    return @{
+        success = $true
+        action = 'record-browser-activity'
+        lastActivityAt = $nowIso
+        activityCount = $count
     }
 }
 

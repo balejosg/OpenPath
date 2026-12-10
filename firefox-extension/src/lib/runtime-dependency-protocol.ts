@@ -11,12 +11,17 @@ export const RUNTIME_DEPENDENCY_ACTIONS = {
   allowLocalBatch: 'allow-local-runtime-dependency-batch',
   checkLocal: 'check-local-runtime-dependency',
   reportExtensionDiagnostics: 'report-extension-diagnostics',
+  recordBrowserActivity: 'record-browser-activity',
 } as const;
 
 /** Phase 2E E1: diagnostics batching limits (also enforced by the hosts). */
 export const EXTENSION_DIAGNOSTICS_INTERVAL_MS = 2_000;
 export const EXTENSION_DIAGNOSTICS_BATCH_MAX = 50;
 export const EXTENSION_DIAGNOSTICS_HOST_TIMEOUT_MS = 5_000;
+
+/** Local browser-activity pulse throttle and native host timeout. */
+export const BROWSER_ACTIVITY_INTERVAL_MS = 60_000;
+export const BROWSER_ACTIVITY_HOST_TIMEOUT_MS = 5_000;
 
 /**
  * Coalescing window for new runtime dependencies. Short enough that a single
@@ -60,6 +65,7 @@ export const NATIVE_HOST_CAPABILITIES = {
   idEcho: 'message-id-echo',
   autoReload: 'runtime-dependency-auto-reload',
   extensionDiagnostics: 'extension-diagnostics',
+  browserActivity: 'browser-activity',
 } as const;
 
 export type NativeHostCapability =

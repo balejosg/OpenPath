@@ -84,6 +84,8 @@ interface BackgroundListenersOptions {
   noteNavigationCommitted?: (context: MainFrameNavigationContext) => void;
   /** Same-document history update (replaceState/pushState), for URL tolerance. */
   noteHistoryStateUpdated?: (context: MainFrameNavigationContext) => void;
+  /** Throttled local browser-activity heartbeat callback. */
+  noteBrowserActivity?: () => void;
   /** Phase 2E E1: current persistent transport state for hold diagnostics. */
   getTransportState?: () => string;
   /** Phase 2E E1: records a held dependency request and its outcome. */
@@ -883,6 +885,15 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     options.disposeTab(tabId);
     logger.debug(`[Monitor] Tab ${tabId.toString()} cerrada, datos eliminados`);
   });
+
+  const onTabActivated = options.browser.tabs.onActivated as
+    | { addListener?: (listener: () => void) => void }
+    | undefined;
+  if (typeof onTabActivated?.addListener === 'function') {
+    onTabActivated.addListener(() => {
+      options.noteBrowserActivity?.();
+    });
+  }
 
   options.browser.runtime.onMessage.addListener(
     createRuntimeMessageResponder({

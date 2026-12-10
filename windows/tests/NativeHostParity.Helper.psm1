@@ -208,6 +208,12 @@ function New-NativeHostParitySequence {
                     @{ ts = 1791000000002; kind = 'unknown-field'; secretField = 'should-drop' },
                     @{ ts = 1791000000003; kind = ('k' * 200) }
                 ) } },
+        # Local Firefox activity heartbeat: each session writes its own file
+        # (OPENPATH_BROWSER_ACTIVITY_PATH), so both hosts count 1, 2, 3. A field
+        # the extension never sends (url) must not change the answer.
+        @{ name = 'record-browser-activity-first'; message = @{ action = 'record-browser-activity' } },
+        @{ name = 'record-browser-activity-second'; message = @{ action = 'record-browser-activity' } },
+        @{ name = 'record-browser-activity-extra-field'; message = @{ action = 'record-browser-activity'; url = 'https://example.invalid/private' } },
         @{ name = 'unknown-action'; message = @{ action = 'not-a-real-action' } },
         @{ name = 'recover-invalid-host'; message = @{ action = 'recover-captive-portal-navigation'; operation = 'open' } },
         @{ name = 'recover-recent-success'; message = @{ action = 'recover-captive-portal-navigation'; operation = 'open'; triggerHost = 'portal.parity.invalid' } }
@@ -227,7 +233,9 @@ function Get-NativeHostParityMaskedKeys {
         # by construction; presence still must match. expiresAt is opaque to the
         # extension and the PowerShell host stringifies it with the machine
         # culture (DateTime), while the compiled host keeps the ISO-8601 value.
-        'mtime', 'expiresAt'
+        'mtime', 'expiresAt',
+        # Wall-clock time of the heartbeat write; activityCount is still compared.
+        'lastActivityAt'
     )
 }
 

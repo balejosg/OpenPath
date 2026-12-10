@@ -996,6 +996,7 @@ namespace OpenPathNativeHost
             capabilities.Add("message-id-echo");
             if (!transportDisabled) { capabilities.Add("runtime-dependency-auto-reload"); }
             if (!transportDisabled && !diagnosticsDisabled) { capabilities.Add("extension-diagnostics"); }
+            if (!transportDisabled) { capabilities.Add("browser-activity"); }
             return capabilities;
         }
 
@@ -3799,11 +3800,99 @@ namespace OpenPathNativeHost
         // Dispatch and main loop
         // ------------------------------------------------------------------
 
+        private static string GetBrowserActivityPath()
+        {
+            string overridePath = Environment.GetEnvironmentVariable("OPENPATH_BROWSER_ACTIVITY_PATH");
+            if (!string.IsNullOrEmpty(overridePath) && overridePath.Trim().Length > 0)
+            {
+                return overridePath.Trim();
+            }
+            string logDir = Path.GetDirectoryName(GetLogPath());
+            if (!string.IsNullOrEmpty(logDir))
+            {
+                return Path.Combine(logDir, "browser-activity.json");
+            }
+            return Path.Combine(GetNativeRoot(), "browser-activity.json");
+        }
+
+        private static JsonObject RecordBrowserActivity()
+        {
+            string path = GetBrowserActivityPath();
+            long count = 0;
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string existing = ReadAllTextShared(path);
+                    JsonObject parsed = JsonParse(existing) as JsonObject;
+                    if (parsed != null)
+                    {
+                        long existingCount = GetLong(parsed.Get("activityCount"), 0);
+                        if (existingCount > 0) { count = existingCount; }
+                    }
+                }
+            }
+            catch
+            {
+                count = 0;
+            }
+
+            count = count + 1;
+            string nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+
+            try
+            {
+                string directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+                JsonObject payload = new JsonObject();
+                payload.Add("lastActivityAt", nowIso);
+                payload.Add("activityCount", count);
+                string serialized = JsonString(payload);
+                string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                WriteAllTextUtf8(tempPath, serialized);
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Replace(tempPath, path, null, true);
+                    }
+                    else
+                    {
+                        File.Move(tempPath, path);
+                    }
+                }
+                catch
+                {
+                    WriteAllTextUtf8(path, serialized);
+                    try { if (File.Exists(tempPath)) { File.Delete(tempPath); } } catch { }
+                }
+            }
+            catch (Exception exception)
+            {
+                JsonObject failed = new JsonObject();
+                failed.Add("success", false);
+                failed.Add("action", "record-browser-activity");
+                failed.Add("error", "browser activity failed: " + exception.Message);
+                return failed;
+            }
+
+            JsonObject response = new JsonObject();
+            response.Add("success", true);
+            response.Add("action", "record-browser-activity");
+            response.Add("lastActivityAt", nowIso);
+            response.Add("activityCount", count);
+            return response;
+        }
+
         private static bool IsChattyAction(string action)
         {
             return action == "check-local-runtime-dependency" || action == "get-policy-version" ||
                 action == "get-blocked-paths" || action == "get-blocked-subdomains" ||
-                action == "get-allowed-paths" || action == "report-extension-diagnostics";
+                action == "get-allowed-paths" || action == "report-extension-diagnostics" ||
+                action == "record-browser-activity";
         }
 
         private static readonly Dictionary<string, int> ChattyStatsCount = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -3928,6 +4017,7 @@ namespace OpenPathNativeHost
                 case ActionCheckLocal: return CheckLocalDependencyAction(message);
                 case "recover-captive-portal-navigation": return RecoveryAction(message, 90);
                 case "report-extension-diagnostics": return ReportExtensionDiagnostics(message);
+                case "record-browser-activity": return RecordBrowserActivity();
                 default:
                     JsonObject unknown = new JsonObject();
                     unknown.Add("success", false);
