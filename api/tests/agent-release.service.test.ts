@@ -53,13 +53,18 @@ class FakeRepository implements AgentReleaseRepository {
 
   publishRelease(
     release: Omit<ActiveAgentRelease, 'files' | 'ring'> & { ring: AgentRing },
-    files: (AgentReleaseManifestFile & { content: Buffer })[]
-  ): Promise<void> {
+    files: (AgentReleaseManifestFile & { content: Buffer })[],
+    options: { ifNoneActive?: boolean | undefined } = {}
+  ): Promise<{ published: boolean }> {
+    if (options.ifNoneActive && this.active !== null) {
+      return Promise.resolve({ published: false });
+    }
     this.active = {
       build: release.build,
       ring: 'canary',
       sourceSha: release.sourceSha,
       signature: release.signature,
+      publishedAt: new Date().toISOString(),
       files: files.map((file) => ({ path: file.path, sha256: file.sha256, size: file.size })),
     };
     for (const file of files) {
@@ -69,7 +74,7 @@ class FakeRepository implements AgentReleaseRepository {
         size: file.size,
       });
     }
-    return Promise.resolve();
+    return Promise.resolve({ published: true });
   }
 
   retireRelease(build: string): Promise<boolean> {
@@ -534,7 +539,22 @@ await describe('canary agent releases', { concurrency: false }, async () => {
     const published = await publishFixture(repository);
 
     const active = await getActiveAgentRelease('canary', repository);
-    assert.equal(active?.build, published.build);
+    assert.ok(active);
+    assert.equal(active.build, published.build);
+    assert.equal(typeof active.publishedAt, 'string');
+
+    const conflict = await publishAgentRelease(
+      {
+        sourceSha: SOURCE_SHA,
+        signature: signRelease(fixtureFiles()),
+        ifNoneActive: true,
+        files: fixtureFiles(),
+      },
+      repository,
+      { publicKey: testPublicKey }
+    );
+    assert.equal(conflict.ok, false);
+    assert.equal(conflict.error.code, 'CONFLICT');
 
     const file = await getAgentReleaseFile(
       published.build.toUpperCase(),

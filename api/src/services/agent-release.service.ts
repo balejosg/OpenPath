@@ -35,6 +35,7 @@ export interface ActiveAgentRelease {
   ring: 'canary';
   sourceSha: string;
   signature: string;
+  publishedAt?: string | null | undefined;
   files: AgentReleaseManifestFile[];
 }
 
@@ -56,6 +57,7 @@ export interface PublishAgentReleaseInput {
   build?: string | undefined;
   sourceSha: string;
   signature: string;
+  ifNoneActive?: boolean | undefined;
   files: PublishAgentReleaseFileInput[];
 }
 
@@ -72,8 +74,9 @@ export interface AgentReleaseRepository {
   getReleaseFile(build: string, path: string): Promise<AgentReleaseFileRecord | null>;
   publishRelease(
     release: Omit<ActiveAgentRelease, 'files' | 'ring'> & { ring: AgentRing },
-    files: (AgentReleaseManifestFile & { content: Buffer })[]
-  ): Promise<void>;
+    files: (AgentReleaseManifestFile & { content: Buffer })[],
+    options?: { ifNoneActive?: boolean | undefined }
+  ): Promise<{ published: boolean }>;
   retireRelease(build: string): Promise<boolean>;
   setMachineRing(hostname: string, ring: AgentRing): Promise<boolean>;
 }
@@ -234,6 +237,7 @@ export const agentReleaseRepository: AgentReleaseRepository = {
       ring: 'canary',
       sourceSha: release.sourceSha,
       signature: release.signature,
+      publishedAt: release.publishedAt ? release.publishedAt.toISOString() : null,
       files,
     };
   },
@@ -268,8 +272,18 @@ export const agentReleaseRepository: AgentReleaseRepository = {
     return file ?? null;
   },
 
-  async publishRelease(release, files) {
-    await withTransaction(async (tx) => {
+  async publishRelease(release, files, options = {}) {
+    return withTransaction(async (tx) => {
+      if (options.ifNoneActive) {
+        const [existing] = await tx
+          .select({ build: agentReleases.build })
+          .from(agentReleases)
+          .where(and(eq(agentReleases.ring, release.ring), eq(agentReleases.status, 'active')))
+          .limit(1);
+        if (existing) {
+          return { published: false };
+        }
+      }
       const now = new Date();
       await tx
         .update(agentReleases)
@@ -297,6 +311,7 @@ export const agentReleaseRepository: AgentReleaseRepository = {
           }))
         );
       }
+      return { published: true };
     });
   },
 
@@ -357,15 +372,25 @@ export async function publishAgentRelease(
     };
   }
 
-  await repository.publishRelease(
+  const publishResult = await repository.publishRelease(
     {
       build: validated.build,
       ring: 'canary',
       sourceSha: input.sourceSha.trim(),
       signature: input.signature.trim(),
     },
-    validated.files
+    validated.files,
+    { ifNoneActive: input.ifNoneActive === true }
   );
+  if (!publishResult.published) {
+    return {
+      ok: false,
+      error: {
+        code: 'CONFLICT',
+        message: 'an active canary release is already published',
+      },
+    };
+  }
 
   return {
     ok: true,

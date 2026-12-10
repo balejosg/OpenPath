@@ -44,6 +44,7 @@ const publishAgentReleaseSchema = z.object({
   build: z.string().optional(),
   sourceSha: z.string().min(7).max(64),
   signature: z.string().min(1),
+  ifNoneActive: z.boolean().optional(),
   files: z
     .array(
       z.object({
@@ -183,6 +184,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
                 ring: release.ring,
                 sourceSha: release.sourceSha,
                 fileCount: release.files.length,
+                publishedAt: release.publishedAt ?? null,
               }
             : null,
         });

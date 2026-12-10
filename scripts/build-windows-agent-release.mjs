@@ -64,6 +64,7 @@ function parseArgs(argv) {
     publish: false,
     publishOnly: false,
     omitChromiumManaged: false,
+    ifNoneActive: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -73,6 +74,7 @@ function parseArgs(argv) {
     else if (arg === '--publish') args.publish = true;
     else if (arg === '--publish-only') args.publishOnly = true;
     else if (arg === '--omit-chromium-managed') args.omitChromiumManaged = true;
+    else if (arg === '--if-none-active') args.ifNoneActive = true;
     else fail(`unknown argument: ${arg}`);
   }
   if (!args.sha) fail('--sha is required');
@@ -201,7 +203,7 @@ async function loadManifestBuilder() {
   return import(modulePath);
 }
 
-async function publishPreparedRelease({ out, expectedSha, signatureFile }) {
+async function publishPreparedRelease({ out, expectedSha, signatureFile, ifNoneActive = false }) {
   const publicationPath = path.join(out, 'publication.json');
   if (!fs.existsSync(publicationPath)) {
     fail(`prepared release not found: ${publicationPath}`);
@@ -229,6 +231,10 @@ async function publishPreparedRelease({ out, expectedSha, signatureFile }) {
   const token = (process.env.OPENPATH_AGENT_RELEASE_TOKEN ?? '').trim();
   if (!apiUrl) fail('OPENPATH_API_URL is required to publish');
   if (!token) fail('OPENPATH_AGENT_RELEASE_TOKEN is required to publish');
+
+  if (ifNoneActive) {
+    publication.ifNoneActive = true;
+  }
 
   const response = await fetch(`${apiUrl}/api/agent/windows/releases`, {
     method: 'POST',
@@ -266,6 +272,7 @@ async function main() {
       out: args.out,
       expectedSha: args.sha.trim(),
       signatureFile: args.signatureFile,
+      ifNoneActive: args.ifNoneActive,
     });
     return;
   }
@@ -359,6 +366,7 @@ async function main() {
       out: args.out,
       expectedSha: args.sha.trim(),
       signatureFile: args.signatureFile,
+      ifNoneActive: args.ifNoneActive,
     });
   } else {
     console.log('published=no');

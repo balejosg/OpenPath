@@ -15,6 +15,11 @@ on:
         description: Exact commit SHA that passed the Windows Pester lane
         required: true
         type: string
+      replace_active:
+        description: Replace an already active canary release instead of failing with 409 CONFLICT
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -149,8 +154,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/build-windows-agent-release.mjs \
-            --sha "$TARGET_SHA" \
-            --out "$RUNNER_TEMP/canary-release" \
-            --signature-file "$RUNNER_TEMP/canary-signature.bin" \
+          publish_args=(
+            --sha "$TARGET_SHA"
+            --out "$RUNNER_TEMP/canary-release"
+            --signature-file "$RUNNER_TEMP/canary-signature.bin"
             --publish-only
+          )
+          if [ "${{ inputs.replace_active }}" != "true" ]; then
+            publish_args+=(--if-none-active)
+          fi
+          node scripts/build-windows-agent-release.mjs "${publish_args[@]}"
