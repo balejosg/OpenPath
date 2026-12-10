@@ -233,9 +233,9 @@
       "name": "addons-linter",
       "severity": "high",
       "isDirect": false,
-      "via": ["eslint", "image-size"],
+      "via": ["cheerio", "eslint", "image-size"],
       "effects": ["web-ext"],
-      "range": ">=7.8.0",
+      "range": ">=3.2.0",
       "nodes": ["node_modules/addons-linter"],
       "fixAvailable": {
         "name": "web-ext",
@@ -248,20 +248,6 @@
       "severity": "high",
       "isDirect": false,
       "via": [
-        {
-          "source": 1123686,
-          "name": "adm-zip",
-          "dependency": "adm-zip",
-          "title": "adm-zip: Crafted ZIP file triggers 4GB memory allocation",
-          "url": "https://github.com/advisories/GHSA-xcpc-8h2w-3j85",
-          "severity": "high",
-          "cwe": ["CWE-400", "CWE-789"],
-          "cvss": {
-            "score": 7.5,
-            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": "<0.6.0"
-        },
         {
           "source": 1193734,
           "name": "adm-zip",
@@ -359,16 +345,26 @@
             "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
           },
           "range": "<=0.6.0"
+        },
+        {
+          "source": 1252413,
+          "name": "adm-zip",
+          "dependency": "adm-zip",
+          "title": "adm-zip: Crafted ZIP file triggers 4GB memory allocation",
+          "url": "https://github.com/advisories/GHSA-xcpc-8h2w-3j85",
+          "severity": "high",
+          "cwe": ["CWE-400", "CWE-789"],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<0.6.0"
         }
       ],
-      "effects": ["firefox-profile"],
+      "effects": [],
       "range": "<=0.6.0",
       "nodes": ["node_modules/adm-zip"],
-      "fixAvailable": {
-        "name": "web-ext",
-        "version": "10.9.0",
-        "isSemVerMajor": false
-      }
+      "fixAvailable": true
     },
     "baseline-browser-mapping": {
       "name": "baseline-browser-mapping",
@@ -625,6 +621,34 @@
         "isSemVerMajor": true
       }
     },
+    "cheerio": {
+      "name": "cheerio",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": ["cheerio-select"],
+      "effects": ["addons-linter"],
+      "range": ">=1.0.0-rc.1",
+      "nodes": ["node_modules/cheerio"],
+      "fixAvailable": {
+        "name": "web-ext",
+        "version": "10.9.0",
+        "isSemVerMajor": false
+      }
+    },
+    "cheerio-select": {
+      "name": "cheerio-select",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": ["css-select", "css-what"],
+      "effects": ["cheerio"],
+      "range": ">=1.0.0",
+      "nodes": ["node_modules/cheerio-select"],
+      "fixAvailable": {
+        "name": "web-ext",
+        "version": "10.9.0",
+        "isSemVerMajor": false
+      }
+    },
     "chromium-bidi": {
       "name": "chromium-bidi",
       "severity": "high",
@@ -663,6 +687,73 @@
       "range": "<1.8.2",
       "nodes": ["node_modules/compression"],
       "fixAvailable": true
+    },
+    "css-select": {
+      "name": "css-select",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": ["css-what"],
+      "effects": [],
+      "range": "2.1.0 - 6.0.0",
+      "nodes": ["node_modules/css-select"],
+      "fixAvailable": true
+    },
+    "css-what": {
+      "name": "css-what",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1252497,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+          "url": "https://github.com/advisories/GHSA-4x64-245j-54h4",
+          "severity": "moderate",
+          "cwe": ["CWE-116"],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": ">=3.0.0 <8.1.0"
+        },
+        {
+          "source": 1252498,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what: Deeply nested selectors overflow the parser call stack",
+          "url": "https://github.com/advisories/GHSA-2xp8-p559-r942",
+          "severity": "moderate",
+          "cwe": ["CWE-674"],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=2.0.0 <8.1.0"
+        },
+        {
+          "source": 1252499,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what: Serializing deeply nested selector ASTs exhausts the call stack",
+          "url": "https://github.com/advisories/GHSA-9j36-46c5-8qff",
+          "severity": "moderate",
+          "cwe": ["CWE-674"],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=3.0.0 <8.1.0"
+        }
+      ],
+      "effects": ["cheerio-select", "css-select"],
+      "range": "2.0.0 - 8.0.0",
+      "nodes": ["node_modules/css-what"],
+      "fixAvailable": {
+        "name": "web-ext",
+        "version": "10.9.0",
+        "isSemVerMajor": false
+      }
     },
     "eslint": {
       "name": "eslint",
@@ -924,20 +1015,6 @@
       "range": ">=2.0.0",
       "nodes": ["node_modules/find-chrome-bin"],
       "fixAvailable": true
-    },
-    "firefox-profile": {
-      "name": "firefox-profile",
-      "severity": "high",
-      "isDirect": false,
-      "via": ["adm-zip"],
-      "effects": ["web-ext"],
-      "range": "<=4.7.0",
-      "nodes": ["node_modules/firefox-profile"],
-      "fixAvailable": {
-        "name": "web-ext",
-        "version": "10.9.0",
-        "isSemVerMajor": false
-      }
     },
     "get-uri": {
       "name": "get-uri",
@@ -2330,9 +2407,9 @@
       "name": "web-ext",
       "severity": "high",
       "isDirect": true,
-      "via": ["addons-linter", "firefox-profile", "multimatch"],
+      "via": ["addons-linter", "multimatch"],
       "effects": [],
-      "range": ">=1.0.0",
+      "range": ">=7.0.0",
       "nodes": ["node_modules/web-ext"],
       "fixAvailable": {
         "name": "web-ext",
@@ -2399,10 +2476,10 @@
     "vulnerabilities": {
       "info": 0,
       "low": 0,
-      "moderate": 24,
-      "high": 32,
+      "moderate": 28,
+      "high": 31,
       "critical": 0,
-      "total": 56
+      "total": 59
     },
     "dependencies": {
       "prod": 273,
