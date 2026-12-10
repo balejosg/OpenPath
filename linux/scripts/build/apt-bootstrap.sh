@@ -171,16 +171,61 @@ openpath_apt_update_output_failed() {
         "$output_file"
 }
 
+# Index (in OPENPATH_APT_MIRRORS) of the mirror the last successful
+# apt_update_with_retry left the sources pointing at.
+OPENPATH_APT_ACTIVE_MIRROR_INDEX=0
+
+openpath_apt_mirror_count() {
+    # shellcheck disable=SC2086 # word-split the mirror list on purpose
+    set -- $OPENPATH_APT_MIRRORS
+    printf '%s\n' "$#"
+}
+
+openpath_apt_mirror_at() {
+    local wanted="$1"
+    local index=0
+    local candidate
+
+    for candidate in $OPENPATH_APT_MIRRORS; do
+        if [ "$index" -eq "$wanted" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+        index=$((index + 1))
+    done
+    return 1
+}
+
+# Prints the mirror indexes starting at $1, wrapping around, so a retry can
+# begin with the mirror after the one that just failed.
+openpath_apt_mirror_order() {
+    local start_index="${1:-0}"
+    local count
+    local offset=0
+
+    count="$(openpath_apt_mirror_count)"
+    [ "$count" -gt 0 ] || return 0
+
+    while [ "$offset" -lt "$count" ]; do
+        printf '%s\n' "$(((start_index + offset) % count))"
+        offset=$((offset + 1))
+    done
+}
+
+# Usage: apt_update_with_retry [start_mirror_index]
 apt_update_with_retry() {
+    local start_index="${1:-0}"
     local attempt
     local mirror
+    local mirror_index
     local max_attempts
     local output_file
 
     max_attempts="$(openpath_apt_attempts)"
     configure_apt_resilience
 
-    for mirror in $OPENPATH_APT_MIRRORS; do
+    for mirror_index in $(openpath_apt_mirror_order "$start_index"); do
+        mirror="$(openpath_apt_mirror_at "$mirror_index")"
         rewrite_ubuntu_sources_for_mirror "$mirror"
 
         for attempt in $(seq 1 "$max_attempts"); do
@@ -190,6 +235,7 @@ apt_update_with_retry() {
             if run_apt_command_with_timeout "$OPENPATH_APT_UPDATE_TIMEOUT_SECONDS" apt-get update -qq >"$output_file" 2>&1; then
                 if ! openpath_apt_update_output_failed "$output_file"; then
                     rm -f "$output_file"
+                    OPENPATH_APT_ACTIVE_MIRROR_INDEX="$mirror_index"
                     return 0
                 fi
             fi
@@ -230,8 +276,8 @@ apt_install_with_retry() {
         fi
 
         if [ "$attempt" -lt "$max_attempts" ]; then
-            echo "  ! Installation of ${package_group} failed (attempt ${attempt}/${max_attempts}); refreshing indexes..."
-            apt_update_with_retry || true
+            echo "  ! Installation of ${package_group} failed (attempt ${attempt}/${max_attempts}); refreshing indexes from the next mirror..."
+            apt_update_with_retry "$((OPENPATH_APT_ACTIVE_MIRROR_INDEX + 1))" || true
             sleep "$attempt"
         fi
     done
