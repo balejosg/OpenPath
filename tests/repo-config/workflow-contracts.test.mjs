@@ -8,6 +8,19 @@ import { describe, test } from 'node:test';
 import { RELEASE_INPUT_DEFINITIONS } from '../../scripts/openpath-release-inputs.mjs';
 import { extractWorkflowJobBlock, projectRoot, readText } from './support.mjs';
 
+function extractWorkflowPushTrigger(workflowText) {
+  const match = workflowText.match(/^on:\n {2}push:\n([\s\S]*?)(?=^ {2}[a-z0-9_-]+:\n|^\S)/m);
+  assert.ok(match, 'workflow should declare an on.push trigger');
+  return match[1];
+}
+
+function assertMainPushWithoutPathFilter(workflowText, workflowFile, message) {
+  const pushTrigger = extractWorkflowPushTrigger(workflowText);
+
+  assert.match(pushTrigger, /branches: \[main\]/, `${workflowFile} should push on main`);
+  assert.ok(!pushTrigger.includes('paths:'), message);
+}
+
 describe('repository verification contract', () => {
   test('workflow helpers pin Node 24 compatible GitHub Action majors', () => {
     const cases = [
@@ -1490,13 +1503,10 @@ test('required Windows CI runs Pester in an untracked child host without success
     !ciWorkflow.includes('workflow run may finish with a global cancelled conclusion'),
     'ci.yml should not document cancellation as an expected green path'
   );
-  assert.ok(
-    ciWorkflow.includes("- '.release-please-manifest.json'"),
-    'ci.yml should trigger the canonical CI workflow when release-please metadata advances the stable version manifest'
-  );
-  assert.ok(
-    ciWorkflow.includes("- 'release-please-config.json'"),
-    'ci.yml should trigger the canonical CI workflow when release-please configuration changes'
+  assertMainPushWithoutPathFilter(
+    ciWorkflow,
+    'ci.yml',
+    'ci.yml should run on every main push, including release-please metadata changes'
   );
   assert.ok(
     !ciWorkflow.includes('name: Inspect Windows success marker'),
@@ -1784,13 +1794,10 @@ test('E2E workflow gates expensive platform lanes on targeted changed paths', ()
     linuxE2eBlock.includes("needs.detect-relevant-changes.outputs.linux_e2e == 'true'"),
     'linux-e2e should run only for Linux E2E relevant changes'
   );
-  assert.ok(
-    e2eWorkflow.includes("'linux/debian-package/**'"),
-    'Debian package maintainer script changes should trigger E2E before prerelease package publishing'
-  );
-  assert.ok(
-    e2eWorkflow.includes("'tests/**'"),
-    'E2E workflow should start for any tests/** change so release quality gates can always find the same-commit E2E Summary required after CI'
+  assertMainPushWithoutPathFilter(
+    e2eWorkflow,
+    'e2e-tests.yml',
+    'E2E should run on every main push, including Debian package and tests/** changes, so release quality gates always find the same-commit E2E Summary'
   );
   assert.ok(
     windowsE2eBlock.includes("needs.detect-relevant-changes.outputs.windows_e2e == 'true'"),
@@ -2036,9 +2043,10 @@ test('E2E push diff base recovers coverage from the last successful main push ru
     !detectBlock.includes('grep -Eq'),
     'the E2E detect job should not keep inline lane rules after moving to the selector'
   );
-  assert.ok(
-    e2eWorkflow.includes("'scripts/select-e2e-tests-diff-base.mjs'"),
-    'pushes that change the diff-base resolver should trigger the E2E workflow'
+  assertMainPushWithoutPathFilter(
+    e2eWorkflow,
+    'e2e-tests.yml',
+    'E2E should run on every main push, including pushes that change the diff-base resolver'
   );
 });
 

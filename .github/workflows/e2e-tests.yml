@@ -2,43 +2,13 @@
 # If you rename jobs, steps, output variables, script paths, or env keys here, update that test in the same change.
 # See docs/contract-tests.md for the full inventory of guarded files and needle kinds.
 # Lane routing rules live in scripts/lib/ci-lane-catalog.mjs. Add a path and its
-# examples there, and make sure the workflow triggers cover it.
+# examples there; this workflow runs on every main push and change detection
+# picks the lanes.
 name: E2E Tests
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'api/**'
-      - 'shared/**'
-      - 'runtime/**'
-      - 'linux/**'
-      - 'linux/install.sh'
-      - 'linux/uninstall.sh'
-      - 'linux/debian-package/**'
-      - 'linux/lib/**'
-      - 'linux/scripts/**'
-      - 'windows/**'
-      - 'firefox-extension/**'
-      - 'tests/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'docker-compose.test.yml'
-      - 'scripts/require-release-quality-gate.mjs'
-      - 'scripts/select-e2e-tests-diff-base.mjs'
-      - 'scripts/select-windows-student-policy-sse-group.mjs'
-      - 'scripts/select-ci-lanes.mjs'
-      - 'scripts/lib/ci-lane-catalog.mjs'
-      - 'scripts/windows-offline-installer-canary.mjs'
-      - 'scripts/run-windows-runner-direct.mjs'
-      - 'scripts/lib/windows-direct-diagnostic-modes.mjs'
-      - '.github/actions/setup-node/**'
-      - '.github/actions/build-workspaces/**'
-      - '.github/workflows/e2e-tests.yml'
-      - '.github/workflows/installer-contracts.yml'
-      - '.github/workflows/prerelease-deb.yml'
-      - '.github/workflows/release-extension.yml'
-      - '.github/workflows/release-scripts.yml'
   pull_request:
     branches: [main]
   workflow_dispatch:

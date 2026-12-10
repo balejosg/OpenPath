@@ -7,8 +7,8 @@
  * expression. Pattern rules are kept only where the original expression used one.
  *
  * Add a lane path here and to the lane examples; tests/ci-lane-selection.test.mjs
- * proves the examples and tests/ci-lane-trigger-coverage.test.mjs keeps on.push.paths
- * in step with them.
+ * proves the examples and tests/ci-lane-trigger-coverage.test.mjs keeps the
+ * workflows free of on.*.paths filters.
  */
 
 export const CI_PATH_GROUPS = {

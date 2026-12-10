@@ -9,26 +9,35 @@ const WORKFLOW_FILES = {
   ci: '.github/workflows/ci.yml',
 };
 
-function parseOnPaths(workflowText, workflowFile, event) {
+function parseOnEventBlock(workflowText, workflowFile, event) {
   const lines = workflowText.split('\n');
   const onIndex = lines.indexOf('on:');
   assert.notEqual(onIndex, -1, `${workflowFile} should declare on:`);
   const eventIndex = lines.indexOf(`  ${event}:`, onIndex);
   assert.notEqual(eventIndex, -1, `${workflowFile} should declare on.${event}`);
 
-  let pathsIndex = eventIndex + 1;
-  while (pathsIndex < lines.length && lines[pathsIndex] !== '    paths:') {
-    assert.ok(
-      lines[pathsIndex].startsWith('    ') || lines[pathsIndex] === '',
-      `${workflowFile} on.${event} should not have unexpected content before paths:`
-    );
-    pathsIndex += 1;
+  let endIndex = eventIndex + 1;
+  while (endIndex < lines.length) {
+    const line = lines[endIndex];
+    if (line !== '' && !line.startsWith('    ')) {
+      break;
+    }
+    endIndex += 1;
   }
-  assert.notEqual(pathsIndex, lines.length, `${workflowFile} on.${event}.paths should exist`);
+
+  return lines.slice(eventIndex + 1, endIndex);
+}
+
+function parseOnPaths(workflowText, workflowFile, event) {
+  const block = parseOnEventBlock(workflowText, workflowFile, event);
+  const pathsIndex = block.indexOf('    paths:');
+  if (pathsIndex === -1) {
+    return null;
+  }
 
   const paths = [];
-  for (let index = pathsIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index];
+  for (let index = pathsIndex + 1; index < block.length; index += 1) {
+    const line = block[index];
     if (line === '') {
       continue;
     }
@@ -60,6 +69,26 @@ function matchesTriggerEntry(file, entry) {
   return file === entry;
 }
 
+function uncoveredLaneExamples(catalog, pushPaths, pullRequestPaths) {
+  const uncovered = [];
+
+  for (const lane of catalog.lanes) {
+    for (const example of lane.examples.positive) {
+      if (pushPaths !== null && !pushPaths.some((entry) => matchesTriggerEntry(example, entry))) {
+        uncovered.push({ example, lane: lane.output, event: 'push' });
+      }
+      if (
+        pullRequestPaths !== null &&
+        !pullRequestPaths.some((entry) => matchesTriggerEntry(example, entry))
+      ) {
+        uncovered.push({ example, lane: lane.output, event: 'pull_request' });
+      }
+    }
+  }
+
+  return uncovered;
+}
+
 test('every lane example is covered by its workflow push and pull_request triggers', () => {
   for (const [workflow, workflowFile] of Object.entries(WORKFLOW_FILES)) {
     const workflowText = readText(workflowFile);
@@ -67,7 +96,7 @@ test('every lane example is covered by its workflow push and pull_request trigge
     const pullRequestPaths =
       workflow === 'ci' ? parseOnPaths(workflowText, workflowFile, 'pull_request') : null;
 
-    if (pullRequestPaths) {
+    if (pushPaths !== null && pullRequestPaths !== null) {
       assert.deepEqual(
         [...pullRequestPaths].sort(),
         [...pushPaths].sort(),
@@ -75,19 +104,77 @@ test('every lane example is covered by its workflow push and pull_request trigge
       );
     }
 
-    for (const lane of CI_LANE_CATALOG[workflow].lanes) {
-      for (const example of lane.examples.positive) {
-        assert.ok(
-          pushPaths.some((entry) => matchesTriggerEntry(example, entry)),
-          `${workflow} should trigger on ${example}, which selects ${lane.output}`
-        );
-        if (pullRequestPaths) {
-          assert.ok(
-            pullRequestPaths.some((entry) => matchesTriggerEntry(example, entry)),
-            `${workflow} should trigger pull requests on ${example}, which selects ${lane.output}`
-          );
-        }
-      }
+    const uncovered = uncoveredLaneExamples(CI_LANE_CATALOG[workflow], pushPaths, pullRequestPaths);
+    assert.deepEqual(
+      uncovered,
+      [],
+      `${workflow} is missing triggers for ${uncovered
+        .map(({ event, example, lane }) => `${example} (${event}, ${lane})`)
+        .join(', ')}`
+    );
+  }
+});
+
+test('a workflow without on.<event>.paths covers every lane example', () => {
+  const workflowText = [
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '  workflow_dispatch:',
+    'jobs: {}',
+    '',
+  ].join('\n');
+
+  const pushPaths = parseOnPaths(workflowText, 'synthetic.yml', 'push');
+
+  assert.equal(pushPaths, null);
+  assert.deepEqual(uncoveredLaneExamples(CI_LANE_CATALOG.ci, pushPaths, null), []);
+});
+
+test('a paths list that misses a positive example still fails', () => {
+  const workflowText = [
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '    paths:',
+    "      - 'linux/**'",
+    'jobs: {}',
+    '',
+  ].join('\n');
+  const catalog = {
+    lanes: [
+      {
+        output: 'delivery_contracts',
+        examples: { positive: ['api/src/routes/health.ts'], negative: [] },
+      },
+    ],
+  };
+
+  const pushPaths = parseOnPaths(workflowText, 'synthetic.yml', 'push');
+
+  assert.deepEqual(uncoveredLaneExamples(catalog, pushPaths, null), [
+    { example: 'api/src/routes/health.ts', lane: 'delivery_contracts', event: 'push' },
+  ]);
+});
+
+test('ci and e2e workflows run on every main push', () => {
+  for (const [workflow, workflowFile] of Object.entries(WORKFLOW_FILES)) {
+    const workflowText = readText(workflowFile);
+    const pushBlock = parseOnEventBlock(workflowText, workflowFile, 'push').join('\n');
+
+    assert.equal(
+      parseOnPaths(workflowText, workflowFile, 'push'),
+      null,
+      `${workflowFile} should not filter main pushes with on.push.paths`
+    );
+    assert.match(pushBlock, /branches: \[main\]/, `${workflowFile} should push on main`);
+
+    if (workflow === 'ci') {
+      assert.equal(
+        parseOnPaths(workflowText, workflowFile, 'pull_request'),
+        null,
+        'ci.yml should not filter pull requests with on.pull_request.paths'
+      );
     }
   }
 });
