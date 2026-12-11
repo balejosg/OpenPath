@@ -28,10 +28,6 @@ const WINDOWS_AGENT_BOOTSTRAP_ROOT_FILES = [
   'OpenPath.ps1',
   'Rotate-Token.ps1',
 ] as const;
-const FIREFOX_EXTENSION_DIRECTORIES = ['dist', 'popup', 'icons', 'blocked', 'native'] as const;
-// Source maps and type declarations are built by-products the endpoint never
-// loads; shipping them only grows every agent download.
-const FIREFOX_EXTENSION_EXCLUDED_FILES = /\.(map|d\.ts)$/i;
 
 function listFilesRecursively(directoryPath: string): string[] {
   if (!fs.existsSync(directoryPath)) {
@@ -95,14 +91,10 @@ export function buildWindowsAgentFileManifest(options?: {
   const addManifestDirectory = (
     sourceRoot: string,
     targetRoot: string,
-    allowedExtensions?: RegExp,
-    excludedFiles?: RegExp
+    allowedExtensions?: RegExp
   ): void => {
     for (const absolutePath of listFilesRecursively(sourceRoot)) {
       if (allowedExtensions && !allowedExtensions.exec(absolutePath)) {
-        continue;
-      }
-      if (excludedFiles?.exec(absolutePath)) {
         continue;
       }
 
@@ -143,18 +135,11 @@ export function buildWindowsAgentFileManifest(options?: {
     WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS
   );
 
-  addManifestFile(
-    'browser-extension/firefox/manifest.json',
-    path.join(roots.firefoxExtensionRoot, 'manifest.json')
-  );
-  for (const relativeDirectory of FIREFOX_EXTENSION_DIRECTORIES) {
-    addManifestDirectory(
-      path.join(roots.firefoxExtensionRoot, relativeDirectory),
-      path.posix.join('browser-extension/firefox', relativeDirectory),
-      undefined,
-      FIREFOX_EXTENSION_EXCLUDED_FILES
-    );
-  }
+  // The unpacked extension (firefox-extension/) is not shipped: Firefox installs
+  // the signed XPI below, Chromium uses the managed metadata, and nothing on
+  // the endpoint reads the unpacked files. Its native/ directory is the Linux
+  // native host, whose manifest would overwrite the one the Windows agent
+  // writes at browser-extension/firefox/native/whitelist_native_host.json.
   addManifestFile(
     'browser-extension/firefox-release/metadata.json',
     getFirefoxReleaseMetadataFile()

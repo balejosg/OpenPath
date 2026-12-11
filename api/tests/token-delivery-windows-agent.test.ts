@@ -221,13 +221,8 @@ void describe('Windows agent delivery', { timeout: 30000 }, async () => {
       };
 
       assert.strictEqual(data.success, true);
-      assert.ok(data.files.some((file) => file.path === 'browser-extension/firefox/manifest.json'));
-      assert.ok(
-        data.files.some((file) => file.path === 'browser-extension/firefox/dist/background.js')
-      );
-      assert.ok(
-        data.files.some((file) => file.path === 'browser-extension/firefox/popup/popup.html')
-      );
+      // The unpacked extension is not shipped; Firefox installs the signed XPI.
+      assert.ok(!data.files.some((file) => file.path.startsWith('browser-extension/firefox/')));
     });
   });
 });

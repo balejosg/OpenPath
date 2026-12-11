@@ -47,12 +47,7 @@ void describe('Extension and release delivery', { timeout: 30000 }, async () => 
       };
 
       assert.strictEqual(manifest.success, true);
-      assert.ok(
-        manifest.files.some((file) => file.path === 'browser-extension/firefox/manifest.json')
-      );
-      assert.ok(
-        manifest.files.some((file) => file.path === 'browser-extension/firefox/dist/background.js')
-      );
+      assert.ok(!manifest.files.some((file) => file.path.startsWith('browser-extension/firefox/')));
     });
 
     await test('should include signed Firefox release artifacts in the Windows bootstrap manifest when available', async () => {

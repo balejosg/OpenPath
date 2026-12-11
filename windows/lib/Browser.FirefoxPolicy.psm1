@@ -6,14 +6,6 @@ Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\PolicyStore.psm1" -ErrorAction Stop
 
-function Get-OpenPathFirefoxExtensionRoot {
-    <#
-    .SYNOPSIS
-    Returns the local path where the unsigned Firefox extension bundle is stored.
-    #>
-    return "$script:OpenPathRoot\browser-extension\firefox"
-}
-
 function Get-OpenPathFirefoxReleaseMetadataPath {
     <#
     .SYNOPSIS
@@ -1527,7 +1519,6 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
     )
 
     $policiesSet = $false
-    $unsignedExtensionManifest = "$(Get-OpenPathFirefoxExtensionRoot)\manifest.json"
     if ($PSBoundParameters.ContainsKey('Config')) {
         $managedExtensionPolicy = Get-OpenPathFirefoxManagedExtensionPolicy -Config $Config
     }
@@ -1577,12 +1568,7 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
             }
 
             if (-not $signedExtensionWarningWritten) {
-                if (Test-Path $unsignedExtensionManifest) {
-                    Write-OpenPathLog 'Unsigned Firefox extension bundle detected, but Firefox Release requires a signed XPI distribution; removing Firefox policies until signed extension config is available' -Level WARN
-                }
-                else {
-                    Write-OpenPathLog 'No signed Firefox extension distribution configured; removing Firefox policies until extension auto-install is available' -Level WARN
-                }
+                Write-OpenPathLog 'No signed Firefox extension distribution configured; removing Firefox policies until extension auto-install is available' -Level WARN
 
                 $signedExtensionWarningWritten = $true
             }
@@ -1606,7 +1592,6 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
 }
 
 Export-ModuleMember -Function @(
-    'Get-OpenPathFirefoxExtensionRoot',
     'Get-OpenPathFirefoxReleaseMetadataPath',
     'Get-OpenPathFirefoxReleaseXpiPath',
     'Get-OpenPathFirefoxManagedExtensionPolicy',
