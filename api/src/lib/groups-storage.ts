@@ -8,6 +8,7 @@
  */
 
 import { logger } from './logger.js';
+import { renderGroupWhitelist } from './group-whitelist-snapshot.js';
 import type { IGroupsStorage } from './groups-storage-shared.js';
 import {
   createGroup,
@@ -132,54 +133,7 @@ export async function exportGroup(groupId: string): Promise<string | null> {
     return hit.content;
   }
 
-  if (!group.enabled) {
-    const disabledContent = '#DESACTIVADO\n';
-    exportCache.delete(groupId);
-    exportCache.set(groupId, { version, content: disabledContent });
-    return disabledContent;
-  }
-
-  let content = '';
-
-  const whitelist = rules.filter((rule) => rule.type === 'whitelist' && rule.enabled);
-  if (whitelist.length > 0) {
-    content += '## WHITELIST\n';
-    whitelist.forEach((rule) => {
-      content += `${rule.value}\n`;
-    });
-    content += '\n';
-  }
-
-  const blockedSubdomains = rules.filter(
-    (rule) => rule.type === 'blocked_subdomain' && rule.enabled
-  );
-  if (blockedSubdomains.length > 0) {
-    content += '## BLOCKED-SUBDOMAINS\n';
-    blockedSubdomains.forEach((rule) => {
-      content += `${rule.value}\n`;
-    });
-    content += '\n';
-  }
-
-  const blockedPaths = rules.filter((rule) => rule.type === 'blocked_path' && rule.enabled);
-  if (blockedPaths.length > 0) {
-    content += '## BLOCKED-PATHS\n';
-    blockedPaths.forEach((rule) => {
-      content += `${rule.value}\n`;
-    });
-    content += '\n';
-  }
-
-  const allowedPaths = rules.filter((rule) => rule.type === 'allowed_path' && rule.enabled);
-  if (allowedPaths.length > 0) {
-    content += '## ALLOWED-PATHS\n';
-    allowedPaths.forEach((rule) => {
-      content += `${rule.value}\n`;
-    });
-    content += '\n';
-  }
-
-  const finalContent = `${content.trim()}\n`;
+  const finalContent = renderGroupWhitelist({ enabled: group.enabled, rules });
   exportCache.delete(groupId);
   exportCache.set(groupId, { version, content: finalContent });
 
