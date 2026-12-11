@@ -2571,6 +2571,197 @@ Describe "Update Script" {
         }
     }
 
+    Context "Self-update post-lock race" {
+        BeforeAll {
+            Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Common.psm1") -Force -Global
+
+            function New-PostLockRaceFixture {
+                param([string]$Name)
+                $root = Join-Path $TestDrive ($Name + '-' + [guid]::NewGuid().ToString('N'))
+                $destination = Join-Path $root 'lib/existing.ps1'
+                New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $destination -Value 'Write-Output "old"' -Encoding ASCII
+                $staged = Join-Path $TestDrive ('post-lock-staged-' + [guid]::NewGuid().ToString('N') + '.ps1')
+                Set-Content -LiteralPath $staged -Value 'Write-Output "new"' -Encoding ASCII
+                [PSCustomObject]@{
+                    Root = $root
+                    Destination = $destination
+                    Staged = $staged
+                    Manifest = [PSCustomObject]@{
+                        version = '9.9.9'
+                        build   = 'build-new'
+                        files   = @([PSCustomObject]@{
+                                path   = 'lib/existing.ps1'
+                                sha256 = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
+                            })
+                    }
+                }
+            }
+
+        }
+
+        BeforeEach {
+            InModuleScope Common {
+                Mock Write-OpenPathLog { }
+                Mock Set-OpenPathConfig { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Restore-OpenPathProtectedMode { }
+                Mock Invoke-OpenPathAgentUpdateHealthGate {
+                    [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false }
+                }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                Mock Register-OpenPathFirefoxNativeHost { }
+                Mock Start-OpenPathTask { }
+            }
+        }
+
+        It "Does not download or replace when another process installed the build while this one waited for the lock" {
+            $fixture = New-PostLockRaceFixture -Name 'post-lock-installed'
+
+            InModuleScope Common -Parameters @{ Fixture = $fixture } {
+                $script:OpenPathRoot = $Fixture.Root
+                $script:TestManifest = $Fixture.Manifest
+                $script:TestStaged = $Fixture.Staged
+                $script:PostLockRace = $false
+                $script:WebRequests = 0
+                $script:LockReleases = 0
+                $script:Logs = @()
+
+                Mock Get-OpenPathConfig {
+                    if ($script:PostLockRace) {
+                        [PSCustomObject]@{
+                            apiUrl       = 'https://api.test'
+                            whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                            version      = '9.9.9'
+                            agentBuild   = 'build-new'
+                        }
+                    }
+                    else {
+                        [PSCustomObject]@{
+                            apiUrl       = 'https://api.test'
+                            whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                            version      = '9.9.8'
+                            agentBuild   = 'build-old'
+                        }
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest { $script:WebRequests++ }
+                Mock Enter-OpenPathAgentUpdateLock {
+                    $script:PostLockRace = $true
+                    [PSCustomObject]@{ Acquired = $true; Abandoned = $false; Mutex = $null }
+                }
+                Mock Exit-OpenPathAgentUpdateLock { $script:LockReleases++ }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeTrue
+                $result.Updated | Should -BeFalse
+                $result.Message | Should -Match 'after acquiring the update lock'
+                $script:WebRequests | Should -Be 0
+                $script:LockReleases | Should -Be 1
+                (Get-Content -LiteralPath $Fixture.Destination -Raw).Trim() | Should -Be 'Write-Output "old"'
+                Test-Path -LiteralPath (Get-OpenPathAgentUpdateFailureRecordPath -OpenPathRoot $Fixture.Root) | Should -BeFalse
+                Test-Path -LiteralPath (Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $Fixture.Root) | Should -BeFalse
+            }
+        }
+
+        It "Leaves a committed journal that appeared after the lock to its owner" {
+            $fixture = New-PostLockRaceFixture -Name 'post-lock-committed'
+
+            InModuleScope Common -Parameters @{ Fixture = $fixture } {
+                $script:OpenPathRoot = $Fixture.Root
+                $script:TestManifest = $Fixture.Manifest
+                $script:TestStaged = $Fixture.Staged
+                $script:WebRequests = 0
+                $script:LockReleases = 0
+                $journalPath = Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $Fixture.Root
+                New-Item -ItemType Directory -Path (Split-Path $journalPath -Parent) -Force | Out-Null
+
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-old'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest { $script:WebRequests++ }
+                Mock Enter-OpenPathAgentUpdateLock {
+                    [PSCustomObject]@{
+                        schemaVersion = 2
+                        phase         = 'committed'
+                        runId         = 'run-other'
+                        targetVersion = '9.9.9'
+                        targetBuild   = 'build-new'
+                        backupRoot    = (Join-Path $Fixture.Root 'data/agent-update/backups/run-other')
+                        updatedAt     = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+                    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $journalPath -Encoding UTF8
+                    [PSCustomObject]@{ Acquired = $true; Abandoned = $false; Mutex = $null }
+                }
+                Mock Exit-OpenPathAgentUpdateLock { $script:LockReleases++ }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeTrue
+                $result.Updated | Should -BeFalse
+                $result.Message | Should -Match 'already committed'
+                $script:WebRequests | Should -Be 0
+                $script:LockReleases | Should -Be 1
+                Test-Path -LiteralPath $journalPath | Should -BeTrue
+                (Get-Content -LiteralPath $Fixture.Destination -Raw).Trim() | Should -Be 'Write-Output "old"'
+            }
+        }
+
+        It "Still installs when no other process won the race" {
+            $fixture = New-PostLockRaceFixture -Name 'post-lock-control'
+
+            InModuleScope Common -Parameters @{ Fixture = $fixture } {
+                $script:OpenPathRoot = $Fixture.Root
+                $script:TestManifest = $Fixture.Manifest
+                $script:TestStaged = $Fixture.Staged
+                $script:WebRequests = 0
+                $script:OpenPathAgentUpdateLockName = "OpenPathPostLockTest-$([guid]::NewGuid().ToString('N'))"
+
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-old'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest {
+                    param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                    $script:WebRequests++
+                    Copy-Item -LiteralPath $script:TestStaged -Destination $OutFile -Force
+                }
+
+                $result = Invoke-OpenPathAgentSelfUpdate -Silent
+
+                $result.Success | Should -BeTrue
+                $result.Updated | Should -BeTrue
+                $script:WebRequests | Should -Be 1
+                (Get-Content -LiteralPath $Fixture.Destination -Raw).Trim() | Should -Be 'Write-Output "new"'
+                Test-Path -LiteralPath (Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $Fixture.Root) | Should -BeFalse
+            }
+        }
+    }
+
     Context "Self-update blocked repair" {
         BeforeAll {
             Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Common.psm1") -Force -Global

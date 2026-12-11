@@ -3199,11 +3199,10 @@ function Invoke-OpenPathAgentSelfUpdate {
     }
 
     if ($repairRequired) {
-        $installPublishedBuild = $true
         Write-SelfUpdateMessage -Message "Blocked recovery state; installing the published build $targetVersion build $targetBuild to repair the tree" -Level WARN
     }
 
-    if (-not $updateNeeded -and -not $installPublishedBuild) {
+    if (-not $updateNeeded -and -not $installPublishedBuild -and -not $repairRequired) {
         $message = "Agent already up to date (current=$currentVersion)"
         Write-SelfUpdateMessage -Message $message
         # Phase 5.2 D2: the periodic Update task also retries the compiled
@@ -3300,8 +3299,104 @@ function Invoke-OpenPathAgentSelfUpdate {
             }
         }
 
+        # The manifest check above ran before this lock. The scheduled task, an
+        # SSE reconnect, or the watchdog may have installed the same build while
+        # this process waited, or may be between its commit and finalization.
+        # Re-read the installed state under the lock before replacing any file:
+        # two updaters used to rewrite the same tree with the same build.
+        $postLockConfig = $null
+        try {
+            $postLockConfig = Get-OpenPathConfig
+            $config = $postLockConfig
+        }
+        catch {
+            Write-SelfUpdateMessage -Message "Could not re-read the configuration after taking the update lock; continuing with the state read before the lock: $_" -Level WARN
+        }
+
+        $postLockJournal = $null
+        if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+            try {
+                $postLockJournal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+            }
+            catch {
+                $postLockJournal = $null
+            }
+        }
+        # A journal this process already tried to finalize is not a new race:
+        # the hash-mismatch path below still has to install the published build.
+        # Only a commit that appeared after the pre-lock read is left alone.
+        if (-not $pendingJournalHasCommitEvidence -and
+            $postLockJournal -and
+            (Test-OpenPathAgentUpdateCommitEvidence -Journal $postLockJournal)) {
+            $committedVersion = [string]$postLockJournal.targetVersion
+            $committedBuild = [string]$postLockJournal.targetBuild
+            $message = "Another self-update already committed $committedVersion build $committedBuild; leaving its finalization to that process"
+            Write-SelfUpdateMessage -Message $message
+            return [PSCustomObject]@{
+                Success = $true
+                Updated = $false
+                Message = $message
+            }
+        }
+
+        if ($postLockConfig) {
+            $currentVersion = if ($postLockConfig.PSObject.Properties['version'] -and $postLockConfig.version) {
+                [string]$postLockConfig.version
+            }
+            else {
+                '0.0.0'
+            }
+            $currentBuild = if ($postLockConfig.PSObject.Properties['agentBuild'] -and $postLockConfig.agentBuild) {
+                [string]$postLockConfig.agentBuild
+            }
+            else {
+                ''
+            }
+            $updateNeeded = Test-OpenPathAgentUpdateNeeded -CurrentVersion $currentVersion -CurrentBuild $currentBuild `
+                -TargetVersion $targetVersion -TargetBuild $targetBuild
+        }
+
+        # Repair may have completed, or a blocked recovery may have appeared,
+        # while this process waited for the lock. Re-evaluate it with the state
+        # read after the lock, not with the stale pre-lock decision.
+        $postLockRecoveryState = $null
+        try {
+            $postLockRecoveryState = Read-OpenPathAgentUpdateRecoveryState -OpenPathRoot $script:OpenPathRoot
+        }
+        catch {
+            $postLockRecoveryState = $null
+        }
+        $postLockRepairRequired = $false
+        if ($postLockRecoveryState) {
+            $postLockRepairRequired = Test-OpenPathAgentUpdateRecoveryBlocked -State $postLockRecoveryState
+        }
+        if ($repairRequired -and -not $postLockRepairRequired) {
+            Write-SelfUpdateMessage -Message 'The blocked update recovery was repaired while this process waited for the update lock' -Level WARN
+            $repairRequired = $false
+        }
+        elseif ($postLockRepairRequired -and -not $repairRequired) {
+            Write-SelfUpdateMessage -Message 'A blocked update recovery appeared while this process waited for the update lock' -Level WARN
+            $repairRequired = $true
+        }
+
+        if (-not $updateNeeded -and -not $installPublishedBuild -and -not $repairRequired) {
+            $currentBuildLabel = if ($currentBuild) { $currentBuild } else { '(none)' }
+            $message = "Agent already up to date after acquiring the update lock (current=$currentVersion build=$currentBuildLabel); another process installed the build first"
+            Write-SelfUpdateMessage -Message $message
+            if (Get-Command -Name 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure' -ErrorAction SilentlyContinue) {
+                try { Invoke-OpenPathFirefoxNativeHostCompiledEnsure -Config $config | Out-Null } catch { }
+            }
+            return [PSCustomObject]@{
+                Success = $true
+                Updated = $false
+                CurrentVersion = $currentVersion
+                TargetVersion = $targetVersion
+                Message = $message
+            }
+        }
+
         if ($repairRequired) {
-            $repairState = Read-OpenPathAgentUpdateRecoveryState -OpenPathRoot $script:OpenPathRoot
+            $repairState = $postLockRecoveryState
             $repairDecision = Test-OpenPathAgentUpdateRepairAllowed -State $repairState
             if (-not $repairDecision.Allowed) {
                 $message = "Blocked agent update repair is waiting for its next bound ($($repairDecision.RequiredMinutes) minutes)"
