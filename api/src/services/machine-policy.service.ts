@@ -5,6 +5,7 @@ import {
 
 import * as classroomStorage from '../lib/classroom-storage.js';
 import * as groupsStorage from '../lib/groups-storage.js';
+import { logger } from '../lib/logger.js';
 import { hashMachineToken } from '../lib/machine-download-token.js';
 import { buildStaticEtag, buildWhitelistEtag } from '../lib/server-assets.js';
 import {
@@ -58,8 +59,30 @@ function failOpenResponse(): MachineWhitelistDelivery {
   };
 }
 
-async function touchMachine(hostname: string): Promise<void> {
-  await classroomStorage.updateMachineLastSeen(hostname);
+export interface MachineSeenRecord {
+  id: string;
+  hostname: string;
+  lastSeen: Date | null;
+}
+
+type MachineSeenRecorder = (machine: MachineSeenRecord) => Promise<unknown>;
+
+async function notifyMachineSeen(
+  machine: MachineSeenRecord,
+  onMachineSeen: MachineSeenRecorder | undefined
+): Promise<void> {
+  try {
+    if (onMachineSeen) {
+      await onMachineSeen(machine);
+      return;
+    }
+    await classroomStorage.touchMachineLastSeen(machine);
+  } catch (error) {
+    logger.warn('Failed to record machine last_seen for whitelist delivery', {
+      machineId: machine.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 function matchesIfNoneMatchHeader(ifNoneMatchHeader: string | undefined, etag: string): boolean {
@@ -82,7 +105,8 @@ function matchesIfNoneMatchHeader(ifNoneMatchHeader: string | undefined, etag: s
 export async function resolveMachineWhitelist(
   machineToken: string | undefined,
   currentEvaluationTime: Date,
-  ifNoneMatchHeader: string | undefined
+  ifNoneMatchHeader: string | undefined,
+  options: { onMachineSeen?: MachineSeenRecorder | undefined } = {}
 ): Promise<MachineWhitelistDelivery> {
   if (!machineToken) {
     return failOpenResponse();
@@ -105,7 +129,7 @@ export async function resolveMachineWhitelist(
   if (effectiveContext.mode === 'unrestricted') {
     const etag = buildStaticEtag('openpath:unrestricted');
     if (matchesIfNoneMatchHeader(ifNoneMatchHeader, etag)) {
-      await touchMachine(machine.hostname);
+      await notifyMachineSeen(machine, options.onMachineSeen);
       return {
         kind: 'not-modified',
         etag,
@@ -113,7 +137,7 @@ export async function resolveMachineWhitelist(
       };
     }
 
-    await touchMachine(machine.hostname);
+    await notifyMachineSeen(machine, options.onMachineSeen);
     return {
       kind: 'content',
       body: FAIL_OPEN_RESPONSE,
@@ -143,7 +167,7 @@ export async function resolveMachineWhitelist(
     content,
   });
   if (matchesIfNoneMatchHeader(ifNoneMatchHeader, etag)) {
-    await touchMachine(machine.hostname);
+    await notifyMachineSeen(machine, options.onMachineSeen);
     return {
       kind: 'not-modified',
       etag,
@@ -151,7 +175,7 @@ export async function resolveMachineWhitelist(
     };
   }
 
-  await touchMachine(machine.hostname);
+  await notifyMachineSeen(machine, options.onMachineSeen);
   return {
     kind: 'content',
     body: content,

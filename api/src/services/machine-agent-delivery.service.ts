@@ -192,7 +192,14 @@ function getStableBundleDescriptor(
 }
 
 async function touchMachine(hostname: string): Promise<void> {
-  await classroomStorage.updateMachineLastSeen(hostname);
+  try {
+    await classroomStorage.touchMachineLastSeenByHostname(hostname);
+  } catch (error) {
+    logger.warn('Failed to record machine last_seen for agent delivery', {
+      hostname,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 export function getWindowsBootstrapManifest(

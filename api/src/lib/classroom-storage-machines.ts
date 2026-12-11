@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import type { MachineDecommissionAckInput } from '@openpath/shared';
 import { db, machines } from '../db/index.js';
@@ -145,6 +145,68 @@ export async function updateMachineLastSeen(hostname: string): Promise<DBMachine
     .returning();
 
   return result ?? null;
+}
+
+/**
+ * Minimum age of `last_seen` before a delivery request writes it again.
+ * Health reports already refresh it every minute, and the online threshold is
+ * five minutes, so a one-minute refresh keeps the status accurate while
+ * removing almost every write from the whitelist delivery path.
+ */
+export const MACHINE_LAST_SEEN_REFRESH_MS = 60_000;
+
+function isLastSeenFresh(lastSeen: Date | null, now: Date): boolean {
+  return lastSeen !== null && now.getTime() - lastSeen.getTime() < MACHINE_LAST_SEEN_REFRESH_MS;
+}
+
+function lastSeenRefreshCutoff(now: Date): Date {
+  return new Date(now.getTime() - MACHINE_LAST_SEEN_REFRESH_MS);
+}
+
+function staleLastSeenPredicate(now: Date): ReturnType<typeof or> {
+  return or(isNull(machines.lastSeen), lte(machines.lastSeen, lastSeenRefreshCutoff(now)));
+}
+
+/**
+ * Records `last_seen` at most once per refresh interval. The caller already
+ * has the machine row, so a fresh value needs no query at all. Stale values use
+ * one conditional UPDATE that also avoids overwriting a newer write from
+ * another API instance.
+ */
+export async function touchMachineLastSeen(
+  machine: { id: string; lastSeen: Date | null },
+  now: Date = new Date()
+): Promise<boolean> {
+  if (isLastSeenFresh(machine.lastSeen, now)) {
+    return false;
+  }
+
+  const updated = await db
+    .update(machines)
+    .set({ lastSeen: now })
+    .where(and(eq(machines.id, machine.id), staleLastSeenPredicate(now)))
+    .returning({ id: machines.id });
+
+  return updated.length > 0;
+}
+
+/**
+ * Hostname variant for callers that only have the normalized agent hostname.
+ * It uses the same conditional UPDATE, so it never overwrites a newer value
+ * written by another instance.
+ */
+export async function touchMachineLastSeenByHostname(
+  hostname: string,
+  now: Date = new Date()
+): Promise<boolean> {
+  const normalizedHostname = hostname.toLowerCase().trim();
+  const updated = await db
+    .update(machines)
+    .set({ lastSeen: now })
+    .where(and(eq(machines.hostname, normalizedHostname), staleLastSeenPredicate(now)))
+    .returning({ id: machines.id });
+
+  return updated.length > 0;
 }
 
 export async function getMachineOnlyByHostname(hostname: string): Promise<DBMachine | null> {

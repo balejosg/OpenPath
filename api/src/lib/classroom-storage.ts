@@ -35,6 +35,7 @@ import {
   deleteMachine,
   deleteMachineInClassroom,
   forgetClassroomMachines,
+  MACHINE_LAST_SEEN_REFRESH_MS,
   requestClassroomMachinesDecommission,
   requestMachineDecommission,
   getAllMachines,
@@ -48,6 +49,8 @@ import {
   registerMachine,
   removeMachinesByClassroom,
   setMachineDownloadTokenHash,
+  touchMachineLastSeen,
+  touchMachineLastSeenByHostname,
   updateMachineLastSeen,
 } from './classroom-storage-machines.js';
 import {
@@ -94,6 +97,7 @@ export {
   getMachinesByClassroomIds,
   getStats,
   getWhitelistUrlForMachine,
+  MACHINE_LAST_SEEN_REFRESH_MS,
   machineHostnameMatches,
   registerMachine,
   removeMachinesByClassroom,
@@ -109,6 +113,8 @@ export {
   setActiveGroup,
   setMachineDownloadTokenHash,
   toMachineDisplayHostname,
+  touchMachineLastSeen,
+  touchMachineLastSeenByHostname,
   updateClassroom,
   updateMachineLastSeen,
 };
