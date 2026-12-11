@@ -130,13 +130,45 @@ Read the `reason=` field:
 All restarts serialize on the global mutex
 `Global\OpenPathAcrylicRestartLock`, and a waiter re-evaluates the decision
 after acquiring the lock, so two processes that raced the same content change
-produce one restart (the second logs `reason=stable`). The lock order is
-`Global\OpenPathUpdateLock` then `Global\OpenPathAcrylicWriteLock` then
-`Global\OpenPathAcrylicRestartLock` (the restart lock is always innermost and is
-never held while taking the other two). The runtime dependency fast apply holds
-the restart lock across its reload, DNS flush and appliedGeneration stamp, so a
-`ready` published by the worker cannot be invalidated by another process's
-restart.
+produce one restart (the second logs `reason=stable`). The canonical lock order
+lives at the top of `lib\internal\EndpointLocks.ps1`:
+`Global\OpenPathNativeHostEnsureLock` > `Global\OpenPathAgentUpdateLock`
+(AgentUpdate) > `Global\OpenPathUpdateLock` (UpdateCycle) >
+`Global\OpenPathAcrylicWriteLock` > `Global\OpenPathAcrylicRestartLock`
+(the restart lock is always innermost and is never held while taking an outer
+one). The runtime dependency fast apply holds the restart lock across its
+reload, DNS flush and appliedGeneration stamp, so a `ready` published by the
+worker cannot be invalidated by another process's restart.
+
+### Endpoint update locks
+
+`lib\internal\EndpointLocks.ps1` is the only owner of the two endpoint
+mutexes: `Global\OpenPathAgentUpdateLock` (self-update; the watchdog also takes
+it for integrity and pending finalization) and `Global\OpenPathUpdateLock`
+(whitelist update cycle, protected-mode repairs, checkpoint rollback, DNS
+failure-mode transitions, and the uninstaller). The rank is AgentUpdate before
+UpdateCycle. A waiting acquisition that would violate that order is tried once
+without waiting and reports `order_violation`; re-entry by the same thread is
+always allowed.
+
+Interpret the skip lines this way:
+
+- `an update cycle is running; skipping protected-mode repair` / `deferring the
+captive portal close` / `deferring the DNS failure-mode entry|exit` /
+  `skipping checkpoint recovery`: another process owns UpdateCycle and the
+  action was left for the next watchdog pass. A few per hour are normal.
+- `agent self-update in progress, integrity check deferred`: the self-update
+  owns AgentUpdate. If a journal, intent or recovery state appears while the
+  integrity lock is being taken, the log says `integrity check deferred` and
+  recovery owns the tree.
+- `integrity_write_lock_busy`: a baseline or backup writer found AgentUpdate
+  held by another process and refused to write. The watchdog creates the
+  baseline on its next pass.
+- `Finalization failed at update-cycle-lock`: the self-update kept its committed
+  journal; finalization is retried (10 min, then daily after three attempts).
+- `Could not freeze the agent: ...` on a remote decommission: nothing was
+  frozen or changed; the runner retries later. A manual uninstall warns and
+  falls back to stopping the agent, then retrying the lock.
 
 The local control query runs before the restart lock is taken (the UDP probe
 can take seconds on a slow upstream; holding the lock across it delayed other

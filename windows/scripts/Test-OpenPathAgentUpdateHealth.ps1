@@ -75,6 +75,7 @@ $requiredCommands = @(
     'Set-OpenPathFirewall',
     'Test-FirewallActive',
     'Invoke-OpenPathUpdateCycle',
+    'Invoke-OpenPathEndpointLockScope',
     'Invoke-OpenPathWatchdogChecks',
     'Get-OpenPathOpenClassroomPosture',
     'Get-OpenPathAppLockerEditionPosture',

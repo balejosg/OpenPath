@@ -1329,7 +1329,6 @@ Describe "Watchdog Script" {
             function Exit-OpenPathAgentUpdateLock { param($Lock) }
             # The real whitelist update mutex is machine-wide: a live agent on a self-hosted
             # runner could hold it, so this test never touches it.
-            function Enter-OpenPathPostureNamedMutex { param([string]$Name) [pscustomobject]@{ Acquired = $true; Mutex = $null } }
             function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot = '') return $null }
             function global:Test-OpenPathCaptivePortalModeActive { return $false }
             function global:Test-OpenPathCaptivePortalState { return 'Direct' }
@@ -3029,6 +3028,41 @@ Describe "Watchdog Script" {
             )
         }
 
+        It "defers when an update record appears while waiting for the lock" {
+            . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
+            $root = Join-Path $TestDrive ('integrity-recheck-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.IntegrityCycle.$([guid]::NewGuid().ToString('N'))"
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityAgent.$([guid]::NewGuid().ToString('N'))"
+            $script:intReasons = 0
+            $script:intChecks = 0
+            $script:intLogs = @()
+            function Get-OpenPathWatchdogUnfinishedUpdateReason {
+                param($OpenPathRoot)
+                $script:intReasons++
+                if ($script:intReasons -gt 1) { return 'journal' }
+                return ''
+            }
+            function Test-OpenPathIntegrity {
+                $script:intChecks++
+                [pscustomobject]@{ BaselinePresent = $true; Healthy = $true }
+            }
+            function Read-OpenPathStaleFailsafeState { param($Path) [pscustomobject]@{ Active = $false } }
+            function Write-OpenPathLog {
+                param($Message, $Level)
+                $script:intLogs += [string]$Message
+            }
+
+            $result = Invoke-OpenPathWatchdogIntegrityStage `
+                -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) `
+                -OpenPathRoot $root `
+                -StaleFailsafeStatePath (Join-Path $root 'data/stale-failsafe-state.json')
+
+            $script:intChecks | Should -Be 0
+            $result.Facts.IntegrityTampered | Should -BeFalse
+            ($script:intLogs -join "`n") | Should -Match 'integrity check deferred'
+        }
+
         It "Protects runtime and native update helpers in the integrity baseline" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Integrity.ps1"
             $content = Get-Content $helperPath -Raw
@@ -3095,11 +3129,6 @@ Describe "Watchdog Script" {
                 'Test-OpenPathDnsFailsafeState', 'Test-OpenPathPolicyFailOpenMarker', 'Increment-WatchdogFailCount',
                 'Reset-WatchdogFailCount', 'Write-OpenPathLog'
             )
-            function global:Enter-OpenPathAgentUpdateLock {
-                param([int]$TimeoutMilliseconds)
-                [pscustomobject]@{ Acquired = $global:OpenPathTestLockAcquired; Abandoned = $false; Mutex = $null }
-            }
-            function global:Exit-OpenPathAgentUpdateLock { param($Lock) $global:OpenPathTestLockReleases++ }
             function global:Test-OpenPathIntegrity {
                 $global:OpenPathTestIntegrityChecks++
                 [pscustomobject]@{ BaselinePresent = $true; Healthy = $false; TamperedFiles = @('C:\OpenPath\lib\DNS.psm1'); MissingFiles = @() }
@@ -3123,19 +3152,55 @@ Describe "Watchdog Script" {
             function global:Reset-WatchdogFailCount { return 0 }
             function global:Write-OpenPathLog {}
 
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityChecksAgent.$([guid]::NewGuid().ToString('N'))"
+            $holder = $null
             try {
+                if (-not $LockAcquired) {
+                    $ready = [System.Threading.ManualResetEventSlim]::new($false)
+                    $release = [System.Threading.ManualResetEventSlim]::new($false)
+                    $holder = [powershell]::Create()
+                    $null = $holder.AddScript({
+                            param($MutexName, $Ready, $Release)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            $null = $mutex.WaitOne()
+                            $Ready.Set()
+                            $null = $Release.Wait(15000)
+                            try { $mutex.ReleaseMutex() } catch { }
+                            $mutex.Dispose()
+                        }).AddArgument($script:OpenPathAgentUpdateLockName).AddArgument($ready).AddArgument($release)
+                    $handle = $holder.BeginInvoke()
+                    $ready.Wait(5000) | Should -BeTrue
+                }
+
                 $null = Invoke-OpenPathWatchdogChecks `
                     -Config ([pscustomobject]@{ enableNonAdminAppControl = $false }) `
                     -PortalModeActive $false `
                     -CaptiveState 'Direct' `
-                    -OpenPathRoot 'C:\OpenPath' `
+                    -OpenPathRoot $TestDrive `
                     -StaleFailsafeStatePath (Join-Path $TestDrive 'stale-failsafe-state.json')
 
                 $global:OpenPathTestIntegrityChecks | Should -Be $ExpectedChecks
                 $global:OpenPathTestIntegrityRestores | Should -Be $ExpectedChecks
-                $global:OpenPathTestLockReleases | Should -Be 1
+
+                if ($holder) {
+                    $release.Set()
+                    try { $null = $holder.EndInvoke($handle) } catch { }
+                    $holder.Dispose()
+                    $holder = $null
+                }
+
+                $probe = [System.Threading.Mutex]::new($false, $script:OpenPathAgentUpdateLockName)
+                $free = $probe.WaitOne(0)
+                if ($free) { $probe.ReleaseMutex() }
+                $probe.Dispose()
+                $free | Should -BeTrue
             }
             finally {
+                if ($holder) {
+                    try { $release.Set() } catch { }
+                    try { $null = $holder.EndInvoke($handle) } catch { }
+                    $holder.Dispose()
+                }
                 foreach ($name in $mockNames) {
                     Remove-Item "Function:\$name" -ErrorAction SilentlyContinue
                 }
@@ -3345,6 +3410,135 @@ Describe "Watchdog Script" {
 
             $healthPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointHealth.ps1"
             (Get-Content $healthPath -Raw) | Should -Match 'Checkpoint rollback restored DNS state'
+        }
+
+        Context "Checkpoint lock scope" {
+            BeforeEach {
+                . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
+                $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.Checkpoint.$([guid]::NewGuid().ToString('N'))"
+                $script:cpSections = [pscustomobject]@{ IsDisabled = $false }
+                $script:cpRestores = 0
+                $script:cpAttempted = $null
+                $script:cpLockBusyDuringRestore = $false
+
+                function Get-OpenPathWhitelistSectionsFromFile {
+                    param([string]$Path)
+                    return $script:cpSections
+                }
+                function Resolve-OpenPathEndpointHealthStatus {
+                    param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, $PortalModeActive, $CurrentFailCount, $FailCountMode, $CheckpointRollbackEnabled)
+                    [pscustomobject]@{
+                        Status                = 'CRITICAL'
+                        CheckpointRollbackDue = $true
+                        FailCountAction       = 'none'
+                        ResetFailCount        = $false
+                    }
+                }
+                function Complete-OpenPathEndpointHealthStatus {
+                    param($Resolved, $Issues, $ReasonCodes, $StaleFailsafeActive, $IntegrityTampered, $FailOpenActive, $FailureModeActive, $FailureModeOpenActive, $DnsFailureClass, $PortalModeActive, $CheckpointAttempted, $CheckpointRecovered)
+                    $script:cpAttempted = $CheckpointAttempted
+                    [pscustomobject]@{ ResetFailCount = $false; Status = 'CRITICAL' }
+                }
+                function Restore-CheckpointFromWatchdog {
+                    param($Config, $OpenPathRoot)
+                    $script:cpRestores++
+                    $probe = [powershell]::Create()
+                    $null = $probe.AddScript({
+                            param($MutexName)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
+                        }).AddArgument($script:OpenPathUpdateCycleLockName)
+                    $script:cpLockBusyDuringRestore = [bool]($probe.Invoke() | Select-Object -Last 1)
+                    $probe.Dispose()
+                    return $true
+                }
+                function Write-OpenPathLog { param($Message, $Level) }
+
+                function Start-TestMutexHolder {
+                    param([Parameter(Mandatory = $true)][string]$Name)
+                    $release = [System.Threading.ManualResetEventSlim]::new($false)
+                    $acquired = [System.Threading.ManualResetEventSlim]::new($false)
+                    $powerShell = [powershell]::Create()
+                    $null = $powerShell.AddScript({
+                            param($MutexName, $Release, $Acquired)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            $null = $mutex.WaitOne()
+                            $Acquired.Set()
+                            $null = $Release.Wait(15000)
+                            try { $mutex.ReleaseMutex() } catch { }
+                            $mutex.Dispose()
+                        }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    $handle = $powerShell.BeginInvoke()
+                    if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+                    return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
+                }
+
+                function Stop-TestMutexHolder {
+                    param([AllowNull()][object]$Holder)
+                    if (-not $Holder) { return }
+                    $Holder.Release.Set()
+                    try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+                    $Holder.PowerShell.Dispose()
+                }
+            }
+
+            It "does not attempt checkpoint rollback while an update cycle holds the lock" {
+                $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+                try {
+                    $result = Get-OpenPathWatchdogOutcome `
+                        -Config ([pscustomobject]@{ enableCheckpointRollback = $true }) `
+                        -Issues @('issue') `
+                        -RecoveryEligibleIssues @('issue') `
+                        -StaleFailsafeActive $false `
+                        -IntegrityTampered $false `
+                        -FailOpenActive $false `
+                        -PortalModeActive $false `
+                        -WatchdogFailCountPath (Join-Path $TestDrive 'fails.txt') `
+                        -OpenPathRoot $TestDrive
+
+                    $script:cpRestores | Should -Be 0
+                    $script:cpAttempted | Should -BeFalse
+                    $result.Status | Should -Be 'CRITICAL'
+                }
+                finally {
+                    Stop-TestMutexHolder -Holder $holder
+                }
+            }
+
+            It "does not attempt checkpoint rollback for a classroom disabled under the lock" {
+                $script:cpSections = [pscustomobject]@{ IsDisabled = $true }
+
+                $result = Get-OpenPathWatchdogOutcome `
+                    -Config ([pscustomobject]@{ enableCheckpointRollback = $true }) `
+                    -Issues @('issue') `
+                    -RecoveryEligibleIssues @('issue') `
+                    -StaleFailsafeActive $false `
+                    -IntegrityTampered $false `
+                    -FailOpenActive $false `
+                    -PortalModeActive $false `
+                    -WatchdogFailCountPath (Join-Path $TestDrive 'fails.txt') `
+                    -OpenPathRoot $TestDrive
+
+                $script:cpRestores | Should -Be 0
+                $script:cpAttempted | Should -BeFalse
+            }
+
+            It "runs checkpoint rollback under the update cycle lock" {
+                $result = Get-OpenPathWatchdogOutcome `
+                    -Config ([pscustomobject]@{ enableCheckpointRollback = $true }) `
+                    -Issues @('issue') `
+                    -RecoveryEligibleIssues @('issue') `
+                    -StaleFailsafeActive $false `
+                    -IntegrityTampered $false `
+                    -FailOpenActive $false `
+                    -PortalModeActive $false `
+                    -WatchdogFailCountPath (Join-Path $TestDrive 'fails.txt') `
+                    -OpenPathRoot $TestDrive
+
+                $script:cpRestores | Should -Be 1
+                $script:cpLockBusyDuringRestore | Should -BeTrue
+                $script:cpAttempted | Should -BeTrue
+            }
         }
 
         It "Does not let SSE listener failures alone trigger checkpoint rollback" {
@@ -4214,86 +4408,135 @@ Describe "Watchdog checks the egress floor invariant outside the protected-mode 
     }
 }
 
-Describe "Watchdog protected-mode repairs re-check the classroom state" {
+Describe "Invoke-OpenPathWatchdogProtectedModeRepair" {
     # 2026-11-20: a watchdog cycle that began before a classroom disable restored
     # local DNS 3 s after the disable had restored the network DNS (no browsing for
     # 5-10 min), and another rebuilt the firewall in parallel with the enabling cycle.
     BeforeAll {
         . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
-        # Every collaborator is stubbed in this Describe scope, after the dot-source, so
-        # neither the real helpers nor stubs from other blocks can answer instead.
-        function Get-OpenPathWatchdogTaskHealth { param($OpenPathRoot) [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
-        function Get-OpenPathWhitelistSectionsFromFile { param($Path) [pscustomobject]@{ Disabled = $script:wrDisabled } }
+
+        function Get-OpenPathWhitelistSectionsFromFile {
+            param([string]$Path)
+            $script:wrWhitelistReads += @([string]$Path)
+            return $script:wrSections
+        }
         function Get-OpenPathEndpointPolicyState {
             param($WhitelistSections, $PortalModeActive, $StaleFailsafeActive, $FailureModeState)
-            $open = [bool]($WhitelistSections -and $WhitelistSections.Disabled)
-            [pscustomobject]@{ FailOpenActive = $open; ProtectedModeEligible = (-not $open); StaleFailsafeActive = $false }
+            $script:wrPolicyArgs += [pscustomobject]@{
+                WhitelistSections = $WhitelistSections
+                PortalModeActive  = [bool]$PortalModeActive
+                StaleFailsafe     = [bool]$StaleFailsafeActive
+                FailureModeState  = $FailureModeState
+            }
+            [pscustomobject]@{
+                ProtectedModeEligible = -not [bool]$WhitelistSections.IsDisabled
+                FailOpenActive        = [bool]$WhitelistSections.IsDisabled
+                StaleFailsafeActive   = [bool]$StaleFailsafeActive
+            }
         }
-        function Invoke-OpenPathOpenClassroomPostureRepair { param($Config, $OpenPathRoot) $null }
-        function Clear-OpenPathOpenClassroomPostureState { param($OpenPathRoot) }
-        function Invoke-OpenPathWatchdogEgressFloorInvariantCheck { param($Config, $OpenPathRoot) $null }
-        function Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks { param($Config, $PortalModeActive, $CaptiveState) [pscustomobject]@{ Issues = @(); ReasonCodes = @() } }
-        function Get-Service { param($DisplayName, $ErrorAction) [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' } }
-        function New-OpenPathWatchdogProtectedModeRepairPlan {
-            param($PolicyState, $AcrylicServiceRunning, $AcrylicServiceAutoStart, $DnsResolutionHealthy, $DnsSinkholeHealthy, $FirewallActive, $LocalDnsConfigured, $AffectedLocalDnsAdapterNames, $BridgeFiltersDetected, $AffectedBridgeFilterAdapterNames)
-            $actions = @()
-            if ($PSBoundParameters.ContainsKey('LocalDnsConfigured') -and -not $LocalDnsConfigured) { $actions += 'SetLocalDns' }
-            [pscustomobject]@{ Actions = $actions; Issues = @($actions | ForEach-Object { "issue $_" }); RecoveryEligibleIssues = @() }
+        function Read-OpenPathStaleFailsafeState {
+            param([string]$Path)
+            [pscustomobject]@{ Active = [bool]$script:wrStaleFailsafeActive }
         }
-        function Invoke-OpenPathEndpointStateRepairPlan { param($Plan, $Config) $script:wrRepairs += @($Plan.Actions) }
-        function Enter-OpenPathPostureNamedMutex { param($Name) [pscustomobject]@{ Acquired = $script:wrLockAvailable; Mutex = $null } }
-        function Exit-OpenPathPostureNamedMutex { param($Lock) if ($Lock.Acquired) { $script:wrLockReleased++ } }
-        function Test-DNSResolution { return $true }
-        function Test-DNSSinkhole { param($Domain) return $true }
-        function Test-FirewallActive { return $true }
-        # The classroom gets disabled while this cycle's checks run.
-        function Get-OpenPathActiveIpv4AdaptersMissingLocalDns {
-            if ($script:wrDisableDuringChecks) { $script:wrDisabled = $true }
-            return @([pscustomobject]@{ Name = 'Wi-Fi' })
+        function Invoke-OpenPathEndpointStateRepairPlan {
+            param($Plan, $Config)
+            $script:wrRepairs += @($Plan.Actions)
         }
-        function Get-OpenPathAdaptersWithBridgeFilters { param($ExtraComponentIds, $Allowlist) return @() }
-        function Test-OpenPathIntegrity { return [pscustomobject]@{ Tampered = $false; BaselinePresent = $true; Healthy = $true } }
-        function Invoke-OpenPathWatchdogAppControlHealth { param($Config, $OpenPathRoot, $GroupSyncFailed) [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() } }
-        function Invoke-OpenPathWatchdogFirefoxPolicySync { }
-        function Test-OpenPathSplitDnsTopologyDrift { return [pscustomobject]@{ Drifted = $false; Reason = '' } }
-        function Get-OpenPathFirefoxNativeHostCompiledHealth { param($Config) [pscustomobject]@{ BoundaryActive = $false; ReasonCode = '' } }
-        function Get-OpenPathSmartAppControlState { return [pscustomobject]@{ State = 'off' } }
-        function Write-OpenPathLog { param($Message, $Level) }
+        function Write-OpenPathLog {
+            param([string]$Message, [string]$Level)
+            $script:wrLogs += [string]$Message
+        }
 
-        function Invoke-WatchdogRaceCycle {
-            Invoke-OpenPathWatchdogChecks `
-                -Config ([pscustomobject]@{ enableNonAdminAppControl = $false }) `
-                -PortalModeActive $false `
-                -CaptiveState 'Direct' `
-                -OpenPathRoot $TestDrive `
-                -StaleFailsafeStatePath (Join-Path $TestDrive 'stale.json') | Out-Null
+        function Start-TestMutexHolder {
+            param([Parameter(Mandatory = $true)][string]$Name)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $acquired = [System.Threading.ManualResetEventSlim]::new($false)
+            $powerShell = [powershell]::Create()
+            $null = $powerShell.AddScript({
+                    param($MutexName, $Release, $Acquired)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Acquired.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+            $handle = $powerShell.BeginInvoke()
+            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
+        }
+
+        function Stop-TestMutexHolder {
+            param([AllowNull()][object]$Holder)
+            if (-not $Holder) { return }
+            $Holder.Release.Set()
+            try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+            $Holder.PowerShell.Dispose()
         }
     }
 
     BeforeEach {
-        $script:wrDisabled = $false
-        $script:wrDisableDuringChecks = $false
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.WatchdogRepair.$([guid]::NewGuid().ToString('N'))"
+        $script:wrSections = [pscustomobject]@{ IsDisabled = $false; Whitelist = @('example.org'); BlockedSubdomains = @() }
+        $script:wrStaleFailsafeActive = $false
+        $script:wrWhitelistReads = @()
+        $script:wrPolicyArgs = @()
         $script:wrRepairs = @()
-        $script:wrLockAvailable = $true
-        $script:wrLockReleased = 0
+        $script:wrLogs = @()
     }
 
-    It "repairs missing local DNS while the classroom stays protected, under the update cycle lock" {
-        Invoke-WatchdogRaceCycle
+    It "repairs while protection still applies" {
+        $context = New-OpenPathWatchdogRepairContext -Config $null -LocalWhitelistPath 'C:\OpenPath\data\whitelist.txt' -PortalModeActive $false -StaleFailsafeStatePath 'C:\OpenPath\data\stale.json' -FailureModeState $null
+        $plan = [pscustomobject]@{ Actions = @('SetLocalDns') }
+
+        $result = Invoke-OpenPathWatchdogProtectedModeRepair -RepairPlan $plan -Context $context
+
+        $result.Ran | Should -BeTrue
+        $result.Reason | Should -Be ''
         $script:wrRepairs | Should -Be @('SetLocalDns')
-        $script:wrLockReleased | Should -Be 1
     }
 
-    It "does not restore local DNS when the classroom was disabled after the cycle began" {
-        $script:wrDisableDuringChecks = $true
-        Invoke-WatchdogRaceCycle
-        @($script:wrRepairs).Count | Should -Be 0
+    It "skips while an update cycle holds the lock" {
+        $context = New-OpenPathWatchdogRepairContext -Config $null -LocalWhitelistPath 'C:\OpenPath\data\whitelist.txt' -PortalModeActive $false -StaleFailsafeStatePath 'C:\OpenPath\data\stale.json' -FailureModeState $null
+        $plan = [pscustomobject]@{ Actions = @('SetLocalDns') }
+        $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+        try {
+            $result = Invoke-OpenPathWatchdogProtectedModeRepair -RepairPlan $plan -Context $context
+
+            $result.Ran | Should -BeFalse
+            $script:wrRepairs.Count | Should -Be 0
+            ($script:wrLogs -join "`n") | Should -Match 'an update cycle is running; skipping protected-mode repair'
+        }
+        finally {
+            Stop-TestMutexHolder -Holder $holder
+        }
     }
 
-    It "skips the repair while an update cycle holds its lock" {
-        $script:wrLockAvailable = $false
-        Invoke-WatchdogRaceCycle
-        @($script:wrRepairs).Count | Should -Be 0
+    It "skips when the classroom was disabled before the lock was taken" {
+        $script:wrSections = [pscustomobject]@{ IsDisabled = $true; Whitelist = @(); BlockedSubdomains = @() }
+        $context = New-OpenPathWatchdogRepairContext -Config $null -LocalWhitelistPath 'C:\OpenPath\data\whitelist.txt' -PortalModeActive $false -StaleFailsafeStatePath 'C:\OpenPath\data\stale.json' -FailureModeState $null
+        $plan = [pscustomobject]@{ Actions = @('SetLocalDns') }
+
+        $result = Invoke-OpenPathWatchdogProtectedModeRepair -RepairPlan $plan -Context $context
+
+        $result.Ran | Should -BeFalse
+        $result.Reason | Should -Be 'protection_no_longer_applies'
+        $script:wrRepairs.Count | Should -Be 0
+        ($script:wrLogs -join "`n") | Should -Match 'protection no longer applies'
+    }
+
+    It "uses every fact of the context" {
+        $failureMode = [pscustomobject]@{ mode = 'protected' }
+        $context = New-OpenPathWatchdogRepairContext -Config ([pscustomobject]@{ name = 'ctx' }) -LocalWhitelistPath 'X:\whitelist.txt' -PortalModeActive $true -StaleFailsafeStatePath 'Y:\stale.json' -FailureModeState $failureMode
+        $plan = [pscustomobject]@{ Actions = @('SetLocalDns') }
+
+        Invoke-OpenPathWatchdogProtectedModeRepair -RepairPlan $plan -Context $context | Out-Null
+
+        $script:wrWhitelistReads | Should -Contain 'X:\whitelist.txt'
+        $script:wrPolicyArgs.Count | Should -BeGreaterThan 0
+        $script:wrPolicyArgs[-1].PortalModeActive | Should -BeTrue
+        $script:wrPolicyArgs[-1].FailureModeState | Should -Be $failureMode
+        $script:wrRepairs | Should -Be @('SetLocalDns')
     }
 }
 
@@ -4304,17 +4547,40 @@ Describe "Watchdog captive portal close takes the update cycle lock" {
     BeforeAll {
         . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
         function Disable-OpenPathCaptivePortalMode { param($Config) $script:ccCloses++; return $script:ccCloseResult }
-        function Enter-OpenPathPostureNamedMutex { param($Name) $script:ccLockName = $Name; [pscustomobject]@{ Acquired = $script:ccLockAvailable; Mutex = $null } }
-        function Exit-OpenPathPostureNamedMutex { param($Lock) if ($Lock.Acquired) { $script:ccLockReleased++ } }
         function Write-OpenPathLog { param($Message, $Level) $script:ccLogs += $Message }
+
+        function Start-TestMutexHolder {
+            param([Parameter(Mandatory = $true)][string]$Name)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $acquired = [System.Threading.ManualResetEventSlim]::new($false)
+            $powerShell = [powershell]::Create()
+            $null = $powerShell.AddScript({
+                    param($MutexName, $Release, $Acquired)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Acquired.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+            $handle = $powerShell.BeginInvoke()
+            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
+        }
+
+        function Stop-TestMutexHolder {
+            param([AllowNull()][object]$Holder)
+            if (-not $Holder) { return }
+            $Holder.Release.Set()
+            try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+            $Holder.PowerShell.Dispose()
+        }
     }
 
     BeforeEach {
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.CaptiveClose.$([guid]::NewGuid().ToString('N'))"
         $script:ccCloses = 0
         $script:ccCloseResult = $true
-        $script:ccLockAvailable = $true
-        $script:ccLockReleased = 0
-        $script:ccLockName = ''
         $script:ccLogs = @()
     }
 
@@ -4322,28 +4588,28 @@ Describe "Watchdog captive portal close takes the update cycle lock" {
         $result = Invoke-OpenPathWatchdogCaptivePortalClose -Config ([pscustomobject]@{})
         $result | Should -Be $true
         $script:ccCloses | Should -Be 1
-        $script:ccLockName | Should -Be 'Global\OpenPathUpdateLock'
-        $script:ccLockReleased | Should -Be 1
+
+        # The lock is free afterwards: another thread can take it at once.
+        $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+        Stop-TestMutexHolder -Holder $holder
     }
 
     It "passes a failed close through so callers keep warning" {
         $script:ccCloseResult = $false
         Invoke-OpenPathWatchdogCaptivePortalClose -Config ([pscustomobject]@{}) | Should -Be $false
-        $script:ccLockReleased | Should -Be 1
     }
 
     It "defers the close while an update cycle holds the lock" {
-        $script:ccLockAvailable = $false
-        $result = Invoke-OpenPathWatchdogCaptivePortalClose -Config ([pscustomobject]@{})
-        $result | Should -BeNullOrEmpty
-        $script:ccCloses | Should -Be 0
-        ($script:ccLogs -join "`n") | Should -Match 'update cycle is running'
-    }
-
-    It "has no watchdog path that closes portal mode without the helper" {
-        $source = Get-Content -Raw (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
-        $direct = [regex]::Matches($source, 'Disable-OpenPathCaptivePortalMode\s+-Config')
-        $direct.Count | Should -Be 1
+        $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+        try {
+            $result = Invoke-OpenPathWatchdogCaptivePortalClose -Config ([pscustomobject]@{})
+            $result | Should -BeNullOrEmpty
+            $script:ccCloses | Should -Be 0
+            ($script:ccLogs -join "`n") | Should -Match 'update cycle is running'
+        }
+        finally {
+            Stop-TestMutexHolder -Holder $holder
+        }
     }
 }
 
@@ -4437,6 +4703,8 @@ Describe "Watchdog committed update journal" {
         $global:OpenPathTestLogs = @()
         $global:OpenPathTestFinalized = 0
         $global:OpenPathTestFinalizedJournal = $null
+        $global:OpenPathTestAgentLockName = "Global\OpenPathTest.WatchdogJournalAgent.$([guid]::NewGuid().ToString('N'))"
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.WatchdogJournalCycle.$([guid]::NewGuid().ToString('N'))"
         Remove-Item Function:\Complete-OpenPathAgentUpdateFinalization -ErrorAction SilentlyContinue
         # Existing cases assume the AgentUpdate task is runnable; the disabled
         # cases below replace this probe with State = Disabled.
@@ -4446,11 +4714,20 @@ Describe "Watchdog committed update journal" {
         }
         function global:Enter-OpenPathAgentUpdateLock {
             param([int]$TimeoutMilliseconds)
-            [pscustomobject]@{ Acquired = $global:OpenPathTestLockAcquired; Abandoned = $false; Mutex = $null }
+            if (-not $global:OpenPathTestLockAcquired) {
+                return [pscustomobject]@{ Acquired = $false; Abandoned = $false; Mutex = $null }
+            }
+            $mutex = [System.Threading.Mutex]::new($false, $global:OpenPathTestAgentLockName)
+            $null = $mutex.WaitOne(0)
+            [pscustomobject]@{ Acquired = $true; Abandoned = $false; Mutex = $mutex }
         }
         function global:Exit-OpenPathAgentUpdateLock {
             param($Lock)
             $global:OpenPathTestLockReleases++
+            if ($Lock -and $Lock.Mutex) {
+                try { $Lock.Mutex.ReleaseMutex() } catch { }
+                try { $Lock.Mutex.Dispose() } catch { }
+            }
         }
         function global:Start-ScheduledTask {
             param($TaskName, $ErrorAction)
@@ -4504,7 +4781,7 @@ Describe "Watchdog committed update journal" {
         foreach ($name in @('Enter-OpenPathAgentUpdateLock', 'Exit-OpenPathAgentUpdateLock', 'Start-ScheduledTask', 'Write-OpenPathLog', 'Read-OpenPathAgentUpdateRecoveryState', 'Test-OpenPathAgentUpdateRecoveryBlocked', 'Test-OpenPathAgentUpdateCommitEvidence', 'Get-ScheduledTask', 'Complete-OpenPathAgentUpdateFinalization')) {
             Remove-Item "Function:\$name" -ErrorAction SilentlyContinue
         }
-        Remove-Variable -Scope Global -Name OpenPathTestLockAcquired, OpenPathTestLockReleases, OpenPathTestStartedTasks, OpenPathTestStartFails, OpenPathTestLogs, OpenPathTestFinalized, OpenPathTestFinalizedJournal -ErrorAction SilentlyContinue
+        Remove-Variable -Scope Global -Name OpenPathTestLockAcquired, OpenPathTestLockReleases, OpenPathTestStartedTasks, OpenPathTestStartFails, OpenPathTestLogs, OpenPathTestFinalized, OpenPathTestFinalizedJournal, OpenPathTestAgentLockName, OpenPathTestBothLocksHeld -ErrorAction SilentlyContinue
     }
 
     It "Starts the update task when a committed journal has not been touched for ten minutes" {
@@ -4697,6 +4974,91 @@ Describe "Watchdog committed update journal" {
         $global:OpenPathTestFinalized | Should -Be 0
         @($global:OpenPathTestStartedTasks).Count | Should -Be 0
         $global:OpenPathTestLockReleases | Should -Be 0
+    }
+
+    It "Waits for neither lock when the update cycle is busy during disabled-task finalization" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        $journalPath = Join-Path $root 'data/agent-update/update-journal.json'
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $global:OpenPathTestFinalized++
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+
+        $ready = [System.Threading.ManualResetEventSlim]::new($false)
+        $release = [System.Threading.ManualResetEventSlim]::new($false)
+        $holder = [powershell]::Create()
+        $null = $holder.AddScript({
+                param($MutexName, $Ready, $Release)
+                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                $null = $mutex.WaitOne()
+                $Ready.Set()
+                $null = $Release.Wait(15000)
+                try { $mutex.ReleaseMutex() } catch { }
+                $mutex.Dispose()
+            }).AddArgument($script:OpenPathUpdateCycleLockName).AddArgument($ready).AddArgument($release)
+        $handle = $holder.BeginInvoke()
+        try {
+            $ready.Wait(5000) | Should -BeTrue
+            $before = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+
+            $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+            $result.Finalized | Should -BeFalse
+            $result.ReasonCode | Should -BeNullOrEmpty
+            $global:OpenPathTestFinalized | Should -Be 0
+            $after = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+            $after.finalizationAttempts | Should -Be $before.finalizationAttempts
+        }
+        finally {
+            $release.Set()
+            try { $null = $holder.EndInvoke($handle) } catch { }
+            $holder.Dispose()
+        }
+    }
+
+    It "Holds both locks during the disabled-task finalization" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $probe = [powershell]::Create()
+            $null = $probe.AddScript({
+                    param($AgentName, $CycleName)
+                    $agent = [System.Threading.Mutex]::new($false, $AgentName)
+                    $cycle = [System.Threading.Mutex]::new($false, $CycleName)
+                    $agentBusy = $false
+                    $cycleBusy = $false
+                    try {
+                        $agentBusy = -not $agent.WaitOne(0)
+                    }
+                    catch [System.Threading.AbandonedMutexException] { $agentBusy = $true }
+                    try {
+                        $cycleBusy = -not $cycle.WaitOne(0)
+                    }
+                    catch [System.Threading.AbandonedMutexException] { $cycleBusy = $true }
+                    $agent.Dispose()
+                    $cycle.Dispose()
+                    return ($agentBusy -and $cycleBusy)
+                }).AddArgument($global:OpenPathTestAgentLockName).AddArgument($script:OpenPathUpdateCycleLockName)
+            $global:OpenPathTestBothLocksHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
+            $probe.Dispose()
+            $global:OpenPathTestFinalized++
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeTrue
+        $global:OpenPathTestBothLocksHeld | Should -BeTrue
+        $global:OpenPathTestFinalized | Should -Be 1
     }
 
     It "Reports a stable code when the disabled task cannot be finalized here" {

@@ -168,8 +168,9 @@ Describe "Installer cleanup helper" {
         $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
-        # The tasks are frozen (disabled) first so nothing restarts the stopped
-        # processes; they are only unregistered once the network check passed.
+        # The update cycle lock is taken first, then the tasks are frozen (disabled)
+        # so nothing restarts the stopped processes; they are only unregistered once
+        # the network check passed.
         $freezeIndex = $content.IndexOf('Suspend-OpenPathUninstallAgentTask -Tasks $agentTasks')
         $stopIndex = $content.IndexOf("`nStop-OpenPathRootedProcess")
         $lockIndex = $content.IndexOf('$uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock')
@@ -180,8 +181,9 @@ Describe "Installer cleanup helper" {
         $successIndex = $content.IndexOf('UNINSTALL COMPLETED')
 
         $freezeIndex | Should -BeGreaterThan -1
-        $stopIndex | Should -BeGreaterThan $freezeIndex
-        $lockIndex | Should -BeGreaterThan $stopIndex
+        $lockIndex | Should -BeGreaterThan -1
+        $lockIndex | Should -BeLessThan $freezeIndex
+        $freezeIndex | Should -BeLessThan $stopIndex
         $tasksIndex | Should -BeGreaterThan $lockIndex
         $appControlIndex | Should -BeGreaterThan $tasksIndex
         $groupIndex | Should -BeGreaterThan $appControlIndex

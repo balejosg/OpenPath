@@ -4,19 +4,254 @@ Describe "Update Script" {
     }
 
     Context "Concurrency guard" {
-        It "Update runtime uses a global mutex lock" {
-            $runtimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1"
-            $content = Get-Content $runtimePath -Raw
+        BeforeAll {
+            Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1") -Force
+            $script:runtimeModulePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1"
 
-            Assert-ContentContainsAll -Content $content -Needles @(
-                'System.Threading.Mutex',
-                'Global\OpenPathUpdateLock',
-                'WaitOne(0)',
-                '[int]$LockWaitTimeoutSeconds = 45',
-                '$mutex.WaitOne($lockWaitTimeoutMs)',
-                'Waiting up to $LockWaitTimeoutSeconds seconds for the existing OpenPath update to finish',
-                'Another OpenPath update is already running - skipping this cycle'
-            )
+            function New-CycleTestRoot {
+                $root = Join-Path $TestDrive ('cycle-root-' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path (Join-Path $root 'lib/internal') -Force | Out-Null
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                foreach ($name in @('Update.Script.Config.ps1', 'Update.Script.Apply.ps1', 'Update.Script.Rollback.ps1')) {
+                    Set-Content -LiteralPath (Join-Path $root "lib/internal/$name") -Value '# cycle test stub' -Encoding ASCII
+                }
+                return $root
+            }
+
+            function Start-CycleMutexHolder {
+                param(
+                    [Parameter(Mandatory = $true)][string]$Name,
+                    [int]$ReleaseAfterMilliseconds = -1
+                )
+
+                $ready = [System.Threading.ManualResetEventSlim]::new($false)
+                $release = [System.Threading.ManualResetEventSlim]::new($false)
+                $powerShell = [powershell]::Create()
+                $null = $powerShell.AddScript({
+                        param($MutexName, $Ready, $Release, $ReleaseAfterMs)
+                        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                        $null = $mutex.WaitOne()
+                        $Ready.Set()
+                        if ($ReleaseAfterMs -ge 0) {
+                            $null = $Release.Wait($ReleaseAfterMs)
+                        }
+                        else {
+                            $null = $Release.Wait(15000)
+                        }
+                        try { $mutex.ReleaseMutex() } catch { }
+                        $mutex.Dispose()
+                    }).AddArgument($Name).AddArgument($ready).AddArgument($release).AddArgument($ReleaseAfterMilliseconds)
+                $handle = $powerShell.BeginInvoke()
+                if (-not $ready.Wait(5000)) { throw "The cycle mutex holder for $Name did not start" }
+                return [PSCustomObject]@{ PowerShell = $powerShell; Handle = $handle; Ready = $ready; Release = $release }
+            }
+
+            function Stop-CycleMutexHolder {
+                param([AllowNull()][object]$Holder)
+
+                if (-not $Holder) { return }
+                try { $Holder.Release.Set() } catch { }
+                try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+                try { $Holder.PowerShell.Dispose() } catch { }
+            }
+
+            function Start-AbandonedCycleMutexHolder {
+                param([Parameter(Mandatory = $true)][string]$Name)
+
+                if (-not ('OpenPathAbandonedMutexHolder' -as [type])) {
+                    Add-Type -TypeDefinition @'
+public static class OpenPathAbandonedMutexHolder {
+    public static void HoldAndExit(string name) {
+        var thread = new System.Threading.Thread(() => {
+            var mutex = new System.Threading.Mutex(false, name);
+            mutex.WaitOne();
+        });
+        thread.Start();
+        thread.Join();
+    }
+}
+'@
+                }
+                [OpenPathAbandonedMutexHolder]::HoldAndExit($Name)
+            }
+
+            InModuleScope Update.Runtime {
+                $script:cycleState = $null
+
+                function script:Resolve-OpenPathWindowsRoot {
+                    param([string]$OpenPathRoot = '')
+                    if ($OpenPathRoot) { return $OpenPathRoot }
+                    return 'C:\OpenPath'
+                }
+
+                function script:Initialize-OpenPathUpdateRuntimeSession {
+                    param([string]$OpenPathRoot = '')
+                }
+
+                function script:Get-OpenPathStaleFailsafeStatePath {
+                    param([string]$OpenPathRoot = '')
+                    return (Join-Path $OpenPathRoot 'data/stale-failsafe-state.json')
+                }
+
+                function script:Get-OpenPathConfig {
+                    $script:cycleState.ConfigCalls++
+                    return [pscustomobject]@{}
+                }
+
+                function script:Sync-OpenPathMachineClientConfig {
+                    param($Config)
+                    return [pscustomobject]@{ Config = $Config; DecommissionCommandId = '' }
+                }
+
+                function script:Write-OpenPathUpdatePortalActiveState {
+                    param([string]$OpenPathRoot, [string]$TriggerSource)
+                    return [pscustomobject]@{ Active = $false; HealthAction = '' }
+                }
+
+                function script:Get-OpenPathUpdatePolicySettings {
+                    param($Config)
+                    return [pscustomobject]@{
+                        EnableCheckpointRollback            = $false
+                        MaxCheckpoints                      = 1
+                        StaleWhitelistMaxAgeHours           = 24
+                        EnableStaleFailsafe                 = $false
+                        StaleFailsafeMinConsecutiveFailures = 3
+                    }
+                }
+
+                function script:Invoke-OpenPathStartupLocalReconcile {
+                    param($WhitelistPath, $Config, [switch]$SkipProtectedModeRestore)
+                }
+
+                function script:Backup-OpenPathWhitelistState {
+                    param($WhitelistPath, $BackupPath, $EnableCheckpointRollback, $MaxCheckpoints)
+                }
+
+                function script:Get-OpenPathWhitelistDownloadResult {
+                    param($Config)
+                    $script:cycleState.DownloadCalls++
+                    return [pscustomobject]@{
+                        DownloadFailed = $false
+                        Whitelist      = [pscustomobject]@{ NotModified = $true }
+                    }
+                }
+
+                function script:Handle-OpenPathNotModified {
+                    param($Config, $WhitelistPath, $StaleFailsafeStatePath, $DownloadFailureStatePath, $HealthActionSuffix)
+                }
+
+                function script:Invoke-OpenPathNativeHostPostCycleEnsure {
+                    param([string]$TriggerSource, $Config)
+                }
+
+                function script:Invoke-OpenPathUpdateRollback {
+                    param($Config, $WhitelistPath, $BackupPath, $StaleFailsafeStatePath)
+                    $script:cycleState.RollbackCalls++
+                    return [pscustomobject]@{ RollbackSucceeded = $true; RollbackMethod = 'backup' }
+                }
+
+                function script:Write-OpenPathLog {
+                    param([string]$Message, [string]$Level = 'INFO')
+                    $script:cycleState.Logs.Add([string]$Message)
+                }
+            }
+        }
+
+        BeforeEach {
+            $script:cycleRoot = New-CycleTestRoot
+            $script:cycleLockName = "Global\OpenPathTest.UpdateCycle.$([guid]::NewGuid().ToString('N'))"
+            InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                $script:cycleState = [pscustomobject]@{
+                    Root          = $Root
+                    Name          = $Name
+                    ConfigCalls   = 0
+                    DownloadCalls = 0
+                    RollbackCalls = 0
+                    Logs          = [System.Collections.Generic.List[string]]::new()
+                }
+            }
+        }
+
+        It "skips the cycle when the lock stays busy" {
+            $holder = Start-CycleMutexHolder -Name $script:cycleLockName
+            try {
+                $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                    $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                    [pscustomobject]@{
+                        ExitCode      = $exitCode
+                        ConfigCalls   = $script:cycleState.ConfigCalls
+                        DownloadCalls = $script:cycleState.DownloadCalls
+                        Logs          = @($script:cycleState.Logs)
+                    }
+                }
+
+                $observed.ExitCode | Should -Be 0
+                $observed.ConfigCalls | Should -Be 0
+                $observed.DownloadCalls | Should -Be 0
+                ($observed.Logs -join "`n") | Should -Match 'Waiting up to 1 seconds'
+                ($observed.Logs -join "`n") | Should -Match 'Another OpenPath update is already running - skipping this cycle'
+            }
+            finally {
+                Stop-CycleMutexHolder -Holder $holder
+            }
+        }
+
+        It "runs when the holder releases during the wait" {
+            $holder = Start-CycleMutexHolder -Name $script:cycleLockName -ReleaseAfterMilliseconds 300
+            try {
+                $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                    $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 3
+                    [pscustomobject]@{
+                        ExitCode      = $exitCode
+                        DownloadCalls = $script:cycleState.DownloadCalls
+                        Logs          = @($script:cycleState.Logs)
+                    }
+                }
+
+                $observed.ExitCode | Should -Be 0
+                $observed.DownloadCalls | Should -Be 1
+                ($observed.Logs -join "`n") | Should -Not -Match 'skipping this cycle'
+            }
+            finally {
+                Stop-CycleMutexHolder -Holder $holder
+            }
+        }
+
+        It "logs an abandoned lock and continues" {
+            Start-AbandonedCycleMutexHolder -Name $script:cycleLockName
+
+            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                [pscustomobject]@{
+                    ExitCode      = $exitCode
+                    DownloadCalls = $script:cycleState.DownloadCalls
+                    Logs          = @($script:cycleState.Logs)
+                }
+            }
+
+            $observed.ExitCode | Should -Be 0
+            $observed.DownloadCalls | Should -Be 1
+            ($observed.Logs -join "`n") | Should -Match 'OpenPath update lock was abandoned by a previous process - continuing'
+        }
+
+        It "treats access denied as busy" {
+            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                Mock New-OpenPathEndpointMutex { throw [System.UnauthorizedAccessException]::new('Access is denied.') }
+                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                [pscustomobject]@{
+                    ExitCode      = $exitCode
+                    ConfigCalls   = $script:cycleState.ConfigCalls
+                    DownloadCalls = $script:cycleState.DownloadCalls
+                    RollbackCalls = $script:cycleState.RollbackCalls
+                    Logs          = @($script:cycleState.Logs)
+                }
+            }
+
+            $observed.ExitCode | Should -Be 0
+            $observed.ConfigCalls | Should -Be 0
+            $observed.DownloadCalls | Should -Be 0
+            $observed.RollbackCalls | Should -Be 0
+            ($observed.Logs -join "`n") | Should -Match 'Another OpenPath update is already running - skipping this cycle'
         }
     }
 
@@ -1826,6 +2061,8 @@ Describe "Update Script" {
 
         It "Lets only one holder take the agent update lock at a time" {
             $commonPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Update.ps1")).Path
+            $endpointLocksPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointLocks.ps1")).Path
+            . $endpointLocksPath
             . $commonPath
             $script:OpenPathAgentUpdateLockName = "OpenPathTestLock-$([guid]::NewGuid().ToString('N'))"
             $holderScript = @"
@@ -1870,10 +2107,12 @@ Describe "Update Script" {
 
         It "Waits for an update lock held by another security context instead of failing" {
             $commonPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Update.ps1")).Path
+            $endpointLocksPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointLocks.ps1")).Path
+            . $endpointLocksPath
             . $commonPath
             $script:deniedOpens = 0
             # A SYSTEM-owned mutex denies an elevated admin session until it is released.
-            function New-OpenPathAgentUpdateMutex {
+            function New-OpenPathEndpointMutex {
                 if ($script:deniedOpens -lt 2) {
                     $script:deniedOpens++
                     throw [System.UnauthorizedAccessException]::new("Access to the path 'Global\OpenPathAgentUpdateLock' is denied.")
@@ -1920,9 +2159,11 @@ Describe "Update Script" {
 
         It "Reports a lock held by another security context as busy without throwing" {
             $commonPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Update.ps1")).Path
+            $endpointLocksPath = (Resolve-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointLocks.ps1")).Path
+            . $endpointLocksPath
             . $commonPath
             $script:deniedOpens = 0
-            function New-OpenPathAgentUpdateMutex {
+            function New-OpenPathEndpointMutex {
                 $script:deniedOpens++
                 throw [System.UnauthorizedAccessException]::new("Access to the path 'Global\OpenPathAgentUpdateLock' is denied.")
             }
@@ -2003,7 +2244,7 @@ Describe "Update Script" {
             $cycleBody | Should -Match 'Invoke-OpenPathNativeHostPostCycleEnsure'
             $cycleBody | Should -Not -Match 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure'
             $cycleBody | Should -Not -Match "writeUpdateStage 'native-host'"
-            $releaseIndex = $cycleBody.IndexOf('ReleaseMutex')
+            $releaseIndex = $cycleBody.IndexOf('Exit-OpenPathEndpointLock -Handle $updateCycleLock')
             $postEnsureIndex = $cycleBody.LastIndexOf('Invoke-OpenPathNativeHostPostCycleEnsure')
             ($releaseIndex -ge 0) | Should -BeTrue
             ($postEnsureIndex -gt $releaseIndex) | Should -BeTrue
@@ -3563,6 +3804,270 @@ Describe "Update Script" {
     Context "Self-update finalization" {
         BeforeAll {
             Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Common.psm1") -Force -Global
+
+            function New-FinalizationFixture {
+                param([string]$Whitelist = "## WHITELIST`nexample.org")
+                $root = Join-Path $TestDrive ('finalize-lock-' + [guid]::NewGuid().ToString('N'))
+                $destination = Join-Path $root 'lib/existing.ps1'
+                New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $destination -Value 'new-target' -Encoding ASCII
+                $targetHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+                $backupRoot = Join-Path $root 'data/agent-update/backups/run-test'
+                New-Item -ItemType Directory -Path (Split-Path (Join-Path $backupRoot 'lib/existing.ps1') -Parent) -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $backupRoot 'lib/existing.ps1') -Value 'old-target' -Encoding ASCII
+                $previousHash = (Get-FileHash -LiteralPath (Join-Path $backupRoot 'lib/existing.ps1') -Algorithm SHA256).Hash.ToLowerInvariant()
+
+                if ($null -ne $Whitelist) {
+                    Set-Content -LiteralPath (Join-Path $root 'data/whitelist.txt') -Value $Whitelist -Encoding UTF8
+                }
+                $journal = [PSCustomObject]@{
+                    schemaVersion   = 2
+                    phase           = 'committed'
+                    targetVersion   = '9.9.9'
+                    targetBuild     = 'build-new'
+                    previousVersion = '9.9.8'
+                    previousBuild   = 'build-old'
+                    backupRoot      = $backupRoot
+                    createdAt       = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+                    updatedAt       = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+                    files           = @(
+                        [PSCustomObject]@{
+                            relativePath   = 'lib\existing.ps1'
+                            existedBefore  = $true
+                            previousSha256 = $previousHash
+                            sha256         = $targetHash
+                        }
+                    )
+                }
+                $journalPath = Join-Path $root 'data/agent-update/update-journal.json'
+                New-Item -ItemType Directory -Path (Split-Path $journalPath -Parent) -Force | Out-Null
+                $journal | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $journalPath -Encoding UTF8
+                [PSCustomObject]@{
+                    Root    = $root
+                    Journal = $journal
+                    Config  = [PSCustomObject]@{ version = '9.9.8'; agentBuild = 'build-old' }
+                }
+            }
+        }
+
+        BeforeEach {
+            InModuleScope Common {
+                $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.FinalizationCycle.$([guid]::NewGuid().ToString('N'))"
+            }
+        }
+
+        It "Restores protected mode and restarts residents under the update cycle lock" {
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+
+            InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config } {
+                $script:OpenPathRoot = $Root
+                $script:restoreHeld = $false
+                $script:restartHeld = $false
+                Mock Write-OpenPathLog { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Set-OpenPathConfig { }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                Mock Register-OpenPathFirefoxNativeHost { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                Mock Start-OpenPathTask { }
+                $cycleName = $script:OpenPathUpdateCycleLockName
+                Mock Restore-OpenPathProtectedMode {
+                    $probe = [powershell]::Create()
+                    $null = $probe.AddScript({
+                            param($MutexName)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
+                        }).AddArgument($cycleName)
+                    $script:restoreHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
+                    $probe.Dispose()
+                }
+                Mock Restart-OpenPathResidentAgentProcesses {
+                    $probe = [powershell]::Create()
+                    $null = $probe.AddScript({
+                            param($MutexName)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
+                        }).AddArgument($cycleName)
+                    $script:restartHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
+                    $probe.Dispose()
+                    return @('Start-SSEListener.ps1')
+                }
+
+                $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config
+
+                $result.Success | Should -BeTrue
+                $script:restoreHeld | Should -BeTrue
+                $script:restartHeld | Should -BeTrue
+            }
+        }
+
+        It "Reads the classroom state after taking the lock" {
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+            $whitelistPath = Join-Path $root 'data/whitelist.txt'
+            $holderName = InModuleScope Common { $script:OpenPathUpdateCycleLockName }
+            $ready = [System.Threading.ManualResetEventSlim]::new($false)
+            $holder = [powershell]::Create()
+            $null = $holder.AddScript({
+                    param($MutexName, $Ready, $WhitelistPath)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Ready.Set()
+                    Start-Sleep -Milliseconds 200
+                    Set-Content -LiteralPath $WhitelistPath -Value '# DESACTIVADO' -Encoding UTF8
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($holderName).AddArgument($ready).AddArgument($whitelistPath)
+            $handle = $holder.BeginInvoke()
+            try {
+                $ready.Wait(5000) | Should -BeTrue
+                InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config; HolderName = $holderName } {
+                    $script:OpenPathRoot = $Root
+                    $script:restores = 0
+                    Mock Write-OpenPathLog { }
+                    Mock Send-OpenPathHealthReport { }
+                    Mock Set-OpenPathConfig { }
+                    foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                        if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                            Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                        }
+                    }
+                    Mock Register-OpenPathTask { }
+                    Mock Enable-OpenPathTask { }
+                    Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                    Mock Register-OpenPathFirefoxNativeHost { }
+                    Mock Save-OpenPathIntegrityBackup { }
+                    Mock New-OpenPathIntegrityBaseline { }
+                    Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                    Mock Start-OpenPathTask { }
+                    Mock Restart-OpenPathResidentAgentProcesses { @() }
+                    Mock Restore-OpenPathProtectedMode { $script:restores++ }
+
+                    $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config -UpdateCycleLockTimeoutMilliseconds 3000
+
+                    $result.Success | Should -BeTrue
+                    $script:restores | Should -Be 0
+                }
+            }
+            finally {
+                try { $null = $holder.EndInvoke($handle) } catch { }
+                $holder.Dispose()
+            }
+        }
+
+        It "Fails at update-cycle-lock when the cycle keeps the lock" {
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+            $holderName = InModuleScope Common { $script:OpenPathUpdateCycleLockName }
+            $ready = [System.Threading.ManualResetEventSlim]::new($false)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $holder = [powershell]::Create()
+            $null = $holder.AddScript({
+                    param($MutexName, $Ready, $Release)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Ready.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($holderName).AddArgument($ready).AddArgument($release)
+            $handle = $holder.BeginInvoke()
+            try {
+                $ready.Wait(5000) | Should -BeTrue
+                InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config } {
+                    $script:OpenPathRoot = $Root
+                    $script:restores = 0
+                    $script:saves = 0
+                    $script:removals = 0
+                    Mock Write-OpenPathLog { }
+                    Mock Send-OpenPathHealthReport { }
+                    Mock Set-OpenPathConfig { }
+                    foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                        if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                            Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                        }
+                    }
+                    Mock Register-OpenPathTask { }
+                    Mock Enable-OpenPathTask { }
+                    Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                    Mock Register-OpenPathFirefoxNativeHost { }
+                    Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                    Mock Start-OpenPathTask { }
+                    Mock Restart-OpenPathResidentAgentProcesses { @() }
+                    Mock Restore-OpenPathProtectedMode { $script:restores++ }
+                    Mock Save-OpenPathIntegrityBackup { $script:saves++ }
+                    Mock New-OpenPathIntegrityBaseline { }
+                    Mock Remove-OpenPathAgentUpdateJournal { $script:removals++ }
+
+                    $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config -UpdateCycleLockTimeoutMilliseconds 300
+
+                    $result.Success | Should -BeFalse
+                    $result.FailureCode | Should -Be 'finalization_failed'
+                    $result.Message | Should -Match 'update-cycle-lock'
+                    $script:restores | Should -Be 0
+                    $script:saves | Should -Be 0
+                    $script:removals | Should -Be 0
+                }
+            }
+            finally {
+                $release.Set()
+                try { $null = $holder.EndInvoke($handle) } catch { }
+                $holder.Dispose()
+            }
+        }
+
+        It "Re-enters a lock the caller already holds" {
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+
+            InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config } {
+                $script:OpenPathRoot = $Root
+                Mock Write-OpenPathLog { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Set-OpenPathConfig { }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask', 'Restore-OpenPathProtectedMode', 'Save-OpenPathIntegrityBackup', 'New-OpenPathIntegrityBaseline')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                Mock Register-OpenPathFirefoxNativeHost { }
+                Mock Restore-OpenPathProtectedMode { }
+                Mock Start-OpenPathTask { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                Mock Restart-OpenPathResidentAgentProcesses { @() }
+
+                $outer = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds 0
+                try {
+                    $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config -UpdateCycleLockTimeoutMilliseconds 0
+                    $result.Success | Should -BeTrue
+                }
+                finally {
+                    Exit-OpenPathEndpointLock -Handle $outer
+                }
+            }
         }
 
         It "Keeps the committed journal and does not roll back when finalization fails at <Step>" -ForEach @(

@@ -20,10 +20,10 @@
 #     appliedGeneration stamp, so no other process can restart Acrylic between
 #     the worker's reload and its stamp.
 #
-# Lock order (never taken upward, never reversed):
-#   Global\OpenPathUpdateLock
-#     -> Global\OpenPathAcrylicWriteLock (short shared-write scopes)
-#       -> Global\OpenPathAcrylicRestartLock (this file; always innermost)
+# Lock order: the canonical table lives in lib\internal\EndpointLocks.ps1.
+# The managed endpoint locks are AgentUpdate then UpdateCycle; below them come
+# Global\OpenPathAcrylicWriteLock (short shared-write scopes) and
+# Global\OpenPathAcrylicRestartLock (this file; always innermost).
 # The restart lock is never held while taking the update or the writers lock,
 # and Global\OpenPathPolicyStateLock (Update-AcrylicHost) never wraps a restart.
 #

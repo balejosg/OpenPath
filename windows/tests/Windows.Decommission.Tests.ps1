@@ -292,7 +292,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $root = Join-Path $sandbox 'OpenPath'
             New-Item -ItemType Directory -Path (Join-Path (Join-Path $runner 'lib') 'internal') -Force | Out-Null
             Copy-Item -LiteralPath $script:UninstallerPath -Destination (Join-Path $runner 'Uninstall-OpenPath.ps1')
-            foreach ($leaf in @('WindowsRoot.ps1', 'DNS.AdapterSnapshot.ps1', 'Firewall.Teardown.ps1')) {
+            foreach ($leaf in @('WindowsRoot.ps1', 'DNS.AdapterSnapshot.ps1', 'Firewall.Teardown.ps1', 'EndpointLocks.ps1')) {
                 Copy-Item -LiteralPath (Join-Path $script:InternalLibPath $leaf) -Destination (Join-Path (Join-Path (Join-Path $runner 'lib') 'internal') $leaf)
             }
             if (-not $NoRoot) {
@@ -321,6 +321,34 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 Set-Content -LiteralPath (Join-Path $sandbox 'request.json') -Value '{}' -Encoding ASCII
             }
             return [pscustomobject]@{ Sandbox = $sandbox; Runner = $runner; Root = $root; Uninstaller = (Join-Path $runner 'Uninstall-OpenPath.ps1') }
+        }
+
+        function script:Set-SandboxUpdateLockBehavior {
+            # Replaces the sandbox copy's lock entry with a deterministic busy reply so
+            # the uninstaller's lock-before-freeze fallbacks can be tested without
+            # waiting the production 60/120 s timeout. Returns $true on the first
+            # busy attempt, then delegates to the real leaf.
+            param(
+                [Parameter(Mandatory = $true)][string]$Runner,
+                [Parameter(Mandatory = $true)][string]$MarkerPath
+            )
+            $leafPath = Join-Path (Join-Path (Join-Path $Runner 'lib') 'internal') 'EndpointLocks.ps1'
+            $override = @"
+
+`$script:__sandboxRealEnterEndpointLock = `${function:Enter-OpenPathEndpointLock}
+function Enter-OpenPathEndpointLock {
+    param(`$Lock, `$TimeoutMilliseconds = 0, `$RetryDelayMilliseconds = 250, `$Name = '')
+    if (`$Lock -eq 'UpdateCycle' -and -not (Test-Path -LiteralPath '$MarkerPath')) {
+        Set-Content -LiteralPath '$MarkerPath' -Value 'busy' -Encoding ASCII
+        return [pscustomobject]@{
+            Lock = `$Lock; Name = `$Name; Acquired = `$false; Abandoned = `$false
+            BusyReason = 'busy'; Error = ''; WaitedMilliseconds = 0; Mutex = `$null
+        }
+    }
+    return (& `$script:__sandboxRealEnterEndpointLock -Lock `$Lock -TimeoutMilliseconds 0 -RetryDelayMilliseconds `$RetryDelayMilliseconds -Name `$Name)
+}
+"@
+            Add-Content -LiteralPath $leafPath -Value $override -Encoding UTF8
         }
 
         function script:Invoke-Harness {
@@ -430,6 +458,35 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $run.ExitCode | Should -Be 1 -Because $run.Output
             Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
             $run.Output | Should -Match 'DNS restore failed'
+        }
+
+        It "a decommission that cannot take the update cycle lock changes nothing" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+            $tasks = @([pscustomobject]@{ TaskName = 'OpenPath-Update'; TaskPath = '\'; State = 'Running' })
+            Set-SandboxUpdateLockBehavior -Runner $sb.Runner -MarkerPath (Join-Path $sb.Sandbox 'lock-busy.marker')
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $tasks } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Output | Should -Match 'Could not freeze the agent'
+            @($run.Events | Where-Object { $_ -like 'task-disable:*' -or $_ -like 'task-stop:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'marker.txt') | Should -BeTrue
+        }
+
+        It "a manual uninstall falls back to stop-then-lock" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox
+            $tasks = @([pscustomobject]@{ TaskName = 'OpenPath-Update'; TaskPath = '\'; State = 'Running' })
+            Set-SandboxUpdateLockBehavior -Runner $sb.Runner -MarkerPath (Join-Path $sb.Sandbox 'lock-busy.marker')
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Config @{ tasks = $tasks } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'stopping the agent first and retrying'
+            $disableIndex = [array]::IndexOf($run.Events, 'task-disable:OpenPath-Update')
+            $stopIndex = [array]::IndexOf($run.Events, 'task-stop:OpenPath-Update')
+            $disableIndex | Should -BeGreaterThan -1
+            $stopIndex | Should -BeGreaterThan $disableIndex
+            Test-Path -LiteralPath (Join-Path $sb.Sandbox 'lock-busy.marker') | Should -BeTrue
         }
 
         It "without -Decommission, a failed DNS restore also keeps the install root and exits 1" -Skip:$script:SkipEndToEnd {

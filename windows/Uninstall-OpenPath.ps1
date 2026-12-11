@@ -64,6 +64,7 @@ if ($Decommission) {
 # Shared reversion leaves: dependency-free, work with no OpenPath module loaded.
 . (Join-Path $PSScriptRoot 'lib\internal\DNS.AdapterSnapshot.ps1')
 . (Join-Path $PSScriptRoot 'lib\internal\Firewall.Teardown.ps1')
+. (Join-Path $PSScriptRoot 'lib\internal\EndpointLocks.ps1')
 $OpenPathRoot = Resolve-OpenPathWindowsRoot
 $script:OpenPathBrowserPolicyIssues = 0
 # Failures after which the install root must be kept: a retry then still has the
@@ -659,44 +660,31 @@ function Stop-OpenPathRootedProcess {
 
 function Enter-OpenPathUninstallUpdateLock {
     # Global\OpenPathUpdateLock serializes the whitelist update cycle and the
-    # watchdog's DNS/firewall repair. Every holder is an OpenPath-rooted process
-    # that Stop-OpenPathRootedProcess has already stopped, so this normally
-    # succeeds at once (possibly as an abandoned mutex); it is a second line of
-    # defense against a holder the process sweep missed. It does NOT cover the
-    # watchdog's restricted-group sync or AppControl repair, which run outside
-    # this mutex: stopping the processes is what keeps those from racing.
+    # watchdog's DNS/firewall repair. The mutex is owned by
+    # lib\internal\EndpointLocks.ps1. The caller takes it before freezing the
+    # tasks so a cycle is never killed halfway through applying state; on a
+    # manual uninstall a timeout falls back to stop-then-retry. It does NOT
+    # cover the watchdog's restricted-group sync or AppControl repair, which
+    # run outside this mutex: stopping the processes keeps those from racing.
     param([int]$TimeoutSeconds = 60)
 
-    $mutex = $null
-    $acquired = $false
-    try {
-        $mutex = [System.Threading.Mutex]::new($false, 'Global\OpenPathUpdateLock')
-        try {
-            $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds($TimeoutSeconds))
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $acquired = $true
-        }
-    }
-    catch {
-        if ($mutex) { $mutex.Dispose() }
-        Write-Warning "Could not open Global\OpenPathUpdateLock: $_"
+    $lock = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds ($TimeoutSeconds * 1000)
+    if ($lock.BusyReason -in @('open_failed', 'access_denied')) {
+        $detail = if ($lock.Error) { $lock.Error } else { 'access denied' }
+        Write-Warning "Could not open Global\OpenPathUpdateLock: $detail"
         return $null
     }
 
-    if (-not $acquired) {
-        if ($mutex) { $mutex.Dispose() }
+    if (-not $lock.Acquired) {
         throw "Timed out after ${TimeoutSeconds}s waiting for Global\OpenPathUpdateLock; a watchdog or whitelist update is still running."
     }
-    return $mutex
+    return $lock
 }
 
 function Exit-OpenPathUninstallUpdateLock {
     param([AllowNull()][object]$Mutex)
 
-    if (-not $Mutex) { return }
-    try { $Mutex.ReleaseMutex() } catch {}
-    try { $Mutex.Dispose() } catch {}
+    Exit-OpenPathEndpointLock -Handle $Mutex
 }
 
 function Get-OpenPathUninstallManagedAppLockerRuleCount {
@@ -1106,8 +1094,42 @@ if ($decommissionNetworkCheck) {
     $frozenTaskRecord = Initialize-OpenPathUninstallFrozenTaskRecord -Tasks $agentTasks
 }
 
-# Step 1: Freeze the agent (disable its tasks, do not delete them yet)
+# Step 1: Freeze the agent (take the update cycle lock, then disable its tasks,
+# do not delete them yet). The lock comes first so a whitelist cycle or a
+# watchdog repair can never be killed halfway through applying state.
 Write-Host "[1/6] Freezing the OpenPath agent..." -ForegroundColor Yellow
+$uninstallUpdateLockTimeoutSeconds = if ($Decommission) { 120 } else { 60 }
+$uninstallUpdateLock = $null
+$updateLockDeferred = $false
+try {
+    $uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock -TimeoutSeconds $uninstallUpdateLockTimeoutSeconds
+}
+catch {
+    $lockMessage = [string]$_
+    if ($Decommission) {
+        # Nothing was frozen yet: give the agent nothing to undo and abort.
+        if ($frozenTaskRecord.Created) { Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path }
+        Write-Host ""
+        Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+        Write-Host "  Could not freeze the agent: $lockMessage" -ForegroundColor Red
+        Write-Host "Nothing was changed; OpenPath still protects this PC." -ForegroundColor Red
+        exit 1
+    }
+    Write-Warning "Could not take the update cycle lock before freezing the agent: $lockMessage; stopping the agent first and retrying"
+    $updateLockDeferred = $true
+}
+if (-not $uninstallUpdateLock) {
+    if ($Decommission) {
+        if ($frozenTaskRecord.Created) { Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path }
+        Write-Host ""
+        Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+        Write-Host "  Could not freeze the agent: could not open Global\OpenPathUpdateLock" -ForegroundColor Red
+        Write-Host "Nothing was changed; OpenPath still protects this PC." -ForegroundColor Red
+        exit 1
+    }
+    $updateLockDeferred = $true
+}
+
 try {
     $runningAgentTasks = @(Suspend-OpenPathUninstallAgentTask -Tasks $agentTasks -ContinueOnError:(-not $Decommission))
 }
@@ -1118,6 +1140,7 @@ catch {
     Write-Host "  $_" -ForegroundColor Red
     Write-Host "Nothing was changed; OpenPath still protects this PC." -ForegroundColor Red
     if ($frozenTaskRecord.Created) { Remove-OpenPathUninstallFrozenTaskRecord -Path $frozenTaskRecord.Path }
+    Exit-OpenPathUninstallUpdateLock -Mutex $uninstallUpdateLock
     exit 1
 }
 Write-Host "  Scheduled tasks disabled" -ForegroundColor Green
@@ -1132,18 +1155,20 @@ Write-Host "  Scheduled tasks disabled" -ForegroundColor Green
 Stop-OpenPathRootedProcess
 Write-Host "  OpenPath processes stopped" -ForegroundColor Green
 
-try {
-    $uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock
-}
-catch {
-    if (-not $decommissionNetworkCheck) { throw }
-    # The network is untouched: give the agent its tasks back.
-    $lockMessage = [string]$_
-    Undo-OpenPathUninstallFreeze -EnabledTasks $enabledAgentTasks -RunningTasks $runningAgentTasks -Record $frozenTaskRecord
-    Write-Host ""
-    Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
-    Write-Host "  Could not freeze the agent: $lockMessage" -ForegroundColor Red
-    exit 1
+if ($updateLockDeferred) {
+    try {
+        $uninstallUpdateLock = Enter-OpenPathUninstallUpdateLock
+    }
+    catch {
+        if (-not $decommissionNetworkCheck) { throw }
+        # The network is untouched: give the agent its tasks back.
+        $lockMessage = [string]$_
+        Undo-OpenPathUninstallFreeze -EnabledTasks $enabledAgentTasks -RunningTasks $runningAgentTasks -Record $frozenTaskRecord
+        Write-Host ""
+        Write-Host "UNINSTALL INCOMPLETE:" -ForegroundColor Red
+        Write-Host "  Could not freeze the agent: $lockMessage" -ForegroundColor Red
+        exit 1
+    }
 }
 $uninstallLeftovers = @()
 

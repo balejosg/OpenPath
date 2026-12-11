@@ -6,6 +6,7 @@ param()
 # Configuration paths
 $script:InternalModulePath = Join-Path $PSScriptRoot 'internal'
 . (Join-Path $script:InternalModulePath 'WindowsRoot.ps1')
+. (Join-Path $script:InternalModulePath 'EndpointLocks.ps1')
 $script:OpenPathRoot = Resolve-OpenPathWindowsRoot
 $script:ConfigPath = "$script:OpenPathRoot\data\config.json"
 $script:LogPath = "$script:OpenPathRoot\data\logs\openpath.log"
@@ -77,6 +78,10 @@ Export-ModuleMember -Function @(
     'Restore-OpenPathIntegrity',
     'Enter-OpenPathAgentUpdateLock',
     'Exit-OpenPathAgentUpdateLock',
+    'Get-OpenPathEndpointLockName',
+    'Enter-OpenPathEndpointLock',
+    'Exit-OpenPathEndpointLock',
+    'Invoke-OpenPathEndpointLockScope',
     'Get-PrimaryDNS',
     'Get-OpenPathCaptivePortalUpstreamDns',
     'Get-OpenPathSplitDnsPortalUpstreams',
@@ -90,6 +95,7 @@ Export-ModuleMember -Function @(
     'Set-OpenPathMachineName',
     'Compare-OpenPathVersion',
     'Test-OpenPathAgentUpdateNeeded',
+    'Resolve-OpenPathAgentUpdatePostLockDecision',
     'Invoke-OpenPathAgentSelfUpdate',
     'Read-OpenPathAgentUpdateRecoveryState',
     'Test-OpenPathAgentUpdateRecoveryBlocked',

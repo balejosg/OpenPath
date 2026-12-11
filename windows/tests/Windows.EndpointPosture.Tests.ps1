@@ -431,6 +431,7 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         New-Item -ItemType Directory -Path $script:dataDir -Force | Out-Null
         $script:whitelistPath = Join-Path $script:dataDir 'whitelist.txt'
         $script:updateMutexName = 'OpenPathTest.UpdateLock.' + [guid]::NewGuid().ToString('N')
+        $script:OpenPathAgentUpdateLockName = 'Global\OpenPathTest.OpenClassroomAgent.' + [guid]::NewGuid().ToString('N')
         $script:streakPath = Join-Path $script:dataDir 'open-classroom-posture-streak.txt'
         $script:attemptPath = Join-Path $script:dataDir 'open-classroom-posture-repair-attempt.txt'
         $script:now = [datetime]::new(2026, 11, 18, 10, 0, 0, [System.DateTimeKind]::Utc)
@@ -440,10 +441,10 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $script:protectionLive = $true
         $script:repairCalls = 0
         $script:repairPlanModes = @()
-        $script:lockExits = 0
         $script:postureReads = 0
         $script:classroomDisabled = $true
         $script:portalActive = $false
+        $script:postureCleanOnSecondRead = $false
 
         Set-Content -LiteralPath $script:whitelistPath -Value "## WHITELIST`nexample.org`n#DESACTIVADO"
 
@@ -451,6 +452,15 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         Mock Read-OpenPathDnsFailureModeState { $null }
         Mock Get-OpenPathOpenClassroomPosture {
             $script:postureReads++
+            if ($script:postureCleanOnSecondRead -and $script:postureReads -ge 2) {
+                return [pscustomobject]@{
+                    ClassroomDisabled = $script:classroomDisabled
+                    PortalModeActive  = $script:portalActive
+                    FirewallActive    = $false
+                    DnsPinned         = $false
+                    Findings          = @()
+                }
+            }
             $findings = if ($script:classroomDisabled -and -not $script:portalActive -and $script:protectionLive) {
                 @('open_classroom_firewall_active')
             }
@@ -463,8 +473,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
                 Findings          = $findings
             }
         }
-        Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $true; Mutex = $null } }
-        Mock Exit-OpenPathAgentUpdateLock { $script:lockExits++ }
         Mock New-OpenPathEndpointStateRepairPlan {
             $script:repairPlanModes += [string]$Mode
             [pscustomobject]@{ Mode = $Mode; Actions = @('RemoveFirewall') }
@@ -477,6 +485,7 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
     }
 
     It 'only records the streak on the first cycle with findings' {
+        Mock Invoke-OpenPathEndpointLockScope { throw 'the scope must not run before a repair is warranted' }
         $result = Invoke-TestPostureCycle
 
         $result.Repaired | Should -BeFalse
@@ -484,7 +493,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $result.Reason | Should -Be 'streak_recorded'
         $script:repairCalls | Should -Be 0
         Test-Path -LiteralPath $script:streakPath | Should -BeTrue
-        Should -Invoke Enter-OpenPathAgentUpdateLock -Times 0 -Exactly
     }
 
     It 'repairs once on the second consecutive cycle with findings, as a fail-open plan under the update lock' {
@@ -496,8 +504,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $result.Reason | Should -Be 'open_classroom_reopened'
         $script:repairCalls | Should -Be 1
         $script:repairPlanModes | Should -Be @('FailOpen')
-        Should -Invoke Enter-OpenPathAgentUpdateLock -Times 1 -Exactly -ParameterFilter { $TimeoutMilliseconds -eq 0 }
-        $script:lockExits | Should -Be 1
         Test-Path -LiteralPath $script:streakPath | Should -BeFalse
     }
 
@@ -525,28 +531,36 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
 
     It 'skips without resetting the streak when the update lock is busy' {
         Invoke-TestPostureCycle | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $false; Mutex = $null } }
+        $holder = Start-TestMutexHolder -Name $script:OpenPathAgentUpdateLockName
+        try {
+            $busy = Invoke-TestPostureCycle
 
-        $busy = Invoke-TestPostureCycle
-
-        $busy.Repaired | Should -BeFalse
-        $busy.Skipped | Should -BeTrue
-        $busy.Reason | Should -Be 'update_lock_busy'
-        $script:repairCalls | Should -Be 0
-        Test-Path -LiteralPath $script:streakPath | Should -BeTrue
+            $busy.Repaired | Should -BeFalse
+            $busy.Skipped | Should -BeTrue
+            $busy.Reason | Should -Be 'update_lock_busy'
+            $script:repairCalls | Should -Be 0
+            Test-Path -LiteralPath $script:streakPath | Should -BeTrue
+        }
+        finally {
+            Stop-TestMutexHolder -Holder $holder
+        }
 
         # Once the lock frees, the very next cycle repairs: the streak was preserved.
-        Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $true; Mutex = $null } }
         (Invoke-TestPostureCycle).Repaired | Should -BeTrue
     }
 
     It 'does not repair a whitelist that was re-enabled after the first check' {
         Invoke-TestPostureCycle | Out-Null
         # The second cycle's findings were read while the classroom was still open;
-        # the update that holds the lock re-enables it before the repair re-reads it.
-        Mock Enter-OpenPathAgentUpdateLock {
-            Set-Content -LiteralPath $script:whitelistPath -Value "## WHITELIST`nexample.org"
-            [pscustomobject]@{ Acquired = $true; Mutex = $null }
+        # the update holding the lock re-enables it before the repair re-reads it.
+        $script:postureWhitelistReads = 0
+        Mock Get-OpenPathWhitelistSectionsFromFile {
+            param($Path)
+            $script:postureWhitelistReads++
+            if ($script:postureWhitelistReads -gt 1) {
+                return [pscustomobject]@{ IsDisabled = $false; Whitelist = @('example.org'); BlockedSubdomains = @() }
+            }
+            return [pscustomobject]@{ IsDisabled = $true; Whitelist = @(); BlockedSubdomains = @() }
         }
 
         $result = Invoke-TestPostureCycle
@@ -555,26 +569,22 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $result.Skipped | Should -BeTrue
         $result.Reason | Should -Be 'classroom_no_longer_open'
         $script:repairCalls | Should -Be 0
-        $script:lockExits | Should -Be 1
         Test-Path -LiteralPath $script:streakPath | Should -BeFalse
     }
 
     It 'does not repair when the posture is clean once the lock is held' {
         Invoke-TestPostureCycle | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock {
-            $script:protectionLive = $false
-            [pscustomobject]@{ Acquired = $true; Mutex = $null }
-        }
+        $script:postureCleanOnSecondRead = $true
 
         $result = Invoke-TestPostureCycle
 
         $result.Repaired | Should -BeFalse
         $result.Reason | Should -Be 'no_findings'
         $script:repairCalls | Should -Be 0
-        $script:lockExits | Should -Be 1
     }
 
     It 'never repairs an enabled classroom, whatever protection is live' {
+        Mock Invoke-OpenPathEndpointLockScope { throw 'the scope must not run for an enabled classroom' }
         Set-Content -LiteralPath $script:whitelistPath -Value "## WHITELIST`nexample.org"
         $script:classroomDisabled = $false
         Set-Content -LiteralPath $script:streakPath -Value ([string]$script:now.Ticks)
@@ -584,11 +594,11 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $result.Repaired | Should -BeFalse
         $result.Skipped | Should -BeTrue
         $script:repairCalls | Should -Be 0
-        Should -Invoke Enter-OpenPathAgentUpdateLock -Times 0 -Exactly
         Test-Path -LiteralPath $script:streakPath | Should -BeFalse
     }
 
     It 'never repairs while captive portal mode is active' {
+        Mock Invoke-OpenPathEndpointLockScope { throw 'the scope must not run in portal mode' }
         $script:portalActive = $true
         Set-Content -LiteralPath $script:streakPath -Value ([string]$script:now.Ticks)
 
@@ -596,7 +606,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
 
         $result.Repaired | Should -BeFalse
         $script:repairCalls | Should -Be 0
-        Should -Invoke Enter-OpenPathAgentUpdateLock -Times 0 -Exactly
     }
 
     It 'never repairs while a DNS failure mode is active' {
@@ -640,7 +649,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $failed.Reason | Should -Be 'repair_failed'
         $script:repairCalls | Should -Be 1
         Should -Invoke Write-OpenPathLog -ParameterFilter { $Level -eq 'WARN' -and $Message -match 'adapter busy' }
-        $script:lockExits | Should -Be 1
 
         # the watchdog runs every minute; each backoff cycle keeps the streak fresh
         foreach ($minute in 1..29) {
@@ -708,8 +716,7 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
             $busy.Skipped | Should -BeTrue
             $busy.Reason | Should -Be 'update_lock_busy'
             $script:repairCalls | Should -Be 0
-            Should -Invoke Enter-OpenPathAgentUpdateLock -Times 0 -Exactly
-            Test-Path -LiteralPath $script:streakPath | Should -BeTrue
+                Test-Path -LiteralPath $script:streakPath | Should -BeTrue
         }
         finally {
             Stop-TestMutexHolder -Holder $holder
@@ -741,7 +748,6 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         (Invoke-TestPostureCycle).Repaired | Should -BeTrue
 
         $script:mutexHeldDuringRepair | Should -BeTrue
-        $script:lockExits | Should -Be 1
         # released afterwards: a holder on another thread can take it at once
         $holder = Start-TestMutexHolder -Name $script:updateMutexName
         Stop-TestMutexHolder -Holder $holder
@@ -766,10 +772,14 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
 
     It 'refreshes the streak while the update lock is busy so the next free cycle still repairs' {
         Invoke-TestPostureCycle | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $false; Mutex = $null } }
-        Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(4) | Out-Null
-        Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(8) | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $true; Mutex = $null } }
+        $holder = Start-TestMutexHolder -Name $script:OpenPathAgentUpdateLockName
+        try {
+            Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(4) | Out-Null
+            Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(8) | Out-Null
+        }
+        finally {
+            Stop-TestMutexHolder -Holder $holder
+        }
 
         (Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(12)).Repaired | Should -BeTrue
     }
@@ -789,9 +799,10 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
 
     It 'rechecks the stale-whitelist fail-safe once both locks are held' {
         Invoke-TestPostureCycle | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock {
-            Set-Content -LiteralPath (Join-Path $script:dataDir 'stale-failsafe-state.json') -Value '{}'
-            [pscustomobject]@{ Acquired = $true; Mutex = $null }
+        $script:staleFailsafeReads = 0
+        Mock Read-OpenPathStaleFailsafeState {
+            $script:staleFailsafeReads++
+            [pscustomobject]@{ Active = ($script:staleFailsafeReads -gt 1) }
         }
 
         $result = Invoke-TestPostureCycle
@@ -800,36 +811,22 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         $result.Skipped | Should -BeTrue
         $result.Reason | Should -Be 'stale_failsafe_active'
         $script:repairCalls | Should -Be 0
-        $script:lockExits | Should -Be 1
     }
 
     It 'rechecks the DNS failure mode once both locks are held' {
         Invoke-TestPostureCycle | Out-Null
-        Mock Enter-OpenPathAgentUpdateLock {
-            $script:failureModeStarted = $true
-            [pscustomobject]@{ Acquired = $true; Mutex = $null }
+        $script:failureModeReads = 0
+        Mock Read-OpenPathDnsFailureModeState {
+            $script:failureModeReads++
+            if ($script:failureModeReads -gt 1) { return [pscustomobject]@{ mode = 'protected' } }
+            return $null
         }
-        $script:failureModeStarted = $false
-        Mock Read-OpenPathDnsFailureModeState { if ($script:failureModeStarted) { [pscustomobject]@{ mode = 'protected' } } else { $null } }
 
         $result = Invoke-TestPostureCycle
 
         $result.Repaired | Should -BeFalse
         $result.Reason | Should -Be 'dns_failure_mode_active'
         $script:repairCalls | Should -Be 0
-    }
-
-    It 'refreshes the streak when the agent update lock command is unavailable' {
-        Invoke-TestPostureCycle | Out-Null
-        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Enter-OpenPathAgentUpdateLock' }
-
-        $first = Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(4)
-        $second = Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(8)
-
-        $first.Reason | Should -Be 'update_lock_unavailable'
-        $second.Reason | Should -Be 'update_lock_unavailable'
-        Mock Get-Command { & (Get-Command -Name Get-Command -CommandType Cmdlet) @PSBoundParameters } -ParameterFilter { $Name -eq 'Enter-OpenPathAgentUpdateLock' }
-        (Invoke-TestPostureCycle -NowUtc $script:now.AddMinutes(12)).Repaired | Should -BeTrue
     }
 
     It 'does not report success when the classroom stopped being open during the repair' {

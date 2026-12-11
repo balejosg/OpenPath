@@ -2,6 +2,8 @@
 # contradictions with the classroom state. Leaf helper, dot-sourced by the
 # watchdog script and the update runtime; it holds no module state.
 
+. (Join-Path $PSScriptRoot 'EndpointLocks.ps1')
+
 function Test-OpenPathAdapterDnsPinnedToLocalResolver {
     # true when an active adapter still resolves through the local Acrylic proxy; the
     # firewall alone cannot prove a disabled classroom is open because a concurrent
@@ -361,50 +363,6 @@ function Remove-OpenPathPostureStateFile {
     try { if ([System.IO.File]::Exists($Path)) { [System.IO.File]::Delete($Path) } } catch { }
 }
 
-function Enter-OpenPathPostureNamedMutex {
-    # takes a named machine-wide mutex without waiting; Acquired is $false when it
-    # is busy or cannot be opened, and the caller then skips instead of waiting
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Name
-    )
-
-    $mutex = $null
-    $acquired = $false
-    try {
-        $mutex = [System.Threading.Mutex]::new($false, $Name)
-        try {
-            $acquired = $mutex.WaitOne(0)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $acquired = $true
-        }
-    }
-    catch {
-        $acquired = $false
-    }
-
-    if (-not $acquired -and $mutex) {
-        $mutex.Dispose()
-        $mutex = $null
-    }
-
-    return [PSCustomObject]@{ Acquired = [bool]$acquired; Mutex = $mutex }
-}
-
-function Exit-OpenPathPostureNamedMutex {
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        [object]$Lock
-    )
-
-    if (-not $Lock -or -not $Lock.Mutex) { return }
-    try { if ($Lock.Acquired) { $Lock.Mutex.ReleaseMutex() } } catch { }
-    try { $Lock.Mutex.Dispose() } catch { }
-}
-
 function Clear-OpenPathOpenClassroomPostureState {
     <#
     .SYNOPSIS
@@ -582,101 +540,89 @@ function Invoke-OpenPathOpenClassroomPostureRepair {
             }
         }
 
-        # The whitelist update cycle holds its own mutex (outermost lock) while it
-        # downloads and applies a whitelist; the agent update lock does not exclude
-        # it. Take both without waiting and hold them through the repair, so a
-        # whitelist that re-enables the classroom is never undone by this repair.
-        $updateCycleLock = Enter-OpenPathPostureNamedMutex -Name $UpdateMutexName
-        if (-not $updateCycleLock.Acquired) {
-            & $refreshStreak
-            $result.Reason = 'update_lock_busy'
-            return $result
-        }
-
-        $lock = $null
-        try {
-            if (-not (Get-Command -Name 'Enter-OpenPathAgentUpdateLock' -ErrorAction SilentlyContinue)) {
-                & $refreshStreak
-                $result.Reason = 'update_lock_unavailable'
-                return $result
-            }
-            $lock = Enter-OpenPathAgentUpdateLock -TimeoutMilliseconds 0
-            if (-not $lock -or -not $lock.Acquired) {
-                $lock = $null
-                & $refreshStreak
-                $result.Reason = 'update_lock_busy'
-                return $result
-            }
-
-            # Judge the state as it is now, never the state the streak saw.
-            $sections = & $readSections
-            if (-not $sections) {
-                $result.Reason = 'whitelist_unreadable'
-                return $result
-            }
-            $blocked = & $blockedByOtherMode
-            if ($blocked) {
-                Remove-OpenPathPostureStateFile -Path $streakPath
-                $result.Reason = $blocked
-                return $result
-            }
-            $posture = $null
-            try { $posture = Get-OpenPathOpenClassroomPosture } catch { $posture = $null }
-            if (-not $posture) {
-                $result.Reason = 'posture_unavailable'
-                return $result
-            }
-            $notWarranted = & $assess $sections $posture
-            if ($notWarranted) {
-                Remove-OpenPathPostureStateFile -Path $streakPath
-                Remove-OpenPathPostureStateFile -Path $attemptPath
-                $result.Reason = if ($notWarranted -eq 'classroom_not_open') { 'classroom_no_longer_open' } else { $notWarranted }
-                return $result
-            }
-
-            # Record the attempt first so a repair that hangs or crashes still backs off.
-            if (-not (Write-OpenPathPostureStateNumber -Path $attemptPath -Value $NowUtc.Ticks)) {
-                Write-OpenPathLog "Watchdog: Could not record the open-classroom repair attempt at $attemptPath; not repairing" -Level WARN
-                $result.Reason = 'state_unwritable'
-                return $result
-            }
-
-            $result.Skipped = $false
-            $result.Reason = 'repair_failed'
-            try {
-                Write-OpenPathLog "Watchdog: Protection is active while the classroom is disabled ($(@($posture.Findings) -join ', ')); reopening" -Level WARN
-                $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $sections
-                $plan = New-OpenPathEndpointStateRepairPlan -PolicyState $policyState -Mode FailOpen
-                Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $Config | Out-Null
-
-                $after = Get-OpenPathOpenClassroomPosture
-                if (-not ([bool]$after.ClassroomDisabled -and -not [bool]$after.PortalModeActive)) {
-                    # success would be misleading: the classroom is no longer open or
-                    # portal mode started; the next cycle judges the new state
-                    $result.Reason = 'classroom_changed_during_repair'
-                    Write-OpenPathLog 'Watchdog: Classroom state changed during the open-classroom repair; not reporting a reopen' -Level WARN
+        # Take both locks without waiting in canonical order (AgentUpdate then
+        # UpdateCycle) and hold them through the repair, so a whitelist that
+        # re-enables the classroom is never undone by this repair. Every fact is
+        # judged again inside the locks, never the state the streak saw.
+        $scope = Invoke-OpenPathEndpointLockScope `
+            -Lock AgentUpdate, UpdateCycle `
+            -TimeoutMilliseconds 0 `
+            -Name @{ UpdateCycle = $UpdateMutexName } `
+            -Recheck {
+                $sections = & $readSections
+                if (-not $sections) { return 'whitelist_unreadable' }
+                $blocked = & $blockedByOtherMode
+                if ($blocked) { return $blocked }
+                $posture = $null
+                try { $posture = Get-OpenPathOpenClassroomPosture } catch { $posture = $null }
+                if (-not $posture) { return 'posture_unavailable' }
+                $notWarranted = & $assess $sections $posture
+                if ($notWarranted) {
+                    if ($notWarranted -eq 'classroom_not_open') { return 'classroom_no_longer_open' }
+                    return $notWarranted
                 }
-                elseif (@($after.Findings).Count -eq 0) {
-                    Remove-OpenPathPostureStateFile -Path $streakPath
-                    $result.Repaired = $true
-                    $result.Reason = 'open_classroom_reopened'
-                    Write-OpenPathLog 'Watchdog: Reopened a disabled classroom that was left protected'
+                return ''
+            } `
+            -Action {
+                # Record the attempt first so a repair that hangs or crashes still backs off.
+                if (-not (Write-OpenPathPostureStateNumber -Path $attemptPath -Value $NowUtc.Ticks)) {
+                    Write-OpenPathLog "Watchdog: Could not record the open-classroom repair attempt at $attemptPath; not repairing" -Level WARN
+                    $result.Reason = 'state_unwritable'
+                    return
                 }
-                else {
+
+                $result.Skipped = $false
+                $result.Reason = 'repair_failed'
+                try {
+                    Write-OpenPathLog "Watchdog: Protection is active while the classroom is disabled ($(@($posture.Findings) -join ', ')); reopening" -Level WARN
+                    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $sections
+                    $plan = New-OpenPathEndpointStateRepairPlan -PolicyState $policyState -Mode FailOpen
+                    Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $Config | Out-Null
+
+                    $after = Get-OpenPathOpenClassroomPosture
+                    if (-not ([bool]$after.ClassroomDisabled -and -not [bool]$after.PortalModeActive)) {
+                        # success would be misleading: the classroom is no longer open or
+                        # portal mode started; the next cycle judges the new state
+                        $result.Reason = 'classroom_changed_during_repair'
+                        Write-OpenPathLog 'Watchdog: Classroom state changed during the open-classroom repair; not reporting a reopen' -Level WARN
+                    }
+                    elseif (@($after.Findings).Count -eq 0) {
+                        Remove-OpenPathPostureStateFile -Path $streakPath
+                        $result.Repaired = $true
+                        $result.Reason = 'open_classroom_reopened'
+                        Write-OpenPathLog 'Watchdog: Reopened a disabled classroom that was left protected'
+                    }
+                    else {
+                        & $refreshStreak
+                        Write-OpenPathLog "Watchdog: Open-classroom repair left findings in place ($(@($after.Findings) -join ', ')); next attempt after $BackoffMinutes minutes" -Level WARN
+                    }
+                }
+                catch {
                     & $refreshStreak
-                    Write-OpenPathLog "Watchdog: Open-classroom repair left findings in place ($(@($after.Findings) -join ', ')); next attempt after $BackoffMinutes minutes" -Level WARN
+                    Write-OpenPathLog "Watchdog: Open-classroom repair failed: $_; next attempt after $BackoffMinutes minutes" -Level WARN
                 }
             }
-            catch {
-                & $refreshStreak
-                Write-OpenPathLog "Watchdog: Open-classroom repair failed: $_; next attempt after $BackoffMinutes minutes" -Level WARN
+
+        if (-not $scope.Ran) {
+            if ($scope.Outcome -eq 'ineligible') {
+                $reason = [string]$scope.Reason
+                if ($reason -in @('dns_failure_mode_active', 'stale_failsafe_active')) {
+                    Remove-OpenPathPostureStateFile -Path $streakPath
+                }
+                elseif ($reason -in @('classroom_no_longer_open', 'no_findings')) {
+                    Remove-OpenPathPostureStateFile -Path $streakPath
+                    Remove-OpenPathPostureStateFile -Path $attemptPath
+                }
+                $result.Skipped = $true
+                $result.Reason = $reason
             }
-            return $result
+            else {
+                & $refreshStreak
+                $result.Skipped = $true
+                $result.Reason = 'update_lock_busy'
+            }
         }
-        finally {
-            if ($lock) { Exit-OpenPathAgentUpdateLock -Lock $lock }
-            Exit-OpenPathPostureNamedMutex -Lock $updateCycleLock
-        }
+        return $result
     }
     catch {
         try { Write-OpenPathLog "Watchdog: Open-classroom posture repair could not run: $_" -Level WARN } catch { }

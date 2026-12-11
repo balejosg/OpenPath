@@ -344,7 +344,8 @@ windows/lib/internal/OpenPathConfig.Model.ps1|windows/tests/Windows.Config.Redac
 windows/lib/internal/Common.Integrity.ps1|windows/tests/Windows.Tests.ps1,windows/tests/Windows.IntegrityEntry.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
 windows/lib/internal/Common.Network.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/Common.System.ps1|windows/tests/Windows.Tests.ps1
-windows/lib/internal/Common.Update.ps1|windows/tests/Windows.Tests.ps1,windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Update.Recovery.Tests.ps1,tests/repo-config/agent-config-parity-contracts.test.mjs
+windows/lib/internal/Common.Update.ps1|windows/tests/Windows.Tests.ps1,windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Update.Transaction.Tests.ps1,windows/tests/Windows.Update.Recovery.Tests.ps1,tests/repo-config/agent-config-parity-contracts.test.mjs
+windows/lib/internal/EndpointLocks.ps1|windows/tests/Windows.EndpointLocks.Tests.ps1
 windows/lib/internal/Common.Whitelist.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/Common.Whitelist.Sections.ps1|windows/tests/Windows.Common.Core.Tests.ps1,windows/tests/Windows.Browser.NativeHost.Tests.ps1
 windows/lib/internal/Common.MachineToken.ps1|windows/tests/Windows.Common.Core.Tests.ps1

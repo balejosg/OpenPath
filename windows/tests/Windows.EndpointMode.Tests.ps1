@@ -333,6 +333,45 @@ Describe "Watchdog DNS failure-mode transitions" {
             @($ReasonCodes | Where-Object { -not $_ }).Count | Should -Be 0
             @($ReasonCodes).Count | Should -Be @($ReasonCodes | Select-Object -Unique).Count
         }
+
+        function Get-OpenPathWhitelistSectionsFromFile {
+            param([string]$Path)
+            return $script:modeSections
+        }
+        function Write-OpenPathLog {
+            param($Message, $Level)
+        }
+        function Test-OpenPathCaptivePortalModeActive {
+            param([switch]$SkipExpiredRestore)
+            return [bool]$script:modePortal
+        }
+
+        function Start-TestMutexHolder {
+            param([Parameter(Mandatory = $true)][string]$Name)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $acquired = [System.Threading.ManualResetEventSlim]::new($false)
+            $powerShell = [powershell]::Create()
+            $null = $powerShell.AddScript({
+                    param($MutexName, $Release, $Acquired)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Acquired.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+            $handle = $powerShell.BeginInvoke()
+            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
+        }
+
+        function Stop-TestMutexHolder {
+            param([AllowNull()][object]$Holder)
+            if (-not $Holder) { return }
+            $Holder.Release.Set()
+            try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+            $Holder.PowerShell.Dispose()
+        }
     }
 
     BeforeEach {
@@ -344,6 +383,9 @@ Describe "Watchdog DNS failure-mode transitions" {
         $script:valveActivated = $true
         $script:openCalls = 0
         $script:openActivated = $true
+        $script:modeSections = [pscustomobject]@{ IsDisabled = $false }
+        $script:modePortal = $false
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.ModeCycle.$([guid]::NewGuid().ToString('N'))"
 
         function Read-OpenPathDnsFailureModeState {
             param([string]$OpenPathRoot = '')
@@ -414,6 +456,52 @@ Describe "Watchdog DNS failure-mode transitions" {
             $result.FailureModeOpenActive | Should -BeTrue
             $script:closeCalls | Should -Be 0
             $script:resetCalls | Should -Be 0
+        }
+
+        It "recomputes protected-mode suppression under the lock for a disabled classroom" {
+            $script:modeSections = [pscustomobject]@{ IsDisabled = $true }
+            $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'open' }
+            $checkResult = [pscustomobject]@{
+                FailOpenActive       = $false
+                DnsProxyState        = [pscustomobject]@{ State = 'listening' }
+                DnsResolutionHealthy = $true
+            }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeExit `
+                -CheckResult $checkResult `
+                -Config $null `
+                -OpenPathRoot $TestDrive `
+                -WatchdogFailCountPath (Join-Path $TestDrive 'watchdog-fails.txt')
+
+            $result.Closed | Should -BeTrue
+            $script:closeCalls | Should -Be 1
+            $script:closeSuppressed | Should -BeTrue
+        }
+
+        It "defers the exit while an update cycle holds the lock" {
+            $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'open' }
+            $checkResult = [pscustomobject]@{
+                FailOpenActive       = $false
+                DnsProxyState        = [pscustomobject]@{ State = 'listening' }
+                DnsResolutionHealthy = $true
+            }
+            $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+            try {
+                $result = Invoke-OpenPathWatchdogDnsFailureModeExit `
+                    -CheckResult $checkResult `
+                    -Config $null `
+                    -OpenPathRoot $TestDrive `
+                    -WatchdogFailCountPath (Join-Path $TestDrive 'watchdog-fails.txt')
+
+                $result.Closed | Should -BeFalse
+                $result.FailureModeActive | Should -BeTrue
+                $result.FailureModeOpenActive | Should -BeTrue
+                $script:closeCalls | Should -Be 0
+                $script:resetCalls | Should -Be 0
+            }
+            finally {
+                Stop-TestMutexHolder -Holder $holder
+            }
         }
     }
 
@@ -508,6 +596,53 @@ Describe "Watchdog DNS failure-mode transitions" {
             $result.Status | Should -Be 'DEGRADED'
             $result.Actions | Should -Be 'watchdog_ok'
             @($result.ReasonCodes) | Should -Be @('dns_proxy_down')
+            $script:valveCalls | Should -Be 0
+            $script:openCalls | Should -Be 0
+        }
+        It "defers the entry while an update cycle holds the lock" {
+            $outcome = [pscustomobject]@{
+                Status              = 'CRITICAL'
+                Actions             = 'watchdog_ok'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $true
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+            $holder = Start-TestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+            try {
+                $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                    -Outcome $outcome `
+                    -CheckResult $checkResult `
+                    -Config ([pscustomobject]@{ failureMode = 'protected' }) `
+                    -OpenPathRoot $TestDrive
+
+                $result.Status | Should -Be 'CRITICAL'
+                $result.Actions | Should -Be 'watchdog_ok'
+                @($result.ReasonCodes) | Should -Be @('dns_proxy_down')
+                $script:valveCalls | Should -Be 0
+                $script:openCalls | Should -Be 0
+            }
+            finally {
+                Stop-TestMutexHolder -Holder $holder
+            }
+        }
+
+        It "does not enter when the classroom was disabled under the lock" {
+            $script:modeSections = [pscustomobject]@{ IsDisabled = $true }
+            $outcome = [pscustomobject]@{
+                Status              = 'CRITICAL'
+                Actions             = 'watchdog_ok'
+                ReasonCodes         = @('dns_proxy_down')
+                EnterDnsFailureMode = $true
+            }
+            $checkResult = [pscustomobject]@{ DnsFailureClass = 'dns_proxy_down' }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeEntry `
+                -Outcome $outcome `
+                -CheckResult $checkResult `
+                -Config ([pscustomobject]@{ failureMode = 'protected' }) `
+                -OpenPathRoot $TestDrive
+
+            $result.Status | Should -Be 'CRITICAL'
             $script:valveCalls | Should -Be 0
             $script:openCalls | Should -Be 0
         }

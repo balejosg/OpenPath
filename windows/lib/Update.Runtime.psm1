@@ -3,6 +3,7 @@
 $script:OpenPathUpdateRuntimeSessionInitialized = $false
 $script:OpenPathUpdateRuntimeRoot = ''
 . (Join-Path $PSScriptRoot 'internal\WindowsRoot.ps1')
+. (Join-Path $PSScriptRoot 'internal\EndpointLocks.ps1')
 . (Join-Path $PSScriptRoot 'internal\Common.MachineToken.ps1')
 . (Join-Path $PSScriptRoot 'internal\Decommission.ps1')
 . (Join-Path $PSScriptRoot 'internal\RuntimeDependency.Worker.ps1')
@@ -809,8 +810,7 @@ function Invoke-OpenPathUpdateCycle {
     . (Join-Path $OpenPathRoot 'lib\internal\Update.Script.Apply.ps1')
     . (Join-Path $OpenPathRoot 'lib\internal\Update.Script.Rollback.ps1')
 
-    $mutex = $null
-    $lockAcquired = $false
+    $updateCycleLock = $null
     $shouldRunUpdate = $true
     $exitCode = 0
     $config = $null
@@ -820,21 +820,29 @@ function Invoke-OpenPathUpdateCycle {
     $downloadFailureStatePath = Join-Path $OpenPathRoot 'data\whitelist-download-failures.json'
 
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $UpdateMutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne(0)
-            if (-not $lockAcquired -and $LockWaitTimeoutSeconds -gt 0) {
-                $lockWaitTimeoutMs = [Math]::Max(0, $LockWaitTimeoutSeconds * 1000)
-                Write-OpenPathLog "Waiting up to $LockWaitTimeoutSeconds seconds for the existing OpenPath update to finish" -Level WARN
-                $lockAcquired = $mutex.WaitOne($lockWaitTimeoutMs)
+        $updateCycleLock = Enter-OpenPathEndpointLock `
+            -Lock UpdateCycle `
+            -Name $UpdateMutexName `
+            -TimeoutMilliseconds 0
+        if ($updateCycleLock.BusyReason -eq 'open_failed') {
+            throw $updateCycleLock.Error
+        }
+        if (-not $updateCycleLock.Acquired -and $LockWaitTimeoutSeconds -gt 0) {
+            $lockWaitTimeoutMs = [Math]::Max(0, $LockWaitTimeoutSeconds * 1000)
+            Write-OpenPathLog "Waiting up to $LockWaitTimeoutSeconds seconds for the existing OpenPath update to finish" -Level WARN
+            $updateCycleLock = Enter-OpenPathEndpointLock `
+                -Lock UpdateCycle `
+                -Name $UpdateMutexName `
+                -TimeoutMilliseconds $lockWaitTimeoutMs
+            if ($updateCycleLock.BusyReason -eq 'open_failed') {
+                throw $updateCycleLock.Error
             }
         }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
+        if ($updateCycleLock.Abandoned) {
             Write-OpenPathLog "OpenPath update lock was abandoned by a previous process - continuing" -Level WARN
         }
 
-        if (-not $lockAcquired) {
+        if (-not $updateCycleLock.Acquired) {
             Write-OpenPathLog "Another OpenPath update is already running - skipping this cycle" -Level WARN
             $shouldRunUpdate = $false
         }
@@ -1001,18 +1009,7 @@ function Invoke-OpenPathUpdateCycle {
         $exitCode = 1
     }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try {
-                $mutex.ReleaseMutex()
-            }
-            catch [System.ApplicationException] {
-                # Ignore if mutex ownership was not held at release time
-            }
-        }
-
-        if ($mutex) {
-            $mutex.Dispose()
-        }
+        Exit-OpenPathEndpointLock -Handle $updateCycleLock
     }
 
     # Phase 8c T2: periodic cycles refresh the compiled host here, after apply

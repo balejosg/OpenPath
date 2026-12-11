@@ -1,4 +1,5 @@
-$script:OpenPathAgentUpdateLockName = 'Global\OpenPathAgentUpdateLock'
+# The lock name lives in lib\internal\EndpointLocks.ps1, the only owner of the
+# agent update and update cycle mutexes.
 # See the matching constant in scripts\Recover-OpenPathAgentUpdate.ps1: a
 # repair timestamp more than a few seconds ahead means the wall clock was
 # corrected backwards, so the repair wait is already satisfied.
@@ -65,12 +66,6 @@ function Restart-OpenPathResidentAgentProcesses {
     return @($stopped)
 }
 
-function New-OpenPathAgentUpdateMutex {
-    # Opens or creates the machine-wide agent update mutex; separate so tests can
-    # simulate a lock owned by another security context.
-    return [System.Threading.Mutex]::new($false, $script:OpenPathAgentUpdateLockName)
-}
-
 function Enter-OpenPathAgentUpdateLock {
     <#
     .SYNOPSIS
@@ -79,7 +74,8 @@ function Enter-OpenPathAgentUpdateLock {
         The self-update holds this lock while it replaces agent files and
         refreshes the integrity backup and baseline. The watchdog takes it
         around its integrity check so it never restores files from a backup
-        that is about to be replaced.
+        that is about to be replaced. The mutex itself is owned by
+        lib\internal\EndpointLocks.ps1.
     .PARAMETER TimeoutMilliseconds
         How long to wait for the lock; 0 returns immediately
     #>
@@ -90,49 +86,14 @@ function Enter-OpenPathAgentUpdateLock {
         [int]$RetryDelayMilliseconds = 250
     )
 
-    $timeout = [Math]::Max(0, $TimeoutMilliseconds)
-    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-    $mutex = $null
-    while (-not $mutex) {
-        try {
-            $mutex = New-OpenPathAgentUpdateMutex
-        }
-        catch [System.UnauthorizedAccessException] {
-            # The lock exists in another security context (the SYSTEM watchdog
-            # holds it around its integrity check) and its default DACL denies
-            # an elevated admin session: the lock is busy, not broken.
-            if ($stopwatch.ElapsedMilliseconds -ge $timeout) {
-                return [PSCustomObject]@{
-                    Acquired = $false
-                    Abandoned = $false
-                    Mutex = $null
-                }
-            }
-            Start-Sleep -Milliseconds ([Math]::Max(1, $RetryDelayMilliseconds))
-        }
+    $lock = Enter-OpenPathEndpointLock `
+        -Lock AgentUpdate `
+        -TimeoutMilliseconds $TimeoutMilliseconds `
+        -RetryDelayMilliseconds $RetryDelayMilliseconds
+    if ($lock.BusyReason -eq 'open_failed') {
+        throw $lock.Error
     }
-
-    $remaining = [int][Math]::Max(0, $timeout - $stopwatch.ElapsedMilliseconds)
-    $acquired = $false
-    $abandoned = $false
-    try {
-        $acquired = $mutex.WaitOne($remaining)
-    }
-    catch [System.Threading.AbandonedMutexException] {
-        $acquired = $true
-        $abandoned = $true
-    }
-
-    if (-not $acquired) {
-        $mutex.Dispose()
-        $mutex = $null
-    }
-
-    return [PSCustomObject]@{
-        Acquired = [bool]$acquired
-        Abandoned = [bool]$abandoned
-        Mutex = $mutex
-    }
+    return $lock
 }
 
 function Exit-OpenPathAgentUpdateLock {
@@ -143,22 +104,10 @@ function Exit-OpenPathAgentUpdateLock {
     [CmdletBinding()]
     param(
         [AllowNull()]
-        [PSCustomObject]$Lock
+        [object]$Lock
     )
 
-    if (-not $Lock -or -not $Lock.Mutex) {
-        return
-    }
-
-    if ($Lock.Acquired) {
-        try {
-            $Lock.Mutex.ReleaseMutex()
-        }
-        catch [System.ApplicationException] {
-            # Ignore if mutex ownership changed unexpectedly
-        }
-    }
-    $Lock.Mutex.Dispose()
+    Exit-OpenPathEndpointLock -Handle $Lock
 }
 
 function Get-OpenPathAgentUpdateRoot {
@@ -1919,7 +1868,8 @@ function Complete-OpenPathAgentUpdateFinalization {
     param(
         [string]$OpenPathRoot = $script:OpenPathRoot,
         [Parameter(Mandatory = $true)][object]$Journal,
-        [object]$Config = $null
+        [object]$Config = $null,
+        [int]$UpdateCycleLockTimeoutMilliseconds = 120000
     )
 
     $targetVersion = [string]$Journal.targetVersion
@@ -2083,30 +2033,44 @@ function Complete-OpenPathAgentUpdateFinalization {
         if (Get-Command -Name 'Register-OpenPathFirefoxNativeHost' -ErrorAction SilentlyContinue) {
             Register-OpenPathFirefoxNativeHost -Config $Config -PreserveExistingOnNotReady | Out-Null
         }
-        # A classroom disabled on the server stays open across an agent update.
-        $whitelistPath = Join-Path (Join-Path $OpenPathRoot 'data') 'whitelist.txt'
-        $classroomSections = Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath
-        $classroomDisabled = [bool]$classroomSections.IsDisabled
-        if ($classroomSections.PSObject.Properties['ReadSucceeded'] -and -not [bool]$classroomSections.ReadSucceeded) {
-            # Unknown keeps the fail-closed path below; make that visible in the fleet.
-            Write-OpenPathLog 'Agent update finalization could not read the classroom whitelist state (reasonCode=classroom_state_unknown); restoring protected mode' -Level WARN
-        }
-        if (-not $classroomDisabled) {
-            if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
-                Restore-OpenPathProtectedMode -Config $Config | Out-Null
+        # A classroom disabled on the server stays open across an agent update. This
+        # window (whitelist read, protected-mode restore, resident restart and SSE
+        # start) changes DNS and the firewall, so it holds the update cycle lock and
+        # re-reads the classroom only after the lock is taken.
+        $step = 'update-cycle-lock'
+        $finalizationScope = Invoke-OpenPathEndpointLockScope `
+            -Lock UpdateCycle `
+            -TimeoutMilliseconds $UpdateCycleLockTimeoutMilliseconds `
+            -Action {
+                # Once the lock is held, failures keep the historical "tasks" step.
+                $step = 'tasks'
+                $whitelistPath = Join-Path (Join-Path $OpenPathRoot 'data') 'whitelist.txt'
+                $classroomSections = Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath
+                $classroomDisabled = [bool]$classroomSections.IsDisabled
+                if ($classroomSections.PSObject.Properties['ReadSucceeded'] -and -not [bool]$classroomSections.ReadSucceeded) {
+                    # Unknown keeps the fail-closed path below; make that visible in the fleet.
+                    Write-OpenPathLog 'Agent update finalization could not read the classroom whitelist state (reasonCode=classroom_state_unknown); restoring protected mode' -Level WARN
+                }
+                if (-not $classroomDisabled) {
+                    if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
+                        Restore-OpenPathProtectedMode -Config $Config | Out-Null
+                    }
+                    elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
+                        Restart-AcrylicService | Out-Null
+                    }
+                }
+                # Resident processes keep the modules they loaded at start and would run the
+                # new internal scripts against them; restart them on the updated tree.
+                $restartedResident = @(Restart-OpenPathResidentAgentProcesses -OpenPathRoot $OpenPathRoot)
+                if (Get-Command -Name 'Start-OpenPathTask' -ErrorAction SilentlyContinue) {
+                    if ($restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
+                        Start-OpenPathTask -TaskType RuntimeDependencyWorker | Out-Null
+                    }
+                    Start-OpenPathTask -TaskType SSE | Out-Null
+                }
             }
-            elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
-                Restart-AcrylicService | Out-Null
-            }
-        }
-        # Resident processes keep the modules they loaded at start and would run the
-        # new internal scripts against them; restart them on the updated tree.
-        $restartedResident = @(Restart-OpenPathResidentAgentProcesses -OpenPathRoot $OpenPathRoot)
-        if (Get-Command -Name 'Start-OpenPathTask' -ErrorAction SilentlyContinue) {
-            if ($restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
-                Start-OpenPathTask -TaskType RuntimeDependencyWorker | Out-Null
-            }
-            Start-OpenPathTask -TaskType SSE | Out-Null
+        if (-not $finalizationScope.Ran) {
+            throw "Could not take the update cycle lock within $UpdateCycleLockTimeoutMilliseconds ms ($($finalizationScope.Reason))"
         }
 
         # Refresh the integrity data only from a tree proven to be the target
@@ -2836,6 +2800,140 @@ function Get-OpenPathAgentCanaryOnlyDecision {
     return [PSCustomObject]@{ Proceed = $false; Success = $true; Message = 'Canary-only self-update skipped: this machine is not on the canary ring' }
 }
 
+function Resolve-OpenPathAgentUpdatePostLockDecision {
+    <#
+    .SYNOPSIS
+        Decides what a self-update should do after taking the agent update lock
+    .DESCRIPTION
+        Pure: reads no disk and no network. The caller reads the post-lock
+        config, journal, recovery state and failed-build record and passes them
+        here, so two updaters that waited on the same lock see the state the
+        winner left. Message texts are the ones the self-update already logged.
+    #>
+    [CmdletBinding()]
+    param(
+        [bool]$PreLockJournalHadCommitEvidence,
+
+        [AllowNull()]
+        [object]$PostLockJournal,
+
+        [AllowNull()]
+        [object]$PostLockConfig,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TargetVersion,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TargetBuild,
+
+        [bool]$InstallPublishedBuild,
+
+        [bool]$PreLockRepairRequired,
+
+        [AllowNull()]
+        [object]$PostLockRecoveryState,
+
+        [AllowNull()]
+        [object]$FailureRecord,
+
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+    )
+
+    $currentVersion = '0.0.0'
+    $currentBuild = ''
+    $updateNeeded = $true
+    if ($PostLockConfig) {
+        if ($PostLockConfig.PSObject.Properties['version'] -and $PostLockConfig.version) {
+            $currentVersion = [string]$PostLockConfig.version
+        }
+        if ($PostLockConfig.PSObject.Properties['agentBuild'] -and $PostLockConfig.agentBuild) {
+            $currentBuild = [string]$PostLockConfig.agentBuild
+        }
+        $updateNeeded = Test-OpenPathAgentUpdateNeeded -CurrentVersion $currentVersion -CurrentBuild $currentBuild `
+            -TargetVersion $TargetVersion -TargetBuild $TargetBuild
+    }
+
+    $postLockRepairRequired = $false
+    if ($PostLockRecoveryState) {
+        $postLockRepairRequired = [bool](Test-OpenPathAgentUpdateRecoveryBlocked -State $PostLockRecoveryState)
+    }
+
+    $repairRequired = [bool]$PreLockRepairRequired
+    $message = ''
+    if ($repairRequired -and -not $postLockRepairRequired) {
+        $repairRequired = $false
+        $message = 'The blocked update recovery was repaired while this process waited for the update lock'
+    }
+    elseif ($postLockRepairRequired -and -not $repairRequired) {
+        $repairRequired = $true
+        $message = 'A blocked update recovery appeared while this process waited for the update lock'
+    }
+
+    if (-not $PreLockJournalHadCommitEvidence -and
+        $PostLockJournal -and
+        (Test-OpenPathAgentUpdateCommitEvidence -Journal $PostLockJournal)) {
+        $committedVersion = [string]$PostLockJournal.targetVersion
+        $committedBuild = [string]$PostLockJournal.targetBuild
+        return [PSCustomObject]@{
+            Action            = 'leave-to-committer'
+            RepairRequired    = $repairRequired
+            CurrentVersion    = $currentVersion
+            CurrentBuild      = $currentBuild
+            Message           = "Another self-update already committed $committedVersion build $committedBuild; leaving its finalization to that process"
+            TransitionMessage = $message
+        }
+    }
+
+    if ($FailureRecord -and
+        -not $repairRequired -and
+        (Test-OpenPathAgentUpdateFailureMatchesTarget -Record $FailureRecord -TargetVersion $TargetVersion -TargetBuild $TargetBuild) -and
+        (Test-OpenPathAgentUpdateFailureBackoffActive -Record $FailureRecord -Now $Now)) {
+        return [PSCustomObject]@{
+            Action            = 'up-to-date'
+            RepairRequired    = $false
+            CurrentVersion    = $currentVersion
+            CurrentBuild      = $currentBuild
+            Message           = "Skipping previously failed agent update: $TargetVersion build $TargetBuild (failed at $($FailureRecord.failedAt))"
+            TransitionMessage = $message
+        }
+    }
+
+    if (-not $updateNeeded -and -not $InstallPublishedBuild -and -not $repairRequired) {
+        $currentBuildLabel = if ($currentBuild) { $currentBuild } else { '(none)' }
+        return [PSCustomObject]@{
+            Action            = 'up-to-date'
+            RepairRequired    = $false
+            CurrentVersion    = $currentVersion
+            CurrentBuild      = $currentBuild
+            Message           = "Agent already up to date after acquiring the update lock (current=$currentVersion build=$currentBuildLabel); another process installed the build first"
+            TransitionMessage = $message
+        }
+    }
+
+    if ($repairRequired) {
+        $repairDecision = Test-OpenPathAgentUpdateRepairAllowed -State $PostLockRecoveryState -Now $Now
+        if (-not $repairDecision.Allowed) {
+            return [PSCustomObject]@{
+                Action            = 'repair-wait'
+                RepairRequired    = $true
+                CurrentVersion    = $currentVersion
+                CurrentBuild      = $currentBuild
+                Message           = "Blocked agent update repair is waiting for its next bound ($($repairDecision.RequiredMinutes) minutes)"
+                TransitionMessage = $message
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Action            = 'install'
+        RepairRequired    = $repairRequired
+        CurrentVersion    = $currentVersion
+        CurrentBuild      = $currentBuild
+        Message           = ''
+        TransitionMessage = $message
+    }
+}
+
 function Invoke-OpenPathAgentSelfUpdate {
     <#
     .SYNOPSIS
@@ -3322,43 +3420,9 @@ function Invoke-OpenPathAgentSelfUpdate {
                 $postLockJournal = $null
             }
         }
-        # A journal this process already tried to finalize is not a new race:
-        # the hash-mismatch path below still has to install the published build.
-        # Only a commit that appeared after the pre-lock read is left alone.
-        if (-not $pendingJournalHasCommitEvidence -and
-            $postLockJournal -and
-            (Test-OpenPathAgentUpdateCommitEvidence -Journal $postLockJournal)) {
-            $committedVersion = [string]$postLockJournal.targetVersion
-            $committedBuild = [string]$postLockJournal.targetBuild
-            $message = "Another self-update already committed $committedVersion build $committedBuild; leaving its finalization to that process"
-            Write-SelfUpdateMessage -Message $message
-            return [PSCustomObject]@{
-                Success = $true
-                Updated = $false
-                Message = $message
-            }
-        }
-
-        if ($postLockConfig) {
-            $currentVersion = if ($postLockConfig.PSObject.Properties['version'] -and $postLockConfig.version) {
-                [string]$postLockConfig.version
-            }
-            else {
-                '0.0.0'
-            }
-            $currentBuild = if ($postLockConfig.PSObject.Properties['agentBuild'] -and $postLockConfig.agentBuild) {
-                [string]$postLockConfig.agentBuild
-            }
-            else {
-                ''
-            }
-            $updateNeeded = Test-OpenPathAgentUpdateNeeded -CurrentVersion $currentVersion -CurrentBuild $currentBuild `
-                -TargetVersion $targetVersion -TargetBuild $targetBuild
-        }
-
         # Repair may have completed, or a blocked recovery may have appeared,
-        # while this process waited for the lock. Re-evaluate it with the state
-        # read after the lock, not with the stale pre-lock decision.
+        # while this process waited for the lock. Re-read every record and let
+        # the pure decision function apply the same rules as before.
         $postLockRecoveryState = $null
         try {
             $postLockRecoveryState = Read-OpenPathAgentUpdateRecoveryState -OpenPathRoot $script:OpenPathRoot
@@ -3366,48 +3430,69 @@ function Invoke-OpenPathAgentSelfUpdate {
         catch {
             $postLockRecoveryState = $null
         }
-        $postLockRepairRequired = $false
-        if ($postLockRecoveryState) {
-            $postLockRepairRequired = Test-OpenPathAgentUpdateRecoveryBlocked -State $postLockRecoveryState
+        $postLockFailureRecord = $null
+        try {
+            $postLockFailureRecord = Get-OpenPathAgentUpdateFailureRecord -OpenPathRoot $script:OpenPathRoot
         }
-        if ($repairRequired -and -not $postLockRepairRequired) {
-            Write-SelfUpdateMessage -Message 'The blocked update recovery was repaired while this process waited for the update lock' -Level WARN
-            $repairRequired = $false
-        }
-        elseif ($postLockRepairRequired -and -not $repairRequired) {
-            Write-SelfUpdateMessage -Message 'A blocked update recovery appeared while this process waited for the update lock' -Level WARN
-            $repairRequired = $true
+        catch {
+            $postLockFailureRecord = $null
         }
 
-        if (-not $updateNeeded -and -not $installPublishedBuild -and -not $repairRequired) {
-            $currentBuildLabel = if ($currentBuild) { $currentBuild } else { '(none)' }
-            $message = "Agent already up to date after acquiring the update lock (current=$currentVersion build=$currentBuildLabel); another process installed the build first"
-            Write-SelfUpdateMessage -Message $message
-            if (Get-Command -Name 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure' -ErrorAction SilentlyContinue) {
-                try { Invoke-OpenPathFirefoxNativeHostCompiledEnsure -Config $config | Out-Null } catch { }
-            }
-            return [PSCustomObject]@{
-                Success = $true
-                Updated = $false
-                CurrentVersion = $currentVersion
-                TargetVersion = $targetVersion
-                Message = $message
-            }
+        $decisionConfig = if ($postLockConfig) { $postLockConfig } else { $config }
+        $postLockDecision = Resolve-OpenPathAgentUpdatePostLockDecision `
+            -PreLockJournalHadCommitEvidence:$pendingJournalHasCommitEvidence `
+            -PostLockJournal $postLockJournal `
+            -PostLockConfig $decisionConfig `
+            -TargetVersion $targetVersion `
+            -TargetBuild $targetBuild `
+            -InstallPublishedBuild:$installPublishedBuild `
+            -PreLockRepairRequired:$repairRequired `
+            -PostLockRecoveryState $postLockRecoveryState `
+            -FailureRecord $postLockFailureRecord
+        if ($postLockDecision.CurrentVersion) { $currentVersion = $postLockDecision.CurrentVersion }
+        if ($postLockDecision.CurrentBuild) { $currentBuild = $postLockDecision.CurrentBuild }
+        if ($postLockDecision.PSObject.Properties['TransitionMessage'] -and $postLockDecision.TransitionMessage) {
+            Write-SelfUpdateMessage -Message $postLockDecision.TransitionMessage -Level WARN
         }
 
-        if ($repairRequired) {
-            $repairState = $postLockRecoveryState
-            $repairDecision = Test-OpenPathAgentUpdateRepairAllowed -State $repairState
-            if (-not $repairDecision.Allowed) {
-                $message = "Blocked agent update repair is waiting for its next bound ($($repairDecision.RequiredMinutes) minutes)"
-                Write-SelfUpdateMessage -Message $message -Level WARN
+        switch ($postLockDecision.Action) {
+            'leave-to-committer' {
+                Write-SelfUpdateMessage -Message $postLockDecision.Message
                 return [PSCustomObject]@{
                     Success = $true
                     Updated = $false
-                    Message = $message
+                    Message = $postLockDecision.Message
                 }
             }
-            $recoveryState = Register-OpenPathAgentUpdateRepairAttempt -OpenPathRoot $script:OpenPathRoot -State $repairState
+            'up-to-date' {
+                $alreadyFailed = $postLockDecision.Message -like 'Skipping previously failed*'
+                $level = if ($alreadyFailed) { 'WARN' } else { 'INFO' }
+                Write-SelfUpdateMessage -Message $postLockDecision.Message -Level $level
+                if (-not $alreadyFailed -and (Get-Command -Name 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure' -ErrorAction SilentlyContinue)) {
+                    try { Invoke-OpenPathFirefoxNativeHostCompiledEnsure -Config $config | Out-Null } catch { }
+                }
+                return [PSCustomObject]@{
+                    Success = $true
+                    Updated = $false
+                    CurrentVersion = $postLockDecision.CurrentVersion
+                    TargetVersion = $targetVersion
+                    Message = $postLockDecision.Message
+                }
+            }
+            'repair-wait' {
+                Write-SelfUpdateMessage -Message $postLockDecision.Message -Level WARN
+                return [PSCustomObject]@{
+                    Success = $true
+                    Updated = $false
+                    Message = $postLockDecision.Message
+                }
+            }
+            default {
+                $repairRequired = [bool]$postLockDecision.RepairRequired
+                if ($repairRequired) {
+                    $recoveryState = Register-OpenPathAgentUpdateRepairAttempt -OpenPathRoot $script:OpenPathRoot -State $postLockRecoveryState
+                }
+            }
         }
 
         $manifestFiles = @($manifest.files)

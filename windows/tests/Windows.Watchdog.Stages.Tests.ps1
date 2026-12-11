@@ -117,24 +117,29 @@ Describe "Watchdog check stages" {
             function global:Clear-OpenPathOpenClassroomPostureState { }
 
             try {
-                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $false -OpenPathRoot 'C:\OpenPath' -StaleFailsafeStatePath 'C:\OpenPath\data\stale-failsafe-state.json'
+                $root = Join-Path $TestDrive ('policy-facts-' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $false -OpenPathRoot $root -StaleFailsafeStatePath (Join-Path $root 'data/stale-failsafe-state.json')
 
                 $result.Facts.ShouldRunProtectedModeChecks | Should -BeTrue
                 $result.Facts.ShouldRunDnsProxyChecks | Should -BeTrue
                 $result.Facts.PolicyState.ProtectedModeEligible | Should -BeTrue
-                $result.Facts.InvokeProtectedModeRepair | Should -Not -BeNullOrEmpty
+                $result.Facts.RepairContext | Should -Not -BeNullOrEmpty
+                $result.Facts.RepairContext.PortalModeActive | Should -BeFalse
+                $result.Facts.RepairContext.LocalWhitelistPath | Should -Match 'whitelist\.txt'
+                $result.Facts.ContainsKey('InvokeProtectedModeRepair') | Should -BeFalse
+                $result.Facts.ContainsKey('LocalWhitelistPath') | Should -BeFalse
             }
             finally {
                 Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\Clear-OpenPathOpenClassroomPostureState -ErrorAction SilentlyContinue
             }
         }
 
-        It "keeps the repair closure bound to the cycle facts" {
+        It "builds one repair context with the stage facts" {
             $script:policyStageRoot = Join-Path $TestDrive ('policy-stage-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path (Join-Path $script:policyStageRoot 'data') -Force | Out-Null
-            $script:policyStageWhitelistPath = ''
-            $script:policyStageRepairApplied = $false
-            function global:Read-OpenPathDnsFailureModeState { $null }
+            $script:policyStageFailureMode = [pscustomobject]@{ mode = 'protected' }
+            function global:Read-OpenPathDnsFailureModeState { $script:policyStageFailureMode }
             function global:Read-OpenPathStaleFailsafeState { param($Path) [pscustomobject]@{ Active = $false } }
             function global:Get-OpenPathEndpointPolicyState {
                 param($WhitelistSections, $PortalModeActive, $StaleFailsafeActive, $FailureModeState)
@@ -147,38 +152,29 @@ Describe "Watchdog check stages" {
                     ProtectedModeEligible = $true
                 }
             }
-            function global:Enter-OpenPathPostureNamedMutex { param($Name) [pscustomobject]@{ Acquired = $true } }
-            function global:Exit-OpenPathPostureNamedMutex { param($Lock) }
-            Mock Invoke-OpenPathEndpointStateRepairPlan { $script:policyStageRepairApplied = $true }
             function global:Get-OpenPathWhitelistSectionsFromFile {
                 param($Path)
-                $script:policyStageWhitelistPath = [string]$Path
                 return [pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }
             }
             function global:Clear-OpenPathOpenClassroomPostureState { }
 
             try {
                 $stalePath = Join-Path $script:policyStageRoot 'data\stale-failsafe-state.json'
-                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $false -OpenPathRoot $script:policyStageRoot -StaleFailsafeStatePath $stalePath
-                $script:policyStageWhitelistPath = ''
+                $config = [pscustomobject]@{ enableNonAdminAppControl = $false }
+                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $config -PortalModeActive $true -OpenPathRoot $script:policyStageRoot -StaleFailsafeStatePath $stalePath
+                $context = $result.Facts.RepairContext
 
-                $expectedWhitelistPath = Join-Path $script:policyStageRoot 'data\whitelist.txt'
-                & $result.Facts.InvokeProtectedModeRepair `
-                    ([pscustomobject]@{ Actions = @('SetLocalDns') }) `
-                    $expectedWhitelistPath `
-                    $false `
-                    $stalePath `
-                    $null `
-                    $null
-
-                $script:policyStageWhitelistPath | Should -Be $expectedWhitelistPath
-                $script:policyStageRepairApplied | Should -BeTrue
+                $context.Config | Should -Be $config
+                $context.LocalWhitelistPath | Should -Be (Join-Path $script:policyStageRoot 'data\whitelist.txt')
+                $context.PortalModeActive | Should -BeTrue
+                $context.StaleFailsafeStatePath | Should -Be $stalePath
+                $context.FailureModeState | Should -Be $script:policyStageFailureMode
+                @($context.PSObject.Properties.Name) | Should -Be @('Config', 'LocalWhitelistPath', 'PortalModeActive', 'StaleFailsafeStatePath', 'FailureModeState')
             }
             finally {
                 Remove-Item Function:\Read-OpenPathDnsFailureModeState, Function:\Read-OpenPathStaleFailsafeState, Function:\Get-OpenPathEndpointPolicyState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\Clear-OpenPathOpenClassroomPostureState -ErrorAction SilentlyContinue
-                Remove-Item Function:\Enter-OpenPathPostureNamedMutex, Function:\Exit-OpenPathPostureNamedMutex -ErrorAction SilentlyContinue
-                Remove-Variable -Name policyStageRoot, policyStageWhitelistPath, policyStageRepairApplied -Scope Script -ErrorAction SilentlyContinue
+                Remove-Variable -Name policyStageRoot, policyStageFailureMode -Scope Script -ErrorAction SilentlyContinue
             }
         }
 
@@ -190,7 +186,9 @@ Describe "Watchdog check stages" {
             function global:Clear-OpenPathOpenClassroomPostureState { }
 
             try {
-                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $true -OpenPathRoot 'C:\OpenPath' -StaleFailsafeStatePath 'C:\OpenPath\data\stale-failsafe-state.json'
+                $root = Join-Path $TestDrive ('policy-portal-' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                $result = Invoke-OpenPathWatchdogPolicyStateStage -Config $null -PortalModeActive $true -OpenPathRoot $root -StaleFailsafeStatePath (Join-Path $root 'data/stale-failsafe-state.json')
 
                 $result.Facts.ShouldRunProtectedModeChecks | Should -BeFalse
             }
@@ -205,10 +203,10 @@ Describe "Watchdog check stages" {
             $script:acrylicRepairs = 0
             function global:Get-Service { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Automatic' } }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @('StartAcrylicService'); Issues = @('Acrylic service not running'); RecoveryEligibleIssues = @('Acrylic service not running') } }
-            $repair = { param($Plan) $script:acrylicRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:acrylicRepairs++ }
 
             try {
-                $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -InvokeProtectedModeRepair $repair
+                $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
 
                 $result.Issues | Should -Contain 'Acrylic service not running'
                 $result.RecoveryEligibleIssues | Should -Contain 'Acrylic service not running'
@@ -224,9 +222,9 @@ Describe "Watchdog check stages" {
             Mock Get-Service { throw 'service probe must not run' }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @(); Issues = @(); RecoveryEligibleIssues = @() } }
             $script:acrylicRepairs = 0
-            $repair = { param($Plan) $script:acrylicRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:acrylicRepairs++ }
 
-            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -InvokeProtectedModeRepair $repair
+            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -RepairContext ([pscustomobject]@{})
 
             @($result.Issues).Count | Should -Be 0
             $script:acrylicRepairs | Should -Be 0
@@ -235,9 +233,9 @@ Describe "Watchdog check stages" {
         It "logs and does not throw when the service probe throws" {
             Mock Get-Service { throw 'probe failed' }
             Mock Write-OpenPathLog { }
-            $repair = { param($Plan) }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { }
 
-            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -InvokeProtectedModeRepair $repair
+            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
 
             @($result.Issues).Count | Should -Be 0
             Should -Invoke Write-OpenPathLog -ParameterFilter { $Message -like 'Watchdog: Error checking Acrylic service:*' } -Times 1
@@ -249,10 +247,10 @@ Describe "Watchdog check stages" {
             function global:Test-DNSResolution { return $false }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @('RestartAcrylicService'); Issues = @('DNS resolution failed for allowed domain'); RecoveryEligibleIssues = @('DNS resolution failed for allowed domain') } }
             $script:dnsRepairs = 0
-            $repair = { param($Plan) $script:dnsRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:dnsRepairs++ }
 
             try {
-                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -InvokeProtectedModeRepair $repair
+                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -RepairContext ([pscustomobject]@{})
 
                 $result.Issues | Should -Contain 'DNS resolution failed for allowed domain'
                 $result.RecoveryEligibleIssues | Should -Contain 'DNS resolution failed for allowed domain'
@@ -267,10 +265,10 @@ Describe "Watchdog check stages" {
 
         It "is empty and skips the probe when the DNS proxy gate is off" {
             function global:Test-DNSResolution { throw 'probe must not run' }
-            $repair = { param($Plan) }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { }
 
             try {
-                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -ShouldRunDnsProxyChecks $false -InvokeProtectedModeRepair $repair
+                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -ShouldRunDnsProxyChecks $false -RepairContext ([pscustomobject]@{})
 
                 @($result.Issues).Count | Should -Be 0
                 $result.Facts.DnsResolutionHealthy | Should -BeNullOrEmpty
@@ -283,10 +281,10 @@ Describe "Watchdog check stages" {
         It "logs and does not throw when resolution throws" {
             function global:Test-DNSResolution { throw 'probe failed' }
             Mock Write-OpenPathLog { }
-            $repair = { param($Plan) }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { }
 
             try {
-                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -InvokeProtectedModeRepair $repair
+                $result = Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -RepairContext ([pscustomobject]@{})
 
                 @($result.Issues).Count | Should -Be 0
                 Should -Invoke Write-OpenPathLog -ParameterFilter { $Message -like 'Watchdog: Error checking DNS resolution:*' } -Times 1
@@ -354,10 +352,10 @@ Describe "Watchdog check stages" {
             function global:Test-FirewallActive { return $false }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @('SetOpenPathFirewall'); Issues = @('Firewall rules not active'); RecoveryEligibleIssues = @('Firewall rules not active') } }
             $script:firewallRepairs = 0
-            $repair = { param($Plan) $script:firewallRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:firewallRepairs++ }
 
             try {
-                $result = Invoke-OpenPathWatchdogFirewallStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -InvokeProtectedModeRepair $repair
+                $result = Invoke-OpenPathWatchdogFirewallStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
 
                 $result.Issues | Should -Contain 'Firewall rules not active'
                 $script:firewallRepairs | Should -Be 1
@@ -374,9 +372,9 @@ Describe "Watchdog check stages" {
                 [pscustomobject]@{ Actions = @('SetLocalDns'); Issues = @('Local DNS not configured: Ethernet'); RecoveryEligibleIssues = @('Local DNS not configured: Ethernet') }
             }
             $script:localDnsRepairs = 0
-            $repair = { param($Plan) $script:localDnsRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:localDnsRepairs++ }
 
-            $result = Invoke-OpenPathWatchdogLocalDnsStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -InvokeProtectedModeRepair $repair
+            $result = Invoke-OpenPathWatchdogLocalDnsStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
 
             $result.Issues | Should -Contain 'Local DNS not configured: Ethernet'
             $script:localDnsRepairs | Should -Be 1
@@ -385,9 +383,9 @@ Describe "Watchdog check stages" {
         It "does nothing for local DNS while gated off" {
             Mock Get-OpenPathActiveIpv4AdaptersMissingLocalDns { @([pscustomobject]@{ Name = 'Ethernet' }) }
             $script:localDnsRepairs = 0
-            $repair = { param($Plan) $script:localDnsRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:localDnsRepairs++ }
 
-            $result = Invoke-OpenPathWatchdogLocalDnsStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -InvokeProtectedModeRepair $repair
+            $result = Invoke-OpenPathWatchdogLocalDnsStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -ShouldRunProtectedModeChecks $false -RepairContext ([pscustomobject]@{})
 
             @($result.Issues).Count | Should -Be 0
             $script:localDnsRepairs | Should -Be 0
@@ -399,9 +397,9 @@ Describe "Watchdog check stages" {
             Mock Get-OpenPathAdaptersWithBridgeFilters { @([pscustomobject]@{ Name = 'vEthernet' }) }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @('DisableBridgeFilters'); Issues = @('Bridged VM networking detected: vEthernet'); RecoveryEligibleIssues = @('Bridged VM networking detected: vEthernet') } }
             $script:bridgeRepairs = 0
-            $repair = { param($Plan) $script:bridgeRepairs++ }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:bridgeRepairs++ }
 
-            $result = Invoke-OpenPathWatchdogBridgeFilterStage -Config ([pscustomobject]@{ blockBridgedAdapters = $true }) -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -InvokeProtectedModeRepair $repair
+            $result = Invoke-OpenPathWatchdogBridgeFilterStage -Config ([pscustomobject]@{ blockBridgedAdapters = $true }) -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
 
             $result.Issues | Should -Contain 'Bridged VM networking detected: vEthernet'
             $script:bridgeRepairs | Should -Be 1
@@ -460,22 +458,43 @@ Describe "Watchdog check stages" {
 
     Context "Integrity stage" {
         It "defers integrity when the update lock is held" {
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityStageBusy.$([guid]::NewGuid().ToString('N'))"
             Mock Read-OpenPathStaleFailsafeState { [pscustomobject]@{ Active = $false } }
             Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return '' }
-            Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $false } }
-            Mock Exit-OpenPathAgentUpdateLock { }
+            Mock Test-OpenPathIntegrity { $script:integrityChecks++ ; [pscustomobject]@{ BaselinePresent = $true; Healthy = $true } }
+            $script:integrityChecks = 0
+            $ready = [System.Threading.ManualResetEventSlim]::new($false)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $holder = [powershell]::Create()
+            $null = $holder.AddScript({
+                    param($MutexName, $Ready, $Release)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Ready.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($script:OpenPathAgentUpdateLockName).AddArgument($ready).AddArgument($release)
+            $handle = $holder.BeginInvoke()
+            try {
+                $ready.Wait(5000) | Should -BeTrue
+                $result = Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot 'C:\OpenPath' -StaleFailsafeStatePath 'C:\OpenPath\data\stale-failsafe-state.json'
 
-            $result = Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot 'C:\OpenPath' -StaleFailsafeStatePath 'C:\OpenPath\data\stale-failsafe-state.json'
-
-            @($result.Issues).Count | Should -Be 0
-            $result.Facts.IntegrityTampered | Should -BeFalse
+                @($result.Issues).Count | Should -Be 0
+                $result.Facts.IntegrityTampered | Should -BeFalse
+                $script:integrityChecks | Should -Be 0
+            }
+            finally {
+                $release.Set()
+                try { $null = $holder.EndInvoke($handle) } catch { }
+                $holder.Dispose()
+            }
         }
 
         It "reports tampering when the restore is incomplete" {
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityStage.$([guid]::NewGuid().ToString('N'))"
             Mock Read-OpenPathStaleFailsafeState { [pscustomobject]@{ Active = $true } }
             Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return '' }
-            Mock Enter-OpenPathAgentUpdateLock { [pscustomobject]@{ Acquired = $true } }
-            Mock Exit-OpenPathAgentUpdateLock { }
             Mock Test-OpenPathIntegrity { [pscustomobject]@{ BaselinePresent = $true; Healthy = $false } }
             Mock Restore-OpenPathIntegrity { [pscustomobject]@{ Healthy = $false } }
 
@@ -537,9 +556,46 @@ Describe "Watchdog check stages" {
         }
     }
 
+    Context "Repair context plumbing" {
+        It "every repairing stage passes the context it received" {
+            $context = [pscustomobject]@{
+                Config                 = $null
+                LocalWhitelistPath     = 'C:\OpenPath\data\whitelist.txt'
+                PortalModeActive       = $false
+                StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+                FailureModeState       = $null
+            }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { }
+            Mock New-OpenPathWatchdogProtectedModeRepairPlan { [pscustomobject]@{ Actions = @('Repair'); Issues = @(); RecoveryEligibleIssues = @() } }
+            Mock Get-Service { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Automatic' } }
+            Mock Test-DNSResolution { $false }
+            Mock Test-FirewallActive { $false }
+            Mock Get-OpenPathActiveIpv4AdaptersMissingLocalDns { @([pscustomobject]@{ Name = 'Ethernet' }) }
+            Mock Get-OpenPathAdaptersWithBridgeFilters { @([pscustomobject]@{ Name = 'vEthernet' }) }
+
+            $policyState = [pscustomobject]@{ ProtectedModeEligible = $true }
+            Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState $policyState -ShouldRunProtectedModeChecks $true -RepairContext $context | Out-Null
+            Invoke-OpenPathWatchdogDnsResolutionStage -Config $null -PolicyState $policyState -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -RepairContext $context | Out-Null
+            Invoke-OpenPathWatchdogFirewallStage -Config $null -PolicyState $policyState -ShouldRunProtectedModeChecks $true -RepairContext $context | Out-Null
+            Invoke-OpenPathWatchdogLocalDnsStage -Config $null -PolicyState $policyState -ShouldRunProtectedModeChecks $true -RepairContext $context | Out-Null
+            Invoke-OpenPathWatchdogBridgeFilterStage -Config ([pscustomobject]@{ blockBridgedAdapters = $true }) -PolicyState $policyState -ShouldRunProtectedModeChecks $true -RepairContext $context | Out-Null
+
+            Should -Invoke Invoke-OpenPathWatchdogProtectedModeRepair -Times 5 -Exactly -ParameterFilter {
+                [object]::ReferenceEquals($Context, $context)
+            }
+        }
+    }
+
     Context "Cycle orchestration" {
         It "calls the stages in order and merges their results" {
             $global:stageOrder = @()
+            $global:policyRepairContext = [pscustomobject]@{
+                Config                 = $null
+                LocalWhitelistPath     = 'C:\OpenPath\data\whitelist.txt'
+                PortalModeActive       = $false
+                StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
+                FailureModeState       = $null
+            }
             foreach ($name in @(
                     'Invoke-OpenPathWatchdogEgressFloorInvariantStage',
                     'Invoke-OpenPathWatchdogTaskHealthStage',
@@ -574,11 +630,7 @@ Describe "Watchdog check stages" {
                                 FailureModeOpenActive = $false
                                 ShouldRunProtectedModeChecks = $true
                                 ShouldRunDnsProxyChecks = $true
-                                InvokeProtectedModeRepair = { param($Plan) }
-                                LocalWhitelistPath = 'C:\OpenPath\data\whitelist.txt'
-                                PortalModeActive = $false
-                                StaleFailsafeStatePath = 'C:\OpenPath\data\stale-failsafe-state.json'
-                                FailureModeState = $null
+                                RepairContext = $global:policyRepairContext
                             }
                         }
                     }
@@ -632,6 +684,17 @@ Describe "Watchdog check stages" {
                 'Invoke-OpenPathWatchdogSmartAppControlStage'
             )
             @($global:stageOrder) | Should -Be $expected
+            foreach ($repairingStage in @(
+                    'Invoke-OpenPathWatchdogAcrylicServiceStage',
+                    'Invoke-OpenPathWatchdogDnsResolutionStage',
+                    'Invoke-OpenPathWatchdogFirewallStage',
+                    'Invoke-OpenPathWatchdogLocalDnsStage',
+                    'Invoke-OpenPathWatchdogBridgeFilterStage'
+                )) {
+                Should -Invoke $repairingStage -Times 1 -Exactly -ParameterFilter {
+                    [object]::ReferenceEquals($RepairContext, $global:policyRepairContext)
+                }
+            }
             $result.Issues | Should -Contain 'task issue'
             $result.ReasonCodes | Should -Contain 'task_code'
             $result.PSObject.Properties.Name | Should -Be @(

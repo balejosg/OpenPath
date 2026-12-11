@@ -27,6 +27,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\Common.Integrity.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Network.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Update.ps1",
+        "$script:OpenPathRoot\lib\internal\EndpointLocks.ps1",
         "$script:OpenPathRoot\lib\internal\AgentReleaseSignature.ps1",
         "$script:OpenPathRoot\lib\agent-release-public-key.xml",
         "$script:OpenPathRoot\lib\internal\CapabilityStorage.ps1",
@@ -125,6 +126,12 @@ function Save-OpenPathIntegrityBackup {
         return $false
     }
 
+    $integrityLock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+    if (-not $integrityLock.Acquired) {
+        Write-OpenPathLog "Integrity backup write skipped because the agent update lock is held by another process (reasonCode=integrity_write_lock_busy)" -Level WARN
+        return $false
+    }
+
     try {
         New-Item -ItemType Directory -Path $script:IntegrityBackupPath -Force | Out-Null
 
@@ -155,6 +162,9 @@ function Save-OpenPathIntegrityBackup {
         Write-OpenPathLog "Failed to save integrity backup: $_" -Level WARN
         return $false
     }
+    finally {
+        Exit-OpenPathEndpointLock -Handle $integrityLock
+    }
 }
 
 function New-OpenPathIntegrityBaseline {
@@ -166,6 +176,12 @@ function New-OpenPathIntegrityBaseline {
     param()
 
     if (-not $PSCmdlet.ShouldProcess($script:IntegrityBaselinePath, 'Generate integrity baseline')) {
+        return $false
+    }
+
+    $integrityLock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+    if (-not $integrityLock.Acquired) {
+        Write-OpenPathLog "Integrity baseline write skipped because the agent update lock is held by another process (reasonCode=integrity_write_lock_busy)" -Level WARN
         return $false
     }
 
@@ -193,6 +209,9 @@ function New-OpenPathIntegrityBaseline {
         Write-OpenPathLog "Failed to generate integrity baseline: $_" -Level ERROR
         return $false
     }
+    finally {
+        Exit-OpenPathEndpointLock -Handle $integrityLock
+    }
 }
 
 function Update-OpenPathIntegrityEntry {
@@ -211,6 +230,12 @@ function Update-OpenPathIntegrityEntry {
         [Parameter(Mandatory = $true)]
         [string]$Path
     )
+
+    $integrityLock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+    if (-not $integrityLock.Acquired) {
+        Write-OpenPathLog "Integrity entry write skipped because the agent update lock is held by another process (reasonCode=integrity_write_lock_busy)" -Level WARN
+        return $false
+    }
 
     try {
         if (-not (Test-Path -LiteralPath $script:IntegrityBaselinePath) -or
@@ -249,6 +274,9 @@ function Update-OpenPathIntegrityEntry {
     catch {
         Write-OpenPathLog "Failed to refresh integrity entry for ${Path}: $_" -Level WARN
         return $false
+    }
+    finally {
+        Exit-OpenPathEndpointLock -Handle $integrityLock
     }
 }
 

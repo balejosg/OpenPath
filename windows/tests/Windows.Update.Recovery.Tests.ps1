@@ -390,7 +390,8 @@ Export-ModuleMember -Function *
                 'function Merge-OpenPathReasonCodes { }',
                 'function Invoke-OpenPathOpenClassroomPostureRepair { }',
                 'function Clear-OpenPathOpenClassroomPostureState { }',
-                'function Test-OpenPathAdapterDnsPinnedToLocalResolver { }'
+                'function Test-OpenPathAdapterDnsPinnedToLocalResolver { }',
+                'function Invoke-OpenPathEndpointLockScope { }'
             ) -Encoding ASCII
 
             return $root

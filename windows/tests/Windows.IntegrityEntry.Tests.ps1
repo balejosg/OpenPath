@@ -309,3 +309,155 @@ Describe "Root launcher integrity coverage" {
         }
     }
 }
+
+Describe "Integrity baseline writers take the agent update lock" {
+    BeforeAll {
+        $modulePath = Join-Path (Join-Path $PSScriptRoot "..") "lib"
+        Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
+
+        function Start-IntegrityLockHolder {
+            param([Parameter(Mandatory = $true)][string]$Name)
+            $release = [System.Threading.ManualResetEventSlim]::new($false)
+            $acquired = [System.Threading.ManualResetEventSlim]::new($false)
+            $powerShell = [powershell]::Create()
+            $null = $powerShell.AddScript({
+                    param($MutexName, $Release, $Acquired)
+                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                    $null = $mutex.WaitOne()
+                    $Acquired.Set()
+                    $null = $Release.Wait(15000)
+                    try { $mutex.ReleaseMutex() } catch { }
+                    $mutex.Dispose()
+                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+            $handle = $powerShell.BeginInvoke()
+            if (-not $acquired.Wait(5000)) { throw "The integrity lock holder for $Name did not start" }
+            return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
+        }
+
+        function Stop-IntegrityLockHolder {
+            param([AllowNull()][object]$Holder)
+            if (-not $Holder) { return }
+            $Holder.Release.Set()
+            try { $null = $Holder.PowerShell.EndInvoke($Holder.Handle) } catch { }
+            $Holder.PowerShell.Dispose()
+        }
+    }
+
+    BeforeEach {
+        $script:Root = Join-Path $TestDrive ('integrity-lock-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:Root 'data') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $script:Root 'lib') -Force | Out-Null
+        $script:FileA = Join-Path $script:Root 'lib/a.bin'
+        $script:FileB = Join-Path $script:Root 'lib/b.bin'
+        Set-Content -LiteralPath $script:FileA -Value 'old-a' -Encoding ASCII
+        Set-Content -LiteralPath $script:FileB -Value 'old-b' -Encoding ASCII
+        $script:BaselinePath = Join-Path $script:Root 'data/integrity-baseline.json'
+        $script:BackupPath = Join-Path $script:Root 'data/integrity-backup'
+        $r = $script:Root; $bl = $script:BaselinePath; $bk = $script:BackupPath
+        $script:LockName = "Global\OpenPathTest.IntegrityWriter.$([guid]::NewGuid().ToString('N'))"
+        $lockName = $script:LockName
+        InModuleScope Common -Parameters @{ r = $r; bl = $bl; bk = $bk; lockName = $lockName } {
+            $script:OpenPathRoot = $r
+            $script:IntegrityBaselinePath = $bl
+            $script:IntegrityBackupPath = $bk
+            $script:OpenPathAgentUpdateLockName = $lockName
+        }
+        $hashA = (Get-FileHash -LiteralPath $script:FileA -Algorithm SHA256).Hash
+        $hashB = (Get-FileHash -LiteralPath $script:FileB -Algorithm SHA256).Hash
+        [PSCustomObject]@{
+            generatedAt = '2026-01-01T00:00:00Z'
+            entryCount  = 2
+            entries     = @(
+                [PSCustomObject]@{ path = $script:FileA; hash = $hashA },
+                [PSCustomObject]@{ path = $script:FileB; hash = $hashB }
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:BaselinePath -Encoding UTF8
+        New-Item -ItemType Directory -Path (Join-Path $script:BackupPath 'lib') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:BackupPath 'lib/a.bin') -Value 'old-a' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $script:BackupPath 'lib/b.bin') -Value 'old-b' -Encoding ASCII
+    }
+
+    It "refuses to write the baseline while another process holds the lock" {
+        $before = (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash
+        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        try {
+            $result = InModuleScope Common -Parameters @{ Path = $script:FileA } {
+                $script:logs = [System.Collections.Generic.List[string]]::new()
+                Mock Write-OpenPathLog { param($Message, $Level) $script:logs.Add([string]$Message) }
+                [pscustomobject]@{
+                    Baseline = [bool](New-OpenPathIntegrityBaseline)
+                    Backup   = [bool](Save-OpenPathIntegrityBackup)
+                    Entry    = [bool](Update-OpenPathIntegrityEntry -Path $Path)
+                    Logs     = @($script:logs)
+                }
+            }
+
+            $result.Baseline | Should -BeFalse
+            $result.Backup | Should -BeFalse
+            $result.Entry | Should -BeFalse
+            ($result.Logs -join "`n") | Should -Match 'integrity_write_lock_busy'
+            (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash | Should -Be $before
+        }
+        finally {
+            Stop-IntegrityLockHolder -Holder $holder
+        }
+    }
+
+    It "writes when the caller already holds the lock" {
+        Set-Content -LiteralPath $script:FileA -Value 'new-a' -Encoding ASCII
+        $result = InModuleScope Common -Parameters @{ Path = $script:FileA } {
+            Mock Write-OpenPathLog { }
+            $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+            try {
+                [pscustomobject]@{
+                    Entry    = [bool](Update-OpenPathIntegrityEntry -Path $Path)
+                    Baseline = [bool](New-OpenPathIntegrityBaseline)
+                    Backup   = [bool](Save-OpenPathIntegrityBackup)
+                }
+            }
+            finally {
+                Exit-OpenPathEndpointLock -Handle $lock
+            }
+        }
+
+        $result.Baseline | Should -BeTrue
+        $result.Backup | Should -BeTrue
+        $result.Entry | Should -BeTrue
+    }
+
+    It "takes and releases a free lock" {
+        $result = InModuleScope Common -Parameters @{ Path = $script:FileA } {
+            Mock Write-OpenPathLog { }
+            [pscustomobject]@{
+                Baseline = [bool](New-OpenPathIntegrityBaseline)
+                Backup   = [bool](Save-OpenPathIntegrityBackup)
+            }
+        }
+        $result.Baseline | Should -BeTrue
+        $result.Backup | Should -BeTrue
+
+        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        Stop-IntegrityLockHolder -Holder $holder
+    }
+
+    It "cannot rewrite the baseline from Restore-OpenPathIntegrity without the lock" {
+        Set-Content -LiteralPath $script:FileA -Value 'tampered-a' -Encoding ASCII
+        $before = (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash
+        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        try {
+            InModuleScope Common -Parameters @{ Path = $script:FileA } {
+                Mock Write-OpenPathLog { }
+                Restore-OpenPathIntegrity -IntegrityResult ([pscustomobject]@{
+                        BaselinePresent = $true
+                        MissingFiles    = @()
+                        TamperedFiles   = @($Path)
+                        Errors          = @()
+                    }) | Out-Null
+            }
+            (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash | Should -Be $before
+        }
+        finally {
+            Stop-IntegrityLockHolder -Holder $holder
+        }
+    }
+}
