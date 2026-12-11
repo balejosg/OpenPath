@@ -390,11 +390,6 @@ def cmd_mutate_firefox_policies(args: argparse.Namespace) -> int:
     return 0
 
 
-CHROMIUM_DEFAULT_EXTENSION_UPDATE_URL = (
-    "https://clients2.google.com/service/update2/crx"
-)
-
-
 def cmd_write_chromium_policy(args: argparse.Namespace) -> int:
     output_path = Path(args.output)
     blocked_paths = env_blocked_paths()
@@ -418,18 +413,6 @@ def cmd_write_chromium_policy(args: argparse.Namespace) -> int:
         ]
     }
 
-    # Force-install the managed extension as a non-removable enterprise policy
-    # so it cannot be disabled from chrome://extensions. The external_crx
-    # descriptor only delivers the binary; ExtensionInstallForcelist is the
-    # durable, user-proof mechanism.
-    extension_id = str(getattr(args, "extension_id", "") or "").strip()
-    if extension_id:
-        update_url = (
-            str(getattr(args, "extension_update_url", "") or "").strip()
-            or CHROMIUM_DEFAULT_EXTENSION_UPDATE_URL
-        )
-        policy["ExtensionInstallForcelist"] = [f"{extension_id};{update_url}"]
-
     # Lock DNS-over-HTTPS off (OpenPath enforces DNS at the resolver) and clear
     # any user-supplied DoH templates so it cannot be re-enabled via policy gaps.
     dns_over_https_mode = str(chromium_spec.get("dnsOverHttpsMode", "off")).strip() or "off"
@@ -449,31 +432,6 @@ def cmd_write_chromium_policy(args: argparse.Namespace) -> int:
         policy["DefaultSearchProviderSearchURL"] = str(search_url)
 
     save_json_file(output_path, policy)
-    return 0
-
-
-def cmd_rewrite_chromium_manifest(args: argparse.Namespace) -> int:
-    source_manifest = Path(args.source_manifest)
-    target_manifest = Path(args.target_manifest)
-
-    with source_manifest.open("r", encoding="utf-8") as fh:
-        manifest = json.load(fh)
-
-    manifest.pop("browser_specific_settings", None)
-    manifest["background"] = {
-        "service_worker": "dist/background.js",
-        "type": "module",
-    }
-
-    save_json_file(target_manifest, manifest)
-    return 0
-
-
-def cmd_get_extension_version(args: argparse.Namespace) -> int:
-    manifest_path = Path(args.manifest)
-    with manifest_path.open("r", encoding="utf-8") as fh:
-        manifest = json.load(fh)
-    print(manifest.get("version", "0.0.0"))
     return 0
 
 
@@ -510,18 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     chromium_policy = subparsers.add_parser("write-chromium-policy")
     chromium_policy.add_argument("--output", required=True)
-    chromium_policy.add_argument("--extension-id")
-    chromium_policy.add_argument("--extension-update-url")
     chromium_policy.set_defaults(func=cmd_write_chromium_policy)
-
-    rewrite_manifest = subparsers.add_parser("rewrite-chromium-manifest")
-    rewrite_manifest.add_argument("--source-manifest", required=True)
-    rewrite_manifest.add_argument("--target-manifest", required=True)
-    rewrite_manifest.set_defaults(func=cmd_rewrite_chromium_manifest)
-
-    extension_version = subparsers.add_parser("get-extension-version")
-    extension_version.add_argument("--manifest", required=True)
-    extension_version.set_defaults(func=cmd_get_extension_version)
 
     return parser
 

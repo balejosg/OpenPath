@@ -63,17 +63,9 @@ npm run sign:firefox-release --workspace=@openpath/firefox-extension
 npm run verify:firefox-amo-version --workspace=@openpath/firefox-extension -- --version-id <amo-version-id> --require-source --require-approval-notes
 ```
 
-Managed Chromium artifacts:
-
-```bash
-npm run build:chromium-managed --workspace=@openpath/firefox-extension
-```
-
-These flows prepare the artifacts consumed by the Windows rollout paths and the API delivery endpoints:
-
-- `/api/extensions/firefox/openpath.xpi`
-- `/api/extensions/chromium/updates.xml`
-- `/api/extensions/chromium/openpath.crx`
+These flows prepare the artifacts consumed by the Windows rollout paths and the API delivery endpoint
+`/api/extensions/firefox/openpath.xpi`. The extension targets Firefox only: OpenPath ships no
+Chrome/Edge extension.
 
 ## Optional Native Host
 

@@ -875,13 +875,18 @@ describe('repository verification contract', () => {
     }
     assert.match(
       browserProbe,
-      /\$probeName = "\$\(\$browser\.Name\) only if managed and blocks known blocked path"/,
-      'Windows browser enforcement probe should cover Edge and Chrome managed blocked-path probes'
+      /\$probeName = "\$\(\$browser\.Name\) is not an approved student browser"[\s\S]*unmanaged browser cannot start" -FilePath \$browser\.Path -ArgumentList @\('about:blank'\) -ExpectBlocked/,
+      'Windows browser enforcement probe should require Edge and Chrome to stay blocked for students'
+    );
+    assert.doesNotMatch(
+      browserProbe,
+      /ExtensionInstallForcelist|extensions\/chromium/,
+      'OpenPath ships no Chromium extension, so the probe must not look for one'
     );
     assert.match(
       browserProbe,
       /MissingGoogleBlocks/,
-      'Chromium management detection should require every maintained Google game block pattern'
+      'Chromium policy evidence should report every maintained Google game block pattern'
     );
 
     assert.match(

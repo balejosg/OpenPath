@@ -64,18 +64,6 @@ function firefoxReleaseXpiPath(): string {
   return resolve(firefoxReleaseBuildRoot(), 'openpath-firefox-extension.xpi');
 }
 
-function chromiumManagedBuildRoot(): string {
-  return resolve(tokenDeliveryArtifacts.firefoxExtensionRoot, 'build/chromium-managed');
-}
-
-function chromiumManagedMetadataPath(): string {
-  return resolve(chromiumManagedBuildRoot(), 'metadata.json');
-}
-
-function chromiumManagedCrxPath(): string {
-  return resolve(chromiumManagedBuildRoot(), 'openpath-chromium-extension.crx');
-}
-
 export interface TokenDeliveryHarness {
   apiUrl: string;
   adminEmail: string;
@@ -198,18 +186,6 @@ export function writeFirefoxReleaseArtifacts(version: string, payload: string): 
   writeFileSync(firefoxReleaseXpiPath(), payload);
 }
 
-export function writeChromiumManagedArtifacts(version: string, payload: string): void {
-  mkdirSync(chromiumManagedBuildRoot(), { recursive: true });
-  writeFileSync(
-    chromiumManagedMetadataPath(),
-    JSON.stringify({
-      extensionId: 'abcdefghijklmnopabcdefghijklmnop',
-      version,
-    })
-  );
-  writeFileSync(chromiumManagedCrxPath(), payload);
-}
-
 export async function startTokenDeliveryHarness(): Promise<TokenDeliveryHarness> {
   await resetDb();
   prepareTokenDeliveryArtifactRoots();
@@ -226,7 +202,6 @@ export async function startTokenDeliveryHarness(): Promise<TokenDeliveryHarness>
       'OPENPATH_LINUX_AGENT_BUILD_ROOT',
       'OPENPATH_FIREFOX_EXTENSION_ROOT',
       'OPENPATH_FIREFOX_RELEASE_ROOT',
-      'OPENPATH_CHROMIUM_MANAGED_ROOT',
     ].map((key) => [key, process.env[key]])
   );
 
@@ -238,7 +213,6 @@ export async function startTokenDeliveryHarness(): Promise<TokenDeliveryHarness>
   process.env.OPENPATH_LINUX_AGENT_BUILD_ROOT = tokenDeliveryArtifacts.linuxAgentBuildRoot;
   process.env.OPENPATH_FIREFOX_EXTENSION_ROOT = tokenDeliveryArtifacts.firefoxExtensionRoot;
   process.env.OPENPATH_FIREFOX_RELEASE_ROOT = firefoxReleaseBuildRoot();
-  process.env.OPENPATH_CHROMIUM_MANAGED_ROOT = chromiumManagedBuildRoot();
 
   const { app } = await import('../src/server.js');
   const server = await new Promise<Server>((resolve) => {

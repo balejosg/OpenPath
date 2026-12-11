@@ -36,7 +36,6 @@ const FIREFOX_BUILD_FILES = [
   'firefox-extension/package.json',
   'firefox-extension/build-firefox-release.mjs',
   'firefox-extension/build-firefox-source-submission.mjs',
-  'firefox-extension/build-chromium-managed.mjs',
   'firefox-extension/build-xpi.sh',
   'firefox-extension/firefox-release-payload-hash.mjs',
   'firefox-extension/sign-firefox-release.mjs',

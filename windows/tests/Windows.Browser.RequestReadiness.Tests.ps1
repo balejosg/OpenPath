@@ -78,7 +78,6 @@ Describe "Browser Module - Request Readiness" {
         }
 
         It "Collects Chromium readiness facts from registry policy probes and inventory" {
-            Mock Test-OpenPathChromiumExtensionForcelistReady { $Browser -eq 'Edge' } -ModuleName Browser.ReadinessFacts
             Mock Get-OpenPathChromiumDohMode { if ($Browser -eq 'Edge') { 'off' } else { 'automatic' } } -ModuleName Browser.ReadinessFacts
             Mock Get-OpenPathChromiumUrlBlocklist { if ($Browser -eq 'Edge') { New-ChromiumUrlBlocklist } else { @() } } -ModuleName Browser.ReadinessFacts
 
@@ -88,13 +87,11 @@ Describe "Browser Module - Request Readiness" {
 
             $facts.Edge.Installed | Should -BeTrue
             $facts.Edge.Approved | Should -BeTrue
-            $facts.Edge.ManagedExtensionReady | Should -BeTrue
+            $facts.Edge.PSObject.Properties['ManagedExtensionReady'] | Should -BeNullOrEmpty
             $facts.Edge.DohModeReady | Should -BeTrue
             $facts.Edge.UrlBlocklistReady | Should -BeTrue
             $facts.Chrome.Installed | Should -BeFalse
             $facts.Chrome.Approved | Should -BeFalse
-            $facts.Chrome.ManagedExtensionReady | Should -BeFalse
-            Should -Invoke Test-OpenPathChromiumExtensionForcelistReady -ModuleName Browser.ReadinessFacts -Times 2 -Exactly
             Should -Invoke Get-OpenPathChromiumDohMode -ModuleName Browser.ReadinessFacts -Times 2 -Exactly
             Should -Invoke Get-OpenPathChromiumUrlBlocklist -ModuleName Browser.ReadinessFacts -Times 2 -Exactly
         }
@@ -159,10 +156,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $true `
             -EdgeDohMode "off" `
             -EdgeUrlBlocklist (New-ChromiumUrlBlocklist) `
-            -ChromeManagedExtension $true `
             -ChromeDohMode "off" `
             -ChromeUrlBlocklist (New-ChromiumUrlBlocklist) `
             -AppControlActive $true `
@@ -175,10 +170,10 @@ Describe "Browser Module - Request Readiness" {
         $result.Facts.firefox_machine_policy | Should -Be "ready"
         $result.Facts.PSObject.Properties.Name | Should -Not -Contain "firefox_policy"
         $result.Facts.firefox_native_host | Should -Be "ready"
-        $result.Facts.edge_managed_extension | Should -Be "ready"
+        $result.Facts.edge_managed_extension | Should -BeNullOrEmpty
         $result.Facts.edge_doh_mode | Should -Be "ready"
         $result.Facts.edge_url_blocklist | Should -Be "ready"
-        $result.Facts.chrome_managed_extension | Should -Be "ready"
+        $result.Facts.chrome_managed_extension | Should -BeNullOrEmpty
         $result.Facts.chrome_doh_mode | Should -Be "ready"
         $result.Facts.chrome_url_blocklist | Should -Be "ready"
         $result.Facts.app_control_active | Should -Be "ready"
@@ -216,10 +211,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $false `
             -EdgeDohMode "automatic" `
             -EdgeUrlBlocklist @() `
-            -ChromeManagedExtension $false `
             -ChromeDohMode "automatic" `
             -ChromeUrlBlocklist @() `
             -AppControlActive $true `
@@ -227,7 +220,7 @@ Describe "Browser Module - Request Readiness" {
 
         $result.Ready | Should -BeTrue
         $result.Facts.edge_approval | Should -Be "not_approved_blocked_by_app_control"
-        $result.Facts.edge_managed_extension | Should -Be "not_approved"
+        $result.Facts.edge_managed_extension | Should -BeNullOrEmpty
         @($result.FailureReasons) | Should -Not -Contain "edge_managed_extension_missing"
     }
 
@@ -238,10 +231,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $false `
             -EdgeDohMode "automatic" `
             -EdgeUrlBlocklist @() `
-            -ChromeManagedExtension $false `
             -ChromeDohMode "automatic" `
             -ChromeUrlBlocklist @() `
             -AppControlActive ([PSCustomObject]@{
@@ -263,10 +254,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $false `
             -EdgeDohMode "automatic" `
             -EdgeUrlBlocklist @() `
-            -ChromeManagedExtension $false `
             -ChromeDohMode "automatic" `
             -ChromeUrlBlocklist @() `
             -AppControlActive $true `
@@ -274,10 +263,10 @@ Describe "Browser Module - Request Readiness" {
 
         $result.Ready | Should -BeFalse
         $result.Facts.edge_approval | Should -Be "approved"
-        $result.Facts.edge_managed_extension | Should -Be "missing"
+        $result.Facts.edge_managed_extension | Should -BeNullOrEmpty
         $result.Facts.edge_doh_mode | Should -Be "missing"
         $result.Facts.edge_url_blocklist | Should -Be "missing"
-        @($result.FailureReasons) | Should -Contain "edge_managed_extension_missing"
+        @($result.FailureReasons) | Should -Not -Contain "edge_managed_extension_missing"
         @($result.FailureReasons) | Should -Contain "edge_doh_mode_missing"
         @($result.FailureReasons) | Should -Contain "edge_url_blocklist_missing"
     }
@@ -289,17 +278,15 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $true `
             -EdgeDohMode "off" `
             -EdgeUrlBlocklist (New-ChromiumUrlBlocklist) `
-            -ChromeManagedExtension $false `
             -ChromeDohMode "missing" `
             -ChromeUrlBlocklist @() `
             -AppControlActive $true `
             -BrowserInventory (New-BrowserInventory -ApprovedBrowsers @("Mozilla Firefox", "Microsoft Edge"))
 
         $result.Ready | Should -BeTrue
-        $result.Facts.chrome_managed_extension | Should -Be "not_installed"
+        $result.Facts.chrome_managed_extension | Should -BeNullOrEmpty
         $result.Facts.chrome_doh_mode | Should -Be "not_installed"
         $result.Facts.chrome_url_blocklist | Should -Be "not_installed"
         @($result.FailureReasons) | Should -Not -Contain "chrome_managed_extension_missing"
@@ -312,10 +299,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $true `
             -EdgeDohMode "off" `
             -EdgeUrlBlocklist (New-ChromiumUrlBlocklist) `
-            -ChromeManagedExtension $true `
             -ChromeDohMode "off" `
             -ChromeUrlBlocklist (New-ChromiumUrlBlocklist) `
             -AppControlActive $true `
@@ -333,10 +318,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $true `
             -EdgeDohMode "off" `
             -EdgeUrlBlocklist (New-ChromiumUrlBlocklist) `
-            -ChromeManagedExtension $true `
             -ChromeDohMode "off" `
             -ChromeUrlBlocklist (New-ChromiumUrlBlocklist) `
             -AppControlActive $false `
@@ -357,10 +340,8 @@ Describe "Browser Module - Request Readiness" {
             -NativeHostRegistered $true `
             -NativeHostStatePresent $true `
             -FirefoxMachinePolicyApplied $true `
-            -EdgeManagedExtension $false `
             -EdgeDohMode "automatic" `
             -EdgeUrlBlocklist @() `
-            -ChromeManagedExtension $false `
             -ChromeDohMode "automatic" `
             -ChromeUrlBlocklist @() `
             -AppControlActive $false `
@@ -368,7 +349,7 @@ Describe "Browser Module - Request Readiness" {
 
         $result.Ready | Should -BeTrue
         $result.Facts.edge_approval | Should -Be "not_approved_app_control_missing"
-        $result.Facts.edge_managed_extension | Should -Be "not_approved"
+        $result.Facts.edge_managed_extension | Should -BeNullOrEmpty
         $result.Facts.unmanaged_browsers_detected | Should -Be "found"
         @($result.FailureReasons) | Should -Not -Contain "edge_managed_extension_missing"
         @($result.FailureReasons) | Should -Not -Contain "unmanaged_browsers_detected"

@@ -312,7 +312,7 @@ CRITICAL_FILES=(
     "$INSTALL_DIR/lib/browser-firefox.sh"
     "$INSTALL_DIR/lib/browser-native-host.sh"
     "$INSTALL_DIR/lib/browser-request-readiness.sh"
-    "$INSTALL_DIR/lib/chromium-managed-extension.sh"
+    "$INSTALL_DIR/lib/chromium-policy.sh"
     "$INSTALL_DIR/lib/firefox-policy.sh"
     "$INSTALL_DIR/lib/firefox-managed-extension.sh"
     "$INSTALL_DIR/lib/openpath-update-whitelist.sh"
@@ -343,7 +343,7 @@ load_libraries() {
     libexec_dir="$(cd "$lib_dir/.." && pwd)/libexec"
 
     for helper_lib in \
-        chromium-managed-extension.sh \
+        chromium-policy.sh \
         firefox-policy.sh \
         firefox-managed-extension.sh \
         browser-request-readiness.sh \

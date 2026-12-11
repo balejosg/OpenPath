@@ -62,7 +62,6 @@ step_install_extension() {
 
         local browser_integration_args=(
             --firefox-required
-            --chromium-best-effort
             --native-host-required
         )
         if [ "$INSTALL_NATIVE_HOST" = true ]; then

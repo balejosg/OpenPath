@@ -20,7 +20,7 @@ function getRegisteredRoutes(app: express.Express): string[] {
 }
 
 await describe('extension routes', async () => {
-  await test('registers Firefox and Chromium distribution endpoints', async () => {
+  await test('registers only the Firefox distribution endpoint', async () => {
     const { registerExtensionRoutes } = await import('../src/routes/extensions.js');
 
     const app = express();
@@ -28,7 +28,6 @@ await describe('extension routes', async () => {
 
     const routes = getRegisteredRoutes(app);
     assert.ok(routes.includes('GET /api/extensions/firefox/openpath.xpi'));
-    assert.ok(routes.includes('GET /api/extensions/chromium/updates.xml'));
-    assert.ok(routes.includes('GET /api/extensions/chromium/openpath.crx'));
+    assert.ok(!routes.some((route) => route.includes('/api/extensions/chromium/')));
   });
 });

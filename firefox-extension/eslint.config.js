@@ -42,7 +42,6 @@ export default tseslint.config(
       'build/',
       'node_modules/',
       'blocked/*.js',
-      'build-chromium-managed.mjs',
       'build-firefox-release.mjs',
       'build-firefox-source-submission.mjs',
       'eslint.config.js',

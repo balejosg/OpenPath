@@ -237,7 +237,7 @@ linux/lib/runtime-dependency-queue.sh|tests/openpath-update.bats
 linux/scripts/runtime/openpath-runtime-dependency-apply.sh|tests/services.bats,tests/linux-e2e.bats
 linux/scripts/runtime/openpath-firewall-restore.sh|tests/services.bats
 linux/lib/captive-portal.sh|tests/captive-portal.bats,tests/linux-e2e.bats
-linux/lib/chromium-managed-extension.sh|tests/browser_chromium.bats,tests/linux-e2e.bats
+linux/lib/chromium-policy.sh|tests/browser_chromium.bats,tests/linux-e2e.bats
 linux/lib/common-config-persistence.sh|tests/install.bats,tests/openpath-update.bats
 linux/lib/common-locking.sh|tests/common.bats,tests/install.bats
 linux/lib/common-protected-domains.sh|tests/common.bats,tests/captive-portal.bats,tests/repo-config/failure-semantics-contracts.test.mjs

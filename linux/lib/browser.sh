@@ -31,8 +31,8 @@ source "$_browser_lib_dir/firefox-policy.sh"
 source "$_browser_lib_dir/firefox-managed-extension.sh"
 # shellcheck source=browser-request-readiness.sh
 source "$_browser_lib_dir/browser-request-readiness.sh"
-# shellcheck source=chromium-managed-extension.sh
-source "$_browser_lib_dir/chromium-managed-extension.sh"
+# shellcheck source=chromium-policy.sh
+source "$_browser_lib_dir/chromium-policy.sh"
 # shellcheck source=browser-process.sh
 source "$_browser_lib_dir/browser-process.sh"
 # shellcheck source=browser-firefox.sh

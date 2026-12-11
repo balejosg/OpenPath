@@ -367,7 +367,7 @@ detection remains necessary even when the last received report was healthy.
 Common findings and their remediation:
 
 - **Firefox native host not registered**: run `.\OpenPath.ps1 update` to trigger a full update which re-registers the native host.
-- **Extension not found in staged path**: verify `browser-extension\firefox-release\` or `browser-extension\chromium-managed\` is present in `C:\OpenPath\`.
+- **Extension not found in staged path**: verify `browser-extension\firefox-release\` is present in `C:\OpenPath\`.
 - **Managed policy missing**: run `.\OpenPath.ps1 update`; if it persists, check the browser is installed in a managed location.
 
 ### Browser Unblock Request Not Working

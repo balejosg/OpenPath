@@ -19,8 +19,6 @@ Describe "Installer" {
                 MachineName = 'student-01'
                 FirefoxExtensionId = 'openpath@example'
                 FirefoxExtensionInstallUrl = 'https://addons.example/openpath.xpi'
-                ChromeExtensionStoreUrl = 'https://chrome.example/openpath'
-                EdgeExtensionStoreUrl = 'https://edge.example/openpath'
                 Unattended = $true
                 HealthApiSecret = 'health-secret'
                 EnforceManagedBrowserBoundary = $true
@@ -123,8 +121,6 @@ Describe "Installer" {
                 '[string]$MachineName = ""',
                 '[string]$FirefoxExtensionId = ""',
                 '[string]$FirefoxExtensionInstallUrl = ""',
-                '[string]$ChromeExtensionStoreUrl = ""',
-                '[string]$EdgeExtensionStoreUrl = ""',
                 '[switch]$Unattended',
                 '[string]$HealthApiSecret = ""',
                 '[switch]$EnforceManagedBrowserBoundary',
@@ -1740,17 +1736,17 @@ exit `$installerExitCode
             )
         }
 
-        It "Stages Chromium managed rollout metadata beneath the user-readable browser-extension ACL root" {
+        It "Drops Chromium extension artifacts staged by older installers" {
             $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
-                '$browserExtensionAclPath = "$OpenPathRoot\browser-extension"',
-                '$chromiumManagedCandidates = @(',
-                "firefox-extension\build\chromium-managed",
-                '$chromiumManagedTarget = "$OpenPathRoot\browser-extension\chromium-managed"',
-                'Chromium managed rollout metadata staged in $OpenPathRoot\browser-extension\chromium-managed'
+                '"$OpenPathRoot\browser-extension\chromium-managed"',
+                '"$OpenPathRoot\browser-extension\chromium-unmanaged"',
+                'Remove-Item $legacyChromiumDir -Recurse -Force'
             )
+            $content.Contains('$chromiumManagedCandidates') | Should -BeFalse
+            $content.Contains('Install-OpenPathChromiumUnmanagedGuidance') | Should -BeFalse
         }
 
         It "Stages Windows native host assets beneath the user-readable Firefox native directory" {
@@ -1962,23 +1958,16 @@ exit `$installerExitCode
             )
         }
 
-        It "Supports optional Chromium store URLs for unmanaged browser installs" {
+        It "Does not offer Chromium extension store guidance" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
             $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
             $content = Get-Content $scriptPath -Raw
             $configHelper = Get-Content $configHelperPath -Raw
 
-            Assert-ContentContainsAll -Content $content -Needles @(
-                '[string]$ChromeExtensionStoreUrl = ""',
-                '[string]$EdgeExtensionStoreUrl = ""',
-                '-ChromeExtensionStoreUrl $ChromeExtensionStoreUrl',
-                '-EdgeExtensionStoreUrl $EdgeExtensionStoreUrl'
-            )
-
-            Assert-ContentContainsAll -Content $configHelper -Needles @(
-                '$config.chromeExtensionStoreUrl = $ChromeExtensionStoreUrl',
-                '$config.edgeExtensionStoreUrl = $EdgeExtensionStoreUrl'
-            )
+            $content | Should -Not -Match 'ExtensionStoreUrl'
+            $content.Contains('Installer.ChromiumGuidance.ps1') | Should -BeFalse
+            $configHelper | Should -Not -Match 'ExtensionStoreUrl'
+            Test-Path (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1") | Should -BeFalse
         }
 
         It "Supports managed browser boundary and cleanup installer options" {
@@ -2290,29 +2279,6 @@ exit `$installerExitCode
                 'Destination "$OpenPathRoot\lib\internal\"'
             )
         }
-
-        It "Stages Chromium unmanaged browser install guidance when store URLs are configured" {
-            $guidanceHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1"
-            $content = Get-Content $guidanceHelperPath -Raw
-
-            Assert-ContentContainsAll -Content $content -Needles @(
-                '$OpenPathRoot\browser-extension\chromium-unmanaged',
-                '[InternetShortcut]',
-                'Install OpenPath for Google Chrome.url',
-                'Install OpenPath for Microsoft Edge.url'
-            )
-        }
-
-        It "Opens unmanaged Chromium store guidance only during interactive installs" {
-            $guidanceHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1"
-            $content = Get-Content $guidanceHelperPath -Raw
-
-            Assert-ContentContainsAll -Content $content -Needles @(
-                'if (-not $Unattended)',
-                'Start-Process -FilePath $browserTarget.ExecutablePath -ArgumentList $browserTarget.StoreUrl',
-                'Chromium store guidance staged for unattended install'
-            )
-        }
     }
 
     Context "Pre-install validation integration" {
@@ -2343,17 +2309,14 @@ exit `$installerExitCode
         It "Uses PowerShell verbose semantics and progress helpers for installer output" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
-            $guidanceHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1"
             $progressHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1"
-            $guidanceHelper = Get-Content $guidanceHelperPath -Raw
             $progressHelper = Get-Content $progressHelperPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 '[CmdletBinding(SupportsShouldProcess)]',
                 'Invoke-OpenPathPlannedPhase -Name ''directories''',
                 'Installer.Progress.ps1',
-                "Installer.Plan.ps1",
-                "Installer.ChromiumGuidance.ps1"
+                "Installer.Plan.ps1"
             )
 
             Assert-ContentContainsAll -Content $progressHelper -Needles @(
@@ -2361,11 +2324,6 @@ exit `$installerExitCode
                 'Write-Progress -Activity ''Installing OpenPath''',
                 'function Write-InstallerVerbose',
                 'Write-Verbose $Message'
-            )
-
-            Assert-ContentContainsAll -Content $guidanceHelper -Needles @(
-                'function Get-OpenPathChromiumBrowserTargets',
-                'function Install-OpenPathChromiumUnmanagedGuidance'
             )
         }
 
@@ -2458,7 +2416,6 @@ exit `$installerExitCode
         It "Routes non-fatal installer messages through warning or verbose-only helpers" {
             $installHelperPaths = @(
                 (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"),
-                (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1"),
                 (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"),
                 (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"),
                 (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1")

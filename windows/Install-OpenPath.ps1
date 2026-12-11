@@ -37,8 +37,6 @@ param(
     [string]$MachineName = "",
     [string]$FirefoxExtensionId = "",
     [string]$FirefoxExtensionInstallUrl = "",
-    [string]$ChromeExtensionStoreUrl = "",
-    [string]$EdgeExtensionStoreUrl = "",
     [switch]$Unattended,
     # Phase 8e E1: explicit administrator decision to disable Smart App Control.
     # Without it, SAC is never changed (unattended) and the install warns.
@@ -95,7 +93,6 @@ $OpenPathRoot = Resolve-OpenPathWindowsRoot
 . (Join-Path $installerHelperRoot 'Installer.Plan.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Config.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Runtime.ps1')
-. (Join-Path $installerHelperRoot 'Installer.ChromiumGuidance.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Cleanup.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Dns.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Staging.ps1')
@@ -180,12 +177,6 @@ if (-not $FirefoxExtensionId -and $env:OPENPATH_FIREFOX_EXTENSION_ID) {
 }
 if (-not $FirefoxExtensionInstallUrl -and $env:OPENPATH_FIREFOX_EXTENSION_INSTALL_URL) {
     $FirefoxExtensionInstallUrl = [string]$env:OPENPATH_FIREFOX_EXTENSION_INSTALL_URL
-}
-if (-not $ChromeExtensionStoreUrl -and $env:OPENPATH_CHROME_EXTENSION_STORE_URL) {
-    $ChromeExtensionStoreUrl = [string]$env:OPENPATH_CHROME_EXTENSION_STORE_URL
-}
-if (-not $EdgeExtensionStoreUrl -and $env:OPENPATH_EDGE_EXTENSION_STORE_URL) {
-    $EdgeExtensionStoreUrl = [string]$env:OPENPATH_EDGE_EXTENSION_STORE_URL
 }
 
 if (($FirefoxExtensionId -and -not $FirefoxExtensionInstallUrl) -or ($FirefoxExtensionInstallUrl -and -not $FirefoxExtensionId)) {
@@ -338,8 +329,6 @@ $installerParameters = @{
     MachineName = $MachineName
     FirefoxExtensionId = $FirefoxExtensionId
     FirefoxExtensionInstallUrl = $FirefoxExtensionInstallUrl
-    ChromeExtensionStoreUrl = $ChromeExtensionStoreUrl
-    EdgeExtensionStoreUrl = $EdgeExtensionStoreUrl
     Unattended = [bool]$Unattended
     HealthApiSecret = $HealthApiSecret
     EnforceManagedBrowserBoundary = $enforceManagedBrowserBoundary
@@ -402,9 +391,6 @@ if ($VerbosePreference -eq 'Continue') {
         if ($FirefoxExtensionId -and $FirefoxExtensionInstallUrl) {
             Write-Host 'Firefox signed extension: configured via install URL'
         }
-        if ($ChromeExtensionStoreUrl -or $EdgeExtensionStoreUrl) {
-            Write-Host 'Chromium store guidance: configured for unmanaged installs'
-        }
     }
     elseif ($WhitelistUrl) {
         Write-Host "URL: $WhitelistUrl"
@@ -415,9 +401,6 @@ if ($VerbosePreference -eq 'Continue') {
 
     if (-not $classroomModeRequested -and $FirefoxExtensionId -and $FirefoxExtensionInstallUrl) {
         Write-Host 'Firefox signed extension: configured via install URL'
-    }
-    if (-not $classroomModeRequested -and ($ChromeExtensionStoreUrl -or $EdgeExtensionStoreUrl)) {
-        Write-Host 'Chromium store guidance: configured for unmanaged installs'
     }
     Write-Host "Managed browser boundary: $enforceManagedBrowserBoundary"
     Write-Host "Browser cleanup mode: $BrowserCleanupMode"
@@ -515,10 +498,7 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'runtime' -Action {
         Copy-OpenPathInstallerRuntime `
             -OpenPathRoot $OpenPathRoot `
             -ScriptDir $scriptDir `
-            -Unattended:$Unattended `
             -RequireCompleteStaging:$offlineMode `
-            -ChromeExtensionStoreUrl $ChromeExtensionStoreUrl `
-            -EdgeExtensionStoreUrl $EdgeExtensionStoreUrl `
             -FirefoxExtensionId $FirefoxExtensionId `
             -FirefoxExtensionInstallUrl $FirefoxExtensionInstallUrl
     }
@@ -571,8 +551,6 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'configuration' -Action {
         -HealthApiSecret $HealthApiSecret `
         -FirefoxExtensionId $FirefoxExtensionId `
         -FirefoxExtensionInstallUrl $FirefoxExtensionInstallUrl `
-        -ChromeExtensionStoreUrl $ChromeExtensionStoreUrl `
-        -EdgeExtensionStoreUrl $EdgeExtensionStoreUrl `
         -EnforceManagedBrowserBoundary:$enforceManagedBrowserBoundary `
         -ApprovedStudentBrowsers $ApprovedStudentBrowsers `
         -AppControlProfile $AppControlProfile `

@@ -26,14 +26,11 @@
  *
  * The browser release entries (the AMO-signed Firefox release and its metadata)
  * must be present, so a canary carries the same browser release as stable; a
- * missing one fails the build instead of being silently skipped. The managed
- * Chromium metadata cannot be reproduced in CI (its extension id comes from the
- * packaging key of the host that built it); it is left out explicitly with
- * --omit-chromium-managed and reported, and agents keep their installed copy.
+ * missing one fails the build instead of being silently skipped.
  *
  * Usage:
  *   node scripts/build-windows-agent-release.mjs --sha <commit> --out <dir>
- *       [--omit-chromium-managed] [--signature-file <file>] [--publish | --publish-only]
+ *       [--signature-file <file>] [--publish | --publish-only]
  */
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import fs from 'node:fs';
@@ -47,7 +44,6 @@ export const REQUIRED_BROWSER_RELEASE_PATHS = [
   'browser-extension/firefox-release/metadata.json',
   'browser-extension/firefox-release/openpath-firefox-extension.xpi',
 ];
-export const CHROMIUM_MANAGED_METADATA_PATH = 'browser-extension/chromium-managed/metadata.json';
 export const AGENT_RELEASE_PUBLIC_KEY_PATH = path.join(
   repoRoot,
   'windows',
@@ -88,7 +84,6 @@ function parseArgs(argv) {
     bundleSignatureFile: '',
     publish: false,
     publishOnly: false,
-    omitChromiumManaged: false,
     ifNoneActive: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -99,7 +94,6 @@ function parseArgs(argv) {
     else if (arg === '--bundle-signature-file') args.bundleSignatureFile = argv[++index] ?? '';
     else if (arg === '--publish') args.publish = true;
     else if (arg === '--publish-only') args.publishOnly = true;
-    else if (arg === '--omit-chromium-managed') args.omitChromiumManaged = true;
     else if (arg === '--if-none-active') args.ifNoneActive = true;
     else fail(`unknown argument: ${arg}`);
   }
@@ -130,12 +124,6 @@ function setArtifactRoots() {
     'firefox-extension',
     'build',
     'firefox-release'
-  );
-  process.env.OPENPATH_CHROMIUM_MANAGED_ROOT ??= path.join(
-    repoRoot,
-    'firefox-extension',
-    'build',
-    'chromium-managed'
   );
   process.env.OPENPATH_AGENT_VERSION_FILE ??= path.join(repoRoot, 'VERSION');
 }
@@ -220,23 +208,17 @@ export function verifyPublicationBundleSignature(publication, publicKeyXml) {
 }
 
 /** Fails unless every required browser release entry is in the file set. */
-export function assertBrowserReleaseEntries(files, { omitChromiumManaged }) {
+export function assertBrowserReleaseEntries(files) {
   const present = new Set(files.map((file) => file.path));
-  const required = omitChromiumManaged
-    ? REQUIRED_BROWSER_RELEASE_PATHS
-    : [...REQUIRED_BROWSER_RELEASE_PATHS, CHROMIUM_MANAGED_METADATA_PATH];
+  const required = REQUIRED_BROWSER_RELEASE_PATHS;
   const missing = required.filter((entry) => !present.has(entry));
   if (missing.length > 0) {
     throw new Error(
       `the release is missing browser release entries: ${missing.join(', ')}; ` +
-        'restore the signed Firefox release (and the managed Chromium metadata) before building'
+        'restore the signed Firefox release before building'
     );
   }
-  const omitted =
-    omitChromiumManaged && !present.has(CHROMIUM_MANAGED_METADATA_PATH)
-      ? [CHROMIUM_MANAGED_METADATA_PATH]
-      : [];
-  return { required, omitted };
+  return { required };
 }
 
 async function loadManifestBuilder() {
@@ -400,17 +382,12 @@ async function main() {
 
   let browserRelease;
   try {
-    browserRelease = assertBrowserReleaseEntries(files, {
-      omitChromiumManaged: args.omitChromiumManaged,
-    });
+    browserRelease = assertBrowserReleaseEntries(files);
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
   for (const entry of browserRelease.required) {
     console.log(`browser-release=${entry}`);
-  }
-  for (const entry of browserRelease.omitted) {
-    console.log(`omitted=${entry} (agents keep their installed copy)`);
   }
 
   const signature = args.signatureFile ? readSignatureBase64(args.signatureFile) : '';
@@ -445,7 +422,6 @@ async function main() {
         fileCount: files.length,
         bundle,
         browserRelease: browserRelease.required,
-        omitted: browserRelease.omitted,
       },
       null,
       2

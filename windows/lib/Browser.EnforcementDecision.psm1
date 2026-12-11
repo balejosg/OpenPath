@@ -247,7 +247,6 @@ function Add-OpenPathChromiumReadinessDecision {
 
     if (-not $installed) {
         $OutputFacts["${factPrefix}_approval"] = 'not_installed'
-        $OutputFacts["${factPrefix}_managed_extension"] = 'not_installed'
         $OutputFacts["${factPrefix}_doh_mode"] = 'not_installed'
         $OutputFacts["${factPrefix}_url_blocklist"] = 'not_installed'
         return
@@ -255,7 +254,6 @@ function Add-OpenPathChromiumReadinessDecision {
 
     if (-not $approved) {
         $OutputFacts["${factPrefix}_approval"] = if ($AppControlActive) { 'not_approved_blocked_by_app_control' } else { 'not_approved_app_control_missing' }
-        $OutputFacts["${factPrefix}_managed_extension"] = 'not_approved'
         $OutputFacts["${factPrefix}_doh_mode"] = 'not_approved'
         $OutputFacts["${factPrefix}_url_blocklist"] = 'not_approved'
         if ($StrictMode -and -not $AppControlActive) {
@@ -264,19 +262,14 @@ function Add-OpenPathChromiumReadinessDecision {
         return
     }
 
-    $managedReady = Test-OpenPathBrowserDecisionTruthy -Value (Get-OpenPathBrowserDecisionProperty -InputObject $Facts -PropertyName 'ManagedExtensionReady' -DefaultValue $false)
     $dohReady = Test-OpenPathBrowserDecisionTruthy -Value (Get-OpenPathBrowserDecisionProperty -InputObject $Facts -PropertyName 'DohModeReady' -DefaultValue $false)
     $urlBlocklistReady = Test-OpenPathBrowserDecisionTruthy -Value (Get-OpenPathBrowserDecisionProperty -InputObject $Facts -PropertyName 'UrlBlocklistReady' -DefaultValue $false)
 
     $OutputFacts["${factPrefix}_approval"] = 'approved'
-    $OutputFacts["${factPrefix}_managed_extension"] = if ($managedReady) { 'ready' } else { 'missing' }
     $OutputFacts["${factPrefix}_doh_mode"] = if ($dohReady) { 'ready' } else { 'missing' }
     $OutputFacts["${factPrefix}_url_blocklist"] = if ($urlBlocklistReady) { 'ready' } else { 'missing' }
 
     if ($StrictMode) {
-        if (-not $managedReady) {
-            $FailureReasons.Add("${factPrefix}_managed_extension_missing")
-        }
         if (-not $dohReady) {
             $FailureReasons.Add("${factPrefix}_doh_mode_missing")
         }

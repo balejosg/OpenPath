@@ -21,7 +21,6 @@ function global:New-ChromiumDecisionFacts {
     param(
         [bool]$Installed = $true,
         [bool]$Approved = $true,
-        [bool]$ManagedExtensionReady = $true,
         [bool]$DohModeReady = $true,
         [bool]$UrlBlocklistReady = $true
     )
@@ -29,7 +28,6 @@ function global:New-ChromiumDecisionFacts {
     return [PSCustomObject]@{
         Installed = $Installed
         Approved = $Approved
-        ManagedExtensionReady = $ManagedExtensionReady
         DohModeReady = $DohModeReady
         UrlBlocklistReady = $UrlBlocklistReady
     }
@@ -66,19 +64,19 @@ Describe "Browser Module - Enforcement decisions" {
                 AppControlActive = $true
                 BrowserInventory = New-EnforcementDecisionInventory
                 Chromium = [PSCustomObject]@{
-                    Edge = New-ChromiumDecisionFacts -ManagedExtensionReady $false -DohModeReady $false -UrlBlocklistReady $false
-                    Chrome = New-ChromiumDecisionFacts -Installed $false -Approved $false -ManagedExtensionReady $false -DohModeReady $false -UrlBlocklistReady $false
+                    Edge = New-ChromiumDecisionFacts -DohModeReady $false -UrlBlocklistReady $false
+                    Chrome = New-ChromiumDecisionFacts -Installed $false -Approved $false -DohModeReady $false -UrlBlocklistReady $false
                 }
             })
 
         $result.Platform | Should -Be "windows"
         $result.Ready | Should -BeFalse
         $result.Facts.edge_approval | Should -Be "approved"
-        $result.Facts.edge_managed_extension | Should -Be "missing"
+        $result.Facts.edge_managed_extension | Should -BeNullOrEmpty
         $result.Facts.edge_doh_mode | Should -Be "missing"
         $result.Facts.edge_url_blocklist | Should -Be "missing"
-        $result.Facts.chrome_managed_extension | Should -Be "not_installed"
-        @($result.FailureReasons) | Should -Contain "edge_managed_extension_missing"
+        $result.Facts.chrome_managed_extension | Should -BeNullOrEmpty
+        @($result.FailureReasons) | Should -Not -Contain "edge_managed_extension_missing"
         @($result.FailureReasons) | Should -Contain "edge_doh_mode_missing"
         @($result.FailureReasons) | Should -Contain "edge_url_blocklist_missing"
     }

@@ -15,54 +15,6 @@ Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.Diagnostics.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.EnforcementStatus.psm1" -Force -ErrorAction Stop
 
-function Get-OpenPathChromiumManagedMetadataPath {
-    # returns the path to the chromium managed extension metadata file
-    return "$script:OpenPathRoot\browser-extension\chromium-managed\metadata.json"
-}
-
-function Get-OpenPathChromiumManagedPolicy {
-    # reads the chromium managed extension metadata and builds the policy object
-    # returns null when the metadata file is absent or the api url is not configured
-    param(
-        [AllowNull()]
-        [object]$Config = $null
-    )
-
-    $metadataPath = Get-OpenPathChromiumManagedMetadataPath
-    if (-not (Test-Path $metadataPath)) {
-        return $null
-    }
-
-    $config = $Config
-    if (-not $PSBoundParameters.ContainsKey('Config')) {
-        $config = Get-OpenPathConfig
-    }
-    if (-not $config -or -not $config.PSObject.Properties['apiUrl'] -or -not $config.apiUrl) {
-        Write-OpenPathLog 'Chromium managed extension metadata found but apiUrl is not configured' -Level WARN
-        return $null
-    }
-
-    try {
-        $metadata = Get-Content $metadataPath -Raw | ConvertFrom-Json
-    }
-    catch {
-        Write-OpenPathLog "Failed to parse Chromium managed extension metadata: $_" -Level WARN
-        return $null
-    }
-
-    if (-not $metadata.extensionId -or -not $metadata.version) {
-        Write-OpenPathLog 'Chromium managed extension metadata is incomplete' -Level WARN
-        return $null
-    }
-
-    $apiBaseUrl = ([string]$config.apiUrl).TrimEnd('/')
-    return [PSCustomObject]@{
-        ExtensionId = [string]$metadata.extensionId
-        Version = [string]$metadata.version
-        UpdateUrl = "$apiBaseUrl/api/extensions/chromium/updates.xml"
-    }
-}
-
 function Sync-OpenPathFirefoxNativeHostArtifacts {
     # delegates to the firefox native host module to copy staged native artifacts
     [CmdletBinding()]
@@ -383,9 +335,63 @@ function Test-OpenPathChromiumStoreResult {
     return $true
 }
 
+function Get-OpenPathLegacyChromiumForcelistEntries {
+    # returns the numbered force-install values of a chromium list key that point at the update
+    # manifest older OpenPath agents served for their chrome/edge extension
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RegistryPath
+    )
+
+    if (-not (Test-Path -LiteralPath $RegistryPath)) {
+        return @()
+    }
+    $props = Get-ItemProperty -LiteralPath $RegistryPath -ErrorAction SilentlyContinue
+    if (-not $props) {
+        return @()
+    }
+    return @($props.PSObject.Properties |
+        Where-Object { $_.Name -match '^\d+$' -and [string]$_.Value -match '/api/extensions/chromium/updates\.xml' } |
+        ForEach-Object { [string]$_.Value })
+}
+
+function Remove-OpenPathLegacyChromiumExtension {
+    # OpenPath no longer ships a chrome/edge extension. older agents force-installed it through
+    # ExtensionInstallForcelist (update url /api/extensions/chromium/updates.xml); remove only that
+    # leftover. other force-installed extensions and lists owned by a domain GPO or MDM are left
+    # alone by the store
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    foreach ($browser in @(Get-OpenPathChromiumPolicyBrowsers)) {
+        $listKey = "$($browser.StoreKey)\ExtensionInstallForcelist"
+        $regPath = "HKLM:\$listKey"
+        try {
+            $legacyEntries = @(Get-OpenPathLegacyChromiumForcelistEntries -RegistryPath $regPath)
+            if ($legacyEntries.Count -eq 0) {
+                continue
+            }
+            if (-not $PSCmdlet.ShouldProcess($regPath, 'Remove legacy OpenPath Chromium extension force-install')) {
+                continue
+            }
+            Clear-OpenPathLegacyChromiumListValues -ListKey $listKey
+            $result = Remove-OpenPathManagedPolicyList -Key $listKey
+            if ($result -and $result.FailureCode) {
+                Write-OpenPathLog "Could not remove legacy Chromium extension force-install from ${regPath}: $($result.FailureCode)" -Level WARN
+            }
+            else {
+                Write-OpenPathLog "Removed legacy Chromium extension force-install from $regPath"
+            }
+        }
+        catch {
+            Write-OpenPathLog "Failed to remove legacy Chromium extension force-install from ${regPath}: $_" -Level WARN
+        }
+    }
+}
+
 function Set-ChromePolicy {
     # writes chromium url blocklist and search provider policies for chrome and edge through the local GPO store
-    # also installs the managed extension force-list entry when metadata is present
+    # and removes the force-install entry left behind by agents that still shipped a chrome/edge extension
     # returns $false when any policy could not be written (for example a domain GPO or MDM owns it)
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -400,12 +406,6 @@ function Set-ChromePolicy {
     }
 
     Write-OpenPathLog "Configuring Chrome/Edge policies..."
-    if ($PSBoundParameters.ContainsKey('Config')) {
-        $managedExtensionPolicy = Get-OpenPathChromiumManagedPolicy -Config $Config
-    }
-    else {
-        $managedExtensionPolicy = Get-OpenPathChromiumManagedPolicy
-    }
     $policySpec = Get-OpenPathBrowserPolicySpec
     $chromiumSpec = $policySpec.chromium
 
@@ -450,15 +450,6 @@ function Set-ChromePolicy {
                 }
             }
 
-            if ($managedExtensionPolicy) {
-                $forcelistKey = "$($browser.StoreKey)\ExtensionInstallForcelist"
-                $forcelistValue = "$($managedExtensionPolicy.ExtensionId);$($managedExtensionPolicy.UpdateUrl)"
-                $result = Sync-OpenPathChromiumPolicyList -ListKey $forcelistKey -Values @($forcelistValue)
-                if (-not (Test-OpenPathChromiumStoreResult -Result $result -Key $forcelistKey)) {
-                    $browserApplied = $false
-                }
-            }
-
             if ($browserApplied) {
                 Write-OpenPathLog "Policies written to: $($browser.RegPath)"
             }
@@ -472,6 +463,8 @@ function Set-ChromePolicy {
             $allApplied = $false
         }
     }
+
+    Remove-OpenPathLegacyChromiumExtension
 
     return $allApplied
 }

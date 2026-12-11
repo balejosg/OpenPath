@@ -193,7 +193,7 @@ After installation the agent occupies `C:\OpenPath\` with the following layout:
 - `scripts\Recover-CaptivePortal.ps1` - captive portal recovery task
 - `data\config.json` - persisted runtime configuration
 - `data\logs\openpath.log` - agent log
-- `browser-extension\firefox\`, `browser-extension\firefox-release\`, `browser-extension\chromium-managed\`, `browser-extension\chromium-unmanaged\` - staged extension artifacts
+- `browser-extension\firefox\`, `browser-extension\firefox-release\` - staged extension artifacts
 
 Acrylic DNS Proxy is installed to `C:\Program Files (x86)\Acrylic DNS Proxy\`. Its configuration and host overrides live at:
 
@@ -226,8 +226,7 @@ Get-ScheduledTask -TaskName "OpenPath-*"
 The installer stages browser-extension artifacts when the corresponding directories are present in the source package:
 
 - **Firefox Release**: requires `browser-extension\firefox-release\metadata.json` and `openpath-firefox-extension.xpi`, or supply `-FirefoxExtensionId` and `-FirefoxExtensionInstallUrl` to configure policy-based auto-install.
-- **Managed Chromium**: requires `browser-extension\chromium-managed\metadata.json`; policy is applied via Group Policy or Intune-managed registry keys documented in [`firefox-extension/README.md`](../firefox-extension/README.md).
-- **Unmanaged Chromium**: store URLs are written to `config.json` and surfaced as `.url` shortcuts; no forced install.
+- **Chrome/Edge**: OpenPath ships no Chromium extension. The agent writes the Chrome/Edge URL blocklist, search and DNS-over-HTTPS policies; students should use Firefox, and application control keeps unapproved browsers blocked.
 
 ## Compiled Native Host (AppControl classrooms)
 

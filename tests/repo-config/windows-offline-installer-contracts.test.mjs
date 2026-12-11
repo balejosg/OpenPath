@@ -160,7 +160,6 @@ test('offline installer build helpers enforce trailer format, payload inventory,
     'payloads/firefox-esr/Firefox-Setup-esr.exe',
     'openpath-firefox-extension.xpi',
     'metadata.json',
-    'chromium-managed',
     'VERSION',
   ]) {
     assert.ok(
@@ -222,17 +221,15 @@ test('offline installer build helpers enforce trailer format, payload inventory,
     /SetOutPath "\$INSTDIR\\firefox-release"[\s\S]*firefox-release\\\*\.\*/,
     'signed Firefox artifacts must retain their package directory'
   );
-  assert.match(
-    nsiSource,
-    /SetOutPath "\$INSTDIR\\chromium-managed"\s*(?:;[^\n]*\n\s*)*File \/a "\$\{EXTENSION_BUILD_DIR\}\\chromium-managed\\metadata\.json"/,
-    'Chromium metadata must retain its package directory'
-  );
-  // The Chromium build directory also holds the CRX signing key; a wildcard
-  // copy would ship that private key inside every downloadable installer.
   assert.doesNotMatch(
     nsiSource,
-    /chromium-managed\\\*/,
-    'the Chromium build directory must not be copied wholesale'
+    /chromium-managed/,
+    'OpenPath ships no Chromium extension, so the installer must not package one'
+  );
+  assert.doesNotMatch(
+    manifestBuilder,
+    /chromium-managed/,
+    'the payload manifest must not require Chromium extension artifacts'
   );
   assert.doesNotMatch(nsiSource, /\.pem\b/i, 'the installer must not reference private keys');
   const manifestBuilderSource = readText(
@@ -250,7 +247,7 @@ test('offline installer build helpers enforce trailer format, payload inventory,
   );
   const staging = readText('windows/lib/install/Installer.Staging.ps1');
   assert.match(staging, /Join-Path \$ScriptDir 'firefox-release'/);
-  assert.match(staging, /Join-Path \$ScriptDir 'chromium-managed'/);
+  assert.doesNotMatch(staging, /Join-Path \$ScriptDir 'chromium-managed'/);
   assert.doesNotMatch(nsiSource, /classroompath/i, 'NSIS template must stay wrapper-agnostic');
 });
 
@@ -1097,20 +1094,10 @@ test('release template workflow prepares signed Firefox artifacts through the ca
     /web-ext-api-secret:\s*\$\{\{ secrets\.WEB_EXT_API_SECRET \}\}/,
     'template workflow must pass the AMO API secret through the canonical action'
   );
-  assert.match(
+  assert.doesNotMatch(
     workflow,
-    /OPENPATH_CHROMIUM_PACKAGER/,
-    'template workflow must select an installed Chromium-compatible packager'
-  );
-  assert.match(
-    workflow,
-    /OPENPATH_CHROMIUM_REQUIRE_MANAGED[\s\S]*--require-managed/,
-    'template workflow must fail closed when managed Chromium metadata cannot be built'
-  );
-  assert.match(
-    workflow,
-    /ProgramFiles\(x86\)[\s\S]*Microsoft\\Edge[\\/]Application[\\/]msedge\.exe/,
-    'template workflow must inspect the standard hosted Edge installation path'
+    /OPENPATH_CHROMIUM|build:chromium-managed/,
+    'template workflow must not build a Chromium extension: OpenPath ships none'
   );
 });
 

@@ -34,9 +34,7 @@ function Initialize-OpenPathInstallDirectories {
         "$OpenPathRoot\data\captive-portal-recovery-result",
         "$OpenPathRoot\data\captive-portal-recovery-progress",
         "$OpenPathRoot\browser-extension\firefox",
-        "$OpenPathRoot\browser-extension\firefox-release",
-        "$OpenPathRoot\browser-extension\chromium-managed",
-        "$OpenPathRoot\browser-extension\chromium-unmanaged"
+        "$OpenPathRoot\browser-extension\firefox-release"
     )
 
     foreach ($dir in $dirs) {
@@ -119,8 +117,6 @@ function Copy-OpenPathInstallerRuntime {
         Root installation directory, typically C:\OpenPath
     .PARAMETER ScriptDir
         Directory containing the installer package layout
-    .PARAMETER Unattended
-        Skips interactive prompts during optional browser guidance steps
     #>
     param(
         [Parameter(Mandatory = $true)]
@@ -129,13 +125,7 @@ function Copy-OpenPathInstallerRuntime {
         [Parameter(Mandatory = $true)]
         [string]$ScriptDir,
 
-        [switch]$Unattended,
-
         [switch]$RequireCompleteStaging,
-
-        [string]$ChromeExtensionStoreUrl = "",
-
-        [string]$EdgeExtensionStoreUrl = "",
 
         [string]$FirefoxExtensionId = "",
 
@@ -346,39 +336,13 @@ function Copy-OpenPathInstallerRuntime {
         Write-InstallerWarning "  Firefox browser policies will not be written until a signed extension distribution is configured."
     }
 
-    $chromiumManagedCandidates = @(
-        (Join-Path $ScriptDir 'chromium-managed'),
-        (Join-Path $ScriptDir 'browser-extension\chromium-managed'),
-        (Join-Path $ScriptDir 'firefox-extension\build\chromium-managed'),
-        (Join-Path (Split-Path $ScriptDir -Parent) 'firefox-extension\build\chromium-managed')
-    )
-    $chromiumManagedSource = $chromiumManagedCandidates |
-        Where-Object { Test-Path (Join-Path $_ 'metadata.json') } |
-        Select-Object -First 1
-
-    if ($chromiumManagedSource) {
-        $chromiumManagedTarget = "$OpenPathRoot\browser-extension\chromium-managed"
-        Remove-Item $chromiumManagedTarget -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Path $chromiumManagedTarget -Force | Out-Null
-        Copy-Item (Join-Path $chromiumManagedSource 'metadata.json') -Destination (Join-Path $chromiumManagedTarget 'metadata.json') -Force
-        Write-InstallerVerbose "  Chromium managed rollout metadata staged in $OpenPathRoot\browser-extension\chromium-managed"
-    }
-    elseif ($RequireCompleteStaging) {
-        throw "Offline installs require staged Chromium managed rollout metadata (metadata.json); none found in $($chromiumManagedCandidates -join ', ')"
-    }
-    else {
-        Write-InstallerWarning "  WARNING: Chromium managed rollout metadata not found in browser-extension\chromium-managed or firefox-extension\build\chromium-managed; Edge/Chrome managed extension install skipped"
+    # OpenPath no longer ships a Chrome/Edge extension; drop artifacts staged by older installers
+    foreach ($legacyChromiumDir in @(
+            "$OpenPathRoot\browser-extension\chromium-managed",
+            "$OpenPathRoot\browser-extension\chromium-unmanaged"
+        )) {
+        Remove-Item $legacyChromiumDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    if (-not $chromiumManagedSource) {
-        if (-not (Install-OpenPathChromiumUnmanagedGuidance `
-            -ChromeStoreUrl $ChromeExtensionStoreUrl `
-            -EdgeStoreUrl $EdgeExtensionStoreUrl `
-            -Unattended:$Unattended)) {
-            Write-InstallerWarning "  WARNING: No Chromium store URLs configured; non-managed Chrome/Edge installs require user-initiated store install."
-        }
-    }
-
-    Write-InstallerWarning "  Chrome/Edge force-install is not available on unmanaged Windows; use store guidance, Firefox auto-install, or a managed CRX/update-manifest rollout."
     Write-InstallerVerbose "  Modulos copiados"
 }

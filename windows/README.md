@@ -105,13 +105,12 @@ Installed structure centers on `C:\OpenPath\` and includes:
 - `lib\*.psm1`
 - `scripts\Update-OpenPath.ps1`, `scripts\Start-SSEListener.ps1`, `scripts\Test-DNSHealth.ps1`, `scripts\Enroll-Machine.ps1`
 - `data\config.json`, `data\logs\`, local whitelist state
-- `browser-extension\firefox`, `browser-extension\firefox-release`, `browser-extension\chromium-managed`, `browser-extension\chromium-unmanaged`
+- `browser-extension\firefox`, `browser-extension\firefox-release`
 
 ## Browser Distribution Notes
 
 - Firefox Release auto-install requires a signed distribution via `firefoxExtensionId` + `firefoxExtensionInstallUrl` or staged `browser-extension\firefox-release\metadata.json` plus `openpath-firefox-extension.xpi`.
-- Managed Chromium rollout depends on staged `browser-extension\chromium-managed\metadata.json` and the API routes documented in [`../firefox-extension/README.md`](../firefox-extension/README.md).
-- Unmanaged Chromium guidance uses store URLs in `config.json` and `.url` shortcuts rather than forced install.
+- OpenPath ships no Chrome/Edge extension; the agent only writes Chrome/Edge URL blocklist, search and DNS-over-HTTPS policies.
 
 ## Verification
 

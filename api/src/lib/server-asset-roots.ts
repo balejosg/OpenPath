@@ -1,11 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface ChromiumManagedMetadata {
-  extensionId: string;
-  version: string;
-}
-
 export interface FirefoxReleaseMetadata {
   extensionId: string;
   version: string;
@@ -38,7 +33,6 @@ export interface AgentArtifactRoots {
   windowsAgentVersionFile: string;
   firefoxExtensionRoot: string;
   firefoxReleaseRoot: string;
-  chromiumManagedRoot: string;
 }
 
 function resolveArtifactRoot(envVarName: string, fallbackPath: string): string {
@@ -75,10 +69,6 @@ export function getAgentArtifactRoots(): AgentArtifactRoots {
     'OPENPATH_FIREFOX_RELEASE_ROOT',
     path.join(firefoxExtensionRoot, 'build', 'firefox-release')
   );
-  const chromiumManagedRoot = resolveArtifactRoot(
-    'OPENPATH_CHROMIUM_MANAGED_ROOT',
-    path.join(firefoxExtensionRoot, 'build', 'chromium-managed')
-  );
 
   return {
     windowsAgentRoot,
@@ -87,7 +77,6 @@ export function getAgentArtifactRoots(): AgentArtifactRoots {
     windowsAgentVersionFile,
     firefoxExtensionRoot,
     firefoxReleaseRoot,
-    chromiumManagedRoot,
   };
 }
 
@@ -97,14 +86,6 @@ export function getFirefoxReleaseMetadataFile(): string {
 
 export function getFirefoxReleaseXpiFile(): string {
   return path.join(getAgentArtifactRoots().firefoxReleaseRoot, 'openpath-firefox-extension.xpi');
-}
-
-export function getChromiumManagedMetadataFile(): string {
-  return path.join(getAgentArtifactRoots().chromiumManagedRoot, 'metadata.json');
-}
-
-export function getChromiumManagedCrxFile(): string {
-  return path.join(getAgentArtifactRoots().chromiumManagedRoot, 'openpath-chromium-extension.crx');
 }
 
 export function readServerVersion(): string {

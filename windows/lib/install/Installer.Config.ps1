@@ -48,8 +48,6 @@ function New-OpenPathInstallerConfig {
         [string]$HealthApiSecret = '',
         [string]$FirefoxExtensionId = '',
         [string]$FirefoxExtensionInstallUrl = '',
-        [string]$ChromeExtensionStoreUrl = '',
-        [string]$EdgeExtensionStoreUrl = '',
 
         [bool]$EnforceManagedBrowserBoundary = $false,
 
@@ -147,8 +145,6 @@ function New-OpenPathInstallerConfig {
         $config.firefoxExtensionId = $FirefoxExtensionId
         $config.firefoxExtensionInstallUrl = $FirefoxExtensionInstallUrl
     }
-    if ($ChromeExtensionStoreUrl) { $config.chromeExtensionStoreUrl = $ChromeExtensionStoreUrl }
-    if ($EdgeExtensionStoreUrl) { $config.edgeExtensionStoreUrl = $EdgeExtensionStoreUrl }
 
     # Phase 8e E1: persist the SAC decision with the config (the phase runs
     # before this constructor; the installer forwards its outcome here).

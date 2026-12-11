@@ -29,11 +29,11 @@ Describe "Browser Module - Chromium Policy" {
                 $script:logCalls = @()
                 $script:removedLegacyValues = @()
                 $script:legacyOwner = 'None'
-                $script:managedPolicy = $null
+                $script:forcelistValues = @()
                 $script:listResultOverride = $null
                 $script:valueResultOverride = $null
 
-                Mock Get-OpenPathChromiumManagedPolicy { $script:managedPolicy } -ModuleName Browser
+                Mock Get-OpenPathLegacyChromiumForcelistEntries { @($script:forcelistValues | Where-Object { $_ -match '/api/extensions/chromium/updates\.xml' }) } -ModuleName Browser
                 Mock Sync-OpenPathManagedPolicyList {
                     param([string]$Key, [string[]]$Values, [object]$PrecomputedOwner, [switch]$PruneUnownedRegistryValues)
                     $script:listCalls += [PSCustomObject]@{ Key = $Key; Values = @($Values); PrecomputedOwner = $PrecomputedOwner; Prune = [bool]$PruneUnownedRegistryValues }
@@ -119,32 +119,39 @@ Describe "Browser Module - Chromium Policy" {
                 }
             }
 
-            It "Writes ExtensionInstallForcelist through Sync list when a managed extension exists" {
-                $script:managedPolicy = [PSCustomObject]@{
-                    ExtensionId = 'abcdefghijklmnopabcdefghijklmnop'
-                    Version = '2.0.0'
-                    UpdateUrl = 'https://openpath.example.invalid/api/extensions/chromium/updates.xml'
-                }
-
-                Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
-
-                $forcelistCalls = @($script:listCalls | Where-Object { $_.Key -like '*\ExtensionInstallForcelist' })
-                @($forcelistCalls | ForEach-Object { $_.Key }) | Should -Be @(
-                    'Software\Policies\Google\Chrome\ExtensionInstallForcelist',
-                    'Software\Policies\Microsoft\Edge\ExtensionInstallForcelist'
-                )
-                foreach ($call in $forcelistCalls) {
-                    @($call.Values) | Should -Be @('abcdefghijklmnopabcdefghijklmnop;https://openpath.example.invalid/api/extensions/chromium/updates.xml')
-                }
-            }
-
-            It "Forcelist skipped when no managed extension" {
-                $script:managedPolicy = $null
-
+            It "Never writes ExtensionInstallForcelist" {
                 Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
 
                 @($script:listCalls | Where-Object { $_.Key -like '*ExtensionInstallForcelist' }).Count | Should -Be 0
                 Should -Invoke Remove-OpenPathManagedPolicyList -ModuleName Browser -Times 0 -Exactly
+            }
+
+            It "Removes the force-install entry left by agents that shipped a Chromium extension" {
+                $script:forcelistValues = @('abcdefghijklmnopabcdefghijklmnop;https://openpath.example.invalid/api/extensions/chromium/updates.xml')
+
+                Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
+
+                Should -Invoke Remove-OpenPathManagedPolicyList -ModuleName Browser -Times 1 -Exactly -ParameterFilter { $Key -eq 'Software\Policies\Google\Chrome\ExtensionInstallForcelist' }
+                Should -Invoke Remove-OpenPathManagedPolicyList -ModuleName Browser -Times 1 -Exactly -ParameterFilter { $Key -eq 'Software\Policies\Microsoft\Edge\ExtensionInstallForcelist' }
+                @($script:listCalls | Where-Object { $_.Key -like '*ExtensionInstallForcelist' }).Count | Should -Be 0
+            }
+
+            It "Leaves force-install lists without the OpenPath update URL alone" {
+                $script:forcelistValues = @('bcdefghijklmnopabcdefghijklmnopa;https://clients2.google.com/service/update2/crx')
+
+                Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
+
+                Should -Invoke Remove-OpenPathManagedPolicyList -ModuleName Browser -Times 0 -Exactly
+                @($script:removedLegacyValues).Count | Should -Be 0
+            }
+
+            It "A failed legacy force-install removal is logged but does not fail the policy sync" {
+                $script:forcelistValues = @('abcdefghijklmnopabcdefghijklmnop;https://openpath.example.invalid/api/extensions/chromium/updates.xml')
+                Mock Remove-OpenPathManagedPolicyList { [PSCustomObject]@{ Removed = $false; FailureCode = 'policy-externally-managed' } } -ModuleName Browser
+
+                Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
+
+                @($script:logCalls | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like '*legacy Chromium extension*policy-externally-managed*' }).Count | Should -Be 2
             }
 
             It "Externally managed key logs warning and returns false" {
@@ -201,15 +208,10 @@ Describe "Browser Module - Chromium Policy" {
 
             It "Prunes legacy registry-only numbered list values through the sync instead of clearing them first" {
                 $script:legacyOwner = 'Unknown'
-                $script:managedPolicy = [PSCustomObject]@{
-                    ExtensionId = 'abcdefghijklmnopabcdefghijklmnop'
-                    Version = '2.0.0'
-                    UpdateUrl = 'https://openpath.example.invalid/api/extensions/chromium/updates.xml'
-                }
 
                 Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
 
-                @($script:listCalls).Count | Should -Be 4
+                @($script:listCalls).Count | Should -Be 2
                 @($script:listCalls | Where-Object { -not $_.Prune }).Count | Should -Be 0
                 @($script:removedLegacyValues).Count | Should -Be 0
             }
@@ -235,26 +237,10 @@ Describe "Browser Module - Chromium Policy" {
                 }
             }
 
-            It "Skips legacy pruning for the forcelist when there is no managed extension" {
-                $script:legacyOwner = 'Unknown'
-                $script:managedPolicy = $null
-
-                Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
-
-                @($script:listCalls).Count | Should -Be 2
-                @($script:listCalls | Where-Object { $_.Prune -and $_.Key -like '*URLBlocklist' }).Count | Should -Be 2
-            }
-
             It "Looks up each list owner once and hands it to the sync" {
-                $script:managedPolicy = [PSCustomObject]@{
-                    ExtensionId = 'abcdefghijklmnopabcdefghijklmnop'
-                    Version = '2.0.0'
-                    UpdateUrl = 'https://openpath.example.invalid/api/extensions/chromium/updates.xml'
-                }
-
                 Set-ChromePolicy -BlockedPaths @() | Should -BeTrue
 
-                Should -Invoke Get-OpenPathPolicyValueOwner -ModuleName Browser -Times 4 -Exactly
+                Should -Invoke Get-OpenPathPolicyValueOwner -ModuleName Browser -Times 2 -Exactly
                 @($script:listCalls | Where-Object { $null -eq $_.PrecomputedOwner }).Count | Should -Be 0
             }
 
@@ -266,6 +252,31 @@ Describe "Browser Module - Chromium Policy" {
                 @($script:listCalls).Count | Should -Be 2
                 @($script:listCalls | Where-Object { $null -ne $_.PrecomputedOwner -or $_.Prune }).Count | Should -Be 0
             }
+        }
+    }
+
+    Context "Get-OpenPathLegacyChromiumForcelistEntries" {
+        It "Returns only numbered values that point at the legacy OpenPath update manifest" {
+            Mock Test-Path { $true } -ModuleName Browser
+            Mock Get-ItemProperty {
+                [PSCustomObject]@{
+                    '1' = 'abcdefghijklmnopabcdefghijklmnop;https://openpath.example.invalid/api/extensions/chromium/updates.xml'
+                    '2' = 'bcdefghijklmnopabcdefghijklmnopa;https://clients2.google.com/service/update2/crx'
+                    'Note' = 'https://openpath.example.invalid/api/extensions/chromium/updates.xml'
+                }
+            } -ModuleName Browser
+
+            $entries = InModuleScope Browser { Get-OpenPathLegacyChromiumForcelistEntries -RegistryPath 'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist' }
+
+            @($entries) | Should -Be @('abcdefghijklmnopabcdefghijklmnop;https://openpath.example.invalid/api/extensions/chromium/updates.xml')
+        }
+
+        It "Returns nothing when the force-install key is absent" {
+            Mock Test-Path { $false } -ModuleName Browser
+
+            $entries = InModuleScope Browser { Get-OpenPathLegacyChromiumForcelistEntries -RegistryPath 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist' }
+
+            @($entries).Count | Should -Be 0
         }
     }
 

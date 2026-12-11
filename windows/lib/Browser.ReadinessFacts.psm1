@@ -98,7 +98,7 @@ function Get-OpenPathRegistryListValues {
     Reads all numerically named registry value entries from a key and returns them as an array of strings.
 
     .DESCRIPTION
-    Chromium-family browsers store policy lists (extension forcelists, URL blocklists) as numbered
+    Chromium-family browsers store policy lists (such as URL blocklists) as numbered
     entries under a sub-key.  This helper collects those entries in an order-independent way so
     callers can check for required values without concern for the index assigned by the OS.
     #>
@@ -122,27 +122,6 @@ function Get-OpenPathRegistryListValues {
     }
 
     return @($values)
-}
-
-function Test-OpenPathChromiumExtensionForcelistReady {
-    <#
-    .SYNOPSIS
-    Returns true when the managed extension update URL is present in the Chromium browser's force-install extension list.
-    #>
-    param(
-        [Parameter(Mandatory = $true)]
-        [ValidateSet('Edge', 'Chrome')]
-        [string]$Browser
-    )
-
-    $policyPath = Get-OpenPathChromiumPolicyRegistryPath -Browser $Browser
-    $forcelistPath = "$policyPath\ExtensionInstallForcelist"
-    $values = @(Get-OpenPathRegistryListValues -Path $forcelistPath)
-
-    return [bool](@($values | Where-Object {
-                $_ -match '/api/extensions/chromium/updates\.xml($|[?#])' -or
-                $_ -match '/api/extensions/chromium/updates\.xml$'
-            }).Count -gt 0)
 }
 
 function Get-OpenPathChromiumDohMode {
@@ -411,11 +390,11 @@ function Get-OpenPathFirefoxReadinessFacts {
 function Get-OpenPathChromiumBrowserReadinessFacts {
     <#
     .SYNOPSIS
-    Collects the managed-extension, DNS-over-HTTPS mode, and URL blocklist readiness facts for a
+    Collects the DNS-over-HTTPS mode and URL blocklist readiness facts for a
     single Chromium-based browser by probing registry policy values.
 
     .DESCRIPTION
-    Callers may supply pre-collected probe values for any of the three policy dimensions to allow
+    Callers may supply pre-collected probe values for either policy dimension to allow
     test injection.  The result also includes whether the browser is installed in the approved
     inventory and whether the student configuration approves that browser family.
     #>
@@ -434,18 +413,11 @@ function Get-OpenPathChromiumBrowserReadinessFacts {
         [object]$BrowserInventory = $null,
 
         [AllowNull()]
-        [object]$ManagedExtension = $null,
-
-        [AllowNull()]
         [object]$DohMode = $null,
 
         [AllowNull()]
         [object[]]$UrlBlocklist = $null
     )
-
-    if (-not $PSBoundParameters.ContainsKey('ManagedExtension')) {
-        $ManagedExtension = Test-OpenPathChromiumExtensionForcelistReady -Browser $Browser
-    }
 
     if (-not $PSBoundParameters.ContainsKey('DohMode')) {
         $DohMode = Get-OpenPathChromiumDohMode -Browser $Browser
@@ -458,7 +430,6 @@ function Get-OpenPathChromiumBrowserReadinessFacts {
     return [PSCustomObject]@{
         Installed = Test-OpenPathApprovedBrowserInstalled -BrowserInventory $BrowserInventory -BrowserName $BrowserName
         Approved = Test-OpenPathStudentBrowserApproved -ApprovedStudentBrowsers $ApprovedStudentBrowsers -Browser $Browser
-        ManagedExtensionReady = Test-OpenPathReadinessTruthy -Value $ManagedExtension
         DohModeReady = Test-OpenPathChromiumDohModeReady -DohMode $DohMode
         UrlBlocklistReady = Test-OpenPathChromiumUrlBlocklistReady -UrlBlocklist $UrlBlocklist
     }
@@ -485,16 +456,10 @@ function Get-OpenPathChromiumReadinessFacts {
         [object]$BrowserInventory = $null,
 
         [AllowNull()]
-        [object]$EdgeManagedExtension = $null,
-
-        [AllowNull()]
         [object]$EdgeDohMode = $null,
 
         [AllowNull()]
         [object[]]$EdgeUrlBlocklist = $null,
-
-        [AllowNull()]
-        [object]$ChromeManagedExtension = $null,
 
         [AllowNull()]
         [object]$ChromeDohMode = $null,
@@ -509,7 +474,7 @@ function Get-OpenPathChromiumReadinessFacts {
         ApprovedStudentBrowsers = $ApprovedStudentBrowsers
         BrowserInventory = $BrowserInventory
     }
-    foreach ($parameterName in @('EdgeManagedExtension', 'EdgeDohMode', 'EdgeUrlBlocklist')) {
+    foreach ($parameterName in @('EdgeDohMode', 'EdgeUrlBlocklist')) {
         if ($PSBoundParameters.ContainsKey($parameterName)) {
             $targetName = $parameterName -replace '^Edge', ''
             $edgeParameters[$targetName] = (Get-Variable -Name $parameterName -ValueOnly)
@@ -522,7 +487,7 @@ function Get-OpenPathChromiumReadinessFacts {
         ApprovedStudentBrowsers = $ApprovedStudentBrowsers
         BrowserInventory = $BrowserInventory
     }
-    foreach ($parameterName in @('ChromeManagedExtension', 'ChromeDohMode', 'ChromeUrlBlocklist')) {
+    foreach ($parameterName in @('ChromeDohMode', 'ChromeUrlBlocklist')) {
         if ($PSBoundParameters.ContainsKey($parameterName)) {
             $targetName = $parameterName -replace '^Chrome', ''
             $chromeParameters[$targetName] = (Get-Variable -Name $parameterName -ValueOnly)
@@ -621,7 +586,6 @@ Export-ModuleMember -Function @(
     'Get-OpenPathReadinessBrowserInventory',
     'Test-OpenPathApprovedBrowserInstalled',
     'Test-OpenPathChromiumDohModeReady',
-    'Test-OpenPathChromiumExtensionForcelistReady',
     'Test-OpenPathChromiumUrlBlocklistReady',
     'Test-OpenPathFirefoxNativeHostRegistrationProof',
     'Test-OpenPathReadinessTruthy',

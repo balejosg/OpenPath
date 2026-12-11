@@ -8,7 +8,6 @@ const REQUIRED_REPO_PATHS = ['VERSION'];
 const REQUIRED_EXTENSION_ARTIFACTS = [
   'firefox-release/openpath-firefox-extension.xpi',
   'firefox-release/metadata.json',
-  'chromium-managed/metadata.json',
 ];
 const REQUIRED_PAYLOAD_FILES = [
   'payloads/acrylic/Acrylic-Portable.zip',

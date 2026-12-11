@@ -55,7 +55,6 @@ npm run dev --workspace=@openpath/dashboard
 ## Build Extension Release Artifacts
 
 ```bash
-npm run build:chromium-managed --workspace=@openpath/firefox-extension
 npm run build:firefox-release --workspace=@openpath/firefox-extension -- --signed-xpi /path/to/signed.xpi
 ```
 

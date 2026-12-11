@@ -31,7 +31,7 @@
     [ "$status" -eq 1 ]
 }
 
-@test "install_native_host writes Chromium and Edge manifests when extension id is provided" {
+@test "install_native_host writes only the Firefox manifest" {
     local native_dir="$TEST_TMP_DIR/native"
     mkdir -p "$native_dir"
     echo '#!/usr/bin/env python3' > "$native_dir/openpath-native-host.py"
@@ -47,17 +47,13 @@ EOF
 
     source "$PROJECT_DIR/linux/lib/browser.sh"
 
-    run install_native_host "$native_dir" "abcdefghijklmnopabcdefghijklmnop"
+    run install_native_host "$native_dir"
     [ "$status" -eq 0 ]
 
-    [ -f "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json" ]
-    [ -f "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json" ]
-    [ -f "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json" ]
-
-    grep -q '"allowed_origins"' "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json"
-    grep -q 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/' "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json"
-    grep -q 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/' "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json"
-    grep -q 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/' "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json"
+    [ -f "$FIREFOX_NATIVE_HOST_DIR/whitelist_native_host.json" ]
+    [ ! -e "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json" ]
+    [ ! -e "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json" ]
+    [ ! -e "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json" ]
 }
 
 @test "remove_firefox_extension removes extension directory" {
@@ -105,36 +101,6 @@ EOF
 
     [ ! -f "$native_manifest" ]
     [ ! -f "$native_script" ]
-}
-
-@test "remove_firefox_extension removes Chromium and Edge descriptors" {
-    local ext_id="abcdefghijklmnopabcdefghijklmnop"
-    touch "$CHROME_EXTERNAL_EXTENSIONS_DIR/$ext_id.json"
-    touch "$EDGE_EXTERNAL_EXTENSIONS_DIR/$ext_id.json"
-    touch "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json"
-    touch "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json"
-    touch "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json"
-
-    source "$PROJECT_DIR/linux/lib/browser.sh"
-
-    remove_firefox_extension() {
-        rm -f "$CHROME_EXTERNAL_EXTENSIONS_DIR/$ext_id.json"
-        rm -f "$EDGE_EXTERNAL_EXTENSIONS_DIR/$ext_id.json"
-        rm -f "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json"
-        rm -f "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json"
-        rm -f "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json"
-        return 0
-    }
-    export -f remove_firefox_extension
-
-    run remove_firefox_extension
-    [ "$status" -eq 0 ]
-
-    [ ! -f "$CHROME_EXTERNAL_EXTENSIONS_DIR/$ext_id.json" ]
-    [ ! -f "$EDGE_EXTERNAL_EXTENSIONS_DIR/$ext_id.json" ]
-    [ ! -f "$CHROMIUM_NATIVE_HOST_DIR/openpath_native_host.json" ]
-    [ ! -f "$CHROME_NATIVE_HOST_DIR/openpath_native_host.json" ]
-    [ ! -f "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json" ]
 }
 
 @test "linux browser runtime uses whitelist_native_host.json for Firefox" {

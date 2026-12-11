@@ -101,16 +101,10 @@ function Get-OpenPathBrowserRequestReadiness {
         [object]$FirefoxMachinePolicyApplied = $null,
 
         [AllowNull()]
-        [object]$EdgeManagedExtension = $null,
-
-        [AllowNull()]
         [object]$EdgeDohMode = $null,
 
         [AllowNull()]
         [object[]]$EdgeUrlBlocklist = $null,
-
-        [AllowNull()]
-        [object]$ChromeManagedExtension = $null,
 
         [AllowNull()]
         [object]$ChromeDohMode = $null,
@@ -152,7 +146,7 @@ function Get-OpenPathBrowserRequestReadiness {
         ApprovedStudentBrowsers = $approvedStudentBrowsers
         BrowserInventory = $BrowserInventory
     }
-    foreach ($parameterName in @('EdgeManagedExtension', 'EdgeDohMode', 'EdgeUrlBlocklist', 'ChromeManagedExtension', 'ChromeDohMode', 'ChromeUrlBlocklist')) {
+    foreach ($parameterName in @('EdgeDohMode', 'EdgeUrlBlocklist', 'ChromeDohMode', 'ChromeUrlBlocklist')) {
         if ($PSBoundParameters.ContainsKey($parameterName)) {
             $chromiumFactParameters[$parameterName] = (Get-Variable -Name $parameterName -ValueOnly)
         }

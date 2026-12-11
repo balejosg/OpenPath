@@ -726,7 +726,6 @@ install_browser_integrations \
     /openpath/firefox-extension/build/firefox-release \
     --native-host \
     --firefox-best-effort \
-    --chromium-best-effort \
     --native-host-required
 '
     fi

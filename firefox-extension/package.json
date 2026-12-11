@@ -11,7 +11,6 @@
     "prebuild": "npm run clean:all",
     "build": "tsc -p tsconfig.build.json",
     "build:cached": "npm run prebuild && npx turbo run build --filter=@openpath/firefox-extension",
-    "build:chromium-managed": "node build-chromium-managed.mjs",
     "build:firefox-release": "node build-firefox-release.mjs",
     "build:firefox-source": "node build-firefox-source-submission.mjs",
     "release:payload-hash": "node firefox-release-payload-hash.mjs",

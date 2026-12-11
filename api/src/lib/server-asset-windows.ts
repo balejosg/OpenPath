@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 
 import {
   getAgentArtifactRoots,
-  getChromiumManagedMetadataFile,
   getFirefoxReleaseMetadataFile,
   getFirefoxReleaseXpiFile,
   type WindowsAgentFileEntry,
@@ -136,8 +135,7 @@ export function buildWindowsAgentFileManifest(options?: {
   );
 
   // The unpacked extension (firefox-extension/) is not shipped: Firefox installs
-  // the signed XPI below, Chromium uses the managed metadata, and nothing on
-  // the endpoint reads the unpacked files. Its native/ directory is the Linux
+  // the signed XPI below and nothing on the endpoint reads the unpacked files. Its native/ directory is the Linux
   // native host, whose manifest would overwrite the one the Windows agent
   // writes at browser-extension/firefox/native/whitelist_native_host.json.
   addManifestFile(
@@ -147,11 +145,6 @@ export function buildWindowsAgentFileManifest(options?: {
   addManifestFile(
     'browser-extension/firefox-release/openpath-firefox-extension.xpi',
     getFirefoxReleaseXpiFile()
-  );
-
-  addManifestFile(
-    'browser-extension/chromium-managed/metadata.json',
-    getChromiumManagedMetadataFile()
   );
 
   return Array.from(manifestSources.entries())

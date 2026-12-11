@@ -5,7 +5,6 @@ import { createFixtureClassroom } from './fixtures.js';
 import {
   startTokenDeliveryHarness,
   type TokenDeliveryHarness,
-  writeChromiumManagedArtifacts,
   writeFirefoxReleaseArtifacts,
 } from './token-delivery-harness.js';
 
@@ -93,25 +92,14 @@ void describe('Extension and release delivery', { timeout: 30000 }, async () => 
       assert.strictEqual(await xpiResponse.text(), 'fake-firefox-release-xpi');
     });
 
-    await test('should publish Chromium managed rollout endpoints when build artifacts exist', async () => {
-      writeChromiumManagedArtifacts('2.0.0', 'fake-crx-payload');
-
-      const manifestResponse = await fetch(`${harness.apiUrl}/api/extensions/chromium/updates.xml`);
-      assert.strictEqual(manifestResponse.status, 200);
-      assert.match(manifestResponse.headers.get('content-type') ?? '', /xml/);
-
-      const xmlBody = await manifestResponse.text();
-      assert.match(xmlBody, /abcdefghijklmnopabcdefghijklmnop/);
-      assert.match(xmlBody, /openpath\.crx/);
-      assert.match(xmlBody, /version="2\.0\.0"/);
-
-      const crxResponse = await fetch(`${harness.apiUrl}/api/extensions/chromium/openpath.crx`);
-      assert.strictEqual(crxResponse.status, 200);
-      assert.match(
-        crxResponse.headers.get('content-type') ?? '',
-        /application\/x-chrome-extension|application\/octet-stream/
-      );
-      assert.strictEqual(await crxResponse.text(), 'fake-crx-payload');
+    await test('should not serve the removed Chromium extension endpoints', async () => {
+      for (const path of [
+        '/api/extensions/chromium/updates.xml',
+        '/api/extensions/chromium/openpath.crx',
+      ]) {
+        const response = await fetch(`${harness.apiUrl}${path}`);
+        assert.notStrictEqual(response.status, 200, path);
+      }
     });
   });
 });

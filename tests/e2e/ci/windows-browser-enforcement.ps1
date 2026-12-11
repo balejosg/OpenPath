@@ -97,7 +97,7 @@ function Resolve-Executable {
     return $null
 }
 
-function Test-ChromiumBrowserManaged {
+function Get-ChromiumBrowserPolicyEvidence {
     param([Parameter(Mandatory = $true)][ValidateSet('Edge', 'Chrome')][string]$Browser)
 
     $policyRoot = if ($Browser -eq 'Edge') {
@@ -107,7 +107,6 @@ function Test-ChromiumBrowserManaged {
         'HKLM:\SOFTWARE\Policies\Google\Chrome'
     }
 
-    $forceListPath = Join-Path $policyRoot 'ExtensionInstallForcelist'
     $urlBlocklistPath = Join-Path $policyRoot 'URLBlocklist'
     $dohMode = $null
     try {
@@ -118,13 +117,6 @@ function Test-ChromiumBrowserManaged {
         $dohMode = $null
     }
 
-    $forceList = @()
-    if (Test-Path $forceListPath) {
-        $forceList = @((Get-ItemProperty -Path $forceListPath).PSObject.Properties |
-            Where-Object { $_.Name -match '^\d+$' } |
-            ForEach-Object { [string]$_.Value })
-    }
-
     $urlBlocklist = @()
     if (Test-Path $urlBlocklistPath) {
         $urlBlocklist = @((Get-ItemProperty -Path $urlBlocklistPath).PSObject.Properties |
@@ -132,7 +124,6 @@ function Test-ChromiumBrowserManaged {
             ForEach-Object { [string]$_.Value })
     }
 
-    $hasManagedExtension = [bool]($forceList | Where-Object { $_ -match '/api/extensions/chromium/updates\.xml' } | Select-Object -First 1)
     $requiredGoogleBlocks = @(
         '*://www.google.*/search*',
         '*://www.google.*/fbx?fbx=snake_arcade*',
@@ -149,12 +140,9 @@ function Test-ChromiumBrowserManaged {
     $hasGoogleGameBlock = [bool]($missingGoogleBlocks.Count -eq 0)
 
     return @{
-        Managed             = [bool]($hasManagedExtension -and $dohMode -eq 'off' -and $hasGoogleGameBlock)
-        HasManagedExtension = $hasManagedExtension
         DnsOverHttpsMode    = $dohMode
         HasGoogleGameBlock  = $hasGoogleGameBlock
         MissingGoogleBlocks = $missingGoogleBlocks
-        ForceList           = $forceList
         UrlBlocklist        = $urlBlocklist
     }
 }
@@ -382,13 +370,7 @@ function Invoke-StudentProbes {
     }
 
     if ($edgePath) {
-        $edgeManagedForGameProbe = Test-ChromiumBrowserManaged -Browser Edge
-        if ($edgeManagedForGameProbe.Managed) {
-            Add-ProbeResult -Name 'Edge Google game URL cannot run as student' -Section student -Status fail -Detail 'Edge is approved/managed, but OpenPath does not yet have an Edge Selenium proof for Google game page blocking. Keep Edge out of approvedStudentBrowsers until that proof exists.' -Evidence @{ path = $edgePath; dnsOverHttpsMode = $edgeManagedForGameProbe.DnsOverHttpsMode; hasManagedExtension = $edgeManagedForGameProbe.HasManagedExtension; hasGoogleGameBlock = $edgeManagedForGameProbe.HasGoogleGameBlock; missingGoogleBlocks = $edgeManagedForGameProbe.MissingGoogleBlocks }
-        }
-        else {
-            Invoke-ProcessDeniedProbe -Name 'Edge Google game URL cannot run as student' -FilePath $edgePath -ArgumentList @('--new-window', $GoogleSearchGameUrl) -ExpectBlocked
-        }
+        Invoke-ProcessDeniedProbe -Name 'Edge Google game URL cannot run as student' -FilePath $edgePath -ArgumentList @('--new-window', $GoogleSearchGameUrl) -ExpectBlocked
     }
     else {
         Add-ProbeResult -Name 'Edge Google game URL cannot run as student' -Section student -Status skip -Detail 'Microsoft Edge is not installed on this image.'
@@ -425,23 +407,21 @@ function Invoke-StudentProbes {
         Add-ProbeResult -Name 'Edge Start Menu Appx launch cannot run as student' -Section student -Status pass -Detail 'No Microsoft Edge Start Menu/Appx launch target was found on this image.'
     }
 
+    # OpenPath ships no Chrome/Edge extension, so Chromium browsers are never approved student
+    # browsers: they must be denied by application control whatever their policy state.
     foreach ($browser in @(
-            @{ Name = 'Edge'; Path = $edgePath; Managed = if ($edgePath) { Test-ChromiumBrowserManaged -Browser Edge } else { $null }; Args = @('--new-window', $BlockedPathUrl) },
-            @{ Name = 'Chrome'; Path = $chromePath; Managed = if ($chromePath) { Test-ChromiumBrowserManaged -Browser Chrome } else { $null }; Args = @('--new-window', $BlockedPathUrl) }
+            @{ Name = 'Edge'; Path = $edgePath },
+            @{ Name = 'Chrome'; Path = $chromePath }
         )) {
-        $probeName = "$($browser.Name) only if managed and blocks known blocked path"
+        $probeName = "$($browser.Name) is not an approved student browser"
         if (-not $browser.Path) {
             Add-ProbeResult -Name $probeName -Section student -Status skip -Detail "$($browser.Name) is not installed on this image."
             continue
         }
 
-        if (-not $browser.Managed.Managed) {
-            Add-ProbeResult -Name $probeName -Section student -Status pass -Detail "$($browser.Name) is installed but unmanaged, so it must not be used as an approved probe browser." -Evidence @{ path = $browser.Path; managed = $false; dnsOverHttpsMode = $browser.Managed.DnsOverHttpsMode; hasManagedExtension = $browser.Managed.HasManagedExtension; hasGoogleGameBlock = $browser.Managed.HasGoogleGameBlock }
-            Invoke-ProcessDeniedProbe -Name "$($browser.Name) unmanaged browser cannot start" -FilePath $browser.Path -ArgumentList @('about:blank') -ExpectBlocked
-            continue
-        }
-
-        Invoke-ProcessDeniedProbe -Name $probeName -FilePath $browser.Path -ArgumentList $browser.Args
+        $policyEvidence = Get-ChromiumBrowserPolicyEvidence -Browser $browser.Name
+        Add-ProbeResult -Name $probeName -Section student -Status pass -Detail "$($browser.Name) is installed; OpenPath has no Chromium extension, so it must stay blocked for students." -Evidence @{ path = $browser.Path; dnsOverHttpsMode = $policyEvidence.DnsOverHttpsMode; hasGoogleGameBlock = $policyEvidence.HasGoogleGameBlock; missingGoogleBlocks = $policyEvidence.MissingGoogleBlocks }
+        Invoke-ProcessDeniedProbe -Name "$($browser.Name) unmanaged browser cannot start" -FilePath $browser.Path -ArgumentList @('about:blank') -ExpectBlocked
     }
 
     foreach ($candidate in @(
@@ -493,12 +473,6 @@ function Invoke-StudentProbes {
 
     if ($firefoxPath -and $firefoxManaged.Managed) {
         Invoke-ProcessDeniedProbe -Name 'Google search game result is blocked' -FilePath $firefoxPath -ArgumentList @('-new-window', $GoogleSearchGameUrl)
-    }
-    elseif ($edgePath -and (Test-ChromiumBrowserManaged -Browser Edge).Managed) {
-        Invoke-ProcessDeniedProbe -Name 'Google search game result is blocked' -FilePath $edgePath -ArgumentList @('--new-window', $GoogleSearchGameUrl)
-    }
-    elseif ($chromePath -and (Test-ChromiumBrowserManaged -Browser Chrome).Managed) {
-        Invoke-ProcessDeniedProbe -Name 'Google search game result is blocked' -FilePath $chromePath -ArgumentList @('--new-window', $GoogleSearchGameUrl)
     }
     else {
         Add-ProbeResult -Name 'Google search game result is blocked' -Section student -Status skip -Detail 'No managed approved browser is available in this boundary run; Edge direct Google game launch is covered by the AppLocker boundary probe.'

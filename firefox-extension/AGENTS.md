@@ -10,7 +10,7 @@ WebExtension for detecting blocked resources, showing operator-facing diagnostic
 - `src/lib/`: shared helpers
 - `manifest.json`: manifest source of truth
 - `native/`: optional native-host assets
-- `build-firefox-release.mjs`, `sign-firefox-release.mjs`, `build-chromium-managed.mjs`, `build-xpi.sh`: release/build tooling
+- `build-firefox-release.mjs`, `sign-firefox-release.mjs`, `build-xpi.sh`: release/build tooling
 
 ## Current Contract
 

@@ -210,7 +210,6 @@ main() {
         "$FIREFOX_RELEASE_SOURCE" \
         --native-host \
         --firefox-required \
-        --chromium-best-effort \
         --native-host-required; then
         log_error "Failed to configure Firefox browser integrations"
         exit 1

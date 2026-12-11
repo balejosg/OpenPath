@@ -10,7 +10,7 @@ required linux/lib/dns.sh
 required linux/lib/firewall.sh
 required linux/lib/captive-portal.sh
 required linux/lib/browser.sh
-required linux/lib/chromium-managed-extension.sh
+required linux/lib/chromium-policy.sh
 required linux/lib/firefox-policy.sh
 required linux/lib/firefox-managed-extension.sh
 required linux/lib/browser-request-readiness.sh

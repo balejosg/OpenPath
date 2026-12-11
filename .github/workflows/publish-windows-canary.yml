@@ -95,8 +95,7 @@ jobs:
           set -euo pipefail
           node scripts/build-windows-agent-release.mjs \
             --sha "$TARGET_SHA" \
-            --out "$RUNNER_TEMP/canary-release" \
-            --omit-chromium-managed
+            --out "$RUNNER_TEMP/canary-release"
 
       - name: Upload the unsigned release payload
         uses: actions/upload-artifact@v7

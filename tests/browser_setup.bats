@@ -788,7 +788,7 @@ JSON
     [[ "$output" == *"install_browser_integrations:"* ]]
     [[ "$output" == *"--native-host"* ]]
     [[ "$output" == *"--firefox-required"* ]]
-    [[ "$output" == *"--chromium-best-effort"* ]]
+    [[ "$output" != *"--chromium-"* ]]
     [[ "$output" == *"--native-host-required"* ]]
     [[ "$output" != *"apply_search_engine_policies"* ]]
 }

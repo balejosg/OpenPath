@@ -99,8 +99,10 @@ Values written:
   the existing JSON. Vendor entries and the existing value type (REG_SZ or
   MULTI_SZ) are preserved. If the current value cannot be parsed, OpenPath fails
   closed and does not overwrite it.
-- Chrome and Edge: the list policies `URLBlocklist` and `ExtensionInstallForcelist`
-  are synced as lists (see the ledger). Scalar policies use the same store path.
+- Chrome and Edge: the list policy `URLBlocklist` is synced as a list (see the
+  ledger). OpenPath ships no Chrome/Edge extension; an `ExtensionInstallForcelist`
+  entry that an older agent wrote for it (update URL
+  `/api/extensions/chromium/updates.xml`) is removed through the store. Scalar policies use the same store path.
   Each list owner is resolved once and handed to the sync. When a list key is
   registry-only (owner `Unknown`, written directly by an older agent), the sync
   prunes those numbered registry values only after `Registry.pol` holds the new

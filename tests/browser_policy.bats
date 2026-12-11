@@ -241,10 +241,7 @@ PYEOF
 }
 
 @test "linux Chromium helpers delegate JSON mutation to the shared browser-json helper" {
-    run grep -nF 'browser-json.py write-chromium-policy' "$PROJECT_DIR/linux/lib/chromium-managed-extension.sh"
-    [ "$status" -eq 0 ]
-
-    run grep -nF 'browser-json.py rewrite-chromium-manifest' "$PROJECT_DIR/linux/lib/chromium-managed-extension.sh"
+    run grep -nF 'browser-json.py write-chromium-policy' "$PROJECT_DIR/linux/lib/chromium-policy.sh"
     [ "$status" -eq 0 ]
 }
 

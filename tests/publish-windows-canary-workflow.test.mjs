@@ -408,31 +408,22 @@ describe('publish Windows canary workflow contract', () => {
     assert.match(build, /sign-on-cache-miss: 'false'/);
     assert.match(build, /require-signed-artifacts: 'true'/);
     assert.doesNotMatch(build, /secrets\.WEB_EXT/);
-    assert.match(build, /--omit-chromium-managed/);
+    assert.doesNotMatch(build, /chromium/i);
 
     const complete = [
       { path: 'browser-extension/firefox-release/metadata.json' },
       { path: 'browser-extension/firefox-release/openpath-firefox-extension.xpi' },
       { path: 'lib/Alpha.psm1' },
     ];
-    assert.deepEqual(assertBrowserReleaseEntries(complete, { omitChromiumManaged: true }), {
+    assert.deepEqual(assertBrowserReleaseEntries(complete), {
       required: [
         'browser-extension/firefox-release/metadata.json',
         'browser-extension/firefox-release/openpath-firefox-extension.xpi',
       ],
-      omitted: ['browser-extension/chromium-managed/metadata.json'],
     });
     assert.throws(
-      () =>
-        assertBrowserReleaseEntries(
-          complete.filter((file) => !file.path.endsWith('.xpi')),
-          { omitChromiumManaged: true }
-        ),
+      () => assertBrowserReleaseEntries(complete.filter((file) => !file.path.endsWith('.xpi'))),
       /openpath-firefox-extension\.xpi/
-    );
-    assert.throws(
-      () => assertBrowserReleaseEntries(complete, { omitChromiumManaged: false }),
-      /chromium-managed\/metadata\.json/
     );
   });
 });
