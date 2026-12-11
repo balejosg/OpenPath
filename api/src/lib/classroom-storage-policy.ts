@@ -89,13 +89,10 @@ export async function resolveMachineEnforcementContext(
   return context ? toLegacyWhitelistUrlResult(context) : null;
 }
 
-export async function resolveEffectiveMachineEnforcementPolicyContext(
-  hostname: string,
+export async function resolveEffectiveMachineEnforcementPolicyContextForMachine(
+  machine: { id: string; classroomId: string | null },
   now: Date = new Date()
 ): Promise<EffectivePolicyContext | null> {
-  const machine = await getMachineByHostname(hostname);
-  if (!machine) return null;
-
   const classroomId = machine.classroomId;
   if (!classroomId) return null;
 
@@ -124,6 +121,16 @@ export async function resolveEffectiveMachineEnforcementPolicyContext(
 
   const scope = await resolveClassroomPolicyScopeForRecord(classroom, now);
   return toEffectivePolicyContext(scope);
+}
+
+export async function resolveEffectiveMachineEnforcementPolicyContext(
+  hostname: string,
+  now: Date = new Date()
+): Promise<EffectivePolicyContext | null> {
+  const machine = await getMachineByHostname(hostname);
+  if (!machine) return null;
+
+  return resolveEffectiveMachineEnforcementPolicyContextForMachine(machine, now);
 }
 
 export async function resolveClassroomGroupContext(

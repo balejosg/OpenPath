@@ -4,10 +4,10 @@ import {
 } from '@openpath/shared';
 
 import * as classroomStorage from '../lib/classroom-storage.js';
-import * as groupsStorage from '../lib/groups-storage.js';
+import { getGroupWhitelistSnapshot } from '../lib/group-whitelist-snapshot.js';
 import { logger } from '../lib/logger.js';
 import { hashMachineToken } from '../lib/machine-download-token.js';
-import { buildStaticEtag, buildWhitelistEtag } from '../lib/server-assets.js';
+import { buildStaticEtag } from '../lib/server-assets.js';
 import {
   getBearerTokenValue,
   resolveMachineTokenAccess,
@@ -118,10 +118,11 @@ export async function resolveMachineWhitelist(
     return failOpenResponse();
   }
 
-  const effectiveContext = await classroomStorage.resolveEffectiveMachineEnforcementPolicyContext(
-    machine.hostname,
-    currentEvaluationTime
-  );
+  const effectiveContext =
+    await classroomStorage.resolveEffectiveMachineEnforcementPolicyContextForMachine(
+      machine,
+      currentEvaluationTime
+    );
   if (!effectiveContext) {
     return failOpenResponse();
   }
@@ -150,27 +151,16 @@ export async function resolveMachineWhitelist(
     return failOpenResponse();
   }
 
-  const group = await groupsStorage.getGroupMetaById(effectiveContext.groupId);
-  if (!group) {
+  const snapshot = await getGroupWhitelistSnapshot(effectiveContext.groupId);
+  if (!snapshot) {
     return failOpenResponse();
   }
 
-  const content = await groupsStorage.exportGroup(effectiveContext.groupId);
-  if (!content) {
-    return failOpenResponse();
-  }
-
-  const etag = buildWhitelistEtag({
-    groupId: group.id,
-    updatedAt: group.updatedAt,
-    enabled: group.enabled,
-    content,
-  });
-  if (matchesIfNoneMatchHeader(ifNoneMatchHeader, etag)) {
+  if (matchesIfNoneMatchHeader(ifNoneMatchHeader, snapshot.etag)) {
     await notifyMachineSeen(machine, options.onMachineSeen);
     return {
       kind: 'not-modified',
-      etag,
+      etag: snapshot.etag,
       cacheControl: 'private, no-cache',
     };
   }
@@ -178,8 +168,8 @@ export async function resolveMachineWhitelist(
   await notifyMachineSeen(machine, options.onMachineSeen);
   return {
     kind: 'content',
-    body: content,
-    etag,
+    body: snapshot.content,
+    etag: snapshot.etag,
     cacheControl: 'private, no-cache',
   };
 }

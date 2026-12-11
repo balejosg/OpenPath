@@ -10,6 +10,8 @@ const { resetDb } = await import('./test-utils.js');
 const { createFixtureClassroom } = await import('./fixtures.js');
 const { hashMachineToken } = await import('../src/lib/machine-download-token.js');
 const classroomStorage = await import('../src/lib/classroom-storage.js');
+const { getGroupWhitelistCacheStats, resetGroupWhitelistCacheForTests } =
+  await import('../src/lib/group-whitelist-snapshot.js');
 const { FAIL_OPEN_RESPONSE, resolveMachineEventsAccess, resolveMachineWhitelist } =
   await import('../src/services/machine-policy.service.js');
 
@@ -52,6 +54,7 @@ await describe('machine policy service', async () => {
 
   beforeEach(async () => {
     await resetDb();
+    resetGroupWhitelistCacheForTests();
   });
 
   after(async () => {
@@ -113,6 +116,61 @@ await describe('machine policy service', async () => {
 
     assert.strictEqual(result.kind, 'content');
     assert.strictEqual((await readLastSeen(machineId))?.getTime(), fresh.getTime());
+  });
+
+  await test('two machines of the same group share one fill', async () => {
+    const groupId = 'policy-shared-group';
+    const classroomId = await createFixtureClassroom({
+      name: 'Policy Shared Classroom',
+      groupId,
+    });
+    await db.insert(whitelistRules).values({
+      id: 'rule-policy-shared',
+      groupId,
+      type: 'whitelist',
+      value: 'shared.example.com',
+    });
+
+    const tokens: string[] = [];
+    for (const hostname of ['policy-shared-a', 'policy-shared-b']) {
+      const machine = await classroomStorage.registerMachine({ hostname, classroomId });
+      const token = `token-${hostname}`;
+      await classroomStorage.setMachineDownloadTokenHash(machine.id, hashMachineToken(token));
+      tokens.push(token);
+    }
+
+    resetGroupWhitelistCacheForTests();
+    const now = new Date('2026-12-11T12:00:00Z');
+    const first = await resolveMachineWhitelist(tokens[0] ?? '', now, undefined);
+    const second = await resolveMachineWhitelist(tokens[1] ?? '', now, undefined);
+
+    assert.strictEqual(first.kind, 'content');
+    assert.strictEqual(second.kind, 'content');
+    assert.strictEqual(first.etag, second.etag);
+
+    const stats = getGroupWhitelistCacheStats();
+    assert.strictEqual(stats.fills, 1);
+    assert.strictEqual(stats.hits, 1);
+  });
+
+  await test('304 does not fill', async () => {
+    const { token } = await createMachineToken({
+      groupId: 'policy-304-group',
+      hostname: 'policy-304-pc',
+      classroomName: 'Policy 304 Classroom',
+    });
+    const now = new Date('2026-12-11T12:00:00Z');
+
+    const first = await resolveMachineWhitelist(token, now, undefined);
+    assert.strictEqual(first.kind, 'content');
+    const fillsAfterFirst = getGroupWhitelistCacheStats().fills;
+
+    const notModified = await resolveMachineWhitelist(token, now, first.etag);
+
+    assert.strictEqual(notModified.kind, 'not-modified');
+    assert.strictEqual(notModified.etag, first.etag);
+    assert.strictEqual(getGroupWhitelistCacheStats().fills, fillsAfterFirst);
+    assert.strictEqual(getGroupWhitelistCacheStats().hits, 1);
   });
 
   await test('requires a machine token to open an events stream', async () => {

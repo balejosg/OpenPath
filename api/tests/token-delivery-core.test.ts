@@ -1,9 +1,13 @@
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert';
 
-import { CANONICAL_GROUP_IDS, createFixtureClassroom } from './fixtures.js';
+import { CANONICAL_GROUP_IDS, createFixtureClassroom, ensureWhitelistGroup } from './fixtures.js';
 import { db } from '../src/db/index.js';
+import { getRows } from '../src/lib/utils.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
+import * as groupsStorage from '../src/lib/groups-storage.js';
+import { hashMachineToken } from '../src/lib/machine-download-token.js';
+import { buildWhitelistEtag } from '../src/lib/server-assets.js';
 import {
   createBlockedSubdomainRule,
   extractMachineToken,
@@ -340,6 +344,187 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
 
       const updatedBody = await updated.text();
       assert.ok(updatedBody.includes(ruleValue));
+    });
+
+    await test('should show a direct rule delete without touching the group on the next request', async () => {
+      const suffix = Date.now().toString();
+      const ruleId = `etag-delete-${suffix}`;
+      const ruleValue = `delete-${suffix}.example.com`;
+
+      await db.execute(
+        sql`INSERT INTO whitelist_rules (id, group_id, type, value)
+            VALUES (${ruleId}, 'etag-group', 'whitelist', ${ruleValue})`
+      );
+
+      const initial = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+      assert.strictEqual(initial.status, 200);
+      const initialEtag = initial.headers.get('etag');
+      assert.ok(initialEtag);
+      assert.ok((await initial.text()).includes(ruleValue));
+
+      await db.execute(sql`DELETE FROM whitelist_rules WHERE id = ${ruleId}`);
+
+      const updated = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`, {
+        headers: { 'If-None-Match': initialEtag },
+      });
+      assert.strictEqual(updated.status, 200);
+      assert.notStrictEqual(updated.headers.get('etag'), initialEtag);
+      assert.ok(!(await updated.text()).includes(ruleValue));
+    });
+
+    await test('should show a direct rule disable without touching the group on the next request', async () => {
+      const suffix = Date.now().toString();
+      const ruleId = `etag-disable-${suffix}`;
+      const ruleValue = `disable-${suffix}.example.com`;
+
+      await db.execute(
+        sql`INSERT INTO whitelist_rules (id, group_id, type, value)
+            VALUES (${ruleId}, 'etag-group', 'whitelist', ${ruleValue})`
+      );
+
+      const initial = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+      assert.strictEqual(initial.status, 200);
+      const initialEtag = initial.headers.get('etag');
+      assert.ok(initialEtag);
+      assert.ok((await initial.text()).includes(ruleValue));
+
+      await db.execute(sql`UPDATE whitelist_rules SET enabled = 0 WHERE id = ${ruleId}`);
+
+      const updated = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`, {
+        headers: { 'If-None-Match': initialEtag },
+      });
+      assert.strictEqual(updated.status, 200);
+      assert.notStrictEqual(updated.headers.get('etag'), initialEtag);
+      assert.ok(!(await updated.text()).includes(ruleValue));
+
+      await db.execute(sql`DELETE FROM whitelist_rules WHERE id = ${ruleId}`);
+    });
+
+    await test('should serve #DESACTIVADO while the group is disabled and restore the list after re-enabling', async () => {
+      const enabledResponse = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+      assert.strictEqual(enabledResponse.status, 200);
+      const enabledEtag = enabledResponse.headers.get('etag');
+      const enabledBody = await enabledResponse.text();
+      assert.ok(enabledEtag);
+      assert.ok(!enabledBody.includes('#DESACTIVADO'));
+
+      let disabledEtag: string | undefined;
+      try {
+        await db.execute(sql`UPDATE whitelist_groups SET enabled = 0 WHERE id = 'etag-group'`);
+
+        const disabledResponse = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`, {
+          headers: { 'If-None-Match': enabledEtag },
+        });
+        assert.strictEqual(disabledResponse.status, 200);
+        disabledEtag = disabledResponse.headers.get('etag') ?? undefined;
+        assert.ok(disabledEtag);
+        assert.notStrictEqual(disabledEtag, enabledEtag);
+        assert.strictEqual(await disabledResponse.text(), '#DESACTIVADO\n');
+      } finally {
+        await db.execute(sql`UPDATE whitelist_groups SET enabled = 1 WHERE id = 'etag-group'`);
+      }
+
+      assert.ok(disabledEtag);
+      const restoredResponse = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`, {
+        headers: { 'If-None-Match': disabledEtag },
+      });
+      assert.strictEqual(restoredResponse.status, 200);
+      assert.strictEqual(restoredResponse.headers.get('etag'), enabledEtag);
+      assert.strictEqual(await restoredResponse.text(), enabledBody);
+    });
+
+    await test('should serve the other group when the classroom active group switches', async () => {
+      const secondGroupId = 'etag-group-2';
+      const secondRuleValue = `second-group-${Date.now().toString()}.example.com`;
+      await ensureWhitelistGroup(secondGroupId);
+      await db.execute(
+        sql`INSERT INTO whitelist_rules (id, group_id, type, value)
+            VALUES ('etag-group-2-rule', ${secondGroupId}, 'whitelist', ${secondRuleValue})`
+      );
+
+      const firstBody = await (
+        await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`)
+      ).text();
+      assert.ok(!firstBody.includes(secondRuleValue));
+
+      try {
+        await classroomStorage.setActiveGroup(whitelistClassroomId, secondGroupId);
+        const secondBody = await (
+          await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`)
+        ).text();
+        assert.ok(secondBody.includes(secondRuleValue));
+        assert.ok(!secondBody.includes('## BLOCKED-SUBDOMAINS'));
+
+        await classroomStorage.setActiveGroup(whitelistClassroomId, 'etag-group');
+        const restoredBody = await (
+          await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`)
+        ).text();
+        assert.strictEqual(restoredBody, firstBody);
+
+        await classroomStorage.setActiveGroup(whitelistClassroomId, secondGroupId);
+        const switchedAgain = await (
+          await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`)
+        ).text();
+        assert.strictEqual(switchedAgain, secondBody);
+      } finally {
+        await classroomStorage.setActiveGroup(whitelistClassroomId, 'etag-group');
+      }
+    });
+
+    await test('should ignore an expired group exemption and fall back to the classroom group', async () => {
+      const exemptionGroupId = 'etag-expired-exemption-group';
+      const exemptionRuleValue = `expired-exemption-${Date.now().toString()}.example.com`;
+      await ensureWhitelistGroup(exemptionGroupId);
+      await db.execute(
+        sql`INSERT INTO whitelist_rules (id, group_id, type, value)
+            VALUES ('etag-expired-exemption-rule', ${exemptionGroupId}, 'whitelist', ${exemptionRuleValue})`
+      );
+
+      const tokenHash = hashMachineToken(machineToken);
+      const machineRows = getRows<{ id: string; classroom_id: string }>(
+        await db.execute(
+          sql`SELECT id, classroom_id FROM machines WHERE download_token_hash = ${tokenHash}`
+        )
+      );
+      const machine = machineRows[0];
+      assert.ok(machine);
+
+      await db.execute(
+        sql`INSERT INTO machine_exemptions (id, machine_id, classroom_id, group_id, source, expires_at)
+            VALUES ('etag-expired-exemption', ${machine.id}, ${machine.classroom_id}, ${exemptionGroupId}, 'operational', now() - interval '1 minute')`
+      );
+
+      try {
+        const response = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+        assert.strictEqual(response.status, 200);
+        const body = await response.text();
+        assert.ok(!body.includes(exemptionRuleValue));
+        assert.ok(body.includes('## BLOCKED-SUBDOMAINS'));
+      } finally {
+        await db.execute(sql`DELETE FROM machine_exemptions WHERE id = 'etag-expired-exemption'`);
+        await db.execute(sql`DELETE FROM whitelist_groups WHERE id = ${exemptionGroupId}`);
+      }
+    });
+
+    await test('should keep the ETag formula unchanged', async () => {
+      const response = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+      assert.strictEqual(response.status, 200);
+      const etag = response.headers.get('etag');
+      assert.ok(etag);
+
+      const group = await groupsStorage.getGroupMetaById('etag-group');
+      const content = await groupsStorage.exportGroup('etag-group');
+      assert.ok(group);
+      assert.ok(content);
+      assert.strictEqual(
+        etag,
+        buildWhitelistEtag({
+          groupId: group.id,
+          updatedAt: group.updatedAt,
+          enabled: group.enabled,
+          content,
+        })
+      );
     });
 
     await test('should return fail-open for invalid token', async () => {
