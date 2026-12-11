@@ -147,7 +147,7 @@ test('watchRequirements times out without a run', async () => {
     timeoutAt: 1500,
     pollSeconds: 30,
     ghJson: fakeGh(),
-    sleep: async () => {},
+    sleep: () => Promise.resolve(),
     now: () => {
       const value = currentTime;
       currentTime += 1000;
