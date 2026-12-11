@@ -201,4 +201,40 @@ await describe('integration health report workflow', async () => {
       'A later report without firefoxRegistration must not wipe the stored value'
     );
   });
+
+  await test('two identical submits store one row and both succeed', async () => {
+    const suffix = `${Date.now().toString()}-heartbeat`;
+    const hostname = `integration-heartbeat-host-${suffix}`;
+    const machine = await provisionMachineAccess({
+      classroomName: `integration-heartbeat-room-${suffix}`,
+      groupName: `integration-heartbeat-group-${suffix}`,
+      hostname,
+    });
+
+    for (const attempt of ['first', 'second']) {
+      const response = await trpcMutate(
+        'healthReports.submit',
+        { hostname, status: 'healthy', version: '3.5' },
+        { Authorization: `Bearer ${machine.machineToken}` }
+      );
+      assert.equal(response.status, 200, `${attempt} submit should succeed`);
+      assert.deepEqual((await parseTRPC(response)).data, {
+        success: true,
+        message: 'Health report received',
+      });
+    }
+
+    const hostResponse = await trpcQuery(
+      'healthReports.getByHost',
+      { hostname: machine.machineHostname },
+      getAdminBearerAuth()
+    );
+    assert.equal(hostResponse.status, 200, 'Should fetch host reports');
+    const hostData = (await parseTRPC(hostResponse)).data as { reports: unknown[] };
+    assert.equal(
+      hostData.reports.length,
+      1,
+      'An unchanged report inside the heartbeat is not stored'
+    );
+  });
 });

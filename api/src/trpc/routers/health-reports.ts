@@ -104,7 +104,7 @@ export const healthReportsRouter = router({
     const resolvedFirefoxRegistration = input.firefoxRegistration ?? null;
 
     await healthReports.saveHealthReport(
-      machine.hostname,
+      machine,
       stripUndefined({
         status: input.status,
         dnsmasqRunning: resolvedDnsmasqRunning,
@@ -163,7 +163,11 @@ export const healthReportsRouter = router({
   }),
 
   getAlerts: adminProcedure
-    .input(z.object({ staleThreshold: z.number().default(10) }))
+    .input(
+      z.object({
+        staleThreshold: z.number().default(healthReports.HEALTH_REPORT_STALE_THRESHOLD_MINUTES),
+      })
+    )
     .query(async ({ input }) => {
       const data = await healthReports.getAllReports();
       const now = new Date();
