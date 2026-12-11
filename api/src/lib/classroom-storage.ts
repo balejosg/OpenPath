@@ -20,6 +20,7 @@ import {
 import {
   createClassroom,
   deleteClassroom,
+  deleteClassroomIfEmpty,
   getAllClassrooms,
   getClassroomById,
   getClassroomByName,
@@ -33,6 +34,8 @@ import {
   cancelMachineDecommission,
   deleteMachine,
   deleteMachineInClassroom,
+  forgetClassroomMachines,
+  requestClassroomMachinesDecommission,
   requestMachineDecommission,
   getAllMachines,
   getMachineByDownloadTokenHash,
@@ -70,9 +73,12 @@ export {
   buildMachineKey,
   cancelMachineDecommission,
   deleteMachineInClassroom,
+  forgetClassroomMachines,
+  requestClassroomMachinesDecommission,
   requestMachineDecommission,
   createClassroom,
   deleteClassroom,
+  deleteClassroomIfEmpty,
   deleteMachine,
   getAllClassrooms,
   getAllMachines,
@@ -106,6 +112,8 @@ export {
   updateClassroom,
   updateMachineLastSeen,
 };
+
+export type { DeleteClassroomOutcome } from './classroom-storage-classrooms.js';
 
 export type {
   ClassroomPolicyScope,

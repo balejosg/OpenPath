@@ -21,6 +21,7 @@ interface CalendarGroupDisplay {
 
 interface ClassroomDetailPaneProps {
   admin: boolean;
+  canDeleteClassroom?: boolean;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
   classroomConfigError: string;
@@ -69,6 +70,7 @@ type ClassroomDetailTab = 'settings' | 'machines' | 'schedule';
 
 export default function ClassroomDetailPane({
   admin,
+  canDeleteClassroom,
   allowedGroups,
   calendarGroupsForDisplay,
   classroomConfigError,
@@ -174,6 +176,7 @@ export default function ClassroomDetailPane({
         >
           <ClassroomConfigCard
             admin={admin}
+            canDelete={canDeleteClassroom ?? admin}
             allowedGroups={allowedGroups}
             classroomConfigError={classroomConfigError}
             activeGroupSelectValue={activeGroupSelectValue}

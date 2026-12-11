@@ -13,6 +13,8 @@ import { useT, type ProductT } from '../../i18n/product-i18n';
 
 interface ClassroomConfigCardProps {
   admin: boolean;
+  /** Host capabilities differ from role: wrappers may allow teachers to delete. */
+  canDelete?: boolean;
   allowedGroups: readonly GroupLike[];
   classroomConfigError: string;
   activeGroupSelectValue: string;
@@ -62,6 +64,7 @@ function renderClassroomStatus(classroom: Classroom, t: ProductT) {
 
 export default function ClassroomConfigCard({
   admin,
+  canDelete = admin,
   allowedGroups,
   classroomConfigError,
   activeGroupSelectValue,
@@ -90,7 +93,7 @@ export default function ClassroomConfigCard({
           <p className="text-slate-500 text-sm">{t('classrooms.detail.settingsStatus')}</p>
         </div>
         <div className="flex gap-2">
-          {admin && (
+          {canDelete && (
             <button
               onClick={onOpenDeleteDialog}
               className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"

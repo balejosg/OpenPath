@@ -12,7 +12,9 @@ import {
 } from './classroom-exemption-command.service.js';
 import {
   deleteMachine,
+  forgetClassroomMachines,
   registerMachine,
+  requestClassroomMachinesDecommission,
   rotateMachineToken,
 } from './classroom-machine-command.service.js';
 
@@ -23,8 +25,10 @@ export {
   deleteClassroom,
   deleteExemptionForClassroom,
   deleteMachine,
+  forgetClassroomMachines,
   listExemptionsForClassroom,
   registerMachine,
+  requestClassroomMachinesDecommission,
   rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,
@@ -37,8 +41,10 @@ export const ClassroomCommandService = {
   deleteClassroom,
   deleteExemptionForClassroom,
   deleteMachine,
+  forgetClassroomMachines,
   listExemptionsForClassroom,
   registerMachine,
+  requestClassroomMachinesDecommission,
   rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,

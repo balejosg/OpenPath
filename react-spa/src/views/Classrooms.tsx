@@ -7,6 +7,7 @@ import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomDetailPane from '../components/classrooms/ClassroomDetailPane';
 import ClassroomListPane from '../components/classrooms/ClassroomListPane';
+import DeleteClassroomDialog from '../components/classrooms/DeleteClassroomDialog';
 import EnrollClassroomModal from '../components/classrooms/EnrollClassroomModal';
 import WindowsOfflineInstallerAction from '../components/classrooms/WindowsOfflineInstallerAction';
 import NewClassroomModal from '../components/classrooms/NewClassroomModal';
@@ -19,12 +20,19 @@ interface ClassroomsProps {
   initialSelectedClassroomId?: string | null;
   onInitialSelectedClassroomIdConsumed?: () => void;
   renderWindowsInstallAction?: (classroomId: string) => React.ReactNode;
+  /**
+   * Host override for the delete entry point. Defaults to the admin role; a
+   * wrapper whose server permits teachers to delete empty classrooms can opt
+   * in without changing the dialog or API contract.
+   */
+  canDeleteClassroom?: boolean;
 }
 
 const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
   renderWindowsInstallAction,
+  canDeleteClassroom,
 }) => {
   const t = useT();
   const {
@@ -160,6 +168,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       <div className="min-w-0 flex-1 flex flex-col lg:min-h-0 lg:overflow-hidden">
         <ClassroomDetailPane
           admin={admin}
+          canDeleteClassroom={canDeleteClassroom ?? admin}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}
           classroomConfigError={classroomConfigError}
@@ -263,29 +272,19 @@ const Classrooms: React.FC<ClassroomsProps> = ({
 
       {/* Modal: Confirmar Eliminación */}
       {deleteDialog.isOpen && selectedClassroom && (
-        <DangerConfirmDialog
+        <DeleteClassroomDialog
           isOpen
-          title={t('classrooms.dialog.deleteClassroom.title')}
-          confirmLabel={t('common.delete')}
-          cancelLabel={t('common.cancel')}
-          isLoading={deleteDialog.deleting}
+          classroomName={selectedClassroom.name}
+          machineCount={selectedClassroom.computerCount}
+          isAdmin={admin}
+          deleting={deleteDialog.deleting}
+          bulkAction={deleteDialog.bulkAction}
+          errorMessage={deleteDialog.error}
           onClose={deleteDialog.close}
-          onConfirm={() => void deleteDialog.confirm()}
-        >
-          <div className="text-center">
-            <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Trash2 className="text-red-600" size={24} />
-            </div>
-            <p className="text-sm text-slate-600">
-              {t('classrooms.dialog.deleteClassroom.body', {
-                classroomName: selectedClassroom.name,
-              })}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              {t('common.dialog.destructiveActionCannotBeUndone')}
-            </p>
-          </div>
-        </DangerConfirmDialog>
+          onDelete={deleteDialog.confirm}
+          onDecommissionAll={deleteDialog.decommissionAll}
+          onForgetAll={deleteDialog.forgetAll}
+        />
       )}
 
       {/* Modal: Confirmar Eliminación de Horario */}

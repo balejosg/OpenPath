@@ -34,7 +34,9 @@ export { getClassroom, getStats, listClassrooms, listMachines } from './classroo
 export { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
 export {
   cancelMachineDecommission,
+  forgetClassroomMachines,
   forgetMachine,
+  requestClassroomMachinesDecommission,
   requestMachineDecommission,
 } from './classroom-machine-command.service.js';
 export {
@@ -59,7 +61,9 @@ import { getClassroom, getStats, listClassrooms, listMachines } from './classroo
 import { listFavoriteClassrooms, setFavoriteClassroom } from './classroom-favorites.service.js';
 import {
   cancelMachineDecommission,
+  forgetClassroomMachines,
   forgetMachine,
+  requestClassroomMachinesDecommission,
   requestMachineDecommission,
 } from './classroom-machine-command.service.js';
 import {
@@ -87,7 +91,9 @@ export default {
   deleteClassroom,
   getStats,
   deleteMachine,
+  forgetClassroomMachines,
   forgetMachine,
+  requestClassroomMachinesDecommission,
   requestMachineDecommission,
   cancelMachineDecommission,
   listMachines,

@@ -207,9 +207,13 @@ function installHookOverrides(options?: {
     deleteDialog: {
       isOpen: options?.deleteDialogOpen ?? false,
       deleting: false,
+      bulkAction: null,
+      error: null,
       open: vi.fn(),
       close: closeDeleteDialog,
       confirm: confirmDeleteDialog,
+      decommissionAll: vi.fn(),
+      forgetAll: vi.fn(),
     },
     filteredClassrooms:
       options?.isInitialLoading || options?.loadError
@@ -774,5 +778,13 @@ describe('Classrooms', () => {
     expect(
       await screen.findByText(/unrestricted browsing until a group is assigned/i)
     ).toBeInTheDocument();
+  });
+
+  it('lets the host expose the delete dialog to a non-admin user', async () => {
+    installHookOverrides({ admin: false });
+
+    renderClassrooms({ canDeleteClassroom: true });
+
+    expect(await screen.findByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
   });
 });

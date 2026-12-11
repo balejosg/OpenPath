@@ -86,6 +86,8 @@ void describe('Classroom management - machine enrollment', () => {
       'classrooms.requestMachineDecommission',
       'classrooms.cancelMachineDecommission',
       'classrooms.forgetMachine',
+      'classrooms.requestClassroomMachinesDecommission',
+      'classrooms.forgetClassroomMachines',
     ]) {
       const response = await h.trpcMutate(
         procedure,
@@ -133,5 +135,70 @@ void describe('Classroom management - machine enrollment', () => {
 
     assertStatus(await h.trpcMutate('classrooms.forgetMachine', input, admin), 200);
     assert.strictEqual(await readRow(), undefined);
+  });
+
+  void test('admin bulk-decommissions and forgets classroom machines; delete requires an empty classroom', async (): Promise<void> => {
+    const h = getHarness();
+    const classroom = await h.createClassroom({ name: uniqueClassroomName('bulk-removal') });
+    const enrollmentToken = await h.createEnrollmentToken(classroom.id);
+    const register = async (hostname: string): Promise<void> => {
+      assertStatus(
+        await h.trpcMutate(
+          'classrooms.registerMachine',
+          { hostname, classroomName: classroom.name },
+          bearerAuth(enrollmentToken)
+        ),
+        200
+      );
+    };
+    await register('pc-bulk-01');
+    await register('pc-bulk-02');
+    const admin = bearerAuth(h.adminToken);
+
+    const blockedDelete = await h.trpcMutate('classrooms.delete', { id: classroom.id }, admin);
+    assertStatus(blockedDelete, 409);
+    const blockedPayload = (await parseTRPC(blockedDelete)) as { code?: string };
+    assert.strictEqual(blockedPayload.code, 'CONFLICT');
+
+    const rows = await db.select().from(machines).where(eq(machines.classroomId, classroom.id));
+    assert.strictEqual(rows.length, 2);
+
+    const bulk = await h.trpcMutate(
+      'classrooms.requestClassroomMachinesDecommission',
+      { classroomId: classroom.id },
+      admin
+    );
+    assertStatus(bulk, 200);
+    const bulkPayload = (await parseTRPC(bulk)) as {
+      data?: { requested?: number; skipped?: number };
+    };
+    assert.deepStrictEqual(bulkPayload.data, { requested: 2, skipped: 0 });
+
+    const repeated = await h.trpcMutate(
+      'classrooms.requestClassroomMachinesDecommission',
+      { classroomId: classroom.id },
+      admin
+    );
+    assertStatus(repeated, 200);
+    assert.deepStrictEqual(((await parseTRPC(repeated)) as { data?: unknown }).data, {
+      requested: 0,
+      skipped: 2,
+    });
+
+    const forgotten = await h.trpcMutate(
+      'classrooms.forgetClassroomMachines',
+      { classroomId: classroom.id },
+      admin
+    );
+    assertStatus(forgotten, 200);
+    assert.deepStrictEqual(((await parseTRPC(forgotten)) as { data?: unknown }).data, {
+      removed: 2,
+    });
+    assert.strictEqual(
+      (await db.select().from(machines).where(eq(machines.classroomId, classroom.id))).length,
+      0
+    );
+
+    assertStatus(await h.trpcMutate('classrooms.delete', { id: classroom.id }, admin), 200);
   });
 });

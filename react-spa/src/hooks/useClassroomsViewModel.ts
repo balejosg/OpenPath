@@ -31,6 +31,8 @@ export function useClassroomsViewModel({
   const [newError, setNewError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [bulkRemoval, setBulkRemoval] = useState<'decommission' | 'forget' | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const normalizedSearchQuery = useNormalizedSearch(searchQuery);
   const admin = isAdmin();
@@ -145,16 +147,18 @@ export function useClassroomsViewModel({
   }, [newName, newGroup, refetchClassrooms, setSelectedClassroomId]);
 
   const openDeleteConfirm = useCallback(() => {
+    setDeleteError(null);
     setShowDeleteConfirm(true);
   }, []);
 
   const closeDeleteConfirm = useCallback(() => {
-    if (deleting) {
+    if (deleting || bulkRemoval !== null) {
       return;
     }
 
     setShowDeleteConfirm(false);
-  }, [deleting]);
+    setDeleteError(null);
+  }, [bulkRemoval, deleting]);
 
   const handleDeleteClassroom = useCallback(async () => {
     if (!selectedClassroom) {
@@ -163,16 +167,62 @@ export function useClassroomsViewModel({
 
     try {
       setDeleting(true);
+      setDeleteError(null);
       await trpc.classrooms.delete.mutate({ id: selectedClassroom.id });
       const updated = await refetchClassrooms();
       setSelectedClassroomId(updated[0]?.id ?? null);
       setShowDeleteConfirm(false);
     } catch (err) {
       reportError('Failed to delete classroom:', err);
+      // A machine can enroll between rendering the dialog and confirming the
+      // delete. Refreshing surfaces the new count so the dialog switches to the
+      // bulk-removal variant instead of failing silently.
+      await refetchClassrooms().catch(() => undefined);
+      setDeleteError(t('classrooms.dialog.deleteClassroom.error'));
     } finally {
       setDeleting(false);
     }
-  }, [selectedClassroom, refetchClassrooms, setSelectedClassroomId]);
+  }, [selectedClassroom, refetchClassrooms, setSelectedClassroomId, t]);
+
+  const runBulkRemoval = useCallback(
+    async (
+      action: 'decommission' | 'forget',
+      mutate: (input: { classroomId: string }) => Promise<unknown>
+    ) => {
+      if (!selectedClassroom || bulkRemoval !== null) {
+        return;
+      }
+
+      try {
+        setBulkRemoval(action);
+        setDeleteError(null);
+        await mutate({ classroomId: selectedClassroom.id });
+        await refetchClassrooms();
+        setShowDeleteConfirm(false);
+      } catch (err) {
+        reportError('Failed to remove classroom machines:', err);
+        await refetchClassrooms().catch(() => undefined);
+        setDeleteError(t('classrooms.dialog.deleteClassroom.bulkError'));
+      } finally {
+        setBulkRemoval(null);
+      }
+    },
+    [selectedClassroom, bulkRemoval, refetchClassrooms, t]
+  );
+
+  const decommissionAllMachines = useCallback(
+    () =>
+      runBulkRemoval('decommission', (input) =>
+        trpc.classrooms.requestClassroomMachinesDecommission.mutate(input)
+      ),
+    [runBulkRemoval]
+  );
+
+  const forgetAllMachines = useCallback(
+    () =>
+      runBulkRemoval('forget', (input) => trpc.classrooms.forgetClassroomMachines.mutate(input)),
+    [runBulkRemoval]
+  );
 
   return {
     admin,
@@ -207,9 +257,13 @@ export function useClassroomsViewModel({
     deleteDialog: {
       isOpen: showDeleteConfirm,
       deleting,
+      bulkAction: bulkRemoval,
+      error: deleteError,
       open: openDeleteConfirm,
       close: closeDeleteConfirm,
       confirm: handleDeleteClassroom,
+      decommissionAll: decommissionAllMachines,
+      forgetAll: forgetAllMachines,
     },
   };
 }

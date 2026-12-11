@@ -63,6 +63,17 @@ describe('ClassroomConfigCard', () => {
     expect(props.onOpenDeleteDialog).toHaveBeenCalledTimes(1);
   });
 
+  it('gates the delete button on the host capability instead of the admin role', () => {
+    const { unmount } = render(
+      <ClassroomConfigCard {...buildProps({ admin: false, canDelete: true })} />
+    );
+    expect(screen.getByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
+    unmount();
+
+    render(<ClassroomConfigCard {...buildProps({ admin: false })} />);
+    expect(screen.queryByRole('button', { name: /Delete Classroom/i })).not.toBeInTheDocument();
+  });
+
   it('shows degraded status and inline config errors', () => {
     render(
       <ClassroomConfigCard

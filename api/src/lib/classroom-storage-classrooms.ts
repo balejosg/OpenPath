@@ -2,7 +2,6 @@ import { count, eq, sql } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeCaptivePortalDomains, sanitizeSlug } from '@openpath/shared';
 import { classrooms, db, machines } from '../db/index.js';
-import { getRowCount } from './utils.js';
 import type { CreateClassroomData, UpdateClassroomData } from '../types/storage.js';
 import type {
   ClassroomStats,
@@ -143,8 +142,51 @@ export async function getCurrentGroupId(id: string): Promise<string | null> {
   return classroom.activeGroupId ?? classroom.defaultGroupId;
 }
 
+export type DeleteClassroomOutcome =
+  | { status: 'deleted' }
+  | { status: 'not_found' }
+  | { status: 'has_machines'; machineCount: number };
+
+/**
+ * Deletes a classroom only when it has no machines.
+ *
+ * The row lock on the classroom serializes against machine registration:
+ * the machines.classroom_id foreign key takes a KEY SHARE lock on the parent
+ * row, which conflicts with FOR UPDATE. A concurrent enrollment either commits
+ * before the count (and the delete reports has_machines) or waits until this
+ * transaction commits (and then fails the foreign key check because the
+ * classroom is gone). A separate pre-check without the lock would leave a
+ * window for a machine to be cascade-deleted.
+ */
+export async function deleteClassroomIfEmpty(id: string): Promise<DeleteClassroomOutcome> {
+  return await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: classrooms.id })
+      .from(classrooms)
+      .where(eq(classrooms.id, id))
+      .for('update');
+
+    if (!locked) {
+      return { status: 'not_found' };
+    }
+
+    const [machineRow] = await tx
+      .select({ count: sql<number>`COUNT(*)::int` })
+      .from(machines)
+      .where(eq(machines.classroomId, id));
+    const machineCount = machineRow?.count ?? 0;
+
+    if (machineCount > 0) {
+      return { status: 'has_machines', machineCount };
+    }
+
+    await tx.delete(classrooms).where(eq(classrooms.id, id));
+    return { status: 'deleted' };
+  });
+}
+
 export async function deleteClassroom(id: string): Promise<boolean> {
-  return getRowCount(await db.delete(classrooms).where(eq(classrooms.id, id))) > 0;
+  return (await deleteClassroomIfEmpty(id)).status === 'deleted';
 }
 
 export async function getStats(): Promise<ClassroomStats> {

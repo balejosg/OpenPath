@@ -152,6 +152,13 @@ function buildProps(overrides: Partial<React.ComponentProps<typeof ClassroomDeta
 }
 
 describe('ClassroomDetailPane', () => {
+  it('forwards the host delete capability to the settings card', () => {
+    const props = buildProps({ admin: false, canDeleteClassroom: true });
+    render(<ClassroomDetailPane {...props} />);
+
+    expect(screen.getByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
+  });
+
   it('shows the empty admin state and opens the create modal', () => {
     const props = buildProps({ selectedClassroom: null });
     render(<ClassroomDetailPane {...props} />);

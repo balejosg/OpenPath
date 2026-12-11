@@ -136,6 +136,18 @@ export const productI18nCatalogs = {
     'classrooms.dialog.replaceActiveGroup.next': 'Replace with {groupName}?',
     'classrooms.dialog.deleteClassroom.title': 'Delete Classroom',
     'classrooms.dialog.deleteClassroom.body': 'Delete {classroomName}?',
+    'classrooms.dialog.deleteClassroom.bodyWithMachines':
+      'This classroom has {count} PCs. Remove them before deleting the classroom.',
+    'classrooms.dialog.deleteClassroom.decommissionAll': 'Uninstall OpenPath from the {count} PCs',
+    'classrooms.dialog.deleteClassroom.decommissionAllHint':
+      'The PCs uninstall the agent the next time they connect. The classroom can be deleted once they confirm.',
+    'classrooms.dialog.deleteClassroom.forgetAll': 'Remove without uninstalling the {count} PCs',
+    'classrooms.dialog.deleteClassroom.forgetAllHint':
+      'Use this for formatted or lost PCs. They browse without a filter if they are still on.',
+    'classrooms.dialog.deleteClassroom.teacherWithMachines':
+      'An administrator must remove the {count} PCs before this classroom can be deleted.',
+    'classrooms.dialog.deleteClassroom.error': 'Could not delete the classroom. Try again.',
+    'classrooms.dialog.deleteClassroom.bulkError': 'Could not remove the PCs. Try again.',
     'classrooms.dialog.deleteSchedule.title': 'Delete Schedule',
     'classrooms.dialog.deleteSchedule.body': 'Delete this block ({label})?',
     'classrooms.schedule.title': 'Classroom Schedule',
@@ -958,6 +970,19 @@ export const productI18nCatalogs = {
     'classrooms.dialog.replaceActiveGroup.next': '¿Reemplazar por {groupName}?',
     'classrooms.dialog.deleteClassroom.title': 'Eliminar aula',
     'classrooms.dialog.deleteClassroom.body': '¿Eliminar {classroomName}?',
+    'classrooms.dialog.deleteClassroom.bodyWithMachines':
+      'Esta aula tiene {count} PCs. Retíralos antes de borrar el aula.',
+    'classrooms.dialog.deleteClassroom.decommissionAll': 'Desinstalar OpenPath de los {count} PCs',
+    'classrooms.dialog.deleteClassroom.decommissionAllHint':
+      'Los PCs desinstalan el agente la próxima vez que se conecten. El aula se podrá borrar cuando lo confirmen.',
+    'classrooms.dialog.deleteClassroom.forgetAll': 'Quitar sin desinstalar los {count} PCs',
+    'classrooms.dialog.deleteClassroom.forgetAllHint':
+      'Úsalo con equipos formateados o perdidos. Si siguen encendidos, navegarán sin filtro.',
+    'classrooms.dialog.deleteClassroom.teacherWithMachines':
+      'Un administrador tiene que retirar antes los {count} PCs para poder borrar el aula.',
+    'classrooms.dialog.deleteClassroom.error': 'No se pudo borrar el aula. Inténtalo de nuevo.',
+    'classrooms.dialog.deleteClassroom.bulkError':
+      'No se pudieron retirar los PCs. Inténtalo de nuevo.',
     'classrooms.dialog.deleteSchedule.title': 'Eliminar horario',
     'classrooms.dialog.deleteSchedule.body': '¿Eliminar este bloque ({label})?',
     'classrooms.schedule.title': 'Horario del aula',

@@ -9,6 +9,7 @@ import {
   teacherProcedure,
 } from '../../trpc.js';
 import {
+  classroomBulkRemovalInputSchema,
   classroomIdSchema,
   createClassroomExemptionInputSchema,
   createClassroomInputSchema,
@@ -202,6 +203,29 @@ export const classroomMutationProcedures = {
     .input(machineDecommissionInputSchema)
     .mutation(async ({ input }) => {
       const result = await ClassroomService.forgetMachine(input.machineId, input.classroomId);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  requestClassroomMachinesDecommission: adminProcedure
+    .input(classroomBulkRemovalInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomService.requestClassroomMachinesDecommission(
+        input.classroomId,
+        ctx.user.sub
+      );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  forgetClassroomMachines: adminProcedure
+    .input(classroomBulkRemovalInputSchema)
+    .mutation(async ({ input }) => {
+      const result = await ClassroomService.forgetClassroomMachines(input.classroomId);
       if (!result.ok) {
         throwClassroomServiceError(result.error);
       }

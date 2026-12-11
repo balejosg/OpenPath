@@ -114,6 +114,35 @@ export async function requestMachineDecommission(
   return { ok: true, data: { commandId: result.commandId } };
 }
 
+export async function requestClassroomMachinesDecommission(
+  classroomId: string,
+  userId: string
+): Promise<ClassroomResult<{ requested: number; skipped: number }>> {
+  const classroom = await classroomStorage.getClassroomById(classroomId);
+  if (!classroom) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+  }
+
+  const result = await classroomStorage.requestClassroomMachinesDecommission(classroomId, userId);
+  await notifyMachinesRefresh(result.hostnames);
+  return {
+    ok: true,
+    data: { requested: result.requested, skipped: result.skipped },
+  };
+}
+
+export async function forgetClassroomMachines(
+  classroomId: string
+): Promise<ClassroomResult<{ removed: number }>> {
+  const classroom = await classroomStorage.getClassroomById(classroomId);
+  if (!classroom) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+  }
+
+  const result = await classroomStorage.forgetClassroomMachines(classroomId);
+  return { ok: true, data: { removed: result.removed } };
+}
+
 export async function cancelMachineDecommission(
   machineId: string,
   classroomId: string

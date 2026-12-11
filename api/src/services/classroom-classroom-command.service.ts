@@ -134,8 +134,19 @@ export async function setClassroomActiveGroup(
 }
 
 export async function deleteClassroom(id: string): Promise<ClassroomResult<{ success: true }>> {
-  if (!(await classroomStorage.deleteClassroom(id))) {
+  const result = await classroomStorage.deleteClassroomIfEmpty(id);
+
+  if (result.status === 'not_found') {
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+  }
+  if (result.status === 'has_machines') {
+    return {
+      ok: false,
+      error: {
+        code: 'CONFLICT',
+        message: `Classroom has ${String(result.machineCount)} machines; remove them before deleting it`,
+      },
+    };
   }
 
   return { ok: true, data: { success: true } };

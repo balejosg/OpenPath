@@ -261,6 +261,52 @@ export async function requestMachineDecommission(
   return row.commandId === null ? 'not_found' : { commandId: row.commandId };
 }
 
+/**
+ * Marks every machine of the classroom that has no decommission yet. Idempotent
+ * per machine: pending, started and finally failed rows keep their original
+ * state and are counted as skipped.
+ */
+export async function requestClassroomMachinesDecommission(
+  classroomId: string,
+  userId: string
+): Promise<{ requested: number; skipped: number; hostnames: string[] }> {
+  const updated = await db
+    .update(machines)
+    .set({
+      decommissionCommandId: sql`gen_random_uuid()::text`,
+      decommissionRequestedAt: new Date(),
+      decommissionRequestedBy: userId,
+    })
+    .where(and(eq(machines.classroomId, classroomId), isNull(machines.decommissionCommandId)))
+    .returning({ hostname: machines.hostname });
+
+  const [row] = await db
+    .select({ count: sql<number>`COUNT(*)::int` })
+    .from(machines)
+    .where(eq(machines.classroomId, classroomId));
+
+  return {
+    requested: updated.length,
+    skipped: Math.max(0, (row?.count ?? 0) - updated.length),
+    hostnames: updated.map((machine) => machine.hostname),
+  };
+}
+
+/** Removes every machine row of the classroom without uninstalling the agent. */
+export async function forgetClassroomMachines(
+  classroomId: string
+): Promise<{ removed: number; hostnames: string[] }> {
+  const removed = await db
+    .delete(machines)
+    .where(eq(machines.classroomId, classroomId))
+    .returning({ hostname: machines.hostname });
+
+  return {
+    removed: removed.length,
+    hostnames: removed.map((machine) => machine.hostname),
+  };
+}
+
 /** Cancels a decommission that the agent has not started yet. */
 export async function cancelMachineDecommission(
   machineId: string,

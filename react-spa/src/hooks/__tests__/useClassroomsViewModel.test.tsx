@@ -8,6 +8,8 @@ const {
   mockListClassrooms,
   mockCreateClassroom,
   mockDeleteClassroom,
+  mockRequestClassroomMachinesDecommission,
+  mockForgetClassroomMachines,
   mockRefetchGroups,
   mockUseAllowedGroups,
   mockListFavorites,
@@ -19,6 +21,8 @@ const {
   mockListClassrooms: vi.fn(),
   mockCreateClassroom: vi.fn(),
   mockDeleteClassroom: vi.fn(),
+  mockRequestClassroomMachinesDecommission: vi.fn(),
+  mockForgetClassroomMachines: vi.fn(),
   mockRefetchGroups: vi.fn(),
   mockUseAllowedGroups: vi.fn(),
 }));
@@ -33,6 +37,12 @@ vi.mock('../../lib/trpc', () => ({
       list: { query: (): unknown => mockListClassrooms() },
       create: { mutate: (input: unknown): unknown => mockCreateClassroom(input) },
       delete: { mutate: (input: unknown): unknown => mockDeleteClassroom(input) },
+      requestClassroomMachinesDecommission: {
+        mutate: (input: unknown): unknown => mockRequestClassroomMachinesDecommission(input),
+      },
+      forgetClassroomMachines: {
+        mutate: (input: unknown): unknown => mockForgetClassroomMachines(input),
+      },
       listFavorites: { query: (): unknown => mockListFavorites() },
       setFavorite: { mutate: (input: unknown): unknown => mockSetFavorite(input) },
     },
@@ -60,6 +70,8 @@ describe('useClassroomsViewModel', () => {
     mockListFavorites.mockResolvedValue({ classroomIds: [] });
     mockCreateClassroom.mockResolvedValue({ id: 'classroom-2' });
     mockDeleteClassroom.mockResolvedValue(undefined);
+    mockRequestClassroomMachinesDecommission.mockResolvedValue({ requested: 2, skipped: 0 });
+    mockForgetClassroomMachines.mockResolvedValue({ removed: 2 });
     mockRefetchGroups.mockResolvedValue(undefined);
     mockUseAllowedGroups.mockReturnValue({
       groups: [{ id: 'group-1', name: 'grupo-1', displayName: 'Grupo 1' }],
@@ -420,5 +432,114 @@ describe('useClassroomsViewModel', () => {
       expect(result.current.selectedClassroomId).toBe('classroom-2');
       expect(result.current.deleteDialog.isOpen).toBe(false);
     });
+  });
+
+  it('keeps the delete dialog open and refreshes when a machine enrollment wins the race', async () => {
+    const room = (machineCount: number) => ({
+      id: 'classroom-1',
+      name: 'Aula 1',
+      displayName: 'Aula 1',
+      defaultGroupId: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      machineCount,
+      onlineMachineCount: 0,
+      machines: [],
+    });
+    mockListClassrooms.mockResolvedValueOnce([room(0)]).mockResolvedValueOnce([room(1)]);
+    mockDeleteClassroom.mockRejectedValueOnce(new Error('CONFLICT'));
+
+    const { result } = renderUseClassroomsViewModel();
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+
+    act(() => {
+      result.current.deleteDialog.open();
+    });
+    await act(async () => {
+      await result.current.deleteDialog.confirm();
+    });
+
+    expect(mockDeleteClassroom).toHaveBeenCalledWith({ id: 'classroom-1' });
+    await waitFor(() => {
+      expect(result.current.deleteDialog.isOpen).toBe(true);
+      expect(result.current.selectedClassroom?.computerCount).toBe(1);
+      expect(result.current.deleteDialog.error).toBe('Could not delete the classroom. Try again.');
+    });
+  });
+
+  it('bulk-decommissions every machine of the classroom and closes the dialog', async () => {
+    mockListClassrooms.mockResolvedValue([
+      {
+        id: 'classroom-1',
+        name: 'Aula 1',
+        displayName: 'Aula 1',
+        defaultGroupId: null,
+        activeGroupId: null,
+        currentGroupId: null,
+        currentGroupSource: 'none',
+        status: 'operational',
+        machineCount: 2,
+        onlineMachineCount: 0,
+        machines: [],
+      },
+    ]);
+
+    const { result } = renderUseClassroomsViewModel();
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+    act(() => {
+      result.current.deleteDialog.open();
+    });
+
+    await act(async () => {
+      await result.current.deleteDialog.decommissionAll();
+    });
+
+    expect(mockRequestClassroomMachinesDecommission).toHaveBeenCalledWith({
+      classroomId: 'classroom-1',
+    });
+    await waitFor(() => {
+      expect(result.current.deleteDialog.isOpen).toBe(false);
+    });
+  });
+
+  it('bulk-forgets every machine of the classroom and reports failures in the dialog', async () => {
+    mockListClassrooms.mockResolvedValue([
+      {
+        id: 'classroom-1',
+        name: 'Aula 1',
+        displayName: 'Aula 1',
+        defaultGroupId: null,
+        activeGroupId: null,
+        currentGroupId: null,
+        currentGroupSource: 'none',
+        status: 'operational',
+        machineCount: 2,
+        onlineMachineCount: 0,
+        machines: [],
+      },
+    ]);
+    mockForgetClassroomMachines.mockRejectedValueOnce(new Error('boom'));
+
+    const { result } = renderUseClassroomsViewModel();
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+    act(() => {
+      result.current.deleteDialog.open();
+    });
+
+    await act(async () => {
+      await result.current.deleteDialog.forgetAll();
+    });
+
+    expect(mockForgetClassroomMachines).toHaveBeenCalledWith({ classroomId: 'classroom-1' });
+    expect(result.current.deleteDialog.isOpen).toBe(true);
+    expect(result.current.deleteDialog.error).toBe('Could not remove the PCs. Try again.');
   });
 });

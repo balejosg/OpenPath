@@ -39,7 +39,7 @@
     "test:push": "tsx scripts/run-node-test-suite.ts 'tests/push-*.test.ts'",
     "test:security": "tsx scripts/run-node-test-suite.ts tests/security-headers.test.ts tests/security-authorization.test.ts tests/security-auth.test.ts tests/security-input-validation.test.ts tests/security-privacy-rate-limits.test.ts",
     "test:server": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/server-assets.test.ts tests/server-request-auth.test.ts tests/server-setup-cookie.test.ts",
-    "test:classrooms": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/classrooms-crud.test.ts tests/classrooms-machines.test.ts tests/classrooms-cleanup.test.ts tests/classrooms-favorites.test.ts",
+    "test:classrooms": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/classrooms-crud.test.ts tests/classrooms-machines.test.ts tests/classrooms-cleanup.test.ts tests/classrooms-favorites.test.ts tests/classrooms-delete-decommission.test.ts",
     "test:machines": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/machines-enrollment-routes.test.ts tests/machines-delivery-routes.test.ts tests/machines-events-routes.test.ts tests/classrooms-machine-decommission.test.ts tests/machines-decommission-routes.test.ts",
     "test:machine-auth-scope": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/machine-auth-scope-enrollment.test.ts tests/machine-auth-scope-boundaries.test.ts tests/machine-auth-scope-operational.test.ts",
     "test:token-delivery": "NODE_ENV=test node --import tsx --test --test-concurrency=1 --test-force-exit tests/token-delivery-*.test.ts",
