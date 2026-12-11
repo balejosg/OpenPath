@@ -52,6 +52,15 @@ Describe "Resolve-OpenPathAgentUpdatePostLockDecision" {
         $decision.Message | Should -Match 'already up to date after acquiring the update lock'
     }
 
+    It "accepts an empty target build from a version-only manifest" {
+        $parameters = New-DecisionArgs -PostLockConfig (New-DecisionConfig -Version '9.9.9' -Build '')
+        $parameters.TargetBuild = ''
+        $decision = Resolve-OpenPathAgentUpdatePostLockDecision @parameters
+
+        $decision.Action | Should -Be 'up-to-date'
+        $decision.CurrentVersion | Should -Be '9.9.9'
+    }
+
     It "installs when the post-lock config is older" {
         $parameters = New-DecisionArgs
         $decision = Resolve-OpenPathAgentUpdatePostLockDecision @parameters

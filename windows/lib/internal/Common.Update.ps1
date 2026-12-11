@@ -2821,9 +2821,11 @@ function Resolve-OpenPathAgentUpdatePostLockDecision {
         [object]$PostLockConfig,
 
         [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
         [string]$TargetVersion,
 
         [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
         [string]$TargetBuild,
 
         [bool]$InstallPublishedBuild,
