@@ -4435,6 +4435,15 @@ Describe "Watchdog committed update journal" {
         $global:OpenPathTestStartedTasks = @()
         $global:OpenPathTestStartFails = $false
         $global:OpenPathTestLogs = @()
+        $global:OpenPathTestFinalized = 0
+        $global:OpenPathTestFinalizedJournal = $null
+        Remove-Item Function:\Complete-OpenPathAgentUpdateFinalization -ErrorAction SilentlyContinue
+        # Existing cases assume the AgentUpdate task is runnable; the disabled
+        # cases below replace this probe with State = Disabled.
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            return $null
+        }
         function global:Enter-OpenPathAgentUpdateLock {
             param([int]$TimeoutMilliseconds)
             [pscustomobject]@{ Acquired = $global:OpenPathTestLockAcquired; Abandoned = $false; Mutex = $null }
@@ -4464,13 +4473,38 @@ Describe "Watchdog committed update journal" {
             param($State)
             return ($null -ne $State -and [string]$State.state -eq 'blocked')
         }
+        # The real helper comes from Common.Update; this Describe only
+        # dot-sources Watchdog.Runtime, so mirror its commit-evidence rule.
+        function global:Test-OpenPathAgentUpdateCommitEvidence {
+            param($Journal)
+            if (-not $Journal) { return $false }
+            if ([string]$Journal.phase -eq 'committed') { return $true }
+            $backupRoot = [string]$Journal.backupRoot
+            if ([string]::IsNullOrWhiteSpace($backupRoot)) { return $false }
+            $markerPath = Join-Path $backupRoot 'committed.marker'
+            if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) { return $false }
+            try {
+                $marker = Get-Content -LiteralPath $markerPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+                $runId = if ($Journal.PSObject.Properties['runId']) {
+                    [string]$Journal.runId
+                }
+                else {
+                    Split-Path -Path $backupRoot.TrimEnd([char[]]@('\', '/')) -Leaf
+                }
+                return ([int]$marker.schemaVersion -eq 1 -and
+                    [string]::Equals([string]$marker.runId, $runId, [System.StringComparison]::OrdinalIgnoreCase))
+            }
+            catch {
+                return $false
+            }
+        }
     }
 
     AfterEach {
-        foreach ($name in @('Enter-OpenPathAgentUpdateLock', 'Exit-OpenPathAgentUpdateLock', 'Start-ScheduledTask', 'Write-OpenPathLog', 'Read-OpenPathAgentUpdateRecoveryState', 'Test-OpenPathAgentUpdateRecoveryBlocked')) {
+        foreach ($name in @('Enter-OpenPathAgentUpdateLock', 'Exit-OpenPathAgentUpdateLock', 'Start-ScheduledTask', 'Write-OpenPathLog', 'Read-OpenPathAgentUpdateRecoveryState', 'Test-OpenPathAgentUpdateRecoveryBlocked', 'Test-OpenPathAgentUpdateCommitEvidence', 'Get-ScheduledTask', 'Complete-OpenPathAgentUpdateFinalization')) {
             Remove-Item "Function:\$name" -ErrorAction SilentlyContinue
         }
-        Remove-Variable -Scope Global -Name OpenPathTestLockAcquired, OpenPathTestLockReleases, OpenPathTestStartedTasks, OpenPathTestStartFails, OpenPathTestLogs -ErrorAction SilentlyContinue
+        Remove-Variable -Scope Global -Name OpenPathTestLockAcquired, OpenPathTestLockReleases, OpenPathTestStartedTasks, OpenPathTestStartFails, OpenPathTestLogs, OpenPathTestFinalized, OpenPathTestFinalizedJournal -ErrorAction SilentlyContinue
     }
 
     It "Starts the update task when a committed journal has not been touched for ten minutes" {
@@ -4567,6 +4601,139 @@ Describe "Watchdog committed update journal" {
         $result.RetryStarted | Should -BeFalse
         $result.ReasonCode | Should -Be 'self_update_finalization_retry_failed'
         $result.Message | Should -Match 'OpenPath-AgentUpdate'
+        $global:OpenPathTestLockReleases | Should -Be 1
+    }
+
+    It "Finishes a committed journal itself when the AgentUpdate task is disabled" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $global:OpenPathTestFinalized++
+            $global:OpenPathTestFinalizedJournal = $Journal
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeTrue
+        $result.RetryStarted | Should -BeFalse
+        $result.ReasonCode | Should -BeNullOrEmpty
+        $global:OpenPathTestFinalized | Should -Be 1
+        $global:OpenPathTestFinalizedJournal.targetVersion | Should -Be '9.9.9'
+        $global:OpenPathTestFinalizedJournal.targetBuild | Should -Be 'build-new'
+        @($global:OpenPathTestStartedTasks).Count | Should -Be 0
+        $global:OpenPathTestLockReleases | Should -Be 1
+    }
+
+    It "Does nothing when the journal disappeared while waiting for the lock" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        $journalPath = Join-Path $root 'data/agent-update/update-journal.json'
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $global:OpenPathTestFinalized++
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+        function global:Enter-OpenPathAgentUpdateLock {
+            param([int]$TimeoutMilliseconds)
+            Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+            [pscustomobject]@{ Acquired = $true; Abandoned = $false; Mutex = $null }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeFalse
+        $result.RetryStarted | Should -BeFalse
+        $global:OpenPathTestFinalized | Should -Be 0
+        @($global:OpenPathTestStartedTasks).Count | Should -Be 0
+        $global:OpenPathTestLockReleases | Should -Be 1
+    }
+
+    It "Starts the update task when the AgentUpdate task is enabled" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Ready'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $global:OpenPathTestFinalized++
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.RetryStarted | Should -BeTrue
+        $result.Finalized | Should -BeFalse
+        $global:OpenPathTestFinalized | Should -Be 0
+        $global:OpenPathTestStartedTasks | Should -Contain 'OpenPath-AgentUpdate'
+        $global:OpenPathTestLockReleases | Should -Be 1
+    }
+
+    It "Does not finalize a disabled task while another updater holds the lock" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        $global:OpenPathTestLockAcquired = $false
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            $global:OpenPathTestFinalized++
+            [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeFalse
+        $result.RetryStarted | Should -BeFalse
+        $global:OpenPathTestFinalized | Should -Be 0
+        @($global:OpenPathTestStartedTasks).Count | Should -Be 0
+        $global:OpenPathTestLockReleases | Should -Be 0
+    }
+
+    It "Reports a stable code when the disabled task cannot be finalized here" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeFalse
+        $result.RetryStarted | Should -BeFalse
+        $result.ReasonCode | Should -Be 'self_update_finalization_task_disabled'
+        $result.Message | Should -Match 'OpenPath-AgentUpdate'
+        @($global:OpenPathTestStartedTasks).Count | Should -Be 0
+        $global:OpenPathTestLockReleases | Should -Be 1
+    }
+
+    It "Reports a finalization failure from the disabled task path and keeps the journal" {
+        $root = New-WatchdogJournalRoot -Phase 'committed' -UpdatedAt ([DateTimeOffset]::UtcNow.AddMinutes(-11))
+        function global:Get-ScheduledTask {
+            param($TaskName, $ErrorAction)
+            [pscustomobject]@{ TaskName = $TaskName; State = 'Disabled'; Settings = [pscustomobject]@{ Enabled = $true } }
+        }
+        function global:Complete-OpenPathAgentUpdateFinalization {
+            param($OpenPathRoot, $Journal)
+            [pscustomobject]@{ Success = $false; Message = 'target hash mismatch'; FailureCode = 'hash_mismatch' }
+        }
+
+        $result = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $root
+
+        $result.Finalized | Should -BeFalse
+        $result.RetryStarted | Should -BeFalse
+        $result.ReasonCode | Should -Be 'self_update_finalization_failed'
+        $result.Message | Should -Match 'target hash mismatch'
+        Test-Path -LiteralPath (Join-Path $root 'data/agent-update/update-journal.json') | Should -BeTrue
         $global:OpenPathTestLockReleases | Should -Be 1
     }
 

@@ -1163,15 +1163,18 @@ function Invoke-OpenPathWatchdogAppControlHealth {
 function Invoke-OpenPathWatchdogPendingUpdateFinalization {
     <#
     .SYNOPSIS
-        Starts the updater when a committed journal has stopped making progress
+        Finishes a committed journal, or starts the updater that owns it
     .DESCRIPTION
-        Finalization re-registers the scheduled tasks, including this watchdog,
-        so it must run in the AgentUpdate task process, never in the watchdog.
-        A committed journal is retried after ten minutes while it has fewer
-        than three finalization attempts; from the third attempt on it is
-        retried once a day. A free update lock means the update task should
-        finish it. A start failure is reported with one stable reason code and
-        no fallback route.
+        Finalization re-registers the scheduled tasks, including this watchdog.
+        Normally it runs in the AgentUpdate task process. When an operator has
+        disabled that task (for example, updates arrive over SSE), the watchdog
+        runs the same Complete-OpenPathAgentUpdateFinalization path itself under
+        the shared update lock, so a committed journal does not wait for an SSE
+        reconnect. The task state is only read, never enabled or changed. A
+        committed journal is retried after ten minutes while it has fewer than
+        three finalization attempts; from the third attempt on it is retried
+        once a day. A free update lock means the update task should finish it.
+        A start or finalization failure is reported with one stable reason code.
     #>
     param(
         [Parameter(Mandatory = $true)][string]$OpenPathRoot,
@@ -1184,6 +1187,7 @@ function Invoke-OpenPathWatchdogPendingUpdateFinalization {
     $result = [PSCustomObject]@{
         JournalPresent = $false
         RetryStarted   = $false
+        Finalized      = $false
         ReasonCode     = ''
         Message        = ''
     }
@@ -1290,6 +1294,89 @@ function Invoke-OpenPathWatchdogPendingUpdateFinalization {
     }
 
     try {
+        # Another process may have finished or replaced the journal while this
+        # pass waited for the lock. Re-read it under the lock and finalize only
+        # a journal that still has commit evidence.
+        $journal = $null
+        if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
+            try {
+                $journal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+            }
+            catch {
+                $journal = $null
+            }
+        }
+        $journalStillCommitted = $false
+        if ($journal) {
+            if (Get-Command -Name 'Test-OpenPathAgentUpdateCommitEvidence' -ErrorAction SilentlyContinue) {
+                $journalStillCommitted = [bool](Test-OpenPathAgentUpdateCommitEvidence -Journal $journal)
+            }
+            else {
+                $journalStillCommitted = ([string]$journal.phase -eq 'committed')
+            }
+        }
+        if (-not $journalStillCommitted) {
+            return $result
+        }
+
+        # An operator may disable the AgentUpdate task while updates arrive
+        # over SSE. Starting a disabled task fails on every pass, so read its
+        # state (never change it) and run the same finalization helper here when
+        # that is the case. Holding the lock is safe: the helper does not take
+        # it again, and it is reentrant in this same thread anyway.
+        $taskDisabled = $false
+        if (Get-Command -Name 'Get-ScheduledTask' -ErrorAction SilentlyContinue) {
+            $task = $null
+            try {
+                $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            }
+            catch {
+                $task = $null
+            }
+            if ($task) {
+                $taskState = if ($task.PSObject.Properties['State']) { [string]$task.State } else { '' }
+                $taskEnabled = $true
+                if ($task.PSObject.Properties['Enabled']) {
+                    $taskEnabled = [bool]$task.Enabled
+                }
+                if ($task.PSObject.Properties['Settings'] -and
+                    $task.Settings -and
+                    $task.Settings.PSObject.Properties['Enabled']) {
+                    $taskEnabled = $taskEnabled -and [bool]$task.Settings.Enabled
+                }
+                $taskDisabled = ($taskState -eq 'Disabled' -or -not $taskEnabled)
+            }
+        }
+
+        if ($taskDisabled) {
+            if (-not (Get-Command -Name 'Complete-OpenPathAgentUpdateFinalization' -ErrorAction SilentlyContinue)) {
+                $result.ReasonCode = 'self_update_finalization_task_disabled'
+                $result.Message = "The $taskName task is disabled and this process cannot finish the committed update"
+                return $result
+            }
+            try {
+                $finalization = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $OpenPathRoot -Journal $journal
+            }
+            catch {
+                $result.ReasonCode = 'self_update_finalization_failed'
+                $result.Message = "The disabled $taskName task left finalization to the watchdog, which failed: $_"
+                return $result
+            }
+            if (-not $finalization -or -not $finalization.Success) {
+                $detail = if ($finalization -and $finalization.Message) {
+                    [string]$finalization.Message
+                }
+                else {
+                    'finalization did not report success'
+                }
+                $result.ReasonCode = 'self_update_finalization_failed'
+                $result.Message = "The disabled $taskName task left finalization to the watchdog, which failed: $detail"
+                return $result
+            }
+            $result.Finalized = $true
+            return $result
+        }
+
         Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
         $result.RetryStarted = $true
         return $result
@@ -2325,12 +2412,16 @@ function Invoke-OpenPathWatchdogIntegrityStage {
                 Write-OpenPathLog "Watchdog: agent update journal present, integrity check deferred to recovery" -Level WARN
 
                 # A committed journal belongs to the updater process, which must
-                # re-register this watchdog task itself. Only start that process;
-                # never run finalization here.
+                # re-register this watchdog task itself. Start that process; if
+                # an operator disabled the AgentUpdate task, the helper runs the
+                # same finalization path here under the shared update lock.
                 try {
                     $pendingFinalization = Invoke-OpenPathWatchdogPendingUpdateFinalization -OpenPathRoot $OpenPathRoot
                     if ($pendingFinalization.RetryStarted) {
                         Write-OpenPathLog 'Watchdog: started the update task to finish the committed update' -Level WARN
+                    }
+                    elseif ($pendingFinalization.Finalized) {
+                        Write-OpenPathLog 'Watchdog: finished the committed update itself because the AgentUpdate task is disabled' -Level WARN
                     }
                     elseif ($pendingFinalization.ReasonCode) {
                         & $addReasonCode ([string]$pendingFinalization.ReasonCode)
