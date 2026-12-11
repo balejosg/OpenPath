@@ -104,6 +104,25 @@ await describe('group whitelist snapshot', async () => {
     assert.strictEqual(renderGroupWhitelist(renderInput(RENDER_RULES, false)), '#DESACTIVADO\n');
   });
 
+  await test('fingerprint does not depend on rule insertion order', async () => {
+    const rules: readonly TestRule[] = [
+      { id: 'order-a', type: 'whitelist', value: 'order-a.example.com' },
+      { id: 'order-b', type: 'blocked_subdomain', value: 'order-b.example.com' },
+      { id: 'order-c', type: 'blocked_path', value: 'order-c.example.com/path' },
+    ];
+    await createGroup('snapshot-order-1', rules);
+    const reversedRules = [...rules]
+      .reverse()
+      .map((rule, index) => ({ ...rule, id: `order-reversed-${String(index)}` }));
+    await createGroup('snapshot-order-2', reversedRules);
+
+    const first = await readGroupWhitelistVersion('snapshot-order-1');
+    const second = await readGroupWhitelistVersion('snapshot-order-2');
+    assert.ok(first);
+    assert.ok(second);
+    assert.strictEqual(second.rulesFingerprint, first.rulesFingerprint);
+  });
+
   await test('fingerprint changes with every content change', async () => {
     await createGroup('snapshot-fingerprint', [
       { id: 'fp-w', type: 'whitelist', value: 'base-whitelist.example.com' },
@@ -167,6 +186,43 @@ await describe('group whitelist snapshot', async () => {
     assert.strictEqual(afterDisabledAdd.rulesFingerprint, afterValueChange.rulesFingerprint);
   });
 
+  await test('fingerprint changes when a rule type changes without changing its value', async () => {
+    await createGroup('snapshot-type-change', [
+      { id: 'type-change-w', type: 'whitelist', value: 'same-value.example.com' },
+    ]);
+
+    const baseline = await readGroupWhitelistVersion('snapshot-type-change');
+    assert.ok(baseline);
+
+    await db
+      .update(whitelistRules)
+      .set({ type: 'blocked_subdomain' })
+      .where(eq(whitelistRules.id, 'type-change-w'));
+
+    const afterTypeChange = await readGroupWhitelistVersion('snapshot-type-change');
+    assert.ok(afterTypeChange);
+    assert.notStrictEqual(afterTypeChange.rulesFingerprint, baseline.rulesFingerprint);
+  });
+
+  await test('fingerprint changes when replacing one rule with another', async () => {
+    await createGroup('snapshot-swap', [
+      { id: 'swap-a', type: 'whitelist', value: 'swap-a.example.com' },
+      { id: 'swap-b', type: 'whitelist', value: 'swap-b.example.com' },
+    ]);
+
+    const baseline = await readGroupWhitelistVersion('snapshot-swap');
+    assert.ok(baseline);
+
+    await db.execute(sql`DELETE FROM whitelist_rules WHERE id = 'swap-b'`);
+    await db.execute(
+      sql`INSERT INTO whitelist_rules (id, group_id, type, value) VALUES ('swap-c', 'snapshot-swap', 'whitelist', 'swap-c.example.com')`
+    );
+
+    const afterSwap = await readGroupWhitelistVersion('snapshot-swap');
+    assert.ok(afterSwap);
+    assert.notStrictEqual(afterSwap.rulesFingerprint, baseline.rulesFingerprint);
+  });
+
   await test('empty group has a fixed fingerprint and hits on the second read', async () => {
     await createGroup('snapshot-empty');
 
@@ -179,11 +235,11 @@ await describe('group whitelist snapshot', async () => {
     assert.strictEqual(first.etag, second.etag);
 
     const version = await readGroupWhitelistVersion('snapshot-empty');
+    const secondVersion = await readGroupWhitelistVersion('snapshot-empty');
     assert.ok(version);
-    assert.strictEqual(
-      version.rulesFingerprint,
-      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
-    );
+    assert.ok(secondVersion);
+    assert.strictEqual(version.rulesFingerprint, '0:0:0');
+    assert.strictEqual(secondVersion.rulesFingerprint, version.rulesFingerprint);
 
     const stats = getGroupWhitelistCacheStats();
     assert.strictEqual(stats.fills, 1);

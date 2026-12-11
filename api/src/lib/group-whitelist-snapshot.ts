@@ -35,22 +35,25 @@ const GROUP_WHITELIST_CACHE_MAX = ((): number => {
 })();
 
 /**
- * sha256 over the enabled rules (type + value) of the group, ordered by
- * (type, value). Length prefixes make the encoding unambiguous even when a
- * value contains the separators. This same fragment is used by the version
- * read and the fill read; if they diverged, the cache would never hit.
+ * Unordered fingerprint of the enabled rules of the group: rule count plus two
+ * seeded sums of per-rule hashes. Sorting inside string_agg cost 4.2-5.4 ms
+ * per query for 2,000 rules with the en_US collation; this form measured
+ * 0.7-0.8 ms. It hashes each (type, value) pair independently, so row order
+ * cannot change the result.
+ *
+ * `type` is a fixed enum whose values never contain chr(31), so it needs no
+ * length prefix before the separator; the first chr(31) always ends the type.
+ * A hash-sum collision can only be produced by someone who already edits that
+ * group's rules, and it only affects that group.
+ *
+ * This same fragment is used by the version read and the fill read; if they
+ * diverged, the cache would never hit.
  */
 const rulesFingerprintSql = sql`(
-  SELECT encode(
-    sha256(convert_to(
-      COALESCE(string_agg(
-        length(r.type)::text || ':' || r.type || length(r.value)::text || ':' || r.value,
-        '|' ORDER BY r.type, r.value
-      ), ''),
-      'UTF8'
-    )),
-    'hex'
-  )
+  SELECT
+    COALESCE(count(*), 0)::text || ':' ||
+    COALESCE(sum(hashtextextended(r.type || chr(31) || r.value, 0)), 0)::text || ':' ||
+    COALESCE(sum(hashtextextended(r.type || chr(31) || r.value, 1)), 0)::text
   FROM whitelist_rules r
   WHERE r.group_id = g.id AND r.enabled = 1
 )`;
