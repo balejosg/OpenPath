@@ -9,7 +9,7 @@ import { isAgentReleaseTokenAuthorized } from './lib/agent-release-auth.js';
 import { requestIdMiddleware } from './lib/error-tracking.js';
 import { logger } from './lib/logger.js';
 import { isCookieAuthenticatedMutation, isTrustedCsrfOrigin } from './lib/server-request-auth.js';
-import { shouldBypassCompression } from './app-bootstrap-helpers.js';
+import { shouldBypassCompression, shouldForceCompression } from './app-bootstrap-helpers.js';
 
 export function getTrustedBrowserOrigins(runtimeConfig: Config): string[] {
   return [
@@ -60,6 +60,9 @@ export function registerAppMiddleware(
       filter: (req, res) => {
         if (shouldBypassCompression(req.path)) {
           return false;
+        }
+        if (shouldForceCompression(req.path)) {
+          return true;
         }
 
         return compression.filter(req, res);

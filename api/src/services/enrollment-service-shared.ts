@@ -121,7 +121,11 @@ if ($manifest.bundle) {
         $bundleUrl = "$ApiUrl$bundleUrl"
     }
 
-    Invoke-WebRequest -Uri $bundleUrl -Headers $Headers -OutFile $bundlePath -UseBasicParsing
+    # Ask for gzip explicitly: Windows PowerShell 5.1 never does, yet it
+    # decompresses the answer before -OutFile writes the hashed zip.
+    $bundleHeaders = $Headers.Clone()
+    $bundleHeaders['Accept-Encoding'] = 'gzip'
+    Invoke-WebRequest -Uri $bundleUrl -Headers $bundleHeaders -OutFile $bundlePath -UseBasicParsing
 
     if ($manifest.bundle.sha256) {
         $expectedBundleHash = ([string]$manifest.bundle.sha256).ToLowerInvariant()

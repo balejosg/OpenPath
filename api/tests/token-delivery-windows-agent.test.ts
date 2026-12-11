@@ -135,10 +135,13 @@ void describe('Windows agent delivery', { timeout: 30000 }, async () => {
       assert.strictEqual(manifest.bundle.fileCount, manifest.files.length);
 
       const bundleResponse = await fetch(`${harness.apiUrl}${manifest.bundle.url}`, {
-        headers: { Authorization: `Bearer ${machineToken}` },
+        headers: { Authorization: `Bearer ${machineToken}`, 'Accept-Encoding': 'gzip' },
       });
       assert.strictEqual(bundleResponse.status, 200);
       assert.match(bundleResponse.headers.get('content-type') ?? '', /application\/zip/);
+      // The stored zip is gzipped on the wire; fetch decompresses it, so the
+      // bytes below are still the zip the manifest hash covers.
+      assert.strictEqual(bundleResponse.headers.get('content-encoding'), 'gzip');
       assert.strictEqual(bundleResponse.headers.get('etag'), `"${manifest.bundle.sha256}"`);
 
       const bundleBytes = Buffer.from(await bundleResponse.arrayBuffer());

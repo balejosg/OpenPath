@@ -21,6 +21,15 @@ void test('disables compression only for machine event streams', async () => {
   assert.equal(shouldBypassCompression('/health'), false);
 });
 
+void test('forces compression only for the windows agent bundles', async () => {
+  const { shouldForceCompression } = await import('../src/app-bootstrap-helpers.js');
+
+  assert.equal(shouldForceCompression('/api/agent/windows/bundle.zip'), true);
+  assert.equal(shouldForceCompression('/api/agent/windows/bootstrap/bundle.zip'), true);
+  assert.equal(shouldForceCompression('/api/agent/windows/manifest'), false);
+  assert.equal(shouldForceCompression('/api/machines/events'), false);
+});
+
 void test('serves the spa fallback only for non-api urls', async () => {
   const { shouldServeSpaFallback } = await import('../src/app-bootstrap-helpers.js');
 

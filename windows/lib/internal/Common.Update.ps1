@@ -3360,9 +3360,18 @@ function Invoke-OpenPathAgentSelfUpdate {
                 $bundleUrl = Get-OpenPathAgentUpdateBundleUri -Manifest $manifest -ApiBaseUrl $apiBaseUrl -TargetBuild $targetBuild
                 $bundlePath = Join-Path $stagingRoot 'agent-bundle.zip'
                 $bundleDownloaded = $false
+                # Windows PowerShell 5.1 Invoke-WebRequest never asks for gzip on
+                # its own but does decompress a gzip answer, so -OutFile still
+                # writes the zip the manifest hash covers. The stored zip shrinks
+                # about 4x on the wire.
+                $bundleHeaders = @{}
+                foreach ($headerName in $headers.Keys) {
+                    $bundleHeaders[$headerName] = $headers[$headerName]
+                }
+                $bundleHeaders['Accept-Encoding'] = 'gzip'
                 try {
                     Invoke-OpenPathAgentUpdateWithRetry -Description 'agent bundle download' -Action {
-                        Invoke-WebRequest -Uri $bundleUrl -Method Get -Headers $headers -OutFile $bundlePath -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
+                        Invoke-WebRequest -Uri $bundleUrl -Method Get -Headers $bundleHeaders -OutFile $bundlePath -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
                     }
                     $bundleDownloaded = $true
                 }

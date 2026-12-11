@@ -29,6 +29,9 @@ const WINDOWS_AGENT_BOOTSTRAP_ROOT_FILES = [
   'Rotate-Token.ps1',
 ] as const;
 const FIREFOX_EXTENSION_DIRECTORIES = ['dist', 'popup', 'icons', 'blocked', 'native'] as const;
+// Source maps and type declarations are built by-products the endpoint never
+// loads; shipping them only grows every agent download.
+const FIREFOX_EXTENSION_EXCLUDED_FILES = /\.(map|d\.ts)$/i;
 
 function listFilesRecursively(directoryPath: string): string[] {
   if (!fs.existsSync(directoryPath)) {
@@ -92,10 +95,14 @@ export function buildWindowsAgentFileManifest(options?: {
   const addManifestDirectory = (
     sourceRoot: string,
     targetRoot: string,
-    allowedExtensions?: RegExp
+    allowedExtensions?: RegExp,
+    excludedFiles?: RegExp
   ): void => {
     for (const absolutePath of listFilesRecursively(sourceRoot)) {
       if (allowedExtensions && !allowedExtensions.exec(absolutePath)) {
+        continue;
+      }
+      if (excludedFiles?.exec(absolutePath)) {
         continue;
       }
 
@@ -143,7 +150,9 @@ export function buildWindowsAgentFileManifest(options?: {
   for (const relativeDirectory of FIREFOX_EXTENSION_DIRECTORIES) {
     addManifestDirectory(
       path.join(roots.firefoxExtensionRoot, relativeDirectory),
-      path.posix.join('browser-extension/firefox', relativeDirectory)
+      path.posix.join('browser-extension/firefox', relativeDirectory),
+      undefined,
+      FIREFOX_EXTENSION_EXCLUDED_FILES
     );
   }
   addManifestFile(

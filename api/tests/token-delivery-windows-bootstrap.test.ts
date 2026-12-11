@@ -120,12 +120,13 @@ void describe('Windows bootstrap delivery', { timeout: 30000 }, async () => {
       const bundleResponse = await fetch(
         `${harness.apiUrl}/api/agent/windows/bootstrap/bundle.zip`,
         {
-          headers: { Authorization: `Bearer ${enrollmentToken}` },
+          headers: { Authorization: `Bearer ${enrollmentToken}`, 'Accept-Encoding': 'gzip' },
         }
       );
 
       assert.strictEqual(bundleResponse.status, 200);
       assert.match(bundleResponse.headers.get('content-type') ?? '', /application\/zip/);
+      assert.strictEqual(bundleResponse.headers.get('content-encoding'), 'gzip');
       const bundleBytes = Buffer.from(await bundleResponse.arrayBuffer());
       assert.equal(bundleBytes.subarray(0, 2).toString('utf8'), 'PK');
       const bundleText = bundleBytes.toString('latin1');

@@ -5753,6 +5753,7 @@ Describe "Self-update zip bundle" {
                 param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
                 $script:Captured.Requests += $Uri
                 if ($Uri -match 'bundle\.zip') {
+                    $script:Captured.BundleHeaders = $Headers
                     Microsoft.PowerShell.Management\Copy-Item -LiteralPath $script:TestBundlePath -Destination $OutFile -Force
                     return
                 }
@@ -5780,6 +5781,8 @@ Describe "Self-update zip bundle" {
             $result.Updated | Should -BeTrue
             $script:Captured.Requests.Count | Should -Be 1
             $script:Captured.Requests[0] | Should -Match ([regex]::Escape('/api/agent/windows/bundle.zip?build=build-bundle'))
+            $script:Captured.BundleHeaders['Accept-Encoding'] | Should -Be 'gzip'
+            $script:Captured.BundleHeaders['Authorization'] | Should -Be 'Bearer token'
             (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim() | Should -Be 'Write-Output "new"'
             (Get-Content -LiteralPath (Join-Path $Root 'lib/new.ps1') -Raw).Trim() | Should -Be 'Write-Output "brand-new"'
         }
