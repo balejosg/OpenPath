@@ -599,8 +599,12 @@ Describe "Watchdog check stages" {
             try {
                 $enabled = Invoke-OpenPathWatchdogSmartAppControlStage -Config ([pscustomobject]@{ enableNonAdminAppControl = $true })
                 $disabled = Invoke-OpenPathWatchdogSmartAppControlStage -Config ([pscustomobject]@{ enableNonAdminAppControl = $false })
+                $missing = Invoke-OpenPathWatchdogSmartAppControlStage -Config ([pscustomobject]@{})
+                $nullConfig = Invoke-OpenPathWatchdogSmartAppControlStage -Config $null
 
                 $enabled.ReasonCodes | Should -Contain 'smart_app_control_enforced'
+                $missing.ReasonCodes | Should -Contain 'smart_app_control_enforced'
+                $nullConfig.ReasonCodes | Should -Contain 'smart_app_control_enforced'
                 @($disabled.ReasonCodes).Count | Should -Be 0
             }
             finally {

@@ -263,18 +263,52 @@ Describe "Watchdog Script" {
             )
         }
 
-        It "Reapplies AppControl with approved student browsers from config" {
+        It "Repairs AppControl with the intent's mode, browsers, profile and catalog" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
-            $content = Get-Content $helperPath -Raw
+            . $helperPath
 
-            Assert-ContentContainsAll -Content $content -Needles @(
-                '$approvedStudentBrowsers = @(''Firefox'')',
-                '$Config.PSObject.Properties[''approvedStudentBrowsers'']',
-                '$approvedStudentBrowsers = @($Config.approvedStudentBrowsers)',
-                'Get-OpenPathAppControlHealthFromConfig -Config $Config -OpenPathRoot $OpenPathRoot',
-                '-ApprovedBrowsers $approvedStudentBrowsers',
-                'Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers'
-            )
+            $global:opRepairArguments = $null
+            function global:Write-OpenPathLog {}
+            function global:Get-LocalGroup { param([string]$Name) [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
+            function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+            function global:Get-OpenPathNonAdminAppControlHealth {
+                [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') }
+            }
+            function global:Set-OpenPathNonAdminAppControl {
+                param($OpenPathRoot, $Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog)
+                $global:opRepairArguments = [pscustomobject]@{
+                    Mode     = $Mode
+                    Browsers = @($ApprovedBrowsers)
+                    Profile  = $Profile
+                    Catalog  = $ApplicationCatalog
+                }
+                return $false
+            }
+
+            try {
+                $catalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
+                $config = [pscustomobject]@{
+                    enableNonAdminAppControl   = $true
+                    nonAdminAppControlMode     = 'AuditOnly'
+                    approvedStudentBrowsers    = @('Firefox', 'Edge')
+                    appControlProfile          = 'StrictApplicationAllowlist'
+                    approvedApplicationCatalog = $catalog
+                    appControlCommitState      = 'committed'
+                    activeAppControlProfile    = 'StrictApplicationAllowlist'
+                }
+
+                $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+                $global:opRepairArguments.Mode | Should -Be 'AuditOnly'
+                @($global:opRepairArguments.Browsers) | Should -Be @('Firefox', 'Edge')
+                $global:opRepairArguments.Profile | Should -Be 'StrictApplicationAllowlist'
+                $global:opRepairArguments.Catalog | Should -Be $catalog
+                $result.Issues | Should -Contain 'AppControl repair failed; policy is not active in AuditOnly mode'
+            }
+            finally {
+                Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Variable -Name opRepairArguments -Scope Global -ErrorAction SilentlyContinue
+            }
         }
 
         It "Emits health issues and does not swallow failure when Set-OpenPathNonAdminAppControl returns false" {
@@ -972,6 +1006,18 @@ Describe "Watchdog Script" {
             function global:Reset-WatchdogFailCount { return 0 }
             function global:Write-OpenPathLog {}
 
+            $global:opWatchdogCommitCalls = 0
+            function global:Set-OpenPathAppControlCommittedConfig {
+                param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+                $global:opWatchdogCommitCalls++
+                if ($Config) {
+                    if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                    else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                    if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                    else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+                }
+            }
+
             try {
                 $configObj = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
                 $checkResult = Invoke-OpenPathWatchdogChecks `
@@ -981,15 +1027,16 @@ Describe "Watchdog Script" {
                     -OpenPathRoot $testRoot `
                     -StaleFailsafeStatePath (Join-Path $testRoot 'data\stale-failsafe-state.json')
 
-                $savedConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-                $savedConfig.appControlCommitState | Should -Be 'committed'
-                $savedConfig.installState | Should -Be 'installing'
+                $configObj.appControlCommitState | Should -Be 'committed'
+                $configObj.installState | Should -Be 'installing'
+                $global:opWatchdogCommitCalls | Should -Be 1
 
                 $checkResult.Issues | Should -Contain 'Installation incomplete (state: installing)'
             }
             finally {
                 Remove-Item Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Test-OpenPathNonAdminAppControlActive -ErrorAction SilentlyContinue
-                Remove-Item Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Item Function:\Set-OpenPathNonAdminAppControl, Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+                Remove-Variable -Name opWatchdogCommitCalls -Scope Global -ErrorAction SilentlyContinue
                 Remove-Item Function:\Test-OpenPathCaptivePortalModeActive, Function:\Test-OpenPathCaptivePortalState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathConfiguredCaptivePortalDomains, Function:\Test-OpenPathIntegrity -ErrorAction SilentlyContinue
                 Remove-Item Function:\Test-OpenPathStudentEgressFloorDrift, Function:\Test-OpenPathRuntimeDependencyQueue -ErrorAction SilentlyContinue
@@ -1096,6 +1143,18 @@ Describe "Watchdog Script" {
             function global:Test-OpenPathPolicyFailOpenMarker { return [pscustomobject]@{ FailOpenActive = $false } }
             function global:Write-OpenPathLog {}
 
+            $global:opWatchdogCommitCalls = 0
+            function global:Set-OpenPathAppControlCommittedConfig {
+                param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+                $global:opWatchdogCommitCalls++
+                if ($Config) {
+                    if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                    else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                    if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                    else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+                }
+            }
+
             try {
                 $configObj = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
                 $checkResult = Invoke-OpenPathWatchdogChecks `
@@ -1105,12 +1164,14 @@ Describe "Watchdog Script" {
                     -OpenPathRoot $testRoot `
                     -StaleFailsafeStatePath (Join-Path $testRoot 'data\stale-failsafe-state.json')
 
-                $savedConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-                $savedConfig.appControlCommitState | Should -Be 'committed'
-                $savedConfig.PSObject.Properties['installState'] | Should -BeNullOrEmpty
+                $configObj.appControlCommitState | Should -Be 'committed'
+                $configObj.PSObject.Properties['installState'] | Should -BeNullOrEmpty
+                $global:opWatchdogCommitCalls | Should -Be 1
             }
             finally {
                 Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Test-OpenPathNonAdminAppControlActive -ErrorAction SilentlyContinue
+                Remove-Item Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+                Remove-Variable -Name opWatchdogCommitCalls -Scope Global -ErrorAction SilentlyContinue
                 Remove-Item Function:\Test-OpenPathCaptivePortalModeActive, Function:\Test-OpenPathCaptivePortalState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathConfiguredCaptivePortalDomains, Function:\Test-OpenPathIntegrity -ErrorAction SilentlyContinue
                 Remove-Item Function:\Test-OpenPathStudentEgressFloorDrift, Function:\Test-OpenPathRuntimeDependencyQueue -ErrorAction SilentlyContinue
@@ -3851,6 +3912,18 @@ Describe "AppControl and watchdog health contract" {
         function global:Reset-WatchdogFailCount { return 0 }
         function global:Write-OpenPathLog {}
 
+        $global:opWatchdogCommitCalls = 0
+        function global:Set-OpenPathAppControlCommittedConfig {
+            param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+            $global:opWatchdogCommitCalls++
+            if ($Config) {
+                if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+            }
+        }
+
         try {
             $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
             $result = Invoke-OpenPathWatchdogChecks `
@@ -3860,15 +3933,16 @@ Describe "AppControl and watchdog health contract" {
                 -OpenPathRoot $testRoot `
                 -StaleFailsafeStatePath (Join-Path $testRoot 'data\stale-failsafe-state.json')
 
-            $savedConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-            $savedConfig.appControlCommitState | Should -Be 'committed'
-            $savedConfig.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+            $config.appControlCommitState | Should -Be 'committed'
+            $config.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+            $global:opWatchdogCommitCalls | Should -Be 1
             $result.ReasonCodes | Should -Not -Contain 'appcontrol_uncommitted'
             $result.ReasonCodes | Should -Not -Contain 'appcontrol_profile_mismatch'
         }
         finally {
             Remove-Item Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup -ErrorAction SilentlyContinue
-            Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl, Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+            Remove-Variable -Name opWatchdogCommitCalls -Scope Global -ErrorAction SilentlyContinue
             Remove-Item Function:\Test-OpenPathCaptivePortalModeActive, Function:\Test-OpenPathCaptivePortalState -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-OpenPathConfiguredCaptivePortalDomains, Function:\Test-OpenPathIntegrity -ErrorAction SilentlyContinue
             Remove-Item Function:\Test-OpenPathStudentEgressFloorDrift, Function:\Test-OpenPathRuntimeDependencyQueue -ErrorAction SilentlyContinue
@@ -3923,6 +3997,18 @@ Describe "AppControl and watchdog health contract" {
         function global:Reset-WatchdogFailCount { return 0 }
         function global:Write-OpenPathLog {}
 
+        $global:opWatchdogCommitCalls = 0
+        function global:Set-OpenPathAppControlCommittedConfig {
+            param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+            $global:opWatchdogCommitCalls++
+            if ($Config) {
+                if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+            }
+        }
+
         try {
             $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
             $result = Invoke-OpenPathWatchdogChecks `
@@ -3934,12 +4020,14 @@ Describe "AppControl and watchdog health contract" {
 
             $result.ReasonCodes | Should -Not -Contain 'appcontrol_effective_policy_absent'
             $result.ReasonCodes | Should -Not -Contain 'appcontrol_repair_unverified'
-            (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).appControlCommitState | Should -Be 'committed'
+            $config.appControlCommitState | Should -Be 'committed'
+            $global:opWatchdogCommitCalls | Should -Be 1
             $script:appControlHealthCalls | Should -Be 2
         }
         finally {
             Remove-Item Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup -ErrorAction SilentlyContinue
-            Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl, Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+            Remove-Variable -Name opWatchdogCommitCalls -Scope Global -ErrorAction SilentlyContinue
             Remove-Item Function:\Test-OpenPathCaptivePortalModeActive, Function:\Test-OpenPathCaptivePortalState -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-OpenPathConfiguredCaptivePortalDomains, Function:\Test-OpenPathIntegrity -ErrorAction SilentlyContinue
             Remove-Item Function:\Test-OpenPathStudentEgressFloorDrift, Function:\Test-OpenPathRuntimeDependencyQueue -ErrorAction SilentlyContinue
@@ -4115,10 +4203,21 @@ Describe 'AppControl transaction final findings' {
             $global:opTransactionRepairCalls++
             return $true
         }
+        $global:opTransactionCommitCalls = 0
+        function global:Set-OpenPathAppControlCommittedConfig {
+            param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+            $global:opTransactionCommitCalls++
+            if ($Config) {
+                if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+            }
+        }
     }
     AfterEach {
-        Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
-        Remove-Variable -Name opTransactionHealthCalls, opTransactionRepairCalls, opTransactionInitiallyHealthy, opTransactionGroupMissing -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl, Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+        Remove-Variable -Name opTransactionHealthCalls, opTransactionRepairCalls, opTransactionInitiallyHealthy, opTransactionGroupMissing, opTransactionCommitCalls -Scope Global -ErrorAction SilentlyContinue
     }
     It 'preserves group sync failure after a successful policy repair' {
         $global:opTransactionInitiallyHealthy = $false
@@ -4142,10 +4241,11 @@ Describe 'AppControl transaction final findings' {
         $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $root
         $result.Healthy | Should -BeTrue
         $config.appControlCommitState | Should -Be 'committed'
-        (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).appControlCommitState | Should -Be 'committed'
+        $global:opTransactionCommitCalls | Should -Be 1
         $global:opTransactionRepairCalls | Should -Be 0
     }
     It 'does not mutate in-memory state when the durable configuration is missing' {
+        function global:Set-OpenPathAppControlCommittedConfig { throw 'appcontrol_config_unavailable' }
         $config = [pscustomobject]@{ appControlCommitState = 'pending' }
         $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot (Join-Path $TestDrive 'missing-config')
         $result.Healthy | Should -BeFalse
@@ -4163,6 +4263,105 @@ Describe 'AppControl transaction final findings' {
         $result.Healthy | Should -BeFalse
         $result.ReasonCodes | Should -Contain 'configuration_unavailable'
         $global:opTransactionRepairCalls | Should -Be 0
+    }
+
+    It 'adopts through the commit writer and clears the findings' {
+        $global:opTransactionCommitArguments = $null
+        function global:Set-OpenPathAppControlCommittedConfig {
+            param($OpenPathRoot, $Profile, $Mode, $TransactionId, $Config)
+            $global:opTransactionCommitCalls++
+            $global:opTransactionCommitArguments = [pscustomobject]@{
+                OpenPathRoot     = $OpenPathRoot
+                Profile          = $Profile
+                Mode             = $Mode
+                HasTransactionId = $PSBoundParameters.ContainsKey('TransactionId')
+                Config           = $Config
+            }
+            if ($Config) {
+                if ($Config.PSObject.Properties['appControlCommitState']) { $Config.appControlCommitState = 'committed' }
+                else { $Config | Add-Member -NotePropertyName appControlCommitState -NotePropertyValue 'committed' -Force }
+                if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $Profile }
+                else { $Config | Add-Member -NotePropertyName activeAppControlProfile -NotePropertyValue $Profile -Force }
+            }
+        }
+        $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.Healthy | Should -BeTrue
+        @($result.ReasonCodes).Count | Should -Be 0
+        @($result.Issues).Count | Should -Be 0
+        $global:opTransactionRepairCalls | Should -Be 0
+        $global:opTransactionCommitCalls | Should -Be 1
+        $global:opTransactionCommitArguments.Profile | Should -Be 'ManagedBrowserCompatibility'
+        $global:opTransactionCommitArguments.Mode | Should -Be 'Enforced'
+        $global:opTransactionCommitArguments.HasTransactionId | Should -BeFalse
+        [object]::ReferenceEquals($global:opTransactionCommitArguments.Config, $config) | Should -BeTrue
+        $config.appControlCommitState | Should -Be 'committed'
+    }
+
+    It 'reports appcontrol_commit_persist_failed when the commit writer throws' {
+        function global:Set-OpenPathAppControlCommittedConfig { throw 'appcontrol_configuration_intent_changed' }
+        $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.Healthy | Should -BeFalse
+        $result.ReasonCodes | Should -Contain 'appcontrol_uncommitted'
+        $result.ReasonCodes | Should -Contain 'appcontrol_commit_persist_failed'
+        $result.Issues | Should -Contain 'AppControl commit state persistence failed'
+        $config.appControlCommitState | Should -Be 'pending'
+    }
+
+    It 'reports appcontrol_commit_persist_failed when the commit writer is unavailable' {
+        Remove-Item Function:\Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue
+        Remove-Module AppControl -Force -ErrorAction SilentlyContinue
+        $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.ReasonCodes | Should -Contain 'appcontrol_commit_persist_failed'
+        $config.appControlCommitState | Should -Be 'pending'
+    }
+
+    It 'keeps the commit findings after a verified repair until the writer confirms' {
+        $global:opTransactionInitiallyHealthy = $false
+        function global:Set-OpenPathAppControlCommittedConfig { throw 'appcontrol_configuration_intent_changed' }
+        $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.ReasonCodes | Should -Contain 'appcontrol_uncommitted'
+        $result.ReasonCodes | Should -Contain 'appcontrol_commit_persist_failed'
+        $result.ReasonCodes | Should -Not -Contain 'appcontrol_effective_policy_absent'
+    }
+
+    It 'does not call the commit writer when the boundary is still unhealthy after repair' {
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') }
+        }
+        $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.ReasonCodes | Should -Contain 'appcontrol_repair_unverified'
+        $global:opTransactionCommitCalls | Should -Be 0
+    }
+
+    It 'gives issue text to codes that had none' {
+        $config = [pscustomobject]@{
+            appControlCommitState   = 'committed'
+            appControlProfile       = 'ManagedBrowserCompatibility'
+            activeAppControlProfile = 'ManagedBrowserCompatibility'
+        }
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_inbox_packaged_app_denied') }
+        }
+        function global:Set-OpenPathNonAdminAppControl { return $false }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        $result.Issues | Should -Contain 'AppControl denies an inbox Microsoft packaged app'
     }
 }
 

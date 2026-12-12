@@ -87,6 +87,7 @@ function Restore-CheckpointFromWatchdog {
 . (Join-Path $PSScriptRoot 'EndpointHealth.ps1')
 . (Join-Path $PSScriptRoot 'EndpointStateReconciler.ps1')
 . (Join-Path $PSScriptRoot 'EndpointPosture.ps1')
+. (Join-Path $PSScriptRoot 'AppControl.Posture.ps1')
 . (Join-Path $PSScriptRoot 'Watchdog.CaptivePortalPolicy.ps1')
 
 if (-not (Get-Command -Name 'Get-OpenPathScheduledTaskCatalog' -ErrorAction SilentlyContinue)) {
@@ -459,10 +460,7 @@ function Invoke-OpenPathWatchdogPrechecks {
         [string]$OpenPathRoot = ''
     )
 
-    $enableNonAdminAppControl = $true
-    if ($Config -and $Config.PSObject.Properties['enableNonAdminAppControl']) {
-        $enableNonAdminAppControl = [bool]$Config.enableNonAdminAppControl
-    }
+    $enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $Config).Required
 
     $appControlTransitionBlocked = [bool]($Config -and $Config.PSObject.Properties['installState'] -and $Config.installState -eq 'installing')
     if (-not $appControlTransitionBlocked -and $OpenPathRoot -and (Get-Command -Name 'Get-OpenPathAppControlPendingRecovery' -ErrorAction SilentlyContinue)) {
@@ -763,6 +761,9 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         Runs the AppControl/group observation and repair transaction. Findings
         remain local until the final post-repair observation is selected so a
         stale initial reason code cannot make a verified repair look unhealthy.
+        The posture leaf owns the intent defaults, the reason-code texts and the
+        profile/commit rules; this function only decides whether to repair or
+        adopt, and keeps the group findings policy repair cannot fix.
     #>
     [CmdletBinding()]
     param(
@@ -775,7 +776,8 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         [bool]$GroupSyncFailed = $false
     )
 
-    if (-not $Config) {
+    $intent = Get-OpenPathAppControlIntent -Config $Config
+    if (-not $intent.ConfigAvailable) {
         return [pscustomobject]@{
             Healthy = $false
             ReasonCodes = @('configuration_unavailable')
@@ -783,7 +785,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             RecoveryEligibleIssues = @()
         }
     }
-    if ($Config.PSObject.Properties['enableNonAdminAppControl'] -and -not [bool]$Config.enableNonAdminAppControl) {
+    if (-not $intent.Required) {
         return [pscustomobject]@{
             Healthy = $true
             ReasonCodes = @()
@@ -813,44 +815,17 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             [void]$recoveryEligibleIssues.Add($Issue)
         }
     }
-    $reasonToIssue = @{
-        appcontrol_capability_unavailable = 'AppControl capability unavailable'
-        appcontrol_browser_inventory_degraded = 'Browser inventory is degraded'
-        appcontrol_restricted_target_missing = 'OpenPath-Restricted target is missing'
-        appcontrol_appidsvc_not_running = 'AppIDSvc is not running'
-        appcontrol_filter_driver_not_running = 'applockerfltr driver is not running'
-        appcontrol_local_policy_absent = 'AppControl local policy is absent'
-        appcontrol_local_policy_invalid = 'AppControl local policy is invalid'
-        appcontrol_effective_policy_absent = 'AppControl effective policy is absent'
-        appcontrol_effective_policy_invalid = 'AppControl effective policy invalid'
-        appcontrol_runtime_evaluation_unavailable = 'AppControl runtime evaluation unavailable'
-        appcontrol_runtime_evaluation_failed = 'AppControl runtime evaluation failed'
-        appcontrol_runtime_arbitrary_exe_allowed = 'AppControl arbitrary executable is allowed'
-        appcontrol_runtime_edge_allowed = 'AppControl Edge executable is allowed'
-        appcontrol_runtime_firefox_not_allowed = 'AppControl Firefox executable is not allowed'
-        appcontrol_probe_cleanup_failed = 'AppControl probe cleanup failed'
-        strict_catalog_invalid = 'Strict application approval catalog is invalid'
-        strict_required_rule_missing = 'Strict AppControl required rule is missing'
-        strict_effective_policy_mismatch = 'Strict AppControl effective policy does not match the configured profile'
-        strict_runtime_probe_failed = 'Strict AppControl runtime probe failed'
-        strict_transition_failed = 'Strict AppControl transition failed'
-        appcontrol_profile_mismatch = 'AppControl active profile does not match the configured profile'
-        appcontrol_health_check_unavailable = 'AppControl structured health check unavailable'
-    }
-    $addHealthObservation = {
-        param([string[]]$Codes)
-        foreach ($code in @($Codes)) {
-            & $addCode ([string]$code)
-            if ($reasonToIssue.ContainsKey([string]$code)) {
-                & $addIssue $reasonToIssue[[string]$code]
-            }
-        }
+    $addPosture = {
+        param($Posture)
+        foreach ($code in @($Posture.ReasonCodes)) { & $addCode ([string]$code) }
+        foreach ($issue in @($Posture.Issues)) { & $addIssue ([string]$issue) }
+        foreach ($issue in @($Posture.RecoveryEligibleIssues)) { & $addRecoveryIssue ([string]$issue) }
     }
 
     $groupReconciliationFailed = [bool]$GroupSyncFailed
     $groupExists = $false
     $syncAvailable = [bool](Get-Command -Name 'Sync-OpenPathRestrictedGroup' -ErrorAction SilentlyContinue)
-    $transitionBlocked = [bool]($Config.PSObject.Properties['installState'] -and $Config.installState -eq 'installing')
+    $transitionBlocked = [bool]($intent.InstallState -eq 'installing')
     if (-not $transitionBlocked -and (Get-Command -Name 'Get-OpenPathAppControlPendingRecovery' -ErrorAction SilentlyContinue)) {
         try { $transitionBlocked = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot).Count -gt 0 } catch { $transitionBlocked = $true }
     }
@@ -915,100 +890,25 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         }
     }
 
-    $mode = 'Enforced'
-    if ($Config -and $Config.PSObject.Properties['nonAdminAppControlMode'] -and $Config.nonAdminAppControlMode) {
-        $mode = [string]$Config.nonAdminAppControlMode
-    }
-    $approvedStudentBrowsers = @('Firefox')
-    if ($Config -and $Config.PSObject.Properties['approvedStudentBrowsers'] -and $Config.approvedStudentBrowsers) {
-        $approvedStudentBrowsers = @($Config.approvedStudentBrowsers)
-    }
-    $appControlProfile = if ($Config.PSObject.Properties['appControlProfile'] -and $Config.appControlProfile) { [string]$Config.appControlProfile } else { 'ManagedBrowserCompatibility' }
-    $approvedApplicationCatalog = if ($Config.PSObject.Properties['approvedApplicationCatalog']) { $Config.approvedApplicationCatalog } else { $null }
-
-    $getHealth = {
-        if (Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) {
-            return Get-OpenPathAppControlHealthFromConfig -Config $Config -OpenPathRoot $OpenPathRoot
-        }
-        # Standalone/dot-sourced callers without the AppControl module keep the
-        # explicit shape for their health stubs.
-        return Get-OpenPathNonAdminAppControlHealth `
-            -Mode $mode `
-            -ApprovedBrowsers $approvedStudentBrowsers `
-            -Profile $appControlProfile `
-            -ApplicationCatalog $approvedApplicationCatalog `
-            -OpenPathRoot $OpenPathRoot
-    }
-
-    $healthCommandAvailable = [bool](Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue)
-    $initialHealthHealthy = $false
-    $initialHealthCodes = @()
-    if ($healthCommandAvailable) {
-        try {
-            $initialHealth = & $getHealth
-            if (-not $initialHealth -or -not $initialHealth.PSObject.Properties['Healthy']) {
-                throw 'structured AppControl health result is invalid'
-            }
-            $initialHealthHealthy = [bool]$initialHealth.Healthy
-            if ($initialHealth.PSObject.Properties['ReasonCodes']) {
-                $initialHealthCodes = @($initialHealth.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ })
-            }
-            if (-not $initialHealthHealthy -and $initialHealthCodes.Count -eq 0) {
-                $initialHealthCodes = @('appcontrol_health_check_unavailable')
-            }
-        }
-        catch {
-            $healthCommandAvailable = $false
-            $initialHealthCodes = @('appcontrol_health_check_unavailable')
-            Write-OpenPathLog 'Watchdog: structured AppControl health check unavailable' -Level WARN
-        }
-    }
-    else {
-        $initialHealthCodes = @('appcontrol_health_check_unavailable')
+    $initialPosture = Get-OpenPathAppControlPosture -Config $Config -OpenPathRoot $OpenPathRoot
+    if (-not [string]::IsNullOrWhiteSpace([string]$initialPosture.ObservationError)) {
         Write-OpenPathLog 'Watchdog: structured AppControl health check unavailable' -Level WARN
     }
-    & $addHealthObservation $initialHealthCodes
-
-    $commitState = if ($Config -and $Config.PSObject.Properties['appControlCommitState']) { [string]$Config.appControlCommitState } else { '' }
-    $uncommittedState = $commitState -ne 'committed'
-    $activeProfilePropertyPresent = [bool]($Config -and $Config.PSObject.Properties['activeAppControlProfile'])
-    $activeAppControlProfile = if ($activeProfilePropertyPresent) { [string]$Config.activeAppControlProfile } else { '' }
-    $profileMismatch = if ($appControlProfile -eq 'StrictApplicationAllowlist' -and -not $activeProfilePropertyPresent) {
-        $true
+    & $addPosture $initialPosture
+    if ($initialPosture.ProfileMismatch) {
+        Write-OpenPathLog "Watchdog: AppControl active profile '$($intent.ActiveProfile)' does not match configured profile '$($intent.Profile)'" -Level WARN
     }
-    else {
-        [bool]($activeProfilePropertyPresent -and
-            ([string]::IsNullOrWhiteSpace($activeAppControlProfile) -or
-                $activeAppControlProfile -eq 'none' -or
-                -not $activeAppControlProfile.Equals($appControlProfile, [System.StringComparison]::OrdinalIgnoreCase)))
-    }
-    if ($profileMismatch) {
-        & $addCode 'appcontrol_profile_mismatch'
-        & $addIssue "AppControl active profile does not match configured profile ($appControlProfile)"
-        & $addRecoveryIssue 'AppControl profile mismatch'
-        Write-OpenPathLog "Watchdog: AppControl active profile '$activeAppControlProfile' does not match configured profile '$appControlProfile'" -Level WARN
-    }
-    if ($uncommittedState) {
-        & $addCode 'appcontrol_uncommitted'
-        if ([string]::IsNullOrWhiteSpace($commitState)) {
-            & $addIssue 'AppControl commit state is uncommitted'
-        }
-        else {
-            & $addIssue "AppControl commit state is uncommitted ($commitState)"
-        }
-        & $addRecoveryIssue 'AppControl uncommitted'
+    if ($initialPosture.Uncommitted) {
         Write-OpenPathLog 'Watchdog: AppControl commit state is not durably committed' -Level WARN
     }
 
-    $initialBoundaryHealthy = [bool]($healthCommandAvailable -and $initialHealthHealthy -and $initialHealthCodes.Count -eq 0 -and -not $profileMismatch)
-    $needsRepair = -not $initialBoundaryHealthy
-    $postRepairHealthy = $false
-    if ($needsRepair -and -not $transitionBlocked) {
-        Write-OpenPathLog "Watchdog: AppControl is not active or uncommitted in $mode mode; attempting repair" -Level WARN
+    $postRepairPosture = $null
+    if ($initialPosture.NeedsRepair -and -not $transitionBlocked) {
+        Write-OpenPathLog "Watchdog: AppControl is not active or uncommitted in $($intent.Mode) mode; attempting repair" -Level WARN
         $repairResult = $false
         if (Get-Command -Name 'Set-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue) {
             try {
-                $repairResult = [bool](Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $mode -ApprovedBrowsers $approvedStudentBrowsers -Profile $appControlProfile -ApplicationCatalog $approvedApplicationCatalog)
+                $repairResult = [bool](Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $intent.Mode -ApprovedBrowsers $intent.ApprovedBrowsers -Profile $intent.Profile -ApplicationCatalog $intent.ApplicationCatalog)
             }
             catch {
                 $repairResult = $false
@@ -1018,122 +918,49 @@ function Invoke-OpenPathWatchdogAppControlHealth {
 
         if (-not $repairResult) {
             & $addCode 'appcontrol_repair_failed'
-            & $addIssue "AppControl repair failed; policy is not active in $mode mode"
+            & $addIssue "AppControl repair failed; policy is not active in $($intent.Mode) mode"
             & $addRecoveryIssue 'AppControl repair failed'
-            Write-OpenPathLog "Watchdog: AppControl repair failed; effective policy is not active in $mode mode" -Level ERROR
+            Write-OpenPathLog "Watchdog: AppControl repair failed; effective policy is not active in $($intent.Mode) mode" -Level ERROR
         }
         else {
-            $postRepairCodes = @()
-            try {
-                if (-not $healthCommandAvailable) {
-                    throw 'structured AppControl health check unavailable after repair'
-                }
-                $postRepairHealth = & $getHealth
-                if (-not $postRepairHealth -or -not $postRepairHealth.PSObject.Properties['Healthy']) {
-                    throw 'structured AppControl post-repair health result is invalid'
-                }
-                if ($postRepairHealth.PSObject.Properties['ReasonCodes']) {
-                    $postRepairCodes = @($postRepairHealth.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ })
-                }
-                $postRepairHealthy = [bool]($postRepairHealth.Healthy -and $postRepairCodes.Count -eq 0)
-            }
-            catch {
-                $postRepairHealthy = $false
-                $postRepairCodes = @('appcontrol_health_check_unavailable')
-            }
+            $postRepairPosture = Get-OpenPathAppControlPosture -Config $Config -OpenPathRoot $OpenPathRoot
 
             # A successful repair changes the authoritative observation. Clear
             # the initial AppControl findings as a collection, then retain only
-            # independent commit state and the post-repair result.
+            # the post-repair result; the in-memory config still carries the
+            # pre-commit state, so mismatch and uncommitted survive here.
             $reasonCodes.Clear()
             $issues.Clear()
             $recoveryEligibleIssues.Clear()
-            if ($uncommittedState) {
-                & $addCode 'appcontrol_uncommitted'
-                if ([string]::IsNullOrWhiteSpace($commitState)) {
-                    & $addIssue 'AppControl commit state is uncommitted'
-                }
-                else {
-                    & $addIssue "AppControl commit state is uncommitted ($commitState)"
-                }
-                & $addRecoveryIssue 'AppControl uncommitted'
-            }
-            if ($profileMismatch) {
-                & $addCode 'appcontrol_profile_mismatch'
-                & $addIssue "AppControl active profile does not match configured profile ($appControlProfile)"
-                & $addRecoveryIssue 'AppControl profile mismatch'
-            }
-            if (-not $postRepairHealthy) {
-                foreach ($code in @($postRepairCodes)) {
-                    & $addCode $code
-                    if ($reasonToIssue.ContainsKey([string]$code)) {
-                        & $addIssue $reasonToIssue[[string]$code]
-                    }
-                }
+            & $addPosture $postRepairPosture
+            if (-not $postRepairPosture.BoundaryHealthy) {
                 & $addCode 'appcontrol_repair_unverified'
                 & $addIssue 'AppControl effective policy could not be verified after repair'
                 & $addRecoveryIssue 'AppControl effective policy invalid'
-                Write-OpenPathLog "Watchdog: AppControl repair reported success but effective policy is invalid in $mode mode" -Level ERROR
+                Write-OpenPathLog "Watchdog: AppControl repair reported success but effective policy is invalid in $($intent.Mode) mode" -Level ERROR
             }
             else {
-                Write-OpenPathLog "Watchdog: AppControl repair verified in $mode mode"
+                Write-OpenPathLog "Watchdog: AppControl repair verified in $($intent.Mode) mode"
             }
         }
     }
 
-    $finalBoundaryHealthy = if ($needsRepair) { $postRepairHealthy } else { $initialBoundaryHealthy }
-    $stateNeedsCommit = [bool]($uncommittedState -or $profileMismatch)
-    if ($finalBoundaryHealthy -and $healthCommandAvailable -and $groupExists -and -not $groupReconciliationFailed -and $stateNeedsCommit) {
-        $configPath = if ($OpenPathRoot -match '^[A-Za-z]:\\|^\\\\') { "$($OpenPathRoot.TrimEnd('\\'))\data\config.json" } else { Join-Path $OpenPathRoot 'data\config.json' }
-        $persisted = $false
+    $finalPosture = if ($initialPosture.NeedsRepair) { $postRepairPosture } else { $initialPosture }
+    $finalBoundaryHealthy = [bool]($null -ne $finalPosture -and $finalPosture.BoundaryHealthy)
+    $finalObservationPresent = [bool]($null -ne $finalPosture -and $null -ne $finalPosture.Observation)
+    if ($finalBoundaryHealthy -and $finalObservationPresent -and $groupExists -and -not $groupReconciliationFailed -and $initialPosture.NeedsCommit) {
         try {
-            if (-not $Config -or -not (Test-Path -LiteralPath $configPath)) {
-                throw 'AppControl commit config is missing'
+            if (-not (Get-Command -Name 'Set-OpenPathAppControlCommittedConfig' -ErrorAction SilentlyContinue)) {
+                throw 'appcontrol_commit_writer_unavailable'
             }
-            if (-not (Get-Command -Name 'Write-OpenPathAtomicJsonFile' -ErrorAction SilentlyContinue)) {
-                throw 'durable AppControl config writer is unavailable'
-            }
-            $currentConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-            if (Get-Command -Name 'Set-OpenPathConfigValue' -ErrorAction SilentlyContinue) {
-                Set-OpenPathConfigValue -Config $currentConfig -Name 'appControlCommitState' -Value 'committed'
-                Set-OpenPathConfigValue -Config $currentConfig -Name 'activeAppControlProfile' -Value $appControlProfile
-            }
-            elseif ($currentConfig.PSObject.Properties['appControlCommitState']) {
-                $currentConfig.appControlCommitState = 'committed'
-                if ($currentConfig.PSObject.Properties['activeAppControlProfile']) { $currentConfig.activeAppControlProfile = $appControlProfile }
-                else { $currentConfig | Add-Member -MemberType NoteProperty -Name 'activeAppControlProfile' -Value $appControlProfile -Force }
-            }
-            else {
-                $currentConfig | Add-Member -MemberType NoteProperty -Name 'appControlCommitState' -Value 'committed' -Force
-                $currentConfig | Add-Member -MemberType NoteProperty -Name 'activeAppControlProfile' -Value $appControlProfile -Force
-            }
-            Write-OpenPathAtomicJsonFile -Path $configPath -Data $currentConfig -Depth 10
-            $persisted = $true
-        }
-        catch {
-            Write-OpenPathLog 'Watchdog: Failed to persist AppControl commit state' -Level WARN
-        }
-
-        if ($persisted) {
-            if (Get-Command -Name 'Set-OpenPathConfigValue' -ErrorAction SilentlyContinue) {
-                Set-OpenPathConfigValue -Config $Config -Name 'appControlCommitState' -Value 'committed'
-                Set-OpenPathConfigValue -Config $Config -Name 'activeAppControlProfile' -Value $appControlProfile
-            }
-            elseif ($Config.PSObject.Properties['appControlCommitState']) {
-                $Config.appControlCommitState = 'committed'
-                if ($Config.PSObject.Properties['activeAppControlProfile']) { $Config.activeAppControlProfile = $appControlProfile }
-                else { $Config | Add-Member -MemberType NoteProperty -Name 'activeAppControlProfile' -Value $appControlProfile -Force }
-            }
-            else {
-                $Config | Add-Member -MemberType NoteProperty -Name 'appControlCommitState' -Value 'committed' -Force
-                $Config | Add-Member -MemberType NoteProperty -Name 'activeAppControlProfile' -Value $appControlProfile -Force
-            }
+            Set-OpenPathAppControlCommittedConfig -OpenPathRoot $OpenPathRoot -Profile $intent.Profile -Mode $intent.Mode -Config $Config
             $reasonCodes.Clear()
             $issues.Clear()
             $recoveryEligibleIssues.Clear()
             Write-OpenPathLog 'Watchdog: AppControl converged and committed to config.json'
         }
-        else {
+        catch {
+            Write-OpenPathLog 'Watchdog: Failed to persist AppControl commit state' -Level WARN
             & $addCode 'appcontrol_commit_persist_failed'
             & $addIssue 'AppControl commit state persistence failed'
             & $addRecoveryIssue 'AppControl commit state persistence failed'
@@ -1156,7 +983,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         Issues = @($issues.ToArray())
         ReasonCodes = @($reasonCodes.ToArray())
         RecoveryEligibleIssues = @($recoveryEligibleIssues.ToArray())
-        Healthy = [bool]($finalBoundaryHealthy -and $healthCommandAvailable -and $groupExists -and -not $groupReconciliationFailed -and $reasonCodes.Count -eq 0)
+        Healthy = [bool]($finalBoundaryHealthy -and $groupExists -and -not $groupReconciliationFailed -and $reasonCodes.Count -eq 0)
     }
 }
 
@@ -2575,7 +2402,7 @@ function Invoke-OpenPathWatchdogSmartAppControlStage {
     # reported with the classroom boundary active even while the host still
     # works, so the administrator can see those machines.
     try {
-        $sacBoundaryActive = [bool]($Config -and $Config.PSObject.Properties['enableNonAdminAppControl'] -and $Config.enableNonAdminAppControl)
+        $sacBoundaryActive = [bool](Get-OpenPathAppControlIntent -Config $Config).Required
         if ($sacBoundaryActive -and (Get-Command -Name 'Get-OpenPathSmartAppControlState' -ErrorAction SilentlyContinue)) {
             $sacState = Get-OpenPathSmartAppControlState
             if ($sacState -and $sacState.State -eq 'enforcement') {
