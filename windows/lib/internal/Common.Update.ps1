@@ -1356,37 +1356,45 @@ function Complete-OpenPathAgentUpdateFinalization {
         # start) changes DNS and the firewall, so it holds the update cycle lock and
         # re-reads the classroom only after the lock is taken.
         $step = 'update-cycle-lock'
-        $finalizationScope = Invoke-OpenPathEndpointLockScope `
-            -Lock UpdateCycle `
-            -TimeoutMilliseconds $UpdateCycleLockTimeoutMilliseconds `
-            -Action {
-                # Once the lock is held, failures keep the historical "tasks" step.
-                $step = 'tasks'
-                $whitelistPath = Join-Path (Join-Path $OpenPathRoot 'data') 'whitelist.txt'
-                $classroomSections = Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath
-                $classroomDisabled = [bool]$classroomSections.IsDisabled
-                if ($classroomSections.PSObject.Properties['ReadSucceeded'] -and -not [bool]$classroomSections.ReadSucceeded) {
-                    # Unknown keeps the fail-closed path below; make that visible in the fleet.
-                    Write-OpenPathLog 'Agent update finalization could not read the classroom whitelist state (reasonCode=classroom_state_unknown); restoring protected mode' -Level WARN
-                }
-                if (-not $classroomDisabled) {
-                    if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
-                        Restore-OpenPathProtectedMode -Config $Config | Out-Null
+        # -Action runs in a child scope, so it marks the window through an object;
+        # a failure inside the window then keeps the historical "tasks" step.
+        $lockWindow = @{ Entered = $false }
+        try {
+            $finalizationScope = Invoke-OpenPathEndpointLockScope `
+                -Lock UpdateCycle `
+                -TimeoutMilliseconds $UpdateCycleLockTimeoutMilliseconds `
+                -Action {
+                    $lockWindow.Entered = $true
+                    $whitelistPath = Join-Path (Join-Path $OpenPathRoot 'data') 'whitelist.txt'
+                    $classroomSections = Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath
+                    $classroomDisabled = [bool]$classroomSections.IsDisabled
+                    if ($classroomSections.PSObject.Properties['ReadSucceeded'] -and -not [bool]$classroomSections.ReadSucceeded) {
+                        # Unknown keeps the fail-closed path below; make that visible in the fleet.
+                        Write-OpenPathLog 'Agent update finalization could not read the classroom whitelist state (reasonCode=classroom_state_unknown); restoring protected mode' -Level WARN
                     }
-                    elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
-                        Restart-AcrylicService | Out-Null
+                    if (-not $classroomDisabled) {
+                        if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
+                            Restore-OpenPathProtectedMode -Config $Config | Out-Null
+                        }
+                        elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
+                            Restart-AcrylicService | Out-Null
+                        }
+                    }
+                    # Resident processes keep the modules they loaded at start and would run the
+                    # new internal scripts against them; restart them on the updated tree.
+                    $restartedResident = @(Restart-OpenPathResidentAgentProcesses -OpenPathRoot $OpenPathRoot)
+                    if (Get-Command -Name 'Start-OpenPathTask' -ErrorAction SilentlyContinue) {
+                        if ($restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
+                            Start-OpenPathTask -TaskType RuntimeDependencyWorker | Out-Null
+                        }
+                        Start-OpenPathTask -TaskType SSE | Out-Null
                     }
                 }
-                # Resident processes keep the modules they loaded at start and would run the
-                # new internal scripts against them; restart them on the updated tree.
-                $restartedResident = @(Restart-OpenPathResidentAgentProcesses -OpenPathRoot $OpenPathRoot)
-                if (Get-Command -Name 'Start-OpenPathTask' -ErrorAction SilentlyContinue) {
-                    if ($restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
-                        Start-OpenPathTask -TaskType RuntimeDependencyWorker | Out-Null
-                    }
-                    Start-OpenPathTask -TaskType SSE | Out-Null
-                }
-            }
+        }
+        catch {
+            if ($lockWindow.Entered) { $step = 'tasks' }
+            throw
+        }
         if (-not $finalizationScope.Ran) {
             throw "Could not take the update cycle lock within $UpdateCycleLockTimeoutMilliseconds ms ($($finalizationScope.Reason))"
         }

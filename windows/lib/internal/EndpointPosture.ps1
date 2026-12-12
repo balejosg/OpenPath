@@ -543,7 +543,9 @@ function Invoke-OpenPathOpenClassroomPostureRepair {
         # Take both locks without waiting in canonical order (AgentUpdate then
         # UpdateCycle) and hold them through the repair, so a whitelist that
         # re-enables the classroom is never undone by this repair. Every fact is
-        # judged again inside the locks, never the state the streak saw.
+        # judged again inside the locks, never the state the streak saw; the
+        # scriptblocks run in child scopes, so the facts travel in this object.
+        $underLocks = @{ Sections = $null; Posture = $null }
         $scope = Invoke-OpenPathEndpointLockScope `
             -Lock AgentUpdate, UpdateCycle `
             -TimeoutMilliseconds 0 `
@@ -561,6 +563,8 @@ function Invoke-OpenPathOpenClassroomPostureRepair {
                     if ($notWarranted -eq 'classroom_not_open') { return 'classroom_no_longer_open' }
                     return $notWarranted
                 }
+                $underLocks.Sections = $sections
+                $underLocks.Posture = $posture
                 return ''
             } `
             -Action {
@@ -574,8 +578,8 @@ function Invoke-OpenPathOpenClassroomPostureRepair {
                 $result.Skipped = $false
                 $result.Reason = 'repair_failed'
                 try {
-                    Write-OpenPathLog "Watchdog: Protection is active while the classroom is disabled ($(@($posture.Findings) -join ', ')); reopening" -Level WARN
-                    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $sections
+                    Write-OpenPathLog "Watchdog: Protection is active while the classroom is disabled ($(@($underLocks.Posture.Findings) -join ', ')); reopening" -Level WARN
+                    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $underLocks.Sections
                     $plan = New-OpenPathEndpointStateRepairPlan -PolicyState $policyState -Mode FailOpen
                     Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $Config | Out-Null
 

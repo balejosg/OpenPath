@@ -4035,6 +4035,40 @@ public static class OpenPathAbandonedMutexHolder {
             }
         }
 
+        It "Fails at tasks when the work inside the update cycle lock throws" {
+            $fixture = New-FinalizationFixture
+            InModuleScope Common -Parameters @{ Root = $fixture.Root; Journal = $fixture.Journal; Config = $fixture.Config } {
+                $script:OpenPathRoot = $Root
+                $script:removals = 0
+                Mock Write-OpenPathLog { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Set-OpenPathConfig { }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                Mock Register-OpenPathFirefoxNativeHost { }
+                Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                Mock Start-OpenPathTask { }
+                Mock Restart-OpenPathResidentAgentProcesses { @() }
+                Mock Restore-OpenPathProtectedMode { throw 'Acrylic would not start' }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Remove-OpenPathAgentUpdateJournal { $script:removals++ }
+
+                $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config -UpdateCycleLockTimeoutMilliseconds 300
+
+                $result.Success | Should -BeFalse
+                $result.FailureCode | Should -Be 'finalization_failed'
+                $result.Message | Should -BeLike 'Finalization failed at tasks: *Acrylic would not start*'
+                $script:removals | Should -Be 0
+            }
+        }
+
         It "Re-enters a lock the caller already holds" {
             $fixture = New-FinalizationFixture
             $root = $fixture.Root

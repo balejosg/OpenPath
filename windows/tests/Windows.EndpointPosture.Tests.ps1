@@ -572,6 +572,43 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         Test-Path -LiteralPath $script:streakPath | Should -BeFalse
     }
 
+    It 'repairs from the whitelist and posture read again under the locks' {
+        Invoke-TestPostureCycle | Out-Null
+        $script:postureWhitelistReads = 0
+        Mock Get-OpenPathWhitelistSectionsFromFile {
+            param($Path)
+            $script:postureWhitelistReads++
+            $marker = if ($script:postureWhitelistReads -gt 1) { 'under-lock' } else { 'pre-lock' }
+            return [pscustomobject]@{ IsDisabled = $true; Whitelist = @($marker); BlockedSubdomains = @() }
+        }
+        $script:policySections = $null
+        Mock Get-OpenPathEndpointPolicyState {
+            param($WhitelistSections)
+            $script:policySections = $WhitelistSections
+            [pscustomobject]@{ Mode = 'test' }
+        }
+        $script:repairLogs = [System.Collections.Generic.List[string]]::new()
+        Mock Write-OpenPathLog { [void]$script:repairLogs.Add([string]$Message) }
+        $script:postureFindingReads = 0
+        Mock Get-OpenPathOpenClassroomPosture {
+            $script:postureFindingReads++
+            $finding = if ($script:postureFindingReads -eq 1) { 'pre_lock_finding' } elseif ($script:postureFindingReads -eq 2) { 'under_lock_finding' } else { $null }
+            [pscustomobject]@{
+                ClassroomDisabled = $true
+                PortalModeActive  = $false
+                FirewallActive    = [bool]$finding
+                DnsPinned         = $false
+                Findings          = @($finding | Where-Object { $_ })
+            }
+        }
+
+        $result = Invoke-TestPostureCycle
+
+        $result.Repaired | Should -BeTrue
+        @($script:policySections.Whitelist) | Should -Be @('under-lock')
+        @($script:repairLogs | Where-Object { $_ -like '*(under_lock_finding); reopening' }).Count | Should -Be 1
+    }
+
     It 'does not repair when the posture is clean once the lock is held' {
         Invoke-TestPostureCycle | Out-Null
         $script:postureCleanOnSecondRead = $true

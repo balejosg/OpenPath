@@ -506,6 +506,59 @@ Describe "Watchdog check stages" {
         }
     }
 
+    Context "Integrity stage findings" {
+        BeforeEach {
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityFindings.$([guid]::NewGuid().ToString('N'))"
+        }
+
+        It "reports a blocked agent update recovery and returns the stage result" {
+            $updateDir = Join-Path (Join-Path $TestDrive 'data') 'agent-update'
+            New-Item -ItemType Directory -Path $updateDir -Force | Out-Null
+            $statePath = Join-Path $updateDir 'recovery-state.json'
+            Set-Content -LiteralPath $statePath -Value '{"schemaVersion":1,"state":"blocked","reasonCode":"self_update_rollback_failed","attempts":3}'
+            function global:Test-OpenPathAgentUpdateRecoveryBlocked { param($State) return ([string]$State.state -eq 'blocked') }
+            Mock Invoke-OpenPathWatchdogBlockedUpdateRepair {
+                [pscustomobject]@{ RetryStarted = $false; ReasonCode = 'self_update_repair_start_failed'; Message = 'Could not start the repair' }
+            }
+
+            try {
+                $result = Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot $TestDrive -StaleFailsafeStatePath (Join-Path $TestDrive 'stale.json')
+
+                @($result.Issues) | Should -Be @('Agent update recovery is blocked', 'Could not start the repair')
+                @($result.ReasonCodes) | Should -Be @('self_update_recovery_blocked', 'self_update_repair_start_failed')
+            }
+            finally {
+                Remove-Item Function:\Test-OpenPathAgentUpdateRecoveryBlocked -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "reports a committed update the watchdog could not finish and returns the stage result" {
+            $journalDir = Join-Path (Join-Path $TestDrive 'data') 'agent-update'
+            New-Item -ItemType Directory -Path $journalDir -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $journalDir 'update-journal.json') -Value '{}'
+            Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return 'journal' }
+            Mock Invoke-OpenPathWatchdogPendingUpdateFinalization {
+                [pscustomobject]@{ RetryStarted = $false; Finalized = $false; ReasonCode = 'self_update_finalization_failed'; Message = 'Finalization failed' }
+            }
+
+            $result = Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot $TestDrive -StaleFailsafeStatePath (Join-Path $TestDrive 'stale.json')
+
+            @($result.Issues) | Should -Be @('Finalization failed')
+            @($result.ReasonCodes) | Should -Be @('self_update_finalization_failed')
+        }
+
+        It "reports an integrity check error and returns the stage result" {
+            Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return '' }
+            Mock Test-OpenPathIntegrity { throw 'integrity probe failed' }
+
+            $result = Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot $TestDrive -StaleFailsafeStatePath (Join-Path $TestDrive 'stale.json')
+
+            @($result.Issues) | Should -Be @('Integrity check error')
+            $result.Facts.IntegrityTampered | Should -BeFalse
+        }
+    }
+
     Context "AppControl, native host and SAC stages" {
         It "passes AppControl findings through" {
             Mock Invoke-OpenPathWatchdogAppControlHealth { [pscustomobject]@{ Issues = @('AppControl effective policy invalid'); ReasonCodes = @('appcontrol_effective_policy_invalid'); RecoveryEligibleIssues = @('AppControl effective policy invalid') } }

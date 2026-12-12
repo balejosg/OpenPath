@@ -2373,7 +2373,7 @@ function Invoke-OpenPathWatchdogIntegrityStage {
                     }
                     elseif ($pendingFinalization.ReasonCode) {
                         & $addReasonCode ([string]$pendingFinalization.ReasonCode)
-                        $issues += [string]$pendingFinalization.Message
+                        [void]$issues.Add([string]$pendingFinalization.Message)
                         Write-OpenPathLog "Watchdog: $($pendingFinalization.Message)" -Level ERROR
                     }
                 }
@@ -2392,14 +2392,14 @@ function Invoke-OpenPathWatchdogIntegrityStage {
                         (Get-Command -Name 'Test-OpenPathAgentUpdateRecoveryBlocked' -ErrorAction SilentlyContinue) -and
                         (Test-OpenPathAgentUpdateRecoveryBlocked -State $blockedState)) {
                         & $addReasonCode 'self_update_recovery_blocked'
-                        $issues += 'Agent update recovery is blocked'
+                        [void]$issues.Add('Agent update recovery is blocked')
                         $repairNudge = Invoke-OpenPathWatchdogBlockedUpdateRepair -OpenPathRoot $OpenPathRoot
                         if ($repairNudge.RetryStarted) {
                             Write-OpenPathLog 'Watchdog: started the update task to repair a blocked agent update' -Level WARN
                         }
                         elseif ($repairNudge.ReasonCode) {
                             & $addReasonCode ([string]$repairNudge.ReasonCode)
-                            $issues += [string]$repairNudge.Message
+                            [void]$issues.Add([string]$repairNudge.Message)
                             Write-OpenPathLog "Watchdog: $($repairNudge.Message)" -Level ERROR
                         }
                     }
@@ -2456,7 +2456,7 @@ function Invoke-OpenPathWatchdogIntegrityStage {
         }
     }
     catch {
-        $issues += "Integrity check error"
+        [void]$issues.Add("Integrity check error")
         Write-OpenPathLog "Watchdog: Error during integrity checks: $_" -Level ERROR
     }
 
