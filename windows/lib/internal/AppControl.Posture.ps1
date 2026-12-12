@@ -1,0 +1,334 @@
+# AppControl posture: the single answer to whether this PC must apply the
+# non-admin AppLocker boundary, whether the boundary is healthy, whether the
+# committed state matches, and whether the active profile matches the
+# configured one. Leaf helper, dot-sourced by the AppControl module and its
+# readers; it holds no module state and never writes.
+#
+# Two pure functions:
+#   Get-OpenPathAppControlIntent  - what data\config.json asks for, with defaults.
+#   Get-OpenPathAppControlPosture - intent + observation -> one verdict.
+#
+# The observation is Get-OpenPathNonAdminAppControlHealth's object. Production
+# callers let the posture resolve it by name; tests pass the object they built.
+
+function Get-OpenPathAppControlIntent {
+    <#
+    .SYNOPSIS
+        Reads what data\config.json asks for, applying the single set of defaults.
+    .DESCRIPTION
+        Pure and never throws. Accepts a PSCustomObject or any IDictionary (the
+        installer passes an ordered dictionary). A missing
+        enableNonAdminAppControl, or a null config, means the boundary is
+        required: the readers that decide whether to apply it fail closed.
+    .OUTPUTS
+        PSCustomObject with ConfigAvailable, Required, Mode, Profile,
+        ApprovedBrowsers, ApplicationCatalog, CommitState, ActiveProfile,
+        ActiveProfileRecorded and InstallState.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config = $null
+    )
+
+    $names = @(
+        'enableNonAdminAppControl',
+        'nonAdminAppControlMode',
+        'appControlProfile',
+        'approvedStudentBrowsers',
+        'approvedApplicationCatalog',
+        'appControlCommitState',
+        'activeAppControlProfile',
+        'installState'
+    )
+    $raw = @{}
+    foreach ($name in $names) {
+        $raw[$name] = @{ Present = $false; Value = $null }
+    }
+    if ($Config -is [System.Collections.IDictionary]) {
+        foreach ($name in $names) {
+            if ($Config.Contains($name)) {
+                $raw[$name] = @{ Present = $true; Value = $Config[$name] }
+            }
+        }
+    }
+    elseif ($null -ne $Config) {
+        foreach ($name in $names) {
+            $property = $Config.PSObject.Properties[$name]
+            if ($property) {
+                $raw[$name] = @{ Present = $true; Value = $property.Value }
+            }
+        }
+    }
+
+    $required = $true
+    if ($raw['enableNonAdminAppControl'].Present) {
+        $required = [bool]$raw['enableNonAdminAppControl'].Value
+    }
+
+    $mode = 'Enforced'
+    if ($raw['nonAdminAppControlMode'].Present -and
+        -not [string]::IsNullOrWhiteSpace([string]$raw['nonAdminAppControlMode'].Value)) {
+        $mode = [string]$raw['nonAdminAppControlMode'].Value
+    }
+
+    $profile = 'ManagedBrowserCompatibility'
+    if ($raw['appControlProfile'].Present -and
+        -not [string]::IsNullOrWhiteSpace([string]$raw['appControlProfile'].Value)) {
+        $profile = [string]$raw['appControlProfile'].Value
+    }
+
+    $approvedBrowsers = @('Firefox')
+    if ($raw['approvedStudentBrowsers'].Present) {
+        $configuredBrowsers = @($raw['approvedStudentBrowsers'].Value)
+        if ($configuredBrowsers.Count -gt 0) {
+            $approvedBrowsers = @($configuredBrowsers | ForEach-Object { [string]$_ })
+        }
+    }
+
+    $applicationCatalog = $null
+    if ($raw['approvedApplicationCatalog'].Present) {
+        $applicationCatalog = $raw['approvedApplicationCatalog'].Value
+    }
+
+    $commitState = ''
+    if ($raw['appControlCommitState'].Present) {
+        $commitState = [string]$raw['appControlCommitState'].Value
+    }
+
+    $activeProfile = ''
+    $activeProfileRecorded = [bool]$raw['activeAppControlProfile'].Present
+    if ($activeProfileRecorded) {
+        $activeProfile = [string]$raw['activeAppControlProfile'].Value
+    }
+
+    $installState = ''
+    if ($raw['installState'].Present) {
+        $installState = [string]$raw['installState'].Value
+    }
+
+    return [pscustomobject][ordered]@{
+        ConfigAvailable        = [bool]($null -ne $Config)
+        Required               = [bool]$required
+        Mode                   = [string]$mode
+        Profile                = [string]$profile
+        ApprovedBrowsers       = @($approvedBrowsers)
+        ApplicationCatalog     = $applicationCatalog
+        CommitState            = [string]$commitState
+        ActiveProfile          = [string]$activeProfile
+        ActiveProfileRecorded  = [bool]$activeProfileRecorded
+        InstallState           = [string]$installState
+    }
+}
+
+function Get-OpenPathAppControlPosture {
+    <#
+    .SYNOPSIS
+        Turns the configured intent and one AppControl observation into a verdict.
+    .DESCRIPTION
+        Pure unless -Observation is omitted, in which case it resolves
+        Get-OpenPathNonAdminAppControlHealth by name and calls it. Never throws:
+        an unavailable or invalid observation is reported as
+        appcontrol_health_check_unavailable. Reason codes are ordered as the
+        observation's codes, the profile mismatch and the uncommitted state,
+        without duplicates; Issues carries the text of each code.
+    .OUTPUTS
+        PSCustomObject with Required, ConfigAvailable, Intent, Observation,
+        ObservationError, BoundaryHealthy, ProfileMismatch, Uncommitted,
+        NeedsRepair, NeedsCommit, Healthy, ReasonCodes, Issues and
+        RecoveryEligibleIssues.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config = $null,
+
+        [string]$OpenPathRoot = '',
+
+        [AllowNull()]
+        [object]$Observation
+    )
+
+    $intent = Get-OpenPathAppControlIntent -Config $Config
+    $observationPassed = $PSBoundParameters.ContainsKey('Observation')
+    $observed = $null
+    $observationError = ''
+    $observationValid = $false
+
+    if ($intent.Required -and $intent.ConfigAvailable) {
+        if ($observationPassed) {
+            $observed = $Observation
+        }
+        elseif (Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue) {
+            try {
+                $healthParameters = @{
+                    Mode               = $intent.Mode
+                    ApprovedBrowsers   = $intent.ApprovedBrowsers
+                    Profile            = $intent.Profile
+                    ApplicationCatalog = $intent.ApplicationCatalog
+                }
+                if (-not [string]::IsNullOrWhiteSpace($OpenPathRoot)) {
+                    $healthParameters['OpenPathRoot'] = $OpenPathRoot
+                }
+                $observed = Get-OpenPathNonAdminAppControlHealth @healthParameters
+            }
+            catch {
+                $observed = $null
+                $observationError = [string]$_.Exception.Message
+            }
+        }
+        else {
+            $observationError = 'health_command_unavailable'
+        }
+
+        if ($null -ne $observed -and $observed.PSObject.Properties['Healthy']) {
+            $observationValid = $true
+        }
+        elseif ([string]::IsNullOrWhiteSpace($observationError)) {
+            $observationError = 'invalid_result'
+        }
+    }
+
+    $observationCodes = @()
+    if ($observationValid -and $observed.PSObject.Properties['ReasonCodes']) {
+        $observationCodes = @(
+            $observed.ReasonCodes |
+                ForEach-Object { [string]$_ } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        )
+    }
+    $boundaryHealthy = [bool]($observationValid -and [bool]$observed.Healthy -and $observationCodes.Count -eq 0)
+
+    $profileMismatch = $false
+    if ($intent.Profile -eq 'StrictApplicationAllowlist' -and -not $intent.ActiveProfileRecorded) {
+        $profileMismatch = $true
+    }
+    elseif ($intent.ActiveProfileRecorded) {
+        $activeProfile = [string]$intent.ActiveProfile
+        if ([string]::IsNullOrWhiteSpace($activeProfile) -or
+            $activeProfile -eq 'none' -or
+            -not $activeProfile.Equals([string]$intent.Profile, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $profileMismatch = $true
+        }
+    }
+
+    $uncommitted = [bool](([string]$intent.CommitState) -ne 'committed')
+    $requiredAndAvailable = [bool]($intent.Required -and $intent.ConfigAvailable)
+    $needsRepair = [bool]($requiredAndAvailable -and (-not $boundaryHealthy -or $profileMismatch))
+    $needsCommit = [bool]($requiredAndAvailable -and ($uncommitted -or $profileMismatch))
+    $healthy = if (-not $intent.Required) {
+        $true
+    }
+    else {
+        [bool]($requiredAndAvailable -and $boundaryHealthy -and -not $uncommitted -and -not $profileMismatch)
+    }
+
+    $reasonCodes = [System.Collections.Generic.List[string]]::new()
+    $addReasonCode = {
+        param([string]$Code)
+        if (-not [string]::IsNullOrWhiteSpace($Code) -and -not $reasonCodes.Contains($Code)) {
+            [void]$reasonCodes.Add($Code)
+        }
+    }
+
+    if (-not $intent.Required) {
+        # Not required: no observation, no codes, healthy.
+    }
+    elseif (-not $intent.ConfigAvailable) {
+        & $addReasonCode 'configuration_unavailable'
+    }
+    else {
+        foreach ($code in @($observationCodes)) {
+            & $addReasonCode ([string]$code)
+        }
+        if (-not $observationValid) {
+            & $addReasonCode 'appcontrol_health_check_unavailable'
+        }
+        elseif (-not [bool]$observed.Healthy -and $observationCodes.Count -eq 0) {
+            & $addReasonCode 'appcontrol_health_check_unavailable'
+        }
+        if ($profileMismatch) {
+            & $addReasonCode 'appcontrol_profile_mismatch'
+        }
+        if ($uncommitted) {
+            & $addReasonCode 'appcontrol_uncommitted'
+        }
+    }
+
+    $issueTexts = @{
+        'appcontrol_capability_unavailable'          = 'AppControl capability unavailable'
+        'appcontrol_browser_inventory_degraded'      = 'Browser inventory is degraded'
+        'appcontrol_restricted_target_missing'       = 'OpenPath-Restricted target is missing'
+        'appcontrol_appidsvc_not_running'            = 'AppIDSvc is not running'
+        'appcontrol_filter_driver_not_running'       = 'applockerfltr driver is not running'
+        'appcontrol_local_policy_absent'             = 'AppControl local policy is absent'
+        'appcontrol_local_policy_invalid'            = 'AppControl local policy is invalid'
+        'appcontrol_effective_policy_absent'         = 'AppControl effective policy is absent'
+        'appcontrol_effective_policy_invalid'        = 'AppControl effective policy invalid'
+        'appcontrol_runtime_evaluation_unavailable'  = 'AppControl runtime evaluation unavailable'
+        'appcontrol_runtime_evaluation_failed'       = 'AppControl runtime evaluation failed'
+        'appcontrol_runtime_arbitrary_exe_allowed'   = 'AppControl arbitrary executable is allowed'
+        'appcontrol_runtime_edge_allowed'            = 'AppControl Edge executable is allowed'
+        'appcontrol_runtime_firefox_not_allowed'     = 'AppControl Firefox executable is not allowed'
+        'appcontrol_probe_cleanup_failed'            = 'AppControl probe cleanup failed'
+        'appcontrol_health_check_unavailable'        = 'AppControl structured health check unavailable'
+        'strict-catalog-invalid'                     = 'Strict application approval catalog is invalid'
+        'strict-required-rule-missing'               = 'Strict AppControl required rule is missing'
+        'strict-effective-policy-mismatch'           = 'Strict AppControl effective policy does not match the configured profile'
+        'strict-runtime-probe-failed'                = 'Strict AppControl runtime probe failed'
+        'appcontrol_recovery_required'               = 'AppControl transition is incomplete; repair is deferred'
+        'appcontrol_recovery_check_unavailable'      = 'AppControl recovery check unavailable'
+        'appcontrol_windows_runtime_inventory_failed' = 'Windows runtime inventory for AppControl failed'
+        'appcontrol_inbox_packaged_app_denied'       = 'AppControl denies an inbox Microsoft packaged app'
+        'configuration_unavailable'                  = 'Configuration unavailable for AppControl checks'
+    }
+
+    $issues = [System.Collections.Generic.List[string]]::new()
+    foreach ($code in $reasonCodes) {
+        $text = ''
+        if ($code -eq 'appcontrol_profile_mismatch') {
+            $text = "AppControl active profile does not match configured profile ($($intent.Profile))"
+        }
+        elseif ($code -eq 'appcontrol_uncommitted') {
+            if ([string]::IsNullOrWhiteSpace([string]$intent.CommitState)) {
+                $text = 'AppControl commit state is uncommitted'
+            }
+            else {
+                $text = "AppControl commit state is uncommitted ($($intent.CommitState))"
+            }
+        }
+        elseif ($issueTexts.ContainsKey($code)) {
+            $text = [string]$issueTexts[$code]
+        }
+        if (-not [string]::IsNullOrWhiteSpace($text) -and -not $issues.Contains($text)) {
+            [void]$issues.Add($text)
+        }
+    }
+
+    $recoveryEligibleIssues = [System.Collections.Generic.List[string]]::new()
+    if ($requiredAndAvailable) {
+        if ($profileMismatch) {
+            [void]$recoveryEligibleIssues.Add('AppControl profile mismatch')
+        }
+        if ($uncommitted) {
+            [void]$recoveryEligibleIssues.Add('AppControl uncommitted')
+        }
+    }
+
+    return [pscustomobject][ordered]@{
+        Required               = [bool]$intent.Required
+        ConfigAvailable        = [bool]$intent.ConfigAvailable
+        Intent                 = $intent
+        Observation            = $observed
+        ObservationError       = [string]$observationError
+        BoundaryHealthy        = [bool]$boundaryHealthy
+        ProfileMismatch        = [bool]$profileMismatch
+        Uncommitted            = [bool]$uncommitted
+        NeedsRepair            = [bool]$needsRepair
+        NeedsCommit            = [bool]$needsCommit
+        Healthy                = [bool]$healthy
+        ReasonCodes            = @($reasonCodes.ToArray())
+        Issues                 = @($issues.ToArray())
+        RecoveryEligibleIssues = @($recoveryEligibleIssues.ToArray())
+    }
+}

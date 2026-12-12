@@ -35,6 +35,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\EndpointPolicyState.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointHealth.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointPosture.ps1",
+        "$script:OpenPathRoot\lib\internal\AppControl.Posture.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointStateReconciler.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.Bootstrap.ps1",
