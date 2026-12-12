@@ -183,9 +183,7 @@ $outcome = Invoke-OpenPathWatchdogDnsFailureModeEntry `
 # and a Windows edition/build that ignores AppLocker leaves students
 # unrestricted while the boundary reports healthy; add reason codes only, the
 # status above is left as computed.
-$appControlEnabled = [bool](-not $config -or
-    -not $config.PSObject.Properties['enableNonAdminAppControl'] -or
-    [bool]$config.enableNonAdminAppControl)
+$appControlEnabled = [bool](Get-OpenPathAppControlIntent -Config $config).Required
 $outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome -AppControlEnabled $appControlEnabled)
 
 $runtimeHealth = Get-OpenPathRuntimeHealth

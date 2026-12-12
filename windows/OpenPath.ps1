@@ -222,88 +222,23 @@ function Show-OpenPathStatus {
         }
     }
 
-    $appControlRequired = $true
-    if ($config -and $config.PSObject.Properties['enableNonAdminAppControl']) {
-        $appControlRequired = [bool]$config.enableNonAdminAppControl
-    }
-    $configuredAppControlProfile = if ($config -and $config.PSObject.Properties['appControlProfile'] -and $config.appControlProfile) {
-        [string]$config.appControlProfile
-    }
-    else {
-        'ManagedBrowserCompatibility'
-    }
-    $activeAppControlProfile = if ($config -and $config.PSObject.Properties['activeAppControlProfile']) {
-        [string]$config.activeAppControlProfile
+    $appControlPosture = Get-OpenPathAppControlPosture -Config $config -OpenPathRoot $openPathRoot
+    $appControlRequired = [bool]$appControlPosture.Required
+    $configuredAppControlProfile = [string]$appControlPosture.Intent.Profile
+    $appControlActiveProfile = if ($appControlPosture.Intent.ActiveProfileRecorded) {
+        [string]$appControlPosture.Intent.ActiveProfile
     }
     else {
         'not-observed'
-    }
-    $appControlHealth = [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
-    if ($appControlRequired) {
-        if ((Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) -or
-            (Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue)) {
-            try {
-                if (Get-Command -Name 'Get-OpenPathAppControlHealthFromConfig' -ErrorAction SilentlyContinue) {
-                    $appControlHealth = Get-OpenPathAppControlHealthFromConfig -Config $config -OpenPathRoot $openPathRoot
-                }
-                else {
-                    $appControlMode = if ($config -and $config.PSObject.Properties['nonAdminAppControlMode'] -and $config.nonAdminAppControlMode) { [string]$config.nonAdminAppControlMode } else { 'Enforced' }
-                    $approvedBrowsers = if ($config -and $config.PSObject.Properties['approvedStudentBrowsers'] -and $config.approvedStudentBrowsers) { @($config.approvedStudentBrowsers) } else { @('Firefox') }
-                    $appControlProfile = if ($config -and $config.PSObject.Properties['appControlProfile'] -and $config.appControlProfile) { [string]$config.appControlProfile } else { 'ManagedBrowserCompatibility' }
-                    $approvedApplicationCatalog = if ($config -and $config.PSObject.Properties['approvedApplicationCatalog']) { $config.approvedApplicationCatalog } else { $null }
-                    $appControlHealth = Get-OpenPathNonAdminAppControlHealth `
-                        -Mode $appControlMode `
-                        -ApprovedBrowsers $approvedBrowsers `
-                        -Profile $appControlProfile `
-                        -ApplicationCatalog $approvedApplicationCatalog `
-                        -OpenPathRoot $openPathRoot
-                }
-                if (-not $appControlHealth -or -not $appControlHealth.PSObject.Properties['Healthy']) {
-                    throw 'structured AppControl health result is invalid'
-                }
-            }
-            catch {
-                $appControlHealth = [pscustomobject]@{
-                    Healthy = $false
-                    ReasonCodes = @('appcontrol_health_check_unavailable')
-                }
-            }
-        }
-        else {
-            $appControlHealth = [pscustomobject]@{
-                Healthy = $false
-                ReasonCodes = @('appcontrol_health_check_unavailable')
-            }
-        }
     }
 
     $configurationReasonCodes = @()
     if (-not $config) {
         $configurationReasonCodes += 'configuration_unavailable'
     }
-    else {
-        if ($config.PSObject.Properties['installState'] -and $config.installState -in @('installing', 'failed')) {
-            $configurationReasonCodes += 'installation_incomplete'
-        }
-        if ($appControlRequired -and (
-            -not $config.PSObject.Properties['appControlCommitState'] -or
-            [string]$config.appControlCommitState -ne 'committed'
-        )) {
-            # Status is an observer: only the watchdog/installer may perform the
-            # verified legacy migration and durable commit.
-            $configurationReasonCodes += 'appcontrol_uncommitted'
-        }
-        if ($appControlRequired -and
-            (($configuredAppControlProfile -eq 'StrictApplicationAllowlist' -and -not $config.PSObject.Properties['activeAppControlProfile']) -or
-                $config.PSObject.Properties['activeAppControlProfile'])) {
-            if ([string]::IsNullOrWhiteSpace($activeAppControlProfile) -or
-                $activeAppControlProfile -eq 'none' -or
-                -not $activeAppControlProfile.Equals($configuredAppControlProfile, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $configurationReasonCodes += 'appcontrol_profile_mismatch'
-            }
-        }
+    elseif ($config.PSObject.Properties['installState'] -and $config.installState -in @('installing', 'failed')) {
+        $configurationReasonCodes += 'installation_incomplete'
     }
-    $requiredBoundaryHealthy = [bool]($watchdogTaskHealth.Healthy -and $appControlHealth.Healthy -and $configurationReasonCodes.Count -eq 0)
 
     $localWhitelistSections = $null
     try {
@@ -333,7 +268,7 @@ function Show-OpenPathStatus {
         -DnsSinkholeHealthy:$sinkholeWorking `
         -FirewallActive:$firewallActive `
         -WatchdogTaskReasonCodes @($watchdogTaskHealth.ReasonCodes) `
-        -AppControlHealth $appControlHealth `
+        -AppControlHealth $appControlPosture `
         -ConfigurationReasonCodes $configurationReasonCodes
     $overallStatus = (Resolve-OpenPathEndpointHealthStatus `
             -Issues $healthFindings.Issues `
@@ -356,19 +291,19 @@ function Show-OpenPathStatus {
     Write-Host "Watchdog task healthy: $($watchdogTaskHealth.Healthy)"
     Write-Host "AppControl health required: $appControlRequired"
     Write-Host "AppControl profile: $configuredAppControlProfile"
-    Write-Host "Active AppControl profile: $activeAppControlProfile"
-    Write-Host "AppControl healthy: $($appControlHealth.Healthy)"
-    if ($appControlHealth.PSObject.Properties['WindowsRuntimeValid']) {
-        Write-Host "Windows runtime valid: $($appControlHealth.WindowsRuntimeValid)"
+    Write-Host "Active AppControl profile: $appControlActiveProfile"
+    Write-Host "AppControl healthy: $($appControlPosture.Healthy)"
+    if ($appControlPosture.Observation -and $appControlPosture.Observation.PSObject.Properties['WindowsRuntimeValid']) {
+        Write-Host "Windows runtime valid: $($appControlPosture.Observation.WindowsRuntimeValid)"
     }
-    if ($appControlHealth.PSObject.Properties['TransactionState']) {
-        Write-Host "AppControl transaction state: $($appControlHealth.TransactionState)"
+    if ($appControlPosture.Observation -and $appControlPosture.Observation.PSObject.Properties['TransactionState']) {
+        Write-Host "AppControl transaction state: $($appControlPosture.Observation.TransactionState)"
     }
     if (@($watchdogTaskHealth.ReasonCodes).Count -gt 0) {
         Write-Host "Watchdog reason codes: $(@($watchdogTaskHealth.ReasonCodes) -join ', ')"
     }
-    if (@($appControlHealth.ReasonCodes).Count -gt 0) {
-        Write-Host "AppControl reason codes: $(@($appControlHealth.ReasonCodes) -join ', ')"
+    if (@($appControlPosture.ReasonCodes).Count -gt 0) {
+        Write-Host "AppControl reason codes: $(@($appControlPosture.ReasonCodes) -join ', ')"
     }
     if ($configurationReasonCodes.Count -gt 0) {
         Write-Host "Configuration reason codes: $($configurationReasonCodes -join ', ')"
