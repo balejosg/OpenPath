@@ -130,8 +130,8 @@ describe('repository verification contract', () => {
 
     assert.ok(viteVersion, 'package-lock.json should record the resolved vite version');
     assert.ok(
-      compareSemver(viteVersion, '7.3.1') > 0,
-      `vite ${viteVersion} is within the blocked advisory range ending at 7.3.1`
+      compareSemver(viteVersion, '7.3.6') > 0,
+      `vite ${viteVersion} is within the blocked advisory range ending at 7.3.6`
     );
   });
 

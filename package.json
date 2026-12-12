@@ -72,10 +72,10 @@
   },
   "devDependencies": {
     "@commitlint/cli": "^20.5.3",
-    "@commitlint/config-conventional": "^20.4.0",
+    "@commitlint/config-conventional": "^20.4.1",
     "@eslint/js": "^10.0.1",
     "@secretlint/secretlint-rule-preset-recommend": "^11.3.1",
-    "@size-limit/preset-app": "^12.1.0",
+    "@size-limit/file": "^12.1.0",
     "concurrently": "^9.2.1",
     "drizzle-orm": "^0.45.2",
     "eslint": "^10.0.0",
@@ -132,11 +132,11 @@
     "firefox-extension"
   ],
   "overrides": {
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.1",
     "flatted": "^3.4.0",
-    "brace-expansion": "^5.0.5",
-    "fast-uri": "^3.1.2",
-    "qs": "^6.14.2",
+    "brace-expansion": "^5.1.2",
+    "fast-uri": "^3.1.9",
+    "qs": "^6.16.1",
     "minimatch": "^10.2.1",
     "shell-quote": "^1.8.4",
     "router": {

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 import { describe, test } from 'node:test';
 
-import { projectRoot } from './support.mjs';
+import { projectRoot, readJson } from './support.mjs';
 
 const checker = resolve(projectRoot, 'scripts/check-npm-audit-critical.mjs');
 
@@ -68,5 +68,25 @@ describe('npm audit critical gate', () => {
     const missingShape = runChecker({ vulnerabilities: { critical: 0 } });
     assert.equal(missingShape.status, 1);
     assert.match(missingShape.stderr, /missing metadata\.vulnerabilities/);
+  });
+
+  test('lockfile does not reintroduce @size-limit/preset-app puppeteer dependency chain', () => {
+    const packageLock = readJson('package-lock.json');
+    const forbiddenPackages = [
+      'node_modules/@size-limit/time',
+      'node_modules/estimo',
+      'node_modules/find-chrome-bin',
+      'node_modules/puppeteer-core',
+      'node_modules/@puppeteer/browsers',
+      'node_modules/extract-zip',
+    ];
+
+    for (const pkg of forbiddenPackages) {
+      assert.equal(
+        packageLock.packages[pkg],
+        undefined,
+        `package-lock.json should not include ${pkg}`
+      );
+    }
   });
 });
