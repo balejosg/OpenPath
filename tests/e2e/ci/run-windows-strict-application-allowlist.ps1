@@ -294,7 +294,7 @@ try {
     Import-Module (Join-Path $PSScriptRoot 'BrowserBoundaryProbe.psm1') -Force -Global -ErrorAction Stop
 
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $profile -Catalog $catalog)) {
-        throw 'strict-catalog-invalid'
+        throw 'strict_catalog_invalid'
     }
 
     $studentSid = Resolve-OpenPathStrictStudentSid -RequestedSid $StudentSid

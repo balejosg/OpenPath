@@ -392,7 +392,7 @@ Describe "AppControl Module" {
 
             $health.Healthy | Should -BeFalse
             $health.Profile | Should -Be 'StrictApplicationAllowlist'
-            $health.ReasonCodes | Should -Contain 'strict-catalog-invalid'
+            $health.ReasonCodes | Should -Contain 'strict_catalog_invalid'
         }
 
         It 'refuses to apply an invalid strict catalog without touching AppLocker' {

@@ -596,7 +596,7 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
     $openPathRuntimePath = "$($OpenPathRoot.TrimEnd('\'))\*"
     $approvedBrowserSet = Get-OpenPathApprovedBrowserSet -ApprovedBrowsers $ApprovedBrowsers
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $Profile -Catalog $ApplicationCatalog)) {
-        throw 'strict-catalog-invalid'
+        throw 'strict_catalog_invalid'
     }
 
     $firefoxPaths = @(
@@ -807,7 +807,7 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         foreach ($application in @($ApplicationCatalog.applications)) {
             $collection = Get-OpenPathApplicationCatalogCollection -Identity $application.identity
             if (-not $collection) {
-                throw 'strict-catalog-invalid'
+                throw 'strict_catalog_invalid'
             }
             switch ([string]$application.identity.type) {
                 'Path' {
@@ -2264,7 +2264,7 @@ function Get-OpenPathNonAdminAppControlHealth {
             Healthy = $false
             Mode = $Mode
             Profile = $Profile
-            ReasonCodes = @('strict-catalog-invalid')
+            ReasonCodes = @('strict_catalog_invalid')
             CapabilityAvailable = $false
             RestrictedTargetValid = $false
             AppIdentityServiceRunning = $false
@@ -2372,7 +2372,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 }
                 Write-OpenPathLog "Windows runtime baseline probe failed: $($_.Exception.Message); $runtimeBaselineDetail" -Level WARN
                 & $addReasonCode 'appcontrol_windows_runtime_inventory_failed'
-                & $addReasonCode 'strict-required-rule-missing'
+                & $addReasonCode 'strict_required_rule_missing'
             }
         }
         try {
@@ -2426,7 +2426,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 if (-not $localPolicyValid) {
                     & $addReasonCode 'appcontrol_local_policy_invalid'
                     if ($Profile -eq 'StrictApplicationAllowlist') {
-                        & $addReasonCode 'strict-required-rule-missing'
+                        & $addReasonCode 'strict_required_rule_missing'
                     }
                 }
             }
@@ -2434,7 +2434,7 @@ function Get-OpenPathNonAdminAppControlHealth {
         catch {
             & $addReasonCode 'appcontrol_local_policy_invalid'
             if ($Profile -eq 'StrictApplicationAllowlist') {
-                & $addReasonCode 'strict-required-rule-missing'
+                & $addReasonCode 'strict_required_rule_missing'
             }
         }
 
@@ -2459,7 +2459,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 if (-not $effectivePolicyValid) {
                     & $addReasonCode 'appcontrol_effective_policy_invalid'
                     if ($Profile -eq 'StrictApplicationAllowlist') {
-                        & $addReasonCode 'strict-effective-policy-mismatch'
+                        & $addReasonCode 'strict_effective_policy_mismatch'
                     }
                 }
             }
@@ -2467,20 +2467,20 @@ function Get-OpenPathNonAdminAppControlHealth {
         catch {
             & $addReasonCode 'appcontrol_effective_policy_invalid'
             if ($Profile -eq 'StrictApplicationAllowlist') {
-                & $addReasonCode 'strict-effective-policy-mismatch'
+                & $addReasonCode 'strict_effective_policy_mismatch'
             }
         }
 
         $runtimeEvaluationAvailable = [bool](Get-Command -Name 'Test-AppLockerPolicy' -ErrorAction SilentlyContinue)
         if ($Profile -eq 'StrictApplicationAllowlist' -and -not $windowsRuntimeBaselineValid) {
             $runtimeEvaluationAvailable = $false
-            & $addReasonCode 'strict-runtime-probe-failed'
+            & $addReasonCode 'strict_runtime_probe_failed'
         }
         if (-not $runtimeEvaluationAvailable) {
             Write-OpenPathLog 'AppLocker effective runtime policy test unavailable; refusing structural-only validation' -Level WARN
             & $addReasonCode 'appcontrol_runtime_evaluation_unavailable'
             if ($Profile -eq 'StrictApplicationAllowlist') {
-                & $addReasonCode 'strict-runtime-probe-failed'
+                & $addReasonCode 'strict_runtime_probe_failed'
             }
         }
         elseif ($restrictedTargetValid -and $effectivePolicyValid) {
@@ -2535,7 +2535,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                     $runtimeBoundaryValid = $false
                     & $addReasonCode 'appcontrol_runtime_arbitrary_exe_allowed'
                     if ($Profile -eq 'StrictApplicationAllowlist') {
-                        & $addReasonCode 'strict-runtime-probe-failed'
+                        & $addReasonCode 'strict_runtime_probe_failed'
                     }
                     Write-OpenPathLog "AppLocker effective evaluation failed for $($decision.FilePath): expected Denied/DeniedByDefault, observed $($decision.PolicyDecision)" -Level WARN
                     Write-OpenPathLog "AppLocker effective runtime policy test failed: Controlled AppControl probe was not denied: $($decision.PolicyDecision)" -Level WARN
@@ -2559,7 +2559,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                             })
                         if ($decision.PolicyDecision -notin @('Denied', 'DeniedByDefault')) {
                             $runtimeBoundaryValid = $false
-                            & $addReasonCode 'strict-runtime-probe-failed'
+                            & $addReasonCode 'strict_runtime_probe_failed'
                             Write-OpenPathLog "Strict AppLocker evaluation failed for unknown FutureBrowser path: observed $($decision.PolicyDecision)" -Level WARN
                         }
                     }
@@ -2599,7 +2599,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                         $runtimeBoundaryValid = $false
                         & $addReasonCode 'appcontrol_runtime_edge_allowed'
                         if ($Profile -eq 'StrictApplicationAllowlist') {
-                            & $addReasonCode 'strict-runtime-probe-failed'
+                            & $addReasonCode 'strict_runtime_probe_failed'
                         }
                         Write-OpenPathLog 'AppLocker effective evaluation failed: Edge executable was not evaluated as Denied' -Level WARN
                         Write-OpenPathLog 'AppLocker effective runtime policy test failed: Edge executable was not evaluated as Denied' -Level WARN
@@ -2632,7 +2632,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                         $runtimeBoundaryValid = $false
                         & $addReasonCode 'appcontrol_runtime_firefox_not_allowed'
                         if ($Profile -eq 'StrictApplicationAllowlist') {
-                            & $addReasonCode 'strict-runtime-probe-failed'
+                            & $addReasonCode 'strict_runtime_probe_failed'
                         }
                         Write-OpenPathLog 'AppLocker effective evaluation failed: Firefox executable was not evaluated as Allowed' -Level WARN
                         Write-OpenPathLog 'AppLocker effective runtime policy test failed: Firefox executable was not evaluated as Allowed' -Level WARN
@@ -2662,7 +2662,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 $runtimeBoundaryValid = $false
                 & $addReasonCode 'appcontrol_runtime_evaluation_failed'
                 if ($Profile -eq 'StrictApplicationAllowlist') {
-                    & $addReasonCode 'strict-runtime-probe-failed'
+                    & $addReasonCode 'strict_runtime_probe_failed'
                 }
                 Write-OpenPathLog "AppLocker effective runtime policy test failed: $_" -Level WARN
             }
@@ -3429,7 +3429,7 @@ function Set-OpenPathNonAdminAppControl {
 
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $Profile -Catalog $ApplicationCatalog)) {
         Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
-            New-OpenPathAppControlPreconditionDiagnostic -Substep 'catalog-validation' -ReasonCode 'strict-catalog-invalid')
+            New-OpenPathAppControlPreconditionDiagnostic -Substep 'catalog-validation' -ReasonCode 'strict_catalog_invalid')
         return $false
     }
 
@@ -3552,7 +3552,7 @@ function Set-OpenPathNonAdminAppControl {
         $diagnosticSubstep = 'policy-preflight'
         if ($Profile -eq 'StrictApplicationAllowlist' -and
             -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$mergedPolicyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -OpenPathRoot $OpenPathRoot)) {
-            throw 'strict-required-rule-missing'
+            throw 'strict_required_rule_missing'
         }
         if ($Profile -eq 'StrictApplicationAllowlist') {
             $diagnosticSubstep = 'runtime-preflight'
@@ -3640,8 +3640,8 @@ function Set-OpenPathNonAdminAppControl {
             }
             $failureDiagnostic = New-OpenPathAppControlFailureDiagnostic -Health $health
             if ($Profile -eq 'StrictApplicationAllowlist' -and
-                @($failureDiagnostic.ReasonCodes) -notcontains 'strict-transition-failed') {
-                $failureDiagnostic.ReasonCodes = @($failureDiagnostic.ReasonCodes) + 'strict-transition-failed'
+                @($failureDiagnostic.ReasonCodes) -notcontains 'strict_transition_failed') {
+                $failureDiagnostic.ReasonCodes = @($failureDiagnostic.ReasonCodes) + 'strict_transition_failed'
             }
             Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic $failureDiagnostic
 
@@ -3691,7 +3691,7 @@ function Set-OpenPathNonAdminAppControl {
                 'transaction-lock' { 'appcontrol_transaction_security_failed' }
                 'runtime-inventory' { 'appcontrol_windows_runtime_inventory_failed' }
                 'policy-generation' { 'appcontrol_policy_generation_failed' }
-                'policy-preflight' { if ($Profile -eq 'StrictApplicationAllowlist') { 'strict-required-rule-missing' } else { 'appcontrol_policy_generation_failed' } }
+                'policy-preflight' { if ($Profile -eq 'StrictApplicationAllowlist') { 'strict_required_rule_missing' } else { 'appcontrol_policy_generation_failed' } }
                 'runtime-preflight' { 'appcontrol_windows_runtime_probe_failed' }
                 'inbox-app-preflight' { 'appcontrol_inbox_packaged_app_denied' }
                 'policy-apply' { 'appcontrol_policy_apply_failed' }
@@ -3733,7 +3733,7 @@ function Set-OpenPathNonAdminAppControl {
                 PowerShellProcessArchitecture = "$(8 * [IntPtr]::Size)-bit"
             }
             if ($Profile -eq 'StrictApplicationAllowlist') {
-                $failureDiagnostic.ReasonCodes = @($failureDiagnostic.ReasonCodes) + 'strict-transition-failed'
+                $failureDiagnostic.ReasonCodes = @($failureDiagnostic.ReasonCodes) + 'strict_transition_failed'
             }
             $rollbackRequired = [bool]$policyApplied
             if ($null -ne $transaction) {

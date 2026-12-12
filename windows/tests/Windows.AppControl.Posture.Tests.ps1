@@ -18,10 +18,10 @@ $global:PostureTestHealthCodeTexts = @(
     @{ Code = 'appcontrol_runtime_edge_allowed'; Text = 'AppControl Edge executable is allowed' },
     @{ Code = 'appcontrol_runtime_firefox_not_allowed'; Text = 'AppControl Firefox executable is not allowed' },
     @{ Code = 'appcontrol_probe_cleanup_failed'; Text = 'AppControl probe cleanup failed' },
-    @{ Code = 'strict-catalog-invalid'; Text = 'Strict application approval catalog is invalid' },
-    @{ Code = 'strict-required-rule-missing'; Text = 'Strict AppControl required rule is missing' },
-    @{ Code = 'strict-effective-policy-mismatch'; Text = 'Strict AppControl effective policy does not match the configured profile' },
-    @{ Code = 'strict-runtime-probe-failed'; Text = 'Strict AppControl runtime probe failed' },
+    @{ Code = 'strict_catalog_invalid'; Text = 'Strict application approval catalog is invalid' },
+    @{ Code = 'strict_required_rule_missing'; Text = 'Strict AppControl required rule is missing' },
+    @{ Code = 'strict_effective_policy_mismatch'; Text = 'Strict AppControl effective policy does not match the configured profile' },
+    @{ Code = 'strict_runtime_probe_failed'; Text = 'Strict AppControl runtime probe failed' },
     @{ Code = 'appcontrol_recovery_required'; Text = 'AppControl transition is incomplete; repair is deferred' },
     @{ Code = 'appcontrol_recovery_check_unavailable'; Text = 'AppControl recovery check unavailable' },
     @{ Code = 'appcontrol_windows_runtime_inventory_failed'; Text = 'Windows runtime inventory for AppControl failed' },
@@ -235,6 +235,15 @@ Describe 'AppControl posture' {
         $expected = @($global:PostureTestHealthCodeTexts | ForEach-Object { $_.Code } | Sort-Object)
         $actual = @($emitted | Sort-Object)
         ($actual -join ',') | Should -Be ($expected -join ',')
+    }
+
+    It 'uses wire-valid reason codes for every issue row' {
+        foreach ($row in @($global:PostureTestHealthCodeTexts)) {
+            $row.Code | Should -Match '^[a-z][a-z0-9_]{2,63}$'
+        }
+        foreach ($code in @('appcontrol_health_check_unavailable', 'appcontrol_profile_mismatch', 'appcontrol_uncommitted', 'configuration_unavailable')) {
+            $code | Should -Match '^[a-z][a-z0-9_]{2,63}$'
+        }
     }
 
     It 'reports appcontrol_health_check_unavailable when the observation is null' {
