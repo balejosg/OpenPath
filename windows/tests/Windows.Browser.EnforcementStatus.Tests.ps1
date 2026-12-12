@@ -24,7 +24,7 @@ Describe "Browser Module - Enforcement status" {
             'function Get-OpenPathBrowserEnforcementStatus',
             'Get-OpenPathBrowserInventory',
             'Get-OpenPathBrowserRequestReadiness',
-            'Test-OpenPathNonAdminAppControlActive',
+            'Get-OpenPathAppControlPosture',
             'function Get-OpenPathAppLockerStatus',
             "return 'Inactive'",
             "return 'AuditOnly'",
@@ -39,22 +39,22 @@ Describe "Browser Module - Enforcement status" {
             'Firewall',
             'Overall'
         )
+        $content | Should -Not -Match 'Test-OpenPathNonAdminAppControlActive'
     }
 
     Context "AppControl health arguments" {
         It "evaluates health for every configured approved browser" {
             Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
             InModuleScope Browser.EnforcementStatus {
-                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @() } }
-                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{} }
-                Mock Get-OpenPathAppLockerStatus { 'Enforced' }
-                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{} }
-                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } } -ModuleName AppControl
+                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @(); Ready = $true } }
+                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{ Ready = $true } }
+                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{ Active = $true } }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
 
                 $config = [pscustomobject]@{ approvedStudentBrowsers = @('Firefox', 'Edge') }
                 Get-OpenPathBrowserEnforcementStatus -Config $config | Out-Null
 
-                Should -Invoke Get-OpenPathNonAdminAppControlHealth -ModuleName AppControl -Times 1 -ParameterFilter {
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -Exactly -ParameterFilter {
                     (@($ApprovedBrowsers) -join ',') -eq 'Firefox,Edge'
                 }
             }
@@ -69,149 +69,151 @@ Describe "Browser Module - Enforcement status" {
             Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
         }
 
+        It "runs one AppControl health observation per status" {
+            InModuleScope Browser.EnforcementStatus {
+                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @(); Ready = $true } }
+                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{ Ready = $true } }
+                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{ Active = $true } }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                Mock Test-OpenPathNonAdminAppControlActive { $true }
+
+                $cfg = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'complete'; nonAdminAppControlMode = 'Enforced' }
+                Get-OpenPathBrowserEnforcementStatus -Config $cfg | Out-Null
+
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -Exactly
+                Should -Invoke Test-OpenPathNonAdminAppControlActive -Times 0 -Exactly
+            }
+        }
+
         It "Returns Inactive when appControlCommitState is pending" {
             InModuleScope Browser.EnforcementStatus {
-                $cfg = [pscustomobject]@{
-                    appControlCommitState = 'pending'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'Enforced'
-                }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $cfg = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete'; nonAdminAppControlMode = 'Enforced' }
+                Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Inactive'
+            }
+        }
+
+        It "Returns Inactive for a legacy config until the watchdog commits it" {
+            InModuleScope Browser.EnforcementStatus {
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $cfg = [pscustomobject]@{ nonAdminAppControlMode = 'Enforced'; installState = 'complete' }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Inactive'
             }
         }
 
         It "Returns Inactive when installState is installing or failed" {
             InModuleScope Browser.EnforcementStatus {
-                $cfgInstalling = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'installing'
-                    nonAdminAppControlMode = 'Enforced'
-                }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $cfgInstalling = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'installing'; nonAdminAppControlMode = 'Enforced' }
                 Get-OpenPathAppLockerStatus -Config $cfgInstalling | Should -Be 'Inactive'
 
-                $cfgFailed = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'failed'
-                    nonAdminAppControlMode = 'Enforced'
-                }
+                $cfgFailed = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'failed'; nonAdminAppControlMode = 'Enforced' }
                 Get-OpenPathAppLockerStatus -Config $cfgFailed | Should -Be 'Inactive'
             }
         }
 
-        It "Returns Inactive when Test-OpenPathNonAdminAppControlActive returns false" {
+        It "Returns Inactive when the observation is not healthy" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Test-OpenPathNonAdminAppControlActive { return $false }
-                $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'Enforced'
-                }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') } }
+                $cfg = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'complete'; nonAdminAppControlMode = 'Enforced' }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Inactive'
             }
         }
 
-        It "Returns Enforced when committed, complete, and AppControl is active" {
+        It "Returns Enforced when committed, complete, and the observation is clean" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Test-OpenPathNonAdminAppControlActive { return $true }
-                $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'Enforced'
-                }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $cfg = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'complete'; nonAdminAppControlMode = 'Enforced' }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Enforced'
             }
         }
 
         It "Returns AuditOnly when configured for AuditOnly" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Test-OpenPathNonAdminAppControlActive { return $true }
-                $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'AuditOnly'
-                }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+                $cfg = [pscustomobject]@{ appControlCommitState = 'committed'; installState = 'complete'; nonAdminAppControlMode = 'AuditOnly' }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'AuditOnly'
             }
         }
 
         It "Returns Inactive when the committed active profile differs from configuration" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Test-OpenPathNonAdminAppControlActive { $true }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
                 $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'Enforced'
-                    appControlProfile = 'StrictApplicationAllowlist'
+                    appControlCommitState   = 'committed'
+                    installState            = 'complete'
+                    nonAdminAppControlMode  = 'Enforced'
+                    appControlProfile       = 'StrictApplicationAllowlist'
                     activeAppControlProfile = 'ManagedBrowserCompatibility'
                 }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Inactive'
-                Should -Invoke Test-OpenPathNonAdminAppControlActive -Times 0 -Exactly
             }
         }
 
         It "Returns Inactive when strict mode has no committed active profile identity" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Test-OpenPathNonAdminAppControlActive { $true }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
                 $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
+                    appControlCommitState  = 'committed'
+                    installState           = 'complete'
                     nonAdminAppControlMode = 'Enforced'
-                    appControlProfile = 'StrictApplicationAllowlist'
+                    appControlProfile      = 'StrictApplicationAllowlist'
                 }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Inactive'
-                Should -Invoke Test-OpenPathNonAdminAppControlActive -Times 0 -Exactly
             }
         }
 
-        It "Forwards the configured strict profile and catalog to active AppControl validation" {
+        It "Forwards the configured strict profile and catalog to the health observation" {
             InModuleScope Browser.EnforcementStatus {
                 $catalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
-                Mock Test-OpenPathNonAdminAppControlActive { $true }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
                 $cfg = [pscustomobject]@{
-                    appControlCommitState = 'committed'
-                    installState = 'complete'
-                    nonAdminAppControlMode = 'Enforced'
-                    appControlProfile = 'StrictApplicationAllowlist'
-                    activeAppControlProfile = 'StrictApplicationAllowlist'
+                    appControlCommitState      = 'committed'
+                    installState               = 'complete'
+                    nonAdminAppControlMode     = 'Enforced'
+                    appControlProfile          = 'StrictApplicationAllowlist'
+                    activeAppControlProfile    = 'StrictApplicationAllowlist'
                     approvedApplicationCatalog = $catalog
                 }
                 Get-OpenPathAppLockerStatus -Config $cfg | Should -Be 'Enforced'
-                Should -Invoke Test-OpenPathNonAdminAppControlActive -Times 1 -Exactly -ParameterFilter {
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 1 -Exactly -ParameterFilter {
                     $Profile -eq 'StrictApplicationAllowlist' -and $ApplicationCatalog.schemaVersion -eq 1
                 }
             }
         }
 
-        It "Legacy config without appControlCommitState returns Enforced when group exists and boundary active" {
+        It "does not observe AppControl when it is not required" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Get-LocalGroup { [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
-                Mock Test-OpenPathNonAdminAppControlActive { return $true }
-                $legacyCfg = [pscustomobject]@{
-                    nonAdminAppControlMode = 'Enforced'
-                }
-                Get-OpenPathAppLockerStatus -Config $legacyCfg | Should -Be 'Enforced'
+                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @(); Ready = $true } }
+                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{ Ready = $true } }
+                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{ Active = $true } }
+                Mock Get-OpenPathNonAdminAppControlHealth { throw 'must not observe' }
+
+                $status = Get-OpenPathBrowserEnforcementStatus -Config ([pscustomobject]@{ enableNonAdminAppControl = $false })
+
+                $status.AppLocker | Should -Be 'Inactive'
+                $status.TransactionState | Should -Be 'unknown'
+                $status.WindowsRuntimeValid | Should -BeFalse
+                @($status.AppControlReasonCodes).Count | Should -Be 0
+                Should -Invoke Get-OpenPathNonAdminAppControlHealth -Times 0 -Exactly
             }
         }
 
-        It "Legacy config without appControlCommitState returns Inactive when OpenPath-Restricted group is missing" {
+        It "includes commit and profile findings in AppControlReasonCodes" {
             InModuleScope Browser.EnforcementStatus {
-                Mock Get-LocalGroup { throw 'Group not found' }
-                Mock Test-OpenPathNonAdminAppControlActive { return $true }
-                $legacyCfg = [pscustomobject]@{
-                    nonAdminAppControlMode = 'Enforced'
-                }
-                Get-OpenPathAppLockerStatus -Config $legacyCfg | Should -Be 'Inactive'
-            }
-        }
+                Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @(); Ready = $true } }
+                Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{ Ready = $true } }
+                Mock Get-OpenPathFirewallStatusSummary { [pscustomobject]@{ Active = $true } }
+                Mock Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
 
-        It "Legacy config without appControlCommitState returns Inactive when boundary is inactive" {
-            InModuleScope Browser.EnforcementStatus {
-                Mock Get-LocalGroup { [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
-                Mock Test-OpenPathNonAdminAppControlActive { return $false }
-                $legacyCfg = [pscustomobject]@{
-                    nonAdminAppControlMode = 'Enforced'
-                }
-                Get-OpenPathAppLockerStatus -Config $legacyCfg | Should -Be 'Inactive'
+                $status = Get-OpenPathBrowserEnforcementStatus -Config ([pscustomobject]@{
+                        appControlCommitState   = 'pending'
+                        activeAppControlProfile = 'none'
+                        installState            = 'complete'
+                    })
+
+                $status.AppControlReasonCodes | Should -Contain 'appcontrol_uncommitted'
+                $status.AppControlReasonCodes | Should -Contain 'appcontrol_profile_mismatch'
             }
         }
     }

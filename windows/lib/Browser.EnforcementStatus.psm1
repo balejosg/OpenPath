@@ -5,6 +5,7 @@ Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\AppControl.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\Firewall.psm1" -Force -ErrorAction SilentlyContinue
+. (Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1')
 
 function Get-OpenPathBrowserStatusConfigValue {
     # reads a named property from the config object, returning a default when the property is absent
@@ -58,74 +59,27 @@ function Join-OpenPathBrowserStatusSummary {
 }
 
 function Get-OpenPathAppLockerStatus {
-    # returns 'Enforced', 'AuditOnly', or 'Inactive' based on whether the non-admin app control boundary is currently active
+    # returns 'Enforced', 'AuditOnly', or 'Inactive' from the AppControl posture
     param(
         [AllowNull()]
-        [object]$Config
+        [object]$Config,
+
+        [AllowNull()]
+        [object]$Posture = $null
     )
 
-    if ($Config -and $Config.PSObject.Properties['appControlCommitState'] -and $Config.appControlCommitState -ne 'committed') {
+    if ($null -eq $Posture) {
+        $Posture = Get-OpenPathAppControlPosture -Config $Config
+    }
+    if (-not $Posture.Required -or -not $Posture.Healthy) {
         return 'Inactive'
     }
-    if ($Config -and $Config.PSObject.Properties['installState'] -and $Config.installState -in @('installing', 'failed')) {
+    if ($Posture.Intent.InstallState -in @('installing', 'failed')) {
         return 'Inactive'
     }
-
-    $configuredProfile = [string](Get-OpenPathBrowserStatusConfigValue -Config $Config -PropertyName 'appControlProfile' -DefaultValue 'ManagedBrowserCompatibility')
-    if ($configuredProfile -eq 'StrictApplicationAllowlist' -and
-        (-not $Config -or -not $Config.PSObject.Properties['activeAppControlProfile'])) {
-        return 'Inactive'
-    }
-    if ($Config -and $Config.PSObject.Properties['activeAppControlProfile']) {
-        $activeProfile = [string]$Config.activeAppControlProfile
-        if ([string]::IsNullOrWhiteSpace($activeProfile) -or
-            $activeProfile -eq 'none' -or
-            -not $activeProfile.Equals($configuredProfile, [System.StringComparison]::OrdinalIgnoreCase)) {
-            return 'Inactive'
-        }
-    }
-
-    if ($Config -and (-not $Config.PSObject.Properties['appControlCommitState'])) {
-        $groupExists = $false
-        if (Get-Command -Name 'Get-LocalGroup' -ErrorAction SilentlyContinue) {
-            try {
-                $null = Get-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction Stop
-                $groupExists = $true
-            }
-            catch {
-                $groupExists = $false
-            }
-        }
-        if (-not $groupExists) {
-            return 'Inactive'
-        }
-    }
-
-    $configuredMode = [string](Get-OpenPathBrowserStatusConfigValue -Config $Config -PropertyName 'nonAdminAppControlMode' -DefaultValue 'Enforced')
-    $approvedStudentBrowsers = @(Get-OpenPathApprovedStudentBrowsers -Config $Config)
-    $approvedApplicationCatalog = Get-OpenPathBrowserStatusConfigValue -Config $Config -PropertyName 'approvedApplicationCatalog' -DefaultValue $null
-    $active = $false
-    if (Get-Command -Name 'Test-OpenPathNonAdminAppControlActive' -ErrorAction SilentlyContinue) {
-        try {
-            $active = [bool](Test-OpenPathNonAdminAppControlActive `
-                    -Mode $configuredMode `
-                    -ApprovedBrowsers $approvedStudentBrowsers `
-                    -Profile $configuredProfile `
-                    -ApplicationCatalog $approvedApplicationCatalog)
-        }
-        catch {
-            $active = $false
-        }
-    }
-
-    if (-not $active) {
-        return 'Inactive'
-    }
-
-    if ($configuredMode -eq 'AuditOnly') {
+    if ($Posture.Intent.Mode -eq 'AuditOnly') {
         return 'AuditOnly'
     }
-
     return 'Enforced'
 }
 
@@ -186,34 +140,12 @@ function Get-OpenPathBrowserEnforcementStatus {
     $inventoryMode = if ($browserCleanupMode -eq 'RemoveKnownInstallers') { 'RemoveKnownInstallers' } else { 'ReportOnly' }
     $inventory = Get-OpenPathBrowserInventory -Mode $inventoryMode
     $readiness = Get-OpenPathBrowserRequestReadiness -Config $resolvedConfig
-    $appLocker = Get-OpenPathAppLockerStatus -Config $resolvedConfig
-    $appControlHealth = $null
-    if (Get-Command -Name Get-OpenPathAppControlHealthFromConfig -ErrorAction SilentlyContinue) {
-        try {
-            # C2: evaluate the configured approved browsers and root, not the
-            # health command's defaults.
-            $appControlHealth = Get-OpenPathAppControlHealthFromConfig -Config $resolvedConfig
-        }
-        catch {
-            $appControlHealth = [pscustomobject][ordered]@{
-                Healthy = $false
-                WindowsRuntimeValid = $false
-                TransactionState = 'unknown'
-                ReasonCodes = @('appcontrol_health_check_unavailable')
-            }
-        }
-    }
-    if ($null -eq $appControlHealth) {
-        $appControlHealth = [pscustomobject][ordered]@{
-            Healthy = $false
-            WindowsRuntimeValid = $false
-            TransactionState = 'unknown'
-            ReasonCodes = @('appcontrol_health_check_unavailable')
-        }
-    }
+    $appControlPosture = Get-OpenPathAppControlPosture -Config $resolvedConfig
+    $appLocker = Get-OpenPathAppLockerStatus -Config $resolvedConfig -Posture $appControlPosture
+    $appControlHealth = $appControlPosture.Observation
     $firewall = Get-OpenPathFirewallStatusSummary
-    $appControlProfile = [string](Get-OpenPathBrowserStatusConfigValue -Config $resolvedConfig -PropertyName 'appControlProfile' -DefaultValue 'ManagedBrowserCompatibility')
-    $activeAppControlProfile = [string](Get-OpenPathBrowserStatusConfigValue -Config $resolvedConfig -PropertyName 'activeAppControlProfile' -DefaultValue 'none')
+    $appControlProfile = [string]$appControlPosture.Intent.Profile
+    $activeAppControlProfile = if ($appControlPosture.Intent.ActiveProfileRecorded) { [string]$appControlPosture.Intent.ActiveProfile } else { 'none' }
 
     $approvedBrowsers = @($inventory.ApprovedBrowsers)
     $unmanagedBrowsers = @($inventory.UnmanagedBrowsers) + @($inventory.PortableBrowserRisks)
@@ -252,9 +184,9 @@ function Get-OpenPathBrowserEnforcementStatus {
         Firewall = $firewall
         BrowserCleanupMode = $browserCleanupMode
         BrowserRequestReadiness = [bool]$readiness.Ready
-        WindowsRuntimeValid = if ($appControlHealth.PSObject.Properties['WindowsRuntimeValid']) { [bool]$appControlHealth.WindowsRuntimeValid } else { $false }
-        TransactionState = if ($appControlHealth.PSObject.Properties['TransactionState']) { [string]$appControlHealth.TransactionState } else { 'unknown' }
-        AppControlReasonCodes = @($appControlHealth.ReasonCodes)
+        WindowsRuntimeValid = if ($appControlHealth -and $appControlHealth.PSObject.Properties['WindowsRuntimeValid']) { [bool]$appControlHealth.WindowsRuntimeValid } else { $false }
+        TransactionState = if ($appControlHealth -and $appControlHealth.PSObject.Properties['TransactionState']) { [string]$appControlHealth.TransactionState } else { 'unknown' }
+        AppControlReasonCodes = @($appControlPosture.ReasonCodes)
         DesktopRuntimeObservation = 'not-observed'
         AppControlHealth = $appControlHealth
         Overall = $overall
