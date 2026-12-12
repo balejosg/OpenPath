@@ -104,6 +104,17 @@ CREATE TABLE IF NOT EXISTS "roles" (
 	CONSTRAINT "roles_user_id_key" UNIQUE("user_id")
 );
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "role_groups" (
+	"role_id" varchar(50) NOT NULL,
+	"group_id" varchar(50) NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "role_groups_role_id_group_id_pk" PRIMARY KEY("role_id","group_id")
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "role_groups_role_id_idx" ON "role_groups" ("role_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "role_groups_group_id_idx" ON "role_groups" ("group_id");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "roles_role_idx" ON "roles" ("role");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "roles_group_ids_gin_idx" ON "roles" USING gin ("group_ids");

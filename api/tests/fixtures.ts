@@ -76,12 +76,16 @@ export async function ensureWhitelistGroup(
 
   await db.execute(sql`
     DELETE FROM whitelist_groups
-    WHERE id = ${groupId} OR name = ${name}
+    WHERE name = ${name} AND id <> ${groupId}
   `);
 
   await db.execute(sql`
     INSERT INTO whitelist_groups (id, name, display_name, enabled)
     VALUES (${groupId}, ${name}, ${displayName}, ${enabled ? 1 : 0})
+    ON CONFLICT (id) DO UPDATE
+    SET name = EXCLUDED.name,
+        display_name = EXCLUDED.display_name,
+        enabled = EXCLUDED.enabled
   `);
 }
 

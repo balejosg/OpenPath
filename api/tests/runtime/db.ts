@@ -10,6 +10,7 @@ export async function resetDb(): Promise<void> {
   const tables = [
     'users',
     'roles',
+    'role_groups',
     'tokens',
     'classrooms',
     'schedules',

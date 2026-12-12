@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { after, beforeEach, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';
 
-import { closeConnection, db, roles, users, whitelistGroups } from '../src/db/index.js';
+import { closeConnection, db, roleGroups, roles, users, whitelistGroups } from '../src/db/index.js';
 import * as roleStorage from '../src/lib/role-storage.js';
 import UserManagementService from '../src/services/user-management.service.js';
 import { resetDb } from './test-utils.js';
@@ -247,5 +247,56 @@ void describe('role-storage expiresAt enforcement', () => {
     const revoked = await roleStorage.revokeRole(reassigned.id);
     assert.strictEqual(revoked, true);
     assert.strictEqual(await roleStorage.getStoredRoleById(reassigned.id), null);
+  });
+
+  void test('dual-writes role_groups transactionally and cleans both stores in removeGroupFromAllRoles without altering expiresAt', async () => {
+    const past = new Date('2026-06-01T11:00:00.000Z');
+    await seedGroup('grp-x', 'group-x');
+    await seedGroup('grp-y', 'group-y');
+    await seedUser('u-dual-1', 'dual-1@example.com', 'Dual Teacher 1');
+    await seedUser('u-dual-2', 'dual-2@example.com', 'Dual Teacher 2');
+
+    const activeRole = await roleStorage.assignRole({
+      userId: 'u-dual-1',
+      role: 'teacher',
+      groupIds: ['grp-x'],
+    });
+    const expiredRole = await roleStorage.assignRole({
+      userId: 'u-dual-2',
+      role: 'teacher',
+      groupIds: ['grp-x', 'grp-y'],
+      expiresAt: past,
+    });
+
+    await roleStorage.addGroupsToRole(activeRole.id, ['grp-y']);
+    const afterAddRows = await db
+      .select({ groupId: roleGroups.groupId })
+      .from(roleGroups)
+      .where(eq(roleGroups.roleId, activeRole.id));
+    assert.deepStrictEqual(afterAddRows.map((row) => row.groupId).sort(), ['grp-x', 'grp-y']);
+
+    await roleStorage.removeGroupsFromRole(activeRole.id, ['grp-y']);
+    const afterRemoveRows = await db
+      .select({ groupId: roleGroups.groupId })
+      .from(roleGroups)
+      .where(eq(roleGroups.roleId, activeRole.id));
+    assert.deepStrictEqual(
+      afterRemoveRows.map((row) => row.groupId),
+      ['grp-x']
+    );
+
+    const updatedCount = await roleStorage.removeGroupFromAllRoles('grp-x');
+    assert.strictEqual(updatedCount, 2);
+
+    const remainingActive = await roleStorage.getStoredRoleById(activeRole.id);
+    const remainingExpired = await roleStorage.getStoredRoleById(expiredRole.id);
+    assert.ok(remainingActive);
+    assert.ok(remainingExpired);
+    assert.deepStrictEqual(remainingActive.groupIds, []);
+    assert.deepStrictEqual(remainingExpired.groupIds, ['grp-y']);
+    assert.strictEqual(remainingExpired.expiresAt?.toISOString(), past.toISOString());
+
+    const rawExpiredRow = await db.select().from(roles).where(eq(roles.id, expiredRole.id));
+    assert.deepStrictEqual(rawExpiredRow[0]?.groupIds, ['grp-y']);
   });
 });

@@ -16,6 +16,7 @@ export default defineConfig({
   tablesFilter: [
     'users',
     'roles',
+    'role_groups',
     'requests',
     'classrooms',
     'machines',

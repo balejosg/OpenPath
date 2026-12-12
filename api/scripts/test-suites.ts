@@ -70,6 +70,7 @@ export const NAMED_TEST_SUITES: Readonly<Record<string, readonly string[]>> = {
     'tests/public-request.service.test.ts',
     'tests/request-service-shared.test.ts',
     'tests/request.service.test.ts',
+    'tests/role-groups-parity.test.ts',
     'tests/route-helpers.test.ts',
     'tests/rule-events.test.ts',
     'tests/run-all-list.test.ts',

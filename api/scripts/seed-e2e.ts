@@ -13,7 +13,7 @@ import bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { users, roles, whitelistGroups, whitelistRules } from '../src/db/schema.js';
+import { users, roles, roleGroups, whitelistGroups, whitelistRules } from '../src/db/schema.js';
 
 const { Pool } = pg;
 
@@ -128,13 +128,26 @@ export async function seedE2E(): Promise<void> {
         .limit(1);
 
       if (existingRole.length === 0) {
+        const roleId = randomUUID();
+        const assignedGroupIds = user.role === 'admin' ? null : [TEST_GROUP.id];
         // Insert role
         await db.insert(roles).values({
-          id: randomUUID(),
+          id: roleId,
           userId: finalUserId,
           role: user.role,
-          groupIds: user.role === 'admin' ? null : [TEST_GROUP.id],
+          groupIds: assignedGroupIds,
         });
+        if (assignedGroupIds && assignedGroupIds.length > 0) {
+          await db
+            .insert(roleGroups)
+            .values(assignedGroupIds.map((groupId) => ({ roleId, groupId })))
+            .onConflictDoNothing();
+        }
+      } else if (user.role !== 'admin' && existingRole[0]) {
+        await db
+          .insert(roleGroups)
+          .values({ roleId: existingRole[0].id, groupId: TEST_GROUP.id })
+          .onConflictDoNothing();
       }
     }
 

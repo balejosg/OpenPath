@@ -3,13 +3,14 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
-import { and, count, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
-import { db, roles } from '../db/index.js';
+import { and, asc, count, eq, inArray, isNotNull, lte } from 'drizzle-orm';
+import { db, roleGroups, roles } from '../db/index.js';
 import type { Role } from '../types/storage.js';
 import type { UserRole } from '../types/index.js';
 import {
   activeRoleCondition,
   type DBRole,
+  hydrateRolesWithGroups,
   type RoleStats,
   type TeacherInfo,
   toRoleType,
@@ -18,17 +19,19 @@ import { getDbRoleValues } from './role-storage-legacy.js';
 import { normalizeUserRoleString } from '@openpath/shared/roles';
 
 export async function getUserRoles(userId: string, now: Date = new Date()): Promise<DBRole[]> {
-  return await db
+  const rows = await db
     .select()
     .from(roles)
     .where(and(eq(roles.userId, userId), activeRoleCondition(now)));
+  return hydrateRolesWithGroups(rows);
 }
 
 export async function getUsersByRole(role: UserRole, now: Date = new Date()): Promise<DBRole[]> {
-  return await db
+  const rows = await db
     .select()
     .from(roles)
     .where(and(inArray(roles.role, getDbRoleValues(role)), activeRoleCondition(now)));
+  return hydrateRolesWithGroups(rows);
 }
 
 export async function getAllTeachers(now: Date = new Date()): Promise<TeacherInfo[]> {
@@ -90,13 +93,14 @@ export async function canApproveForGroup(
   }
 
   const result = await db
-    .select({ groupIds: roles.groupIds })
+    .select({ groupId: roleGroups.groupId })
     .from(roles)
+    .innerJoin(roleGroups, eq(roleGroups.roleId, roles.id))
     .where(
       and(
         eq(roles.userId, userId),
         eq(roles.role, 'teacher'),
-        sql`${roles.groupIds} @> ARRAY[${groupId}]::text[]`,
+        eq(roleGroups.groupId, groupId),
         activeRoleCondition(now)
       )
     )
@@ -114,31 +118,35 @@ export async function getApprovalGroups(
   }
 
   const result = await db
-    .select({ groupIds: roles.groupIds })
+    .select({ groupId: roleGroups.groupId })
     .from(roles)
+    .innerJoin(roleGroups, eq(roleGroups.roleId, roles.id))
     .where(and(eq(roles.userId, userId), eq(roles.role, 'teacher'), activeRoleCondition(now)))
-    .limit(1);
+    .orderBy(asc(roleGroups.createdAt), asc(roleGroups.groupId));
 
-  return result[0]?.groupIds ?? [];
+  return result.map((row) => row.groupId);
 }
 
 export async function getRoleById(roleId: string, now: Date = new Date()): Promise<DBRole | null> {
-  const result = await db
+  const rows = await db
     .select()
     .from(roles)
     .where(and(eq(roles.id, roleId), activeRoleCondition(now)))
     .limit(1);
-  return result[0] ?? null;
+  const [hydrated] = await hydrateRolesWithGroups(rows);
+  return hydrated ?? null;
 }
 
 export async function getStoredRoleById(roleId: string): Promise<DBRole | null> {
-  const result = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
-  return result[0] ?? null;
+  const rows = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
+  const [hydrated] = await hydrateRolesWithGroups(rows);
+  return hydrated ?? null;
 }
 
 export async function getStoredRoleByUserId(userId: string): Promise<DBRole | null> {
-  const result = await db.select().from(roles).where(eq(roles.userId, userId)).limit(1);
-  return result[0] ?? null;
+  const rows = await db.select().from(roles).where(eq(roles.userId, userId)).limit(1);
+  const [hydrated] = await hydrateRolesWithGroups(rows);
+  return hydrated ?? null;
 }
 
 export async function hasExpiredRoleForUser(

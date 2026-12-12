@@ -30,6 +30,7 @@ await describe('Drizzle ORM Connection', async () => {
     const expectedTables = [
       'users',
       'roles',
+      'role_groups',
       'tokens',
       'classrooms',
       'schedules',

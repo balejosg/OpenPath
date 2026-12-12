@@ -50,11 +50,21 @@ void describe('Enrollment API (secure tickets)', { timeout: 30000 }, async () =>
 
     // Promote to teacher role (direct DB for test setup)
     // Note: access token embeds roles at issuance, so we must login AFTER role assignment.
+    const teacherRoleId = `role_teacher_${String(Date.now())}`;
     await db.execute(
       sql.raw(`
         INSERT INTO roles (id, user_id, role, group_ids)
-        VALUES ('role_teacher_${String(Date.now())}', (SELECT id FROM users WHERE email='${teacherEmail}'), 'teacher', ARRAY['${TEACHER_GROUP_ID}']::text[])
+        VALUES ('${teacherRoleId}', (SELECT id FROM users WHERE email='${teacherEmail}'), 'teacher', ARRAY['${TEACHER_GROUP_ID}']::text[])
         ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role, group_ids = EXCLUDED.group_ids
+      `)
+    );
+    await db.execute(
+      sql.raw(`
+        INSERT INTO role_groups (role_id, group_id)
+        SELECT id, '${TEACHER_GROUP_ID}'
+        FROM roles
+        WHERE user_id = (SELECT id FROM users WHERE email='${teacherEmail}')
+        ON CONFLICT (role_id, group_id) DO NOTHING
       `)
     );
 

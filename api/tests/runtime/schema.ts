@@ -279,6 +279,18 @@ async function ensureMachineDecommissionSchema(): Promise<void> {
   }
 }
 
+async function ensureRoleGroupsSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0032_role_groups.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -289,6 +301,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureWindowsOfflineInstallerSchema();
   await ensureUserFavoriteClassroomsSchema();
   await ensureMachineDecommissionSchema();
+  await ensureRoleGroupsSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }

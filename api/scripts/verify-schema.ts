@@ -10,6 +10,7 @@ const __dirname = dirname(__filename);
 const REQUIRED_TABLES = [
   'users',
   'roles',
+  'role_groups',
   'machines',
   'classrooms',
   'schedules',

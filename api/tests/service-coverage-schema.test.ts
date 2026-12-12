@@ -5,7 +5,14 @@ import assert from 'node:assert';
 import { eq } from 'drizzle-orm';
 
 import * as userStorage from '../src/lib/user-storage.js';
-import { classrooms, requests, schedules, whitelistGroups } from '../src/db/index.js';
+import {
+  classrooms,
+  requests,
+  roleGroups,
+  roles,
+  schedules,
+  whitelistGroups,
+} from '../src/db/index.js';
 import {
   DEFAULT_PASSWORD,
   db,
@@ -86,5 +93,51 @@ void describe('Coverage-oriented service tests - schema hardening', { concurrenc
     assert.ok(updatedClassroom[0]);
     assert.strictEqual(updatedClassroom[0].defaultGroupId, null);
     assert.strictEqual(updatedClassroom[0].activeGroupId, null);
+  });
+
+  void test('deleting a whitelist group or role cascades role_groups rows', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const groupA = `grp_rg_a_${suffix}`;
+    const groupB = `grp_rg_b_${suffix}`;
+    const roleId = `role_rg_${suffix}`;
+    const teacher = (await userStorage.createUser({
+      email: uniqueEmail(`role-groups-cascade-${suffix}`),
+      name: 'Role Groups Cascade Teacher',
+      password: DEFAULT_PASSWORD,
+    })) as TestUser;
+
+    await db.insert(whitelistGroups).values([
+      { id: groupA, name: `rg-a-${suffix}`, displayName: 'RG Group A' },
+      { id: groupB, name: `rg-b-${suffix}`, displayName: 'RG Group B' },
+    ]);
+
+    await db.insert(roles).values({
+      id: roleId,
+      userId: teacher.id,
+      role: 'teacher',
+      groupIds: [groupA, groupB],
+    });
+
+    await db.insert(roleGroups).values([
+      { roleId, groupId: groupA },
+      { roleId, groupId: groupB },
+    ]);
+
+    await db.delete(whitelistGroups).where(eq(whitelistGroups.id, groupA));
+    const afterGroupDelete = await db
+      .select({ groupId: roleGroups.groupId })
+      .from(roleGroups)
+      .where(eq(roleGroups.roleId, roleId));
+    assert.deepStrictEqual(
+      afterGroupDelete.map((row) => row.groupId),
+      [groupB]
+    );
+
+    await db.delete(roles).where(eq(roles.id, roleId));
+    const afterRoleDelete = await db
+      .select({ groupId: roleGroups.groupId })
+      .from(roleGroups)
+      .where(eq(roleGroups.roleId, roleId));
+    assert.strictEqual(afterRoleDelete.length, 0);
   });
 });

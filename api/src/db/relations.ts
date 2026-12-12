@@ -10,6 +10,8 @@ import { relations } from 'drizzle-orm';
 import {
   users,
   roles,
+  roleGroups,
+  whitelistGroups,
   classrooms,
   machines,
   schedules,
@@ -37,7 +39,7 @@ export const usersRelations = relations(users, ({ many }) => ({
 // Role Relations
 // =============================================================================
 
-export const rolesRelations = relations(roles, ({ one }) => ({
+export const rolesRelations = relations(roles, ({ one, many }) => ({
   user: one(users, {
     fields: [roles.userId],
     references: [users.id],
@@ -45,6 +47,22 @@ export const rolesRelations = relations(roles, ({ one }) => ({
   createdByUser: one(users, {
     fields: [roles.createdBy],
     references: [users.id],
+  }),
+  roleGroups: many(roleGroups),
+}));
+
+export const whitelistGroupsRelations = relations(whitelistGroups, ({ many }) => ({
+  roleGroups: many(roleGroups),
+}));
+
+export const roleGroupsRelations = relations(roleGroups, ({ one }) => ({
+  role: one(roles, {
+    fields: [roleGroups.roleId],
+    references: [roles.id],
+  }),
+  group: one(whitelistGroups, {
+    fields: [roleGroups.groupId],
+    references: [whitelistGroups.id],
   }),
 }));
 

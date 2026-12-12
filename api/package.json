@@ -67,6 +67,7 @@
     "drizzle:push": "drizzle-kit push",
     "drizzle:studio": "drizzle-kit studio",
     "verify:group-fk-readiness": "tsx scripts/verify-group-fk-readiness.ts",
+    "verify:role-groups-parity": "tsx scripts/verify-role-groups-parity.ts",
     "verify:migrations": "tsx scripts/verify-migrations.ts && drizzle-kit check --config=drizzle.config.ts",
     "verify:schema": "tsx scripts/verify-schema.ts"
   },

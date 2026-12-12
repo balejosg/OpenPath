@@ -4,6 +4,7 @@ export type { AppRouter } from './trpc/routers/index.js';
 export {
   users,
   roles,
+  roleGroups,
   requests,
   classrooms,
   machines,
@@ -21,6 +22,7 @@ export {
 export type {
   User,
   Role,
+  RoleGroup,
   Request,
   Classroom,
   Machine,
@@ -34,6 +36,7 @@ export type {
   DashboardUser,
   NewUser,
   NewRole,
+  NewRoleGroup,
   NewRequest,
   NewClassroom,
   NewMachine,

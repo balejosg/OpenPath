@@ -1,9 +1,9 @@
 # Group Role Join Table Plan
 
-> Status: maintained technical plan
+> Status: maintained technical plan (Phases 1-5 completed; Phases 6-7 deferred)
 > Applies to: OpenPath API
-> Last verified: 2026-05-16
-> Source of truth: `api/src/db/schema.ts`, `api/src/lib/role-storage-command.ts`, `api/src/lib/role-storage-query.ts`
+> Last verified: 2026-12-12
+> Source of truth: `api/src/db/schema.ts`, `api/src/lib/role-storage-command.ts`, `api/src/lib/role-storage-query.ts`, `api/src/lib/role-groups-parity.ts`
 
 ## Problem
 
@@ -22,9 +22,9 @@ Add a table equivalent to:
 
 ```sql
 CREATE TABLE role_groups (
-  role_id text NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
-  group_id text NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  created_at timestamp NOT NULL DEFAULT now(),
+  role_id varchar(50) NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  group_id varchar(50) NOT NULL REFERENCES whitelist_groups(id) ON DELETE CASCADE,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY (role_id, group_id)
 );
 ```
@@ -40,21 +40,23 @@ migration window.
 
 ## Migration Phases
 
-1. Add `role_groups` with foreign keys and indexes.
-2. Backfill from `roles.group_ids`, ignoring blank and duplicate values.
-3. Add dual writes in role command helpers:
+1. [Completed] Add `role_groups` with foreign keys and indexes (`0032_role_groups.sql`).
+2. [Completed] Backfill from `roles.group_ids`, ignoring blank, duplicate, and orphaned values.
+3. [Completed] Add transactional dual writes in role command helpers:
    - `assignRole`
    - `updateRoleGroups`
    - `addGroupsToRole`
    - `removeGroupsFromRole`
+   - `updateRole`
    - `removeGroupFromAllRoles`
-4. Shift role query helpers to read from `role_groups`, preserving the external
+4. [Completed] Shift role query helpers to read from `role_groups`, preserving the external
    `groupIds: string[]` API shape.
-5. Add a readiness verifier that compares each role's array values with
-   `role_groups` rows and fails on drift.
-6. After one release window with clean verifier results, remove writes to
+5. [Completed] Add a readiness parity verifier (`api/src/lib/role-groups-parity.ts`,
+   `npm run verify:role-groups-parity --workspace=@openpath/api`) that compares each role's array
+   values with `role_groups` rows, supports `--repair`, and fails on drift.
+6. [Pending] After one release window with clean verifier results, remove writes to
    `roles.group_ids`.
-7. Drop `roles.group_ids` and the GIN index in a later migration.
+7. [Pending] Drop `roles.group_ids` and `roles_group_ids_gin_idx` in a later migration.
 
 ## Compatibility Rules
 

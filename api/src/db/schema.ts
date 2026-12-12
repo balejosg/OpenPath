@@ -75,6 +75,28 @@ export const roles = pgTable(
 );
 
 // =============================================================================
+// Role Groups Join Table
+// =============================================================================
+
+export const roleGroups = pgTable(
+  'role_groups',
+  {
+    roleId: varchar('role_id', { length: 50 })
+      .notNull()
+      .references(() => roles.id, { onDelete: 'cascade' }),
+    groupId: varchar('group_id', { length: 50 })
+      .notNull()
+      .references(() => whitelistGroups.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.roleId, table.groupId] }),
+    index('role_groups_role_id_idx').on(table.roleId),
+    index('role_groups_group_id_idx').on(table.groupId),
+  ]
+);
+
+// =============================================================================
 // Requests Table
 // =============================================================================
 
@@ -590,6 +612,9 @@ export type NewUser = typeof users.$inferInsert;
 
 export type Role = typeof roles.$inferSelect;
 export type NewRole = typeof roles.$inferInsert;
+
+export type RoleGroup = typeof roleGroups.$inferSelect;
+export type NewRoleGroup = typeof roleGroups.$inferInsert;
 
 export type Request = typeof requests.$inferSelect;
 export type NewRequest = typeof requests.$inferInsert;

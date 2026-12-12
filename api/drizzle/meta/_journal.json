@@ -225,6 +225,13 @@
       "when": 1796908358846,
       "tag": "0031_tiny_captain_universe",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797109521536,
+      "tag": "0032_role_groups",
+      "breakpoints": true
     }
   ]
 }

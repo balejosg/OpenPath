@@ -3,8 +3,9 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
-import { gt, inArray, isNull, or, type SQL } from 'drizzle-orm';
-import { db, roles, whitelistGroups } from '../db/index.js';
+import { asc, eq, gt, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { db, roleGroups, roles, whitelistGroups, withTransaction } from '../db/index.js';
+import type { DbExecutor } from '../db/index.js';
 import { logger } from './logger.js';
 import type { Role } from '../types/storage.js';
 import { normalizeUserRoleString } from '@openpath/shared/roles';
@@ -66,7 +67,20 @@ export function toRoleType(dbRole: DBRole): Role {
   };
 }
 
-export async function normalizeAndValidateRoleGroupIds(groupIds: string[]): Promise<string[]> {
+export async function runInExecutor<T>(
+  executor: DbExecutor,
+  fn: (tx: DbExecutor) => Promise<T>
+): Promise<T> {
+  if (executor !== db) {
+    return fn(executor);
+  }
+  return withTransaction(fn);
+}
+
+export async function normalizeAndValidateRoleGroupIds(
+  groupIds: string[],
+  executor: DbExecutor = db
+): Promise<string[]> {
   const normalizedGroupIds = [
     ...new Set(groupIds.map((groupId) => groupId.trim()).filter(Boolean)),
   ];
@@ -75,7 +89,7 @@ export async function normalizeAndValidateRoleGroupIds(groupIds: string[]): Prom
     return [];
   }
 
-  const existingGroups = await db
+  const existingGroups = await executor
     .select({ id: whitelistGroups.id })
     .from(whitelistGroups)
     .where(inArray(whitelistGroups.id, normalizedGroupIds));
@@ -87,4 +101,55 @@ export async function normalizeAndValidateRoleGroupIds(groupIds: string[]): Prom
   }
 
   return normalizedGroupIds;
+}
+
+export async function syncRoleGroups(
+  roleId: string,
+  validatedGroupIds: string[],
+  executor: DbExecutor = db
+): Promise<void> {
+  await executor.delete(roleGroups).where(eq(roleGroups.roleId, roleId));
+
+  if (validatedGroupIds.length === 0) {
+    return;
+  }
+
+  await executor
+    .insert(roleGroups)
+    .values(validatedGroupIds.map((groupId) => ({ roleId, groupId })))
+    .onConflictDoNothing();
+}
+
+export async function hydrateRolesWithGroups(
+  roleRows: DBRole[],
+  executor: DbExecutor = db
+): Promise<DBRole[]> {
+  if (roleRows.length === 0) {
+    return [];
+  }
+
+  const roleIds = roleRows.map((row) => row.id);
+  const memberships = await executor
+    .select({
+      roleId: roleGroups.roleId,
+      groupId: roleGroups.groupId,
+    })
+    .from(roleGroups)
+    .where(inArray(roleGroups.roleId, roleIds))
+    .orderBy(asc(roleGroups.createdAt), asc(roleGroups.groupId));
+
+  const groupsByRoleId = new Map<string, string[]>();
+  for (const membership of memberships) {
+    const existing = groupsByRoleId.get(membership.roleId);
+    if (existing) {
+      existing.push(membership.groupId);
+    } else {
+      groupsByRoleId.set(membership.roleId, [membership.groupId]);
+    }
+  }
+
+  return roleRows.map((row) => ({
+    ...row,
+    groupIds: groupsByRoleId.get(row.id) ?? [],
+  }));
 }

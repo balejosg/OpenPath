@@ -121,13 +121,14 @@ async function migrateRoles(): Promise<void> {
 
   console.log(`📦 Migrating ${String(data.roles.length)} roles...`);
   for (const role of data.roles) {
-    await db.query(
+    const result = (await db.query(
       `INSERT INTO roles (id, user_id, role, group_ids, created_by, created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (user_id) DO UPDATE SET
                 role = EXCLUDED.role,
                 group_ids = EXCLUDED.group_ids,
-                updated_at = EXCLUDED.updated_at`,
+                updated_at = EXCLUDED.updated_at
+             RETURNING id`,
       [
         role.id,
         role.user_id,
@@ -137,7 +138,20 @@ async function migrateRoles(): Promise<void> {
         role.created_at,
         role.updated_at,
       ]
-    );
+    )) as { rows?: { id: string }[] };
+
+    const persistedRoleId = result.rows?.[0]?.id ?? role.id;
+    await db.query('DELETE FROM role_groups WHERE role_id = $1', [persistedRoleId]);
+    for (const groupId of role.groups) {
+      const trimmed = groupId.trim();
+      if (!trimmed) continue;
+      await db.query(
+        `INSERT INTO role_groups (role_id, group_id)
+         SELECT $1, id FROM whitelist_groups WHERE id = $2
+         ON CONFLICT (role_id, group_id) DO NOTHING`,
+        [persistedRoleId, trimmed]
+      );
+    }
   }
   console.log('✓ Roles migrated');
 }
