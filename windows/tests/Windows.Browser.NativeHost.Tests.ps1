@@ -3105,6 +3105,33 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         $health.ReasonCode | Should -Be ""
     }
 
+    It "treats a missing AppControl setting as an active boundary" {
+        $missing = Get-OpenPathFirefoxNativeHostCompiledHealth -Config ([pscustomobject]@{}) -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $nullConfig = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $null -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+
+        $missing.BoundaryActive | Should -BeTrue
+        $nullConfig.BoundaryActive | Should -BeTrue
+    }
+
+    It "reads the boundary from an ordered installer config" {
+        $ordered = Get-OpenPathFirefoxNativeHostCompiledHealth -Config ([ordered]@{ enableNonAdminAppControl = $true }) -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+
+        $ordered.BoundaryActive | Should -BeTrue
+    }
+
+    It "logs the fallback as an error when the setting is missing" {
+        $global:opNativeHostFallbackLevel = ''
+        Mock -ModuleName Browser.FirefoxNativeHost Write-OpenPathLog {
+            param($Message, $Level)
+            $global:opNativeHostFallbackLevel = $Level
+        }
+
+        Write-OpenPathNativeHostFallbackState -Config ([pscustomobject]@{}) -NativeRoot $script:NativeHealthNativeRoot
+
+        $global:opNativeHostFallbackLevel | Should -Be 'ERROR'
+        Remove-Variable -Name opNativeHostFallbackLevel -Scope Global -ErrorAction SilentlyContinue
+    }
+
     It "Flags a missing compiled host while the boundary is active" {
         $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
         $health.ReasonCode | Should -Be "native_host_compiled_unavailable"

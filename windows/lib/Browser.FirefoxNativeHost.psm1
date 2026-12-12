@@ -7,6 +7,7 @@ Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
 Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -Force -ErrorAction Stop
 . (Join-Path $PSScriptRoot 'internal\NativeHost.ArtifactCatalog.ps1')
 . (Join-Path $PSScriptRoot 'internal\NativeHost.Build.ps1')
+. (Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1')
 
 function Get-OpenPathFirefoxNativeHostName {
     # returns the fixed native messaging host identifier registered with Firefox
@@ -476,10 +477,7 @@ function Get-OpenPathFirefoxNativeHostCompiledHealth {
     if (-not $NativeRoot) { $NativeRoot = Get-OpenPathFirefoxNativeHostRoot }
     if (-not $OpenPathRoot) { $OpenPathRoot = $script:OpenPathRoot }
     if (-not $ManifestPath) { $ManifestPath = Get-OpenPathFirefoxNativeHostManifestPath }
-    $boundaryActive = $false
-    if ($Config -and $Config.PSObject.Properties['enableNonAdminAppControl']) {
-        $boundaryActive = [bool]$Config.enableNonAdminAppControl
-    }
+    $boundaryActive = [bool](Get-OpenPathAppControlIntent -Config $Config).Required
     $health = [ordered]@{
         BoundaryActive          = $boundaryActive
         RegisteredPath          = ''
@@ -572,10 +570,7 @@ function Write-OpenPathNativeHostFallbackState {
         [string]$NativeRoot = ''
     )
 
-    $boundaryActive = $false
-    if ($Config -and $Config.PSObject.Properties['enableNonAdminAppControl']) {
-        $boundaryActive = [bool]$Config.enableNonAdminAppControl
-    }
+    $boundaryActive = [bool](Get-OpenPathAppControlIntent -Config $Config).Required
     $nativeRoot = if ($NativeRoot) { $NativeRoot } else { Get-OpenPathFirefoxNativeHostRoot }
     $statePath = Join-Path $nativeRoot 'fallback-state.json'
     $health = $null

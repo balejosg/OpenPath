@@ -533,6 +533,7 @@ $script:OpenPathAppControlCommands = @{
     Remove = Get-Command -Name 'AppControl\Remove-OpenPathNonAdminAppControl' -ErrorAction Stop
     Sync = Get-Command -Name 'AppControl\Sync-OpenPathRestrictedGroup' -ErrorAction Stop
 }
+. (Join-Path $OpenPathRoot 'lib\internal\AppControl.Posture.ps1')
 
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'configuration' -Action {
     $primaryDNS = Get-InstallerPrimaryDNS
@@ -771,7 +772,7 @@ Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
     try {
         Start-OpenPathInstallTimedStep -Name 'app-control'
-        $enableNonAdminAppControl = [bool](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'enableNonAdminAppControl' -DefaultValue $true)
+        $enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $config).Required
         $nonAdminAppControlMode = [string](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'nonAdminAppControlMode' -DefaultValue 'Enforced')
         $approvedStudentBrowsers = @($config.approvedStudentBrowsers)
         $appControlProfile = [string](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'appControlProfile' -DefaultValue 'ManagedBrowserCompatibility')
@@ -989,7 +990,7 @@ $phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'sac-native-host-notice'
 # watchdog keeps reporting appcontrol_edition_not_enforced until Windows is updated.
 $phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-notice' -Action {
     try {
-        $editionNoticeAppControlEnabled = [bool](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'enableNonAdminAppControl' -DefaultValue $true)
+        $editionNoticeAppControlEnabled = [bool](Get-OpenPathAppControlIntent -Config $config).Required
         if (-not $editionNoticeAppControlEnabled) { return }
         . (Join-Path $OpenPathRoot 'lib\internal\EndpointPosture.ps1')
         $editionPosture = Get-OpenPathAppLockerEditionPosture
