@@ -17,6 +17,13 @@ permissions:
   actions: read
   contents: read
 
+# The self-hosted Windows runner takes about an hour per run, so a newer push
+# cancels the superseded one. The next run still covers those changes: its diff
+# base is the last successful push run. Manual dispatches get their own group.
+concurrency:
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 # ============================================
 # IMPORTANT: Local Verification Policy
 # ============================================

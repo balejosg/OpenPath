@@ -280,6 +280,13 @@ same-run Windows qualification
   one pending job per concurrency group, so in a burst of pushes an
   intermediate SHA's publish can be replaced by a newer one; dispatch that SHA
   manually if it is ever needed.
+- `ci.yml` cancels the superseded run when a newer push reaches `main`. The
+  superseded SHA then has no green `CI Success`, so `Watch Release Quality`
+  cancels its train and that SHA is never published; a train whose quality gate
+  already passed is not affected. To publish a superseded SHA anyway, re-run all
+  jobs of its `CI` run and then of its release run. A re-run joins the same
+  concurrency group, so wait until no other `main` CI run is in flight or it is
+  cancelled. `e2e-tests.yml` keeps its in-flight run on purpose.
 - The WEDU lab is dispatched on the immutable `scripts-v<version>-<short-sha>`
   tag, so its check-run lands on the exact SHA without needing Pages access.
 - `scripts/require-release-quality-gate.mjs` prefers the current run

@@ -2372,6 +2372,24 @@ test('E2E release evidence is not cancelled by newer pushes on the same branch',
   );
 });
 
+test('CI cancels superseded runs of the same ref but isolates manual dispatches', () => {
+  const ciWorkflow = readText('.github/workflows/ci.yml');
+  const concurrency = ciWorkflow.match(/^concurrency:\n((?: {2}.*\n)+)/m)?.[1];
+
+  assert.ok(concurrency, 'ci.yml should declare a workflow-level concurrency group');
+  assert.ok(
+    concurrency.includes(
+      "group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}"
+    ),
+    'ci.yml should group pushes and pull requests by ref and give each manual dispatch its own group'
+  );
+  assert.match(
+    concurrency,
+    /^ {2}cancel-in-progress: true$/m,
+    'a newer push should free the self-hosted Windows runner from the superseded CI run'
+  );
+});
+
 test('release scripts workflow builds the offline NSIS template on a pinned Windows runner', () => {
   const releaseWorkflow = readText('.github/workflows/release-scripts.yml');
   const templateJob = extractWorkflowJobBlock(releaseWorkflow, 'windows-offline-template');
