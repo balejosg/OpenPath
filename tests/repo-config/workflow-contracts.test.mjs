@@ -2,7 +2,7 @@
 // Guarded files: .github/workflows/ci.yml, .github/workflows/e2e-tests.yml, and many others listed in docs/contract-tests.md.
 // Before renaming jobs, steps, script paths, or env keys in those files, update the matching assertions here.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { RELEASE_INPUT_DEFINITIONS } from '../../scripts/openpath-release-inputs.mjs';
@@ -2676,4 +2676,71 @@ test('APT publisher retries a transient GitHub Pages deploy failure once', () =>
   );
   assert.match(retry, /uses: actions\/deploy-pages@v4/);
   assert.doesNotMatch(retry, /continue-on-error/, 'a second failure must fail the job');
+});
+
+test('every self-hosted Windows workflow job that resets the runner holds the shared runner lock', () => {
+  const workflowsDir = resolve(projectRoot, '.github/workflows');
+  const workflowFiles = readdirSync(workflowsDir)
+    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+    .sort();
+  const checkedJobs = [];
+
+  for (const fileName of workflowFiles) {
+    const workflowText = readText(`.github/workflows/${fileName}`);
+    const jobsIndex = workflowText.indexOf('\njobs:\n');
+    if (jobsIndex === -1) {
+      continue;
+    }
+    const jobsSection = workflowText.slice(jobsIndex + '\njobs:\n'.length);
+    const jobIds = [...jobsSection.matchAll(/^ {2}([a-zA-Z0-9_-]+):\s*$/gm)].map(
+      (match) => match[1]
+    );
+
+    for (const jobId of jobIds) {
+      const jobBlock = extractWorkflowJobBlock(workflowText, jobId);
+      if (!jobBlock.includes('tests/e2e/ci/reset-self-hosted-windows-runner.ps1')) {
+        continue;
+      }
+      checkedJobs.push(`${fileName}:${jobId}`);
+
+      const acquireIndex = jobBlock.indexOf('tests/e2e/ci/acquire-shared-windows-runner-lock.ps1');
+      const prepareIndex = jobBlock.indexOf('name: Prepare self-hosted Windows runner state');
+      const restoreIndex = jobBlock.indexOf('name: Restore self-hosted Windows runner state');
+      const releaseIndex = jobBlock.indexOf('tests/e2e/ci/release-shared-windows-runner-lock.ps1');
+
+      assert.ok(
+        acquireIndex !== -1 && prepareIndex !== -1 && acquireIndex < prepareIndex,
+        `${fileName}:${jobId} must acquire the shared Windows runner lock before resetting the runner`
+      );
+      assert.match(
+        jobBlock,
+        /name: Acquire shared Windows runner lock\n\s+id: acquire-runner-lock\b/,
+        `${fileName}:${jobId} must tag the lock acquisition step with id: acquire-runner-lock`
+      );
+      assert.ok(
+        restoreIndex !== -1 && releaseIndex !== -1 && restoreIndex < releaseIndex,
+        `${fileName}:${jobId} must release the shared Windows runner lock after restoring runner state`
+      );
+      assert.match(
+        jobBlock,
+        /name: Restore self-hosted Windows runner state\n\s+if: always\(\) && steps\.acquire-runner-lock\.outcome == 'success'/,
+        `${fileName}:${jobId} must only run the teardown reset if it actually acquired the shared runner lock`
+      );
+      assert.match(
+        jobBlock,
+        /name: Release shared Windows runner lock\n\s+if: always\(\)/,
+        `${fileName}:${jobId} must always attempt to release its own shared runner lock`
+      );
+    }
+  }
+
+  assert.ok(
+    checkedJobs.includes('ci.yml:test-windows'),
+    'expected ci.yml:test-windows to be guarded by the shared Windows runner lock contract'
+  );
+  assert.ok(
+    checkedJobs.includes('e2e-tests.yml:windows-e2e') &&
+      checkedJobs.includes('e2e-tests.yml:windows-captive-portal-navigation'),
+    'expected e2e-tests.yml Windows jobs to be guarded by the shared Windows runner lock contract'
+  );
 });

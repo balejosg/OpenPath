@@ -165,6 +165,7 @@ jobs:
           persist-credentials: false
 
       - name: Acquire shared Windows runner lock
+        id: acquire-runner-lock
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
@@ -180,7 +181,7 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/run-windows-e2e.ps1
 
       - name: Restore self-hosted Windows runner state
-        if: always()
+        if: always() && steps.acquire-runner-lock.outcome == 'success'
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
@@ -288,6 +289,7 @@ jobs:
           persist-credentials: false
 
       - name: Acquire shared Windows runner lock
+        id: acquire-runner-lock
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
@@ -384,7 +386,7 @@ jobs:
           if ([bool]$evidence.profileExistedBeforeInstall -or @($evidence.runtimeDecisions).Count -eq 0) { throw 'profileless-powershell-runtime-evidence-invalid' }
 
       - name: Restore self-hosted Windows runner state
-        if: always()
+        if: always() && steps.acquire-runner-lock.outcome == 'success'
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
@@ -421,6 +423,7 @@ jobs:
           persist-credentials: false
 
       - name: Acquire shared Windows runner lock
+        id: acquire-runner-lock
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
@@ -436,7 +439,7 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/run-windows-captive-portal-navigation.ps1 -Mode Run -ArtifactsRoot tests/e2e/artifacts/windows-captive-portal-navigation
 
       - name: Restore self-hosted Windows runner state
-        if: always()
+        if: always() && steps.acquire-runner-lock.outcome == 'success'
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
@@ -474,6 +477,7 @@ jobs:
           persist-credentials: false
 
       - name: Acquire shared Windows runner lock
+        id: acquire-runner-lock
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
@@ -491,7 +495,7 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/run-windows-contract-scenarios.ps1
 
       - name: Restore self-hosted Windows runner state
-        if: always()
+        if: always() && steps.acquire-runner-lock.outcome == 'success'
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
