@@ -17,9 +17,9 @@ permissions:
   actions: read
   contents: read
 
-# The self-hosted Windows runner takes about an hour per run, so a newer push
-# cancels the superseded one. The next run still covers those changes: its diff
-# base is the last successful push run. Manual dispatches get their own group.
+# A newer push cancels the superseded run. The next run still covers those
+# changes: its diff base is the last successful push run. Manual dispatches get
+# their own group.
 concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
@@ -150,99 +150,11 @@ jobs:
           fi
 
   # ============================================
-  # Job 2: Windows Agent Tests
+  # Job 2: Hosted Windows required gate
   # ============================================
-  test-windows:
-    name: Windows Agent Tests (Pester, shard ${{ matrix.shard }}/6)
-    runs-on: [self-hosted, Windows, X64, proxmox, openpath]
-    timeout-minutes: 60
-    needs: detect-relevant-changes
-    if: needs.detect-relevant-changes.outputs.windows_bound == 'true'
-    outputs:
-      tests_passed: ${{ steps.job-status.outputs.tests_passed }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Acquire shared Windows runner lock
-        id: acquire-runner-lock
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
-
-      - name: Prepare self-hosted Windows runner state
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
-
-      - name: Run Windows Unit Tests
-        id: run-windows-unit-tests
-        # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file
-        # progress artifact names the file and test that wedged.
-        timeout-minutes: 25
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/run-windows-pester-isolated.ps1 `
-            -RepoRoot (Get-Location).Path `
-            -ResultsPath windows-test-results-${{ matrix.shard }}.xml `
-            -ProgressPath windows-pester-progress-${{ matrix.shard }}.json `
-            -TimeoutSeconds 1200 `
-            -ShardIndex ${{ matrix.shard }} `
-            -ShardCount 6
-
-      - name: Parse Windows PowerShell sources with PowerShell 7
-        shell: pwsh
-        run: |
-          & (Get-Command pwsh -ErrorAction Stop).Source -NoProfile -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root (Get-Location).Path
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Parse Windows PowerShell sources with Windows PowerShell 5.1
-        shell: pwsh
-        run: |
-          & (Get-Command powershell.exe -ErrorAction Stop).Source -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root (Get-Location).Path
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Record Windows lane outcome
-        id: job-status
-        if: always()
-        env:
-          TESTS_PASSED: ${{ steps.run-windows-unit-tests.outcome == 'success' && 'true' || 'false' }}
-        shell: pwsh
-        run: |
-          "tests_passed=$env:TESTS_PASSED" >> $env:GITHUB_OUTPUT
-
-      - name: Upload Windows Pester progress
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-pester-progress-${{ matrix.shard }}
-          path: windows-pester-progress-${{ matrix.shard }}.json
-          if-no-files-found: warn
-
-      - name: Restore self-hosted Windows runner state
-        if: always() && steps.acquire-runner-lock.outcome == 'success'
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
-
-      - name: Release shared Windows runner lock
-        if: always()
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/release-shared-windows-runner-lock.ps1
-
-  # ============================================
-  # Job 2b: Hosted Windows required gate
-  # ============================================
-  # This runs the same isolated Pester suite on GitHub-hosted Windows capacity
-  # without replacing the pinned self-hosted target-platform lane.
+  # The same isolated Pester shards also run on the pinned self-hosted runner in
+  # windows-runner-pester.yml. That lane is not a CI Success input: it has one
+  # machine and takes about an hour.
   test-windows-hosted:
     name: Windows Agent Tests (Pester, hosted, shard ${{ matrix.shard }}/6)
     runs-on: windows-2025
@@ -459,13 +371,7 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     needs:
-      [
-        detect-relevant-changes,
-        test-linux-dnsmasq,
-        test-windows,
-        test-windows-hosted,
-        test-delivery-contracts,
-      ]
+      [detect-relevant-changes, test-linux-dnsmasq, test-windows-hosted, test-delivery-contracts]
     if: always()
 
     steps:
@@ -482,20 +388,6 @@ jobs:
              [[ "${{ needs.test-linux-dnsmasq.outputs.tests_passed }}" != "true" ]]; then
             echo "Linux Agent Tests (BATS) failed"
             exit 1
-          fi
-
-          if [[ "${{ needs.test-windows.result }}" != "skipped" ]]; then
-            if [[ "${{ needs.test-windows.result }}" == "success" ]] && \
-               [[ "${{ needs.test-windows.outputs.tests_passed }}" == "true" ]]; then
-              echo "Windows Agent Tests (Pester) passed"
-            elif [[ "${{ needs.test-windows.outputs.tests_passed }}" == "true" ]]; then
-              echo "Windows Agent Tests (Pester) tests passed, but the Windows job ended as ${{ needs.test-windows.result }}."
-              echo "Treat this as runner teardown or infrastructure failure, not a Pester assertion failure."
-              exit 1
-            else
-              echo "One or more Windows Agent Tests (Pester) shards failed"
-              exit 1
-            fi
           fi
 
           if [[ "${{ needs.test-windows-hosted.result }}" != "skipped" ]]; then

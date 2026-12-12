@@ -1,6 +1,7 @@
 # Publish a signed Windows canary agent release from an exact commit that
-# already passed the Windows Pester lane. Manual dispatch only: this workflow
-# never runs on a push and never promotes anything to stable.
+# already passed CI and the Windows Pester shards on the self-hosted runner.
+# Manual dispatch only: this workflow never runs on a push and never promotes
+# anything to stable.
 #
 # Required protected environment `windows-canary-release`:
 #   secret OPENPATH_AGENT_RELEASE_SIGNING_KEY  PEM RSA private key
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Exact commit SHA that passed the Windows Pester lane
+        description: Exact commit SHA that passed CI and Windows Runner Pester
         required: true
         type: string
       replace_active:
@@ -41,16 +42,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TARGET_SHA}&status=completed&per_page=100")"
-          run_id="$(printf '%s' "$runs_json" | jq -r '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty')"
-          if [ -z "$run_id" ]; then
-            echo "::error::No successful CI run for ${TARGET_SHA}; publish requires the Windows gate for that exact SHA"
+          successful_jobs() { # <workflow file>: jobs that passed in a green run of this exact SHA
+            local run_id
+            run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/$1/runs?head_sha=${TARGET_SHA}&status=completed&per_page=100" \
+              | jq -r '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty')"
+            [ -n "$run_id" ] || return 0
+            echo "$1 run ${run_id} is green for ${TARGET_SHA}" >&2
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" --paginate --slurp \
+              | jq -r '.[] | .jobs[] | select(.conclusion == "success") | .name'
+          }
+          ci_jobs="$(successful_jobs ci.yml)"
+          if [ -z "$ci_jobs" ]; then
+            echo "::error::No successful CI run for ${TARGET_SHA}; publish requires green CI for that exact SHA"
             exit 1
           fi
-          jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" --paginate --slurp)"
-          printf '%s' "$jobs_json" | jq -e '[.[] | .jobs[] | select(.conclusion == "success") | select(.name | test("Windows Agent Tests \\(Pester"))] | length > 0' >/dev/null \
-            || { echo "::error::CI run ${run_id} has no successful Windows Pester job for ${TARGET_SHA}"; exit 1; }
-          echo "Windows Pester gate satisfied by CI run ${run_id}"
+          runner_jobs="$(successful_jobs windows-runner-pester.yml)"
+          # The hosted shards are named "(Pester, hosted, shard". Commits older than
+          # windows-runner-pester.yml ran the self-hosted shards inside CI.
+          if ! grep -q '^Windows Agent Tests (Pester, shard ' <<<"${ci_jobs}"$'\n'"${runner_jobs}"; then
+            echo "::error::No successful Windows Runner Pester run for ${TARGET_SHA}; wait for it, or rerun it if it failed or a newer push cancelled it"
+            exit 1
+          fi
+          echo "Windows Pester gate satisfied for ${TARGET_SHA}"
 
   build:
     name: Build the complete agent file set

@@ -2,7 +2,7 @@
 // Guarded files: .github/workflows/publish-windows-canary.yml,
 // scripts/build-windows-agent-release.mjs.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -110,6 +110,103 @@ describe('publish Windows canary workflow contract', () => {
     assert.match(gate, /Windows Agent Tests/);
     assert.match(build, /needs: require-windows-pester/);
     assert.match(publish, /needs: build/);
+  });
+
+  test('the Pester gate needs green CI and green runner shards for the exact SHA', () => {
+    const gate = extractWorkflowJobBlock(readText(WORKFLOW_PATH), 'require-windows-pester');
+    const script = extractStepRunScript(
+      gate,
+      'Require a successful Windows Pester run for the exact SHA'
+    );
+    const sha = 'a'.repeat(40);
+    const runner = { name: 'Windows Agent Tests (Pester, shard 1/6)', conclusion: 'success' };
+    const hosted = {
+      name: 'Windows Agent Tests (Pester, hosted, shard 1/6)',
+      conclusion: 'success',
+    };
+    const run = (conclusion, jobs) => ({ conclusion, jobs });
+
+    const cases = [
+      {
+        label: 'both green',
+        ci: run('success', [hosted]),
+        lane: run('success', [runner]),
+        ok: true,
+      },
+      {
+        label: 'legacy SHA with runner shards in CI',
+        ci: run('success', [hosted, runner]),
+        ok: true,
+      },
+      { label: 'hosted only', ci: run('success', [hosted]), ok: false },
+      {
+        label: 'runner lane failed',
+        ci: run('success', [hosted]),
+        lane: run('failure', [runner]),
+        ok: false,
+      },
+      {
+        label: 'runner lane superseded',
+        ci: run('success', [hosted]),
+        lane: run('cancelled', [runner]),
+        ok: false,
+      },
+      {
+        label: 'runner shards skipped',
+        ci: run('success', [hosted]),
+        lane: run('success', [{ ...runner, conclusion: 'skipped' }]),
+        ok: false,
+      },
+      { label: 'CI red', ci: run('failure', [hosted]), lane: run('success', [runner]), ok: false },
+      { label: 'CI missing', lane: run('success', [runner]), ok: false },
+    ];
+
+    for (const { label, ci, lane, ok } of cases) {
+      const scratch = mkdtempSync(path.join(tmpdir(), 'canary-pester-gate-'));
+      try {
+        const runs = { 'ci.yml': [1, ci], 'windows-runner-pester.yml': [2, lane] };
+        for (const [file, [id, value]] of Object.entries(runs)) {
+          writeFileSync(
+            path.join(scratch, `runs-${file}.json`),
+            JSON.stringify({ workflow_runs: value ? [{ id, conclusion: value.conclusion }] : [] })
+          );
+          writeFileSync(
+            path.join(scratch, `jobs-${String(id)}.json`),
+            JSON.stringify([{ jobs: value?.jobs ?? [] }])
+          );
+        }
+        // A stand-in gh serves the recorded API answers for this SHA only.
+        writeFileSync(
+          path.join(scratch, 'gh'),
+          [
+            '#!/usr/bin/env bash',
+            'case "$2" in',
+            `  */workflows/*/runs\\?head_sha=${sha}*) f="\${2#*/workflows/}"; cat "$FIXTURES/runs-\${f%%/runs*}.json";;`,
+            '  */runs/*/jobs*) f="${2#*/actions/runs/}"; cat "$FIXTURES/jobs-${f%%/jobs*}.json";;',
+            '  *) echo "unexpected: $*" >&2; exit 1;;',
+            'esac',
+            '',
+          ].join('\n'),
+          { mode: 0o755 }
+        );
+        const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${scratch}:${process.env.PATH ?? ''}`,
+            FIXTURES: scratch,
+            GITHUB_REPOSITORY: 'example/openpath',
+            TARGET_SHA: sha,
+          },
+        });
+        assert.equal(result.status === 0, ok, `${label}: ${result.stdout}${result.stderr}`);
+        if (!ok) {
+          assert.match(result.stdout, /::error::/, `${label} should explain the refusal`);
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    }
   });
 
   test('the signing key is available only in the protected environment job', () => {

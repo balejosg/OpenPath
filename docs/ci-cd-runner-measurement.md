@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath CI/E2E timing, artifact evidence, and controlled runner follow-up
-> Last verified: 2026-04-29
+> Last verified: 2026-12-12
 > Source of truth: `docs/ci-cd-runner-measurement.md`
 
 Use this runbook when continuing CI optimization work. It replaces temporary
@@ -60,9 +60,9 @@ Use the smallest layer that proves the risk:
   risks.
 - Windows agent changes should keep Pester as the fast contract layer and use
   Windows Student Policy as the required target-platform proof. Hosted Windows
-  Pester is now a second required gate after repeated samples showed stable
-  runner teardown behavior, but it does not replace self-hosted target-platform
-  coverage.
+  Pester is the required Pester gate. The same shards also run on the
+  self-hosted runner after every Windows push, outside `CI Success`; see
+  [Runner Pester outside CI Success](#runner-pester-outside-ci-success-2026-12-12).
 
 When selecting a first hypothesis-check lane from the shared Linux workspace,
 prefer `../scripts/validate-hypothesis.sh openpath windows-direct` over GitHub
@@ -191,18 +191,18 @@ the host has no spare RAM. That would increase contention on the current
 constraint and can corrupt target-platform evidence because the Windows lanes
 modify DNS, services, scheduled tasks, browser policy, and client install state.
 
-`test-windows` remains a required `CI Success` input and stays pinned to the
-self-hosted OpenPath Windows runner. `test-windows-hosted` is also required and
-runs the same isolated Pester helper on GitHub-hosted `windows-2025`, with a
-distinct `windows-hosted-results.xml` result path and a short `6m` job timeout.
+`test-windows-hosted` is the required Pester input of `CI Success`. It runs the
+isolated Pester helper on GitHub-hosted `windows-2025`, with distinct result
+paths. `test-windows` runs the same shards on the self-hosted OpenPath Windows
+runner; until 2026-12-12 it was a second `CI Success` input, and now it lives in
+`windows-runner-pester.yml`.
 The earlier hosted advisory samples on runs `24910078474` and `24922725203`
 completed Pester and summary steps but stalled during hosted runner
 finalization. After the checkpoint restore test stopped leaking real
 DNS/firewall/Acrylic side effects, three manual samples on the same workflow
 shape and commit `c6e8a98d` reported hosted Pester success without teardown
-cancellation: `25110580058`, `25110581352`, and `25110643484`. Hosted Windows is
-therefore promoted as an additional required signal, not as a replacement for
-self-hosted target-platform coverage.
+cancellation: `25110580058`, `25110581352`, and `25110643484`. Hosted Windows was
+therefore promoted to a required signal in April 2026.
 
 Windows Student Policy keeps full target-platform evidence on the self-hosted
 runner, but only the SSE pass runs the full Selenium matrix. The fallback pass
@@ -318,9 +318,12 @@ Policy:
 - Treat hosted Windows cancellation after successful Pester output as runner
   infrastructure evidence. Because hosted is now required, `CI Success` must
   fail on that cancellation instead of accepting the Pester assertions alone.
-- Do not remove self-hosted Windows coverage from `CI Success` based on hosted
-  success. Hosted proves portable Windows capacity; self-hosted proves the
-  pinned target platform.
+- Keep the self-hosted Pester lane running on every Windows push even though
+  `CI Success` does not wait for it. Hosted proves portable Windows capacity;
+  self-hosted proves the pinned target platform. A commit needs a green run of
+  both before it is published to the Windows canary ring.
+- Return the self-hosted lane to `CI Success` if it catches a product defect that
+  the hosted shards and the Windows E2E lanes miss.
 
 ## Windows Pester shard rebalance (Phase 8 C1)
 
@@ -358,6 +361,40 @@ The self-hosted lane now uses `-TimeoutSeconds 1200` with a 25 min step and a
 30 min job timeout, leaving the watchdog file its measured 240 s per-file
 allowance. The budget increase does not add tests or relax assertions; it keeps
 a genuinely hung file bounded by the per-file timeout.
+
+## Runner Pester outside CI Success (2026-12-12)
+
+The single self-hosted Windows runner was the CI constraint. Measured on main
+pushes between 2026-12-01 and 2026-12-12:
+
+- The runner was busy `46.6h`. The six self-hosted Pester shards took `29.9h`
+  (64 %), one after another. The hosted shards run the same 2,737 tests in
+  parallel (compared on run `48863097949`).
+- `CI` took `59m` at the median and `86m` at p90. Without the self-hosted shards
+  the slowest job finished at `11m` and `13m`.
+- `Windows E2E` waited `14m` at the median and `58m` at p90 for the runner, so
+  `E2E Tests` took `53m` and `72m`.
+- The release quality gate needed more than its 90 minutes in 3 of 34 pushes.
+
+The hosted shards did not miss a known product defect. From 2026-10-15 to
+2026-12-12 both lanes reported on 107 run attempts, and only the self-hosted one
+failed in 11: 4 runner infrastructure failures (checkout, artifact upload, a
+Windows Update reboot), 4 watchdog-suite timeouts, 2 defects in the tests
+themselves (fixed in `42afd931` and `1d60e90a`) and 1 without a retained log.
+Hosted runs were often cancelled in November, before `32e02804`, so that month
+compares less well. In December every test failure of the self-hosted lane except
+the one fixed in `1d60e90a` also failed on hosted.
+
+Change: the self-hosted shards moved to `windows-runner-pester.yml`. They still
+start on every main push that touches Windows, but one shard queues at a time
+(`max-parallel: 1`), so the E2E jobs take the runner between shards.
+`publish-windows-canary.yml` still requires them for the exact commit. Pull
+requests no longer reach the self-hosted runner through this lane.
+
+Expected from a replay of the December queue: `CI` at `11m` / `13m`, `E2E Tests`
+at `29m` / `36m`, and the runner Pester verdict at `58m` / `68m`, about what it
+took before. Measure again after about ten Windows pushes. The change failed if
+the `CI` median stays above `15m`.
 
 ## Remaining Optimization Questions
 

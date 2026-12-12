@@ -303,6 +303,15 @@ describe('ci lane selector', () => {
     assert.equal(outputs.delivery_contracts, 'true');
   });
 
+  test('the runner Pester workflow selects windows_bound', () => {
+    const outputs = outputsOf({
+      workflow: 'ci',
+      changedFiles: ['.github/workflows/windows-runner-pester.yml'],
+    });
+    assert.equal(outputs.windows_bound, 'true');
+    assert.equal(outputs.linux_bound, 'false');
+  });
+
   test('workflow_dispatch selects every ci lane', () => {
     const outputs = outputsOf({ workflow: 'ci', event: 'workflow_dispatch' });
     assert.equal(outputs.linux_bound, 'true');

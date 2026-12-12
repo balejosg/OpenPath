@@ -1038,7 +1038,8 @@ test('delivery contracts run public request regressions before reporting success
 test('required Windows CI runs Pester in an untracked child host without success shortcuts', () => {
   const ciWorkflow = readText('.github/workflows/ci.yml');
   const linuxJobBlock = extractWorkflowJobBlock(ciWorkflow, 'test-linux-dnsmasq');
-  const windowsJobBlock = extractWorkflowJobBlock(ciWorkflow, 'test-windows');
+  const runnerPesterWorkflow = readText('.github/workflows/windows-runner-pester.yml');
+  const windowsJobBlock = extractWorkflowJobBlock(runnerPesterWorkflow, 'test-windows');
   const windowsHostedJobBlock = extractWorkflowJobBlock(ciWorkflow, 'test-windows-hosted');
   const windowsProcessReporter = readText('tests/e2e/ci/report-windows-processes.ps1');
   const windowsPesterRunnerPath = 'tests/e2e/ci/run-windows-pester-isolated.ps1';
@@ -1091,7 +1092,11 @@ test('required Windows CI runs Pester in an untracked child host without success
 
   assert.ok(
     windowsJobBlock.includes('runs-on: [self-hosted, Windows, X64, proxmox, openpath]'),
-    'ci.yml should route the required Windows Pester lane to the pinned OpenPath self-hosted Windows runner'
+    'windows-runner-pester.yml should run the Pester lane on the pinned OpenPath self-hosted Windows runner'
+  );
+  assert.ok(
+    !ciWorkflow.includes('runs-on: [self-hosted'),
+    'ci.yml should not wait for the single self-hosted Windows runner'
   );
   assert.ok(
     windowsJobBlock.includes('timeout-minutes: 25'),
@@ -1199,7 +1204,7 @@ test('required Windows CI runs Pester in an untracked child host without success
       windowsHostedJobBlock.includes('shard: [1, 2, 3, 4, 5, 6]') &&
       windowsJobBlock.includes('-ShardIndex ${{ matrix.shard }}') &&
       windowsJobBlock.includes('-ShardCount 6'),
-    'both required Windows gates should cover the same six deterministic shards'
+    'the hosted gate and the runner lane should cover the same six deterministic shards'
   );
   assert.ok(
     windowsHostedJobBlock.includes(
@@ -1223,10 +1228,10 @@ test('required Windows CI runs Pester in an untracked child host without success
   const ciSuccessBlock = ciWorkflow.slice(ciWorkflow.indexOf('  ci-success:\n'));
   assert.ok(
     ciSuccessBlock.startsWith('  ci-success:\n') &&
-      /needs:\s*\[\s*detect-relevant-changes,\s*test-linux-dnsmasq,\s*test-windows,\s*test-windows-hosted,\s*test-delivery-contracts,\s*\]/.test(
+      /needs:\s*\[\s*detect-relevant-changes,\s*test-linux-dnsmasq,\s*test-windows-hosted,\s*test-delivery-contracts,?\s*\]/.test(
         ciSuccessBlock
       ),
-    'CI Success should require both self-hosted and hosted Windows Pester gates'
+    'CI Success should require the hosted Windows Pester gate and not the self-hosted lane'
   );
   assert.ok(
     ciSuccessBlock.includes('needs.test-windows-hosted.result') &&
@@ -1238,7 +1243,7 @@ test('required Windows CI runs Pester in an untracked child host without success
     windowsJobBlock.includes('name: Prepare self-hosted Windows runner state') &&
       windowsJobBlock.includes('name: Restore self-hosted Windows runner state') &&
       windowsJobBlock.includes('tests/e2e/ci/reset-self-hosted-windows-runner.ps1'),
-    'ci.yml should reset persistent self-hosted Windows state before and after the Pester lane'
+    'windows-runner-pester.yml should reset persistent self-hosted Windows state before and after the Pester lane'
   );
   assert.ok(
     windowsRunnerReset.includes("Set-DnsClientServerAddress -InterfaceAlias 'Ethernet'") &&
@@ -1315,8 +1320,8 @@ test('required Windows CI runs Pester in an untracked child host without success
     'ci.yml should expose explicit tests_passed outputs for required CI lanes'
   );
   assert.ok(
-    windowsJobBlock.includes('name: Record Windows lane outcome'),
-    'ci.yml should record an explicit Windows lane outcome instead of trusting needs.test-windows.result'
+    windowsHostedJobBlock.includes('name: Record hosted Windows lane outcome'),
+    'ci.yml should record an explicit Windows lane outcome instead of trusting needs.test-windows-hosted.result'
   );
   assert.ok(
     !windowsJobBlock.includes('shell: bash'),
@@ -1450,14 +1455,8 @@ test('required Windows CI runs Pester in an untracked child host without success
     'the isolated Pester child should mark its execution mode for future diagnostics'
   );
   assert.ok(
-    windowsJobBlock.includes(
-      "TESTS_PASSED: ${{ steps.run-windows-unit-tests.outcome == 'success' && 'true' || 'false' }}"
-    ),
-    'ci.yml should derive the Windows lane outcome from a GitHub Actions expression so the output step stays shell-minimal'
-  );
-  assert.ok(
-    windowsJobBlock.includes('"tests_passed=$env:TESTS_PASSED" >> $env:GITHUB_OUTPUT'),
-    'ci.yml should emit the Windows lane outcome through a single redirected line to GITHUB_OUTPUT'
+    !windowsJobBlock.includes('continue-on-error'),
+    'a failed shard should turn the Windows Runner Pester run red: that run is the only verdict of the lane'
   );
   assert.ok(
     !windowsJobBlock.includes('name: Hold successful Windows lane until timeout cancellation'),
@@ -1480,19 +1479,19 @@ test('required Windows CI runs Pester in an untracked child host without success
     'ci.yml should avoid the more error-prone multi-line Out-File pattern in the Windows lane outcome step'
   );
   assert.ok(
-    ciWorkflow.includes('needs.test-windows.outputs.tests_passed'),
+    ciWorkflow.includes('needs.test-windows-hosted.outputs.tests_passed'),
     'ci.yml should drive the CI summary gate from the recorded Windows lane output'
   );
   assert.ok(
-    ciWorkflow.includes('tests passed, but the Windows job ended as'),
+    ciWorkflow.includes('tests passed, but the hosted Windows job ended as'),
     'ci.yml should report runner teardown or timeout separately when Pester passed but the job result failed'
   );
   assert.ok(
-    ciWorkflow.includes('[[ "${{ needs.test-windows.result }}" == "success" ]] && \\'),
+    ciWorkflow.includes('[[ "${{ needs.test-windows-hosted.result }}" == "success" ]] && \\'),
     'ci.yml should require a normal successful Windows job result before accepting the Windows lane output'
   );
   assert.ok(
-    !ciWorkflow.includes('[[ "${{ needs.test-windows.result }}" == "cancelled" ]]'),
+    !ciWorkflow.includes('[[ "${{ needs.test-windows-hosted.result }}" == "cancelled" ]]'),
     'ci.yml should not treat a cancelled Windows lane as a successful CI outcome'
   );
   assert.ok(
@@ -1513,10 +1512,11 @@ test('required Windows CI runs Pester in an untracked child host without success
     'ci.yml should not query Windows marker-step metadata to recover a cancelled lane'
   );
   assert.ok(
-    ciWorkflow.split('actions/upload-artifact@v7').length - 1 === 2 &&
-      ciWorkflow.includes('name: windows-pester-progress-${{ matrix.shard }}') &&
+    ciWorkflow.split('actions/upload-artifact@v7').length - 1 === 1 &&
+      runnerPesterWorkflow.split('actions/upload-artifact@v7').length - 1 === 1 &&
+      runnerPesterWorkflow.includes('name: windows-pester-progress-${{ matrix.shard }}') &&
       ciWorkflow.includes('name: windows-hosted-pester-progress-${{ matrix.shard }}'),
-    'ci.yml may upload only the Phase 5.3 Windows Pester progress artifacts inside the Windows lane'
+    'the Windows Pester lanes may upload only their Phase 5.3 progress artifacts'
   );
   assert.ok(
     !ciWorkflow.includes('actions/download-artifact@v4'),
@@ -1636,10 +1636,10 @@ test('documents hosted Windows Pester teardown history without repo-side cleanup
     'AGENTS.md should document the active double Windows Pester gate'
   );
   assert.ok(
-    e2eReadme.includes(
-      'Required Windows Pester coverage uses both the pinned OpenPath self-hosted'
+    /Required Windows Pester coverage runs on GitHub-hosted `windows-2025`\. The same\s+shards also run on the pinned OpenPath self-hosted Windows runner/.test(
+      e2eReadme
     ),
-    'tests/e2e/README.md should document that required Windows Pester coverage uses both hosted and self-hosted runners'
+    'tests/e2e/README.md should document the required hosted Pester gate and the non-blocking runner lane'
   );
   assert.match(
     e2eReadme,
@@ -2678,6 +2678,48 @@ test('APT publisher retries a transient GitHub Pages deploy failure once', () =>
   assert.doesNotMatch(retry, /continue-on-error/, 'a second failure must fail the job');
 });
 
+test('the self-hosted Windows Pester lane runs on every main push without holding the runner', () => {
+  const workflow = readText('.github/workflows/windows-runner-pester.yml');
+  const onBlock = workflow.slice(workflow.indexOf('\non:\n'), workflow.indexOf('\npermissions:\n'));
+  const concurrency = workflow.match(/^concurrency:\n((?: {2}.*\n)+)/m)?.[1];
+  const detectBlock = extractWorkflowJobBlock(workflow, 'detect-relevant-changes');
+  const pesterBlock = extractWorkflowJobBlock(workflow, 'test-windows');
+
+  assert.match(workflow, /^name: Windows Runner Pester$/m);
+  assert.match(onBlock, /\n {2}push:\n {4}branches: \[main\]\n/);
+  assert.match(onBlock, /\n {2}workflow_dispatch:/);
+  assert.ok(!onBlock.includes('paths:'), 'change detection selects the lane, not on.push.paths');
+  assert.ok(
+    !onBlock.includes('pull_request'),
+    'pull request code should not reach the persistent runner through this lane'
+  );
+  assert.match(
+    concurrency ?? '',
+    /group: windows-runner-pester-\$\{\{ github\.event_name == 'workflow_dispatch' && github\.run_id \|\| github\.ref \}\}/,
+    'a newer push should supersede the previous run and manual dispatches should be isolated'
+  );
+  assert.match(concurrency ?? '', /cancel-in-progress: true/);
+  assert.ok(
+    detectBlock.includes('--workflow windows-runner-pester.yml'),
+    'the diff base should be the last successful run of this workflow, so a cancelled or red run stays covered'
+  );
+  assert.ok(
+    detectBlock.includes('node scripts/select-ci-lanes.mjs') &&
+      detectBlock.includes('--workflow ci') &&
+      detectBlock.includes('windows_bound: ${{ steps.filter.outputs.windows_bound }}'),
+    'the lane should reuse the windows_bound rules that ci.yml uses'
+  );
+  assert.match(
+    pesterBlock,
+    /fail-fast: false\n(?: {6}#.*\n)* {6}max-parallel: 1\n/,
+    'only one shard may queue at a time so the E2E jobs can take the runner between shards'
+  );
+  assert.ok(
+    pesterBlock.includes('name: Windows Agent Tests (Pester, shard ${{ matrix.shard }}/6)'),
+    'publish-windows-canary.yml finds the runner shards by this job name'
+  );
+});
+
 test('every self-hosted Windows workflow job that resets the runner holds the shared runner lock', () => {
   const workflowsDir = resolve(projectRoot, '.github/workflows');
   const workflowFiles = readdirSync(workflowsDir)
@@ -2735,8 +2777,8 @@ test('every self-hosted Windows workflow job that resets the runner holds the sh
   }
 
   assert.ok(
-    checkedJobs.includes('ci.yml:test-windows'),
-    'expected ci.yml:test-windows to be guarded by the shared Windows runner lock contract'
+    checkedJobs.includes('windows-runner-pester.yml:test-windows'),
+    'expected windows-runner-pester.yml:test-windows to be guarded by the shared Windows runner lock contract'
   );
   assert.ok(
     checkedJobs.includes('e2e-tests.yml:windows-e2e') &&

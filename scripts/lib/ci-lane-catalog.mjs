@@ -277,6 +277,7 @@ export const CI_LANE_CATALOG = {
               /^scripts\/(lib\/windows-desktop-survival-evidence|validate-windows-(desktop-survival|policy-converter-contrast)-evidence)\.mjs/,
           },
           { exact: '.github/workflows/ci.yml' },
+          { exact: '.github/workflows/windows-runner-pester.yml' },
           { group: 'windowsOfflineInstaller' },
           { exact: 'scripts/require-release-quality-gate.mjs' },
           { exact: '.github/workflows/e2e-tests.yml' },

@@ -1,0 +1,150 @@
+# This workflow's text is read by tests/repo-config/workflow-contracts.test.mjs.
+# If you rename jobs, steps, script paths, or env keys here, update that test in the same change.
+# See docs/contract-tests.md for the full inventory of guarded files and needle kinds.
+#
+# Runs the Windows Pester shards on the pinned self-hosted runner (a Windows 11
+# client) for every main push that touches Windows. CI Success does not wait for
+# it: ci.yml runs the same shards on GitHub-hosted Windows. A commit without a
+# green run here still cannot be published to the Windows canary ring; see
+# publish-windows-canary.yml, which finds these jobs by name.
+name: Windows Runner Pester
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+# A full run takes about an hour, so a newer push cancels the superseded one. The
+# next run still covers those changes: its diff base is the last successful push
+# run of this workflow. Manual dispatches get their own group.
+concurrency:
+  group: windows-runner-pester-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-relevant-changes:
+    name: Detect Relevant Changes
+    runs-on: ubuntu-latest
+    outputs:
+      windows_bound: ${{ steps.filter.outputs.windows_bound }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve push diff base
+        id: diff-base
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/select-e2e-tests-diff-base.mjs \
+            --head-sha "${{ github.sha }}" \
+            --repo "${{ github.repository }}" \
+            --workflow windows-runner-pester.yml \
+            --output "$GITHUB_OUTPUT"
+
+      - name: Detect changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          PUSH_DIFF_BASE_SHA: ${{ steps.diff-base.outputs.base_sha }}
+          PUSH_DIFF_BASE_REASON: ${{ steps.diff-base.outputs.base_reason }}
+        run: |
+          set -euo pipefail
+          node scripts/select-ci-lanes.mjs \
+            --workflow ci \
+            --event "$EVENT_NAME" \
+            --head-sha "$HEAD_SHA" \
+            --base-sha "$PUSH_DIFF_BASE_SHA" \
+            --base-reason "$PUSH_DIFF_BASE_REASON" \
+            --output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+  test-windows:
+    name: Windows Agent Tests (Pester, shard ${{ matrix.shard }}/6)
+    runs-on: [self-hosted, Windows, X64, proxmox, openpath]
+    timeout-minutes: 60
+    needs: detect-relevant-changes
+    if: needs.detect-relevant-changes.outputs.windows_bound == 'true'
+    strategy:
+      fail-fast: false
+      # One queued shard at a time, so the E2E jobs of this push take the runner
+      # between shards instead of waiting behind all six.
+      max-parallel: 1
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Acquire shared Windows runner lock
+        id: acquire-runner-lock
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/acquire-shared-windows-runner-lock.ps1
+
+      - name: Prepare self-hosted Windows runner state
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
+
+      - name: Run Windows Unit Tests
+        # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file
+        # progress artifact names the file and test that wedged.
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/run-windows-pester-isolated.ps1 `
+            -RepoRoot (Get-Location).Path `
+            -ResultsPath windows-test-results-${{ matrix.shard }}.xml `
+            -ProgressPath windows-pester-progress-${{ matrix.shard }}.json `
+            -TimeoutSeconds 1200 `
+            -ShardIndex ${{ matrix.shard }} `
+            -ShardCount 6
+
+      - name: Parse Windows PowerShell sources with PowerShell 7
+        shell: pwsh
+        run: |
+          & (Get-Command pwsh -ErrorAction Stop).Source -NoProfile -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Parse Windows PowerShell sources with Windows PowerShell 5.1
+        shell: pwsh
+        run: |
+          & (Get-Command powershell.exe -ErrorAction Stop).Source -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows Pester progress
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pester-progress-${{ matrix.shard }}
+          path: windows-pester-progress-${{ matrix.shard }}.json
+          if-no-files-found: warn
+
+      - name: Restore self-hosted Windows runner state
+        if: always() && steps.acquire-runner-lock.outcome == 'success'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
+
+      - name: Release shared Windows runner lock
+        if: always()
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/release-shared-windows-runner-lock.ps1

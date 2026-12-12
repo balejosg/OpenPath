@@ -41,8 +41,11 @@ npm run test:student-policy:windows
 
 ## Windows CI Runner Note
 
-Required Windows Pester coverage uses both the pinned OpenPath self-hosted
-Windows runner and GitHub-hosted `windows-2025`. Destructive installer and
+Required Windows Pester coverage runs on GitHub-hosted `windows-2025`. The same
+shards also run on the pinned OpenPath self-hosted Windows runner, in
+`windows-runner-pester.yml`, on every `main` push that touches Windows.
+`CI Success` does not wait for that lane, but publishing a Windows canary needs
+it green for the exact commit. Destructive installer and
 student-policy Windows lanes still target the pinned self-hosted runner.
 
 Older GitHub-hosted Windows samples could cancel the Pester lane after `Run Windows Unit Tests` and `Complete job` had both succeeded. Keep that as historical context for old runs rather than evidence of a client regression.
