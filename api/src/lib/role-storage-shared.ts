@@ -3,7 +3,7 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
-import { inArray } from 'drizzle-orm';
+import { gt, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import { db, roles, whitelistGroups } from '../db/index.js';
 import { logger } from './logger.js';
 import type { Role } from '../types/storage.js';
@@ -26,6 +26,27 @@ export interface TeacherInfo {
   createdBy: string;
 }
 
+export function isRoleActive(role: Pick<DBRole, 'expiresAt'>, now: Date = new Date()): boolean {
+  return role.expiresAt === null || role.expiresAt.getTime() > now.getTime();
+}
+
+export function activeRoleCondition(now: Date = new Date()): SQL | undefined {
+  return or(isNull(roles.expiresAt), gt(roles.expiresAt, now));
+}
+
+export function parseRoleExpiresAt(value: string | Date | null | undefined): Date | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (!Number.isFinite(parsed.getTime())) {
+    throw new Error('Invalid expiresAt timestamp');
+  }
+
+  return parsed;
+}
+
 export function toRoleType(dbRole: DBRole): Role {
   const role = normalizeUserRoleString(dbRole.role);
   if (!role) {
@@ -41,7 +62,7 @@ export function toRoleType(dbRole: DBRole): Role {
     role: role ?? 'student',
     groupIds: dbRole.groupIds ?? [],
     createdAt: dbRole.createdAt?.toISOString() ?? new Date().toISOString(),
-    expiresAt: null,
+    expiresAt: dbRole.expiresAt?.toISOString() ?? null,
   };
 }
 

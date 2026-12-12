@@ -34,7 +34,7 @@ export async function createFirstAdmin(
     };
   }
 
-  if (await roleStorage.hasAnyAdmins()) {
+  if ((await roleStorage.hasAnyAdmins()) || (await setupStorage.isSetupComplete())) {
     return {
       ok: false,
       error: { code: 'SETUP_ALREADY_COMPLETED', message: 'Setup already completed' },

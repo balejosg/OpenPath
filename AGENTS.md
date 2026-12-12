@@ -175,13 +175,9 @@ GRAPHIFY_OUT=../graphify-out graphify update OpenPath
 
 ### Known Import Cycles
 
-Three cycles remain, each closed only by `import type` back-edges. Do not add new edges into them; resolve rather than extend, by extracting the shared types to a dedicated types file (as `config-storage.types.ts` and `native-response.types.ts` did in `firefox-extension/src/lib/`).
+No known import cycles remain. The three `import type` cycles in `react-spa/src/` (`groupsViewModel*`, `useGroupedRules*`, and `HierarchicalRulesTable`/`HierarchicalGroupRow`) were resolved by moving shared types to dedicated modules.
 
-- `groupsViewModelActions.ts`, `groupsViewModelState.ts` and `useGroupsViewModel.ts` (`react-spa/src/hooks/`)
-- `useGroupedRulesManager.ts` and `useGroupedRulesData.ts` (`react-spa/src/hooks/`)
-- `HierarchicalRulesTable.tsx` and `rules-table/HierarchicalGroupRow.tsx` (`react-spa/src/components/`)
-
-`import-x/no-cycle` is enabled at error level for `react-spa/src` and `firefox-extension/src` in `eslint.config.js`. The rule skips `import type`, so these three pass without inline disables; a new runtime (non-type) import that closes a cycle fails `npm run lint`.
+`import-x/no-cycle` is enabled at error level for `react-spa/src` and `firefox-extension/src` in `eslint.config.js`. The rule skips `import type`; any new runtime (non-type) import that closes a cycle fails `npm run lint`.
 
 ### Key Cross-Community Bridges
 

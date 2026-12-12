@@ -28,7 +28,6 @@ api/src/lib/schedule-storage.ts
 api/src/lib/user-storage.ts
 api/src/lib/classroom-storage.ts
 api/src/lib/error-tracking.ts
-api/src/lib/role-storage.ts
 api/src/lib/groups-storage.ts
 api/src/lib/setup-storage.ts
 api/src/lib/settings-storage.ts
@@ -39,7 +38,6 @@ api/src/services/classroom.service.ts
 api/src/services/request.service.ts
 api/src/services/groups.service.ts
 api/src/services/setup.service.ts
-api/src/services/health-report.service.ts
 api/src/services/user.service.ts
 api/src/services/schedule.service.ts
 

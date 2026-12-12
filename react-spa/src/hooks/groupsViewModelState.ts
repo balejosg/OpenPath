@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AllowedGroup, GroupsActiveView, LibraryGroup } from './useGroupsViewModel';
+import type { AllowedGroup, GroupsActiveView, LibraryGroup } from './groupsViewModel.types';
 
 export function useGroupsViewModelState() {
   const [activeView, setActiveView] = useState<GroupsActiveView>('my');

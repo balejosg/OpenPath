@@ -45,7 +45,8 @@ export async function deleteUser(id: string): Promise<UserResult<{ success: bool
 export async function assignRole(
   userId: string,
   role: UserRole,
-  groupIds: string[]
+  groupIds: string[],
+  expiresAt?: string | null
 ): Promise<UserResult<Role>> {
   const user = await userStorage.getUserById(userId);
   if (!user) {
@@ -57,6 +58,7 @@ export async function assignRole(
       userId,
       role,
       groupIds,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
     });
     return { ok: true, data: mapDBRoleToRole(assignedRole) };
   } catch (error) {
@@ -141,7 +143,7 @@ export async function deleteManagedUser(
 }
 
 export async function revokeRole(roleId: string): Promise<UserResult<{ success: boolean }>> {
-  const role = await roleStorage.getRoleById(roleId);
+  const role = await roleStorage.getStoredRoleById(roleId);
   if (!role) {
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Role not found' } };
   }
@@ -155,6 +157,10 @@ export async function ensureTeacherRoleGroupAccess(input: {
   groupId: string;
   createdBy: string;
 }): Promise<void> {
+  if (await roleStorage.hasExpiredRoleForUser(input.userId)) {
+    throw new Error('Cannot grant group access to expired role');
+  }
+
   const existingRoles = await roleStorage.getUserRoles(input.userId);
   const teacherRole = existingRoles.find((roleInfo) => roleInfo.role === 'teacher');
 

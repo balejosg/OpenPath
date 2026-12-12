@@ -65,10 +65,10 @@ api/src/lib/request-storage-shared.ts|api/tests/request-service-shared.test.ts,a
 api/src/lib/request-storage-legacy.ts|api/tests/request-service-shared.test.ts,api/tests/api-submit-routes.test.ts,api/tests/group-fk-compat.test.ts
 api/src/lib/request-storage-query.ts|api/tests/request-query.service.test.ts,api/tests/api-requests-trpc.test.ts
 api/src/lib/request-storage-command.ts|api/tests/request-command.service.test.ts,api/tests/api-submit-routes.test.ts
-api/src/lib/role-storage-shared.ts|api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts,api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts
-api/src/lib/role-storage-legacy.ts|api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts,api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts
-api/src/lib/role-storage-query.ts|api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts
-api/src/lib/role-storage-command.ts|api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts
+api/src/lib/role-storage-shared.ts|api/tests/role-storage.test.ts,api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts,api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts,api/tests/roles-expiration.test.ts
+api/src/lib/role-storage-legacy.ts|api/tests/role-storage.test.ts,api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts,api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts
+api/src/lib/role-storage-query.ts|api/tests/role-storage.test.ts,api/tests/roles-authorization.test.ts,api/tests/roles-list-teachers.test.ts,api/tests/roles-expiration.test.ts
+api/src/lib/role-storage-command.ts|api/tests/role-storage.test.ts,api/tests/roles-assignment.test.ts,api/tests/roles-revoke.test.ts,api/tests/roles-expiration.test.ts
 api/src/lib/user-storage-shared.ts|api/tests/user-service-shared.test.ts,api/tests/service-coverage-user-storage.test.ts
 api/src/lib/user-storage-query.ts|api/tests/user-query.service.test.ts,api/tests/service-coverage-user-storage.test.ts
 api/src/lib/user-storage-command.ts|api/tests/user-management.service.test.ts,api/tests/service-coverage-user-storage.test.ts

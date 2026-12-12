@@ -15,6 +15,12 @@ export async function syncJwtRolesFromDb(user: JWTPayload): Promise<JWTPayload> 
     }
 
     if (normalizedRoles.length === 0) {
+      if (await roleStorage.hasExpiredRoleForUser(user.sub)) {
+        return {
+          ...user,
+          roles: [],
+        } as JWTPayload;
+      }
       return user;
     }
 
@@ -27,7 +33,10 @@ export async function syncJwtRolesFromDb(user: JWTPayload): Promise<JWTPayload> 
       userId: user.sub,
       error: error instanceof Error ? error.message : String(error),
     });
-    return user;
+    return {
+      ...user,
+      roles: [],
+    } as JWTPayload;
   }
 }
 

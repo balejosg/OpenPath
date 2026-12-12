@@ -2,6 +2,7 @@ import type { Request } from 'express';
 
 import { verifyAccessToken } from './auth.js';
 import { getSessionCookieConfig } from './session-cookies.js';
+import AuthContextService from '../services/auth-context.service.js';
 
 export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
   if (!cookieHeader) return null;
@@ -94,7 +95,7 @@ export async function verifyAccessTokenFromRequest(
   for (const token of candidates) {
     const decoded = await verifyAccessToken(token);
     if (decoded) {
-      return decoded;
+      return await AuthContextService.syncJwtRolesFromDb(decoded);
     }
   }
 

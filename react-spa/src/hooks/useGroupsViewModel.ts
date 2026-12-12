@@ -1,27 +1,14 @@
-import type { GroupVisibility } from '@openpath/shared';
 import { isAdmin, isTeacher } from '../lib/auth';
-import { trpc } from '../lib/trpc';
 import { useGroupsViewModelActions } from './groupsViewModelActions';
 import { useGroupsViewModelData } from './groupsViewModelData';
 import { useGroupsViewModelState } from './groupsViewModelState';
 
-type GroupsListOutput = Awaited<ReturnType<typeof trpc.groups.list.query>>;
-export type AllowedGroup = GroupsListOutput[number];
-
-type LibraryListOutput = Awaited<ReturnType<typeof trpc.groups.libraryList.query>>;
-export type LibraryGroup = LibraryListOutput[number];
-
-export type GroupsActiveView = 'my' | 'library';
-
-export interface GroupCardViewModel {
-  id: string;
-  name: string;
-  displayName: string;
-  description: string;
-  domainCount: number;
-  status: 'Active' | 'Inactive';
-  visibility: GroupVisibility;
-}
+export type {
+  AllowedGroup,
+  GroupCardViewModel,
+  GroupsActiveView,
+  LibraryGroup,
+} from './groupsViewModel.types';
 
 interface UseGroupsViewModelOptions {
   onNavigateToRules: (group: { id: string; name: string; readOnly?: boolean }) => void;

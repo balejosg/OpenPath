@@ -66,10 +66,16 @@ export const usersRouter = router({
         userId: z.string(),
         role: UserRoleSchema,
         groupIds: z.array(z.string()).default([]),
+        expiresAt: z.iso.datetime().nullable().optional(),
       })
     )
     .mutation(async ({ input }) => {
-      const result = await UserService.assignRole(input.userId, input.role, input.groupIds);
+      const result = await UserService.assignRole(
+        input.userId,
+        input.role,
+        input.groupIds,
+        input.expiresAt
+      );
       if (!result.ok) {
         throw new TRPCError({ code: result.error.code, message: result.error.message });
       }

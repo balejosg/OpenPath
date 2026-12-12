@@ -7,12 +7,12 @@ import { createLatestGuard } from '../lib/latest';
 import { reportError } from '../lib/reportError';
 import type { DomainGroup } from '../lib/rule-groups';
 import type { Rule } from '../lib/rules';
-import type { FilterType } from './useGroupedRulesManager';
+import type { RulesFilterType } from './useRulesFilters';
 
 const PAGE_SIZE = 20;
 
 interface UseGroupedRulesDataOptions {
-  filter: FilterType;
+  filter: RulesFilterType;
   groupId: string;
   page: number;
   search: string;

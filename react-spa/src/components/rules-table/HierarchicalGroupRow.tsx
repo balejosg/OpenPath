@@ -10,7 +10,7 @@ import {
   Square,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import type { DomainGroup } from '../HierarchicalRulesTable';
+import type { DomainGroup } from '../../lib/rule-groups';
 import { useT } from '../../i18n/product-i18n';
 
 interface HierarchicalGroupRowProps {

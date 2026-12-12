@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { GroupVisibility } from '@openpath/shared';
 import { trpc } from '../lib/trpc';
 import { useAllowedGroups } from './useAllowedGroups';
-import type { GroupsActiveView, GroupCardViewModel, LibraryGroup } from './useGroupsViewModel';
+import type { GroupsActiveView, GroupCardViewModel, LibraryGroup } from './groupsViewModel.types';
 
 export function useGroupsViewModelData(activeView: GroupsActiveView) {
   const {

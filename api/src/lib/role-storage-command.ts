@@ -4,23 +4,29 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db, roles } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import type { AssignRoleData, Role } from '../types/storage.js';
 import {
+  activeRoleCondition,
   type DBRole,
   normalizeAndValidateRoleGroupIds,
+  parseRoleExpiresAt,
   toRoleType,
 } from './role-storage-shared.js';
 import { getRoleById } from './role-storage-query.js';
 
 export async function assignRole(
-  roleData: AssignRoleData & { createdBy?: string },
+  roleData: Omit<AssignRoleData, 'expiresAt'> & {
+    createdBy?: string;
+    expiresAt?: string | Date | null;
+  },
   executor: DbExecutor = db
 ): Promise<DBRole> {
   const { userId, role, groupIds, createdBy } = roleData;
+  const resolvedExpiresAt = parseRoleExpiresAt(roleData.expiresAt);
   const validatedGroupIds = await normalizeAndValidateRoleGroupIds(groupIds);
 
   const existing = await executor.select().from(roles).where(eq(roles.userId, userId)).limit(1);
@@ -29,6 +35,8 @@ export async function assignRole(
     const updateValues: Partial<typeof roles.$inferInsert> = {
       role,
       groupIds: validatedGroupIds,
+      expiresAt: resolvedExpiresAt,
+      updatedAt: new Date(),
     };
 
     if (createdBy !== undefined) {
@@ -57,6 +65,7 @@ export async function assignRole(
       role,
       groupIds: validatedGroupIds,
       createdBy: createdBy ?? null,
+      expiresAt: resolvedExpiresAt,
     })
     .returning();
 
@@ -67,36 +76,46 @@ export async function assignRole(
   return created;
 }
 
-export async function updateRoleGroups(roleId: string, groupIds: string[]): Promise<DBRole | null> {
+export async function updateRoleGroups(
+  roleId: string,
+  groupIds: string[],
+  now: Date = new Date()
+): Promise<DBRole | null> {
   const validatedGroupIds = await normalizeAndValidateRoleGroupIds(groupIds);
   const [result] = await db
     .update(roles)
-    .set({ groupIds: validatedGroupIds })
-    .where(eq(roles.id, roleId))
+    .set({ groupIds: validatedGroupIds, updatedAt: new Date() })
+    .where(and(eq(roles.id, roleId), activeRoleCondition(now)))
     .returning();
 
   return result ?? null;
 }
 
-export async function addGroupsToRole(roleId: string, groupIds: string[]): Promise<DBRole | null> {
-  const existing = await getRoleById(roleId);
+export async function addGroupsToRole(
+  roleId: string,
+  groupIds: string[],
+  now: Date = new Date()
+): Promise<DBRole | null> {
+  const existing = await getRoleById(roleId, now);
   if (!existing) return null;
 
   const existingGroups = existing.groupIds ?? [];
-  return await updateRoleGroups(roleId, [...new Set([...existingGroups, ...groupIds])]);
+  return await updateRoleGroups(roleId, [...new Set([...existingGroups, ...groupIds])], now);
 }
 
 export async function removeGroupsFromRole(
   roleId: string,
-  groupIds: string[]
+  groupIds: string[],
+  now: Date = new Date()
 ): Promise<DBRole | null> {
-  const existing = await getRoleById(roleId);
+  const existing = await getRoleById(roleId, now);
   if (!existing) return null;
 
   const existingGroups = existing.groupIds ?? [];
   return await updateRoleGroups(
     roleId,
-    existingGroups.filter((groupId) => !groupIds.includes(groupId))
+    existingGroups.filter((groupId) => !groupIds.includes(groupId)),
+    now
   );
 }
 
@@ -128,18 +147,33 @@ export async function removeGroupFromAllRoles(groupId: string): Promise<number> 
   return updatedCount;
 }
 
-export async function updateRole(roleId: string, data: Partial<Role>): Promise<Role | null> {
+export async function updateRole(
+  roleId: string,
+  data: Partial<Role>,
+  now: Date = new Date()
+): Promise<Role | null> {
   const updateValues: Partial<typeof roles.$inferInsert> = {};
 
   if (data.groupIds !== undefined) {
     updateValues.groupIds = await normalizeAndValidateRoleGroupIds(data.groupIds);
   }
 
+  const updatingExpiresAt = data.expiresAt !== undefined;
+  if (updatingExpiresAt) {
+    updateValues.expiresAt = parseRoleExpiresAt(data.expiresAt);
+  }
+
   if (Object.keys(updateValues).length === 0) {
-    const existing = await getRoleById(roleId);
+    const existing = await getRoleById(roleId, now);
     return existing ? toRoleType(existing) : null;
   }
 
-  const [result] = await db.update(roles).set(updateValues).where(eq(roles.id, roleId)).returning();
+  updateValues.updatedAt = new Date();
+
+  const whereClause = updatingExpiresAt
+    ? eq(roles.id, roleId)
+    : and(eq(roles.id, roleId), activeRoleCondition(now));
+
+  const [result] = await db.update(roles).set(updateValues).where(whereClause).returning();
   return result ? toRoleType(result) : null;
 }
