@@ -328,4 +328,24 @@ describe('useGroupsViewModel', () => {
     expect(result.current.showCloneModal).toBe(false);
     expect(result.current.cloneError).toBe('');
   });
+
+  it('refetches the active view for both my groups and library', async () => {
+    const { result } = renderHookWithQueryClient(() =>
+      useGroupsViewModel({ onNavigateToRules: vi.fn() })
+    );
+
+    await act(async () => {
+      await result.current.refetchActiveView();
+    });
+
+    act(() => {
+      result.current.setActiveView('library');
+    });
+
+    await act(async () => {
+      await result.current.refetchActiveView();
+    });
+
+    expect(result.current.activeView).toBe('library');
+  });
 });
