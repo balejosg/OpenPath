@@ -15,6 +15,11 @@ if (-not (Test-Path -LiteralPath $runtimeModulePath -PathType Leaf) -or
 }
 Import-Module $runtimeModulePath -Force -ErrorAction Stop
 Import-Module $transactionModulePath -Force -ErrorAction Stop
+$postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
+if (-not (Test-Path -LiteralPath $postureLeafPath -PathType Leaf)) {
+    throw 'appcontrol_required_dependency_missing'
+}
+. $postureLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathAppLockerBackupPath = "$script:OpenPathRoot\data\applocker-backup.xml"
@@ -3307,44 +3312,108 @@ function Set-OpenPathAppControlCommittedConfig {
         [Parameter(Mandatory = $true)][string]$OpenPathRoot,
         [Parameter(Mandatory = $true)][string]$Profile,
         [Parameter(Mandatory = $true)][ValidateSet('AuditOnly', 'Enforced')][string]$Mode,
-        [Parameter(Mandatory = $true)][string]$TransactionId
+        [string]$TransactionId = '',
+        [AllowNull()][object]$Config = $null
     )
-    $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
-    $config = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
-    if ($null -eq $config) { throw 'appcontrol_config_unavailable' }
-    $configuredProfile = if ($config.PSObject.Properties['appControlProfile']) { [string]$config.appControlProfile } else { '' }
-    $configuredMode = if ($config.PSObject.Properties['nonAdminAppControlMode']) { [string]$config.nonAdminAppControlMode } else { '' }
-    if ($configuredProfile -ne $Profile -or ($configuredMode -and $configuredMode -ne $Mode)) {
-        throw 'appcontrol_configuration_intent_changed'
+    $adoption = [string]::IsNullOrWhiteSpace($TransactionId)
+    $previousTransactionId = ''
+    $lock = $null
+    if ($adoption) {
+        $lock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
+        if (-not $lock.Acquired) { throw 'appcontrol_transaction_busy' }
     }
-    foreach ($entry in @(
-        @{ Name = 'appControlCommitState'; Value = 'committed' },
-        @{ Name = 'activeAppControlProfile'; Value = $Profile },
-        @{ Name = 'appControlTransactionId'; Value = $TransactionId }
-    )) {
-        if ($null -eq $config.PSObject.Properties[$entry.Name]) {
-            $config | Add-Member -NotePropertyName $entry.Name -NotePropertyValue $entry.Value
+    try {
+        if ($adoption) {
+            # Rechecked under the machine lock: a journal that appeared after
+            # the caller's observation owns the next apply.
+            $pendingRecovery = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
+            if ($pendingRecovery.Count -gt 0) { throw 'appcontrol_recovery_required' }
         }
-        else { $config.$($entry.Name) = $entry.Value }
-    }
-    $json = $config | ConvertTo-Json -Depth 20
-    if (Get-Command -Name Write-OpenPathAtomicJsonFile -ErrorAction SilentlyContinue) {
-        Write-OpenPathAtomicJsonFile -Path $configPath -Data $config -Depth 20
-    }
-    else {
-        $temporary = $configPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-        try {
-            Set-Content -LiteralPath $temporary -Value $json -Encoding UTF8
-            Move-Item -LiteralPath $temporary -Destination $configPath -Force -ErrorAction Stop
+        $installedConfig = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
+        if ($null -eq $installedConfig) { throw 'appcontrol_config_unavailable' }
+        $installedIntent = Get-OpenPathAppControlIntent -Config $installedConfig
+        if ($installedIntent.Profile -ne $Profile -or $installedIntent.Mode -ne $Mode) {
+            throw 'appcontrol_configuration_intent_changed'
         }
-        finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+        if ($adoption -and -not $installedIntent.Required) {
+            throw 'appcontrol_configuration_intent_changed'
+        }
+        if ($adoption) {
+            $previousTransactionId = if ($installedConfig.PSObject.Properties['appControlTransactionId']) {
+                [string]$installedConfig.appControlTransactionId
+            }
+            else {
+                ''
+            }
+        }
+
+        $writes = @(
+            @{ Name = 'appControlCommitState'; Value = 'committed' },
+            @{ Name = 'activeAppControlProfile'; Value = $Profile }
+        )
+        if (-not $adoption) {
+            $writes += @{ Name = 'appControlTransactionId'; Value = $TransactionId }
+        }
+        foreach ($entry in $writes) {
+            if ($null -eq $installedConfig.PSObject.Properties[$entry.Name]) {
+                $installedConfig | Add-Member -NotePropertyName $entry.Name -NotePropertyValue $entry.Value
+            }
+            else { $installedConfig.$($entry.Name) = $entry.Value }
+        }
+
+        $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
+        if (Get-Command -Name Write-OpenPathAtomicJsonFile -ErrorAction SilentlyContinue) {
+            Write-OpenPathAtomicJsonFile -Path $configPath -Data $installedConfig -Depth 20
+        }
+        else {
+            $json = $installedConfig | ConvertTo-Json -Depth 20
+            $temporary = $configPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            try {
+                Set-Content -LiteralPath $temporary -Value $json -Encoding UTF8
+                Move-Item -LiteralPath $temporary -Destination $configPath -Force -ErrorAction Stop
+            }
+            finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+        }
+
+        $readback = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
+        if ($null -eq $readback -or
+            [string]$readback.appControlCommitState -ne 'committed' -or
+            [string]$readback.activeAppControlProfile -ne $Profile) {
+            throw 'appcontrol_config_commit_readback_failed'
+        }
+        if ($adoption) {
+            $readbackTransactionId = if ($readback.PSObject.Properties['appControlTransactionId']) {
+                [string]$readback.appControlTransactionId
+            }
+            else {
+                ''
+            }
+            if ($readbackTransactionId -ne $previousTransactionId) {
+                throw 'appcontrol_config_commit_readback_failed'
+            }
+        }
+        elseif ([string]$readback.appControlTransactionId -ne $TransactionId) {
+            throw 'appcontrol_config_commit_readback_failed'
+        }
+
+        if ($null -ne $Config) {
+            foreach ($entry in $writes) {
+                if ($Config -is [System.Collections.IDictionary]) {
+                    $Config[$entry.Name] = $entry.Value
+                }
+                elseif ($Config.PSObject.Properties[$entry.Name]) {
+                    $Config.$($entry.Name) = $entry.Value
+                }
+                else {
+                    $Config | Add-Member -MemberType NoteProperty -Name $entry.Name -Value $entry.Value -Force
+                }
+            }
+        }
     }
-    $readback = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
-    if ($null -eq $readback -or
-        [string]$readback.appControlCommitState -ne 'committed' -or
-        [string]$readback.activeAppControlProfile -ne $Profile -or
-        [string]$readback.appControlTransactionId -ne $TransactionId) {
-        throw 'appcontrol_config_commit_readback_failed'
+    finally {
+        if ($null -ne $lock -and $lock.Acquired) {
+            Exit-OpenPathAppControlTransaction -Lock $lock
+        }
     }
 }
 
@@ -3935,6 +4004,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathWindowsRuntimePolicy',
     'Test-OpenPathAppControlAvailable',
     'Set-OpenPathNonAdminAppControl',
+    'Set-OpenPathAppControlCommittedConfig',
     'Get-OpenPathNonAdminAppControlHealth',
     'Get-OpenPathAppControlHealthFromConfig',
     'Test-OpenPathNonAdminAppControlActive',

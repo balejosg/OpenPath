@@ -399,3 +399,205 @@ Describe 'AppControl posture' {
         }
     }
 }
+
+function global:Write-OpenPathPostureTestConfig {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][object]$Values
+    )
+    ([pscustomobject]$Values) | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding UTF8
+}
+
+Describe 'AppControl commit writer' {
+    BeforeAll {
+        $script:ModulePath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'AppControl.psm1'
+        Import-Module $script:ModulePath -Force -Global -ErrorAction Stop
+    }
+
+    BeforeEach {
+        $script:WriterRoot = Join-Path $TestDrive ('writer-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:WriterRoot 'data') -Force | Out-Null
+        $script:WriterConfigPath = Join-Path (Join-Path $script:WriterRoot 'data') 'config.json'
+        $global:PostureWriterLock = [pscustomobject]@{
+            Acquired  = $true
+            Abandoned = $false
+            ReasonCode = $null
+            Mutex     = $null
+            MutexName = 'Global\OpenPath-AppControl-v1'
+        }
+        Mock -ModuleName AppControl Enter-OpenPathAppControlTransaction { $global:PostureWriterLock }
+        Mock -ModuleName AppControl Exit-OpenPathAppControlTransaction { }
+        Mock -ModuleName AppControl Get-OpenPathAppControlPendingRecovery { @() }
+    }
+
+    AfterEach {
+        Remove-Variable -Name PostureWriterLock -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'commits a transaction and records its id' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                appControlTransactionId = 'tx-prev'
+            })
+
+        Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' -TransactionId 'tx-1'
+
+        $saved = Get-Content -LiteralPath $script:WriterConfigPath -Raw | ConvertFrom-Json
+        $saved.appControlCommitState | Should -Be 'committed'
+        $saved.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+        $saved.appControlTransactionId | Should -Be 'tx-1'
+        Should -Invoke Enter-OpenPathAppControlTransaction -ModuleName AppControl -Times 0 -Exactly
+    }
+
+    It 'adopts a verified boundary without touching the transaction id' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                appControlTransactionId = 'tx-prev'
+            })
+
+        Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced'
+
+        $saved = Get-Content -LiteralPath $script:WriterConfigPath -Raw | ConvertFrom-Json
+        $saved.appControlCommitState | Should -Be 'committed'
+        $saved.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+        $saved.appControlTransactionId | Should -Be 'tx-prev'
+        Should -Invoke Enter-OpenPathAppControlTransaction -ModuleName AppControl -Times 1 -Exactly
+        Should -Invoke Exit-OpenPathAppControlTransaction -ModuleName AppControl -Times 1 -Exactly
+    }
+
+    It 'adopts a legacy config with the default profile and mode' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                enableNonAdminAppControl = $true
+                appControlCommitState    = 'pending'
+                activeAppControlProfile  = 'none'
+                appControlTransactionId  = 'tx-prev'
+            })
+
+        Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced'
+
+        $saved = Get-Content -LiteralPath $script:WriterConfigPath -Raw | ConvertFrom-Json
+        $saved.appControlCommitState | Should -Be 'committed'
+        $saved.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+        $saved.appControlTransactionId | Should -Be 'tx-prev'
+    }
+
+    It 'refuses when the configured intent changed: <Case>' -TestCases @(
+        @{ Case = 'profile'; Values = @{ appControlProfile = 'StrictApplicationAllowlist'; nonAdminAppControlMode = 'Enforced'; enableNonAdminAppControl = $true }; Profile = 'ManagedBrowserCompatibility'; Mode = 'Enforced' },
+        @{ Case = 'mode'; Values = @{ appControlProfile = 'ManagedBrowserCompatibility'; nonAdminAppControlMode = 'AuditOnly'; enableNonAdminAppControl = $true }; Profile = 'ManagedBrowserCompatibility'; Mode = 'Enforced' },
+        @{ Case = 'disabled'; Values = @{ appControlProfile = 'ManagedBrowserCompatibility'; nonAdminAppControlMode = 'Enforced'; enableNonAdminAppControl = $false }; Profile = 'ManagedBrowserCompatibility'; Mode = 'Enforced' }
+    ) {
+        $configValues = [ordered]@{ appControlCommitState = 'pending'; activeAppControlProfile = 'none'; appControlTransactionId = 'tx-prev' }
+        foreach ($key in @($Values.Keys)) { $configValues[$key] = $Values[$key] }
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values $configValues
+        $before = Get-Content -LiteralPath $script:WriterConfigPath -Raw
+        $memory = [pscustomobject]@{ sentinel = 'keep' }
+
+        { Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile $Profile -Mode $Mode -Config $memory } |
+            Should -Throw '*appcontrol_configuration_intent_changed*'
+
+        (Get-Content -LiteralPath $script:WriterConfigPath -Raw) | Should -Be $before
+        $memory.PSObject.Properties['appControlCommitState'] | Should -BeNullOrEmpty
+        $memory.sentinel | Should -Be 'keep'
+    }
+
+    It 'refuses while another AppControl transaction holds the lock' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile      = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode = 'Enforced'
+                appControlCommitState  = 'pending'
+            })
+        $before = Get-Content -LiteralPath $script:WriterConfigPath -Raw
+        Mock -ModuleName AppControl Enter-OpenPathAppControlTransaction { [pscustomobject]@{ Acquired = $false } }
+
+        { Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' } |
+            Should -Throw '*appcontrol_transaction_busy*'
+
+        (Get-Content -LiteralPath $script:WriterConfigPath -Raw) | Should -Be $before
+        Should -Invoke Exit-OpenPathAppControlTransaction -ModuleName AppControl -Times 0 -Exactly
+    }
+
+    It 'refuses while a transaction awaits recovery' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile      = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode = 'Enforced'
+                appControlCommitState  = 'pending'
+            })
+        Mock -ModuleName AppControl Get-OpenPathAppControlPendingRecovery { @([pscustomobject]@{ TransactionId = 'tx-pending'; State = 'applied' }) }
+
+        { Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' } |
+            Should -Throw '*appcontrol_recovery_required*'
+
+        Should -Invoke Exit-OpenPathAppControlTransaction -ModuleName AppControl -Times 1 -Exactly
+    }
+
+    It 'throws appcontrol_config_unavailable when config.json is missing' {
+        $memory = [pscustomobject]@{ sentinel = 'keep' }
+
+        { Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' -Config $memory } |
+            Should -Throw '*appcontrol_config_unavailable*'
+
+        $memory.sentinel | Should -Be 'keep'
+        $memory.PSObject.Properties['appControlCommitState'] | Should -BeNullOrEmpty
+        Should -Invoke Exit-OpenPathAppControlTransaction -ModuleName AppControl -Times 1 -Exactly
+    }
+
+    It 'fails when the readback does not show the commit' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                appControlTransactionId = 'tx-prev'
+            })
+        $memory = [pscustomobject]@{ sentinel = 'keep' }
+        Mock -ModuleName AppControl Write-OpenPathAtomicJsonFile { }
+
+        { Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' -Config $memory } |
+            Should -Throw '*appcontrol_config_commit_readback_failed*'
+
+        $memory.sentinel | Should -Be 'keep'
+        $memory.PSObject.Properties['appControlCommitState'] | Should -BeNullOrEmpty
+        Should -Invoke Exit-OpenPathAppControlTransaction -ModuleName AppControl -Times 1 -Exactly
+    }
+
+    It 'assigns existing committed fields in the in-memory config after readback' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                appControlTransactionId = 'tx-prev'
+            })
+        $memory = [pscustomobject]@{ appControlCommitState = 'pending'; activeAppControlProfile = 'none' }
+
+        Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' -Config $memory
+
+        $memory.appControlCommitState | Should -Be 'committed'
+        $memory.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+    }
+
+    It 'adds missing committed fields in the in-memory config after readback' {
+        Write-OpenPathPostureTestConfig -Path $script:WriterConfigPath -Values ([ordered]@{
+                appControlProfile      = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode = 'Enforced'
+                appControlCommitState  = 'pending'
+            })
+        $memory = [pscustomobject]@{ sentinel = 'keep' }
+
+        Set-OpenPathAppControlCommittedConfig -OpenPathRoot $script:WriterRoot -Profile 'ManagedBrowserCompatibility' -Mode 'Enforced' -Config $memory
+
+        $memory.appControlCommitState | Should -Be 'committed'
+        $memory.activeAppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+        $memory.sentinel | Should -Be 'keep'
+    }
+
+    It 'exports the writer' {
+        Get-Command Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+    }
+}
