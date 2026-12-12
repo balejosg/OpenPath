@@ -58,6 +58,11 @@ BeforeAll {
     function Start-OpenPathTestAbandonedHolder {
         param([Parameter(Mandatory = $true)][string]$Name)
 
+        # Windows destroys a named mutex when its last handle closes. The holder
+        # drops its own without disposing it, so a garbage collection before the
+        # test opens the mutex would remove it, and the test would then get a new
+        # one that nobody abandoned. This handle keeps it alive; callers dispose it.
+        $keepAlive = [System.Threading.Mutex]::new($false, $Name)
         $ready = [System.Threading.ManualResetEventSlim]::new($false)
         $powerShell = [powershell]::Create()
         $null = $powerShell.AddScript({
@@ -73,6 +78,11 @@ BeforeAll {
         }
         $null = $powerShell.EndInvoke($handle)
         $powerShell.Dispose()
+
+        # Make the collection that used to lose the mutex happen every time.
+        [System.GC]::Collect()
+        [System.GC]::WaitForPendingFinalizers()
+        return $keepAlive
     }
 
     function Test-OpenPathTestMutexFromAnotherThread {
@@ -217,15 +227,17 @@ Describe 'Enter-OpenPathEndpointLock and Exit-OpenPathEndpointLock' {
     }
 
     It 'reports an abandoned lock as acquired' {
-        Start-OpenPathTestAbandonedHolder -Name $script:OpenPathAgentUpdateLockName
-
-        $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+        $keepAlive = Start-OpenPathTestAbandonedHolder -Name $script:OpenPathAgentUpdateLockName
+        $lock = $null
         try {
+            $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+
             $lock.Acquired | Should -BeTrue
             $lock.Abandoned | Should -BeTrue
         }
         finally {
             Exit-OpenPathEndpointLock -Handle $lock
+            $keepAlive.Dispose()
         }
     }
 
@@ -422,12 +434,16 @@ Describe 'Invoke-OpenPathEndpointLockScope' {
     }
 
     It 'reports abandoned through the scope' {
-        Start-OpenPathTestAbandonedHolder -Name $script:OpenPathUpdateCycleLockName
+        $keepAlive = Start-OpenPathTestAbandonedHolder -Name $script:OpenPathUpdateCycleLockName
+        try {
+            $result = Invoke-OpenPathEndpointLockScope -Lock UpdateCycle -Action { 'ok' }
 
-        $result = Invoke-OpenPathEndpointLockScope -Lock UpdateCycle -Action { 'ok' }
-
-        $result.Ran | Should -BeTrue
-        $result.Abandoned | Should -BeTrue
+            $result.Ran | Should -BeTrue
+            $result.Abandoned | Should -BeTrue
+        }
+        finally {
+            $keepAlive.Dispose()
+        }
     }
 
     It 'downgrades a waiting acquisition against the order to a try' {
