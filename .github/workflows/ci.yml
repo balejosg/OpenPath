@@ -255,6 +255,7 @@ jobs:
             -ResultsPath windows-hosted-results-${{ matrix.shard }}.xml `
             -ProgressPath windows-hosted-pester-progress-${{ matrix.shard }}.json `
             -TimeoutSeconds 840 `
+            -FileTimeoutSeconds 360 `
             -ShardIndex ${{ matrix.shard }} `
             -ShardCount 6
 
