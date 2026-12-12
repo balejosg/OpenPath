@@ -960,7 +960,9 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             Write-OpenPathLog 'Watchdog: AppControl converged and committed to config.json'
         }
         catch {
+            $adoptionFailure = [string]$_.Exception.Message
             Write-OpenPathLog 'Watchdog: Failed to persist AppControl commit state' -Level WARN
+            Write-OpenPathLog "Watchdog: AppControl adoption failed (reason=$adoptionFailure)" -Level WARN
             & $addCode 'appcontrol_commit_persist_failed'
             & $addIssue 'AppControl commit state persistence failed'
             & $addRecoveryIssue 'AppControl commit state persistence failed'

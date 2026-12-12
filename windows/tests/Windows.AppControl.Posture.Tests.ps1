@@ -95,6 +95,30 @@ Describe 'AppControl intent' {
         $explicit.ApplicationCatalog | Should -Be $catalog
     }
 
+    It 'falls back to Firefox when approvedStudentBrowsers holds only <Case>' -TestCases @(
+        @{ Case = 'null'; Value = $null }
+        @{ Case = 'an empty string'; Value = @('') }
+        @{ Case = 'blank entries'; Value = @('', ' ', $null) }
+    ) {
+        param($Case, $Value)
+        $intent = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{ approvedStudentBrowsers = $Value })
+        @($intent.ApprovedBrowsers) | Should -Be @('Firefox')
+    }
+
+    It 'drops blank entries from approvedStudentBrowsers' {
+        $intent = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{ approvedStudentBrowsers = @('', 'Firefox', ' ', 'Edge') })
+        @($intent.ApprovedBrowsers) | Should -Be @('Firefox', 'Edge')
+    }
+
+    It 'reads a generic dictionary without throwing' {
+        $config = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $config['enableNonAdminAppControl'] = $false
+        $config['appControlProfile'] = 'StrictApplicationAllowlist'
+        $intent = Get-OpenPathAppControlIntent -Config $config
+        $intent.Required | Should -BeFalse
+        $intent.Profile | Should -Be 'StrictApplicationAllowlist'
+    }
+
     It 'reports commit state, active profile and install state verbatim' {
         $absent = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{})
 
@@ -239,10 +263,10 @@ Describe 'AppControl posture' {
 
     It 'uses wire-valid reason codes for every issue row' {
         foreach ($row in @($global:PostureTestHealthCodeTexts)) {
-            $row.Code | Should -Match '^[a-z][a-z0-9_]{2,63}$'
+            $row.Code | Should -MatchExactly '^[a-z][a-z0-9_]{2,63}$'
         }
         foreach ($code in @('appcontrol_health_check_unavailable', 'appcontrol_profile_mismatch', 'appcontrol_uncommitted', 'configuration_unavailable')) {
-            $code | Should -Match '^[a-z][a-z0-9_]{2,63}$'
+            $code | Should -MatchExactly '^[a-z][a-z0-9_]{2,63}$'
         }
     }
 

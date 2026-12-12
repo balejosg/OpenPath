@@ -4302,9 +4302,14 @@ Describe 'AppControl transaction final findings' {
 
     It 'reports appcontrol_commit_persist_failed when the commit writer throws' {
         function global:Set-OpenPathAppControlCommittedConfig { throw 'appcontrol_configuration_intent_changed' }
+        $global:opAdoptionLogs = [System.Collections.Generic.List[string]]::new()
+        function global:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') [void]$global:opAdoptionLogs.Add("$Level|$Message") }
         $config = [pscustomobject]@{ appControlCommitState = 'pending'; installState = 'complete' }
 
         $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+        @($global:opAdoptionLogs) | Should -Contain 'WARN|Watchdog: Failed to persist AppControl commit state'
+        @($global:opAdoptionLogs | Where-Object { $_ -like 'WARN|Watchdog: AppControl adoption failed (reason=appcontrol_configuration_intent_changed)*' }).Count | Should -Be 1
 
         $result.Healthy | Should -BeFalse
         $result.ReasonCodes | Should -Contain 'appcontrol_uncommitted'

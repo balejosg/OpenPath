@@ -46,8 +46,11 @@ function Get-OpenPathAppControlIntent {
         $raw[$name] = @{ Present = $false; Value = $null }
     }
     if ($Config -is [System.Collections.IDictionary]) {
+        # Keys are matched by name, not with Contains(): a generic Dictionary
+        # only implements IDictionary.Contains explicitly.
+        $configKeys = @($Config.Keys | ForEach-Object { [string]$_ })
         foreach ($name in $names) {
-            if ($Config.Contains($name)) {
+            if ($configKeys -contains $name) {
                 $raw[$name] = @{ Present = $true; Value = $Config[$name] }
             }
         }
@@ -80,9 +83,15 @@ function Get-OpenPathAppControlIntent {
 
     $approvedBrowsers = @('Firefox')
     if ($raw['approvedStudentBrowsers'].Present) {
-        $configuredBrowsers = @($raw['approvedStudentBrowsers'].Value)
+        # Blank entries (a null value, '' or whitespace) name no browser; an
+        # empty result keeps Firefox, as the repair always did.
+        $configuredBrowsers = @(
+            @($raw['approvedStudentBrowsers'].Value) |
+                ForEach-Object { [string]$_ } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        )
         if ($configuredBrowsers.Count -gt 0) {
-            $approvedBrowsers = @($configuredBrowsers | ForEach-Object { [string]$_ })
+            $approvedBrowsers = @($configuredBrowsers)
         }
     }
 
