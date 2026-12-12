@@ -140,4 +140,46 @@ Describe "Contract scenarios (mocked Windows unit rung)" {
             Test-ContractDnsAnswerBlocked -Addresses @('0.0.0.0', '93.184.216.34') | Should -BeFalse
         }
     }
+
+    Context "Test-ContractDnsAnswer (mirrors contract_dns_matches in contract-helpers.sh)" {
+        It "<Expectation> <Family> with [<Addresses>] is <Expected>" -ForEach @(
+            @{ Family = 'a'; Expectation = 'real'; Addresses = @('93.184.216.34'); Expected = $true }
+            @{ Family = 'a'; Expectation = 'real'; Addresses = @(); Expected = $false }
+            @{ Family = 'a'; Expectation = 'real'; Addresses = @('93.184.216.34', '192.0.2.1'); Expected = $false }
+            @{ Family = 'a'; Expectation = 'blocked'; Addresses = @(); Expected = $true }
+            @{ Family = 'a'; Expectation = 'blocked'; Addresses = @('93.184.216.34'); Expected = $false }
+            @{ Family = 'a'; Expectation = 'no-answer'; Addresses = @(); Expected = $true }
+            @{ Family = 'a'; Expectation = 'no-answer'; Addresses = @('0.0.0.0'); Expected = $false }
+            @{ Family = 'a'; Expectation = 'sinkhole'; Addresses = @('192.0.2.1'); Expected = $true }
+            @{ Family = 'a'; Expectation = 'sinkhole'; Addresses = @(); Expected = $false }
+            @{ Family = 'aaaa'; Expectation = 'sinkhole'; Addresses = @('100::'); Expected = $true }
+            @{ Family = 'aaaa'; Expectation = 'sinkhole'; Addresses = @('192.0.2.1'); Expected = $false }
+            @{ Family = 'aaaa'; Expectation = 'not-sinkhole'; Addresses = @(); Expected = $true }
+            @{ Family = 'aaaa'; Expectation = 'not-sinkhole'; Addresses = @('2606:2800::1'); Expected = $true }
+            @{ Family = 'aaaa'; Expectation = 'not-sinkhole'; Addresses = @('2606:2800::1', '100::'); Expected = $false }
+        ) {
+            Test-ContractDnsAnswer -Family $Family -Expectation $Expectation -Addresses $Addresses | Should -Be $Expected
+        }
+
+        It "rejects an expectation it does not know instead of passing it" {
+            { Test-ContractDnsAnswer -Family 'a' -Expectation 'maybe' -Addresses @() } | Should -Throw
+        }
+    }
+
+    Context "Windows DNS expectations are all checked by the live rung" {
+        It "expands every A and AAAA expectation of the Windows scenarios" {
+            $cases = @(Get-ContractWindowsDnsCases)
+
+            @($cases | ForEach-Object { "$($_.Id) $($_.DnsHost) $($_.Family) $($_.Expectation)" }) | Should -Be @(
+                's01-blocked-domain-sinkhole not-on-the-list.example.net a blocked'
+                's01-blocked-domain-sinkhole not-on-the-list.example.net aaaa blocked'
+                's03-whitelisted-domain-allow-set example.com a real'
+                's03-whitelisted-domain-allow-set example.com aaaa not-sinkhole'
+            )
+        }
+
+        It "uses one whitelist, because the live rung applies the policy once" {
+            Get-ContractWindowsWhitelist | Should -Be @('example.com')
+        }
+    }
 }

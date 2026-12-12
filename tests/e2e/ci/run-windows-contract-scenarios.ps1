@@ -58,5 +58,8 @@ if ($null -eq $result) {
 if ($result.FailedCount -gt 0) {
     throw "Windows live contract scenarios reported $($result.FailedCount) failure(s)."
 }
+if ($result.SkippedCount -gt 0) {
+    throw "Windows live contract scenarios skipped $($result.SkippedCount) check(s); a green result must mean everything ran."
+}
 
 Write-Host "Windows live contract scenarios passed ($($result.PassedCount) passed, $($result.SkippedCount) skipped)."

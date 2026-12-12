@@ -382,6 +382,83 @@ function Test-ContractDnsAnswerBlocked {
     return $true
 }
 
+function Test-ContractDnsAnswer {
+    <#
+    .SYNOPSIS
+        True when the answers match a fixture DNS expectation; mirrors
+        contract_dns_matches in contract-helpers.sh.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('a', 'aaaa')][string]$Family,
+        [Parameter(Mandatory = $true)][string]$Expectation,
+        [AllowNull()][AllowEmptyCollection()][string[]]$Addresses
+    )
+
+    $answers = @($Addresses | Where-Object { $_ })
+    $sinkhole = if ($Family -eq 'a') { '192.0.2.1' } else { '100::' }
+
+    switch ($Expectation) {
+        'sinkhole' { return ($answers.Count -gt 0 -and @($answers | Where-Object { $_ -ne $sinkhole }).Count -eq 0) }
+        'real' {
+            $blockedShaped = @($answers | Where-Object { Test-ContractDnsAnswerBlocked -Addresses @($_) })
+            return ($answers.Count -gt 0 -and $blockedShaped.Count -eq 0)
+        }
+        'no-answer' { return ($answers.Count -eq 0) }
+        'not-sinkhole' { return (@($answers | Where-Object { $_ -in @('192.0.2.1', '100::') }).Count -eq 0) }
+        'blocked' { return (Test-ContractDnsAnswerBlocked -Addresses $answers) }
+        default { throw "Unknown DNS expectation: $Expectation" }
+    }
+}
+
+function Get-ContractWindowsDnsCases {
+    <#
+    .SYNOPSIS
+        Expands expect.dns of every Windows scenario into one case per host and
+        address family.
+    #>
+    [CmdletBinding()]
+    param()
+
+    foreach ($scenario in @(Get-ContractScenarios -Platform windows)) {
+        if (-not $scenario.expect.PSObject.Properties['dns']) { continue }
+        foreach ($entry in @($scenario.expect.dns)) {
+            foreach ($family in @('a', 'aaaa')) {
+                if (-not $entry.PSObject.Properties[$family]) { continue }
+                $expectation = $entry.$family
+                if ($expectation -isnot [string]) {
+                    if (-not $expectation.PSObject.Properties['windows']) { continue }
+                    $expectation = $expectation.windows
+                }
+                @{
+                    Id          = [string]$scenario.id
+                    DnsHost     = [string]$entry.host
+                    Family      = $family
+                    Expectation = [string]$expectation
+                }
+            }
+        }
+    }
+}
+
+function Get-ContractWindowsWhitelist {
+    <#
+    .SYNOPSIS
+        The whitelist shared by every Windows scenario. The live rung applies the
+        policy once, so a scenario with a different list needs its own apply.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $lists = @(Get-ContractScenarios -Platform windows |
+            ForEach-Object { (@($_.given.whitelist) | Sort-Object) -join "`n" } |
+            Sort-Object -Unique)
+    if ($lists.Count -ne 1) {
+        throw "Windows scenarios use $($lists.Count) different whitelists; the live rung applies only one."
+    }
+    return @($lists[0] -split "`n" | Where-Object { $_ })
+}
+
 function Get-ContractLiveFirewallRules {
     <#
     .SYNOPSIS
@@ -425,5 +502,8 @@ Export-ModuleMember -Function @(
     'Get-ContractCatalogTorPorts',
     'Test-ContractRuleSetInvariant',
     'Test-ContractDnsAnswerBlocked',
+    'Test-ContractDnsAnswer',
+    'Get-ContractWindowsDnsCases',
+    'Get-ContractWindowsWhitelist',
     'Get-ContractLiveFirewallRules'
 )

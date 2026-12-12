@@ -18,25 +18,8 @@ BeforeDiscovery {
     if ($script:liveAllowed) {
         foreach ($scenario in @(Get-ContractScenarios -Platform windows)) {
             $script:windowsScenarioCases += @{ Id = [string]$scenario.id }
-            $dnsEntries = @()
-            if ($scenario.expect.PSObject.Properties['dns'] -and $scenario.expect.dns) {
-                $dnsEntries = @($scenario.expect.dns)
-            }
-            foreach ($entry in $dnsEntries) {
-                $expectation = $null
-                if ($entry.PSObject.Properties['a'] -and $entry.a) {
-                    if ($entry.a -is [string]) { $expectation = [string]$entry.a }
-                    elseif ($entry.a.PSObject.Properties['windows']) { $expectation = [string]$entry.a.windows }
-                }
-                if ($expectation) {
-                    $script:windowsDnsCases += @{
-                        Id          = [string]$scenario.id
-                        DnsHost     = [string]$entry.host
-                        Expectation = $expectation
-                    }
-                }
-            }
         }
+        $script:windowsDnsCases = @(Get-ContractWindowsDnsCases)
     }
 }
 
@@ -51,14 +34,23 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
             throw 'The live contract rung requires administrator privileges.'
         }
 
+        # Acrylic first: the firewall policy only lets the proxy reach its
+        # upstream when the executable is there, and the download needs open DNS.
+        . (Join-Path $PSScriptRoot 'ci' 'windows-direct-runtime-staging.ps1')
+        Install-OpenPathDirectRunnerAcrylic -RepoRoot (Join-Path $PSScriptRoot '..' '..')
+        Import-Module (Join-Path $libPath 'DNS.psm1') -Force -Global
+        if (-not (Update-AcrylicHost -WhitelistedDomains @(Get-ContractWindowsWhitelist))) {
+            throw 'The scenario whitelist could not be written to Acrylic.'
+        }
+
         # All windows-scoped scenario flags map to Windows defaults (Task 6
         # table), so a single real apply serves every scenario snapshot.
         $script:applied = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8'
         $script:liveRules = @(Get-ContractLiveFirewallRules)
 
-        $script:acrylicService = Get-Service -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -like '*Acrylic*' -or $_.DisplayName -like '*Acrylic*' } |
-            Select-Object -First 1
+        if (-not (Restart-AcrylicService)) {
+            throw 'Acrylic did not start with the scenario whitelist.'
+        }
     }
 
     AfterAll {
@@ -66,6 +58,9 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
         # step is the backstop if this suite dies mid-flight.
         if (Get-Command -Name Remove-OpenPathFirewall -ErrorAction SilentlyContinue) {
             Remove-OpenPathFirewall | Out-Null
+        }
+        if (Get-Command -Name Stop-AcrylicService -ErrorAction SilentlyContinue) {
+            Stop-AcrylicService | Out-Null
         }
     }
 
@@ -95,22 +90,22 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
         }
     }
 
-    It 'answers DNS for <DnsHost> as <Expectation> via local Acrylic (<Id>)' -ForEach $script:windowsDnsCases {
-        if (-not $script:acrylicService -or $script:acrylicService.Status -ne 'Running') {
-            Set-ItResult -Skipped -Because 'Acrylic DNS service is not installed/running on this runner (declared SKIP; firewall-state assertions above still ran)'
-            return
-        }
-        if ($Expectation -ne 'blocked') {
-            Set-ItResult -Skipped -Because "expectation '$Expectation' needs an enrolled whitelist on the runner; only the 'blocked' class is assertable against a bare Acrylic install"
-            return
-        }
+    It 'answers <Family> for <DnsHost> as <Expectation> through Acrylic (<Id>)' -ForEach $script:windowsDnsCases {
+        # A dead proxy gives no answers, which would pass as "blocked".
+        Test-OpenPathAcrylicControlQuery | Should -BeTrue -Because 'the local proxy must be answering'
 
-        $answers = @(
-            Resolve-DnsName -Name $DnsHost -Server 127.0.0.1 -Type A -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue |
-                Where-Object { $_.PSObject.Properties['IPAddress'] } |
-                ForEach-Object { [string]$_.IPAddress }
-        )
-        Test-ContractDnsAnswerBlocked -Addresses $answers |
-            Should -BeTrue -Because "blocked host must answer sinkhole/unspecified/no-answer, got: $($answers -join ', ')"
+        # Only a real answer depends on the upstream, so only that one is retried.
+        $attempts = if ($Expectation -eq 'real') { 10 } else { 1 }
+        for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+            $answers = @(
+                Resolve-DnsName -Name $DnsHost -Server 127.0.0.1 -Type $Family.ToUpperInvariant() -DnsOnly -ErrorAction SilentlyContinue |
+                    Where-Object { $_.PSObject.Properties['IPAddress'] } |
+                    ForEach-Object { [string]$_.IPAddress }
+            )
+            $matched = Test-ContractDnsAnswer -Family $Family -Expectation $Expectation -Addresses $answers
+            if ($matched) { break }
+            Start-Sleep -Seconds 1
+        }
+        $matched | Should -BeTrue -Because "$DnsHost must answer $Family as $Expectation, got: $($answers -join ', ')"
     }
 }

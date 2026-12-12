@@ -222,8 +222,12 @@ export const CI_LANE_CATALOG = {
           { prefix: 'tests/e2e/contract-scenarios/' },
           { exact: 'tests/e2e/ci/run-windows-contract-scenarios.ps1' },
           { exact: 'tests/e2e/Windows-ContractScenarios.Tests.ps1' },
+          { exact: 'tests/e2e/ci/windows-direct-runtime-staging.ps1' },
           { exact: 'windows/lib/Firewall.psm1' },
           { prefix: 'windows/lib/internal/Firewall.' },
+          { exact: 'windows/lib/DNS.psm1' },
+          { prefix: 'windows/lib/internal/DNS.' },
+          { prefix: 'windows/lib/internal/Acrylic' },
           { exact: '.github/workflows/e2e-tests.yml' },
         ],
         examples: {
