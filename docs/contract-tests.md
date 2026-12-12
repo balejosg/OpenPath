@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath repository
-> Last verified: 2026-11-17
+> Last verified: 2026-12-12
 > Source of truth: `docs/contract-tests.md` -- update this file whenever a source-text contract test is added, removed, or its guarded files change.
 
 ## What is a source-text contract test?
@@ -23,7 +23,16 @@ Each row describes one test file, the source files it opens for text inspection,
 
 ### tests/repo-config/workflow-contracts.test.mjs
 
-Guards `.github/workflows/ci.yml`, `.github/workflows/e2e-tests.yml`, and a wide range of other workflow and action files.
+Compatibility barrel that imports `tests/repo-config/workflow-yaml-helper.test.mjs` and the six thematic workflow contract suites, all backed by the shared YAML 1.2 helper `tests/repo-config/helpers/workflow-yaml.mjs`:
+
+- `tests/repo-config/workflow-actions-security-contracts.test.mjs` -- Node 24 action majors, `security.yml`, main-only triggers, `verify-trailers.yml`, self-hosted runner smoke workflows, and Codecov coverage wiring.
+- `tests/repo-config/workflow-ci-contracts.test.mjs` -- `ci.yml`, `windows-runner-pester.yml`, `installer-contracts.yml`, hosted/self-hosted Pester contracts, concurrency, and the shared self-hosted Windows runner lock/reset pattern.
+- `tests/repo-config/workflow-e2e-contracts.test.mjs` -- `e2e-tests.yml`, `e2e-hosted-pilot.yml`, `.github/actions/setup-node/action.yml`, Playwright/npm caches, push diff-base recovery, Firefox readiness gates, and profileless PowerShell evidence.
+- `tests/repo-config/workflow-firefox-deb-contracts.test.mjs` -- `build-deb.yml`, `prerelease-deb.yml`, `firefox-release-assets.yml`, `reusable-deb-publish.yml`, and the Firefox/prerelease composite actions.
+- `tests/repo-config/workflow-release-promotion-contracts.test.mjs` -- `release-scripts.yml`, `release-extension.yml`, `publish-promotion-contract.yml`, release quality gate, immutable tag/release publication, and exact-SHA promotion contracts.
+- `tests/repo-config/workflow-wedu-contracts.test.mjs` -- `wedu-captive-portal-lab.yml`, `wedu-gateway-healthcheck.yml`, `wedu-linux-client-smoke.yml`, WEDU controller scripts, and WEDU lab documentation.
+
+Assertions over `.github/workflows/*.yml` and `.github/actions/*/action.yml` now parse structured YAML objects via `helpers/workflow-yaml.mjs` (immune to YAML `#` comments and formatting differences; step ordering is checked by real `steps[]` index rather than raw text offsets). Assertions over non-YAML files (`.ps1`, `.psm1`, `.sh`, `.mjs`, `.ts`, `.md`) remain source-text checks.
 
 | Source files read                                                         | Needle kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Before renaming or editing                                                                             |
 | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -74,12 +83,11 @@ output. `ci.yml` and `e2e-tests.yml` deliberately run on every push to `main`
 (no `on.*.paths` filter); `tests/ci-lane-trigger-coverage.test.mjs` fails if a
 path filter reappears without covering every positive catalog example.
 
-**Dangerous needle kinds in this test:**
+**Key contract kinds in this family:**
 
-- **Exact step and job names** (hundreds of `includes()` calls): renaming a workflow step breaks the contract silently outside of tests.
-- **Ordering assertions**: `indexOf(A) < indexOf(B)` checks that one block appears before another. Reordering jobs or steps can flip this.
-- **Forbidden string assertions**: the test uses `!workflow.includes(...)` to ensure obsolete or prohibited patterns are absent. Adding a comment containing a forbidden pattern will cause the test to fail even if the code is correct.
-- **Script path strings**: the test checks that workflow YAML references specific `.ps1` or `.sh` script paths by their exact repo-relative path. Renaming a script requires updating both the YAML and the test.
+- **Structured YAML fields**: job names, `runs-on`, `needs`, `concurrency`, `strategy`, `on` triggers, `uses`, `with`, `env`, and `if` expressions are checked on parsed YAML objects. Renaming a job or step still requires updating the matching suite.
+- **Step ordering by `steps[]` index**: `assertStepOrder` checks real indices in `steps[]` rather than raw text offsets (YAML comments cannot fool ordering or negative guards). Within a single `step.run` bash script, internal line ordering may still use `indexOf`.
+- **Non-YAML source-text checks**: assertions over `.ps1`, `.psm1`, `.sh`, `.mjs`, `.ts`, and `.md` files remain literal source-text checks (subject to the comment trap).
 
 ---
 
@@ -695,6 +703,6 @@ Most of this file is behavioral; two tests read `firefox-extension/native/instal
 ## Summary checklist before editing a guarded file
 
 1. From the repo root, run `grep -r 'MyFunctionOrStepName' tests/ windows/tests/` to find all literal needles.
-2. Check for `IndexOf` ordering asserts in `windows/tests/Windows.Watchdog.Tests.ps1` and `tests/repo-config/workflow-contracts.test.mjs` if you are reordering blocks.
-3. Check for `Should -Not -Match` and `!content.includes(...)` forbidden-string asserts if you are adding new text (including comments).
+2. Check for `IndexOf` ordering asserts in `windows/tests/Windows.Watchdog.Tests.ps1` and `assertStepOrder` / step-script ordering in `tests/repo-config/workflow-*-contracts.test.mjs` if you are reordering blocks or steps.
+3. Check for `Should -Not -Match`, `!content.includes(...)`, and `assertNoYamlValueMatches` forbidden-pattern asserts if you are adding new code or workflow values (YAML `#` comments do not trigger structured YAML guards).
 4. Run `npm run test:repo-config` and `cd tests && bats windows-e2e.bats` locally before pushing.

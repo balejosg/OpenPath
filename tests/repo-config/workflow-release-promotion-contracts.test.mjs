@@ -1,0 +1,752 @@
+// Structured YAML contract tests for release-scripts, release-extension,
+// prerelease-deb release gating, and publish-promotion-contract workflows.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { RELEASE_INPUT_DEFINITIONS } from '../../scripts/openpath-release-inputs.mjs';
+import {
+  assertAnyStepRunIncludes,
+  assertMainPushWithoutPathFilter,
+  assertNoStepRunMatches,
+  assertNoYamlValueMatches,
+  assertStepOrder,
+  getAllSteps,
+  getJob,
+  getJobNeeds,
+  getRunsOn,
+  getSteps,
+  getUsedActions,
+  hasTrigger,
+  readWorkflow,
+  requireStep,
+} from './helpers/workflow-yaml.mjs';
+import { readText } from './support.mjs';
+
+test('release artifact workflows wait for same-commit quality evidence before publishing', () => {
+  const prereleaseWorkflow = readWorkflow('.github/workflows/prerelease-deb.yml');
+  const scriptsReleaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const extensionReleaseWorkflow = readWorkflow('.github/workflows/release-extension.yml');
+  const gateScript = readText('scripts/require-release-quality-gate.mjs');
+
+  assert.ok(
+    gateScript.includes('listWorkflowRuns') &&
+      gateScript.includes('ghJson') &&
+      gateScript.includes("'run',") &&
+      gateScript.includes("'view',"),
+    'release quality gate should inspect GitHub Actions runs and their summary jobs with gh'
+  );
+  assert.ok(
+    gateScript.includes('--require') &&
+      gateScript.includes('workflowName') &&
+      gateScript.includes('jobName'),
+    'release quality gate should require workflow/job pairs for the same SHA'
+  );
+
+  const prereleaseGateJob = getJob(
+    prereleaseWorkflow,
+    'release-quality-gate',
+    'prerelease-deb.yml'
+  );
+  const prereleaseCiJob = getJob(prereleaseWorkflow, 'ci-success', 'prerelease-deb.yml');
+  const prereleaseBuildJob = getJob(prereleaseWorkflow, 'build-prerelease', 'prerelease-deb.yml');
+  const prereleasePublishJob = getJob(
+    prereleaseWorkflow,
+    'publish-prerelease',
+    'prerelease-deb.yml'
+  );
+
+  assertAnyStepRunIncludes(
+    prereleaseCiJob,
+    'echo "prerelease_sha=${{ github.event.workflow_run.head_sha }}"',
+    'prerelease-deb.yml should preserve the workflow_run CI head SHA'
+  );
+  assertAnyStepRunIncludes(
+    prereleaseGateJob,
+    '--sha "${{ needs.ci-success.outputs.prerelease_sha }}"',
+    'prerelease-deb.yml should gate the resolved prerelease SHA'
+  );
+  for (const requirement of [
+    '--require "CI::CI Success"',
+    '--require "E2E Tests::E2E Summary"',
+    '--require "Installer Contracts::Installer Contracts Success"',
+  ]) {
+    assertAnyStepRunIncludes(
+      prereleaseGateJob,
+      requirement,
+      `prerelease-deb.yml should require ${requirement} before publishing`
+    );
+  }
+  assert.deepEqual(
+    getJobNeeds(prereleaseBuildJob),
+    ['ci-success', 'release-quality-gate'],
+    'prerelease package build should wait for the same-SHA release quality gate so red E2E cannot produce package artifacts'
+  );
+  assert.deepEqual(
+    getJobNeeds(prereleasePublishJob),
+    ['build-prerelease', 'release-quality-gate'],
+    'prerelease publish should remain blocked on both the package build and the same-SHA release quality gate'
+  );
+  const prereleaseCheckout = requireStep(
+    prereleaseBuildJob,
+    (step) => typeof step?.uses === 'string' && step.uses.startsWith('actions/checkout@'),
+    'prerelease build should checkout the exact resolved commit'
+  );
+  assert.equal(
+    prereleaseCheckout.with?.ref,
+    '${{ needs.ci-success.outputs.prerelease_sha }}',
+    'prerelease build should checkout the exact resolved commit that passed the gate'
+  );
+
+  for (const [relativePath, workflow] of [
+    ['.github/workflows/release-scripts.yml', scriptsReleaseWorkflow],
+    ['.github/workflows/release-extension.yml', extensionReleaseWorkflow],
+  ]) {
+    const releaseJob = getJob(workflow, 'release', relativePath);
+    const hasActionsRead =
+      workflow.permissions?.actions === 'read' || releaseJob.permissions?.actions === 'read';
+    assert.ok(
+      hasActionsRead,
+      `${relativePath} should grant read access to Actions metadata for the quality gate`
+    );
+    assertAnyStepRunIncludes(
+      releaseJob,
+      'node scripts/require-release-quality-gate.mjs',
+      `${relativePath} should run the release quality gate`
+    );
+    assertAnyStepRunIncludes(
+      releaseJob,
+      '--sha "${{ github.sha }}"',
+      `${relativePath} should gate the exact github.sha`
+    );
+    assertAnyStepRunIncludes(
+      releaseJob,
+      '--require "CI::CI Success"',
+      `${relativePath} should require CI Success`
+    );
+    assertAnyStepRunIncludes(
+      releaseJob,
+      '--require "E2E Tests::E2E Summary"',
+      `${relativePath} should require E2E Summary`
+    );
+    assertStepOrder(
+      releaseJob,
+      (step) =>
+        typeof step?.run === 'string' &&
+        step.run.includes('node scripts/require-release-quality-gate.mjs'),
+      'Create and push tag',
+      `${relativePath} should run the quality gate before creating a tag`
+    );
+    assertStepOrder(
+      releaseJob,
+      'Create and push tag',
+      (step) => step?.uses === 'softprops/action-gh-release@v3',
+      `${relativePath} should create the tag only after local package validation and before publishing the GitHub release`
+    );
+  }
+
+  assertAnyStepRunIncludes(
+    scriptsReleaseWorkflow,
+    '--require "Installer Contracts::Installer Contracts Success"',
+    'release-scripts.yml should require installer contract evidence before publishing installer artifacts'
+  );
+  assertNoStepRunMatches(
+    scriptsReleaseWorkflow,
+    'npm run test:installer:contracts',
+    'release-scripts.yml should not duplicate installer contract execution after requiring same-SHA installer evidence'
+  );
+  assertAnyStepRunIncludes(
+    extensionReleaseWorkflow,
+    'npm test --workspace=@openpath/firefox-extension',
+    'release-extension.yml should run the Firefox extension tests in the release job before publishing'
+  );
+});
+
+test('release train cancels itself when a same-SHA quality requirement fails', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const watchJob = getJob(workflow, 'quality-watch', 'release-scripts.yml');
+  const releaseJob = getJob(workflow, 'release', 'release-scripts.yml');
+
+  assert.deepEqual(
+    getJobNeeds(watchJob),
+    [],
+    'quality-watch should start with the release run instead of waiting for another job'
+  );
+  assert.deepEqual(
+    getRunsOn(watchJob),
+    ['ubuntu-latest'],
+    'quality-watch should run on a GitHub-hosted Linux runner'
+  );
+  assert.equal(
+    watchJob.permissions?.actions,
+    'write',
+    'quality-watch needs actions: write in its own job permissions so it can cancel its run'
+  );
+
+  const watchStep = requireStep(
+    watchJob,
+    (step) =>
+      typeof step?.run === 'string' &&
+      step.run.includes('node scripts/require-release-quality-gate.mjs') &&
+      step.run.includes('--mode watch'),
+    'quality-watch should run the release quality gate in watch mode'
+  );
+  const watchScript = watchStep.run;
+
+  for (const requirement of [
+    'CI::CI Success',
+    'E2E Tests::E2E Summary',
+    'Installer Contracts::Installer Contracts Success',
+  ]) {
+    assertAnyStepRunIncludes(
+      releaseJob,
+      `--require "${requirement}"`,
+      `the release job should keep requiring ${requirement}`
+    );
+    assert.ok(
+      watchScript.includes(`--require "${requirement}"`),
+      `quality-watch should require the same ${requirement} pair as the release job`
+    );
+  }
+
+  const failureBranchStart = watchScript.indexOf('if [ "$status" -eq 2 ]; then');
+  const timeoutBranchStart = watchScript.indexOf('if [ "$status" -eq 3 ]; then');
+  const failureBranch = watchScript.slice(failureBranchStart, timeoutBranchStart);
+  assert.equal(
+    watchScript.split('gh run cancel').length - 1,
+    1,
+    'quality-watch should call gh run cancel exactly once'
+  );
+  assert.ok(
+    failureBranchStart !== -1 && failureBranch.includes('gh run cancel "${{ github.run_id }}"'),
+    'quality-watch should cancel the run only inside the exit-code-2 branch'
+  );
+  assert.ok(
+    /if \[ "\$status" -eq 3 \]; then[\s\S]*?exit 0/.test(watchScript),
+    'quality-watch should exit clean on timeout so the release job keeps owning the wait'
+  );
+  assert.equal(
+    workflow.permissions?.actions,
+    'read',
+    'the workflow-level permissions should stay read-only for Actions metadata'
+  );
+  assert.equal(
+    workflow.permissions?.contents,
+    'write',
+    'the workflow-level permissions should keep contents: write'
+  );
+});
+
+test('the release-scripts train publishes on push; standalone publishers stay manual-only', () => {
+  const prereleaseWorkflow = readWorkflow('.github/workflows/prerelease-deb.yml');
+  const scriptsReleaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const extensionReleaseWorkflow = readWorkflow('.github/workflows/release-extension.yml');
+  const templateJob = getJob(
+    scriptsReleaseWorkflow,
+    'windows-offline-template',
+    'release-scripts.yml'
+  );
+  const prereleasePublishJob = getJob(
+    prereleaseWorkflow,
+    'publish-prerelease',
+    'prerelease-deb.yml'
+  );
+  const extensionReleaseJob = getJob(extensionReleaseWorkflow, 'release', 'release-extension.yml');
+  const manualOnlyCondition = /github\.event_name\s*==\s*'workflow_dispatch'/;
+
+  assert.ok(
+    !manualOnlyCondition.test(String(templateJob.if ?? '')),
+    'the Windows offline template job must continue running on push so the real EXE E2E remains automatic'
+  );
+  for (const jobId of [
+    'release',
+    'release-scripts-success',
+    'promotion-state',
+    'build-prerelease-deb',
+    'publish-prerelease',
+    'promotion-contract',
+    'dispatch-wedu-lab',
+  ]) {
+    const job = getJob(scriptsReleaseWorkflow, jobId, 'release-scripts.yml');
+    assert.ok(
+      !manualOnlyCondition.test(String(job.if ?? '')),
+      `release-scripts ${jobId} must also run on main push, not only on workflow_dispatch`
+    );
+  }
+  for (const [jobName, job] of [
+    ['prerelease deb publish', prereleasePublishJob],
+    ['Firefox extension release', extensionReleaseJob],
+  ]) {
+    assert.ok(
+      manualOnlyCondition.test(String(job.if ?? '')),
+      `${jobName} should publish only from an explicit workflow_dispatch run`
+    );
+  }
+});
+
+test('release train publishes APT, v2 and WEDU only after the canonical Windows proof', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const prereleaseWorkflow = readWorkflow('.github/workflows/prerelease-deb.yml');
+  const promotionStateJob = getJob(releaseWorkflow, 'promotion-state', 'release-scripts.yml');
+  const buildDebJob = getJob(releaseWorkflow, 'build-prerelease-deb', 'release-scripts.yml');
+  const publishPrereleaseJob = getJob(releaseWorkflow, 'publish-prerelease', 'release-scripts.yml');
+  const promotionContractJob = getJob(releaseWorkflow, 'promotion-contract', 'release-scripts.yml');
+  const weduDispatchJob = getJob(releaseWorkflow, 'dispatch-wedu-lab', 'release-scripts.yml');
+
+  assert.equal(
+    releaseWorkflow.concurrency?.group,
+    'release-scripts-${{ github.sha }}',
+    'a dispatch should share the SHA concurrency group with push runs'
+  );
+  assert.equal(
+    releaseWorkflow.concurrency?.['cancel-in-progress'],
+    "${{ github.event_name == 'workflow_dispatch' }}",
+    'a dispatch should cancel the in-flight push run of the same SHA while push runs never cancel anything'
+  );
+  assert.deepEqual(
+    getJobNeeds(promotionStateJob),
+    ['release', 'release-scripts-success'],
+    'the promotion state guard must run only after the canonical release summary job'
+  );
+  assert.ok(
+    String(promotionStateJob.if ?? '').includes(
+      "needs.release-scripts-success.result == 'success'"
+    ),
+    'the promotion state guard must require release-scripts-success to succeed'
+  );
+  assert.deepEqual(
+    getJobNeeds(buildDebJob),
+    ['promotion-state'],
+    'build-prerelease-deb should depend on promotion-state'
+  );
+  assert.ok(
+    String(buildDebJob.if ?? '').includes("needs.promotion-state.outputs.v2_exists == 'false'"),
+    'the release train should skip APT republication when the exact-SHA v2 contract already exists'
+  );
+  assert.equal(
+    publishPrereleaseJob.name,
+    'Publish Prerelease to APT Repository',
+    'the in-run APT publish must keep the canonical check-run name'
+  );
+  assert.equal(
+    publishPrereleaseJob.uses,
+    './.github/workflows/reusable-deb-publish.yml',
+    'the in-run APT publish must keep the reusable publisher'
+  );
+  assert.deepEqual(
+    getJobNeeds(promotionContractJob),
+    ['publish-prerelease'],
+    'the v2 contract should follow the in-run APT publish'
+  );
+  assert.equal(
+    promotionContractJob.uses,
+    './.github/workflows/publish-promotion-contract.yml',
+    'the v2 contract should invoke publish-promotion-contract.yml'
+  );
+  assert.equal(
+    promotionContractJob.with?.openpath_sha,
+    '${{ github.sha }}',
+    'the v2 contract should publish for the same exact SHA'
+  );
+  assert.ok(
+    String(weduDispatchJob.if ?? '').includes(
+      "needs.promotion-state.outputs.wedu_green == 'false'"
+    ),
+    'WEDU should be dispatched only when no green WEDU evidence exists'
+  );
+  assertAnyStepRunIncludes(
+    weduDispatchJob,
+    '--ref "$TAG"',
+    'WEDU should be dispatched on the immutable release tag'
+  );
+  assertAnyStepRunIncludes(
+    weduDispatchJob,
+    'wedu-captive-portal-lab.yml',
+    'WEDU dispatch should target wedu-captive-portal-lab.yml'
+  );
+  for (const workflow of [releaseWorkflow, prereleaseWorkflow]) {
+    assert.ok(
+      getUsedActions(workflow).includes('./.github/actions/build-prerelease-deb'),
+      'release and prerelease lanes should share the same prerelease Debian composite action'
+    );
+  }
+});
+
+test('release scripts workflow runs the release train for every main push', () => {
+  const scriptsReleaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+
+  assertMainPushWithoutPathFilter(
+    scriptsReleaseWorkflow,
+    'release-scripts.yml',
+    'a push path filter would leave main SHAs without a v2 contract that downstream consumers cannot pin'
+  );
+  assert.ok(
+    hasTrigger(scriptsReleaseWorkflow, 'workflow_dispatch'),
+    'release-scripts.yml should support manual workflow_dispatch'
+  );
+});
+
+test('personalized HTTP evidence is validated before upload even after lane failure', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const job = getJob(workflow, 'windows-personalized-http-e2e', 'release-scripts.yml');
+
+  assertStepOrder(
+    job,
+    'Validate personalized HTTP-to-EXE E2E evidence',
+    'Upload personalized HTTP-to-EXE E2E evidence',
+    'evidence validation must run before artifact upload'
+  );
+  assertStepOrder(
+    job,
+    'Upload personalized HTTP-to-EXE E2E evidence',
+    'Upload exact HTTP-generated candidate',
+    'the evidence upload should stay before the candidate upload'
+  );
+
+  const validateStep = requireStep(job, 'Validate personalized HTTP-to-EXE E2E evidence');
+  assert.equal(validateStep.id, 'validate-personalized-evidence');
+  assert.equal(validateStep.if, 'always()');
+  assert.match(
+    String(validateStep.run ?? ''),
+    /windows-personalized-offline-installer-evidence\.json/
+  );
+  assert.match(
+    String(validateStep.run ?? ''),
+    /node scripts\/validate-windows-personalized-offline-installer-evidence\.mjs/,
+    'the job should run the standalone evidence validator'
+  );
+
+  const uploadStep = requireStep(job, 'Upload personalized HTTP-to-EXE E2E evidence');
+  assert.equal(
+    uploadStep.if,
+    "always() && steps.validate-personalized-evidence.outcome == 'success'",
+    'invalid evidence must not be uploaded even when the lane failed'
+  );
+});
+
+test('release scripts workflow builds the offline NSIS template on a pinned Windows runner', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const templateJob = getJob(releaseWorkflow, 'windows-offline-template', 'release-scripts.yml');
+
+  assert.deepEqual(getRunsOn(templateJob), ['windows-2025']);
+  assert.ok(
+    getUsedActions(templateJob).includes('joncloud/makensis-action@v4'),
+    'windows-offline-template job should use joncloud/makensis-action@v4'
+  );
+
+  for (const required of [
+    'choco install nsis --version=3.10',
+    'nsis-hashes.json',
+    'scripts/verify-nsis.ps1',
+    'scripts/build-payload-manifest.mjs',
+    'OpenPath-Windows-Setup-Template.exe',
+  ]) {
+    assertAnyStepRunIncludes(
+      templateJob,
+      required,
+      `windows-offline-template job should include ${required}`
+    );
+  }
+
+  assertAnyStepRunIncludes(
+    templateJob,
+    /supply-chain/i,
+    'windows-offline-template job should annotate NSIS hash mismatches as supply-chain violations'
+  );
+  for (const step of getSteps(templateJob)) {
+    assert.equal(
+      Object.hasOwn(step?.with ?? {}, 'nsis-version'),
+      false,
+      'windows-offline-template should not pass the unsupported nsis-version action input'
+    );
+  }
+});
+
+test('release scripts workflow publishes template assets while retaining the Windows zip', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
+  const ghReleaseStep = requireStep(
+    releaseJob,
+    (step) => step?.uses === 'softprops/action-gh-release@v3',
+    'release-scripts.yml should declare a GitHub Release step'
+  );
+  const assets = String(ghReleaseStep.with?.files ?? '');
+  assert.ok(assets.length > 0, 'release-scripts.yml should declare release asset files');
+
+  for (const asset of [
+    'OpenPath-Windows-Setup-Template.exe',
+    'OpenPath-Windows-Setup-Template.exe.sha256',
+    'payload-manifest.json',
+    'windows-v${{ steps.vars.outputs.version }}.zip',
+  ]) {
+    assert.ok(assets.includes(asset), `release assets should include ${asset}`);
+  }
+});
+
+test('release-scripts tag publication is immutable and fail-closed', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
+
+  assertStepOrder(
+    releaseJob,
+    'Create and push tag',
+    'Create GitHub Release',
+    'Create and push tag must precede Create GitHub Release'
+  );
+
+  const tagStep = requireStep(releaseJob, 'Create and push tag');
+  assert.notEqual(tagStep['continue-on-error'], true);
+  assert.doesNotMatch(String(tagStep.run ?? ''), /\|\|\s*echo/);
+  for (const required of [
+    'git rev-parse',
+    'refs/tags/${{ steps.vars.outputs.tag }}',
+    'push origin',
+    'different target',
+  ]) {
+    assert.ok(
+      String(tagStep.run ?? '').includes(required),
+      `tag publication should include ${required}`
+    );
+  }
+});
+
+test('release-scripts tag push bypasses local hooks only in automation', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
+  const tagStep = requireStep(releaseJob, 'Create and push tag');
+
+  assert.match(
+    String(tagStep.run ?? ''),
+    /git -c core\.hooksPath=\/dev\/null push origin "refs\/tags\/\$TAG"/,
+    'automation tag pushes should not recursively invoke the repository pre-push hook'
+  );
+});
+
+test('release-scripts verifies existing GitHub Release assets before idempotent success', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
+
+  for (const required of [
+    'api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG',
+    'gh release download',
+    'scripts/verify-openpath-release-assets.mjs verify-existing-release',
+    'release_exists',
+  ]) {
+    assertAnyStepRunIncludes(
+      releaseJob,
+      required,
+      `release-scripts.yml should include ${required} for existing release verification`
+    );
+  }
+
+  assert.ok(
+    getSteps(releaseJob).some(
+      (step) => step?.if === "steps.existing-release.outputs.release_exists != 'true'"
+    ),
+    'release-scripts.yml should gate release publication on release_exists != true'
+  );
+});
+
+test('promotion contract workflow uses canonical fingerprints and only publishes physically verified exact-SHA artifacts', () => {
+  const workflow = readWorkflow('.github/workflows/publish-promotion-contract.yml');
+  const publishJob = getJob(workflow, 'publish', 'publish-promotion-contract.yml');
+
+  assert.ok(
+    hasTrigger(workflow, 'workflow_dispatch'),
+    'promotion workflow should support workflow_dispatch'
+  );
+  assert.ok(
+    hasTrigger(workflow, 'workflow_call'),
+    'promotion workflow should support workflow_call'
+  );
+
+  const checkoutStep = requireStep(
+    publishJob,
+    (step) => step?.uses === 'actions/checkout@v6',
+    'promotion workflow should use actions/checkout@v6'
+  );
+  assert.equal(
+    checkoutStep.with?.['fetch-depth'],
+    0,
+    'promotion workflow should checkout full history'
+  );
+
+  for (const required of [
+    'scripts/require-release-quality-gate.mjs',
+    '--sha "$OPENPATH_SHA"',
+    '--require "CI::CI Success"',
+    '--require "E2E Tests::E2E Summary"',
+    '--require "Installer Contracts::Installer Contracts Success"',
+    'scripts/publish-openpath-promotion-contract.mjs prepare',
+    'scripts/publish-openpath-promotion-contract.mjs verify-linux-apt',
+    'scripts/publish-openpath-promotion-contract.mjs verify-windows-release',
+    'scripts/publish-openpath-promotion-contract.mjs',
+    'publish-v2',
+    'promotion-contracts/v2/',
+    'openpath-release-inputs.mjs',
+    'changed_components',
+  ]) {
+    assertAnyStepRunIncludes(publishJob, required, `promotion workflow should include ${required}`);
+  }
+  assert.ok(
+    getSteps(publishJob).some((step) => String(step?.name ?? '').includes('physical')),
+    'promotion workflow should verify changed artifacts physically'
+  );
+
+  for (const forbidden of [
+    'latest.json',
+    'current.json',
+    'main.json',
+    'makensis',
+    'dpkg-deb --build',
+    'tar -czf',
+  ]) {
+    assertNoYamlValueMatches(
+      workflow,
+      forbidden,
+      `promotion workflow must not include ${forbidden}`
+    );
+  }
+  assert.ok(
+    !getAllSteps(workflow).some((step) => step?.['continue-on-error'] === true),
+    'promotion workflow must not include continue-on-error: true'
+  );
+
+  assertStepOrder(
+    publishJob,
+    (step) => typeof step?.run === 'string' && step.run.includes('verify-linux-apt'),
+    (step) => typeof step?.run === 'string' && step.run.includes('publish-v2'),
+    'Linux physical verification must precede contract publication'
+  );
+  assertStepOrder(
+    publishJob,
+    (step) => typeof step?.run === 'string' && step.run.includes('verify-windows-release'),
+    (step) => typeof step?.run === 'string' && step.run.includes('publish-v2'),
+    'Windows physical verification must precede contract publication'
+  );
+});
+
+test('promotion contract publication requires the canonical same-SHA Windows release proof', () => {
+  const promotionWorkflow = readWorkflow('.github/workflows/publish-promotion-contract.yml');
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const releaseChecklist = readText('.github/RELEASE_CHECKLIST.md');
+  const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
+  const successJob = getJob(releaseWorkflow, 'release-scripts-success', 'release-scripts.yml');
+
+  assertAnyStepRunIncludes(
+    promotionWorkflow,
+    '--require "Release Installation Scripts::Release Scripts Success"',
+    'promotion publication must require the canonical release workflow summary for the exact target SHA'
+  );
+  assert.equal(successJob.name, 'Release Scripts Success');
+
+  const successNeeds = getJobNeeds(successJob);
+  for (const requiredJob of [
+    'windows-offline-template',
+    'policy-converter-contrast',
+    'windows-personalized-http-e2e',
+    'release',
+  ]) {
+    assert.ok(
+      successNeeds.includes(requiredJob),
+      `the canonical release summary must depend on ${requiredJob}`
+    );
+  }
+  assert.equal(successJob.if, '${{ always() }}');
+  for (const requiredJob of [
+    'windows-offline-template',
+    'policy-converter-contrast',
+    'windows-personalized-http-e2e',
+    'release',
+  ]) {
+    assertAnyStepRunIncludes(
+      successJob,
+      `needs.${requiredJob}.result }}" != "success"`,
+      `the canonical release summary must fail closed unless ${requiredJob} succeeded`
+    );
+  }
+
+  const releaseNeeds = getJobNeeds(releaseJob);
+  for (const requiredJob of [
+    'windows-offline-template',
+    'policy-converter-contrast',
+    'windows-personalized-http-e2e',
+    'windows-desktop-survival',
+  ]) {
+    assert.ok(
+      releaseNeeds.includes(requiredJob),
+      `release publication must wait for ${requiredJob}`
+    );
+  }
+
+  for (const requiredState of ['SOURCE FIXED', 'PROMOTED', 'DOWNSTREAM SHIPPED']) {
+    assert.ok(
+      releaseChecklist.includes(requiredState),
+      `release completion reporting must distinguish ${requiredState}`
+    );
+  }
+  for (const requiredIdentity of [
+    'OpenPath target SHA',
+    'promotion contract URL',
+    'contract SHA-256',
+    'Windows component source SHA',
+    'Windows release tag',
+    'Windows template SHA-256',
+    'payload manifest SHA-256',
+  ]) {
+    assert.ok(
+      releaseChecklist.includes(requiredIdentity),
+      `promoted completion reporting must record ${requiredIdentity}`
+    );
+  }
+});
+
+test('promotion workflow keeps runner paths in step-level environments', () => {
+  const workflow = readWorkflow('.github/workflows/publish-promotion-contract.yml');
+  const publishJob = getJob(workflow, 'publish', 'publish-promotion-contract.yml');
+
+  assert.ok(
+    publishJob.env && typeof publishJob.env === 'object',
+    'publish job should define an env block'
+  );
+  assertNoYamlValueMatches(
+    publishJob.env,
+    /runner\.temp/,
+    'runner context is unavailable in jobs.<job_id>.env'
+  );
+
+  const fingerprintStep = requireStep(
+    publishJob,
+    (step) => String(step?.name ?? '').startsWith('Calculate canonical component fingerprints'),
+    'publish job should define the canonical component fingerprints step'
+  );
+  assert.match(
+    String(fingerprintStep.env?.PREPARATION_PATH ?? ''),
+    /^\$\{\{ runner\.temp \}\}/,
+    'preparation path should use runner.temp in step scope'
+  );
+
+  const verifyLinuxStep = requireStep(publishJob, 'Verify changed Linux artifact physically');
+  assert.match(
+    String(verifyLinuxStep.env?.EVIDENCE_ROOT ?? ''),
+    /^\$\{\{ runner\.temp \}\}/,
+    'evidence path should use runner.temp in step scope'
+  );
+});
+
+test('canonical release input definitions are referenced by the promotion workflow and cover producer roots', () => {
+  const workflow = readWorkflow('.github/workflows/publish-promotion-contract.yml');
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+
+  assertAnyStepRunIncludes(
+    workflow,
+    'scripts/openpath-release-inputs.mjs',
+    'promotion workflow should use the canonical release-input module'
+  );
+  for (const component of Object.keys(RELEASE_INPUT_DEFINITIONS)) {
+    assertAnyStepRunIncludes(workflow, component, `promotion workflow should name ${component}`);
+  }
+  assertMainPushWithoutPathFilter(
+    releaseWorkflow,
+    'release-scripts.yml',
+    'release-scripts.yml should stay triggered by every main push, covering every canonical producer root'
+  );
+});
