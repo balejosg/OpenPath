@@ -620,8 +620,7 @@ Describe 'EndpointLocks leaf rules' {
         $constructorPattern = 'Mutex\]::new\(|New-Object\s+System\.Threading\.Mutex'
         $parameterLockFiles = @('lib/Update.Runtime.psm1', 'Uninstall-OpenPath.ps1')
         $allowed = @(
-            'lib/internal/EndpointLocks.ps1',
-            'scripts/Recover-OpenPathAgentUpdate.ps1'
+            'lib/internal/EndpointLocks.ps1'
         )
         $offenders = [System.Collections.Generic.List[string]]::new()
 

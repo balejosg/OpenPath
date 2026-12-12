@@ -4,6 +4,7 @@ Describe "OpenPath agent update recovery" {
         $script:RecoveryScriptPath = Join-Path $script:WindowsRoot 'scripts/Recover-OpenPathAgentUpdate.ps1'
         $script:GateScriptPath = Join-Path $script:WindowsRoot 'scripts/Test-OpenPathAgentUpdateHealth.ps1'
         $script:PwshPath = (Get-Process -Id $PID).Path
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
         function New-RecoveryRoot {
             $root = Join-Path $TestDrive ('recovery-' + [guid]::NewGuid().ToString('N'))
@@ -139,12 +140,15 @@ Describe "OpenPath agent update recovery" {
         }
 
         function Invoke-RecoveryScript {
-            param([Parameter(Mandatory = $true)][string]$Root)
+            param(
+                [Parameter(Mandatory = $true)][string]$Root,
+                [string]$ScriptPath = $script:RecoveryScriptPath
+            )
 
             $previousErrorActionPreference = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $output = & $script:PwshPath -NoProfile -NonInteractive -File $script:RecoveryScriptPath -OpenPathRoot $Root 2>&1
+                $output = & $script:PwshPath -NoProfile -NonInteractive -File $ScriptPath -OpenPathRoot $Root 2>&1
             }
             finally {
                 $ErrorActionPreference = $previousErrorActionPreference
@@ -336,6 +340,7 @@ function Get-OpenPathConfig { }
 function Get-OpenPathRuntimeHealth { }
 function Send-OpenPathHealthReport { }
 function Invoke-OpenPathAgentSelfUpdate { }
+function Read-OpenPathAgentUpdateJournal { }
 function Get-OpenPathCriticalFiles { }
 function Test-OpenPathIntegrity { }
 function Restore-OpenPathIntegrity { }
@@ -414,59 +419,6 @@ Export-ModuleMember -Function *
             }
         }
 
-        function New-PartialRollbackFixture {
-            param([ValidateSet('partial', 'corrupt-backup', 'untouched', 'stale-backup', 'outside')][string]$Kind = 'partial')
-
-            $root = New-RecoveryRoot
-            $updateRoot = Join-Path $root 'data/agent-update'
-            $backupRoot = Join-Path $updateRoot 'backups/run-current'
-            $oldHash = Get-TestContentHash -Content 'old-a'
-            $newHash = Get-TestContentHash -Content 'new-a'
-            $newBHash = Get-TestContentHash -Content 'new-b'
-
-            New-RecoveryFile -Path (Join-Path $root 'lib/a.ps1') -Content 'new-a'
-
-            if ($Kind -eq 'untouched') {
-                New-RecoveryFile -Path (Join-Path $root 'lib/a.ps1') -Content 'old-a'
-                $files = @(
-                    New-RecoveryJournalEntry -RelativePath 'lib\a.ps1' -ExistedBefore $true `
-                        -PreviousSha256 $oldHash -TargetSha256 $newHash
-                )
-            }
-            elseif ($Kind -eq 'outside') {
-                $backupRoot = Join-Path $updateRoot 'backups-x/run-current'
-                New-RecoveryFile -Path (Join-Path $backupRoot 'lib/a.ps1') -Content 'old-a'
-                $files = @(
-                    New-RecoveryJournalEntry -RelativePath 'lib\a.ps1' -ExistedBefore $true `
-                        -PreviousSha256 $oldHash -TargetSha256 $newHash
-                )
-            }
-            else {
-                $backupContent = if ($Kind -eq 'corrupt-backup') { 'corrupt-a' } else { 'old-a' }
-                New-RecoveryFile -Path (Join-Path $backupRoot 'lib/a.ps1') -Content $backupContent
-                if ($Kind -eq 'stale-backup') {
-                    New-RecoveryFile -Path (Join-Path $updateRoot 'backups/9.9.8/lib/a.ps1') -Content 'stale-a'
-                }
-                $files = @(
-                    New-RecoveryJournalEntry -RelativePath 'lib\a.ps1' -ExistedBefore $true `
-                        -PreviousSha256 $oldHash -TargetSha256 $newHash
-                )
-            }
-
-            if ($Kind -eq 'partial') {
-                New-RecoveryFile -Path (Join-Path $root 'lib/b.ps1') -Content 'new-b'
-                $files += New-RecoveryJournalEntry -RelativePath 'lib\b.ps1' -ExistedBefore $false `
-                    -TargetSha256 $newBHash
-            }
-
-            Write-RecoveryJournal -Root $root -BackupRoot $backupRoot -Files $files
-
-            return [PSCustomObject]@{
-                Root   = $root
-                BackupRoot = $backupRoot
-                Files  = $files
-            }
-        }
     }
 
     Context "Standalone recovery script" {
@@ -476,9 +428,24 @@ Export-ModuleMember -Function *
             $content | Should -Not -Match 'Import-Module'
             $content | Should -Not -Match '(?m)^\s*\.\s+'
             $content | Should -Not -Match '(?m)^\s*\.\s*\('
-            $content | Should -Not -Match '(?m)^\s*exit\b'
+            $content | Should -Not -Match '(?m)^\s*exit(?:\s|$)'
             $content | Should -Match 'update-journal\.json'
             $content | Should -Match 'schemaVersion'
+        }
+
+        It "Treats an access-denied AgentUpdate lock as busy without logging" {
+            $root = New-RecoveryRoot
+            $scriptCopy = Join-Path $TestDrive ('recovery-access-denied-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            $content = Get-Content -LiteralPath $script:RecoveryScriptPath -Raw
+            $injection = [Environment]::NewLine + '    throw [System.UnauthorizedAccessException]::new(''denied'')'
+            $content = $content -replace '(?m)^(function New-OpenPathEndpointMutex \{)\r?$', ('$1' + $injection)
+            $content | Should -Match 'UnauthorizedAccessException'
+            Set-Content -LiteralPath $scriptCopy -Value $content -Encoding UTF8
+
+            $result = Invoke-RecoveryScript -Root $root -ScriptPath $scriptCopy
+
+            $result.ExitCode | Should -Be 0
+            Test-Path -LiteralPath (Join-Path $root 'data/logs/openpath.log') | Should -BeFalse
         }
 
         It "Does nothing when there is no journal" {
@@ -734,7 +701,7 @@ Export-ModuleMember -Function *
         }
 
         It "Leaves a zero-filled backup alone and keeps the journal for the next attempt" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             Write-ZeroFile -Path (Join-Path $fixture.BackupRoot 'lib/a.ps1') -Length 279
 
@@ -749,7 +716,7 @@ Export-ModuleMember -Function *
         }
 
         It "Does not retry before the 30-second wait after the first incomplete rollback" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -770,7 +737,7 @@ Export-ModuleMember -Function *
         }
 
         It "Retries after the 30-second wait following the first incomplete rollback" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -787,7 +754,7 @@ Export-ModuleMember -Function *
         }
 
         It "Does not retry before the five-minute wait after the second incomplete rollback" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -811,7 +778,7 @@ Export-ModuleMember -Function *
         }
 
         It "Sets blocked on the third incomplete rollback after the five-minute wait" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $updateRoot = Join-Path $root 'data/agent-update'
             $statePath = Join-Path $updateRoot 'recovery-state.json'
@@ -836,7 +803,7 @@ Export-ModuleMember -Function *
         }
 
         It "Retries immediately when lastAttemptAt is absent" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -854,7 +821,7 @@ Export-ModuleMember -Function *
         }
 
         It "Retries immediately when lastAttemptAt is one hour in the future after attempt 1" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -874,7 +841,7 @@ Export-ModuleMember -Function *
         }
 
         It "Retries immediately when lastAttemptAt is one hour in the future after attempt 2" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -897,7 +864,7 @@ Export-ModuleMember -Function *
         }
 
         It "Does not loop when the clock stays behind: a mark written by the slow clock is not future" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $statePath = Join-Path $root 'data/agent-update/recovery-state.json'
 
@@ -915,7 +882,7 @@ Export-ModuleMember -Function *
         }
 
         It "Stops after three incomplete rollbacks and returns without hashing while blocked" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $updateRoot = Join-Path $root 'data/agent-update'
             $statePath = Join-Path $updateRoot 'recovery-state.json'
@@ -1013,7 +980,7 @@ Export-ModuleMember -Function *
         }
 
         It "Puts the superseded journal in place after a complete rollback" {
-            $fixture = New-PartialRollbackFixture -Kind partial
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind partial
             $root = $fixture.Root
             Write-RecoverySupersededJournal -Root $root
             $supersededPath = Join-Path $root 'data/agent-update/superseded-update-journal.json'
@@ -1037,7 +1004,7 @@ Export-ModuleMember -Function *
         }
 
         It "Keeps both journals when the replacement rollback is incomplete" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
             $journalPath = Join-Path $root 'data/agent-update/update-journal.json'
             $journalBytes = [System.IO.File]::ReadAllBytes($journalPath)
@@ -1084,7 +1051,7 @@ Export-ModuleMember -Function *
         }
 
         It "Quarantines an unusable superseded journal and removes the rolled-back journal" {
-            $fixture = New-PartialRollbackFixture -Kind partial
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind partial
             $root = $fixture.Root
             $updateRoot = Join-Path $root 'data/agent-update'
             $supersededPath = Join-Path $updateRoot 'superseded-update-journal.json'
@@ -1143,7 +1110,7 @@ Export-ModuleMember -Function *
         }
 
         It "Rolls a partially replaced tree back to the previous version and removes new files" {
-            $fixture = New-PartialRollbackFixture -Kind partial
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind partial
             $root = $fixture.Root
 
             $result = Invoke-RecoveryScript -Root $root
@@ -1162,7 +1129,7 @@ Export-ModuleMember -Function *
         }
 
         It "Ignores a stale backup from an earlier update run" {
-            $fixture = New-PartialRollbackFixture -Kind stale-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind stale-backup
             $root = $fixture.Root
 
             $result = Invoke-RecoveryScript -Root $root
@@ -1172,7 +1139,7 @@ Export-ModuleMember -Function *
         }
 
         It "Does not overwrite a file when the backup hash is not the pre-update hash" {
-            $fixture = New-PartialRollbackFixture -Kind corrupt-backup
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind corrupt-backup
             $root = $fixture.Root
 
             $result = Invoke-RecoveryScript -Root $root
@@ -1185,7 +1152,7 @@ Export-ModuleMember -Function *
         }
 
         It "Leaves an untouched file alone when no backup exists" {
-            $fixture = New-PartialRollbackFixture -Kind untouched
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind untouched
             $root = $fixture.Root
 
             $result = Invoke-RecoveryScript -Root $root
@@ -1196,7 +1163,7 @@ Export-ModuleMember -Function *
         }
 
         It "Rejects a backup root in a sibling directory whose name merely starts with backups" {
-            $fixture = New-PartialRollbackFixture -Kind outside
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind outside
             $root = $fixture.Root
 
             $result = Invoke-RecoveryScript -Root $root
@@ -1256,7 +1223,7 @@ Export-ModuleMember -Function *
         }
 
         It "Removes leftover update temp siblings after a recovery that succeeds on a later attempt" {
-            $fixture = New-PartialRollbackFixture -Kind partial
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind partial
             $root = $fixture.Root
             $updateRoot = Join-Path $root 'data/agent-update'
             $statePath = Join-Path $updateRoot 'recovery-state.json'
@@ -1295,7 +1262,7 @@ Export-ModuleMember -Function *
         }
 
         It "Logs the relative path, exception type and HResult and records them in recovery-state" {
-            $fixture = New-PartialRollbackFixture -Kind partial
+            $fixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind partial
             $root = $fixture.Root
             $updateRoot = Join-Path $root 'data/agent-update'
             $destination = Join-Path $root 'lib/a.ps1'
@@ -1405,8 +1372,8 @@ Export-ModuleMember -Function *
         }
 
         It "Keeps the same bounded retry rule in the updater and the standalone script" {
-            $modulePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib/internal") 'Common.Update.ps1'
-            $moduleContent = Get-Content -LiteralPath $modulePath -Raw
+            $leafPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib/internal") 'AgentUpdate.Transaction.ps1'
+            $leafContent = Get-Content -LiteralPath $leafPath -Raw
             $recoveryContent = Get-Content -LiteralPath $script:RecoveryScriptPath -Raw
 
             foreach ($needle in @(
@@ -1416,7 +1383,7 @@ Export-ModuleMember -Function *
                 '0x80070021L',
                 '[System.IO.IOException]'
             )) {
-                $moduleContent | Should -Match ([regex]::Escape($needle))
+                $leafContent | Should -Match ([regex]::Escape($needle))
                 $recoveryContent | Should -Match ([regex]::Escape($needle))
             }
         }
@@ -1430,8 +1397,8 @@ Export-ModuleMember -Function *
             @{ Kind = 'stale-backup' }
             @{ Kind = 'outside' }
         ) {
-            $scriptFixture = New-PartialRollbackFixture -Kind $Kind
-            $moduleFixture = New-PartialRollbackFixture -Kind $Kind
+            $scriptFixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind $Kind
+            $moduleFixture = New-OpenPathUpdateRollbackFixture -Root (New-RecoveryRoot) -Kind $Kind
 
             $scriptResult = Invoke-RecoveryScript -Root $scriptFixture.Root
 

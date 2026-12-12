@@ -1830,11 +1830,14 @@ public static class OpenPathAbandonedMutexHolder {
 
         It "Backs up every existing file into a per-run directory before replacing anything" {
             $updateHelperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Update.ps1"
+            $leafPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "AgentUpdate.Transaction.ps1"
             $content = Get-Content $updateHelperPath -Raw
+            $leafContent = Get-Content $leafPath -Raw
 
+            Assert-ContentContainsAll -Content $leafContent -Needles @('''backups''')
             Assert-ContentContainsAll -Content $content -Needles @(
                 'data\agent-update',
-                '''backups''',
+                'Get-OpenPathAgentUpdateBackupsRoot',
                 'New-OpenPathAgentUpdateBackupRoot',
                 'Save-OpenPathAgentUpdateInstalledFileBackups',
                 'manifest.json',

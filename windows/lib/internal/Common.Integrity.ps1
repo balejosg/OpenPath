@@ -27,6 +27,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\Common.Integrity.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Network.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Update.ps1",
+        "$script:OpenPathRoot\lib\internal\AgentUpdate.Transaction.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointLocks.ps1",
         "$script:OpenPathRoot\lib\internal\AgentReleaseSignature.ps1",
         "$script:OpenPathRoot\lib\agent-release-public-key.xml",

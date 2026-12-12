@@ -110,195 +110,33 @@ function Exit-OpenPathAgentUpdateLock {
     Exit-OpenPathEndpointLock -Handle $Lock
 }
 
-function Get-OpenPathAgentUpdateRoot {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Join-Path $OpenPathRoot 'data') 'agent-update')
-}
 
-function Get-OpenPathAgentUpdateJournalPath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'update-journal.json')
-}
 
-function Get-OpenPathAgentUpdateFailureRecordPath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'failed-update.json')
-}
 
-function Get-OpenPathAgentUpdateTimeoutStatePath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'timeout-state.json')
-}
 
-function Get-OpenPathAgentUpdateRecoveryReportPath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'recovery-report.json')
-}
 
-function Get-OpenPathAgentUpdateSupersededJournalPath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'superseded-update-journal.json')
-}
 
-function Get-OpenPathAgentUpdateRecoveryStatePath {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    return (Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'recovery-state.json')
-}
 
-function Get-OpenPathAgentUpdateJournalIntentPath {
-    param([Parameter(Mandatory = $true)][string]$BackupRoot)
 
-    return (Join-Path $BackupRoot 'journal-intent.json')
-}
 
-function Get-OpenPathAgentUpdateCommittedMarkerPath {
-    param([Parameter(Mandatory = $true)][string]$BackupRoot)
 
-    return (Join-Path $BackupRoot 'committed.marker')
-}
 
-function Get-OpenPathAgentUpdateJournalRunId {
-    param([AllowNull()][object]$Journal)
 
-    if (-not $Journal) {
-        return ''
-    }
 
-    if ($Journal.PSObject.Properties['runId'] -and -not [string]::IsNullOrWhiteSpace([string]$Journal.runId)) {
-        return [string]$Journal.runId
-    }
 
-    $backupRoot = [string]$Journal.backupRoot
-    if (-not [string]::IsNullOrWhiteSpace($backupRoot)) {
-        return (Split-Path -Path $backupRoot.TrimEnd([char[]]@('\', '/')) -Leaf)
-    }
 
-    return ''
-}
 
-function Write-OpenPathAgentUpdateCommittedMarker {
-    param(
-        [Parameter(Mandatory = $true)][string]$BackupRoot,
-        [Parameter(Mandatory = $true)][string]$RunId,
-        [string]$TargetVersion = '',
-        [string]$TargetBuild = ''
-    )
 
-    $marker = [PSCustomObject]@{
-        schemaVersion = 1
-        runId         = $RunId
-        targetVersion = $TargetVersion
-        targetBuild   = $TargetBuild
-        committedAt   = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-    }
-    $markerPath = Get-OpenPathAgentUpdateCommittedMarkerPath -BackupRoot $BackupRoot
-    Write-OpenPathAgentUpdateJsonFile -Path $markerPath -Object $marker
-    return $markerPath
-}
 
-function Read-OpenPathAgentUpdateCommittedMarker {
-    param(
-        [Parameter(Mandatory = $true)][string]$MarkerPath,
-        [Parameter(Mandatory = $true)][string]$RunId
-    )
 
-    if (-not (Test-Path -LiteralPath $MarkerPath -PathType Leaf)) {
-        return $null
-    }
 
-    try {
-        $marker = Get-Content -LiteralPath $MarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-        $schemaVersion = 0
-        [void][int]::TryParse([string]$marker.schemaVersion, [ref]$schemaVersion)
-        if ($schemaVersion -ne 1) {
-            return $null
-        }
-        if ([string]::IsNullOrWhiteSpace($RunId) -or
-            -not [string]::Equals([string]$marker.runId, $RunId, [System.StringComparison]::OrdinalIgnoreCase)) {
-            return $null
-        }
-        return $marker
-    }
-    catch {
-        return $null
-    }
-}
-
-function Test-OpenPathAgentUpdateCommitEvidence {
-    param(
-        [AllowNull()][object]$Journal,
-        [string]$BackupRoot = ''
-    )
-
-    if ($Journal -and [string]$Journal.phase -eq 'committed') {
-        return $true
-    }
-
-    $resolvedBackupRoot = if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) {
-        $BackupRoot
-    }
-    elseif ($Journal) {
-        [string]$Journal.backupRoot
-    }
-    else {
-        ''
-    }
-    if ([string]::IsNullOrWhiteSpace($resolvedBackupRoot)) {
-        return $false
-    }
-
-    $runId = if ($Journal) { Get-OpenPathAgentUpdateJournalRunId -Journal $Journal } else { Split-Path -Path $resolvedBackupRoot.TrimEnd([char[]]@('\', '/')) -Leaf }
-    if ([string]::IsNullOrWhiteSpace($runId)) {
-        return $false
-    }
-
-    $markerPath = Get-OpenPathAgentUpdateCommittedMarkerPath -BackupRoot $resolvedBackupRoot
-    return ($null -ne (Read-OpenPathAgentUpdateCommittedMarker -MarkerPath $markerPath -RunId $runId))
-}
-
-function Read-OpenPathAgentUpdateRecoveryState {
-    <#
-    .SYNOPSIS
-        Reads recovery-state.json, treating an unreadable file as blocked
-    #>
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
-
-    $statePath = Get-OpenPathAgentUpdateRecoveryStatePath -OpenPathRoot $OpenPathRoot
-    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
-        return $null
-    }
-
-    try {
-        $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-        $schemaVersion = 0
-        [void][int]::TryParse([string]$state.schemaVersion, [ref]$schemaVersion)
-        if ($schemaVersion -ne 1 -or [string]$state.state -notin @('retrying', 'blocked')) {
-            throw 'unsupported recovery state'
-        }
-        return $state
-    }
-    catch {
-        return [PSCustomObject]@{
-            schemaVersion  = 1
-            state          = 'blocked'
-            reasonCode     = 'self_update_recovery_state_unreadable'
-            attempts       = 0
-            firstSeenAt    = ''
-            lastAttemptAt  = ''
-            repairAttempts = 0
-            lastRepairAt   = ''
-            runId          = ''
-            Unreadable     = $true
-        }
-    }
-}
 
 function Test-OpenPathAgentUpdateRecoveryBlocked {
     param([AllowNull()][object]$State)
@@ -369,321 +207,25 @@ function Test-OpenPathAgentUpdateRepairAllowed {
     }
 }
 
-function Register-OpenPathAgentUpdateRepairAttempt {
-    param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [AllowNull()][object]$State
-    )
 
-    $attempts = 0
-    $firstSeenAt = ''
-    $reasonCode = 'self_update_recovery_blocked'
-    $runId = ''
-    if ($State) {
-        if ($State.PSObject.Properties['repairAttempts']) {
-            try { $attempts = [int]$State.repairAttempts } catch { $attempts = 0 }
-        }
-        if ($State.PSObject.Properties['firstSeenAt']) {
-            $firstSeenAt = [string]$State.firstSeenAt
-        }
-        if ($State.PSObject.Properties['reasonCode'] -and -not [string]::IsNullOrWhiteSpace([string]$State.reasonCode)) {
-            $reasonCode = [string]$State.reasonCode
-        }
-        if ($State.PSObject.Properties['runId']) {
-            $runId = [string]$State.runId
-        }
-    }
 
-    $now = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-    if ([string]::IsNullOrWhiteSpace($firstSeenAt)) {
-        $firstSeenAt = $now
-    }
-    $record = [PSCustomObject]@{
-        schemaVersion  = 1
-        state          = 'blocked'
-        reasonCode     = $reasonCode
-        attempts       = 0
-        firstSeenAt    = $firstSeenAt
-        lastAttemptAt  = $now
-        repairAttempts = ($attempts + 1)
-        lastRepairAt   = $now
-        runId          = $runId
-    }
-    if ($State -and $State.PSObject.Properties['attempts']) {
-        try { $record.attempts = [int]$State.attempts } catch { }
-    }
-    Write-OpenPathAgentUpdateJsonFile `
-        -Path (Get-OpenPathAgentUpdateRecoveryStatePath -OpenPathRoot $OpenPathRoot) `
-        -Object $record
-    return $record
-}
 
-function Remove-OpenPathAgentUpdateRecoveryState {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    $statePath = Get-OpenPathAgentUpdateRecoveryStatePath -OpenPathRoot $OpenPathRoot
-    if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-        Remove-Item -LiteralPath $statePath -Force -ErrorAction Stop
-    }
-}
 
-function Copy-OpenPathAgentUpdateFileDurable {
-    <#
-    .SYNOPSIS
-        Copies a file once, flushes it to disk and returns the SHA-256 of the bytes written
-    .DESCRIPTION
-        Reads the source and writes the destination in the same pass, feeding the
-        incremental SHA-256 with exactly the bytes written. Flush($true) makes the
-        data durable before the caller gives the destination a visible name. The
-        destination is not replaced atomically by this helper; callers write to a
-        temp sibling or a backup path they own.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$SourcePath,
-        [Parameter(Mandatory = $true)][string]$DestinationPath,
-        [int]$BufferSize = 1048576
-    )
 
-    if ($BufferSize -lt 1) {
-        $BufferSize = 1048576
-    }
 
-    $destinationDirectory = Split-Path -Path $DestinationPath -Parent
-    if ($destinationDirectory -and -not (Test-Path -LiteralPath $destinationDirectory)) {
-        New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
-    }
 
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $inputStream = $null
-    $outputStream = $null
-    try {
-        $inputStream = [System.IO.File]::OpenRead($SourcePath)
-        $outputStream = [System.IO.File]::Create($DestinationPath)
-        $buffer = New-Object byte[] $BufferSize
-        while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-            [void]$sha.TransformBlock($buffer, 0, $read, $buffer, 0)
-            $outputStream.Write($buffer, 0, $read)
-        }
-        $empty = New-Object byte[] 0
-        [void]$sha.TransformFinalBlock($empty, 0, 0)
-        $outputStream.Flush($true)
-        $hashBytes = $sha.Hash
-    }
-    finally {
-        if ($outputStream) {
-            $outputStream.Dispose()
-            $outputStream = $null
-        }
-        if ($inputStream) {
-            $inputStream.Dispose()
-            $inputStream = $null
-        }
-        $sha.Dispose()
-    }
 
-    return (($hashBytes | ForEach-Object { $_.ToString('x2') }) -join '')
-}
 
-function Get-OpenPathAgentUpdateFileHash {
-    <#
-    .SYNOPSIS
-        Returns the lowercase SHA-256 of a file without the Get-FileHash wrapper
-    .DESCRIPTION
-        Get-FileHash converts a locked-file IOException into a
-        WriteErrorException with HResult 0x80131501 and no inner exception, so
-        the retry rule cannot see the real sharing violation. This helper opens
-        the file directly, letting the IOException and its HResult surface.
-    #>
-    param([Parameter(Mandatory = $true)][string]$Path)
 
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $stream = $null
-    try {
-        $stream = [System.IO.File]::OpenRead($Path)
-        $buffer = New-Object byte[] 1048576
-        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-            [void]$sha.TransformBlock($buffer, 0, $read, $buffer, 0)
-        }
-        $empty = New-Object byte[] 0
-        [void]$sha.TransformFinalBlock($empty, 0, 0)
-        $hashBytes = $sha.Hash
-    }
-    finally {
-        if ($stream) {
-            $stream.Dispose()
-            $stream = $null
-        }
-        $sha.Dispose()
-    }
 
-    return (($hashBytes | ForEach-Object { $_.ToString('x2') }) -join '')
-}
 
-function Test-OpenPathAgentUpdateSharingViolation {
-    <#
-    .SYNOPSIS
-        Tests whether an error is a Windows sharing or lock violation
-    .DESCRIPTION
-        Only ERROR_SHARING_VIOLATION (0x80070020) and ERROR_LOCK_VIOLATION
-        (0x80070021) are transient. The check uses HResult and never the
-        localized message text. Method invocation wrappers are unwrapped
-        because a .NET call from PowerShell surfaces the IOException as an
-        inner exception.
-    #>
-    param([Parameter(Mandatory = $true)][object]$ErrorRecord)
 
-    $exception = $ErrorRecord.Exception
-    while ($exception) {
-        if ($exception -is [System.IO.IOException]) {
-            $hresult = [long]$exception.HResult -band 0xFFFFFFFFL
-            if ($hresult -eq 0x80070020L -or $hresult -eq 0x80070021L) {
-                return $true
-            }
-        }
-        $exception = $exception.InnerException
-    }
 
-    return $false
-}
 
-function Get-OpenPathAgentUpdateExceptionDetail {
-    <#
-    .SYNOPSIS
-        Returns the type, HResult and message of the exception that failed an operation
-    #>
-    param([Parameter(Mandatory = $true)][object]$ErrorRecord)
 
-    $exception = $ErrorRecord.Exception
-    while ($exception -and $exception.InnerException -and
-        ($exception -is [System.Management.Automation.MethodInvocationException] -or
-         $exception -is [System.Reflection.TargetInvocationException])) {
-        $exception = $exception.InnerException
-    }
 
-    if (-not $exception) {
-        return [PSCustomObject]@{
-            ExceptionType = ''
-            HResult       = '0x00000000'
-            Message       = [string]$ErrorRecord
-        }
-    }
 
-    $hresult = [long]$exception.HResult -band 0xFFFFFFFFL
-    return [PSCustomObject]@{
-        ExceptionType = $exception.GetType().FullName
-        HResult       = ('0x{0:X8}' -f $hresult)
-        Message       = [string]$exception.Message
-    }
-}
-
-function Invoke-OpenPathAgentUpdateFileOperationWithRetry {
-    <#
-    .SYNOPSIS
-        Runs one file operation, retrying only a transient sharing or lock violation
-    .DESCRIPTION
-        Four retries at one-second intervals cover the short holds an antivirus
-        scanner, indexer or browser can put on an installed file. The worst case
-        adds four seconds per locked file, well inside the three-minute P3
-        bound. Every other error is rethrown on the first attempt so a damaged
-        file or record is never hidden.
-    #>
-    param(
-        [Parameter(Mandatory = $true)][scriptblock]$Operation,
-        [int]$MaxAttempts = 5,
-        [int]$DelayMilliseconds = 1000
-    )
-
-    if ($MaxAttempts -lt 1) {
-        $MaxAttempts = 1
-    }
-    if ($DelayMilliseconds -lt 0) {
-        $DelayMilliseconds = 0
-    }
-
-    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
-        try {
-            return (& $Operation)
-        }
-        catch {
-            $errorRecord = $_
-            if ($attempt -ge $MaxAttempts -or -not (Test-OpenPathAgentUpdateSharingViolation -ErrorRecord $errorRecord)) {
-                throw
-            }
-            Start-Sleep -Milliseconds $DelayMilliseconds
-        }
-    }
-}
-
-function Invoke-OpenPathAgentUpdateFileReplace {
-    param(
-        [Parameter(Mandatory = $true)][string]$TempPath,
-        [Parameter(Mandatory = $true)][string]$DestinationPath,
-        [Parameter(Mandatory = $true)][string]$BackupPath
-    )
-
-    if (Get-Command -Name 'Invoke-OpenPathAtomicFileReplace' -ErrorAction SilentlyContinue) {
-        Invoke-OpenPathAtomicFileReplace `
-            -TempPath $TempPath `
-            -DestinationPath $DestinationPath `
-            -BackupPath $BackupPath
-    }
-    else {
-        [System.IO.File]::Replace($TempPath, $DestinationPath, $BackupPath, $true)
-    }
-}
-
-function Move-OpenPathAgentUpdateFileDurable {
-    param(
-        [Parameter(Mandatory = $true)][string]$SourcePath,
-        [Parameter(Mandatory = $true)][string]$DestinationPath
-    )
-
-    Invoke-OpenPathAgentUpdateFileOperationWithRetry -Operation {
-        [System.IO.File]::Move($SourcePath, $DestinationPath)
-    }
-}
-
-function Move-OpenPathAgentUpdateFileIntoPlace {
-    <#
-    .SYNOPSIS
-        Atomically swaps an already flushed temp sibling into its destination
-    .DESCRIPTION
-        File.Replace is one metadata operation for an existing destination and
-        File.Move is one for a new one. Both are used instead of Move-Item -Force,
-        whose Windows PowerShell 5.1 implementation is not guaranteed to be a
-        single rename. A transient sharing or lock violation is retried for a
-        few seconds; any other failure is immediate.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$TempPath,
-        [Parameter(Mandatory = $true)][string]$DestinationPath
-    )
-
-    $backupPath = "$TempPath.bak"
-    try {
-        if ([System.IO.File]::Exists($DestinationPath)) {
-            Invoke-OpenPathAgentUpdateFileOperationWithRetry -Operation {
-                Invoke-OpenPathAgentUpdateFileReplace `
-                    -TempPath $TempPath `
-                    -DestinationPath $DestinationPath `
-                    -BackupPath $backupPath
-            }
-        }
-        else {
-            Move-OpenPathAgentUpdateFileDurable -SourcePath $TempPath -DestinationPath $DestinationPath
-        }
-    }
-    finally {
-        if ([System.IO.File]::Exists($TempPath)) {
-            try { [System.IO.File]::Delete($TempPath) } catch {}
-        }
-        if ([System.IO.File]::Exists($backupPath)) {
-            try { [System.IO.File]::Delete($backupPath) } catch {}
-        }
-    }
-}
 
 function Remove-OpenPathAgentUpdateLeftovers {
     <#
@@ -722,90 +264,13 @@ function Remove-OpenPathAgentUpdateLeftovers {
     }
 }
 
-function Write-OpenPathAgentUpdateJsonFile {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][object]$Object
-    )
 
-    if (Get-Command -Name 'Write-OpenPathAtomicJsonFile' -ErrorAction SilentlyContinue) {
-        Write-OpenPathAtomicJsonFile -Path $Path -Data $Object -Depth 10
-        return
-    }
 
-    # The standalone unit tests dot-source this file without the rest of the
-    # module. Keep the same durable contract instead of falling back to a plain
-    # text write.
-    $directory = Split-Path $Path -Parent
-    if ($directory -and -not (Test-Path -LiteralPath $directory)) {
-        New-Item -ItemType Directory -Path $directory -Force | Out-Null
-    }
-    $temporaryPath = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
-    $backupPath = "$Path.$([guid]::NewGuid().ToString('N')).bak"
-    $json = $Object | ConvertTo-Json -Depth 10
-    $encoding = [System.Text.UTF8Encoding]::new($false)
-    $bytes = $encoding.GetBytes($json)
-    $fileStream = $null
-    try {
-        $fileStream = [System.IO.File]::Create($temporaryPath)
-        $fileStream.Write($bytes, 0, $bytes.Length)
-        $fileStream.Flush($true)
-    }
-    finally {
-        if ($fileStream) {
-            $fileStream.Dispose()
-            $fileStream = $null
-        }
-    }
-    try {
-        if ([System.IO.File]::Exists($Path)) {
-            Invoke-OpenPathAtomicFileReplace -TempPath $temporaryPath -DestinationPath $Path -BackupPath $backupPath
-        }
-        else {
-            [System.IO.File]::Move($temporaryPath, $Path)
-        }
-    }
-    finally {
-        if ([System.IO.File]::Exists($temporaryPath)) {
-            try { [System.IO.File]::Delete($temporaryPath) } catch {}
-        }
-        if ([System.IO.File]::Exists($backupPath)) {
-            try { [System.IO.File]::Delete($backupPath) } catch {}
-        }
-    }
-}
 
-function Write-OpenPathAgentUpdateJournal {
-    param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [Parameter(Mandatory = $true)][object]$Journal
-    )
 
-    $journalPath = Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $OpenPathRoot
-    Write-OpenPathAgentUpdateJsonFile -Path $journalPath -Object $Journal
-    return $journalPath
-}
 
-function Update-OpenPathAgentUpdateJournalPhase {
-    param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [Parameter(Mandatory = $true)][object]$Journal,
-        [Parameter(Mandatory = $true)][ValidateSet('replacing', 'validating', 'committed')][string]$Phase
-    )
 
-    $Journal.phase = $Phase
-    $Journal.updatedAt = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-    Write-OpenPathAgentUpdateJournal -OpenPathRoot $OpenPathRoot -Journal $Journal | Out-Null
-}
 
-function Remove-OpenPathAgentUpdateJournal {
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
-
-    $journalPath = Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $OpenPathRoot
-    if (Test-Path -LiteralPath $journalPath) {
-        Remove-Item -LiteralPath $journalPath -Force -ErrorAction Stop
-    }
-}
 
 function Save-OpenPathAgentUpdateSupersededJournal {
     <#
@@ -848,141 +313,9 @@ function Remove-OpenPathAgentUpdateSupersededJournal {
     }
 }
 
-function Move-OpenPathAgentUpdateSupersededJournalToQuarantine {
-    <#
-    .SYNOPSIS
-        Applies the recovery quarantine rule to an unusable superseded journal
-    #>
-    param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [Parameter(Mandatory = $true)][string]$ReasonCode,
-        [string]$Detail = ''
-    )
 
-    $updateRoot = Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot
-    $supersededPath = Get-OpenPathAgentUpdateSupersededJournalPath -OpenPathRoot $OpenPathRoot
-    if (-not (Test-Path -LiteralPath $supersededPath -PathType Leaf)) {
-        return $false
-    }
 
-    $timestamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ', [Globalization.CultureInfo]::InvariantCulture)
-    $quarantinePath = Join-Path $updateRoot ("update-journal.quarantine-{0}-{1}.json" -f $timestamp, [guid]::NewGuid().ToString('N'))
-    Move-OpenPathAgentUpdateFileDurable -SourcePath $supersededPath -DestinationPath $quarantinePath
 
-    try {
-        $quarantined = @(
-            Get-ChildItem -LiteralPath $updateRoot -Filter 'update-journal.quarantine-*.json' -File -ErrorAction SilentlyContinue |
-                Sort-Object -Property LastWriteTimeUtc -Descending
-        )
-        if ($quarantined.Count -gt 3) {
-            $quarantined | Select-Object -Skip 3 | Remove-Item -Force -ErrorAction SilentlyContinue
-        }
-    }
-    catch {
-        # Retention is housekeeping; the quarantine itself already succeeded.
-    }
-
-    try {
-        $report = [PSCustomObject]@{
-            schemaVersion = 1
-            status        = 'DEGRADED'
-            reasonCode    = $ReasonCode
-            actions       = $ReasonCode
-            version       = ''
-            build         = ''
-            message       = $Detail
-            recordedAt    = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-        }
-        Write-OpenPathAgentUpdateJsonFile -Path (Get-OpenPathAgentUpdateRecoveryReportPath -OpenPathRoot $OpenPathRoot) -Object $report
-    }
-    catch {
-        try {
-            Write-OpenPathLog "Self-update: could not write the superseded journal quarantine report: $_" -Level WARN
-        }
-        catch {
-            # Reporting must never block the quarantine.
-        }
-    }
-
-    return $true
-}
-
-function Restore-OpenPathAgentUpdateSupersededJournal {
-    <#
-    .SYNOPSIS
-        Puts the superseded journal back in the journal place, or quarantines it
-    .DESCRIPTION
-        This rule must stay identical to the standalone recovery script: a usable
-        superseded journal atomically replaces the rolled-back journal, and an
-        unusable one is quarantined. A failed move keeps both files so no code
-        path removes a journal while its replacement could not be put in place.
-    #>
-    param([string]$OpenPathRoot = $script:OpenPathRoot)
-
-    $result = [PSCustomObject]@{
-        Present     = $false
-        Moved       = $false
-        Quarantined = $false
-        Error       = ''
-    }
-
-    $supersededPath = Get-OpenPathAgentUpdateSupersededJournalPath -OpenPathRoot $OpenPathRoot
-    if (-not (Test-Path -LiteralPath $supersededPath -PathType Leaf)) {
-        return $result
-    }
-    $result.Present = $true
-
-    $reasonCode = ''
-    $detail = ''
-    try {
-        $supersededJournal = Get-Content -LiteralPath $supersededPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-        $schemaVersion = 0
-        [void][int]::TryParse([string]$supersededJournal.schemaVersion, [ref]$schemaVersion)
-        if ($schemaVersion -ne 2) {
-            $reasonCode = 'self_update_recovery_journal_schema_unsupported'
-            $detail = ("The superseded update journal has unsupported schemaVersion '{0}'" -f $supersededJournal.schemaVersion)
-        }
-    }
-    catch {
-        $reasonCode = 'self_update_recovery_journal_unreadable'
-        $detail = "The superseded update journal could not be parsed: $_"
-    }
-
-    if ($reasonCode) {
-        try {
-            Move-OpenPathAgentUpdateSupersededJournalToQuarantine `
-                -OpenPathRoot $OpenPathRoot `
-                -ReasonCode $reasonCode `
-                -Detail $detail | Out-Null
-            $result.Quarantined = $true
-        }
-        catch {
-            $result.Error = "Could not quarantine the unusable superseded update journal: $_"
-        }
-        return $result
-    }
-
-    $journalPath = Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $OpenPathRoot
-    try {
-        if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-            [System.IO.File]::Replace($supersededPath, $journalPath, [NullString]::Value)
-        }
-        else {
-            [System.IO.File]::Move($supersededPath, $journalPath)
-        }
-        $result.Moved = $true
-    }
-    catch {
-        if ((Test-Path -LiteralPath $journalPath -PathType Leaf) -and -not (Test-Path -LiteralPath $supersededPath -PathType Leaf)) {
-            $result.Moved = $true
-        }
-        else {
-            $result.Error = "Could not put the superseded update journal back: $_"
-        }
-    }
-
-    return $result
-}
 
 function Get-OpenPathAgentUpdateFailureRecord {
     param([string]$OpenPathRoot = $script:OpenPathRoot)
@@ -1201,21 +534,8 @@ function ConvertTo-OpenPathAgentUpdateReasonCode {
         'gate' { 'self_update_health_gate_failed' }
         default { 'self_update_failed' }
     }
-
     $candidate = ("{0}_{1}_{2}" -f $prefix, $Version, $Build)
-    $candidate = ($candidate -replace '[^a-zA-Z0-9_]+', '_').ToLowerInvariant()
-    while ($candidate.Contains('__')) {
-        $candidate = $candidate.Replace('__', '_')
-    }
-    $candidate = $candidate.Trim('_')
-    if ($candidate.Length -gt 64) {
-        $candidate = $candidate.Substring(0, 64).TrimEnd('_')
-    }
-    if ($candidate -notmatch '^[a-z][a-z0-9_]{2,63}$') {
-        $candidate = 'self_update_failed'
-    }
-
-    return $candidate
+    return (Format-OpenPathAgentUpdateReasonCode -Candidate $candidate -Fallback 'self_update_failed')
 }
 
 function Send-OpenPathAgentUpdateFailureReport {
@@ -1561,7 +881,7 @@ function New-OpenPathAgentUpdateBackupRoot {
     #>
     param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    $backupsRoot = Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'backups'
+    $backupsRoot = Get-OpenPathAgentUpdateBackupsRoot -OpenPathRoot $OpenPathRoot
     if (-not (Test-Path -LiteralPath $backupsRoot)) {
         New-Item -ItemType Directory -Path $backupsRoot -Force | Out-Null
     }
@@ -1637,7 +957,7 @@ function Remove-OpenPathAgentUpdateBackupDirectories {
         [string]$KeepPath = ''
     )
 
-    $backupsRoot = Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'backups'
+    $backupsRoot = Get-OpenPathAgentUpdateBackupsRoot -OpenPathRoot $OpenPathRoot
     if (-not (Test-Path -LiteralPath $backupsRoot)) {
         return
     }
@@ -1690,7 +1010,7 @@ function Remove-OpenPathAgentUpdateRunBackupDirectory {
         return
     }
 
-    $backupsRoot = Join-Path (Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot) 'backups'
+    $backupsRoot = Get-OpenPathAgentUpdateBackupsRoot -OpenPathRoot $OpenPathRoot
     $allowedPrefix = [System.IO.Path]::GetFullPath($backupsRoot).TrimEnd([char[]]@('\', '/')) + [System.IO.Path]::DirectorySeparatorChar
     try {
         $resolvedBackupRoot = [System.IO.Path]::GetFullPath($BackupRoot)
@@ -1705,19 +1025,17 @@ function Remove-OpenPathAgentUpdateRunBackupDirectory {
 
     $journalPath = Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $OpenPathRoot
     if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-        try {
-            $journal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-            $journalBackupRoot = [string]$journal.backupRoot
-            if (-not [string]::IsNullOrWhiteSpace($journalBackupRoot)) {
-                $resolvedJournalBackupRoot = [System.IO.Path]::GetFullPath($journalBackupRoot)
-                if ([string]::Equals($resolvedJournalBackupRoot, $resolvedBackupRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    return
-                }
-            }
-        }
-        catch {
+        $journalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+        if (-not $journalRead.Readable) {
             # An unreadable journal is not proof that this directory is unused.
             return
+        }
+        $journalBackupRoot = [string]$journalRead.Journal.backupRoot
+        if (-not [string]::IsNullOrWhiteSpace($journalBackupRoot)) {
+            $resolvedJournalBackupRoot = [System.IO.Path]::GetFullPath($journalBackupRoot)
+            if ([string]::Equals($resolvedJournalBackupRoot, $resolvedBackupRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return
+            }
         }
     }
 
@@ -2134,161 +1452,7 @@ function Complete-OpenPathAgentUpdateFinalization {
     }
 }
 
-function Restore-OpenPathAgentUpdateJournalBackups {
-    <#
-    .SYNOPSIS
-        Rolls back every file named by an update journal
-    .DESCRIPTION
-        One restore rule, shared with the standalone recovery script: leave a
-        file whose current hash is the recorded pre-update hash; otherwise
-        restore the backup only if the backup itself matches that hash. A file
-        that did not exist before is removed. Rollback is complete only when
-        every entry ends in a verified state.
-    #>
-    param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [Parameter(Mandatory = $true)][object]$Journal
-    )
 
-    $complete = $true
-    $changed = 0
-    $errors = New-Object System.Collections.ArrayList
-    $failures = New-Object System.Collections.ArrayList
-    $updateRoot = Get-OpenPathAgentUpdateRoot -OpenPathRoot $OpenPathRoot
-    $allowedBackupRoot = [System.IO.Path]::GetFullPath((Join-Path $updateRoot 'backups'))
-    $allowedBackupPrefix = $allowedBackupRoot.TrimEnd([char[]]@('\', '/')) + [System.IO.Path]::DirectorySeparatorChar
-    $backupRoot = [string]$Journal.backupRoot
-    $runId = Get-OpenPathAgentUpdateJournalRunId -Journal $Journal
-    if ([string]::IsNullOrWhiteSpace($runId)) {
-        $runId = 'rollback'
-    }
-
-    if ([string]::IsNullOrWhiteSpace($backupRoot)) {
-        return [PSCustomObject]@{ Complete = $false; Errors = @('Journal has no backup root'); Changed = 0; Failures = @() }
-    }
-
-    try {
-        $resolvedBackupRoot = [System.IO.Path]::GetFullPath($backupRoot)
-    }
-    catch {
-        return [PSCustomObject]@{ Complete = $false; Errors = @("Backup root is not a valid path: $backupRoot"); Changed = 0; Failures = @() }
-    }
-
-    if (-not $resolvedBackupRoot.StartsWith($allowedBackupPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return [PSCustomObject]@{ Complete = $false; Errors = @("Backup root is outside the update directory: $backupRoot"); Changed = 0; Failures = @() }
-    }
-
-    foreach ($entry in @($Journal.files)) {
-        $relativePath = [string]$entry.relativePath
-        if ([string]::IsNullOrWhiteSpace($relativePath) -or $relativePath.Contains('..') -or [System.IO.Path]::IsPathRooted($relativePath)) {
-            [void]$errors.Add("Unsafe journal path: $relativePath")
-            $complete = $false
-            continue
-        }
-
-        $nativePath = ($relativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar) -replace '\\', [System.IO.Path]::DirectorySeparatorChar
-        $destinationPath = Join-Path $OpenPathRoot $nativePath
-        $backupPath = Join-Path $resolvedBackupRoot $nativePath
-
-        try {
-            if ([bool]$entry.existedBefore) {
-                $previousHash = [string]$entry.previousSha256
-                if ($previousHash -notmatch '^[0-9a-fA-F]{64}$') {
-                    [void]$errors.Add("Journal entry has no pre-update hash: $relativePath")
-                    $complete = $false
-                    continue
-                }
-
-                $destinationIsFile = Test-Path -LiteralPath $destinationPath -PathType Leaf
-                if ($destinationIsFile) {
-                    $currentHash = Invoke-OpenPathAgentUpdateFileOperationWithRetry -Operation {
-                        Get-OpenPathAgentUpdateFileHash -Path $destinationPath
-                    }
-                    if ([string]::Equals($currentHash, $previousHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                        continue
-                    }
-                }
-
-                if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
-                    [void]$errors.Add("Missing file and backup: $relativePath")
-                    $complete = $false
-                    continue
-                }
-
-                $backupHash = Invoke-OpenPathAgentUpdateFileOperationWithRetry -Operation {
-                    Get-OpenPathAgentUpdateFileHash -Path $backupPath
-                }
-                if (-not [string]::Equals($backupHash, $previousHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    [void]$errors.Add("Backup hash does not match the recorded pre-update hash: $relativePath")
-                    $complete = $false
-                    continue
-                }
-
-                $destinationDirectory = Split-Path $destinationPath -Parent
-                if (-not (Test-Path -LiteralPath $destinationDirectory)) {
-                    New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
-                }
-                $tempPath = "$destinationPath.openpath-update-$runId.tmp"
-                try {
-                    $copiedHash = Copy-OpenPathAgentUpdateFileDurable `
-                        -SourcePath $backupPath `
-                        -DestinationPath $tempPath
-                    if (-not [string]::Equals($copiedHash, $previousHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                        [void]$errors.Add("Restored file does not match the recorded pre-update hash: $relativePath")
-                        $complete = $false
-                        continue
-                    }
-                    Move-OpenPathAgentUpdateFileIntoPlace -TempPath $tempPath -DestinationPath $destinationPath
-                    $changed += 1
-                }
-                finally {
-                    if (Test-Path -LiteralPath $tempPath -PathType Leaf) {
-                        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-                    }
-                }
-            }
-            else {
-                if (Test-Path -LiteralPath $destinationPath) {
-                    Invoke-OpenPathAgentUpdateFileOperationWithRetry -Operation {
-                        Remove-Item -LiteralPath $destinationPath -Force -ErrorAction Stop
-                    }
-                    $changed += 1
-                }
-                if (Test-Path -LiteralPath $destinationPath) {
-                    [void]$errors.Add("Could not remove new file: $relativePath")
-                    $complete = $false
-                }
-            }
-        }
-        catch {
-            $detail = Get-OpenPathAgentUpdateExceptionDetail -ErrorRecord $_
-            $message = "Rollback failed for ${relativePath}: $($detail.ExceptionType) HResult=$($detail.HResult): $($detail.Message)"
-            [void]$errors.Add($message)
-            [void]$failures.Add([PSCustomObject]@{
-                RelativePath  = $relativePath
-                ExceptionType = $detail.ExceptionType
-                HResult       = $detail.HResult
-                Message       = $detail.Message
-            })
-            $complete = $false
-        }
-
-        $tempSibling = "$destinationPath.openpath-update-$runId.tmp"
-        if (Test-Path -LiteralPath $tempSibling -PathType Leaf) {
-            Remove-Item -LiteralPath $tempSibling -Force -ErrorAction SilentlyContinue
-        }
-        if (Test-Path -LiteralPath "$tempSibling.bak" -PathType Leaf) {
-            Remove-Item -LiteralPath "$tempSibling.bak" -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    return [PSCustomObject]@{
-        Complete = $complete
-        Errors   = @($errors.ToArray())
-        Changed  = $changed
-        Failures = @($failures.ToArray())
-    }
-}
 
 function Get-OpenPathAgentUpdateHttpStatusCode {
     <#
@@ -3037,11 +2201,9 @@ function Invoke-OpenPathAgentSelfUpdate {
     $pendingJournalTargetVersion = ''
     $pendingJournalTargetBuild = ''
     if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-        try {
-            $pendingJournal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-        }
-        catch {
-            $pendingJournal = $null
+        $pendingJournalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+        if ($pendingJournalRead.Readable) {
+            $pendingJournal = $pendingJournalRead.Journal
         }
     }
     if ($pendingJournal -and [string]$pendingJournal.phase -eq 'committed') {
@@ -3072,8 +2234,9 @@ function Invoke-OpenPathAgentSelfUpdate {
 
         try {
             if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-                $pendingJournal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-                if ([string]$pendingJournal.phase -ne 'committed' -and
+                $pendingJournalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+                $pendingJournal = $pendingJournalRead.Journal
+                if ($pendingJournal -and [string]$pendingJournal.phase -ne 'committed' -and
                     (Test-OpenPathAgentUpdateCommitEvidence -Journal $pendingJournal)) {
                     $pendingJournal.phase = 'committed'
                     $pendingJournal.updatedAt = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
@@ -3415,12 +2578,8 @@ function Invoke-OpenPathAgentSelfUpdate {
 
         $postLockJournal = $null
         if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-            try {
-                $postLockJournal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-            }
-            catch {
-                $postLockJournal = $null
-            }
+            $postLockJournalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+            if ($postLockJournalRead.Readable) { $postLockJournal = $postLockJournalRead.Journal }
         }
         # Repair may have completed, or a blocked recovery may have appeared,
         # while this process waited for the lock. Re-read every record and let
@@ -3697,22 +2856,11 @@ function Invoke-OpenPathAgentSelfUpdate {
         # replaces the journal, so a complete rollback restores the pending
         # finalization instead of losing it.
         if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-            $journalBeforeReplacement = $null
-            try {
-                $journalBeforeReplacement = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-            }
-            catch {
-                $journalBeforeReplacement = $null
-            }
-
-            if ($journalBeforeReplacement) {
-                $schemaVersionBeforeReplacement = 0
-                [void][int]::TryParse([string]$journalBeforeReplacement.schemaVersion, [ref]$schemaVersionBeforeReplacement)
-                if ($schemaVersionBeforeReplacement -eq 2 -and [string]$journalBeforeReplacement.phase -eq 'committed') {
-                    Save-OpenPathAgentUpdateSupersededJournal `
-                        -OpenPathRoot $script:OpenPathRoot `
-                        -JournalPath $journalPath
-                }
+            $journalBeforeReplacement = Read-OpenPathAgentUpdateJournal -Path $journalPath
+            if ($journalBeforeReplacement.SchemaSupported -and $journalBeforeReplacement.Phase -eq 'committed') {
+                Save-OpenPathAgentUpdateSupersededJournal `
+                    -OpenPathRoot $script:OpenPathRoot `
+                    -JournalPath $journalPath
             }
         }
 
@@ -3857,8 +3005,9 @@ function Invoke-OpenPathAgentSelfUpdate {
                 $updateCommitted = $true
                 if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
                     try {
-                        $journalOnDisk = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-                        if ([int]$journalOnDisk.schemaVersion -eq 2 -and [string]$journalOnDisk.phase -ne 'committed') {
+                        $journalOnDiskRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+                        if ($journalOnDiskRead.SchemaSupported -and $journalOnDiskRead.Phase -ne 'committed') {
+                            $journalOnDisk = $journalOnDiskRead.Journal
                             $journalOnDisk.phase = 'committed'
                             $journalOnDisk.updatedAt = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
                             Write-OpenPathAgentUpdateJournal -OpenPathRoot $script:OpenPathRoot -Journal $journalOnDisk | Out-Null
@@ -3891,12 +3040,16 @@ function Invoke-OpenPathAgentSelfUpdate {
         $journalRollbackComplete = $true
         if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
             try {
-                $journalOnDisk = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-                if ([int]$journalOnDisk.schemaVersion -ne 2) {
+                $journalOnDiskRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+                if (-not $journalOnDiskRead.Readable) {
+                    throw $journalOnDiskRead.Detail
+                }
+                $journalOnDisk = $journalOnDiskRead.Journal
+                if (-not $journalOnDiskRead.SchemaSupported) {
                     $journalRollbackComplete = $false
                     Write-SelfUpdateMessage -Message "Cannot roll back a journal with unsupported schemaVersion $($journalOnDisk.schemaVersion)" -Level ERROR
                 }
-                elseif ([string]$journalOnDisk.phase -eq 'committed') {
+                elseif ($journalOnDiskRead.Phase -eq 'committed') {
                     $journalRollbackComplete = $false
                     Write-SelfUpdateMessage -Message 'Update is committed; files are not rolled back' -Level WARN
                 }
@@ -3921,24 +3074,12 @@ function Invoke-OpenPathAgentSelfUpdate {
         }
 
         if ($journalRollbackComplete) {
-            $supersededRestore = Restore-OpenPathAgentUpdateSupersededJournal -OpenPathRoot $script:OpenPathRoot
-            if (-not $supersededRestore.Present) {
-                if (Test-Path -LiteralPath $journalPath) {
-                    Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
-                }
-            }
-            elseif ($supersededRestore.Moved) {
+            $rollbackSettlement = Complete-OpenPathAgentUpdateRollback -OpenPathRoot $script:OpenPathRoot
+            if ($rollbackSettlement.Outcome -eq 'superseded-restored') {
                 Write-SelfUpdateMessage -Message 'Put the superseded update journal back after the complete rollback'
             }
-            elseif ($supersededRestore.Quarantined) {
-                # The unusable superseded journal is quarantined; remove the
-                # rolled-back journal as before.
-                if (Test-Path -LiteralPath $journalPath) {
-                    Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
-                }
-            }
-            else {
-                Write-SelfUpdateMessage -Message "Kept the rolled-back journal because the superseded journal could not be restored: $($supersededRestore.Error)" -Level ERROR
+            elseif ($rollbackSettlement.Outcome -eq 'superseded-restore-failed') {
+                Write-SelfUpdateMessage -Message "Kept the rolled-back journal because the superseded journal could not be restored: $($rollbackSettlement.Error)" -Level ERROR
             }
         }
 

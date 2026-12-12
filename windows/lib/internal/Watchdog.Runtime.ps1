@@ -82,6 +82,7 @@ function Restore-CheckpointFromWatchdog {
 }
 
 . (Join-Path $PSScriptRoot 'EndpointLocks.ps1')
+. (Join-Path $PSScriptRoot 'AgentUpdate.Transaction.ps1')
 . (Join-Path $PSScriptRoot 'EndpointPolicyState.ps1')
 . (Join-Path $PSScriptRoot 'EndpointHealth.ps1')
 . (Join-Path $PSScriptRoot 'EndpointStateReconciler.ps1')
@@ -1191,77 +1192,20 @@ function Invoke-OpenPathWatchdogPendingUpdateFinalization {
         Message        = ''
     }
 
-    if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) {
+    $journalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+    if (-not $journalRead.Present) {
         return $result
     }
     $result.JournalPresent = $true
-
-    try {
-        $journal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-    }
-    catch {
+    if (-not $journalRead.Readable) {
         return $result
     }
-
-    $journalRunId = ''
-    if ($journal.PSObject.Properties['runId'] -and -not [string]::IsNullOrWhiteSpace([string]$journal.runId)) {
-        $journalRunId = [string]$journal.runId
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace([string]$journal.backupRoot)) {
-        $journalRunId = Split-Path -Path ([string]$journal.backupRoot).TrimEnd([char[]]@('\', '/')) -Leaf
-    }
-
-    $hasMarker = $false
-    if (-not [string]::IsNullOrWhiteSpace($journalRunId)) {
-        $markerPath = Join-Path ([string]$journal.backupRoot) 'committed.marker'
-        if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
-            try {
-                $marker = Get-Content -LiteralPath $markerPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-                $markerSchema = 0
-                [void][int]::TryParse([string]$marker.schemaVersion, [ref]$markerSchema)
-                $hasMarker = (
-                    $markerSchema -eq 1 -and
-                    [string]::Equals([string]$marker.runId, $journalRunId, [System.StringComparison]::OrdinalIgnoreCase)
-                )
-            }
-            catch {
-                $hasMarker = $false
-            }
-        }
-    }
-
-    if ([string]$journal.phase -ne 'committed' -and -not $hasMarker) {
+    $journal = $journalRead.Journal
+    $hasMarker = [bool](Test-OpenPathAgentUpdateCommitEvidence -Journal $journal)
+    if ($journalRead.Phase -ne 'committed' -and -not $hasMarker) {
         return $result
     }
-
-    $attempts = 0
-    if ($journal.PSObject.Properties['finalizationAttempts']) {
-        try {
-            $attempts = [int]$journal.finalizationAttempts
-        }
-        catch {
-            $attempts = 0
-        }
-    }
-
-    $updatedAt = [DateTimeOffset]::MinValue
-    $hasUpdatedAt = [DateTimeOffset]::TryParse(
-        [string]$journal.updatedAt,
-        [Globalization.CultureInfo]::InvariantCulture,
-        [Globalization.DateTimeStyles]::RoundtripKind,
-        [ref]$updatedAt
-    )
-    if (-not $hasUpdatedAt) {
-        try {
-            $updatedAt = [DateTimeOffset](Get-Item -LiteralPath $journalPath).LastWriteTimeUtc
-        }
-        catch {
-            $updatedAt = $Now
-        }
-    }
-
-    $requiredStaleMinutes = if ($attempts -ge 3) { $LongRetryMinutes } else { $StaleMinutes }
-    if (($Now - $updatedAt).TotalMinutes -lt $requiredStaleMinutes) {
+    if (-not (Test-OpenPathAgentUpdateFinalizationRetryDue -Journal $journal -JournalPath $journalPath -Now $Now -StaleMinutes $StaleMinutes -LongRetryMinutes $LongRetryMinutes)) {
         return $result
     }
 
@@ -1296,23 +1240,11 @@ function Invoke-OpenPathWatchdogPendingUpdateFinalization {
         # Another process may have finished or replaced the journal while this
         # pass waited for the lock. Re-read it under the lock and finalize only
         # a journal that still has commit evidence.
-        $journal = $null
-        if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
-            try {
-                $journal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
-            }
-            catch {
-                $journal = $null
-            }
-        }
+        $journalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+        $journal = if ($journalRead.Readable) { $journalRead.Journal } else { $null }
         $journalStillCommitted = $false
         if ($journal) {
-            if (Get-Command -Name 'Test-OpenPathAgentUpdateCommitEvidence' -ErrorAction SilentlyContinue) {
-                $journalStillCommitted = [bool](Test-OpenPathAgentUpdateCommitEvidence -Journal $journal)
-            }
-            else {
-                $journalStillCommitted = ([string]$journal.phase -eq 'committed')
-            }
+            $journalStillCommitted = [bool](Test-OpenPathAgentUpdateCommitEvidence -Journal $journal)
         }
         if (-not $journalStillCommitted) {
             return $result

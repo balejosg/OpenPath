@@ -60,6 +60,7 @@ $requiredCommands = @(
     'Get-OpenPathRuntimeHealth',
     'Send-OpenPathHealthReport',
     'Invoke-OpenPathAgentSelfUpdate',
+    'Read-OpenPathAgentUpdateJournal',
     'Get-OpenPathCriticalFiles',
     'Test-OpenPathIntegrity',
     'Restore-OpenPathIntegrity',

@@ -169,6 +169,118 @@ function Get-ContractFixtureJson {
     return Get-Content $fixturePath -Raw | ConvertFrom-Json -ErrorAction Stop
 }
 
+function New-OpenPathUpdateRollbackFixture {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [ValidateSet('partial', 'corrupt-backup', 'untouched', 'stale-backup', 'outside')][string]$Kind = 'partial'
+    )
+
+    function Get-FixtureHash {
+        param([Parameter(Mandatory = $true)][string]$Content)
+        $path = Join-Path $Root ('.fixture-hash-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Set-Content -LiteralPath $path -Value $Content -Encoding ASCII
+            return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        finally {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    function New-FixtureFile {
+        param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Content)
+        $directory = Split-Path $Path -Parent
+        if (-not (Test-Path -LiteralPath $directory)) {
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        }
+        Set-Content -LiteralPath $Path -Value $Content -Encoding ASCII
+    }
+
+    $updateRoot = Join-Path $Root 'data/agent-update'
+    $backupRoot = Join-Path $updateRoot 'backups/run-current'
+    $oldHash = Get-FixtureHash -Content 'old-a'
+    $newHash = Get-FixtureHash -Content 'new-a'
+    $newBHash = Get-FixtureHash -Content 'new-b'
+
+    New-FixtureFile -Path (Join-Path $Root 'lib/a.ps1') -Content 'new-a'
+
+    if ($Kind -eq 'untouched') {
+        New-FixtureFile -Path (Join-Path $Root 'lib/a.ps1') -Content 'old-a'
+        $files = @(
+            [PSCustomObject]@{
+                relativePath   = 'lib\a.ps1'
+                existedBefore  = $true
+                previousSha256 = $oldHash
+                sha256         = $newHash
+            }
+        )
+    }
+    elseif ($Kind -eq 'outside') {
+        $backupRoot = Join-Path $updateRoot 'backups-x/run-current'
+        New-FixtureFile -Path (Join-Path $backupRoot 'lib/a.ps1') -Content 'old-a'
+        $files = @(
+            [PSCustomObject]@{
+                relativePath   = 'lib\a.ps1'
+                existedBefore  = $true
+                previousSha256 = $oldHash
+                sha256         = $newHash
+            }
+        )
+    }
+    else {
+        $backupContent = if ($Kind -eq 'corrupt-backup') { 'corrupt-a' } else { 'old-a' }
+        New-FixtureFile -Path (Join-Path $backupRoot 'lib/a.ps1') -Content $backupContent
+        if ($Kind -eq 'stale-backup') {
+            New-FixtureFile -Path (Join-Path $updateRoot 'backups/9.9.8/lib/a.ps1') -Content 'stale-a'
+        }
+        $files = @(
+            [PSCustomObject]@{
+                relativePath   = 'lib\a.ps1'
+                existedBefore  = $true
+                previousSha256 = $oldHash
+                sha256         = $newHash
+            }
+        )
+    }
+
+    if ($Kind -eq 'partial') {
+        New-FixtureFile -Path (Join-Path $Root 'lib/b.ps1') -Content 'new-b'
+        $files += [PSCustomObject]@{
+            relativePath   = 'lib\b.ps1'
+            existedBefore  = $false
+            previousSha256 = ''
+            sha256         = $newBHash
+        }
+    }
+
+    New-Item -ItemType Directory -Path $updateRoot -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $backupRoot)) {
+        New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+    }
+    $now = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    [PSCustomObject]@{
+        schemaVersion   = 2
+        phase           = 'replacing'
+        runId           = ''
+        durable         = $true
+        targetVersion   = '9.9.9'
+        targetBuild     = 'build-new'
+        previousVersion = '9.9.8'
+        previousBuild   = 'build-old'
+        backupRoot      = $backupRoot
+        createdAt       = $now
+        updatedAt       = $now
+        files           = @($files)
+    } | ConvertTo-Json -Depth 10 |
+        Set-Content -LiteralPath (Join-Path $updateRoot 'update-journal.json') -Encoding UTF8
+
+    return [PSCustomObject]@{
+        Root       = $Root
+        BackupRoot = $backupRoot
+        Files      = $files
+    }
+}
+
 Export-ModuleMember -Function @(
     'Test-FunctionExists',
     'Test-IsAdmin',
@@ -180,5 +292,6 @@ Export-ModuleMember -Function @(
     'Set-FirewallAcrylicServicePresent',
     'Get-ContractFixturePath',
     'Get-ContractFixtureLines',
-    'Get-ContractFixtureJson'
+    'Get-ContractFixtureJson',
+    'New-OpenPathUpdateRollbackFixture'
 )

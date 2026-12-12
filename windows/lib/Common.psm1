@@ -27,6 +27,7 @@ $script:DomainPattern = '^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a
 . (Join-Path $script:InternalModulePath 'Common.Integrity.ps1')
 . (Join-Path $script:InternalModulePath 'Common.Network.ps1')
 . (Join-Path $script:InternalModulePath 'AgentReleaseSignature.ps1')
+. (Join-Path $script:InternalModulePath 'AgentUpdate.Transaction.ps1')
 . (Join-Path $script:InternalModulePath 'Common.Update.ps1')
 
 Export-ModuleMember -Function @(
@@ -97,6 +98,8 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAgentUpdateNeeded',
     'Resolve-OpenPathAgentUpdatePostLockDecision',
     'Invoke-OpenPathAgentSelfUpdate',
+    'Read-OpenPathAgentUpdateJournal',
+    'Test-OpenPathAgentUpdateFinalizationRetryDue',
     'Read-OpenPathAgentUpdateRecoveryState',
     'Test-OpenPathAgentUpdateRecoveryBlocked',
     'Send-OpenPathAgentUpdateRecoveryReport'
