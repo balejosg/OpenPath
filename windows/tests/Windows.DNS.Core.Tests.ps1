@@ -131,6 +131,59 @@ Describe "DNS Module" {
         }
     }
 
+    Context "Bounded DNS query" {
+        BeforeAll {
+            # A stand-in DnsClient module that is slow to load but quick to answer,
+            # like a busy classroom PC. The query runs outside this session, so
+            # Pester mocks cannot reach it.
+            $moduleRoot = Join-Path $TestDrive 'modules'
+            New-Item -ItemType Directory -Path (Join-Path $moduleRoot 'DnsClient') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $moduleRoot 'DnsClient/DnsClient.psm1') -Value @'
+Start-Sleep -Milliseconds 1500
+function Resolve-DnsName {
+    [CmdletBinding()]
+    param([string]$Name, [string]$Server, [switch]$DnsOnly, [switch]$QuickTimeout)
+    if ($Name -eq 'silent.example') { Start-Sleep -Seconds 8 }
+    if ($Name -eq 'missing.example') { throw 'DNS name does not exist' }
+    [pscustomobject]@{ Name = $Name; IPAddress = '203.0.113.10'; Server = $Server; Quick = [bool]$QuickTimeout }
+}
+Export-ModuleMember -Function Resolve-DnsName
+'@
+            $script:OriginalModulePath = $env:PSModulePath
+            $env:PSModulePath = $moduleRoot + [System.IO.Path]::PathSeparator + $env:PSModulePath
+        }
+
+        AfterAll {
+            $env:PSModulePath = $script:OriginalModulePath
+        }
+
+        It "Does not count the time to get ready against the DNS timeout" {
+            InModuleScope DNS {
+                $answer = Invoke-OpenPathDnsResolveNameWithTimeout -Domain 'answer.example' -Server '192.0.2.53' -AttemptTimeoutSeconds 1
+
+                $answer.IPAddress | Should -Be '203.0.113.10'
+                $answer.Server | Should -Be '192.0.2.53'
+                $answer.Quick | Should -BeTrue
+            }
+        }
+
+        It "Cuts off a server that never answers" {
+            InModuleScope DNS {
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                { Invoke-OpenPathDnsResolveNameWithTimeout -Domain 'silent.example' -AttemptTimeoutSeconds 1 } |
+                    Should -Throw '*timed out after 1 seconds for silent.example*'
+                $watch.Elapsed.TotalSeconds | Should -BeLessThan 6
+            }
+        }
+
+        It "Reports the DNS error instead of a timeout when the name does not exist" {
+            InModuleScope DNS {
+                { Invoke-OpenPathDnsResolveNameWithTimeout -Domain 'missing.example' -AttemptTimeoutSeconds 5 } |
+                    Should -Throw '*does not exist*'
+            }
+        }
+    }
+
     Context "Original DNS snapshot" {
         It "Snapshots adapter identity and IPv4 DNS before local DNS mutation" {
             $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"

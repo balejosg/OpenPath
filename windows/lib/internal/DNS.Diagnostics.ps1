@@ -21,47 +21,55 @@ function Invoke-OpenPathDnsResolveName {
 }
 
 function Invoke-OpenPathDnsResolveNameWithTimeout {
-    # runs a DNS lookup in a background job bounded by $AttemptTimeoutSeconds seconds; falls back to direct inline resolution when background jobs are unavailable or the timeout is zero.
+    # runs a DNS lookup that gives up after $AttemptTimeoutSeconds seconds; zero means a direct lookup without that limit.
     param(
         [Parameter(Mandatory = $true)][string]$Domain,
         [string]$Server = "127.0.0.1",
         [int]$AttemptTimeoutSeconds = 0
     )
 
-    if ($AttemptTimeoutSeconds -le 0 -or -not (Get-Command -Name Start-Job -ErrorAction SilentlyContinue)) {
-        return (Invoke-OpenPathDnsResolveName -Domain $Domain -Server $Server -QuickTimeout:($AttemptTimeoutSeconds -gt 0))
+    if ($AttemptTimeoutSeconds -le 0) {
+        return (Invoke-OpenPathDnsResolveName -Domain $Domain -Server $Server)
     }
 
-    $job = Start-Job -ScriptBlock {
-        param(
-            [string]$Domain,
-            [string]$Server
-        )
-
-        $resolveParams = @{
-            Name = $Domain
-            Server = $Server
-            DnsOnly = $true
-            ErrorAction = 'Stop'
-        }
-        $resolveCommand = Get-Command -Name Resolve-DnsName -ErrorAction SilentlyContinue
-        if ($resolveCommand -and $resolveCommand.Parameters.ContainsKey('QuickTimeout')) {
-            $resolveParams['QuickTimeout'] = $true
-        }
-
-        Resolve-DnsName @resolveParams
-    } -ArgumentList $Domain, $Server
-
+    # The lookup gets its own runspace, and the clock starts once that is ready.
+    # A background job would start a new powershell.exe, and on a busy PC that
+    # alone used up the timeout: the query was never sent, DNS looked broken and
+    # the sinkhole check passed without having checked anything.
+    $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+    $finished = $true
     try {
-        $completed = Wait-Job -Job $job -Timeout $AttemptTimeoutSeconds
-        if (-not $completed) {
+        $supportsQuickTimeout = $shell.AddScript('
+            Import-Module DnsClient -ErrorAction Stop
+            (Get-Command -Name Resolve-DnsName -ErrorAction Stop).Parameters.ContainsKey("QuickTimeout")
+        ').Invoke()[0]
+        $shell.Commands.Clear()
+
+        $null = $shell.AddCommand('Resolve-DnsName').
+            AddParameter('Name', $Domain).
+            AddParameter('Server', $Server).
+            AddParameter('DnsOnly', $true).
+            AddParameter('ErrorAction', 'Stop')
+        if ($supportsQuickTimeout) {
+            $null = $shell.AddParameter('QuickTimeout', $true)
+        }
+
+        $lookup = $shell.BeginInvoke()
+        $finished = $lookup.AsyncWaitHandle.WaitOne($AttemptTimeoutSeconds * 1000)
+        if (-not $finished) {
             throw "DNS resolution attempt timed out after $AttemptTimeoutSeconds seconds for $Domain via $Server"
         }
 
-        return (Receive-Job -Job $job -ErrorAction Stop)
+        return $shell.EndInvoke($lookup)
     }
     finally {
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        if ($finished) {
+            $shell.Dispose()
+        }
+        else {
+            # Dispose would wait for the lookup; ask it to stop and move on.
+            $null = $shell.BeginStop($null, $null)
+        }
     }
 }
 
