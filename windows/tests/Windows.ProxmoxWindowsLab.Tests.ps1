@@ -659,6 +659,119 @@ function Write-OpenPathLabTestConfigFile {
         }
     }
 
+    Context 'when the guest agent is lost during an acceptance step' {
+        BeforeAll {
+            function Invoke-OpenPathLabLostAgentStep {
+                # Runs one cleanup/uninstall step. LaunchOutputs and GuestStates
+                # are consumed in order; a launch output of 'LOST' is a transport error.
+                param([string[]]$LaunchOutputs, [string[]]$GuestStates)
+
+                InModuleScope ProxmoxWindowsLab -Parameters @{ LaunchOutputs = $LaunchOutputs; GuestStates = $GuestStates; ArtifactsRoot = [string]$TestDrive } {
+                    param($LaunchOutputs, $GuestStates, $ArtifactsRoot)
+                    Mock Start-Sleep { }
+                    $script:OpenPathLabActiveLock = $null
+                    $script:lostAgent = [pscustomobject]@{
+                        Launches = [System.Collections.Generic.List[string]]::new()
+                        Queries  = [System.Collections.Generic.List[string]]::new()
+                        Outputs  = [System.Collections.Generic.Queue[string]]::new([string[]]$LaunchOutputs)
+                        States   = [System.Collections.Generic.Queue[string]]::new([string[]]$GuestStates)
+                    }
+                    $transport = @{
+                        InvokeGuestPowerShellOnce = {
+                            param($Vmid, $Script, $TimeoutSeconds)
+                            $script:lostAgent.Launches.Add([string]$Script)
+                            $output = $script:lostAgent.Outputs.Dequeue()
+                            if ($output -eq 'LOST') { throw 'desktop-lab-guest-query-failed' }
+                            if ($output -eq 'TIMEOUT') { throw 'desktop-lab-guest-query-timeout pid=4242 kill=ok timeout=1800' }
+                            return $output
+                        }
+                        InvokeGuestPowerShell     = {
+                            param($Vmid, $Script, $TimeoutSeconds)
+                            $script:lostAgent.Queries.Add([string]$Script)
+                            $state = $script:lostAgent.States.Dequeue()
+                            if ($state -eq 'LOST') { throw 'desktop-lab-guest-query-failed' }
+                            return $state
+                        }
+                    }
+                    $payload = [pscustomobject]@{ scenarioId = 'win11-pro-existing-empty'; artifactsRoot = $ArtifactsRoot }
+                    $paths = [pscustomobject]@{ GuestDir = 'C:\OpenPathLab' }
+                    $settings = [pscustomobject]@{ StudentUserName = 'alumno'; AdminUserName = 'opadmin'; GuestSecret = 'x' }
+                    $harness = $null
+                    $message = ''
+                    try {
+                        $harness = Send-OpenPathLabAcceptanceStep -Payload $payload -Transport $transport -Vmid 110 -Paths $paths `
+                            -Phase 'cleanup' -Step 'uninstall' -Settings $settings -HarnessGuestPath 'C:\h.ps1' -TimeoutSeconds 1800
+                    }
+                    catch { $message = [string]$_.Exception.Message }
+                    return [pscustomobject]@{
+                        Harness  = $harness
+                        Message  = $message
+                        Launches = @($script:lostAgent.Launches)
+                        Queries  = @($script:lostAgent.Queries)
+                    }
+                }
+            }
+
+            $script:passedJson = '{"status":"passed","failures":[],"body":{"state":{"uninstallExitCode":0}}}'
+            $script:failedJson = '{"status":"failed","failures":["uninstall-nonzero-exit"],"body":{"state":{"uninstallExitCode":1}}}'
+        }
+
+        It 'waits for the running step instead of launching a second one' {
+            $result = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @('LOST') -GuestStates @(
+                '__HARNESS_STATE__=running', 'LOST', '__HARNESS_STATE__=running', "__HARNESS_STATE__=finished`n$script:passedJson"
+            )
+
+            $result.Message | Should -Be ''
+            $result.Launches.Count | Should -Be 1
+            $result.Harness.body.state.uninstallExitCode | Should -Be 0
+        }
+
+        It 'reports the failure of a step that finished while the agent was lost' {
+            $result = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @('LOST') -GuestStates @("__HARNESS_STATE__=finished`n$script:failedJson")
+
+            $result.Message | Should -Be 'desktop-lab-guest-step-failed-cleanup-uninstall-uninstall-nonzero-exit'
+            $result.Launches.Count | Should -Be 1
+        }
+
+        It 'launches again only after the guest twice shows no trace of the step' {
+            $result = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @('LOST', "$script:passedJson`n__HARNESS_EXIT__=0") -GuestStates @(
+                '__HARNESS_STATE__=absent', '__HARNESS_STATE__=absent'
+            )
+
+            $result.Message | Should -Be ''
+            $result.Launches.Count | Should -Be 2
+            $result.Queries.Count | Should -Be 2
+        }
+
+        It 'does not launch again when the step shows up after a first empty answer' {
+            $result = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @('LOST') -GuestStates @(
+                '__HARNESS_STATE__=absent', '__HARNESS_STATE__=running', "__HARNESS_STATE__=finished`n$script:passedJson"
+            )
+
+            $result.Message | Should -Be ''
+            $result.Launches.Count | Should -Be 1
+        }
+
+        It 'never launches again after a step timeout' {
+            $result = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @('TIMEOUT') -GuestStates @()
+
+            $result.Message | Should -Match 'guest-query-timeout'
+            $result.Launches.Count | Should -Be 1
+            $result.Queries.Count | Should -Be 0
+        }
+
+        It 'identifies each step by its own result file' {
+            $first = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @("$script:passedJson`n__HARNESS_EXIT__=0") -GuestStates @()
+            $second = Invoke-OpenPathLabLostAgentStep -LaunchOutputs @("$script:passedJson`n__HARNESS_EXIT__=0") -GuestStates @()
+
+            $pattern = "-ResultPath '([^']+)'"
+            $firstPath = [regex]::Match($first.Launches[0], $pattern).Groups[1].Value
+            $secondPath = [regex]::Match($second.Launches[0], $pattern).Groups[1].Value
+            $firstPath | Should -Match 'result-cleanup-uninstall-[0-9a-f]{32}\.json$'
+            $firstPath | Should -Not -Be $secondPath
+        }
+    }
+
     It 'acceptance mode runs the matrix step sequence and emits release-eligible evidence' {
         $artifacts = New-OpenPathLabTestArtifacts -Root $TestDrive
         $harnessSource = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\desktop-survival\Invoke-OpenPathDesktopSurvivalGuest.ps1')).Path

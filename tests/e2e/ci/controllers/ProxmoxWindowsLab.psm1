@@ -538,6 +538,77 @@ function Save-OpenPathLabGuestStepEvidence {
     catch { Write-Warning "desktop-lab-guest-step-evidence-unwritten-$Phase-$Step" }
 }
 
+function Get-OpenPathLabAcceptanceStepState {
+    # Asks the guest about one launched step: 'finished' (with its result),
+    # 'running', 'absent', or 'unknown' when the guest agent does not answer.
+    # The step is recognized by its unique result path, which is also in the
+    # command line of its process. The process is read before the file: the step
+    # writes the file just before it ends, so the opposite order could miss both.
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][int]$Vmid,
+        [Parameter(Mandatory = $true)][string]$ResultPath
+    )
+    $literal = ConvertTo-OpenPathLabPowerShellLiteral -Value $ResultPath
+    $leaf = ConvertTo-OpenPathLabPowerShellLiteral -Value ('*' + ($ResultPath -split '\\')[-1] + '*')
+    $script = @"
+`$running = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { `$_.Name -eq 'powershell.exe' -and `$_.CommandLine -like $leaf }).Count -gt 0
+if (`$running) { Write-Output '__HARNESS_STATE__=running' }
+elseif (Test-Path -LiteralPath $literal) { Write-Output '__HARNESS_STATE__=finished'; Write-Output ([IO.File]::ReadAllText($literal)) }
+else { Write-Output '__HARNESS_STATE__=absent' }
+"@
+    $text = ''
+    try { $text = [string](& $Transport.InvokeGuestPowerShell $Vmid $script 120 | Out-String) } catch { $text = '' }
+    $match = [regex]::Match($text, '__HARNESS_STATE__=(running|finished|absent)')
+    if (-not $match.Success) { return [pscustomobject]@{ State = 'unknown'; Json = '' } }
+    $json = ''
+    if ($match.Groups[1].Value -eq 'finished') { $json = $text.Substring($match.Index + $match.Length).Trim() }
+    return [pscustomobject]@{ State = $match.Groups[1].Value; Json = $json }
+}
+
+function Invoke-OpenPathLabAcceptanceStepOnce {
+    # Runs one acceptance step in the guest exactly once and returns its output.
+    # `qm guest exec` prints the same plain error when it cannot start a command
+    # and when it loses the guest agent while the command runs. Launching again
+    # on that error ran a second uninstaller that the first one then killed
+    # (exit -1), and a second installer that found the first install. So after a
+    # lost call this asks the guest, waits for a step that did start, and only
+    # launches again when the guest twice shows no trace of it.
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][int]$Vmid,
+        [Parameter(Mandatory = $true)][string]$Script,
+        [Parameter(Mandatory = $true)][string]$ResultPath,
+        [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
+        [int]$MaxLaunches = 4
+    )
+    $launchName = if ($Transport.Contains('InvokeGuestPowerShellOnce')) { 'InvokeGuestPowerShellOnce' } else { 'InvokeGuestPowerShell' }
+    for ($launch = 1; $launch -le $MaxLaunches; $launch++) {
+        $lostCall = $null
+        try { return [string](& $Transport[$launchName] $Vmid $Script $TimeoutSeconds) }
+        catch {
+            $message = [string]$_.Exception.Message
+            # A timeout or an exit code means the step ran: never launch it again.
+            if ($message -notlike '*desktop-lab-guest-query-failed*' -or $message -like '*exitcode=*') { throw }
+            $lostCall = $_
+        }
+        Write-Warning "desktop-lab-guest-call-lost launch=$launch; asking the guest before launching again"
+        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+        $absentAnswers = 0
+        while ($absentAnswers -lt 2) {
+            if ((Get-Date) -ge $deadline) { throw $lostCall }
+            Update-OpenPathLabActiveHeartbeat
+            Start-Sleep -Seconds 10
+            $step = Get-OpenPathLabAcceptanceStepState -Transport $Transport -Vmid $Vmid -ResultPath $ResultPath
+            # The exit code is lost with the call; the status in the result decides.
+            if ($step.State -eq 'finished') { return $step.Json + "`n__HARNESS_EXIT__=0" }
+            if ($step.State -eq 'absent') { $absentAnswers++ }
+            elseif ($step.State -eq 'running') { $absentAnswers = 0 }
+        }
+    }
+    throw $lostCall
+}
+
 function Send-OpenPathLabAcceptanceStep {
     param(
         [Parameter(Mandatory = $true)][object]$Payload,
@@ -552,7 +623,8 @@ function Send-OpenPathLabAcceptanceStep {
         [string]$PersonalizedGuestPath = '',
         [int]$TimeoutSeconds = 900
     )
-    $resultPath = $Paths.GuestDir.TrimEnd('\') + "\result-$Phase-$Step.json"
+    # Unique per call: polled steps repeat, and a lost call is recovered by this name.
+    $resultPath = $Paths.GuestDir.TrimEnd('\') + "\result-$Phase-$Step-$([guid]::NewGuid().ToString('N')).json"
     $statePath = $Paths.GuestDir.TrimEnd('\') + '\guest-state.json'
     $identity = ConvertTo-OpenPathLabPowerShellLiteral -Value ([string](Get-OpenPathLabField -InputObject $Payload -Name 'scenarioId'))
     $arguments = @(
@@ -570,7 +642,7 @@ function Send-OpenPathLabAcceptanceStep {
     if ($PersonalizedGuestPath) { $arguments += '-PersonalizedExePath ' + (ConvertTo-OpenPathLabPowerShellLiteral -Value $PersonalizedGuestPath) }
     $arguments += '| Out-String'
     $script = ($arguments -join ' ') + "`nWrite-Output ('__HARNESS_EXIT__=' + [string]`$LASTEXITCODE)"
-    $output = & $Transport.InvokeGuestPowerShell $Vmid $script $TimeoutSeconds
+    $output = Invoke-OpenPathLabAcceptanceStepOnce -Transport $Transport -Vmid $Vmid -Script $script -ResultPath $resultPath -TimeoutSeconds $TimeoutSeconds
     $exitMatch = [regex]::Match([string]$output, '__HARNESS_EXIT__=(-?\d+)')
     $exitCode = if ($exitMatch.Success) { [int]$exitMatch.Groups[1].Value } else { -999 }
     $jsonText = [string]$output
