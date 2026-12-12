@@ -36,12 +36,14 @@ If a hook fails, diagnose it and fix only within authorized scope; report unrela
 
 ## Hosted Windows Pester Teardown History
 
-The required Windows Pester coverage now uses two gates: the pinned self-hosted
-OpenPath Windows runner and a GitHub-hosted `windows-2025` runner. Before the
-hosted gate was promoted, older hosted samples could cancel after `Run Windows
-Unit Tests`, `Record Windows lane outcome`, and `Complete job` had all
-succeeded. That cancellation is documented as hosted-runner teardown evidence,
-not an OpenPath Windows client regression.
+Required Windows Pester coverage runs on GitHub-hosted `windows-2025`. The same
+shards also run on the pinned self-hosted OpenPath Windows runner
+(`windows-runner-pester.yml`); they do not block `CI Success`, but publishing a
+Windows canary requires them green for the exact commit. Before the hosted gate
+was promoted, older hosted samples could cancel after `Run Windows Unit Tests`,
+`Record Windows lane outcome`, and `Complete job` had all succeeded. That
+cancellation is documented as hosted-runner teardown evidence, not an OpenPath
+Windows client regression.
 
 Do not add descendant process cleanup, WMI process killing, success marker
 recovery, or timeout-sentinel logic to the Windows Pester lanes as a repo-side

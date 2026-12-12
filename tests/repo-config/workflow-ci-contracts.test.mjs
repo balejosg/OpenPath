@@ -842,8 +842,8 @@ test('documents hosted Windows Pester teardown history without repo-side cleanup
   );
   assert.match(
     agentInstructions,
-    /The required Windows Pester coverage now uses two gates: the pinned self-hosted\s+OpenPath Windows runner and a GitHub-hosted `windows-2025` runner\./,
-    'AGENTS.md should document the active double Windows Pester gate'
+    /Required Windows Pester coverage runs on GitHub-hosted `windows-2025`\. The same\s+shards also run on the pinned self-hosted OpenPath Windows runner/,
+    'AGENTS.md should document the required hosted Pester gate and the non-blocking runner lane'
   );
   assert.ok(
     /Required Windows Pester coverage runs on GitHub-hosted `windows-2025`\. The same\s+shards also run on the pinned OpenPath self-hosted Windows runner/.test(
