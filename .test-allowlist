@@ -9,14 +9,13 @@
 # Format: One file path per line (relative to repo root)
 # Lines starting with # are comments
 #
-# Last updated: 2026-02-07
+# Last updated: 2026-12-12
 
 # API - Server/Infrastructure
 api/src/trpc/trpc.ts
 
 # API - Routers (tested via integration tests, not unit tests)
 api/src/trpc/routers/requests.ts
-api/src/trpc/routers/health-reports.ts
 api/src/trpc/routers/users.ts
 api/src/trpc/routers/backup.ts
 
@@ -24,7 +23,6 @@ api/src/trpc/routers/backup.ts
 api/src/lib/reset-token-storage.ts
 api/src/lib/health-reports.ts
 api/src/lib/machine-download-token.ts
-api/src/lib/schedule-storage.ts
 api/src/lib/user-storage.ts
 api/src/lib/classroom-storage.ts
 api/src/lib/error-tracking.ts
@@ -37,32 +35,12 @@ api/src/lib/utils.ts
 api/src/db/relations.ts
 api/src/db/schema.ts
 
-# React SPA - Components
-react-spa/src/components/Sidebar.tsx
-react-spa/src/components/GoogleLoginButton.tsx
-react-spa/src/components/Header.tsx
-
-# React SPA - Views (tested via E2E)
-react-spa/src/views/Users.tsx
-react-spa/src/views/Classrooms.tsx
-react-spa/src/views/Dashboard.tsx
-react-spa/src/views/DomainRequests.tsx
-react-spa/src/views/Groups.tsx
-react-spa/src/views/Settings.tsx
-react-spa/src/views/ResetPassword.tsx
-react-spa/src/views/ForgotPassword.tsx
-
 # React SPA - Lib/Hooks
 react-spa/src/lib/openpath-parser.ts
 react-spa/src/lib/trpc.ts
 react-spa/src/lib/QueryProvider.tsx
 react-spa/src/lib/utils.ts
 react-spa/src/hooks/useGoogleAuth.ts
-react-spa/src/hooks/useCurrentUser.ts
-
-# Shared
-shared/src/utils.ts
 
 # Dashboard
 dashboard/src/trpc.ts
-dashboard/src/api-client.ts
