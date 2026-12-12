@@ -25,6 +25,34 @@ function Copy-OpenPathDirectRunnerNativeArtifact {
     Copy-Item -LiteralPath $sourcePath -Destination (Join-Path $nativeRoot $ArtifactName) -Force
 }
 
+function Install-OpenPathDirectRunnerAcrylic {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot
+    )
+
+    # These lanes do not run the OpenPath installer, and other jobs on the shared
+    # runner uninstall Acrylic when they clean up. Without it the product cannot
+    # restore protected DNS and the lane fails looking like a product regression.
+    Import-Module (Join-Path $RepoRoot 'windows\lib\DNS.psm1') -Force
+    $alreadyInstalled = [bool](Test-AcrylicInstalled)
+    if (-not $alreadyInstalled) {
+        Write-Host 'Acrylic DNS Proxy is missing on this runner; installing it.'
+        # The return value can carry Chocolatey output, so check the result instead.
+        Install-AcrylicDNS | Out-Null
+    }
+
+    if (-not (Test-AcrylicInstalled) -or -not (Ensure-AcrylicService)) {
+        throw 'Acrylic DNS Proxy could not be prepared on this runner; this is a runner setup failure, not a captive portal result.'
+    }
+
+    if (-not $alreadyInstalled) {
+        # Same starting point as a runner that already had it: the runner reset
+        # leaves the service stopped, and the product starts it with its own
+        # configuration instead of the permissive one Acrylic ships with.
+        Stop-AcrylicService | Out-Null
+    }
+}
+
 function Stage-OpenPathDirectRunnerRuntime {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -69,6 +97,9 @@ function Stage-OpenPathDirectRunnerRuntime {
             -ArtifactName $artifactName `
             -MissingArtifactContext $MissingArtifactContext
     }
+
+    # Before the tasks: the watchdog runs every minute and must find it in place.
+    Install-OpenPathDirectRunnerAcrylic -RepoRoot $RepoRoot
 
     Import-Module (Join-Path $RepoRoot 'windows\lib\Services.psm1') -Force
     Register-OpenPathTask -OpenPathRoot $InstalledOpenPathRoot | Out-Null
