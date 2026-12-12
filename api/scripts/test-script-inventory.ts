@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveTestInputs } from './test-suite-discovery.js';
+import { resolveNamedSuite } from './test-suites.js';
 
 export interface TestScriptEntry {
   readonly name: string;
@@ -59,20 +60,15 @@ export interface TestScriptInventory {
  * otherwise run-all and the coverage contract test fail loudly.
  */
 export const EXCLUDED_TEST_SCRIPTS: Readonly<Record<string, string>> = {
-  'test:watch': 'interactive watch mode over the curated test list; never terminates',
+  'test:watch': 'interactive watch mode over the unit test suite; never terminates',
   'test:all': 'the run-all entrypoint itself; deriving it would recurse',
   'test:coverage':
-    'c8 CI lane; boots its own Docker DB via scripts/run-api-coverage.js and already discovers every top-level test file',
+    'c8 CI lane; boots its own Docker DB via scripts/run-api-coverage.js and recursively discovers every test file under tests/',
   'test:load': 'k6 load test; requires the k6 binary, not a node:test suite',
   'test:mutation': 'Stryker mutation run; separate long-running tool',
-  'test:unit': 'alias for test:schedules, which is already derived',
+  'test:unit': 'alias for npm test (DB-free unit suite), kept for Stryker compatibility',
   'test:public-requests':
-    'strict subset of the curated test script; CI delivery-contract lane pinned by workflow-contracts.test.mjs',
-  'test:token-delivery:core': 'focused subset of test:token-delivery, which is already derived',
-  'test:token-delivery:windows': 'focused subset of test:token-delivery, which is already derived',
-  'test:token-delivery:linux': 'focused subset of test:token-delivery, which is already derived',
-  'test:token-delivery:extensions':
-    'focused subset of test:token-delivery, which is already derived',
+    'focused public-requests delivery-contract lane pinned by workflow-contracts.test.mjs and covered by test + test:smoke:db',
 };
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -86,13 +82,38 @@ const NODE_TEST_COMMAND = /^(?:NODE_ENV=test )?node --import tsx --test(?: |$)/u
  * or null when the command is not a recognizable node:test suite.
  */
 export function parseTestFileArgs(command: string): string[] | null {
-  if (!command.startsWith(SUITE_RUNNER_PREFIX) && !NODE_TEST_COMMAND.test(command)) {
+  const isSuiteRunner = command.startsWith(SUITE_RUNNER_PREFIX);
+  if (!isSuiteRunner && !NODE_TEST_COMMAND.test(command)) {
     return null;
   }
 
+  const tokens = command
+    .split(/\s+/u)
+    .map((rawToken) => rawToken.replace(/^['"]/u, '').replace(/['"]$/u, ''));
+
   const args: string[] = [];
-  for (const rawToken of command.split(/\s+/u)) {
-    const token = rawToken.replace(/^['"]/u, '').replace(/['"]$/u, '');
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (isSuiteRunner && token === '--suite') {
+      const suiteName = tokens[index + 1];
+      if (suiteName === undefined) {
+        return null;
+      }
+
+      const suiteFiles = resolveNamedSuite(suiteName);
+      if (suiteFiles === undefined) {
+        return null;
+      }
+
+      args.push(...suiteFiles);
+      index += 1;
+      continue;
+    }
+
     if (token.startsWith('tests/')) {
       args.push(token);
     }

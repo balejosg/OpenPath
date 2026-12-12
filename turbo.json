@@ -21,7 +21,7 @@
     "test": {
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"],
-      "inputs": ["src/**", "test/**", "tests/**"],
+      "inputs": ["src/**", "scripts/**", "test/**", "tests/**"],
       "env": ["TEST_DATABASE_URL", "NODE_ENV"]
     },
     "test:e2e": {

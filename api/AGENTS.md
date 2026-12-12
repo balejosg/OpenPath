@@ -40,16 +40,17 @@ Current procedure types:
 
 Suite tiers:
 
-- `npm test` is the curated fast smoke subset, NOT the full suite. Root `test`/`test:local`/`test:api`, turbo caching, and the pre-push `verify:unit` lane all depend on its speed; only append to it (`scripts/run-api-coverage.js` regex-parses it).
+- `npm test` (and `npm run test:unit`, which aliases it for Stryker compatibility) runs the fast 100% DB-free unit suite defined by `NAMED_TEST_SUITES.unit` in `scripts/test-suites.ts`. Root `test`/`test:local`/`test:api`, turbo caching, and the pre-push `verify:unit` lane all depend on its speed and zero-DB isolation.
+- `npm run test:smoke:db` runs the PostgreSQL-backed HTTP/DB smoke suite (`NAMED_TEST_SUITES['smoke-db']`).
 - `npm run test:all` runs every runnable `test:*` suite. Its command list is derived from `package.json` by `scripts/test-script-inventory.ts`, followed by a remainder lane for top-level test files no script references. New `test:*` scripts are picked up automatically; a script that must not run there needs an entry in `EXCLUDED_TEST_SCRIPTS` with a reason, otherwise `test:all` and the contract test fail loudly. `tests/test-script-coverage-contract.test.ts` fails, listing exact files, if any test file becomes unreachable. Per-command watchdog: `RUN_ALL_TIMEOUT_MS` (default 120000). Many suites expect the Docker test DB from the repo root `docker-compose.test.yml` (port 5433).
-- `npm run test:coverage` is the CI coverage lane; it discovers every top-level test file programmatically and provisions its own DB env.
+- `npm run test:coverage` is the CI coverage lane; it recursively discovers every `*.test.ts` file under `api/tests/` and provisions its own DB env.
 
 Prefer existing scripts because they already provision an ephemeral loopback port and keep the Node test runner serial:
 
 ```bash
 npm run test:auth --workspace=@openpath/api
 npm run test:e2e --workspace=@openpath/api
-npm run test:health-status --workspace=@openpath/api
+npm run test:smoke:db --workspace=@openpath/api
 npm run test:healthcheck --workspace=@openpath/api
 npm run test:integration --workspace=@openpath/api
 npm run test:api-tokens --workspace=@openpath/api

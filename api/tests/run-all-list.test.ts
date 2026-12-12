@@ -24,23 +24,18 @@ const EXPECTED_EXCLUSIONS = [
   'test:load',
   'test:mutation',
   'test:public-requests',
-  'test:token-delivery:core',
-  'test:token-delivery:extensions',
-  'test:token-delivery:linux',
-  'test:token-delivery:windows',
   'test:unit',
   'test:watch',
 ];
 
 const PREVIOUSLY_SILENT_SCRIPTS = [
-  'test:health-status',
+  'test:smoke:db',
   'test:groups',
   'test:service-coverage',
   'test:coverage-regressions',
   'test:integration:api',
   'test:machines',
   'test:token-delivery',
-  'test:classroom-status',
   'test:sse',
 ];
 

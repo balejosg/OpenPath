@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolveTestInputs } from './test-suite-discovery.js';
+import { NAMED_TEST_SUITES, resolveNamedSuite } from './test-suites.js';
 
 interface ParsedArguments {
   testFiles: string[];
   watch: boolean;
+  error?: string;
 }
 
 function parseArguments(argv: string[]): ParsedArguments {
@@ -14,10 +16,40 @@ function parseArguments(argv: string[]): ParsedArguments {
 
   const testFiles: string[] = [];
   let watch = false;
+  const validSuites = Object.keys(NAMED_TEST_SUITES).join(', ');
 
-  for (const arg of head) {
+  for (let index = 0; index < head.length; index += 1) {
+    const arg = head[index];
+    if (arg === undefined) {
+      continue;
+    }
+
     if (arg === '--watch') {
       watch = true;
+      continue;
+    }
+
+    if (arg === '--suite') {
+      const suiteName = head[index + 1];
+      if (suiteName === undefined || suiteName.startsWith('-')) {
+        return {
+          testFiles: [],
+          watch,
+          error: `Missing suite name after --suite. Valid suites: ${validSuites}`,
+        };
+      }
+
+      const resolved = resolveNamedSuite(suiteName);
+      if (resolved === undefined) {
+        return {
+          testFiles: [],
+          watch,
+          error: `Unknown test suite "${suiteName}". Valid suites: ${validSuites}`,
+        };
+      }
+
+      testFiles.push(...resolved);
+      index += 1;
       continue;
     }
 
@@ -58,12 +90,18 @@ async function getAvailablePort(): Promise<number> {
 
 async function main(): Promise<void> {
   const parsed = parseArguments(process.argv.slice(2));
+  if (parsed.error !== undefined) {
+    console.error(parsed.error);
+    process.exitCode = 1;
+    return;
+  }
+
   const testFiles = resolveTestInputs(parsed.testFiles);
   const { watch } = parsed;
 
   if (testFiles.length === 0) {
     console.error(
-      'Usage: tsx scripts/run-node-test-suite.ts [--watch] <test-file> [...more tests]'
+      'Usage: tsx scripts/run-node-test-suite.ts [--watch] [--suite <name> | <test-file> ...]'
     );
     process.exitCode = 1;
     return;

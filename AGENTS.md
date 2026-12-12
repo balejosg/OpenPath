@@ -144,7 +144,7 @@ Before renaming files or functions, check [`docs/contract-tests.md`](docs/contra
 Use the smallest relevant test surface first.
 
 - Per workspace: `npm test --workspace=@openpath/<name>` for `api`, `dashboard`, `react-spa`, `shared` and `firefox-extension`.
-- API: `npm test` is the curated smoke set (what CI unit lanes, turbo, and pre-push run); `npm run test:all --workspace=@openpath/api` runs every suite plus uncovered top-level test files. Focused, same workspace: `test:auth`, `test:setup`, `test:e2e`, `test:security`.
+- API: `npm test` runs the fast DB-free unit suite (what CI unit lanes, turbo, and pre-push run); `npm run test:smoke:db --workspace=@openpath/api` runs the PostgreSQL-backed HTTP/DB smoke suite; `npm run test:all --workspace=@openpath/api` runs every suite plus uncovered top-level test files. Focused, same workspace: `test:auth`, `test:setup`, `test:e2e`, `test:security`.
 - React SPA e2e: `npm run test:e2e:smoke`, then `npm run test:e2e`.
 - Linux agent contracts: `cd tests && bats *.bats`, `npm run test:installer:linux`, `npm run test:installer:apt`, `npm run test:student-policy:linux`.
 - Windows agent contracts: `npm run test:student-policy:windows`; broader Windows checks run through the suites under `windows/tests/`.

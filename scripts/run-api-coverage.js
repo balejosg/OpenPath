@@ -31,23 +31,27 @@ const testEnv = {
   DATABASE_URL: `postgres://${dbUser}:${dbPassword}@${dbHost}:${dbPort}/${dbName}`,
 };
 
-function collectTopLevelTestFiles(dirPath) {
-  return readdirSync(dirPath, { withFileTypes: true }).sort((left, right) =>
-    left.name.localeCompare(right.name, 'en')
-  );
+function collectTestFilesRecursive(dirPath, relativeDir) {
+  const files = [];
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    const entryRelative = `${relativeDir}/${entry.name}`;
+    const entryAbsolute = resolve(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectTestFilesRecursive(entryAbsolute, entryRelative));
+      continue;
+    }
+
+    if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+      files.push(entryRelative);
+    }
+  }
+
+  return files;
 }
 
-function collectCoverageTestFiles(packageJson) {
+function collectCoverageTestFiles() {
   const testsDir = resolve(API_DIR, 'tests');
-  const topLevelFiles = collectTopLevelTestFiles(testsDir)
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.test.ts'))
-    .map((entry) => `tests/${entry.name}`);
-
-  const scriptedFiles = Array.from(
-    new Set((packageJson.scripts?.test ?? '').match(/tests\/[^\s"]+?\.test\.ts/g) ?? [])
-  );
-
-  return Array.from(new Set([...topLevelFiles, ...scriptedFiles])).sort((left, right) =>
+  return collectTestFilesRecursive(testsDir, 'tests').sort((left, right) =>
     left.localeCompare(right, 'en')
   );
 }
@@ -151,7 +155,7 @@ try {
     PORT: testEnv.PORT ?? '3006',
     NODE_V8_COVERAGE: tempDirectory,
   };
-  const testFiles = collectCoverageTestFiles(packageJson);
+  const testFiles = collectCoverageTestFiles();
 
   rmSync(reportsDirectory, { recursive: true, force: true });
   mkdirSync(tempDirectory, { recursive: true });

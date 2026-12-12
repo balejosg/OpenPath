@@ -33,14 +33,6 @@ api/src/lib/setup-storage.ts
 api/src/lib/settings-storage.ts
 api/src/lib/utils.ts
 
-# API - Services
-api/src/services/classroom.service.ts
-api/src/services/request.service.ts
-api/src/services/groups.service.ts
-api/src/services/setup.service.ts
-api/src/services/user.service.ts
-api/src/services/schedule.service.ts
-
 # API - Database (schema files, tested implicitly)
 api/src/db/relations.ts
 api/src/db/schema.ts

@@ -9,6 +9,7 @@ import {
   chunkFiles,
   parseTestFileArgs,
 } from '../scripts/test-script-inventory.js';
+import { NAMED_TEST_SUITES } from '../scripts/test-suites.js';
 
 function createFixture(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'test-script-inventory-'));
@@ -56,6 +57,10 @@ void test('parseTestFileArgs recognizes both runner shapes and strips quotes', (
   assert.equal(parseTestFileArgs('NODE_ENV=test k6 run tests/load/load-test.js'), null);
   assert.equal(parseTestFileArgs('stryker run'), null);
   assert.equal(parseTestFileArgs('npm run test:schedules'), null);
+  assert.deepEqual(parseTestFileArgs('tsx scripts/run-node-test-suite.ts --suite unit'), [
+    ...(NAMED_TEST_SUITES.unit ?? []),
+  ]);
+  assert.equal(parseTestFileArgs('tsx scripts/run-node-test-suite.ts --suite unknown'), null);
 });
 
 void test('chunkFiles splits into fixed-size chunks preserving order', () => {
