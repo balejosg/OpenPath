@@ -2235,6 +2235,9 @@ function Invoke-OpenPathAgentSelfUpdate {
         try {
             if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
                 $pendingJournalRead = Read-OpenPathAgentUpdateJournal -Path $journalPath
+                if (-not $pendingJournalRead.Readable) {
+                    throw $pendingJournalRead.Detail
+                }
                 $pendingJournal = $pendingJournalRead.Journal
                 if ($pendingJournal -and [string]$pendingJournal.phase -ne 'committed' -and
                     (Test-OpenPathAgentUpdateCommitEvidence -Journal $pendingJournal)) {
