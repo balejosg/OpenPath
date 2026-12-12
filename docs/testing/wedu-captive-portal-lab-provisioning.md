@@ -132,13 +132,16 @@ Reboot-survival was verified on 2026-06-11 (healthcheck run 27342509146 green).
 The WEDU Gateway Healthcheck workflow (`wedu-gateway-healthcheck.yml`) runs
 hourly (cron `7 * * * *`) and as a blocking preflight inside
 `scripts/run-wedu-captive-portal-lab-ci.sh`. If the preflight fails, the full
-lab exits immediately with:
+lab exits immediately and names one of two causes:
 
-```
-dedicated resolver not answering: gateway preflight failed
-```
+- `gateway preflight could not take the WEDU lab lock`: the gateway was not
+  checked. The log line above it shows the lock path, its age and its owner. If
+  that run is still in progress, wait. If it has finished, the lock is stale:
+  confirm that its run ended, then remove the lock directory on the Proxmox host.
+- `gateway preflight failed`: the gateway did not pass. The line above it has the
+  failed check.
 
-To recover: run the WEDU Gateway Healthcheck workflow manually
+To recover a failed gateway: run the WEDU Gateway Healthcheck workflow manually
 (`workflow_dispatch`) to confirm the failure mode, then re-apply the netplan
 config and restart the units on VM 121:
 

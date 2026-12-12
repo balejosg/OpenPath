@@ -108,3 +108,138 @@ setup() {
   grep -q "OPENPATH_WEDU_CI_WINDOWS_BASE_SNAPSHOT: \${{ vars.OPENPATH_WEDU_CI_WINDOWS_BASE_SNAPSHOT || 'wedu-golden-20261116' }}" \
     "$PROJECT_DIR/.github/workflows/wedu-captive-portal-lab.yml"
 }
+
+################################################################################
+# Remote lock and gateway reset behaviour. These run the real functions with the
+# Proxmox calls replaced: a gateway reset that failed once (HTTP 500) ended
+# cleanup before it released the lab lock, and every later run was refused.
+################################################################################
+
+write_lab_harness() {
+    HARNESS="$BATS_TEST_TMPDIR/harness.sh"
+    {
+        echo 'set -euo pipefail'
+        awk '/^(fail|warn|log|require_guest_exec_success|reset_gateway_captive|cleanup|run_gateway_preflight)\(\) \{/,/^}/' "$SCRIPT"
+        cat <<'SH'
+sleep() { :; }
+stop_overlay_server() { :; }
+restore_windows_vm() { :; }
+openpath_wedu_release_remote_lock() { echo "LOCK RELEASED"; }
+# Answers one scripted guest-exec reply per call; the last one repeats.
+ssh_proxmox() {
+  local count
+  count="$(cat "$ARTIFACT_DIR/calls" 2>/dev/null || echo 0)"
+  count=$((count + 1))
+  echo "$count" > "$ARTIFACT_DIR/calls"
+  if [ "$count" -le "${FAILED_RESETS:-0}" ]; then
+    printf '{"exited":1,"exitcode":1,"err-data":"gateway mode request failed: reset failed: exit status 141\\n"}'
+  else
+    printf '{"exited":1,"exitcode":0,"out-data":"captive\\n"}'
+  fi
+}
+GATEWAY_VMID=0 WINDOWS_VMID=0 PROXMOX_HOST=none REMOTE_LOCK_DIR=none LOCK_OWNER=test
+SNAPSHOT_CREATED=0 RUNNER_SERVICES_STOPPED=0 VM_STARTED_BY_LAB=0 LOCK_ACQUIRED=1 CLEANUP_FAILED=0
+SH
+    } > "$HARNESS"
+    export ARTIFACT_DIR="$BATS_TEST_TMPDIR/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+}
+
+@test "WEDU lab cleanup releases the remote lock even when the gateway never returns to captive" {
+    write_lab_harness
+    printf 'trap cleanup EXIT\ntrue\n' >> "$HARNESS"
+
+    FAILED_RESETS=99 run bash "$HARNESS"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"LOCK RELEASED"* ]]
+    [[ "$output" == *"Gateway reset did not leave firewall in captive mode"* ]]
+    # The gateway's own error must be visible, not just the stale mode.
+    [[ "$output" == *"exit status 141"* ]]
+}
+
+@test "WEDU lab gateway reset retries a transient failure" {
+    write_lab_harness
+    printf 'trap cleanup EXIT\ntrue\n' >> "$HARNESS"
+
+    FAILED_RESETS=1 run bash "$HARNESS"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"LOCK RELEASED"* ]]
+    [ "$(cat "$ARTIFACT_DIR/calls")" -eq 2 ]
+}
+
+@test "WEDU lab stops before the diagnostic when the gateway reset keeps failing" {
+    write_lab_harness
+    printf 'reset_gateway_captive\necho DIAGNOSTIC RAN\n' >> "$HARNESS"
+
+    FAILED_RESETS=99 run bash "$HARNESS"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" != *"DIAGNOSTIC RAN"* ]]
+}
+
+@test "WEDU lab preflight tells a held lab lock apart from a broken gateway" {
+    write_lab_harness
+    export REPO_ROOT="$BATS_TEST_TMPDIR/repo"
+    mkdir -p "$REPO_ROOT/scripts"
+    echo run_gateway_preflight >> "$HARNESS"
+
+    echo 'exit 75' > "$REPO_ROOT/scripts/wedu-captive-portal-gateway-healthcheck.sh"
+    run bash "$HARNESS"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not take the WEDU lab lock"* ]]
+    [[ "$output" != *"VM 121"* ]]
+
+    echo 'exit 1' > "$REPO_ROOT/scripts/wedu-captive-portal-gateway-healthcheck.sh"
+    run bash "$HARNESS"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"gateway preflight failed"* ]]
+    [[ "$output" != *"could not take"* ]]
+
+    echo 'exit 0' > "$REPO_ROOT/scripts/wedu-captive-portal-gateway-healthcheck.sh"
+    run bash "$HARNESS"
+    [ "$status" -eq 0 ]
+}
+
+@test "WEDU gateway healthcheck exits 75 when it cannot take the lab lock" {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '#!/usr/bin/env bash\ncat >/dev/null\necho "WEDU lab lock is already held at /run/x" >&2\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/ssh"
+    chmod +x "$BATS_TEST_TMPDIR/bin/ssh"
+
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" OPENPATH_WEDU_CI_PROXMOX_HOST=none \
+        OPENPATH_WEDU_CI_ARTIFACT_DIR="$BATS_TEST_TMPDIR/artifacts" \
+        run bash "$PROJECT_DIR/scripts/wedu-captive-portal-gateway-healthcheck.sh"
+
+    [ "$status" -eq 75 ]
+    [[ "$output" == *"already held"* ]]
+}
+
+@test "WEDU gateway healthcheck retries a transient mode change failure" {
+    HARNESS="$BATS_TEST_TMPDIR/healthcheck.sh"
+    {
+        echo 'set -euo pipefail'
+        awk '/^set_gateway_mode\(\) \{/,/^}/' "$PROJECT_DIR/scripts/wedu-captive-portal-gateway-healthcheck.sh"
+        cat <<'SH'
+GATEWAY_URL=http://gateway
+sleep() { :; }
+gateway_exec() {
+  echo x >> "$CALLS"
+  [ "$(wc -l < "$CALLS")" -ge "$SUCCEED_AT" ] || return 1
+  echo captive
+}
+set_gateway_mode /lab/reset
+SH
+    } > "$HARNESS"
+
+    export CALLS="$BATS_TEST_TMPDIR/calls"
+    # Callers read the mode from stdout, so the retry warning must stay out of it.
+    SUCCEED_AT=2 run bash -c 'bash "$1" 2>/dev/null' _ "$HARNESS"
+    [ "$status" -eq 0 ]
+    [ "$output" = "captive" ]
+
+    rm -f "$CALLS"
+    SUCCEED_AT=99 run bash "$HARNESS"
+    [ "$status" -ne 0 ]
+    [ "$(wc -l < "$CALLS")" -eq 3 ]
+}

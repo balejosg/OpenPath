@@ -338,17 +338,28 @@ Remove-Item -LiteralPath 'C:\Windows\Temp\openpath-wedu-ci.zip' -Force -ErrorAct
 " >/dev/null || warn "Failed to clean temporary Windows checkout"
 }
 
+# cleanup() calls this before it releases the remote lock, so it must return
+# instead of exiting: an exit here leaves the lock behind and blocks every run.
 reset_gateway_captive() {
-  local mode
+  local attempt
+  local mode=""
   local output
-  # shellcheck disable=SC2016 # Bash variables must expand inside the gateway guest.
-  output="$(
-    ssh_proxmox qm guest exec "$GATEWAY_VMID" -- bash -lc \
-      'TOKEN=$(cat /opt/wedu-captive-portal/control-token); curl -fsS -H "X-Lab-Token: $TOKEN" http://10.77.0.1/lab/reset >/dev/null; cat /run/wedu-lab-firewall-mode'
-  )"
-  printf '%s' "$output" >"$ARTIFACT_DIR/gateway-reset.json"
-  mode="$(printf '%s' "$output" | require_guest_exec_success | tr -d '\r\n')"
-  [ "$mode" = "captive" ] || fail "Gateway reset did not leave firewall in captive mode: $mode"
+  for attempt in 1 2 3; do
+    # shellcheck disable=SC2016 # Bash variables must expand inside the gateway guest.
+    output="$(
+      ssh_proxmox qm guest exec "$GATEWAY_VMID" -- bash -lc \
+        'TOKEN=$(cat /opt/wedu-captive-portal/control-token); body=$(curl -sS --fail-with-body -H "X-Lab-Token: $TOKEN" http://10.77.0.1/lab/reset 2>&1) || { printf "gateway mode request failed: %s\n" "$body" >&2; exit 1; }; cat /run/wedu-lab-firewall-mode'
+    )" || output=""
+    printf '%s' "$output" >"$ARTIFACT_DIR/gateway-reset.json"
+    mode="$(printf '%s' "$output" | require_guest_exec_success | tr -d '\r\n')" || mode=""
+    if [ "$mode" = "captive" ]; then
+      return 0
+    fi
+    warn "Gateway reset attempt $attempt/3 did not reach captive mode (${mode:-request failed})"
+    [ "$attempt" -eq 3 ] || sleep 2
+  done
+  printf '::error::Gateway reset did not leave firewall in captive mode: %s\n' "${mode:-request failed}" >&2
+  return 1
 }
 
 install_gateway_portal_fixture() {
@@ -843,14 +854,22 @@ cleanup() {
 }
 
 run_gateway_preflight() {
+  local status=0
   log "preflight: verifying WEDU gateway dedicated resolver before acquiring lab lock"
-  if ! OPENPATH_WEDU_CI_PROXMOX_HOST="$PROXMOX_HOST" \
-       OPENPATH_WEDU_CI_GATEWAY_VMID="$GATEWAY_VMID" \
-       OPENPATH_WEDU_CI_LOCK_DIR="$REMOTE_LOCK_DIR" \
-       OPENPATH_WEDU_CI_ARTIFACT_DIR="$ARTIFACT_DIR/preflight-healthcheck" \
-       bash "$REPO_ROOT/scripts/wedu-captive-portal-gateway-healthcheck.sh"; then
-    fail "dedicated resolver not answering: gateway preflight failed -- run the WEDU Gateway Healthcheck workflow or see docs/testing/wedu-captive-portal-lab-provisioning.md to restore VM 121"
-  fi
+  OPENPATH_WEDU_CI_PROXMOX_HOST="$PROXMOX_HOST" \
+    OPENPATH_WEDU_CI_GATEWAY_VMID="$GATEWAY_VMID" \
+    OPENPATH_WEDU_CI_LOCK_DIR="$REMOTE_LOCK_DIR" \
+    OPENPATH_WEDU_CI_ARTIFACT_DIR="$ARTIFACT_DIR/preflight-healthcheck" \
+    bash "$REPO_ROOT/scripts/wedu-captive-portal-gateway-healthcheck.sh" || status=$?
+  case "$status" in
+    0) ;;
+    75)
+      fail "gateway preflight could not take the WEDU lab lock (owner above): another run holds it, or a finished run left it behind -- see docs/testing/wedu-captive-portal-lab-provisioning.md"
+      ;;
+    *)
+      fail "gateway preflight failed (cause above) -- run the WEDU Gateway Healthcheck workflow or see docs/testing/wedu-captive-portal-lab-provisioning.md to restore VM 121"
+      ;;
+  esac
   log "preflight: gateway resolver verified ok"
 }
 

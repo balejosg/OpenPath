@@ -68,7 +68,15 @@ read_gateway_mode() {
 
 set_gateway_mode() {
   local path="$1"
-  gateway_exec "TOKEN=\$(cat /opt/wedu-captive-portal/control-token); curl -fsS -H \"X-Lab-Token: \$TOKEN\" '$GATEWAY_URL$path' >/dev/null; cat /run/wedu-lab-firewall-mode"
+  local attempt
+  for attempt in 1 2 3; do
+    if gateway_exec "TOKEN=\$(cat /opt/wedu-captive-portal/control-token); body=\$(curl -sS --fail-with-body -H \"X-Lab-Token: \$TOKEN\" '$GATEWAY_URL$path' 2>&1) || { printf 'gateway mode request failed: %s\n' \"\$body\" >&2; exit 1; }; cat /run/wedu-lab-firewall-mode"; then
+      return 0
+    fi
+    printf '::warning::Gateway request %s failed (attempt %s/3)\n' "$path" "$attempt" >&2
+    [ "$attempt" -eq 3 ] || sleep 2
+  done
+  return 1
 }
 
 write_healthcheck_artifact() {
@@ -139,7 +147,8 @@ main() {
   done
 
   trap cleanup EXIT
-  openpath_wedu_acquire_remote_lock "$PROXMOX_HOST" "$REMOTE_LOCK_DIR" "$LOCK_OWNER" "healthcheck"
+  # 75 (EX_TEMPFAIL) tells callers that the gateway itself was never checked.
+  openpath_wedu_acquire_remote_lock "$PROXMOX_HOST" "$REMOTE_LOCK_DIR" "$LOCK_OWNER" "healthcheck" || exit 75
   wait_gateway_qga || fail "Gateway VM $GATEWAY_VMID QGA is not ready"
   gateway_exec 'systemctl is-active --quiet wedu-captive-portal && systemctl is-active --quiet dnsmasq && systemctl is-active --quiet wedu-lab-firewall && systemctl is-active --quiet wedu-lab-network'
   gateway_exec "ip -4 addr show | grep -q '10\\.77\\.0\\.1/24'"
