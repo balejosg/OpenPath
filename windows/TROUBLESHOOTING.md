@@ -338,6 +338,20 @@ journal. Inspect state files under
 central recovery operation. A `committed` config field without a corresponding
 validated journal is not proof of a successful transition.
 
+The single owner of the AppControl posture is
+`lib/internal/AppControl.Posture.ps1` (`Get-OpenPathAppControlIntent` and
+`Get-OpenPathAppControlPosture`). It applies one default set to
+`data\config.json`: a missing `enableNonAdminAppControl` means the boundary is
+required, and an absent `appControlProfile` or `nonAdminAppControlMode` means
+`ManagedBrowserCompatibility` / `Enforced`. The reason-code texts live in that
+leaf. `appControlCommitState` and `activeAppControlProfile` have one writer,
+`Set-OpenPathAppControlCommittedConfig`; `status` only reports the posture. In
+`OpenPath.ps1 status`, `AppControl healthy` is the posture verdict, so an
+uncommitted or profile-mismatched boundary is not healthy even when the local
+policy observation is clean, and `AppControl reason codes` includes
+`appcontrol_uncommitted` and `appcontrol_profile_mismatch`. `AppControl health
+required` is false only when the config explicitly disables the boundary.
+
 AppLocker policy is applied only when the managed browser boundary is enabled. To inspect the current policy:
 
 ```powershell

@@ -394,6 +394,11 @@ Uses `Get-Content -Raw` extensively.
 
 **Ordering assertions in this test are especially fragile:** `$content.IndexOf('A') | Should -BeLessThan $content.IndexOf('B')` fails if either string moves past the other, even within the same logical function. Do not reorder code blocks in guarded files without checking for `IndexOf` ordering asserts first.
 
+AppControl repair coverage in this file is behavioral: tests substitute
+`Set-OpenPathAppControlCommittedConfig` and assert the posture/writer calls. The
+file no longer pins AppControl source-text needles; the posture leaf owns those
+strings.
+
 ### windows/tests/Windows.EndpointLocks.Tests.ps1
 
 Drives `windows/lib/internal/EndpointLocks.ps1` with real named mutexes and runspaces, and parses production sources with the PowerShell AST.
@@ -428,15 +433,33 @@ Uses `Get-Content -Raw` for snapshot capture and restore contracts.
 | `windows/lib/internal/DNS.Acrylic.Service.ps1` | Snapshot path, `Save-OpenPathOriginalDnsSnapshot` built on `New-OpenPathOriginalDnsSnapshot`, and the `Restore-OriginalDNS` wrapper body (`Invoke-OpenPathOriginalDnsRestore`, `-FallbackResetAllOnFailure`), which must stay directly before `Restore-OpenPathCaptivePortalDNS` | Keep the wrapper names and their position; the restore rule itself lives in the leaf.                                                                   |
 | `windows/lib/internal/DNS.AdapterSnapshot.ps1` | Snapshot capture contract (`version = 3`, `Gateway`, `Origin`, registry `NameServer`/`DhcpNameServer`, `networkFingerprint`), the `Get-OpenPathDnsNetworkFingerprint` body ending before `ConvertFrom-OpenPathDnsNameServerValue`, and the restore matching order                | Update the needles together with the capture fields or the restore rule. Behaviour is covered by `windows/tests/Windows.DNS.AdapterSnapshot.Tests.ps1`. |
 
+### windows/tests/Windows.AppControl.Posture.Tests.ps1
+
+Loads `windows/lib/internal/AppControl.Posture.ps1` by dot-source for the
+intent/posture matrix, imports `windows/lib/AppControl.psm1` for the commit
+writer, and parses `windows/lib/AppControl.psm1` with the PowerShell AST.
+
+| Source files read                             | Needle kinds                                                                                                                                                                                    | Before renaming or editing                                                                  |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `windows/lib/internal/AppControl.Posture.ps1` | Function names, intent defaults, reason-code texts, profile/commit rules, observation argument forwarding                                                                                       | Update the matrix and text table with the leaf in the same change.                          |
+| `windows/lib/AppControl.psm1`                 | AST walk of `Get-OpenPathNonAdminAppControlHealth`: the strings passed to `$addReasonCode` and the strings in `ReasonCodes = @(...)` initializers must equal the reason-code text table exactly | Add the text row and the leaf table entry together; the guard fails on a code without text. |
+| `windows/lib/AppControl.psm1`                 | Exported `Set-OpenPathAppControlCommittedConfig`, transaction-mode commit, adoption lock, pending-recovery refusal, intent check, readback and in-memory mirror                                 | Keep the writer exported and the lock/recovery/readback contract.                           |
+| `windows/lib/internal/AppControl.Posture.ps1` | Reason-code wire format for every issue row and the posture-only codes                                                                                                                          | Use the underscore form accepted by the health report filter (`^[a-z][a-z0-9_]{2,63}$`).    |
+
 ### windows/tests/Windows.Cli.Tests.ps1
 
 Uses `Get-Content -Raw`.
 
-| Source files read                              | Needle kinds                                                                                                                                                                                                                                                                                                   | Before renaming or editing                                                                                             |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `windows/OpenPath.ps1`                         | Canonical verbs, disable/suspend calls (`Restore-OriginalDNS`), enable/egress-floor ordering, the `'disable'` / `'help'` slice boundaries, and the status verdict wiring (`Get-OpenPathEndpointModeState`, `Get-OpenPathEndpointHealthFindings`, `Resolve-OpenPathEndpointHealthStatus`, `ModeReportedStatus`) | Keep the `'disable'` block before `'help'` or update the slice boundaries; keep the status verdict on the shared rule. |
-| `windows/lib/internal/DNS.Acrylic.Service.ps1` | The suspend path must call `Restore-OriginalDNS`, whose body calls `Invoke-OpenPathOriginalDnsRestore`                                                                                                                                                                                                         | Update both needles if the restore wrapper is renamed.                                                                 |
-| `windows/lib/internal/DNS.AdapterSnapshot.ps1` | `Invoke-OpenPathOriginalDnsRestore` ends with the `Reset-OpenPathDnsLoopbackResolverAddresses` sweep                                                                                                                                                                                                           | Update the needle if the leaf restore or its loopback sweep is renamed.                                                |
+| Source files read      | Needle kinds                                                                                                                                                                                                                                                                                                   | Before renaming or editing                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `windows/OpenPath.ps1` | Canonical verbs, disable/suspend calls (`Restore-OriginalDNS`), enable/egress-floor ordering, the `'disable'` / `'help'` slice boundaries, and the status verdict wiring (`Get-OpenPathEndpointModeState`, `Get-OpenPathEndpointHealthFindings`, `Resolve-OpenPathEndpointHealthStatus`, `ModeReportedStatus`) | Keep the `'disable'` block before `'help'` or update the slice boundaries; keep the status verdict on the shared rule. |
+
+The status AppControl wiring is `Get-OpenPathAppControlPosture`; the test
+harness loads the posture leaf and stubs only
+`Get-OpenPathNonAdminAppControlHealth`. Do not reintroduce
+`requiredBoundaryHealthy` or `Get-OpenPathAppControlHealthFromConfig`.
+| `windows/lib/internal/DNS.Acrylic.Service.ps1` | The suspend path must call `Restore-OriginalDNS`, whose body calls `Invoke-OpenPathOriginalDnsRestore` | Update both needles if the restore wrapper is renamed. |
+| `windows/lib/internal/DNS.AdapterSnapshot.ps1` | `Invoke-OpenPathOriginalDnsRestore` ends with the `Reset-OpenPathDnsLoopbackResolverAddresses` sweep | Update the needle if the leaf restore or its loopback sweep is renamed. |
 
 ### windows/tests/Windows.Installer.Cleanup.Tests.ps1 (reversion wrappers)
 
