@@ -16,6 +16,7 @@ import { Builder, By, WebDriver } from 'selenium-webdriver';
 import * as firefox from 'selenium-webdriver/firefox';
 import * as path from 'path';
 import * as assert from 'assert';
+import { installFirefoxExtension } from './firefox-extension-install';
 import { allowFirefoxExtensionPageNavigation } from './student-policy-env';
 
 // Extension path (built .xpi or directory)
@@ -30,9 +31,6 @@ let driver: WebDriver | null = null;
 async function setup(): Promise<void> {
   const options = new firefox.Options();
 
-  // Add the extension
-  options.addExtensions(EXTENSION_PATH);
-
   // Set preferences for testing
   options.setPreference('dom.webnotifications.enabled', true);
   options.setPreference('network.dns.disablePrefetch', true);
@@ -46,6 +44,9 @@ async function setup(): Promise<void> {
   driver = await new Builder().forBrowser('firefox').setFirefoxOptions(options).build();
 
   await driver.manage().setTimeouts({ implicit: 10000 });
+
+  // The local build is unsigned, so it can only be loaded as a temporary add-on.
+  await installFirefoxExtension(driver, EXTENSION_PATH, { permanent: false });
 }
 
 async function teardown(): Promise<void> {

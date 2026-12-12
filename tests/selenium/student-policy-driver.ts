@@ -4,6 +4,7 @@ import { promises as dnsPromises } from 'node:dns';
 import { Builder, By, until, type WebDriver, type WebElement } from 'selenium-webdriver';
 import * as firefox from 'selenium-webdriver/firefox';
 
+import { installFirefoxExtension } from './firefox-extension-install';
 import { waitForFirefoxExtensionUuid } from './firefox-extension-uuid';
 import {
   allowFirefoxExtensionPageNavigation,
@@ -178,9 +179,6 @@ export class StudentPolicyDriver implements StudentPolicyDriverState {
     await ensureDirectory(this.diagnosticsDir);
 
     const options = new firefox.Options();
-    if (!shouldSkipBundledExtension()) {
-      options.addExtensions(this.extensionPath);
-    }
     if (this.firefoxBinaryPath !== undefined) {
       options.setBinary(this.firefoxBinaryPath);
     }
@@ -206,6 +204,9 @@ export class StudentPolicyDriver implements StudentPolicyDriverState {
     await this.driver
       .manage()
       .setTimeouts({ implicit: 2_000, pageLoad: DEFAULT_BLOCKED_TIMEOUT_MS, script: 15_000 });
+    if (!shouldSkipBundledExtension()) {
+      await installFirefoxExtension(this.driver, this.extensionPath, { permanent: true });
+    }
 
     const capabilities = await this.driver.getCapabilities();
     const profileDir = capabilities.get('moz:profile') as string | undefined;
