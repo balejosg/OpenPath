@@ -15,7 +15,6 @@ const COMMON_BUILD_FILES = [
   'VERSION',
   'package.json',
   'package-lock.json',
-  'patches/multimatch+6.0.0.patch',
   'tsconfig.base.json',
   'turbo.json',
   '.github/actions/build-workspaces/action.yml',
