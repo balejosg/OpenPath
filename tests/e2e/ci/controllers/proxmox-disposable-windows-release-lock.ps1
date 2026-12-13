@@ -6,7 +6,8 @@
     behind, blocking the next scenario until the TTL expires.  Two modes are
     supported:
 
-    - Default: release only lock entries whose owner belongs to this
+    - Default: kill this run/attempt's surviving controller, stop the VM whose
+      lock it holds, then release only lock entries whose owner belongs to this
       run/attempt.  The release step runs with `if: cancelled()`, and another
       run's lock is left untouched.
     - `-ReclaimFinishedOwners`: read the current lock owner and reclaim it only
@@ -64,6 +65,14 @@ try {
         $result = Invoke-OpenPathProxmoxLabStaleLockReclaim -Config $config -Transport $transport -IsRunActive $isRunActive -CurrentRunId $RunId -CurrentRunAttempt $RunAttempt
         Write-Output $result
         exit 0
+    }
+    foreach ($orphan in @(Select-OpenPathProxmoxLabRunProcess -Process @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue) -RunId $RunId -RunAttempt $RunAttempt)) {
+        try { $orphan.Kill($true) } catch {}
+    }
+    $vmResults = @(Stop-OpenPathProxmoxLabOwnedVm -Config $config -Transport $transport -RunId $RunId -RunAttempt $RunAttempt)
+    if ($vmResults.Count -gt 0) { Write-Output ("vm=" + ($vmResults -join ',')) }
+    foreach ($failure in @($vmResults | Where-Object { $_ -like 'stop-failed:*' })) {
+        Write-Output "::warning::Lab VM $($failure.Split(':')[1]) may still be running after the cancelled run."
     }
     $released = @(Invoke-OpenPathProxmoxLabLockRelease -Config $config -Transport $transport -RunId $RunId -RunAttempt $RunAttempt)
     if ($released.Count -gt 0) {

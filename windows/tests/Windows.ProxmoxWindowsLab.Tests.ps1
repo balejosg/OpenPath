@@ -396,6 +396,69 @@ function Write-OpenPathLabTestConfigFile {
         $released | Should -Be @('win11-pro-existing')
     }
 
+    Context 'stopping the VM of a cancelled run' {
+        BeforeEach {
+            $script:CancelConfig = [pscustomobject]@{
+                lockFile  = '/run/openpath-desktop-survival.lock'
+                scenarios = [pscustomobject]@{
+                    'win11-pro-existing'    = [pscustomobject]@{ vmid = 110 }
+                    'win11-edu-profileless' = [pscustomobject]@{ vmid = 111 }
+                }
+            }
+            $script:CancelLockOwner = '4242/2/win11-pro-existing'
+            $script:CancelVmStatus = 'stopped'
+            $script:CancelCalls = [System.Collections.Generic.List[string]]::new()
+            $script:CancelTransport = @{
+                UpdateLockHeartbeat = { param($LockFile, $Owner) $null = $LockFile; [string]$Owner -eq $script:CancelLockOwner }
+                StopVm              = { param($Vmid) $script:CancelCalls.Add("StopVm:$Vmid") }
+                GetVmStatus         = { param($Vmid) $null = $Vmid; $script:CancelVmStatus }
+            }
+        }
+
+        It 'stops only the VM of the scenario whose lock the run holds' {
+            $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2)
+            $result | Should -Be @('stopped:110')
+            @($script:CancelCalls) | Should -Be @('StopVm:110')
+        }
+
+        It 'never stops a VM while another run, attempt or nobody holds the lock' -TestCases @(
+            @{ Owner = '9999/1/win11-pro-existing' }
+            @{ Owner = '4242/1/win11-pro-existing' }
+            @{ Owner = 'manual/lab' }
+            @{ Owner = '' }
+        ) {
+            param($Owner)
+            $script:CancelLockOwner = $Owner
+            $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2)
+            $result.Count | Should -Be 0
+            $script:CancelCalls.Count | Should -Be 0
+        }
+
+        It 'reports a VM that is still running after the stop' {
+            $script:CancelVmStatus = 'running'
+            $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2)
+            $result | Should -Be @('stop-failed:110')
+        }
+
+        It 'reports a transport failure instead of throwing, so the lock is still released' {
+            $script:CancelTransport.StopVm = { param($Vmid) $null = $Vmid; throw 'ssh-failed' }
+            $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2)
+            $result | Should -Be @('stop-failed:110')
+        }
+
+        It 'selects only the PowerShell processes of the cancelled attempt' {
+            $processes = @(
+                [pscustomobject]@{ Id = 11; CommandLine = 'pwsh -File controller.ps1 -Mode Prepare -RunId 4242 -RunAttempt 2 -ScenarioId win11-pro-existing' }
+                [pscustomobject]@{ Id = 12; CommandLine = 'pwsh -File controller.ps1 -Mode Prepare -RunId 4242 -RunAttempt 21 -ScenarioId win11-pro-existing' }
+                [pscustomobject]@{ Id = 13; CommandLine = 'pwsh -File controller.ps1 -Mode Prepare -RunId 42420 -RunAttempt 2 -ScenarioId win11-pro-existing' }
+                [pscustomobject]@{ Id = 14; CommandLine = $null }
+                [pscustomobject]@{ Id = $PID; CommandLine = 'pwsh -RunId 4242 -RunAttempt 2' }
+            )
+            $selected = @(Select-OpenPathProxmoxLabRunProcess -Process $processes -RunId '4242' -RunAttempt 2)
+            @($selected.Id) | Should -Be @(11)
+        }
+    }
+
     It 'reclaims a lock from a finished run through compare-and-delete release' {
         $config = [pscustomobject]@{ lockFile = '/run/openpath-desktop-survival.lock' }
         $script:ReclaimReleasedOwners = [System.Collections.Generic.List[string]]::new()

@@ -126,6 +126,10 @@ with `proxmox-lab-lock.ps1`; see
 A cancelled workflow run releases its lab lock through
 `proxmox-disposable-windows-release-lock.ps1`, which only releases lock owners
 that belong to the current run/attempt and never touches another run's lock.
+Before releasing, it kills the controller that outlives the cancelled step and
+stops the VM whose lock the run holds, because a cancelled run never reaches
+its cleanup phase. A cancellation that lands between two phases finds no lock
+held and leaves the VM running until the next scenario that uses it.
 The lock is a remote directory (`lockFile`, for example
 `/run/openpath-desktop-survival.lock`) whose `created` and `owner` files are
 written per phase by `EnsureLock`; a lock whose `created` timestamp is older

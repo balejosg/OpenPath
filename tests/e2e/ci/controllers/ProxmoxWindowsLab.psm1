@@ -1376,6 +1376,66 @@ function Get-OpenPathLabGuestBootId {
     return $bootId
 }
 
+function Select-OpenPathProxmoxLabRunProcess {
+    <#
+    .SYNOPSIS
+        Selects the local phase and controller processes of one run attempt.
+    .DESCRIPTION
+        Cancelling a workflow step kills the suite but not the phase it
+        launched; that controller keeps driving the VM until the job ends.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Process,
+        [Parameter(Mandatory = $true)][string]$RunId,
+        [Parameter(Mandatory = $true)][int]$RunAttempt
+    )
+    $pattern = '\s-RunId\s+' + [regex]::Escape($RunId) + '\s+-RunAttempt\s+' + $RunAttempt + '(\s|$)'
+    return @($Process | Where-Object { $_.Id -ne $PID -and [string]$_.CommandLine -match $pattern })
+}
+
+function Stop-OpenPathProxmoxLabOwnedVm {
+    <#
+    .SYNOPSIS
+        Stops the lab VM of the scenario whose lock the given run attempt holds.
+    .DESCRIPTION
+        A cancelled run never reaches its cleanup phase, so its VM would keep
+        running with OpenPath installed.  Call this before releasing the lock:
+        renewing the heartbeat proves ownership and keeps the lock live, so
+        another run's VM is never stopped.  The disk is left as is because the
+        next prepare phase rolls it back.  Failures are reported, not thrown.
+    .OUTPUTS
+        'stopped:<vmid>' or 'stop-failed:<vmid>' for each owned scenario.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Config,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][string]$RunId,
+        [Parameter(Mandatory = $true)][int]$RunAttempt
+    )
+    $lockFile = [string](Get-OpenPathLabField -InputObject $Config -Name 'lockFile')
+    $scenarios = Get-OpenPathLabField -InputObject $Config -Name 'scenarios'
+    $results = @()
+    foreach ($property in @($scenarios.PSObject.Properties)) {
+        $owned = $false
+        try { $owned = [bool](& $Transport.UpdateLockHeartbeat $lockFile "$RunId/$RunAttempt/$([string]$property.Name)") }
+        catch {}
+        if (-not $owned) { continue }
+        $vmid = [int](Get-OpenPathLabField -InputObject $property.Value -Name 'vmid')
+        $status = 'unknown'
+        try {
+            # Stop without checking first: a start still in flight on the host
+            # reports 'stopped', while the stop waits for it to finish.
+            & $Transport.StopVm $vmid | Out-Null
+            $status = [string](& $Transport.GetVmStatus $vmid)
+        }
+        catch {}
+        $results += if ($status -eq 'stopped') { "stopped:$vmid" } else { "stop-failed:$vmid" }
+    }
+    return @($results)
+}
+
 function Invoke-OpenPathProxmoxLabLockRelease {
     <#
     .SYNOPSIS
@@ -1707,4 +1767,4 @@ test -s "$dump"
     return $transport
 }
 
-Export-ModuleMember -Function Read-OpenPathProxmoxLabConfig, Invoke-OpenPathProxmoxControllerPhase, New-OpenPathProxmoxLabTransport, Test-OpenPathLabBlockedErrorCode, Invoke-OpenPathProxmoxLabLockRelease, Invoke-OpenPathProxmoxLabStaleLockReclaim, Get-OpenPathFirstVisitReportVerdict, Get-OpenPathFirstVisitMetrics, Get-OpenPathFirstVisitHarnessSourcePath, Get-OpenPathFirstVisitSettings, Get-OpenPathFirstVisitCapabilityArgument, Get-OpenPathFirstVisitBuildCapabilities, ConvertTo-OpenPathFirstVisitSceneStartedIso
+Export-ModuleMember -Function Read-OpenPathProxmoxLabConfig, Invoke-OpenPathProxmoxControllerPhase, New-OpenPathProxmoxLabTransport, Test-OpenPathLabBlockedErrorCode, Select-OpenPathProxmoxLabRunProcess, Stop-OpenPathProxmoxLabOwnedVm, Invoke-OpenPathProxmoxLabLockRelease, Invoke-OpenPathProxmoxLabStaleLockReclaim, Get-OpenPathFirstVisitReportVerdict, Get-OpenPathFirstVisitMetrics, Get-OpenPathFirstVisitHarnessSourcePath, Get-OpenPathFirstVisitSettings, Get-OpenPathFirstVisitCapabilityArgument, Get-OpenPathFirstVisitBuildCapabilities, ConvertTo-OpenPathFirstVisitSceneStartedIso

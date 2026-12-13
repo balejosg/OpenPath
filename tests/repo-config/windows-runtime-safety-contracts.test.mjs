@@ -85,6 +85,13 @@ test('cancelled desktop-survival runs release only their own lab lock', () => {
   const module = read('tests/e2e/ci/controllers/ProxmoxWindowsLab.psm1');
   assert.match(module, /function Invoke-OpenPathProxmoxLabLockRelease/);
   assert.match(module, /ReleaseLock \$lockFile \$owner/);
+
+  // Order matters: a surviving controller could restart the VM after the stop,
+  // and stopping after the release could hit another run's VM.
+  const kill = release.indexOf('Select-OpenPathProxmoxLabRunProcess');
+  const stop = release.indexOf('Stop-OpenPathProxmoxLabOwnedVm');
+  const unlock = release.indexOf('Invoke-OpenPathProxmoxLabLockRelease');
+  assert.ok(kill !== -1 && kill < stop && stop < unlock);
 });
 
 test('desktop-survival reclaims locks only from finished runs', () => {
