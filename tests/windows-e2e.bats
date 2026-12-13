@@ -534,7 +534,7 @@ load 'test_helper'
     run grep -nF 'Stop-OpenPathRootedProcess' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF '$_.Path.StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
+    run grep -nF '([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
     [ "$status" -eq 0 ]
 
     run grep -nF '$_.CommandLine -like "*$OpenPathRoot*"' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
