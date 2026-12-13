@@ -72,7 +72,17 @@ public static class OpenPathAbandonedMutexHolder {
 }
 '@
                 }
+                # Windows destroys a named mutex when its last handle closes. The holder
+                # drops its own, so a garbage collection before the cycle opens the mutex
+                # would remove it and the cycle would get a new one that nobody abandoned.
+                # This handle keeps it alive; the caller disposes it.
+                $keepAlive = [System.Threading.Mutex]::new($false, $Name)
                 [OpenPathAbandonedMutexHolder]::HoldAndExit($Name)
+
+                # Make the collection that used to lose the mutex happen every time.
+                [System.GC]::Collect()
+                [System.GC]::WaitForPendingFinalizers()
+                return $keepAlive
             }
 
             InModuleScope Update.Runtime {
@@ -218,20 +228,24 @@ public static class OpenPathAbandonedMutexHolder {
         }
 
         It "logs an abandoned lock and continues" {
-            Start-AbandonedCycleMutexHolder -Name $script:cycleLockName
-
-            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
-                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
-                [pscustomobject]@{
-                    ExitCode      = $exitCode
-                    DownloadCalls = $script:cycleState.DownloadCalls
-                    Logs          = @($script:cycleState.Logs)
+            $keepAlive = Start-AbandonedCycleMutexHolder -Name $script:cycleLockName
+            try {
+                $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                    $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                    [pscustomobject]@{
+                        ExitCode      = $exitCode
+                        DownloadCalls = $script:cycleState.DownloadCalls
+                        Logs          = @($script:cycleState.Logs)
+                    }
                 }
-            }
 
-            $observed.ExitCode | Should -Be 0
-            $observed.DownloadCalls | Should -Be 1
-            ($observed.Logs -join "`n") | Should -Match 'OpenPath update lock was abandoned by a previous process - continuing'
+                $observed.ExitCode | Should -Be 0
+                $observed.DownloadCalls | Should -Be 1
+                ($observed.Logs -join "`n") | Should -Match 'OpenPath update lock was abandoned by a previous process - continuing'
+            }
+            finally {
+                $keepAlive.Dispose()
+            }
         }
 
         It "treats access denied as busy" {
