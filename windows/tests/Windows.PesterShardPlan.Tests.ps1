@@ -17,10 +17,13 @@ Describe 'Windows Pester shard plan' {
         $plan.ExcludeTag | Should -BeNullOrEmpty
     }
 
-    It 'splits the measured AppControl partitions over shards 1-4 and the rest over the remainder with ShardCount 6' {
+    It 'splits the measured AppControl partitions over shards 1-4 and the rest over the remainder with ShardCount <ShardCount>' -ForEach @(
+        @{ ShardCount = 6 }
+        @{ ShardCount = 8 }
+    ) {
         $plans = @(
-            1..6 | ForEach-Object {
-                Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex $_ -ShardCount 6
+            1..$ShardCount | ForEach-Object {
+                Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex $_ -ShardCount $ShardCount
             }
         )
         $expectedTags = @(
@@ -35,12 +38,12 @@ Describe 'Windows Pester shard plan' {
             $plans[$shard - 1].ExcludeTag | Should -BeNullOrEmpty
         }
 
-        for ($shard = 5; $shard -le 6; $shard++) {
+        for ($shard = 5; $shard -le $ShardCount; $shard++) {
             $plans[$shard - 1].Tag | Should -BeNullOrEmpty
             $plans[$shard - 1].ExcludeTag | Should -BeNullOrEmpty
         }
 
-        $remainder = @($plans[4].SuitePaths) + @($plans[5].SuitePaths)
+        $remainder = @($plans[4..($ShardCount - 1)] | ForEach-Object { $_.SuitePaths })
         $remainder.Count | Should -Be 41
         @($remainder | Sort-Object -Unique).Count | Should -Be 41
         foreach ($path in $remainingPaths) {

@@ -277,7 +277,12 @@ test('required Windows CI runs Pester in an untracked child host without success
     '-ShardIndex ${{ matrix.shard }}',
     'ci.yml should pass ShardIndex'
   );
-  assertAnyStepRunIncludes(windowsHostedJob, '-ShardCount 6', 'ci.yml should pass ShardCount 6');
+  assertAnyStepRunIncludes(windowsHostedJob, '-ShardCount 8', 'ci.yml should pass ShardCount 8');
+  assert.equal(
+    windowsHostedJob.name,
+    'Windows Agent Tests (Pester, hosted, shard ${{ matrix.shard }}/8)',
+    'the hosted job name should report the real shard count'
+  );
   assert.deepEqual(
     windowsJob.strategy?.matrix?.shard,
     [1, 2, 3, 4, 5, 6],
@@ -285,8 +290,8 @@ test('required Windows CI runs Pester in an untracked child host without success
   );
   assert.deepEqual(
     windowsHostedJob.strategy?.matrix?.shard,
-    [1, 2, 3, 4, 5, 6],
-    'hosted gate should cover six deterministic shards'
+    [1, 2, 3, 4, 5, 6, 7, 8],
+    'hosted gate should cover eight deterministic shards'
   );
   assertAnyStepRunIncludes(
     windowsJob,

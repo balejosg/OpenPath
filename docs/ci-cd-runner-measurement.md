@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath CI/E2E timing, artifact evidence, and controlled runner follow-up
-> Last verified: 2026-12-12
+> Last verified: 2026-12-13
 > Source of truth: `docs/ci-cd-runner-measurement.md`
 
 Use this runbook when continuing CI optimization work. It replaces temporary
@@ -395,6 +395,24 @@ Expected from a replay of the December queue: `CI` at `11m` / `13m`, `E2E Tests`
 at `29m` / `36m`, and the runner Pester verdict at `58m` / `68m`, about what it
 took before. Measure again after about ten Windows pushes. The change failed if
 the `CI` median stays above `15m`.
+
+## Hosted Pester with eight shards (2026-12-13)
+
+With the runner lane outside `CI Success`, hosted shards 5 and 6 set the length
+of `CI`. In runs `49083312471`, `49021700520` and `49008179892` it took
+`12m`-`13m`, the slower of the two shards finished last each time, and every
+other job was done by `6m`. Shards 1-4 took about `1m30s`: each runs one
+AppControl partition, while shards 5 and 6 shared the other 74 files.
+
+Change: `ci.yml` runs eight hosted shards, so four of them share those files. A
+replay of the per-file times from run `49083312471` puts the slowest at about
+`7m`, for a `CI` of about `8m`. The runner lane keeps six shards: it runs one at
+a time, so two more would only add job setup.
+
+The same change removes about 150 s of waiting from four tests:
+`Windows.ProxmoxWindowsLab` slept through simulated reboots (80 s, two tests),
+`Windows.FirstVisitLane` waited out a 45 s measurement that asserted nothing, and
+`Windows.Common.Mocked` sent DNS probes without a mock (24 s).
 
 ## Remaining Optimization Questions
 

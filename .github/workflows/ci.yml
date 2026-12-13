@@ -154,9 +154,10 @@ jobs:
   # ============================================
   # The same isolated Pester shards also run on the pinned self-hosted runner in
   # windows-runner-pester.yml. That lane is not a CI Success input: it has one
-  # machine and takes about an hour.
+  # machine and takes about an hour. It keeps six shards; hosted runners are
+  # parallel, so eight shards here split the slow remainder suites four ways.
   test-windows-hosted:
-    name: Windows Agent Tests (Pester, hosted, shard ${{ matrix.shard }}/6)
+    name: Windows Agent Tests (Pester, hosted, shard ${{ matrix.shard }}/8)
     runs-on: windows-2025
     timeout-minutes: 20
     needs: detect-relevant-changes
@@ -166,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout code
@@ -188,7 +189,7 @@ jobs:
             -TimeoutSeconds 840 `
             -FileTimeoutSeconds 360 `
             -ShardIndex ${{ matrix.shard }} `
-            -ShardCount 6
+            -ShardCount 8
 
       - name: Parse Windows PowerShell sources with PowerShell 7
         shell: pwsh

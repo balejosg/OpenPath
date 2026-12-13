@@ -525,6 +525,11 @@ function Write-OpenPathLabTestConfigFile {
     }
 
     It 'captures console and guest diagnostics when a session never arrives' {
+        # The controller waits for real between polls and after a reboot. Run those
+        # waits on a virtual clock that only Start-Sleep advances.
+        $script:LabClock = [datetime]'2026-01-01T00:00:00'
+        Mock Get-Date { $script:LabClock } -ModuleName ProxmoxWindowsLab
+        Mock Start-Sleep { $script:LabClock = $script:LabClock.AddSeconds($Seconds) } -ModuleName ProxmoxWindowsLab
         $artifacts = New-OpenPathLabTestArtifacts -Root $TestDrive
         $payload = New-OpenPathLabTestPayload -ArtifactsRoot $TestDrive -TemplatePath $artifacts.Template -PersonalizedExePath $artifacts.Personalized -Phase 'observe'
         $script:LabState.HarnessResponses = @{
@@ -773,6 +778,11 @@ function Write-OpenPathLabTestConfigFile {
     }
 
     It 'acceptance mode runs the matrix step sequence and emits release-eligible evidence' {
+        # The controller waits for real between polls and after a reboot. Run those
+        # waits on a virtual clock that only Start-Sleep advances.
+        $script:LabClock = [datetime]'2026-01-01T00:00:00'
+        Mock Get-Date { $script:LabClock } -ModuleName ProxmoxWindowsLab
+        Mock Start-Sleep { $script:LabClock = $script:LabClock.AddSeconds($Seconds) } -ModuleName ProxmoxWindowsLab
         $artifacts = New-OpenPathLabTestArtifacts -Root $TestDrive
         $harnessSource = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\desktop-survival\Invoke-OpenPathDesktopSurvivalGuest.ps1')).Path
         $harnessHash = (Get-FileHash -LiteralPath $harnessSource -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -848,6 +858,8 @@ function Write-OpenPathLabTestConfigFile {
         foreach ($name in @('preRebootAdminDesktop', 'firstStudentInteractiveLogon', 'preRebootStudentBoundary', 'loginScreenAfterReboot', 'postRebootAdminDesktop', 'postRebootStudentDesktop', 'postRebootStudentBoundary', 'uninstallOrRollback', 'cleanup')) {
             $cleanup.scenario.observations.$name | Should -Be 'passed'
         }
+        # Five reboots with a 10 s stable window each, plus 20 s at the login screen.
+        ($script:LabClock - [datetime]'2026-01-01T00:00:00').TotalSeconds | Should -BeGreaterOrEqual 70
         $calls = $script:LabState.Calls
         $calls.Contains('PublishArtifact:Invoke-OpenPathDesktopSurvivalGuest.ps1') | Should -BeTrue
         foreach ($key in @('prepare/install', 'observe/admin-verify', 'observe/student-verify', 'observe/boundary-arm', 'observe/boundary-collect', 'afterReboot/login-screen', 'afterReboot/admin-verify', 'afterReboot/student-verify', 'afterReboot/boundary-arm', 'afterReboot/boundary-collect', 'cleanup/uninstall', 'cleanup/verify-clean')) {

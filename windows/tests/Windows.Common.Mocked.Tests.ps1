@@ -303,6 +303,8 @@ download.mozilla.org/firefox/releases
             Mock Get-OpenPathCaptivePortalOriginalDnsCandidates { @() } -ModuleName Common
             Mock Get-OpenPathCaptivePortalDhcpServerCandidates { @() } -ModuleName Common
             Mock Get-OpenPathCaptivePortalConfiguredUpstreamCandidates { @() } -ModuleName Common
+            # A probe that no test mocks must fail at once, never query the network.
+            Mock Resolve-DnsName { throw 'unmocked DNS probe' } -ModuleName Common
         }
 
         It "Prefers the DHCP-offered DNS (registry DhcpNameServer) that resolves the declared portal domain" {
