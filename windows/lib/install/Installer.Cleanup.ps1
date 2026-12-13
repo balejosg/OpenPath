@@ -199,11 +199,11 @@ function Stop-OpenPathInstallerRootedProcess {
 
     $processIds = @()
 
+    # Read Path once: it turns null if the process exits between two reads.
     $processIds += Get-Process -ErrorAction SilentlyContinue |
         Where-Object {
             $_.Id -ne $PID -and
-            $_.Path -and
-            $_.Path.StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
+            ([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
         } |
         Select-Object -ExpandProperty Id
 

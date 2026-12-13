@@ -48,9 +48,10 @@ Get-ScheduledTask -ErrorAction SilentlyContinue |
         Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue
     }
 
+# Read Path once: it turns null if the process exits between two reads.
 Get-Process -ErrorAction SilentlyContinue |
     Where-Object {
-        ($_.Path -and $_.Path.StartsWith('C:\OpenPath', [System.StringComparison]::OrdinalIgnoreCase)) -or
+        ([string]$_.Path).StartsWith('C:\OpenPath', [System.StringComparison]::OrdinalIgnoreCase) -or
         $_.ProcessName -like 'OpenPath*' -or
         $_.ProcessName -like 'Acrylic*'
     } |

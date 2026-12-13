@@ -2967,7 +2967,7 @@ Describe "Uninstaller" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 'Stop-ScheduledTask -TaskName $task.TaskName',
                 'Stop-OpenPathRootedProcess',
-                '$_.Path.StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)',
+                '([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)',
                 '$_.CommandLine -like "*$OpenPathRoot*"',
                 'Remove-OpenPathInstallRoot'
             )

@@ -197,6 +197,68 @@ Describe "Installer cleanup helper" {
         )
     }
 
+    Context "Process that exits while it is being inspected" {
+        # Windows PowerShell reads Process.Path from the live process on every access, so
+        # it turns null when the process ends between two reads. The uninstaller runs with
+        # ErrorActionPreference Stop: an error there aborted it with the agent tasks
+        # already disabled and OpenPath still installed.
+        BeforeAll {
+            foreach ($source in @(
+                    @{ Path = 'Uninstall-OpenPath.ps1'; Functions = @('Get-OpenPathUninstallAncestorProcessIds', 'Stop-OpenPathRootedProcess') },
+                    @{ Path = 'lib/install/Installer.Cleanup.ps1'; Functions = @('Stop-OpenPathInstallerRootedProcess') }
+                )) {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot ".." $source.Path), [ref]$null, [ref]$null)
+                foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $source.Functions }, $true)) {
+                    . ([scriptblock]::Create($fn.Extent.Text))
+                }
+            }
+
+            function Get-CimInstance { param($ClassName, $ErrorAction) }
+            function New-TestProcess {
+                param([int]$Id, [AllowNull()][string]$Path, [int]$ReadsBeforeExit = [int]::MaxValue)
+                $process = [PSCustomObject]@{ Id = $Id; LivePath = $Path; ReadsLeft = $ReadsBeforeExit }
+                $process | Add-Member -MemberType ScriptProperty -Name Path -Value {
+                    if ($this.ReadsLeft -le 0) { return $null }
+                    $this.ReadsLeft--
+                    $this.LivePath
+                }
+                $process
+            }
+        }
+
+        BeforeEach {
+            $ErrorActionPreference = 'Stop'
+            $OpenPathRoot = 'C:\OpenPath'
+            $script:stoppedIds = [System.Collections.Generic.List[int]]::new()
+            $script:liveProcesses = @(
+                (New-TestProcess -Id 900001 -Path 'C:\OpenPath\bin\exiting.exe' -ReadsBeforeExit 1),
+                (New-TestProcess -Id 900002 -Path 'c:\openpath\bin\running.exe'),
+                (New-TestProcess -Id 900003 -Path 'C:\Windows\System32\notepad.exe'),
+                (New-TestProcess -Id 900004 -Path $null)
+            )
+            Mock Get-Process { $script:liveProcesses | Where-Object { $script:stoppedIds -notcontains $_.Id } }
+            Mock Get-CimInstance { }
+            Mock Stop-Process { foreach ($processId in $Id) { $script:stoppedIds.Add($processId) } }
+            Mock Wait-Process { }
+        }
+
+        It "Does not abort the uninstall and still stops the other OpenPath processes" {
+            { Stop-OpenPathRootedProcess } | Should -Not -Throw
+
+            $script:stoppedIds | Should -Contain 900002
+            $script:stoppedIds | Should -Not -Contain 900003
+            $script:stoppedIds | Should -Not -Contain 900004
+        }
+
+        It "Does not abort the reinstall cleanup and still stops the other OpenPath processes" {
+            { Stop-OpenPathInstallerRootedProcess -OpenPathRoot $OpenPathRoot } | Should -Not -Throw
+
+            $script:stoppedIds | Should -Contain 900002
+            $script:stoppedIds | Should -Not -Contain 900003
+            $script:stoppedIds | Should -Not -Contain 900004
+        }
+    }
+
     Context "Uninstall process and leftover helpers" {
         BeforeAll {
             $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"

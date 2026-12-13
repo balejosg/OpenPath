@@ -629,11 +629,11 @@ function Stop-OpenPathRootedProcess {
         $excludedIds = @(Get-OpenPathUninstallAncestorProcessIds -ProcessId $PID -Processes $cimProcesses)
         $processIds = @()
 
+        # Read Path once: it turns null if the process exits between two reads.
         $processIds += Get-Process -ErrorAction SilentlyContinue |
             Where-Object {
                 $_.Id -notin $excludedIds -and
-                $_.Path -and
-                $_.Path.StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
+                ([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
             } |
             Select-Object -ExpandProperty Id
 
