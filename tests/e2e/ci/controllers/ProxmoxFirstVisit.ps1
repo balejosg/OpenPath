@@ -221,6 +221,18 @@ print("DNS-OK" if d[-4:] == bytes([127, 0, 0, 1]) else "DNS-BAD")
     return [pscustomobject]@{ Staging = $staging; Plan = $plan; Settings = $settings }
 }
 
+function Stop-OpenPathFirstVisitFixtureProcess {
+    param(
+        [Parameter(Mandatory = $true)][object]$Config,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][string]$RunId
+    )
+    $stagingRoot = [string](Get-OpenPathLabField -InputObject $Config -Name 'hostStagingRoot')
+    if ([string]::IsNullOrWhiteSpace($stagingRoot)) { $stagingRoot = '/var/tmp/openpath-first-visit' }
+    $staging = "$stagingRoot/$RunId".Replace('//', '/')
+    & $Transport.InvokeHostCommand @('bash', '-lc', "pkill -f 'fixture[_]server.py --state-dir $staging/' || true; pkill -f 'dns[_]fixture.py --state-dir $staging/' || true; echo stopped") '' | Out-Null
+}
+
 function Stop-OpenPathFirstVisitFixture {
     param(
         [Parameter(Mandatory = $true)][object]$Config,
@@ -239,7 +251,7 @@ function Stop-OpenPathFirstVisitFixture {
                 [IO.File]::WriteAllText($target, $text, [Text.UTF8Encoding]::new($false))
             }
         }
-        & $Transport.InvokeHostCommand @('bash', '-lc', "pkill -f 'fixture[_]server.py --state-dir $staging' || true; pkill -f 'dns[_]fixture.py --state-dir $staging' || true; echo stopped") '' | Out-Null
+        Stop-OpenPathFirstVisitFixtureProcess -Config $Config -Transport $Transport -RunId $RunId
     }
     catch {
         Write-Warning "first-visit fixture stop failed: $($_.Exception.Message)"

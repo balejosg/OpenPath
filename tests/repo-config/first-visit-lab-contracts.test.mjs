@@ -83,6 +83,17 @@ describe('first-visit lane contract', () => {
     assert.match(workflow, /proxmox-disposable-windows-release-lock\.ps1/u);
     assert.match(workflow, /-ReclaimFinishedOwners/u);
     assert.match(workflow, /if: cancelled\(\)/u);
+    // The lock owner names the first-visit scene, so the cancellation step needs
+    // the same lab scenario as the suite to know which VM to stop.
+    const labScenario = /OPENPATH_FIRST_VISIT_LAB_SCENARIO: (.+)/gu;
+    const suiteStep = workflow.split('- name: Run first-visit suite')[1].split('- name:')[0];
+    const cancelStep = workflow
+      .split('- name: Release lab lock on cancellation')[1]
+      .split('- name:')[0];
+    const [suiteScenario] = [...suiteStep.matchAll(labScenario)].map((match) => match[1]);
+    const [cancelScenario] = [...cancelStep.matchAll(labScenario)].map((match) => match[1]);
+    assert.ok(suiteScenario);
+    assert.equal(cancelScenario, suiteScenario);
   });
 
   test('the suite always runs cleanup and the controller refuses dry-run labs', () => {

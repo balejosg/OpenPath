@@ -30,12 +30,15 @@
 .PARAMETER ReclaimFinishedOwners
     Reclaim a lock whose owning workflow run has finished instead of releasing
     only this run's own lock entries.
+.PARAMETER LabScenario
+    Inventory scenario whose VM a first-visit run borrows.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')][string]$RunId,
     [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$RunAttempt,
-    [switch]$ReclaimFinishedOwners
+    [switch]$ReclaimFinishedOwners,
+    [string]$LabScenario = [string]$env:OPENPATH_FIRST_VISIT_LAB_SCENARIO
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,7 +72,7 @@ try {
     foreach ($orphan in @(Select-OpenPathProxmoxLabRunProcess -Process @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue) -RunId $RunId -RunAttempt $RunAttempt)) {
         try { $orphan.Kill($true) } catch {}
     }
-    $vmResults = @(Stop-OpenPathProxmoxLabOwnedVm -Config $config -Transport $transport -RunId $RunId -RunAttempt $RunAttempt)
+    $vmResults = @(Stop-OpenPathProxmoxLabOwnedVm -Config $config -Transport $transport -RunId $RunId -RunAttempt $RunAttempt -LabScenario $LabScenario)
     if ($vmResults.Count -gt 0) { Write-Output ("vm=" + ($vmResults -join ',')) }
     foreach ($failure in @($vmResults | Where-Object { $_ -like 'stop-failed:*' })) {
         Write-Output "::warning::Lab VM $($failure.Split(':')[1]) may still be running after the cancelled run."

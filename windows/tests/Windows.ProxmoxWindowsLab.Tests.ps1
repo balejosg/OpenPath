@@ -446,6 +446,47 @@ function Write-OpenPathLabTestConfigFile {
             $result | Should -Be @('stop-failed:110')
         }
 
+        Context 'when a first-visit scenario holds the lock' {
+            BeforeEach {
+                $script:CancelLockOwner = '4242/2/first-visit-settled-r1'
+                $script:CancelTransport.ReadLockOwner = { param($LockFile) $null = $LockFile; $script:CancelLockOwner }
+                $script:CancelTransport.ReleaseLock = { param($LockFile, $Owner) $null = $LockFile; [string]$Owner -eq $script:CancelLockOwner }
+                $script:CancelTransport.InvokeHostCommand = { param($ArgumentList, $InputText) $null = $InputText; $script:CancelCalls.Add('Host:' + (@($ArgumentList) -join ' ')); 'stopped' }
+            }
+
+            It 'stops the VM of the lab scenario it borrows and its host fixtures' {
+                $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2 -LabScenario 'win11-edu-profileless')
+                $result | Should -Be @('stopped:111')
+                @($script:CancelCalls | Where-Object { $_ -like 'StopVm:*' }) | Should -Be @('StopVm:111')
+                @($script:CancelCalls | Where-Object { $_ -like 'Host:*fixture*/4242*' }).Count | Should -Be 1
+            }
+
+            It 'reports an unmapped lab scenario instead of guessing a VM' -TestCases @(
+                @{ LabScenario = '' }
+                @{ LabScenario = 'not-in-inventory' }
+            ) {
+                param($LabScenario)
+                $result = @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2 -LabScenario $LabScenario)
+                $result | Should -Be @('stop-failed:unmapped')
+                @($script:CancelCalls | Where-Object { $_ -like 'StopVm:*' }).Count | Should -Be 0
+            }
+
+            It 'touches nothing when the lock belongs to another run or attempt' -TestCases @(
+                @{ Owner = '9999/1/first-visit-settled-r1' }
+                @{ Owner = '4242/1/first-visit-settled-r1' }
+            ) {
+                param($Owner)
+                $script:CancelLockOwner = $Owner
+                @(Stop-OpenPathProxmoxLabOwnedVm -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2 -LabScenario 'win11-edu-profileless').Count | Should -Be 0
+                @(Invoke-OpenPathProxmoxLabLockRelease -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2).Count | Should -Be 0
+                $script:CancelCalls.Count | Should -Be 0
+            }
+
+            It 'releases its lock even though the inventory does not list the scenario' {
+                @(Invoke-OpenPathProxmoxLabLockRelease -Config $script:CancelConfig -Transport $script:CancelTransport -RunId '4242' -RunAttempt 2) | Should -Be @('first-visit-settled-r1')
+            }
+        }
+
         It 'selects only the PowerShell processes of the cancelled attempt' {
             $processes = @(
                 [pscustomobject]@{ Id = 11; CommandLine = 'pwsh -File controller.ps1 -Mode Prepare -RunId 4242 -RunAttempt 2 -ScenarioId win11-pro-existing' }

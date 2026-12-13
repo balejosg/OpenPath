@@ -1394,6 +1394,27 @@ function Select-OpenPathProxmoxLabRunProcess {
     return @($Process | Where-Object { $_.Id -ne $PID -and [string]$_.CommandLine -match $pattern })
 }
 
+function Get-OpenPathLabRunScenarioName {
+    # Scenario names this run attempt may hold the lock under: the inventory
+    # plus the current owner, because first-visit scenes are not in it.
+    param(
+        [Parameter(Mandatory = $true)][object]$Config,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][string]$RunId,
+        [Parameter(Mandatory = $true)][int]$RunAttempt
+    )
+    $names = @((Get-OpenPathLabField -InputObject $Config -Name 'scenarios').PSObject.Properties | ForEach-Object { [string]$_.Name })
+    if ($Transport.Contains('ReadLockOwner')) {
+        $owner = ''
+        try { $owner = ([string](& $Transport.ReadLockOwner ([string](Get-OpenPathLabField -InputObject $Config -Name 'lockFile')))).Trim() }
+        catch {}
+        if ($owner -match ('^' + [regex]::Escape("$RunId/$RunAttempt/") + '([A-Za-z0-9._-]+)$') -and $names -notcontains $Matches[1]) {
+            $names += [string]$Matches[1]
+        }
+    }
+    return $names
+}
+
 function Stop-OpenPathProxmoxLabOwnedVm {
     <#
     .SYNOPSIS
@@ -1404,25 +1425,36 @@ function Stop-OpenPathProxmoxLabOwnedVm {
         renewing the heartbeat proves ownership and keeps the lock live, so
         another run's VM is never stopped.  The disk is left as is because the
         next prepare phase rolls it back.  Failures are reported, not thrown.
+
+        A first-visit scene borrows the VM of an inventory scenario, named by
+        -LabScenario, and also leaves fixture servers on the host.
     .OUTPUTS
-        'stopped:<vmid>' or 'stop-failed:<vmid>' for each owned scenario.
+        'stopped:<vmid>' or 'stop-failed:<vmid>' for each owned scenario, or
+        'stop-failed:unmapped' when its VM is not in the inventory.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][object]$Config,
         [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
         [Parameter(Mandatory = $true)][string]$RunId,
-        [Parameter(Mandatory = $true)][int]$RunAttempt
+        [Parameter(Mandatory = $true)][int]$RunAttempt,
+        [string]$LabScenario = ''
     )
     $lockFile = [string](Get-OpenPathLabField -InputObject $Config -Name 'lockFile')
     $scenarios = Get-OpenPathLabField -InputObject $Config -Name 'scenarios'
     $results = @()
-    foreach ($property in @($scenarios.PSObject.Properties)) {
+    foreach ($name in @(Get-OpenPathLabRunScenarioName -Config $Config -Transport $Transport -RunId $RunId -RunAttempt $RunAttempt)) {
         $owned = $false
-        try { $owned = [bool](& $Transport.UpdateLockHeartbeat $lockFile "$RunId/$RunAttempt/$([string]$property.Name)") }
+        try { $owned = [bool](& $Transport.UpdateLockHeartbeat $lockFile "$RunId/$RunAttempt/$name") }
         catch {}
         if (-not $owned) { continue }
-        $vmid = [int](Get-OpenPathLabField -InputObject $property.Value -Name 'vmid')
+        $scenario = Get-OpenPathLabField -InputObject $scenarios -Name $name
+        if ($null -eq $scenario) {
+            try { Stop-OpenPathFirstVisitFixtureProcess -Config $Config -Transport $Transport -RunId $RunId } catch {}
+            if ($LabScenario) { $scenario = Get-OpenPathLabField -InputObject $scenarios -Name $LabScenario }
+        }
+        if ($null -eq $scenario) { $results += 'stop-failed:unmapped'; continue }
+        $vmid = [int](Get-OpenPathLabField -InputObject $scenario -Name 'vmid')
         $status = 'unknown'
         try {
             # Stop without checking first: a start still in flight on the host
@@ -1454,12 +1486,11 @@ function Invoke-OpenPathProxmoxLabLockRelease {
         [Parameter(Mandatory = $true)][int]$RunAttempt
     )
     $lockFile = [string](Get-OpenPathLabField -InputObject $Config -Name 'lockFile')
-    $scenarios = Get-OpenPathLabField -InputObject $Config -Name 'scenarios'
     $released = @()
-    foreach ($property in @($scenarios.PSObject.Properties)) {
-        $owner = "$RunId/$RunAttempt/$([string]$property.Name)"
+    foreach ($name in @(Get-OpenPathLabRunScenarioName -Config $Config -Transport $Transport -RunId $RunId -RunAttempt $RunAttempt)) {
+        $owner = "$RunId/$RunAttempt/$name"
         try {
-            if (& $Transport.ReleaseLock $lockFile $owner) { $released += [string]$property.Name }
+            if (& $Transport.ReleaseLock $lockFile $owner) { $released += $name }
         }
         catch {}
     }
