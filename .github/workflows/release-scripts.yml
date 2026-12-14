@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Rebuild every Windows artifact instead of reusing verified ancestors'
+        type: boolean
+        # Manual dispatches are explicit retries by default; push runs always
+        # ask the resolver whether verified ancestor artifacts can be reused.
+        default: true
 
 permissions:
   actions: read
@@ -19,6 +26,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # ============================================
+  # Fail-closed reuse decision: a push whose Windows/browser-policy inputs and
+  # Linux package inputs still match a verified ancestor contract can reuse
+  # those artifacts instead of running the 45-65 min release train. Every
+  # check below is fail-closed: any missing contract, red ancestor check, tag
+  # mismatch or asset hash mismatch emits 'false' and runs the full train.
+  # ============================================
+  resolve-release-reuse:
+    name: Resolve Release Reuse
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      reuse_windows_release: ${{ steps.reuse.outputs.reuse_windows_release }}
+      reuse_linux_deb: ${{ steps.reuse.outputs.reuse_linux_deb }}
+      reuse_source_sha: ${{ steps.reuse.outputs.reuse_source_sha }}
+      reuse_source_tag: ${{ steps.reuse.outputs.reuse_source_tag }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Checkout published contracts and APT metadata
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: gh-pages
+          fetch-depth: 1
+
+      - name: Resolve verified release reuse
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/resolve-openpath-release-reuse.mjs resolve \
+            --repo-root . \
+            --pages-root gh-pages \
+            --openpath-sha "${{ github.sha }}" \
+            --force-rebuild "${{ inputs.force_rebuild == true }}" \
+            --output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
   # ============================================
   # Same-SHA quality watch: cancel the train as soon as CI, E2E or
   # Installer Contracts is red. The release job keeps its own gate and
@@ -71,6 +123,8 @@ jobs:
   windows-offline-template:
     name: Build Windows Offline Installer Template
     runs-on: windows-2025
+    needs: [resolve-release-reuse]
+    if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' }}
     outputs:
       contrast-artifact-id: ${{ steps.contrast-input-upload.outputs.artifact-id }}
       template-artifact-id: ${{ steps.template-upload.outputs.artifact-id }}
@@ -243,8 +297,8 @@ jobs:
 
   policy-converter-contrast:
     name: PolicyConverter ${{ matrix.mode }} contrast
-    needs: [windows-offline-template, windows-personalized-http-e2e]
-    if: ${{ needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
+    needs: [resolve-release-reuse, windows-offline-template, windows-personalized-http-e2e]
+    if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 25
     strategy:
@@ -342,10 +396,10 @@ jobs:
 
   policy-converter-contrast-bundle:
     name: PolicyConverter contrast evidence bundle
-    needs: policy-converter-contrast
+    needs: [resolve-release-reuse, policy-converter-contrast]
     outputs:
       evidence-artifact-id: ${{ steps.contrast-bundle-upload.outputs.artifact-id }}
-    if: ${{ needs.policy-converter-contrast.result == 'success' }}
+    if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.policy-converter-contrast.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download both same-run contrast evidence artifacts
@@ -378,8 +432,8 @@ jobs:
     timeout-minutes: 35
     outputs:
       candidate-artifact-id: ${{ steps.personalized-candidate-upload.outputs.artifact-id }}
-    needs: windows-offline-template
-    if: needs.windows-offline-template.result == 'success'
+    needs: [resolve-release-reuse, windows-offline-template]
+    if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.windows-offline-template.result == 'success' }}
 
     steps:
       - name: Checkout code
@@ -450,8 +504,8 @@ jobs:
     timeout-minutes: 75
     outputs:
       evidence-artifact-id: ${{ steps.desktop-evidence-upload.outputs.artifact-id }}
-    needs: [windows-offline-template, windows-personalized-http-e2e]
-    if: ${{ needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
+    needs: [resolve-release-reuse, windows-offline-template, windows-personalized-http-e2e]
+    if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
 
     steps:
       - name: Checkout code
@@ -540,13 +594,14 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       [
+        resolve-release-reuse,
         windows-offline-template,
         policy-converter-contrast,
         policy-converter-contrast-bundle,
         windows-personalized-http-e2e,
         windows-desktop-survival,
       ]
-    if: ${{ needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success' }}
+    if: ${{ needs.resolve-release-reuse.result == 'success' && (needs.resolve-release-reuse.outputs.reuse_windows_release == 'true' || (needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success')) }}
     outputs:
       tag: ${{ steps.vars.outputs.tag }}
 
@@ -591,30 +646,35 @@ jobs:
           ./tests/e2e/pre-install-validation.sh
 
       - name: Download exact same-run Windows qualification artifacts
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.windows-desktop-survival.outputs.evidence-artifact-id }}
           path: release-windows-desktop-survival
 
       - name: Download exact same-run PolicyConverter contrast bundle
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.policy-converter-contrast-bundle.outputs.evidence-artifact-id }}
           path: release-windows-policy-converter-contrast
 
       - name: Download exact same-run Windows binary artifacts
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.windows-offline-template.outputs.template-artifact-id }}
           path: release-windows-binaries
 
       - name: Download exact same-run HTTP candidate
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.windows-personalized-http-e2e.outputs.candidate-artifact-id }}
           path: release-windows-http-candidate
 
       - name: Validate exact same-run Windows qualification bundle
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -727,10 +787,77 @@ jobs:
           fi
 
       - name: Download offline installer template artifacts
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'
         uses: actions/download-artifact@v7
         with:
           name: windows-offline-template
           path: windows-offline-template-assets
+
+      - name: Materialize verified Windows artifacts from the reused release tag
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_SOURCE_TAG: ${{ needs.resolve-release-reuse.outputs.reuse_source_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$REUSE_SOURCE_TAG"
+          mkdir -p windows-offline-template-assets
+          gh release download "$REUSE_SOURCE_TAG" \
+            --pattern "OpenPath-Windows-Setup-Template.exe" \
+            --pattern "OpenPath-Windows-Setup-Template.exe.sha256" \
+            --pattern "payload-manifest.json" \
+            --dir windows-offline-template-assets
+          echo "Reused verified Windows assets from \`$REUSE_SOURCE_TAG\`." >> "$GITHUB_STEP_SUMMARY"
+
+      # windows-first-visit-lab.yml resolves the newest successful release-scripts
+      # run that carries the windows-offline-template artifact and also downloads
+      # windows-personalized-exe. A reuse run must keep both artifacts present so
+      # the lane keeps resolving the newest successful main run without lag.
+      - name: Recreate the personalized installer from the reused verified template
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'
+        run: |
+          set -euo pipefail
+          config_path="$RUNNER_TEMP/openpath-offline-installer-e2e-config.json"
+          output_path="$RUNNER_TEMP/OpenPath-Windows-Setup-E2E.exe"
+          cat > "$config_path" <<'JSON'
+          {
+            "schemaVersion": 1,
+            "apiUrl": "https://localhost:18443",
+            "classroomId": "release-e2e-classroom",
+            "enrollmentToken": "release-e2e-enrollment-token",
+            "enrollmentTokenExpiresAt": "2036-01-01T00:00:00.000Z",
+            "captivePortalDomains": [],
+            "options": {
+              "approvedStudentBrowsers": ["Firefox"],
+              "installFirefoxIfMissing": true,
+              "enforceManagedBrowserBoundary": true,
+              "appControlProfile": "ManagedBrowserCompatibility"
+            }
+          }
+          JSON
+          node --import tsx windows/offline-installer/scripts/create-personalized-test-installer.mjs \
+            --template windows-offline-template-assets/OpenPath-Windows-Setup-Template.exe \
+            --output "$output_path" \
+            --config "$config_path"
+
+      - name: Upload reused Windows template artifact
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-offline-template
+          path: |
+            windows-offline-template-assets/OpenPath-Windows-Setup-Template.exe
+            windows-offline-template-assets/OpenPath-Windows-Setup-Template.exe.sha256
+            windows-offline-template-assets/payload-manifest.json
+          if-no-files-found: error
+
+      - name: Upload reused personalized executable artifact
+        if: needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-personalized-exe
+          path: ${{ runner.temp }}/OpenPath-Windows-Setup-E2E.exe
+          if-no-files-found: error
 
       - name: Generate release checksums
         run: |
@@ -928,14 +1055,15 @@ jobs:
   # ============================================
   # Release train for the exact SHA of this run (every main push or a manual
   # dispatch), so each pinnable main SHA gets its v2 contract automatically.
-  # Execution order: release -> Release Scripts Success -> promotion state
-  # -> build .deb -> APT unstable + v1 contract -> v2 contract -> WEDU lab
-  # dispatch. The Release Scripts Success summary job stays below.
+  # Execution order: resolve-release-reuse -> [full Windows proof or reuse of
+  # verified ancestor artifacts] -> release -> Release Scripts Success ->
+  # promotion state -> build .deb -> APT unstable + v1 contract -> v2 contract
+  # -> WEDU lab dispatch. The Release Scripts Success summary job stays below.
   # ============================================
   promotion-state:
     name: Resolve Promotion State
     runs-on: ubuntu-latest
-    needs: [release, release-scripts-success]
+    needs: [resolve-release-reuse, release, release-scripts-success]
     if: ${{ needs.release-scripts-success.result == 'success' }}
     permissions:
       actions: read
@@ -945,12 +1073,15 @@ jobs:
     outputs:
       v2_exists: ${{ steps.state.outputs.v2_exists }}
       wedu_green: ${{ steps.state.outputs.wedu_green }}
+      wedu_inherited: ${{ steps.state.outputs.wedu_inherited }}
 
     steps:
       - name: Inspect existing v2 contract and WEDU evidence for the exact SHA
         id: state
         env:
           GH_TOKEN: ${{ github.token }}
+          REUSE_WINDOWS_RELEASE: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release }}
+          REUSE_SOURCE_SHA: ${{ needs.resolve-release-reuse.outputs.reuse_source_sha }}
         run: |
           set -euo pipefail
           if err="$(gh api "repos/$GITHUB_REPOSITORY/contents/promotion-contracts/v2/$GITHUB_SHA.json?ref=gh-pages" 2>&1 >/dev/null)"; then
@@ -964,13 +1095,24 @@ jobs:
             --jq '[.check_runs[] | select(.status == "completed" and .conclusion == "success")] | length')"
           echo "v2_exists=$v2" >> "$GITHUB_OUTPUT"
           if [ "${green:-0}" -gt 0 ]; then echo "wedu_green=true" >> "$GITHUB_OUTPUT"; else echo "wedu_green=false" >> "$GITHUB_OUTPUT"; fi
+          # A reused Windows release keeps the exact verified template bytes of
+          # the ancestor, so its green WEDU check remains the qualification for
+          # this SHA and dispatch-wedu-lab stays skipped.
+          inherited=false
+          if [ "${REUSE_WINDOWS_RELEASE:-false}" = "true" ] && [ -n "${REUSE_SOURCE_SHA:-}" ]; then
+            inherited_green="$(gh api "repos/$GITHUB_REPOSITORY/commits/$REUSE_SOURCE_SHA/check-runs?check_name=WEDU%20captive%20portal%20lab" \
+              --jq '[.check_runs[] | select(.status == "completed" and .conclusion == "success")] | length')"
+            if [ "${inherited_green:-0}" -gt 0 ]; then inherited=true; fi
+          fi
+          echo "wedu_inherited=$inherited" >> "$GITHUB_OUTPUT"
           if [ "$v2" = true ]; then echo "::notice::v2 contract already published for $GITHUB_SHA; skipping APT/v2 republication." ; fi
+          if [ "$inherited" = true ]; then echo "::notice::reusing green WEDU evidence from $REUSE_SOURCE_SHA; WEDU dispatch stays skipped." ; fi
 
   build-prerelease-deb:
     name: Build Prerelease Package
     runs-on: ubuntu-latest
-    needs: promotion-state
-    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' }}
+    needs: [resolve-release-reuse, promotion-state]
+    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' && needs.resolve-release-reuse.outputs.reuse_linux_deb != 'true' }}
     outputs:
       version: ${{ steps.build.outputs.version }}
 
@@ -1006,8 +1148,8 @@ jobs:
 
   promotion-contract:
     name: Publish Promotion Contract v2
-    needs: [publish-prerelease]
-    if: ${{ needs.publish-prerelease.result == 'success' }}
+    needs: [resolve-release-reuse, promotion-state, publish-prerelease]
+    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' && (needs.publish-prerelease.result == 'success' || (needs.resolve-release-reuse.outputs.reuse_linux_deb == 'true' && needs.publish-prerelease.result == 'skipped')) }}
     permissions:
       actions: read
       contents: write
@@ -1019,7 +1161,7 @@ jobs:
     name: Dispatch WEDU Captive Portal Lab
     runs-on: ubuntu-latest
     needs: [release, promotion-state]
-    if: ${{ needs.promotion-state.outputs.wedu_green == 'false' }}
+    if: ${{ needs.promotion-state.outputs.wedu_green == 'false' && needs.promotion-state.outputs.wedu_inherited != 'true' }}
     permissions:
       actions: write
       contents: read
@@ -1040,6 +1182,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       [
+        resolve-release-reuse,
         windows-offline-template,
         policy-converter-contrast,
         policy-converter-contrast-bundle,
@@ -1052,13 +1195,38 @@ jobs:
     steps:
       - name: Require the complete canonical release chain
         run: |
-          if [[ "${{ needs.windows-offline-template.result }}" != "success" ]] || \
-             [[ "${{ needs.policy-converter-contrast.result }}" != "success" ]] || \
-             [[ "${{ needs.policy-converter-contrast-bundle.result }}" != "success" ]] || \
-             [[ "${{ needs.windows-personalized-http-e2e.result }}" != "success" ]] || \
-             [[ "${{ needs.windows-desktop-survival.result }}" != "success" ]] || \
-             [[ "${{ needs.release.result }}" != "success" ]]; then
-            echo "Canonical same-SHA Windows release proof is incomplete or failed."
+          reuse="${{ needs.resolve-release-reuse.outputs.reuse_windows_release }}"
+          if [[ "${{ needs.resolve-release-reuse.result }}" != "success" ]]; then
+            echo "The release reuse decision ended as ${{ needs.resolve-release-reuse.result }}."
             exit 1
           fi
-          echo "Canonical same-SHA Windows release proof is green."
+          if [[ "${{ needs.windows-offline-template.result }}" != "success" ]] && \
+             [[ "$reuse" != "true" || "${{ needs.windows-offline-template.result }}" != "skipped" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: windows-offline-template ended as ${{ needs.windows-offline-template.result }}."
+            exit 1
+          fi
+          if [[ "${{ needs.policy-converter-contrast.result }}" != "success" ]] && \
+             [[ "$reuse" != "true" || "${{ needs.policy-converter-contrast.result }}" != "skipped" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: policy-converter-contrast ended as ${{ needs.policy-converter-contrast.result }}."
+            exit 1
+          fi
+          if [[ "${{ needs.policy-converter-contrast-bundle.result }}" != "success" ]] && \
+             [[ "$reuse" != "true" || "${{ needs.policy-converter-contrast-bundle.result }}" != "skipped" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: policy-converter-contrast-bundle ended as ${{ needs.policy-converter-contrast-bundle.result }}."
+            exit 1
+          fi
+          if [[ "${{ needs.windows-personalized-http-e2e.result }}" != "success" ]] && \
+             [[ "$reuse" != "true" || "${{ needs.windows-personalized-http-e2e.result }}" != "skipped" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: windows-personalized-http-e2e ended as ${{ needs.windows-personalized-http-e2e.result }}."
+            exit 1
+          fi
+          if [[ "${{ needs.windows-desktop-survival.result }}" != "success" ]] && \
+             [[ "$reuse" != "true" || "${{ needs.windows-desktop-survival.result }}" != "skipped" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: windows-desktop-survival ended as ${{ needs.windows-desktop-survival.result }}."
+            exit 1
+          fi
+          if [[ "${{ needs.release.result }}" != "success" ]]; then
+            echo "Canonical same-SHA Windows release proof is incomplete: release ended as ${{ needs.release.result }}."
+            exit 1
+          fi
+          echo "Canonical same-SHA Windows release proof is green (reused=$reuse)."

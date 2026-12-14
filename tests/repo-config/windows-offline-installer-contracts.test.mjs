@@ -658,7 +658,7 @@ test('Windows personalized EXE evidence must traverse the real HTTP download con
   );
   assert.match(
     personalizedJob,
-    /runs-on: windows-2025[\s\S]*needs: windows-offline-template[\s\S]*actions\/download-artifact@v7[\s\S]*name: windows-offline-template/,
+    /runs-on: windows-2025[\s\S]*needs: \[[^\]]*windows-offline-template[^\]]*\][\s\S]*actions\/download-artifact@v7[\s\S]*name: windows-offline-template/,
     'the HTTP-to-EXE lane must use a fresh Windows runner and the pinned template artifact'
   );
   for (const marker of [
@@ -1134,7 +1134,7 @@ test('release workflow gates on a PolicyConverter contrast over identical payloa
   assert.match(workflow, /executableSha256/);
   assert.deepEqual(
     getJobNeeds(contrastJob),
-    ['windows-offline-template', 'windows-personalized-http-e2e'],
+    ['resolve-release-reuse', 'windows-offline-template', 'windows-personalized-http-e2e'],
     'contrast must not wait for windows-desktop-survival'
   );
   assert.match(

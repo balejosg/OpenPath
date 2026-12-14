@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   buildOpenPathPromotionContractV2,
@@ -417,4 +417,9 @@ function runCli() {
   throw new Error(`Unknown promotion publisher command: ${command}`);
 }
 
-runCli();
+const isEntryPoint =
+  process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (isEntryPoint) {
+  runCli();
+}

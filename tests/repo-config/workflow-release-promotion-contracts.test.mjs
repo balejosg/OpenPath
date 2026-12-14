@@ -14,6 +14,7 @@ import {
   getJobNeeds,
   getRunsOn,
   getSteps,
+  getTriggers,
   getUsedActions,
   hasTrigger,
   readWorkflow,
@@ -293,7 +294,7 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
 
   assert.deepEqual(
     getJobNeeds(promotionStateJob),
-    ['release', 'release-scripts-success'],
+    ['resolve-release-reuse', 'release', 'release-scripts-success'],
     'the promotion state guard must run only after the canonical release summary job'
   );
   assert.ok(
@@ -304,12 +305,18 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
   );
   assert.deepEqual(
     getJobNeeds(buildDebJob),
-    ['promotion-state'],
-    'build-prerelease-deb should depend on promotion-state'
+    ['resolve-release-reuse', 'promotion-state'],
+    'build-prerelease-deb should depend on promotion-state and the reuse decision'
   );
   assert.ok(
     String(buildDebJob.if ?? '').includes("needs.promotion-state.outputs.v2_exists == 'false'"),
     'the release train should skip APT republication when the exact-SHA v2 contract already exists'
+  );
+  assert.ok(
+    String(buildDebJob.if ?? '').includes(
+      "needs.resolve-release-reuse.outputs.reuse_linux_deb != 'true'"
+    ),
+    'the release train should skip the .deb rebuild when the verified ancestor package is reused'
   );
   assert.equal(
     publishPrereleaseJob.name,
@@ -323,8 +330,14 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
   );
   assert.deepEqual(
     getJobNeeds(promotionContractJob),
-    ['publish-prerelease'],
-    'the v2 contract should follow the in-run APT publish'
+    ['resolve-release-reuse', 'promotion-state', 'publish-prerelease'],
+    'the v2 contract should follow the in-run APT publish and the reuse decision'
+  );
+  assert.ok(
+    String(promotionContractJob.if ?? '').includes(
+      "needs.resolve-release-reuse.outputs.reuse_linux_deb == 'true' && needs.publish-prerelease.result == 'skipped'"
+    ),
+    'the v2 contract should still publish when a reused .deb skipped the APT publish'
   );
   assert.equal(
     promotionContractJob.uses,
@@ -341,6 +354,12 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
       "needs.promotion-state.outputs.wedu_green == 'false'"
     ),
     'WEDU should be dispatched only when no green WEDU evidence exists'
+  );
+  assert.ok(
+    String(weduDispatchJob.if ?? '').includes(
+      "needs.promotion-state.outputs.wedu_inherited != 'true'"
+    ),
+    'WEDU should not be dispatched again when a reused Windows release already has green WEDU evidence'
   );
   assertAnyStepRunIncludes(
     weduDispatchJob,
@@ -773,5 +792,175 @@ test('canonical release input definitions are referenced by the promotion workfl
     releaseWorkflow,
     'release-scripts.yml',
     'release-scripts.yml should stay triggered by every main push, covering every canonical producer root'
+  );
+});
+
+test('release-scripts reuses verified ancestor artifacts fail-closed without skipping the same-SHA gate', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const resolveJob = getJob(workflow, 'resolve-release-reuse', 'release-scripts.yml');
+  const releaseJob = getJob(workflow, 'release', 'release-scripts.yml');
+  const successJob = getJob(workflow, 'release-scripts-success', 'release-scripts.yml');
+  const triggers = getTriggers(workflow);
+
+  assert.equal(
+    triggers.workflow_dispatch?.inputs?.force_rebuild?.type,
+    'boolean',
+    'manual dispatches should declare an explicit force_rebuild boolean input'
+  );
+  assert.equal(
+    triggers.workflow_dispatch?.inputs?.force_rebuild?.default,
+    true,
+    'manual dispatches should default to an explicit rebuild'
+  );
+  assert.deepEqual(
+    getJobNeeds(resolveJob),
+    [],
+    'the reuse decision should start with the release run and never depend on skipped jobs'
+  );
+  assert.equal(
+    String(resolveJob.if ?? '').trim(),
+    '',
+    'the reuse decision must run on every push; an empty reuse value would silently fail closed into a rebuild'
+  );
+  assert.ok(
+    getSteps(resolveJob).some(
+      (step) => step?.uses === 'actions/checkout@v6' && String(step?.with?.ref ?? '') === 'gh-pages'
+    ),
+    'the reuse decision should read the published v2 contracts and APT metadata from gh-pages'
+  );
+  assertAnyStepRunIncludes(
+    resolveJob,
+    'scripts/resolve-openpath-release-reuse.mjs resolve',
+    'the reuse decision should call the fail-closed resolver'
+  );
+  assertAnyStepRunIncludes(
+    resolveJob,
+    '--force-rebuild "${{ inputs.force_rebuild == true }}"',
+    'only an explicit workflow_dispatch force_rebuild input may force the full Windows rebuild'
+  );
+  for (const output of [
+    'reuse_windows_release',
+    'reuse_linux_deb',
+    'reuse_source_sha',
+    'reuse_source_tag',
+  ]) {
+    assert.equal(
+      resolveJob.outputs?.[output],
+      `\${{ steps.reuse.outputs.${output} }}`,
+      `resolve-release-reuse should publish the ${output} output`
+    );
+  }
+
+  for (const jobId of [
+    'windows-offline-template',
+    'windows-personalized-http-e2e',
+    'policy-converter-contrast',
+    'policy-converter-contrast-bundle',
+    'windows-desktop-survival',
+  ]) {
+    const job = getJob(workflow, jobId, 'release-scripts.yml');
+    assert.ok(
+      getJobNeeds(job).includes('resolve-release-reuse'),
+      `${jobId} should wait for the reuse decision`
+    );
+    assert.ok(
+      String(job.if ?? '').includes(
+        "needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'"
+      ),
+      `${jobId} should run only when the reuse decision did not reuse verified Windows artifacts`
+    );
+  }
+
+  const qualificationSteps = getSteps(releaseJob).filter((step) =>
+    String(step?.name ?? '').startsWith('Download exact same-run')
+  );
+  assert.equal(qualificationSteps.length, 4, 'release should download the four same-run artifacts');
+  for (const step of qualificationSteps) {
+    assert.equal(
+      step.if,
+      "needs.resolve-release-reuse.outputs.reuse_windows_release != 'true'",
+      `${step.name} should be skipped on the verified reuse path`
+    );
+  }
+  const reuseStep = requireStep(
+    releaseJob,
+    'Materialize verified Windows artifacts from the reused release tag',
+    'release should download the verified Windows assets from the ancestor tag on the reuse path'
+  );
+  assert.equal(reuseStep.if, "needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'");
+  assert.match(String(reuseStep.run ?? ''), /gh release download "\$REUSE_SOURCE_TAG"/);
+  assertStepOrder(
+    releaseJob,
+    'Materialize verified Windows artifacts from the reused release tag',
+    'Create and push tag',
+    'reused assets should be materialized before the immutable tag is created'
+  );
+  const recreateStep = requireStep(
+    releaseJob,
+    'Recreate the personalized installer from the reused verified template',
+    'the reuse path should recreate windows-personalized-exe so windows-first-visit-lab keeps resolving the newest successful run'
+  );
+  assert.equal(
+    recreateStep.if,
+    "needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'"
+  );
+  assert.match(String(recreateStep.run ?? ''), /create-personalized-test-installer\.mjs/);
+  for (const [stepName, artifactName] of [
+    ['Upload reused Windows template artifact', 'windows-offline-template'],
+    ['Upload reused personalized executable artifact', 'windows-personalized-exe'],
+  ]) {
+    const uploadStep = requireStep(
+      releaseJob,
+      stepName,
+      `the reuse path should upload the ${artifactName} artifact consumed by the first-visit lane`
+    );
+    assert.equal(
+      uploadStep.if,
+      "needs.resolve-release-reuse.outputs.reuse_windows_release == 'true'"
+    );
+    assert.equal(uploadStep.uses, 'actions/upload-artifact@v7');
+    assert.equal(uploadStep.with?.name, artifactName);
+  }
+
+  const gateStep = requireStep(
+    releaseJob,
+    (step) =>
+      typeof step?.run === 'string' &&
+      step.run.includes('node scripts/require-release-quality-gate.mjs'),
+    'release should keep its same-SHA quality gate'
+  );
+  assert.equal(
+    gateStep.if,
+    undefined,
+    'the same-SHA quality gate must run on both the rebuild and the reuse path'
+  );
+
+  for (const jobId of [
+    'windows-offline-template',
+    'windows-personalized-http-e2e',
+    'policy-converter-contrast',
+    'policy-converter-contrast-bundle',
+    'windows-desktop-survival',
+  ]) {
+    assertAnyStepRunIncludes(
+      successJob,
+      `needs.${jobId}.result }}" != "success"`,
+      `the canonical release summary must keep failing closed on ${jobId}`
+    );
+    assertAnyStepRunIncludes(
+      successJob,
+      `[[ "$reuse" != "true" || "\${{ needs.${jobId}.result }}" != "skipped" ]]`,
+      `the canonical release summary may accept ${jobId} skipped only when verified artifacts are reused`
+    );
+  }
+  assertAnyStepRunIncludes(
+    successJob,
+    'if [[ "${{ needs.release.result }}" != "success" ]]; then',
+    'the release job itself must always succeed, even on the reuse path'
+  );
+  assertAnyStepRunIncludes(
+    successJob,
+    'if [[ "${{ needs.resolve-release-reuse.result }}" != "success" ]]; then',
+    'an incomplete reuse decision must fail the canonical release summary'
   );
 });

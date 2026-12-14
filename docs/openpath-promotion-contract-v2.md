@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath release producers and downstream consumers
-> Last verified: 2026-08-30
+> Last verified: 2026-12-14
 > Source of truth: the v2 contract published on the OpenPath `gh-pages` branch
 
 Promotion Contract v2 is the one authoritative answer to the question "which
@@ -249,16 +249,55 @@ exact-SHA v2 contract without an operator dispatch. A manual
 whose push run failed:
 
 ```text
-same-run Windows qualification
+resolve-release-reuse
+  -> same-run Windows qualification (or verified ancestor reuse)
   -> release (immutable scripts-v<version>-<short-sha> tag + GitHub prerelease)
   -> Release Scripts Success
   -> Resolve Promotion State (idempotency guard)
-  -> Build Prerelease Package
+  -> Build Prerelease Package (skipped when the ancestor package is reused)
   -> Publish Prerelease to APT Repository (APT unstable + v1 contract)
   -> Publish Promotion Contract v2
-  -> Dispatch WEDU Captive Portal Lab
+  -> Dispatch WEDU Captive Portal Lab (skipped when WEDU is inherited)
 ```
 
+- `resolve-release-reuse` is the first job of every push run. It computes the
+  canonical fingerprints and walks the first-parent history for the newest
+  ancestor with a v2 contract on `gh-pages`. It emits
+  `reuse_windows_release=true` only when all of the following hold:
+  `windowsOfflineInstaller` and `browserPolicy` fingerprints are identical to
+  that ancestor, the ancestor has a green `Release Scripts Success` check-run,
+  the Windows component `sourceSha` has a green `WEDU captive portal lab`
+  check-run, the release tag resolves to that `sourceSha`, and the published
+  template, sidecar and payload manifest still hash to the contracted values.
+  Any doubt, error, `404`, or `workflow_dispatch` `force_rebuild: true` emits
+  `false`; the full Windows train then runs unchanged. `reuse_linux_deb=true`
+  additionally requires an identical `linuxAgent` fingerprint plus the
+  contracted `.deb` still present in `gh-pages/apt` with its advertised
+  `Release` suite, `Packages` version, filename and physical SHA-256.
+- When `reuse_windows_release=true`, the five Windows qualification jobs are
+  skipped and `release` downloads the verified template assets from
+  `reuse_source_tag` instead of rebuilding them. It still creates the immutable
+  tag and prerelease for the exact SHA and still runs the same
+  `require-release-quality-gate.mjs` (`CI Success`, `E2E Summary`,
+  `Installer Contracts Success`) for `github.sha`. `Release Scripts Success`
+  accepts a skipped Windows job only for the `reuse_windows_release=true`
+  path; `release` must always succeed. The reuse path recreates
+  `windows-personalized-exe` from the verified template with the canonical E2E
+  config and uploads it next to the `windows-offline-template` artifact, so
+  `windows-first-visit-lab.yml` still resolves the newest successful
+  `release-scripts` run without lag.
+- The v2 contract for the reused SHA is still published under its own exact
+  path. Because the publisher inherits unchanged components, its
+  `windowsOfflineInstaller` and `linuxAgent` entries keep the verified
+  ancestor `sourceSha` and `releaseTag`; the top-level `openpathSha` is the new
+  commit. Consumers read the component `sourceSha`/`releaseTag`, so they
+  download the exact ancestor artifacts verified by the contract.
+- `Resolve Promotion State` marks WEDU as inherited when
+  `reuse_windows_release=true` and the Windows source SHA still has green WEDU
+  evidence; `Dispatch WEDU Captive Portal Lab` is then skipped. When
+  `reuse_linux_deb=true`, `Build Prerelease Package` and the APT publish are
+  skipped and `Publish Promotion Contract v2` runs directly on the inherited
+  Linux component.
 - `publish-promotion-contract.yml` remains available standalone
   (`workflow_dispatch`) and is also invoked by `release-scripts.yml` through
   `workflow_call` with `openpath_sha: ${{ github.sha }}`. Its concurrency
@@ -310,7 +349,8 @@ Focused coverage is registered in the repository contract suite:
 node --test tests/openpath-promotion-contract.test.mjs \
   tests/openpath-release-inputs.test.mjs \
   tests/openpath-promotion-publisher.test.mjs \
-  tests/openpath-release-assets.test.mjs
+  tests/openpath-release-assets.test.mjs \
+  tests/openpath-release-reuse.test.mjs
 npm run test:repo-config
 ```
 
