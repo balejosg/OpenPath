@@ -602,7 +602,9 @@ jobs:
         windows-personalized-http-e2e,
         windows-desktop-survival,
       ]
-    if: ${{ needs.resolve-release-reuse.result == 'success' && (needs.resolve-release-reuse.outputs.reuse_windows_release == 'true' || (needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success')) }}
+    # !cancelled() replaces the implicit success(), which is false whenever reuse
+    # skips an ancestor job. The same applies to every job after this one.
+    if: ${{ !cancelled() && needs.resolve-release-reuse.result == 'success' && (needs.resolve-release-reuse.outputs.reuse_windows_release == 'true' || (needs.windows-offline-template.result == 'success' && needs.policy-converter-contrast.result == 'success' && needs.policy-converter-contrast-bundle.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success')) }}
     outputs:
       tag: ${{ steps.vars.outputs.tag }}
 
@@ -1065,7 +1067,7 @@ jobs:
     name: Resolve Promotion State
     runs-on: ubuntu-latest
     needs: [resolve-release-reuse, release, release-scripts-success]
-    if: ${{ needs.release-scripts-success.result == 'success' }}
+    if: ${{ !cancelled() && needs.release-scripts-success.result == 'success' }}
     permissions:
       actions: read
       # The WEDU evidence lookup reads commit check runs.
@@ -1113,7 +1115,7 @@ jobs:
     name: Build Prerelease Package
     runs-on: ubuntu-latest
     needs: [resolve-release-reuse, promotion-state]
-    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' && needs.resolve-release-reuse.outputs.reuse_linux_deb != 'true' }}
+    if: ${{ !cancelled() && needs.promotion-state.result == 'success' && needs.promotion-state.outputs.v2_exists == 'false' && needs.resolve-release-reuse.outputs.reuse_linux_deb != 'true' }}
     outputs:
       version: ${{ steps.build.outputs.version }}
 
@@ -1131,7 +1133,7 @@ jobs:
   publish-prerelease:
     name: Publish Prerelease to APT Repository
     needs: [build-prerelease-deb]
-    if: ${{ needs.build-prerelease-deb.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-prerelease-deb.result == 'success' }}
     permissions:
       actions: read
       contents: write
@@ -1150,7 +1152,7 @@ jobs:
   promotion-contract:
     name: Publish Promotion Contract v2
     needs: [resolve-release-reuse, promotion-state, publish-prerelease]
-    if: ${{ needs.promotion-state.outputs.v2_exists == 'false' && (needs.publish-prerelease.result == 'success' || (needs.resolve-release-reuse.outputs.reuse_linux_deb == 'true' && needs.publish-prerelease.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.promotion-state.result == 'success' && needs.promotion-state.outputs.v2_exists == 'false' && (needs.publish-prerelease.result == 'success' || (needs.resolve-release-reuse.outputs.reuse_linux_deb == 'true' && needs.publish-prerelease.result == 'skipped')) }}
     permissions:
       actions: read
       contents: write
@@ -1162,7 +1164,7 @@ jobs:
     name: Dispatch WEDU Captive Portal Lab
     runs-on: ubuntu-latest
     needs: [release, promotion-state]
-    if: ${{ needs.promotion-state.outputs.wedu_green == 'false' && needs.promotion-state.outputs.wedu_inherited != 'true' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.promotion-state.result == 'success' && needs.promotion-state.outputs.wedu_green == 'false' && needs.promotion-state.outputs.wedu_inherited != 'true' }}
     permissions:
       actions: write
       contents: read

@@ -283,6 +283,40 @@ test('the release-scripts train publishes on push; standalone publishers stay ma
   }
 });
 
+test('release train keeps publishing when verified reuse skips an ancestor job', () => {
+  const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+
+  // Without a status function GitHub prepends success() to a job condition, and
+  // success() is false as soon as any ancestor was skipped. Reuse skips the
+  // Windows qualification and/or the .deb jobs on purpose, so every job after
+  // them must opt out and name the results it really requires.
+  const requiredResults = {
+    release: ['resolve-release-reuse'],
+    'promotion-state': ['release-scripts-success'],
+    'build-prerelease-deb': ['promotion-state'],
+    'publish-prerelease': ['build-prerelease-deb'],
+    'promotion-contract': ['promotion-state'],
+    'dispatch-wedu-lab': ['release', 'promotion-state'],
+  };
+
+  for (const [jobId, requiredJobs] of Object.entries(requiredResults)) {
+    const job = getJob(releaseWorkflow, jobId, 'release-scripts.yml');
+    const condition = String(job.if ?? '');
+    assert.match(
+      condition,
+      /^\$\{\{ !cancelled\(\) && /,
+      `${jobId} should not inherit the implicit success() that skipped ancestors falsify`
+    );
+    for (const requiredJob of requiredJobs) {
+      assert.ok(getJobNeeds(job).includes(requiredJob), `${jobId} should need ${requiredJob}`);
+      assert.ok(
+        condition.includes(`needs.${requiredJob}.result == 'success'`),
+        `${jobId} should still require ${requiredJob} to succeed`
+      );
+    }
+  }
+});
+
 test('release train publishes APT, v2 and WEDU only after the canonical Windows proof', () => {
   const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
   const prereleaseWorkflow = readWorkflow('.github/workflows/prerelease-deb.yml');
