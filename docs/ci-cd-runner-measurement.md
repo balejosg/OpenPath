@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath CI/E2E timing, artifact evidence, and controlled runner follow-up
-> Last verified: 2026-12-13
+> Last verified: 2026-12-14
 > Source of truth: `docs/ci-cd-runner-measurement.md`
 
 Use this runbook when continuing CI optimization work. It replaces temporary
@@ -450,6 +450,72 @@ four partition tags appear exactly once each.
 Follow-up: measure the next ten Windows pushes. The change failed if the hosted
 `Windows Agent Tests (Pester, hosted)` job stays above 4 min at p90 or if any
 shard reports a different test total.
+
+## Windows runtime dead-time removal (2026-12-14)
+
+Plan 2 of the Windows CI/CD roadmap removed dead waits inside Windows runtime
+lanes and added an opt-in `node_modules` reuse for the persistent
+`win11-pro-full` runner. Same `Windows Student Policy` lane and runner before
+and after:
+
+| Run           | SHA        | Job total | `Setup Node.js` | `Run Windows student-policy flow` | `Run Windows browser boundary probes` |
+| ------------- | ---------- | --------: | --------------: | --------------------------------: | ------------------------------------: |
+| `49127175357` | `06a988d4` |  `2046 s` |         `271 s` |                          `1141 s` |                               `537 s` |
+| `49259660864` | `27415c50` |  `1213 s` |         `158 s` |                           `743 s` |                               `236 s` |
+| `49265404732` | `31a5f941` |  `1331 s` |         `120 s` |                           `863 s` |                               `266 s` |
+| `49284087418` | `9154d114` |  `1084 s` |           `3 s` |                           `740 s` |                               `270 s` |
+
+Changes behind the deltas:
+
+- `tests/e2e/ci/run-windows-browser-boundary-ci.ps1`: the temporary student
+  grant no longer runs `icacls /T` over the whole checkout (`node_modules` and
+  `.git`); only the ancestors are traversable and recursion stays inside
+  `tests/e2e/ci`. The step dropped from `537 s` to `236`-`270 s` and stopped
+  printing thousands of icacls lines.
+- `tests/e2e/ci/run-windows-student-flow.ps1`: the product sslip chain probe
+  used to resolve `probe.127.0.0.1.sslip.io` through Acrylic for the full 60 s
+  window although default deny answers that unwhitelisted name with NXDOMAIN.
+  The bounded probe checks the `127.0.0.2` fixture directly, Acrylic's
+  service/listener/upstream config, and only asks Acrylic for a static sslip
+  host that the installed whitelist actually contains. Step
+  `Pin product sslip resolver upstream` measured `17.3`-`18.1 s` (was the 60 s
+  loop plus regeneration); the run trace records the fixture and upstream
+  notes without any `WARNING:` entry.
+- `.github/actions/setup-node/action.yml` plus `windows-student-policy`: the
+  persistent runner opts into `reuse-installed-deps`. The marker
+  `node_modules/.openpath-lock-hash` holds the `package-lock.json` SHA-256 and
+  the Node.js version; when both match, `npm ci` is skipped. The job keeps both
+  dependency trees across checkouts (`clean: false`, then
+  `git reset --hard HEAD` and
+  `git clean -fdx -e node_modules -e tests/selenium/node_modules`). In
+  `31a5f941` the reuse notice fired and `Install dependencies` took `0.7 s`,
+  but `actions/setup-node@v6` still restored a ~690 MB npm cache tarball
+  (`120 s`). `e044c3d2` cleared `cache`; `9154d114` also set
+  `package-manager-cache: false` because setup-node v6 auto-enables npm caching
+  from the `packageManager` field. `Setup Node.js` then took `3 s`.
+  `Ensure-SeleniumDependencies` uses the same marker; `Install Selenium
+dependencies` measured `0.05`-`2.5 s`.
+- `windows/Uninstall-OpenPath.ps1` removes the Acrylic service with
+  `sc.exe delete` (1060/1072 tolerated) after a 5 s stop bound instead of
+  waiting `WaitForExit(120000)` on the blocking `AcrylicService.exe
+/UNINSTALL` helper. Covered by Pester contracts; the self-hosted Windows E2E
+  lane runs the uninstaller with `-KeepAcrylic`, so the saved time shows on lanes
+  that perform a full uninstall (Desktop Survival, classroom canaries, customer
+  uninstalls).
+- `tests/e2e/ci/controllers/ProxmoxFirstVisit.ps1`: first-visit cleanup skips
+  the in-guest uninstall when the snapshot rollback discards the disk and
+  records `{ skipped: true, reason: 'snapshot-rollback' }`. The first real lab
+  run after merge has not executed scenes yet (the auto-run guard marked the
+  triggered runs superseded), so the `-8.6 min` lab saving is covered by
+  Pester for both `restoreBaseline` paths and will be confirmed in the next
+  nightly or manual dispatch.
+
+Hosted `Windows Agent Tests (Pester)` and `Windows Runner Pester` stayed green
+on `31a5f941`/`e044c3d2`; the first CI run on `27415c50` failed one Pester
+contract in `Windows.Installer.Cleanup.Tests.ps1` that still required the
+removed `/UNINSTALL` call, fixed in `31a5f941`. One `Windows E2E` job on
+`31a5f941` failed the adapter-DNS check and passed on rerun without code
+changes.
 
 ## Remaining Optimization Questions
 
