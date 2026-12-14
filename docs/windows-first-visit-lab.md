@@ -370,6 +370,11 @@ controller (`OPENPATH_FIRST_VISIT_CONTROLLER`, falling back to
 `OPENPATH_DESKTOP_SURVIVAL_CONTROLLER` or the repo controller). Ports 80 (HTTP
 fixture) and 53/UDP (DNS fixture) must be free on the Proxmox host.
 
+After every restore the controller blocks Windows Device Encryption in the guest
+(`PreventDeviceEncryption`) and decrypts the volume if encryption already started.
+Otherwise an eligible guest encrypts its whole disk during the install step. The
+controller log shows `desktop-lab-device-encryption conversion=<n> decrypt=<n>`.
+
 ## Lab lock (Phase 3A G3)
 
 The lock lives in the operator config (`lockFile`, e.g.

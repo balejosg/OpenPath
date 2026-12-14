@@ -853,6 +853,38 @@ function Invoke-OpenPathLabAcceptanceGuestSetup {
     }
 }
 
+# Windows 11 starts Device Encryption by itself about a minute after the first
+# boot of an eligible guest. Every scene restores its snapshot, so every scene
+# encrypted the whole disk while the product was being installed and the install
+# step took three times as long.
+$script:OpenPathLabDisableDeviceEncryptionScript = @'
+$ErrorActionPreference = 'Stop'
+$key = 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker'
+# New-Item -Force would wipe the values of an existing key.
+if (-not (Test-Path -Path $key)) { New-Item -Path $key | Out-Null }
+Set-ItemProperty -Path $key -Name 'PreventDeviceEncryption' -Value 1 -Type DWord
+$volume = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter "DriveLetter='C:'"
+$conversion = [int]($volume | Invoke-CimMethod -MethodName 'GetConversionStatus').ConversionStatus
+$decrypt = 'not-needed'
+# 1 = encrypted, 2 = encryption in progress.
+if ($conversion -in @(1, 2)) { $decrypt = [string]($volume | Invoke-CimMethod -MethodName 'Decrypt').ReturnValue }
+Write-Output "conversion=$conversion decrypt=$decrypt"
+'@
+
+function Disable-OpenPathLabDeviceEncryption {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
+        [Parameter(Mandatory = $true)][int]$Vmid
+    )
+    # Encryption only slows the scene down; it must not decide its verdict.
+    try {
+        $result = (& $Transport.InvokeGuestPowerShell $Vmid $script:OpenPathLabDisableDeviceEncryptionScript 60 | Out-String).Trim()
+        Write-Host "desktop-lab-device-encryption $result"
+    }
+    catch { Write-Warning "desktop-lab-device-encryption-not-disabled $($_.Exception.Message)" }
+}
+
 function Start-OpenPathLabAcceptanceVm {
     param(
         [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Transport,
@@ -866,6 +898,7 @@ function Start-OpenPathLabAcceptanceVm {
     if ($RestoreBaseline) { & $Transport.RollbackVm $Vmid $Snapshot | Out-Null }
     & $Transport.StartVm $Vmid | Out-Null
     if (-not (& $Transport.WaitGuestReady $Vmid $TimeoutSeconds)) { throw 'desktop-lab-guest-not-ready' }
+    Disable-OpenPathLabDeviceEncryption -Transport $Transport -Vmid $Vmid
 }
 
 function Start-OpenPathLabAcceptanceReboot {

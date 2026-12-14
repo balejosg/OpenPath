@@ -741,6 +741,61 @@ function Write-OpenPathLabTestConfigFile {
         }
     }
 
+    Context 'automatic disk encryption of a restored guest' {
+        It 'stops it as soon as the guest answers' {
+            InModuleScope ProxmoxWindowsLab {
+                $calls = [System.Collections.Generic.List[string]]::new()
+                $transport = @{
+                    GetVmStatus           = { param($Vmid) 'stopped' }
+                    StopVm                = { param($Vmid) $calls.Add('stop') }.GetNewClosure()
+                    RollbackVm            = { param($Vmid, $Snapshot) $calls.Add('rollback') }.GetNewClosure()
+                    StartVm               = { param($Vmid) $calls.Add('start') }.GetNewClosure()
+                    WaitGuestReady        = { param($Vmid, $TimeoutSeconds) $calls.Add('ready'); $true }.GetNewClosure()
+                    InvokeGuestPowerShell = { param($Vmid, $Script, $TimeoutSeconds) $calls.Add("guest:$($Script -match 'PreventDeviceEncryption')"); 'ok' }.GetNewClosure()
+                }
+                Start-OpenPathLabAcceptanceVm -Transport $transport -Vmid 107 -Snapshot 'base-snap' -TimeoutSeconds 5 -RestoreBaseline $true
+                ($calls -join ',') | Should -Be 'rollback,start,ready,guest:True'
+            }
+        }
+
+        It 'does not fail the scene when the guest rejects the command' {
+            InModuleScope ProxmoxWindowsLab {
+                $transport = @{ InvokeGuestPowerShell = { param($Vmid, $Script, $TimeoutSeconds) throw 'desktop-lab-guest-query-failed exitcode=1' } }
+                $warnings = @()
+                { Disable-OpenPathLabDeviceEncryption -Transport $transport -Vmid 107 -WarningVariable +warnings -WarningAction SilentlyContinue } | Should -Not -Throw
+                Disable-OpenPathLabDeviceEncryption -Transport $transport -Vmid 107 -WarningVariable warnings -WarningAction SilentlyContinue
+                ($warnings -join ' ') | Should -Match 'desktop-lab-device-encryption-not-disabled.*exitcode=1'
+            }
+        }
+
+        It 'blocks it and only decrypts a volume that is already being encrypted (status <Status>)' -TestCases @(
+            @{ Status = 0; Decrypts = $false }
+            @{ Status = 1; Decrypts = $true }
+            @{ Status = 2; Decrypts = $true }
+            @{ Status = 3; Decrypts = $false }
+        ) {
+            param($Status, $Decrypts)
+            InModuleScope ProxmoxWindowsLab -Parameters @{ Status = $Status; Decrypts = $Decrypts } {
+                param($Status, $Decrypts)
+                $guest = @{ Status = $Status; Methods = [System.Collections.Generic.List[string]]::new(); Registry = '' }
+                function Test-Path { param($Path) $true }
+                function New-Item { throw 'an existing registry key must not be recreated' }
+                function Set-ItemProperty { param($Path, $Name, $Value, $Type) $guest.Registry = "$Path|$Name|$Value|$Type" }
+                function Get-CimInstance { param($Namespace, $ClassName, $Filter) [pscustomobject]@{ DriveLetter = 'C:' } }
+                function Invoke-CimMethod {
+                    param([Parameter(ValueFromPipeline = $true)]$InputObject, $MethodName)
+                    $guest.Methods.Add($MethodName)
+                    if ($MethodName -eq 'GetConversionStatus') { return [pscustomobject]@{ ReturnValue = 0; ConversionStatus = $guest.Status } }
+                    return [pscustomobject]@{ ReturnValue = 0 }
+                }
+                $output = . ([scriptblock]::Create($script:OpenPathLabDisableDeviceEncryptionScript))
+                $guest.Registry | Should -Be 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker|PreventDeviceEncryption|1|DWord'
+                $guest.Methods.Contains('Decrypt') | Should -Be $Decrypts
+                $output | Should -Match "conversion=$Status"
+            }
+        }
+    }
+
     It 'keeps waiting when the boot id cannot be read right after a reboot' {
         InModuleScope ProxmoxWindowsLab {
             Mock Start-Sleep { }
