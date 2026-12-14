@@ -44,6 +44,7 @@ update_runtime_dependency_overlay_from_requests() {
         --ttl-days "$(get_runtime_dependency_overlay_ttl_days)" \
         --capacity "$(get_runtime_dependency_overlay_capacity)" \
         --whitelist "${WHITELIST_DOMAINS[*]}" \
+        --explicit-whitelist "${EXPLICIT_WHITELIST_DOMAINS[*]}" \
         --protected-hosts "$(get_runtime_dependency_protected_hosts_arg)" \
         --blocked-subdomains "${BLOCKED_SUBDOMAINS[*]}"
 }
@@ -61,6 +62,7 @@ get_runtime_dependency_domains() {
         --overlay "$overlay_file" \
         --prune "$prune" \
         --whitelist "${WHITELIST_DOMAINS[*]}" \
+        --explicit-whitelist "${EXPLICIT_WHITELIST_DOMAINS[*]}" \
         --protected-hosts "$(get_runtime_dependency_protected_hosts_arg)" \
         --blocked-subdomains "${BLOCKED_SUBDOMAINS[*]}"
 }

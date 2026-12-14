@@ -396,6 +396,7 @@ function Resolve-NativeHostLocalRuntimeDependencyCandidate {
             -Message $Message `
             -WhitelistedDomains @($Sections.Whitelist) `
             -BlockedSubdomains @($Sections.BlockedSubdomains) `
+            -ExplicitDomains $(if ($Sections.PSObject.Properties['ExplicitWhitelist']) { @($Sections.ExplicitWhitelist) } else { @() }) `
             -State $State `
             -SkipOverlayCheck:$SkipOverlayCheck `
             -WhitelistSet $context.WhitelistSet `

@@ -12,9 +12,19 @@ normalize_runtime_dependency_host() {
 }
 
 runtime_dependency_whitelist_covers_host() {
+    runtime_dependency_list_covers_host "$1" "${WHITELIST_DOMAINS[@]}"
+}
+
+# A protected page may load dependencies only when the downloaded rules name it.
+runtime_dependency_explicit_rule_covers_host() {
+    runtime_dependency_list_covers_host "$1" "${EXPLICIT_WHITELIST_DOMAINS[@]}"
+}
+
+runtime_dependency_list_covers_host() {
     local host="$1"
     local domain
-    for domain in "${WHITELIST_DOMAINS[@]}"; do
+    shift
+    for domain in "$@"; do
         domain="$(normalize_runtime_dependency_host "$domain" 2>/dev/null || true)"
         [ -n "$domain" ] || continue
         [ "$host" = "$domain" ] && return 0
@@ -72,7 +82,8 @@ validate_runtime_dependency_candidate() {
         printf 'success=false\nerror=Anchor host is not locally whitelisted\nanchorHost=%s\ndependencyHost=%s\nrequestType=%s\n' "$anchor_host" "$dependency_host" "$request_type"
         return 1
     fi
-    if runtime_dependency_is_protected_host "$anchor_host" || runtime_dependency_is_protected_host "$dependency_host"; then
+    if { runtime_dependency_is_protected_host "$anchor_host" && ! runtime_dependency_explicit_rule_covers_host "$anchor_host"; } ||
+        runtime_dependency_is_protected_host "$dependency_host"; then
         printf 'success=false\nerror=Protected hosts are not accepted as runtime dependencies\nanchorHost=%s\ndependencyHost=%s\nrequestType=%s\n' "$anchor_host" "$dependency_host" "$request_type"
         return 1
     fi

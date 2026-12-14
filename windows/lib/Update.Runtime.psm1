@@ -369,7 +369,8 @@ function Invoke-OpenPathRuntimeDependencyQueueApply {
     $queueStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $runtimeDependencyQueueResult = Invoke-OpenPathRuntimeDependencyQueue `
         -WhitelistedDomains $runtimeDependencyQueueSections.Whitelist `
-        -BlockedSubdomains $runtimeDependencyQueueSections.BlockedSubdomains
+        -BlockedSubdomains $runtimeDependencyQueueSections.BlockedSubdomains `
+        -ExplicitDomains $runtimeDependencyQueueSections.ExplicitWhitelist
     $queueStopwatch.Stop()
 
     $result['Changed'] = [bool]$runtimeDependencyQueueResult.Changed

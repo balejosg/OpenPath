@@ -534,6 +534,56 @@ EOF
     [[ "$output" == *"reason=same-host"* ]]
 }
 
+@test "runtime dependency policy accepts a protected anchor only when the downloaded rules name it" {
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/runtime-dependency-policy.sh"
+    log() { :; }
+
+    printf '## WHITELIST\nallowed.example\ngithub.com\n' > "$TEST_TMP_DIR/explicit.txt"
+    parse_whitelist_sections "$TEST_TMP_DIR/explicit.txt"
+    run validate_runtime_dependency_candidate "github.com" "assets.example" "script"
+    [ "$status" -eq 0 ]
+    run validate_runtime_dependency_candidate "github.com" "sourceforge.net" "script"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Protected hosts are not accepted as runtime dependencies"* ]]
+
+    printf '## WHITELIST\nallowed.example\n' > "$TEST_TMP_DIR/implicit.txt"
+    parse_whitelist_sections "$TEST_TMP_DIR/implicit.txt"
+    [[ " ${WHITELIST_DOMAINS[*]} " == *" github.com "* ]]
+    run validate_runtime_dependency_candidate "github.com" "assets.example" "script"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Protected hosts are not accepted as runtime dependencies"* ]]
+}
+
+@test "runtime dependency overlay keeps protected-anchor entries only while the rule exists" {
+    export VAR_STATE_DIR="$TEST_TMP_DIR/var/lib/openpath"
+    export RUNTIME_DEPENDENCY_OVERLAY_FILE="$VAR_STATE_DIR/runtime-dependency-overlay.json"
+    mkdir -p "$VAR_STATE_DIR"
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/runtime-dependency-overlay.sh"
+    log() { :; }
+    local requests="$TEST_TMP_DIR/requests.jsonl"
+    printf '{"anchorHost":"github.com","dependencyHost":"assets.example","requestType":"script"}\n' > "$requests"
+
+    printf '## WHITELIST\nallowed.example\n' > "$TEST_TMP_DIR/implicit.txt"
+    parse_whitelist_sections "$TEST_TMP_DIR/implicit.txt"
+    run update_runtime_dependency_overlay_from_requests "$requests"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rejected=1"* ]]
+    [[ "$output" == *"reason=protected-host anchor=github.com dependency=assets.example"* ]]
+
+    printf '## WHITELIST\nallowed.example\ngithub.com\n' > "$TEST_TMP_DIR/explicit.txt"
+    parse_whitelist_sections "$TEST_TMP_DIR/explicit.txt"
+    run update_runtime_dependency_overlay_from_requests "$requests"
+    [[ "$output" == *"processed=1"* ]]
+    run get_runtime_dependency_domains
+    [ "$output" = "assets.example" ]
+
+    parse_whitelist_sections "$TEST_TMP_DIR/implicit.txt"
+    run get_runtime_dependency_domains
+    [ -z "$output" ]
+}
+
 @test "generate_dnsmasq_config includes runtime dependency domains as exact local allows" {
     export DNSMASQ_CONF="$TEST_TMP_DIR/openpath.conf"
     export PRIMARY_DNS="8.8.8.8"

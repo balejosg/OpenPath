@@ -158,6 +158,22 @@ Describe "Common Module - Mocked Tests" {
             $result.Whitelist | Should -Contain "single-domain.example"
         }
 
+        It "Records as implicit only the protected domains the downloaded rules did not name" {
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{
+                    StatusCode = 200
+                    Content    = "## WHITELIST`ndomain1.com`ngithub.com"
+                    ETag       = $null
+                }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url "http://test.example.com/whitelist.txt"
+            $result.Whitelist | Should -Contain "sourceforge.net"
+            $result.ImplicitDomains | Should -Contain "sourceforge.net"
+            $result.ImplicitDomains | Should -Not -Contain "github.com"
+            $result.ImplicitDomains | Should -Not -Contain "domain1.com"
+        }
+
         It "Falls back to protected domains when whitelist has insufficient valid domains" {
             Mock Invoke-OpenPathHttpGetText {
                 [PSCustomObject]@{ StatusCode = 200; Content = "not-a-domain"; ETag = $null }

@@ -35,6 +35,7 @@ function Get-OpenPathFromUrl {
         BlockedSubdomains = @()
         BlockedPaths      = @()
         AllowedPaths      = @()
+        ImplicitDomains   = @()
         IsDisabled        = $false
         NotModified       = $false
     }
@@ -84,12 +85,25 @@ function Get-OpenPathFromUrl {
         $effectiveWhitelist = [System.Collections.Generic.List[string]]::new()
         $whitelistSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-        foreach ($domain in @($result.Whitelist) + $protectedDomains) {
+        foreach ($domain in @($result.Whitelist)) {
             $normalizedDomain = ([string]$domain).Trim().Trim('.')
             if (-not $normalizedDomain) { continue }
 
             if ((Test-OpenPathDomainFormat -Domain $normalizedDomain) -and $whitelistSeen.Add($normalizedDomain)) {
                 $effectiveWhitelist.Add($normalizedDomain) | Out-Null
+            }
+        }
+
+        # Hosts the rules did not name are kept apart: they must resolve, but
+        # nobody allowed them as pages, so they may not bring in dependencies.
+        $implicitDomains = [System.Collections.Generic.List[string]]::new()
+        foreach ($domain in $protectedDomains) {
+            $normalizedDomain = ([string]$domain).Trim().Trim('.')
+            if (-not $normalizedDomain) { continue }
+
+            if ((Test-OpenPathDomainFormat -Domain $normalizedDomain) -and $whitelistSeen.Add($normalizedDomain)) {
+                $effectiveWhitelist.Add($normalizedDomain) | Out-Null
+                $implicitDomains.Add($normalizedDomain) | Out-Null
             }
         }
 
@@ -126,6 +140,7 @@ function Get-OpenPathFromUrl {
         }
 
         $result.Whitelist = @($effectiveWhitelist)
+        $result.ImplicitDomains = @($implicitDomains)
         $result.BlockedSubdomains = @($filteredBlockedSubdomains)
         $result.BlockedPaths = @($filteredBlockedPaths)
     }

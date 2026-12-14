@@ -900,6 +900,9 @@ namespace OpenPathNativeHost
         private sealed class WhitelistSections
         {
             public List<string> Whitelist = new List<string>();
+            // Downloaded rules without the hosts the agent appended. Empty when the
+            // file does not record the origin (no IMPLICIT-DOMAINS section).
+            public List<string> ExplicitWhitelist = new List<string>();
             public List<string> BlockedSubdomains = new List<string>();
             public List<string> BlockedPaths = new List<string>();
             public List<string> AllowedPaths = new List<string>();
@@ -912,18 +915,33 @@ namespace OpenPathNativeHost
         {
             WhitelistSections sections = new WhitelistSections();
             string section = "WHITELIST";
+            bool originRecorded = false;
+            HashSet<string> implicitDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string raw in lines)
             {
                 string trimmed = raw == null ? "" : raw.Trim();
                 if (trimmed.Length == 0) { continue; }
                 if (System.Text.RegularExpressions.Regex.IsMatch(trimmed, "^#\\s*DESACTIVADO\\b")) { sections.IsDisabled = true; continue; }
                 System.Text.RegularExpressions.Match header = System.Text.RegularExpressions.Regex.Match(trimmed, "^##\\s*(.+)$");
-                if (header.Success) { section = header.Groups[1].Value.Trim().ToUpperInvariant(); continue; }
+                if (header.Success)
+                {
+                    section = header.Groups[1].Value.Trim().ToUpperInvariant();
+                    if (section == "IMPLICIT-DOMAINS") { originRecorded = true; }
+                    continue;
+                }
                 if (trimmed.StartsWith("#", StringComparison.Ordinal)) { continue; }
                 if (section == "WHITELIST") { sections.Whitelist.Add(trimmed); }
                 else if (section == "BLOCKED-SUBDOMAINS") { sections.BlockedSubdomains.Add(trimmed); }
                 else if (section == "BLOCKED-PATHS") { sections.BlockedPaths.Add(trimmed); }
                 else if (section == "ALLOWED-PATHS") { sections.AllowedPaths.Add(trimmed); }
+                else if (section == "IMPLICIT-DOMAINS") { implicitDomains.Add(trimmed); }
+            }
+            if (originRecorded)
+            {
+                foreach (string domain in sections.Whitelist)
+                {
+                    if (!implicitDomains.Contains(domain)) { sections.ExplicitWhitelist.Add(domain); }
+                }
             }
             return sections;
         }
@@ -1901,7 +1919,9 @@ namespace OpenPathNativeHost
                 validation.Result = result;
                 return validation;
             }
-            if (ProtectedHostMatch(anchorHost, protectedHosts) || ProtectedHostMatch(dependencyHost, protectedHosts))
+            // A protected page may load dependencies only when the downloaded rules name it.
+            bool anchorRejected = ProtectedHostMatch(anchorHost, protectedHosts) && !WhitelistCoversHost(anchorHost, BuildWhitelistSet(sections.ExplicitWhitelist));
+            if (anchorRejected || ProtectedHostMatch(dependencyHost, protectedHosts))
             {
                 validation.Valid = false;
                 JsonObject result = new JsonObject();

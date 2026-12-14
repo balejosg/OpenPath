@@ -121,6 +121,8 @@ export DNS_CHANGED="${DNS_CHANGED:-false}"
 
 # Arrays for whitelist parsing
 WHITELIST_DOMAINS=()
+# Downloaded rules only, without the protected hosts appended to WHITELIST_DOMAINS.
+EXPLICIT_WHITELIST_DOMAINS=()
 BLOCKED_SUBDOMAINS=()
 BLOCKED_PATHS=()
 ALLOWED_PATHS=()
@@ -237,6 +239,7 @@ parse_whitelist_sections() {
     local file="$1"
 
     WHITELIST_DOMAINS=()
+    EXPLICIT_WHITELIST_DOMAINS=()
     BLOCKED_SUBDOMAINS=()
     BLOCKED_PATHS=()
     ALLOWED_PATHS=()
@@ -279,6 +282,8 @@ parse_whitelist_sections() {
         ' "$file"
     )
 
+    # shellcheck disable=SC2034  # Consumed by the runtime-dependency modules.
+    EXPLICIT_WHITELIST_DOMAINS=("${WHITELIST_DOMAINS[@]}")
     protect_control_plane_rules
 
     log "Parsed: ${#WHITELIST_DOMAINS[@]} domains, ${#BLOCKED_SUBDOMAINS[@]} blocked subdomains, ${#BLOCKED_PATHS[@]} blocked paths, ${#ALLOWED_PATHS[@]} allowed paths"

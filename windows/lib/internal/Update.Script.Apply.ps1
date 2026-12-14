@@ -680,10 +680,12 @@ function Handle-OpenPathWhitelistApply {
     )
 
     Reset-OpenPathWhitelistDownloadFailureState -StatePath $DownloadFailureStatePath
+    $implicitDomains = if ($Whitelist.PSObject.Properties['ImplicitDomains']) { , @($Whitelist.ImplicitDomains) } else { $null }
     $serializedWhitelist = ConvertTo-OpenPathWhitelistFileContent `
         -Whitelist $Whitelist.Whitelist `
         -BlockedSubdomains $Whitelist.BlockedSubdomains `
-        -BlockedPaths $Whitelist.BlockedPaths
+        -BlockedPaths $Whitelist.BlockedPaths `
+        -ImplicitDomains $implicitDomains
     # Phase 7 P2: whitelist write + mirror + queue apply are the shared writers;
     # they run in one short Acrylic writers scope so the dependency fast path can
     # interleave with the rest of the cycle (network, restarts, policies).

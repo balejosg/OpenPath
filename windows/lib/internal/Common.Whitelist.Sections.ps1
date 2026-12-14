@@ -8,6 +8,10 @@ function Get-OpenPathWhitelistSectionsFromLines {
     <#
     .SYNOPSIS
         Parses whitelist document lines into the supported policy sections.
+    .DESCRIPTION
+        ExplicitWhitelist holds the rules that were downloaded, without the hosts the
+        agent appended on its own (IMPLICIT-DOMAINS section). It stays empty when the
+        section is missing: a file that does not record the origin proves nothing.
     .PARAMETER Lines
         Whitelist document lines (already split; entries may carry stray CR/whitespace).
     #>
@@ -18,6 +22,7 @@ function Get-OpenPathWhitelistSectionsFromLines {
 
     $result = [ordered]@{
         Whitelist = @()
+        ExplicitWhitelist = @()
         BlockedSubdomains = @()
         BlockedPaths = @()
         AllowedPaths = @()
@@ -26,6 +31,8 @@ function Get-OpenPathWhitelistSectionsFromLines {
     }
 
     $section = 'WHITELIST'
+    $originRecorded = $false
+    $implicitDomains = @()
     foreach ($line in @($Lines)) {
         $trimmed = ([string]$line).Trim()
 
@@ -40,6 +47,7 @@ function Get-OpenPathWhitelistSectionsFromLines {
 
         if ($trimmed -match '^##\s*(.+)$') {
             $section = $Matches[1].Trim().ToUpperInvariant()
+            if ($section -eq 'IMPLICIT-DOMAINS') { $originRecorded = $true }
             continue
         }
 
@@ -52,7 +60,12 @@ function Get-OpenPathWhitelistSectionsFromLines {
             'BLOCKED-SUBDOMAINS' { $result.BlockedSubdomains += $trimmed }
             'BLOCKED-PATHS' { $result.BlockedPaths += $trimmed }
             'ALLOWED-PATHS' { $result.AllowedPaths += $trimmed }
+            'IMPLICIT-DOMAINS' { $implicitDomains += $trimmed }
         }
+    }
+
+    if ($originRecorded) {
+        $result.ExplicitWhitelist = @($result.Whitelist | Where-Object { $implicitDomains -notcontains $_ })
     }
 
     return [PSCustomObject]$result

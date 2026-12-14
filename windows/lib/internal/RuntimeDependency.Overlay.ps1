@@ -422,6 +422,30 @@ function Clear-OpenPathRuntimeDependencyOverlay {
     }
 }
 
+function Get-OpenPathRuntimeDependencyExplicitDomains {
+    # reads the downloaded rules (without agent-appended hosts) from the whitelist stored next to the overlay; empty when missing, unreadable, or without recorded origin
+    [CmdletBinding()]
+    param()
+
+    if (-not (Get-Command -Name 'Get-OpenPathWhitelistSectionsFromFile' -ErrorAction SilentlyContinue)) { return @() }
+    $path = Join-Path (Split-Path (Get-OpenPathRuntimeDependencyOverlayPath) -Parent) 'whitelist.txt'
+    return @((Get-OpenPathWhitelistSectionsFromFile -Path $path).ExplicitWhitelist)
+}
+
+function Write-OpenPathRuntimeDependencyRejectionLog {
+    # logs each distinct rejected pair of a batch once; the queue is user-writable, so the number of lines is bounded
+    [CmdletBinding()]
+    param([string[]]$Rejections = @(), [int]$MaxLines = 10)
+
+    $distinct = @($Rejections | Select-Object -Unique)
+    foreach ($rejection in @($distinct | Select-Object -First $MaxLines)) {
+        Write-OpenPathLog "runtime-dependency rejected: $rejection" -Level WARN
+    }
+    if ($distinct.Count -gt $MaxLines) {
+        Write-OpenPathLog "runtime-dependency rejections not shown: $($distinct.Count - $MaxLines) more in this batch" -Level WARN
+    }
+}
+
 function Update-OpenPathRuntimeDependencyOverlay {
     # merges new requests into existing entries, evicts expired/invalid/protected/blocked entries, enforces the per-anchor and machine-wide rate limits, bounds to Capacity; returns Entries, Processed, Rejected, LimitRejected, Rejections, Changed
     [CmdletBinding()]
@@ -430,6 +454,7 @@ function Update-OpenPathRuntimeDependencyOverlay {
         [object[]]$Requests = @(),
         [string[]]$WhitelistedDomains = @(),
         [string[]]$BlockedSubdomains = @(),
+        [AllowNull()][AllowEmptyCollection()][string[]]$ExplicitDomains = @(),
         [int]$Capacity = 300,
         [int]$TtlDays = 7,
         [int]$MaxPerAnchor = 32,
@@ -464,7 +489,7 @@ function Update-OpenPathRuntimeDependencyOverlay {
             -not $entryAnchor -or
             $isExpired -or
             -not (Test-OpenPathWhitelistCoversHost -Hostname $entryAnchor -WhitelistSet $whitelistSet) -or
-            (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $entryAnchor -ProtectedHosts $protectedSet) -or
+            -not (Test-OpenPathRuntimeDependencyAnchorAllowed -Hostname $entryAnchor -ProtectedHosts $protectedSet -ExplicitDomains $ExplicitDomains) -or
             (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $entryDependency -ProtectedHosts $protectedSet) -or
             (Test-OpenPathBlockedSubdomainMatch -Domain $entryDependency -BlockedSubdomains $BlockedSubdomains -BlockedSubdomainSet $blockedSubdomainSet)
         ) {
@@ -499,17 +524,23 @@ function Update-OpenPathRuntimeDependencyOverlay {
     $rejected = 0
     $limitRejected = 0
     $rejections = @()
+    $invalidRequests = [System.Collections.Generic.List[string]]::new()
     foreach ($request in @($Requests)) {
         $candidate = Test-OpenPathRuntimeDependencyCandidate `
             -Message $request `
             -WhitelistedDomains $WhitelistedDomains `
             -BlockedSubdomains $BlockedSubdomains `
+            -ExplicitDomains $ExplicitDomains `
             -SkipOverlayCheck `
             -WhitelistSet $whitelistSet `
             -ProtectedHosts $protectedSet `
             -BlockedSubdomainSet $blockedSubdomainSet
         if ($candidate.Valid -ne $true) {
             $rejected += 1
+            # Only validated host names reach the log, never raw queue text.
+            if ($candidate.Result.error -and $candidate.Result.anchorHost) {
+                $invalidRequests.Add("reason=$($candidate.Result.error) anchor=$($candidate.Result.anchorHost) dependency=$($candidate.Result.dependencyHost)")
+            }
             continue
         }
 
@@ -587,6 +618,7 @@ function Update-OpenPathRuntimeDependencyOverlay {
         }
         $processed += 1
     }
+    Write-OpenPathRuntimeDependencyRejectionLog -Rejections $invalidRequests.ToArray()
 
     $boundedEntries = @(
         $keptEntries |
@@ -640,6 +672,7 @@ function Get-OpenPathRuntimeDependencyDomains {
     $now = Get-Date
     $entries = @(Read-OpenPathRuntimeDependencyOverlay)
     $keptEntries = @()
+    $explicitDomains = $null
     $domains = [System.Collections.Generic.List[string]]::new()
     $seenDomains = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
@@ -663,6 +696,14 @@ function Get-OpenPathRuntimeDependencyDomains {
             -not (Test-OpenPathDomainFormat -Domain $dependencyHost)
         ) {
             continue
+        }
+
+        # A protected anchor stays whitelisted after its rule is removed (the
+        # agent appends it again), so check the rule itself. The file is read
+        # only when such an entry exists.
+        if (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $anchorHost -ProtectedHosts $protectedSet) {
+            if ($null -eq $explicitDomains) { $explicitDomains = @(Get-OpenPathRuntimeDependencyExplicitDomains) }
+            if (-not (Test-OpenPathRuntimeDependencyAnchorAllowed -Hostname $anchorHost -ProtectedHosts $protectedSet -ExplicitDomains $explicitDomains)) { continue }
         }
 
         $keptEntries += $entry

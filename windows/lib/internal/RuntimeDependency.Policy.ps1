@@ -158,6 +158,21 @@ function Test-OpenPathProtectedRuntimeDependencyHost {
     return $false
 }
 
+function Test-OpenPathRuntimeDependencyAnchorAllowed {
+    # returns false for a protected anchor unless the downloaded rules name it; $ExplicitDomains is empty when the rule origin is unknown
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Hostname,
+        [System.Collections.Generic.HashSet[string]]$ProtectedHosts,
+        [AllowNull()][AllowEmptyCollection()][string[]]$ExplicitDomains = @()
+    )
+
+    if (-not (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $Hostname -ProtectedHosts $ProtectedHosts)) { return $true }
+    return (Test-OpenPathWhitelistCoversHost `
+            -Hostname $Hostname `
+            -WhitelistSet (New-OpenPathRuntimeDependencyWhitelistSet -WhitelistedDomains $ExplicitDomains))
+}
+
 function Test-OpenPathRuntimeDependencySensitiveField {
     # returns true when $Message contains any field that could carry url, header, body, or credential data
     [CmdletBinding()]
@@ -262,6 +277,7 @@ function Test-OpenPathRuntimeDependencyCandidate {
         [Parameter(Mandatory = $true)][object]$Message,
         [string[]]$WhitelistedDomains = @(),
         [string[]]$BlockedSubdomains = @(),
+        [AllowNull()][AllowEmptyCollection()][string[]]$ExplicitDomains = @(),
         [AllowNull()][PSCustomObject]$State = $null,
         [switch]$SkipOverlayCheck,
         [System.Collections.Generic.HashSet[string]]$WhitelistSet = $null,
@@ -309,7 +325,7 @@ function Test-OpenPathRuntimeDependencyCandidate {
 
     $effectiveProtectedHosts = if ($ProtectedHosts) { $ProtectedHosts } else { Get-OpenPathRuntimeDependencyProtectedHosts -State $State }
     if (
-        (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $anchorHost -ProtectedHosts $effectiveProtectedHosts) -or
+        -not (Test-OpenPathRuntimeDependencyAnchorAllowed -Hostname $anchorHost -ProtectedHosts $effectiveProtectedHosts -ExplicitDomains $ExplicitDomains) -or
         (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $dependencyHost -ProtectedHosts $effectiveProtectedHosts)
     ) {
         return @{

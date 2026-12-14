@@ -121,6 +121,7 @@ function Invoke-OpenPathRuntimeDependencyQueue {
     param(
         [string[]]$WhitelistedDomains = @(),
         [string[]]$BlockedSubdomains = @(),
+        [AllowNull()][AllowEmptyCollection()][string[]]$ExplicitDomains = @(),
         [string]$QueuePath = (Get-OpenPathRuntimeDependencyQueuePath)
     )
 
@@ -160,6 +161,7 @@ function Invoke-OpenPathRuntimeDependencyQueue {
         -Requests $requests `
         -WhitelistedDomains $WhitelistedDomains `
         -BlockedSubdomains $BlockedSubdomains `
+        -ExplicitDomains $ExplicitDomains `
         -Capacity $settings.Capacity `
         -TtlDays $settings.TtlDays `
         -MaxPerAnchor $settings.MaxPerAnchor `

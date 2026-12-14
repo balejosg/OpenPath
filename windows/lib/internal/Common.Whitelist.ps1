@@ -30,6 +30,9 @@ function ConvertTo-OpenPathWhitelistFileContent {
     <#
     .SYNOPSIS
         Serializes the effective whitelist policy file with all supported sections.
+    .PARAMETER ImplicitDomains
+        Whitelist entries the agent appended on its own. Pass an empty array when there
+        are none; omit it when the origin of the entries is unknown.
     #>
     param(
         [string[]]$Whitelist = @(),
@@ -39,6 +42,10 @@ function ConvertTo-OpenPathWhitelistFileContent {
         [string[]]$BlockedPaths = @(),
 
         [string[]]$AllowedPaths = @(),
+
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [string[]]$ImplicitDomains = $null,
 
         [switch]$Disabled
     )
@@ -81,6 +88,17 @@ function ConvertTo-OpenPathWhitelistFileContent {
         $trimmed = ([string]$pathRule).Trim()
         if ($trimmed) {
             $lines.Add($trimmed) | Out-Null
+        }
+    }
+
+    if ($null -ne $ImplicitDomains) {
+        $lines.Add('') | Out-Null
+        $lines.Add('## IMPLICIT-DOMAINS') | Out-Null
+        foreach ($domain in @($ImplicitDomains)) {
+            $trimmed = ([string]$domain).Trim()
+            if ($trimmed) {
+                $lines.Add($trimmed) | Out-Null
+            }
         }
     }
 

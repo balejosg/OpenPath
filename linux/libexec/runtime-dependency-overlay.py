@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,8 @@ SENSITIVE_FIELDS = {
     "cookie",
     "cookies",
 }
+
+MAX_REJECTION_LINES = 10
 
 
 def utc_now() -> datetime:
@@ -82,7 +85,9 @@ def validate_candidate(
     whitelist: list[str],
     protected_hosts: list[str],
     blocked_subdomains: list[str],
+    explicit_whitelist: list[str],
 ) -> tuple[bool, dict[str, str]]:
+    """Returns (valid, normalized entry); a policy rejection returns its reason instead."""
     if any(field in entry for field in SENSITIVE_FIELDS):
         return False, {}
     anchor_host = normalize_host(entry.get("anchorHost"))
@@ -94,17 +99,30 @@ def validate_candidate(
         return False, {}
     if anchor_host == dependency_host:
         return False, {}
-    if not host_matches(anchor_host, whitelist):
-        return False, {}
-    if host_matches(anchor_host, protected_hosts) or host_matches(dependency_host, protected_hosts):
-        return False, {}
-    if host_matches(dependency_host, blocked_subdomains):
-        return False, {}
-    return True, {
+    normalized = {
         "anchorHost": anchor_host,
         "dependencyHost": dependency_host,
         "requestType": request_type,
     }
+    if not host_matches(anchor_host, whitelist):
+        return False, {**normalized, "reason": "anchor-not-whitelisted"}
+    # Protected hosts are appended to the whitelist by the agent itself. A
+    # protected page may load dependencies only when the downloaded rules name it.
+    anchor_rejected = host_matches(anchor_host, protected_hosts) and not host_matches(anchor_host, explicit_whitelist)
+    if anchor_rejected or host_matches(dependency_host, protected_hosts):
+        return False, {**normalized, "reason": "protected-host"}
+    if host_matches(dependency_host, blocked_subdomains):
+        return False, {**normalized, "reason": "blocked-host"}
+    return True, normalized
+
+
+def log_rejections(rejections: list[str]) -> None:
+    """One line per distinct pair; bounded because the queue is user-writable."""
+    distinct = list(dict.fromkeys(rejections))
+    for rejection in distinct[:MAX_REJECTION_LINES]:
+        print(f"runtime-dependency rejected: {rejection}", file=sys.stderr)
+    if len(distinct) > MAX_REJECTION_LINES:
+        print(f"runtime-dependency rejections not shown: {len(distinct) - MAX_REJECTION_LINES} more", file=sys.stderr)
 
 
 def load_overlay_document(path: Path) -> dict[str, Any]:
@@ -154,6 +172,7 @@ def prune_entries(
     whitelist: list[str],
     protected_hosts: list[str],
     blocked_subdomains: list[str],
+    explicit_whitelist: list[str],
 ) -> list[dict[str, Any]]:
     pruned: list[dict[str, Any]] = []
     for entry in entries:
@@ -169,6 +188,7 @@ def prune_entries(
             whitelist,
             protected_hosts,
             blocked_subdomains,
+            explicit_whitelist,
         )
         if not valid:
             continue
@@ -224,9 +244,10 @@ def command_update(args: argparse.Namespace) -> int:
     whitelist = split_hosts(args.whitelist)
     protected_hosts = split_hosts(args.protected_hosts)
     blocked_subdomains = split_hosts(args.blocked_subdomains)
+    explicit_whitelist = split_hosts(args.explicit_whitelist)
     overlay_path = Path(args.overlay)
     previous_generation, previous_applied = read_generations(overlay_path)
-    entries = prune_entries(load_overlay(overlay_path), now, whitelist, protected_hosts, blocked_subdomains)
+    entries = prune_entries(load_overlay(overlay_path), now, whitelist, protected_hosts, blocked_subdomains, explicit_whitelist)
     by_key = {(entry["anchorHost"], entry["dependencyHost"]): entry for entry in entries}
     # Snapshot the pruned content before the merge loop mutates the entry dicts
     # in place. Taking it afterwards (the historical defect) made every
@@ -235,6 +256,7 @@ def command_update(args: argparse.Namespace) -> int:
     before = json.dumps(entries, sort_keys=True)
     processed = 0
     rejected = 0
+    rejections: list[str] = []
 
     with Path(args.requests).open("r", encoding="utf-8") as handle:
         for line in handle:
@@ -249,9 +271,15 @@ def command_update(args: argparse.Namespace) -> int:
             if not isinstance(request, dict):
                 rejected += 1
                 continue
-            valid, normalized = validate_candidate(request, whitelist, protected_hosts, blocked_subdomains)
+            valid, normalized = validate_candidate(
+                request, whitelist, protected_hosts, blocked_subdomains, explicit_whitelist
+            )
             if not valid:
                 rejected += 1
+                if "reason" in normalized:
+                    rejections.append(
+                        f"reason={normalized['reason']} anchor={normalized['anchorHost']} dependency={normalized['dependencyHost']}"
+                    )
                 continue
             processed += 1
             key = (normalized["anchorHost"], normalized["dependencyHost"])
@@ -294,6 +322,7 @@ def command_update(args: argparse.Namespace) -> int:
             previous_applied,
         )
     widen_overlay_permissions(overlay_path)
+    log_rejections(rejections)
     print(f"processed={processed}")
     print(f"rejected={rejected}")
     print(f"changed={'true' if changed else 'false'}")
@@ -317,9 +346,10 @@ def command_domains(args: argparse.Namespace) -> int:
     whitelist = split_hosts(args.whitelist)
     protected_hosts = split_hosts(args.protected_hosts)
     blocked_subdomains = split_hosts(args.blocked_subdomains)
+    explicit_whitelist = split_hosts(args.explicit_whitelist)
     overlay_path = Path(args.overlay)
     existing_entries = load_overlay(overlay_path)
-    entries = prune_entries(existing_entries, now, whitelist, protected_hosts, blocked_subdomains)
+    entries = prune_entries(existing_entries, now, whitelist, protected_hosts, blocked_subdomains, explicit_whitelist)
     if args.prune == "true" and json.dumps(entries, sort_keys=True) != json.dumps(existing_entries, sort_keys=True):
         # Pruning drops stale entries only; it never makes a remaining entry
         # newly resolvable, so the document generation must not move (that
@@ -346,6 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--ttl-days", type=int, default=7)
     update.add_argument("--capacity", type=int, default=300)
     update.add_argument("--whitelist", default="")
+    update.add_argument("--explicit-whitelist", default="")
     update.add_argument("--protected-hosts", default="")
     update.add_argument("--blocked-subdomains", default="")
     update.set_defaults(func=command_update)
@@ -353,6 +384,7 @@ def build_parser() -> argparse.ArgumentParser:
     domains.add_argument("--overlay", required=True)
     domains.add_argument("--prune", choices=["true", "false"], default="false")
     domains.add_argument("--whitelist", default="")
+    domains.add_argument("--explicit-whitelist", default="")
     domains.add_argument("--protected-hosts", default="")
     domains.add_argument("--blocked-subdomains", default="")
     domains.set_defaults(func=command_domains)
