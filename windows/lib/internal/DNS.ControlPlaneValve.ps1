@@ -615,7 +615,7 @@ function Close-OpenPathDnsFailureMode {
 
     if ($wasOpen -and -not $ProtectedModeSuppressed -and (Get-Command -Name 'Common\Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue)) {
         try {
-            $restoredProtectedMode = [bool](Common\Restore-OpenPathProtectedMode -Config $Config)
+            $restoredProtectedMode = [bool](Common\Restore-OpenPathProtectedMode -Config $Config -Transition ExitDnsOpenMode -OpenPathRoot $OpenPathRoot)
         }
         catch {
             Write-OpenPathLog "Could not restore protected mode after the DNS failure open mode: $_" -Level WARN

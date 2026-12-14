@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath repository
-> Last verified: 2026-12-12
+> Last verified: 2026-12-14
 > Source of truth: `docs/contract-tests.md` -- update this file whenever a source-text contract test is added, removed, or its guarded files change.
 
 ## What is a source-text contract test?
@@ -146,6 +146,17 @@ Guards scripts, configuration files, and a subset of workflow files for runtime 
 - **Ordering regex**: `npm run verify:coverage` must appear before `npm run verify:unit` in `verify-full.sh`. Reordering these lines breaks the test.
 - **Absent patterns (forbidden)**: `!hook.includes('npm run verify:coverage')` and similar. Adding such a string anywhere in the guarded file -- including in a comment -- will fail the test.
 - **Dockerfile `COPY` path strings**: checked exactly, including whether a trailing slash is present.
+
+---
+
+### tests/repo-config/failure-semantics-contracts.test.mjs
+
+Guards the cross-platform failure-semantics contracts from ADR 0011 and the Windows protected-mode restore eligibility owner.
+
+| Source files read                                                                                                                                                                                                                                                                                                                                                                                            | Needle kinds                                                                                                                                                                                                                                                                                             | Before renaming or editing                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linux/scripts/runtime/dnsmasq-watchdog.sh`, `linux/lib/dns-dnsmasq.sh`, `linux/lib/defaults.conf`, `linux/lib/common-protected-domains.sh`, `docs/adr/0011-unified-failure-semantics.md`, `windows/native-host/OpenPathNativeHost.cs`, `firefox-extension/native/openpath-native-host.py`                                                                                                                   | Protected-mode marker/helper names, failure-mode env vars, protected-domain lists, ADR phrases                                                                                                                                                                                                           | Keep the guarded names or update the contract test with the change.                                                                                                                |
+| `windows/lib/internal/EndpointPolicyState.ps1`, `windows/lib/Common.psm1`, `windows/lib/internal/Common.Domains.ps1`, `windows/lib/internal/EndpointStateReconciler.ps1`, `windows/lib/internal/Watchdog.Runtime.ps1`, `windows/lib/Update.Runtime.psm1`, `windows/lib/internal/Update.Script.Config.ps1`, `windows/lib/internal/Update.Script.Apply.ps1`, `windows/lib/internal/Update.Script.Rollback.ps1` | `Resolve-OpenPathProtectedModeRestoreEligibility` definition and call inside `Restore-OpenPathProtectedMode`, `EndpointPolicyState.ps1` dot-source/export promotion, `ProtectedModeEligible` and stale-failsafe marker ownership, repair-plan function names, forbidden raw firewall removal in watchdog | Keep eligibility centralized in `EndpointPolicyState.ps1`, keep `Restore-OpenPathProtectedMode` gated by it, and update both sides together if any guarded function or file moves. |
 
 ---
 

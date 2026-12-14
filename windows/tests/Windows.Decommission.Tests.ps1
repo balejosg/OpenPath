@@ -128,6 +128,11 @@ function global:Get-Service {
 }
 function global:Stop-Service { $global:E.Add('service-stop') }
 function global:Start-Service { $global:E.Add('service-start') }
+# Never let the uninstaller reach the host sc.exe (or fail where it is absent).
+function global:sc.exe {
+    param([Parameter(ValueFromRemainingArguments = $true)]$Arguments)
+    $global:LASTEXITCODE = 0
+}
 function global:Start-Process {
     if ($global:Cfg.startProcessFails) { throw 'simulated Start-Process failure' }
     $filePath = [string](Get-StubArgument -Arguments $args -Name '-FilePath')
@@ -822,6 +827,18 @@ function Enter-OpenPathEndpointLock {
             $events = [string[]]@($run.Events)
             (Get-EventIndex -Events $events -Pattern 'task-start:OpenPath-Watchdog') | Should -BeGreaterThan (Get-EventIndex -Events $events -Pattern 'task-enable:OpenPath-Watchdog')
             $run.Events | Should -Contain 'acrylic-start'
+        }
+
+        It "a rollback in DNS failure open mode omits the protected-mode restore and starts the agent" -Skip:$script:SkipEndToEnd {
+            $sb = New-UninstallSandbox -ApiUrl 'https://api.school.test'
+            Set-Content -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; acrylic = $true; dnsAnswers = @() } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 3 -Because $run.Output
+            @($run.Events | Where-Object { $_ -like 'protected-mode-restore:*' -or $_ -eq 'firewall-apply' -or $_ -like 'dns-set:*' }).Count | Should -Be 0
+            $run.Events | Should -Contain 'acrylic-start'
+            $run.Events | Should -Contain 'task-enable:OpenPath-Update'
         }
 
         It "the network check skips site-local placeholders and scopes zone-less link-local servers to their adapter" -Skip:$script:SkipEndToEnd {

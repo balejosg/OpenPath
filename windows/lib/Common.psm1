@@ -7,6 +7,7 @@ param()
 $script:InternalModulePath = Join-Path $PSScriptRoot 'internal'
 . (Join-Path $script:InternalModulePath 'WindowsRoot.ps1')
 . (Join-Path $script:InternalModulePath 'EndpointLocks.ps1')
+. (Join-Path $script:InternalModulePath 'EndpointPolicyState.ps1')
 $script:OpenPathRoot = Resolve-OpenPathWindowsRoot
 $script:ConfigPath = "$script:OpenPathRoot\data\config.json"
 $script:LogPath = "$script:OpenPathRoot\data\logs\openpath.log"
@@ -64,6 +65,8 @@ Export-ModuleMember -Function @(
     'Test-OpenPathDomainFormat',
     'Get-OpenPathRuntimeHealth',
     'Restore-OpenPathProtectedMode',
+    'Resolve-OpenPathProtectedModeRestoreEligibility',
+    'Get-OpenPathCurrentEndpointPolicyState',
     'Get-OpenPathDnsProbeDomains',
     'Get-ValidWhitelistDomainsFromFile',
     'Get-OpenPathWhitelistSectionsFromFile',

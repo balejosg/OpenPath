@@ -104,6 +104,8 @@ function Initialize-OpenPathUpdateRuntimeSession {
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPolicyState.ps1') `
         -FunctionNames @(
         'Get-OpenPathEndpointPolicyState',
+        'Get-OpenPathCurrentEndpointPolicyState',
+        'Resolve-OpenPathProtectedModeRestoreEligibility',
         'Get-OpenPathStaleFailsafeStatePath',
         'Test-OpenPathStaleFailsafeEntryDue'
     )
@@ -287,7 +289,14 @@ function Invoke-OpenPathStartupLocalReconcile {
         return 'ProtectedModeRestoreSkipped'
     }
 
-    Restore-OpenPathProtectedMode -Config $Config | Out-Null
+    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $cachedSections -PortalModeActive:$false
+    $eligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $policyState -Transition Reconcile
+    if (-not [bool]$eligibility.Allowed) {
+        Write-OpenPathLog "Startup local reconcile: protected-mode restore suppressed by endpoint policy (reason=$($eligibility.Reason))" -Level WARN
+        return 'ProtectedModeSuppressed'
+    }
+
+    Restore-OpenPathProtectedMode -Config $Config -PolicyState $policyState | Out-Null
     return 'ProtectedModeRestored'
 }
 
@@ -1136,6 +1145,13 @@ function Enter-StaleWhitelistFailsafe {
         [string]$StaleFailsafeStatePath = (Get-OpenPathStaleFailsafeStatePath)
     )
 
+    $policyState = Get-OpenPathCurrentEndpointPolicyState
+    $eligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $policyState -Transition Reconcile
+    if (-not [bool]$eligibility.Allowed) {
+        Write-OpenPathLog "Stale-whitelist fail-safe suppressed by endpoint policy (reason=$($eligibility.Reason))" -Level WARN
+        return
+    }
+
     $controlDomains = @()
     $whitelistHost = Get-HostFromUrl -Url $Config.whitelistUrl
     if ($whitelistHost) {
@@ -1153,7 +1169,7 @@ function Enter-StaleWhitelistFailsafe {
 
     Write-OpenPathLog "Entering stale-whitelist fail-safe mode (age=$WhitelistAgeHours h)" -Level WARN
     Update-AcrylicHost -WhitelistedDomains $controlDomains -BlockedSubdomains @()
-    Restore-OpenPathProtectedMode -Config $Config | Out-Null
+    Restore-OpenPathProtectedMode -Config $Config -PolicyState $policyState | Out-Null
 
     @{
         enteredAt = (Get-Date -Format 'o')

@@ -242,7 +242,16 @@ function Restore-OpenPathProtectedMode {
 
         [switch]$SkipAcrylicRestart,
 
-        [switch]$PassThru
+        [switch]$PassThru,
+
+        [ValidateSet('Reconcile', 'ExitCaptivePortal', 'ExitDnsOpenMode')]
+        [string]$Transition = 'Reconcile',
+
+        [AllowNull()][object]$PolicyState = $null,
+
+        [AllowNull()][object]$WhitelistSections = $null,
+
+        [AllowNull()][string]$OpenPathRoot = $null
     )
 
     $result = [ordered]@{
@@ -250,6 +259,27 @@ function Restore-OpenPathProtectedMode {
         Restarted          = $null
         Flushed            = $null
         FirewallConfigured = $null
+        Suppressed         = $false
+        SuppressedReason   = ''
+    }
+
+    $effectivePolicyState = $PolicyState
+    if ($null -eq $effectivePolicyState) {
+        $effectivePolicyState = Get-OpenPathCurrentEndpointPolicyState `
+            -OpenPathRoot $OpenPathRoot `
+            -WhitelistSections $WhitelistSections
+    }
+    $eligibility = Resolve-OpenPathProtectedModeRestoreEligibility `
+        -PolicyState $effectivePolicyState `
+        -Transition $Transition
+    if (-not [bool]$eligibility.Allowed) {
+        $result.Suppressed = $true
+        $result.SuppressedReason = [string]$eligibility.Reason
+        if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Restore-OpenPathProtectedMode: suppressed by endpoint policy (transition=$Transition reason=$($eligibility.Reason))" -Level WARN
+        }
+        if ($PassThru) { return [PSCustomObject]$result }
+        return $false
     }
 
     if (-not $PSCmdlet.ShouldProcess('OpenPath', 'Restore protected DNS enforcement')) {

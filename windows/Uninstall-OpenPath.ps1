@@ -302,6 +302,20 @@ function Get-OpenPathUninstallAgentMode {
     if (Test-Path -LiteralPath (Join-Path $OpenPathRoot 'data\captive-portal-active.json') -PathType Leaf) {
         return 'CaptivePortal'
     }
+    $dnsFailureModePath = Join-Path $OpenPathRoot 'data\dns-failure-mode.json'
+    if (Test-Path -LiteralPath $dnsFailureModePath -PathType Leaf) {
+        try {
+            $dnsFailureMode = Get-Content -LiteralPath $dnsFailureModePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($dnsFailureMode -and
+                $dnsFailureMode.PSObject.Properties['mode'] -and
+                [string]$dnsFailureMode.mode -eq 'open') {
+                return 'DnsFailureOpen'
+            }
+        }
+        catch {
+            Write-Warning "Could not read the DNS failure-mode marker: $_"
+        }
+    }
     return 'Protected'
 }
 

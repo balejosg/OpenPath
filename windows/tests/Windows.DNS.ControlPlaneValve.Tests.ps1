@@ -357,6 +357,35 @@ Describe "DNS control-plane valve" {
             $suppressed.RestoredProtectedMode | Should -BeFalse
         }
 
+        It "Does not restore protected mode on exit when endpoint policy blocks it (<Case>)" -TestCases @(
+            @{ Case = 'disabled classroom'; FileName = 'whitelist.txt'; Content = '# DESACTIVADO' }
+            @{ Case = 'captive portal active'; FileName = 'captive-portal-active.json'; Content = '{}' }
+        ) {
+            param($Case, $FileName, $Content)
+
+            $script:mutatorCalls = 0
+            Mock Restore-OriginalDNS { } -ModuleName DNS
+            Mock Restart-AcrylicService { $script:mutatorCalls++ ; return $true } -ModuleName Common
+            Mock Set-LocalDNS { $script:mutatorCalls++ } -ModuleName Common
+            if (Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue) {
+                Mock Test-FirewallActive { $true } -ModuleName Common
+            }
+            if (Get-Command -Name Set-OpenPathFirewall -ErrorAction SilentlyContinue) {
+                Mock Set-OpenPathFirewall { $script:mutatorCalls++; return $true } -ModuleName Common
+            }
+            Set-Content -LiteralPath (Join-Path (Join-Path $script:valveRoot 'data') $FileName) -Value $Content -Encoding UTF8
+
+            Enable-OpenPathDnsFailureOpenMode -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot | Out-Null
+            $closed = Close-OpenPathDnsFailureMode `
+                -Config ([PSCustomObject]@{}) `
+                -OpenPathRoot $script:valveRoot `
+                -ProtectedModeSuppressed $false
+
+            $closed.WasOpen | Should -BeTrue
+            $closed.RestoredProtectedMode | Should -BeFalse
+            $script:mutatorCalls | Should -Be 0
+        }
+
         It "Wires the protected-mode restore into the exit path" {
             $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.ControlPlaneValve.ps1") -Raw
             $content | Should -Match 'Common\\Restore-OpenPathProtectedMode -Config \$Config'

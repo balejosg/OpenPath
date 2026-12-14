@@ -13,7 +13,7 @@ function Get-OpenPathEndpointPolicyState {
         [object]$FailureModeState = $null
     )
 
-    if ($null -eq $FailureModeState -and (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue)) {
+    if (-not $PSBoundParameters.ContainsKey('FailureModeState') -and $null -eq $FailureModeState -and (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue)) {
         try {
             $FailureModeState = Read-OpenPathDnsFailureModeState
         }
@@ -300,4 +300,196 @@ function Get-OpenPathEndpointModeState {
         DnsFailureModeState = $failureModeState
         ReportedStatus = $reportedStatus
     }
+}
+
+function Resolve-OpenPathProtectedModeRestoreEligibility {
+    # pure decision rule for restoring protected mode, with explicit transitions for exits from portal or DNS failure-open mode.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$PolicyState = $null,
+
+        [ValidateSet('Reconcile', 'ExitCaptivePortal', 'ExitDnsOpenMode')]
+        [string]$Transition = 'Reconcile'
+    )
+
+    $isDisabled = $false
+    $portalModeActive = $false
+    $failureModeOpenActive = $false
+    if ($PolicyState) {
+        if ($PolicyState.PSObject.Properties['IsDisabled']) {
+            $isDisabled = [bool]$PolicyState.IsDisabled
+        }
+        elseif ($PolicyState.PSObject.Properties['FailOpenActive']) {
+            $isDisabled = [bool]$PolicyState.FailOpenActive
+        }
+        if ($PolicyState.PSObject.Properties['PortalModeActive']) {
+            $portalModeActive = [bool]$PolicyState.PortalModeActive
+        }
+        if ($PolicyState.PSObject.Properties['FailureModeOpenActive']) {
+            $failureModeOpenActive = [bool]$PolicyState.FailureModeOpenActive
+        }
+    }
+
+    $blockingReasons = [System.Collections.Generic.List[string]]::new()
+    if ($isDisabled) {
+        $blockingReasons.Add('classroom_disabled')
+    }
+    if ($portalModeActive -and $Transition -ne 'ExitCaptivePortal') {
+        $blockingReasons.Add('captive_portal_active')
+    }
+    if ($failureModeOpenActive -and $Transition -ne 'ExitDnsOpenMode') {
+        $blockingReasons.Add('dns_failure_open_active')
+    }
+    if ($Transition -eq 'Reconcile' -and
+        $blockingReasons.Count -eq 0 -and
+        $PolicyState -and
+        $PolicyState.PSObject.Properties['ProtectedModeEligible'] -and
+        -not [bool]$PolicyState.ProtectedModeEligible) {
+        $blockingReasons.Add('policy_ineligible')
+    }
+
+    return [PSCustomObject]@{
+        Allowed         = ($blockingReasons.Count -eq 0)
+        Transition      = $Transition
+        Reason          = $(if ($blockingReasons.Count -eq 0) { '' } else { [string]$blockingReasons[0] })
+        BlockingReasons = @($blockingReasons)
+    }
+}
+
+function Get-OpenPathCurrentEndpointPolicyState {
+    # safely reads the current endpoint policy state from disk without assuming optional modules are loaded.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$OpenPathRoot = $null,
+
+        [AllowNull()]
+        [object]$WhitelistSections = $null,
+
+        [AllowNull()]
+        [Nullable[bool]]$PortalModeActive = $null,
+
+        [AllowNull()]
+        [object]$FailureModeState = $null
+    )
+
+    $explicitRoot = -not [string]::IsNullOrWhiteSpace($OpenPathRoot)
+    $resolvedRoot = $OpenPathRoot
+    if ([string]::IsNullOrWhiteSpace($resolvedRoot) -and -not [string]::IsNullOrWhiteSpace([string]$script:OpenPathRoot)) {
+        $resolvedRoot = [string]$script:OpenPathRoot
+    }
+    if ([string]::IsNullOrWhiteSpace($resolvedRoot) -and (Get-Command -Name 'Resolve-OpenPathWindowsRoot' -ErrorAction SilentlyContinue)) {
+        try {
+            $resolvedRoot = Resolve-OpenPathWindowsRoot
+        }
+        catch {
+            $resolvedRoot = $null
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($resolvedRoot)) {
+        $resolvedRoot = 'C:\OpenPath'
+    }
+    $resolvedRoot = ([string]$resolvedRoot).Trim().TrimEnd([char[]]@('\', '/'))
+    if ([string]::IsNullOrWhiteSpace($resolvedRoot)) {
+        $resolvedRoot = 'C:\OpenPath'
+    }
+    try {
+        $dataDirectory = Join-Path $resolvedRoot 'data' -ErrorAction Stop
+        $whitelistPath = Join-Path $dataDirectory 'whitelist.txt' -ErrorAction Stop
+        $portalMarkerPath = Join-Path $dataDirectory 'captive-portal-active.json' -ErrorAction Stop
+        $failureModePath = Join-Path $dataDirectory 'dns-failure-mode.json' -ErrorAction Stop
+    }
+    catch {
+        $dataDirectory = "$resolvedRoot\data"
+        $whitelistPath = "$dataDirectory\whitelist.txt"
+        $portalMarkerPath = "$dataDirectory\captive-portal-active.json"
+        $failureModePath = "$dataDirectory\dns-failure-mode.json"
+    }
+
+    if ($null -eq $WhitelistSections) {
+        $whitelistSectionsCommand = Get-Command -Name 'Get-OpenPathWhitelistSectionsFromFile' -ErrorAction SilentlyContinue
+        if ($whitelistSectionsCommand) {
+            try {
+                $WhitelistSections = Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath
+            }
+            catch {
+                $WhitelistSections = $null
+            }
+        }
+        else {
+            $isDisabled = $false
+            try {
+                if (Test-Path -LiteralPath $whitelistPath -PathType Leaf -ErrorAction SilentlyContinue) {
+                    $lines = @(Get-Content -LiteralPath $whitelistPath -ErrorAction Stop)
+                    foreach ($line in $lines) {
+                        if (([string]$line).Trim() -match '^#\s*DESACTIVADO\b') {
+                            $isDisabled = $true
+                            break
+                        }
+                    }
+                }
+            }
+            catch {
+                $isDisabled = $false
+            }
+            $WhitelistSections = [PSCustomObject]@{ IsDisabled = $isDisabled }
+        }
+        if ($null -eq $WhitelistSections -or -not $WhitelistSections.PSObject.Properties['IsDisabled']) {
+            $WhitelistSections = [PSCustomObject]@{ IsDisabled = $false }
+        }
+    }
+
+    $resolvedPortalMode = $false
+    if ($null -ne $PortalModeActive) {
+        $resolvedPortalMode = [bool]$PortalModeActive
+    }
+    else {
+        if (Test-Path -LiteralPath $portalMarkerPath -PathType Leaf -ErrorAction SilentlyContinue) {
+            $resolvedPortalMode = $true
+        }
+        elseif (-not $explicitRoot -and (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue)) {
+            try {
+                $resolvedPortalMode = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore)
+            }
+            catch {
+                $resolvedPortalMode = $false
+            }
+        }
+    }
+
+    if ($null -eq $FailureModeState) {
+        $failureModeStateCommand = Get-Command -Name 'Read-OpenPathDnsFailureModeState' -ErrorAction SilentlyContinue
+        if ($failureModeStateCommand) {
+            try {
+                $FailureModeState = Read-OpenPathDnsFailureModeState -OpenPathRoot $resolvedRoot
+            }
+            catch {
+                $FailureModeState = $null
+            }
+        }
+        else {
+            if (Test-Path -LiteralPath $failureModePath -PathType Leaf -ErrorAction SilentlyContinue) {
+                try {
+                    $parsed = Get-Content -LiteralPath $failureModePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    if ($parsed -and
+                        $parsed.PSObject.Properties['mode'] -and
+                        [string]$parsed.mode -in @('protected', 'open')) {
+                        $FailureModeState = $parsed
+                    }
+                    else {
+                        $FailureModeState = $null
+                    }
+                }
+                catch {
+                    $FailureModeState = $null
+                }
+            }
+        }
+    }
+
+    return Get-OpenPathEndpointPolicyState `
+        -WhitelistSections $WhitelistSections `
+        -PortalModeActive:$resolvedPortalMode `
+        -FailureModeState $FailureModeState
 }

@@ -410,8 +410,13 @@ function Handle-OpenPathDownloadFailure {
             Sync-FirefoxNativeHostMirror -Config $Config -WhitelistPath $WhitelistPath | Out-Null
             return (Invoke-OpenPathRuntimeDependencyQueueApply -WhitelistPath $WhitelistPath)
         })
+    $portalModeActive = $false
+    if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalModeActive = $false }
+    }
     $policyState = Get-OpenPathEndpointPolicyState `
-        -WhitelistSections (Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath)
+        -WhitelistSections (Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath) `
+        -PortalModeActive:$portalModeActive
 
     # A disabled classroom is fail-open by policy. A failed download must not
     # let a cached-whitelist repair re-arm protection; if a previous fail-safe
@@ -443,7 +448,8 @@ function Handle-OpenPathDownloadFailure {
         -MaxAgeHours $StaleWhitelistMaxAgeHours `
         -CachedAgeHours $cachedAgeHours
     $failureThresholdReached = $consecutiveFailures -ge $failureThreshold
-    if (-not $policyState.IsDisabled -and $ageThresholdReached -and ($staleFailsafeCurrentlyActive -or $failureThresholdReached)) {
+    $staleFailsafeEligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $policyState -Transition Reconcile
+    if ([bool]$staleFailsafeEligibility.Allowed -and $ageThresholdReached -and ($staleFailsafeCurrentlyActive -or $failureThresholdReached)) {
         Enter-StaleWhitelistFailsafe -Config $Config -WhitelistAgeHours $cachedAgeHours -StaleFailsafeStatePath $StaleFailsafeStatePath
         $runtimeHealth = Get-OpenPathRuntimeHealth
         Send-OpenPathHealthReport -Status 'STALE_FAILSAFE' `
@@ -503,7 +509,11 @@ function Handle-OpenPathNotModified {
     Reset-OpenPathWhitelistDownloadFailureState -StatePath $DownloadFailureStatePath
     $staleFailsafeWasActive = [bool]($StaleFailsafeStatePath -and (Test-Path -LiteralPath $StaleFailsafeStatePath))
     $localWhitelistSections = Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath
-    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $localWhitelistSections
+    $portalModeActive = $false
+    if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalModeActive = $false }
+    }
+    $policyState = Get-OpenPathEndpointPolicyState -WhitelistSections $localWhitelistSections -PortalModeActive:$portalModeActive
     if ($policyState.IsDisabled) {
         # A 304 does not prove the endpoint is still open: anything that re-armed
         # protection after the disable would otherwise stay in force until the
@@ -576,8 +586,14 @@ function Handle-OpenPathNotModified {
         # reloads; the queue apply above only rewrites the file. Restore protected
         # mode in this cycle, but never on an ordinary 304 that was not in the
         # fail-safe.
-        Restore-OpenPathProtectedMode -Config $Config | Out-Null
-        Write-OpenPathLog "Server confirmed the cached whitelist is current; restored protected mode and left stale fail-safe mode"
+        $notModifiedEligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $policyState -Transition Reconcile
+        if ([bool]$notModifiedEligibility.Allowed) {
+            Restore-OpenPathProtectedMode -Config $Config -PolicyState $policyState | Out-Null
+            Write-OpenPathLog "Server confirmed the cached whitelist is current; restored protected mode and left stale fail-safe mode"
+        }
+        else {
+            Write-OpenPathLog "Whitelist not modified: protected-mode restore suppressed by endpoint policy (reason=$($notModifiedEligibility.Reason)); clearing stale fail-safe marker" -Level WARN
+        }
     }
     if ($StaleFailsafeStatePath -and (Test-Path $StaleFailsafeStatePath)) {
         Clear-StaleFailsafeState -StaleFailsafeStatePath $StaleFailsafeStatePath
@@ -680,8 +696,13 @@ function Handle-OpenPathWhitelistApply {
             Overlay = (Get-OpenPathRuntimeDependencyOverlayState)
         }
     }
+    $portalModeActive = $false
+    if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalModeActive = $false }
+    }
     $policyState = Get-OpenPathEndpointPolicyState `
-        -WhitelistSections (Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath)
+        -WhitelistSections (Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath) `
+        -PortalModeActive:$portalModeActive
     $repairPlan = New-OpenPathEndpointStateRepairPlan `
         -PolicyState $policyState `
         -Mode 'ApplyWhitelist' `

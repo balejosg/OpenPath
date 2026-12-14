@@ -27,14 +27,18 @@ function New-OpenPathEndpointStateRepairPlan {
         # Marker-only fail-open has nothing to repair.
     }
     elseif ($Mode -eq 'ApplyWhitelist') {
-        $failureModeOpen = [bool]($PolicyState.PSObject.Properties['FailureModeOpenActive'] -and $PolicyState.FailureModeOpenActive)
-        if (-not $failureModeOpen) {
+        $restoreProtectedMode = [bool]($PolicyState.PSObject.Properties['ProtectedModeEligible'] -and $PolicyState.ProtectedModeEligible)
+        if (Get-Command -Name 'Resolve-OpenPathProtectedModeRestoreEligibility' -ErrorAction SilentlyContinue) {
+            $eligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $PolicyState -Transition Reconcile
+            $restoreProtectedMode = [bool]$eligibility.Allowed
+        }
+        if ($restoreProtectedMode) {
             $actions += 'RestoreProtectedMode'
         }
         if ($EnableBrowserPolicies) {
             $actions += 'SetAllBrowserPolicy'
         }
-        if (-not $failureModeOpen) {
+        if ($restoreProtectedMode) {
             $actions += 'RestoreProtectedModeNoRestart'
         }
     }
@@ -166,6 +170,7 @@ function Invoke-OpenPathEndpointStateRepairPlan {
     $acrylicRunning = $null
     $dnsFlushed = $null
     foreach ($action in @($Plan.Actions)) {
+        $suppressedAction = $false
         switch ($action) {
             'RestoreOriginalDns' {
                 Restore-OriginalDNS
@@ -177,34 +182,26 @@ function Invoke-OpenPathEndpointStateRepairPlan {
                 Remove-BrowserPolicy -PreserveFirefoxManagedExtension
             }
             'RestoreProtectedMode' {
-                $failureModeState = $null
-                if (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue) {
-                    try { $failureModeState = Read-OpenPathDnsFailureModeState } catch { $failureModeState = $null }
+                $protectedModeResult = Restore-OpenPathProtectedMode -Config $Config -PassThru
+                if ($protectedModeResult -is [PSCustomObject] -and
+                    $protectedModeResult.PSObject.Properties['Suppressed'] -and
+                    [bool]$protectedModeResult.Suppressed) {
+                    $suppressedAction = $true
                 }
-                if ([bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')) {
-                    Write-OpenPathLog 'Skipping protected-mode restore while the DNS failure open mode is active' -Level WARN
-                }
-                else {
-                    $protectedModeResult = Restore-OpenPathProtectedMode -Config $Config -PassThru
-                    if ($protectedModeResult -is [PSCustomObject]) {
-                        if ($null -ne $protectedModeResult.Restarted) { $acrylicRunning = [bool]$protectedModeResult.Restarted }
-                        if ($null -ne $protectedModeResult.Flushed) { $dnsFlushed = [bool]$protectedModeResult.Flushed }
-                    }
+                elseif ($protectedModeResult -is [PSCustomObject]) {
+                    if ($null -ne $protectedModeResult.Restarted) { $acrylicRunning = [bool]$protectedModeResult.Restarted }
+                    if ($null -ne $protectedModeResult.Flushed) { $dnsFlushed = [bool]$protectedModeResult.Flushed }
                 }
             }
             'RestoreProtectedModeNoRestart' {
-                $failureModeState = $null
-                if (Get-Command -Name Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue) {
-                    try { $failureModeState = Read-OpenPathDnsFailureModeState } catch { $failureModeState = $null }
+                $protectedModeResult = Restore-OpenPathProtectedMode -Config $Config -SkipAcrylicRestart -PassThru
+                if ($protectedModeResult -is [PSCustomObject] -and
+                    $protectedModeResult.PSObject.Properties['Suppressed'] -and
+                    [bool]$protectedModeResult.Suppressed) {
+                    $suppressedAction = $true
                 }
-                if ([bool]($failureModeState -and [string]$failureModeState.mode -eq 'open')) {
-                    Write-OpenPathLog 'Skipping protected-mode restore while the DNS failure open mode is active' -Level WARN
-                }
-                else {
-                    $protectedModeResult = Restore-OpenPathProtectedMode -Config $Config -SkipAcrylicRestart -PassThru
-                    if ($protectedModeResult -is [PSCustomObject]) {
-                        if ($null -ne $protectedModeResult.Flushed) { $dnsFlushed = [bool]$protectedModeResult.Flushed }
-                    }
+                elseif ($protectedModeResult -is [PSCustomObject]) {
+                    if ($null -ne $protectedModeResult.Flushed) { $dnsFlushed = [bool]$protectedModeResult.Flushed }
                 }
             }
             'SetAllBrowserPolicy' {
@@ -250,7 +247,9 @@ function Invoke-OpenPathEndpointStateRepairPlan {
             }
         }
 
-        $applied += $action
+        if (-not $suppressedAction) {
+            $applied += $action
+        }
     }
 
     return [PSCustomObject]@{

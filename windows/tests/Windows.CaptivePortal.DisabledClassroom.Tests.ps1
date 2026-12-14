@@ -71,6 +71,27 @@ Describe 'Captive portal recovery while the classroom is disabled' {
 
             Should -Invoke -ModuleName CaptivePortal Restore-OpenPathProtectedMode -Times 1 -Exactly
         }
+
+        It 'does not restore protection or reset DNS while the DNS failure open marker is active' {
+            Set-Content -Path $script:whitelistPath -Value 'example.org'
+            Set-Content -LiteralPath $script:markerPath -Value '{}'
+            Set-Content -LiteralPath (Join-Path (Join-Path $script:root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+            function global:Set-LocalDNS { $global:OpenPathDisableSetLocalDnsCalls++ }
+            $global:OpenPathDisableSetLocalDnsCalls = 0
+
+            try {
+                Disable-OpenPathCaptivePortalMode -Config ([pscustomobject]@{}) | Should -BeFalse
+
+                Should -Invoke -ModuleName CaptivePortal Restore-OpenPathProtectedMode -Times 0 -Exactly
+                Should -Invoke -ModuleName CaptivePortal Restore-OpenPathCaptivePortalAcrylicHostState -Times 0 -Exactly
+                $global:OpenPathDisableSetLocalDnsCalls | Should -Be 0
+                Test-Path -LiteralPath $script:markerPath | Should -BeTrue
+            }
+            finally {
+                Remove-Item Function:\Set-LocalDNS -ErrorAction SilentlyContinue
+                Remove-Variable -Name OpenPathDisableSetLocalDnsCalls -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     Context 'Test-OpenPathCaptivePortalModeActive' {
@@ -144,6 +165,18 @@ Describe 'Captive portal recovery while the classroom is disabled' {
             Should -Invoke -ModuleName CaptivePortal Write-OpenPathLog -Times 1 -Exactly -ParameterFilter {
                 $Message -match 'classroom_state_unknown'
             }
+        }
+
+        It 'does not call Set-LocalDNS for an expired marker while the DNS failure open marker is active' {
+            Set-Content -Path $script:whitelistPath -Value 'example.org'
+            Set-Content -LiteralPath (Join-Path (Join-Path $script:root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+            Mock -ModuleName CaptivePortal Restore-OpenPathProtectedMode { }
+
+            Test-OpenPathCaptivePortalModeActive | Should -BeFalse
+
+            Test-Path -LiteralPath $script:markerPath | Should -BeTrue
+            $global:OpenPathSetLocalDnsCalls | Should -Be 0
+            Should -Invoke -ModuleName CaptivePortal Restore-OpenPathProtectedMode -Times 0 -Exactly
         }
     }
 
@@ -275,6 +308,19 @@ Describe 'Captive portal recovery while the classroom is disabled' {
 
             Enable-OpenPathCaptivePortalMode -State Portal | Should -BeTrue
             Should -Invoke -ModuleName CaptivePortal Enable-OpenPathCaptivePortalPassthroughMode -Times 1 -Exactly
+        }
+
+        It 'suppresses the limited-mode rollback while the DNS failure open marker is active' {
+            Set-Content -Path $script:whitelistPath -Value 'example.org'
+            Set-Content -LiteralPath (Join-Path (Join-Path $script:root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+
+            InModuleScope CaptivePortal {
+                Restore-OpenPathLimitedCaptivePortalAttempt
+            }
+
+            Should -Invoke -ModuleName CaptivePortal Restore-OpenPathProtectedMode -Times 0 -Exactly
+            Should -Invoke -ModuleName CaptivePortal Restore-OpenPathCaptivePortalAcrylicHostState -Times 0 -Exactly
+            $global:OpenPathSetLocalDnsCalls | Should -Be 0
         }
     }
 

@@ -45,6 +45,9 @@ Describe "DNS Module" {
         if (-not (Get-Command -Name Start-Service -ErrorAction SilentlyContinue)) {
             function global:Start-Service { }
         }
+        if (-not (Get-Command -Name Stop-Service -ErrorAction SilentlyContinue)) {
+            function global:Stop-Service { }
+        }
 
         $modulePath = Join-Path $PSScriptRoot ".." "lib"
         Import-Module "$modulePath\DNS.psm1" -Force -Global -ErrorAction Stop

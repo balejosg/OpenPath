@@ -478,6 +478,26 @@ Describe "Watchdog DNS failure-mode transitions" {
             $script:closeSuppressed | Should -BeTrue
         }
 
+        It "suppresses protected-mode restore on exit while the captive portal is active" {
+            $script:modePortal = $true
+            $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'open' }
+            $checkResult = [pscustomobject]@{
+                FailOpenActive       = $false
+                DnsProxyState        = [pscustomobject]@{ State = 'listening' }
+                DnsResolutionHealthy = $true
+            }
+
+            $result = Invoke-OpenPathWatchdogDnsFailureModeExit `
+                -CheckResult $checkResult `
+                -Config $null `
+                -OpenPathRoot $TestDrive `
+                -WatchdogFailCountPath (Join-Path $TestDrive 'watchdog-fails.txt')
+
+            $result.Closed | Should -BeTrue
+            $script:closeCalls | Should -Be 1
+            $script:closeSuppressed | Should -BeTrue
+        }
+
         It "defers the exit while an update cycle holds the lock" {
             $script:dnsFailureModeStub = [pscustomobject]@{ mode = 'open' }
             $checkResult = [pscustomobject]@{
@@ -646,5 +666,370 @@ Describe "Watchdog DNS failure-mode transitions" {
             $script:valveCalls | Should -Be 0
             $script:openCalls | Should -Be 0
         }
+    }
+}
+
+Describe "Protected-mode restore eligibility rule" {
+    BeforeAll {
+        $script:internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+        . (Join-Path $script:internalPath "EndpointPolicyState.ps1")
+    }
+
+    Context "Exhaustive transition matrix" {
+        It "transition=<Transition> disabled=<Disabled> portal=<Portal> failureOpen=<FailureOpen> -> allowed=<ExpectedAllowed> reason=<ExpectedReason>" -TestCases @(
+            @{ Disabled = $false; Portal = $false; FailureOpen = $false; Transition = 'Reconcile'; ExpectedAllowed = $true; ExpectedReason = ''; ExpectedReasons = @() }
+            @{ Disabled = $false; Portal = $false; FailureOpen = $true; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'dns_failure_open_active'; ExpectedReasons = @('dns_failure_open_active') }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $false; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'captive_portal_active'; ExpectedReasons = @('captive_portal_active') }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $true; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'captive_portal_active'; ExpectedReasons = @('captive_portal_active', 'dns_failure_open_active') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $false; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $true; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'dns_failure_open_active') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $false; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'captive_portal_active') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $true; Transition = 'Reconcile'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'captive_portal_active', 'dns_failure_open_active') }
+
+            @{ Disabled = $false; Portal = $false; FailureOpen = $false; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $true; ExpectedReason = ''; ExpectedReasons = @() }
+            @{ Disabled = $false; Portal = $false; FailureOpen = $true; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'dns_failure_open_active'; ExpectedReasons = @('dns_failure_open_active') }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $false; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $true; ExpectedReason = ''; ExpectedReasons = @() }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $true; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'dns_failure_open_active'; ExpectedReasons = @('dns_failure_open_active') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $false; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $true; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'dns_failure_open_active') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $false; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $true; Transition = 'ExitCaptivePortal'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'dns_failure_open_active') }
+
+            @{ Disabled = $false; Portal = $false; FailureOpen = $false; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $true; ExpectedReason = ''; ExpectedReasons = @() }
+            @{ Disabled = $false; Portal = $false; FailureOpen = $true; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $true; ExpectedReason = ''; ExpectedReasons = @() }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $false; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'captive_portal_active'; ExpectedReasons = @('captive_portal_active') }
+            @{ Disabled = $false; Portal = $true; FailureOpen = $true; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'captive_portal_active'; ExpectedReasons = @('captive_portal_active') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $false; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled') }
+            @{ Disabled = $true; Portal = $false; FailureOpen = $true; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $false; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'captive_portal_active') }
+            @{ Disabled = $true; Portal = $true; FailureOpen = $true; Transition = 'ExitDnsOpenMode'; ExpectedAllowed = $false; ExpectedReason = 'classroom_disabled'; ExpectedReasons = @('classroom_disabled', 'captive_portal_active') }
+        ) {
+            param($Disabled, $Portal, $FailureOpen, $Transition, $ExpectedAllowed, $ExpectedReason, $ExpectedReasons)
+
+            $state = [pscustomobject]@{
+                IsDisabled            = $Disabled
+                FailOpenActive        = $Disabled
+                PortalModeActive      = $Portal
+                StaleFailsafeActive   = $false
+                FailureModeOpenActive = $FailureOpen
+                ProtectedModeEligible = (-not ($Disabled -or $Portal -or $FailureOpen))
+            }
+
+            $result = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $state -Transition $Transition
+
+            [bool]$result.Allowed | Should -Be $ExpectedAllowed
+            $result.Transition | Should -Be $Transition
+            [string]$result.Reason | Should -Be $ExpectedReason
+            (@($result.BlockingReasons) -join ',') | Should -Be (@($ExpectedReasons) -join ',')
+        }
+    }
+
+    Context "Edge cases" {
+        It "allows restore while a stale fail-safe marker is active" {
+            $state = [pscustomobject]@{
+                IsDisabled            = $false
+                PortalModeActive      = $false
+                StaleFailsafeActive   = $true
+                FailureModeOpenActive = $false
+                ProtectedModeEligible = $true
+            }
+
+            (Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $state -Transition Reconcile).Allowed | Should -BeTrue
+        }
+
+        It "allows restore while the DNS failure mode is the protected control-plane valve" {
+            $state = Get-OpenPathEndpointPolicyState `
+                -WhitelistSections ([pscustomobject]@{ IsDisabled = $false }) `
+                -PortalModeActive:$false `
+                -FailureModeState ([pscustomobject]@{ mode = 'protected' })
+
+            $state.FailureModeOpenActive | Should -BeFalse
+            (Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $state -Transition Reconcile).Allowed | Should -BeTrue
+        }
+
+        It "allows restore when the policy state is null" {
+            $result = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $null -Transition Reconcile
+
+            $result.Allowed | Should -BeTrue
+            $result.Reason | Should -Be ''
+            @($result.BlockingReasons).Count | Should -Be 0
+        }
+
+        It "blocks reconcile for a minimal stub that is not protected-mode eligible" {
+            $result = Resolve-OpenPathProtectedModeRestoreEligibility `
+                -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) `
+                -Transition Reconcile
+
+            $result.Allowed | Should -BeFalse
+            $result.Reason | Should -Be 'policy_ineligible'
+            @($result.BlockingReasons) | Should -Be @('policy_ineligible')
+        }
+
+        It "falls back to FailOpenActive when IsDisabled is absent" {
+            $result = Resolve-OpenPathProtectedModeRestoreEligibility `
+                -PolicyState ([pscustomobject]@{ FailOpenActive = $true }) `
+                -Transition Reconcile
+
+            $result.Allowed | Should -BeFalse
+            $result.Reason | Should -Be 'classroom_disabled'
+        }
+    }
+}
+
+Describe "Current endpoint policy state reader" {
+    BeforeAll {
+        $script:internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+        . (Join-Path $script:internalPath "EndpointPolicyState.ps1")
+        . (Join-Path $script:internalPath "Common.Whitelist.Sections.ps1")
+
+        function New-CurrentPolicyFixtureRoot {
+            $root = Join-Path $TestDrive ('current-policy-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            return $root
+        }
+    }
+
+    BeforeEach {
+        $script:previousCurrentPolicyRoot = $script:OpenPathRoot
+        $script:OpenPathRoot = $null
+    }
+
+    AfterEach {
+        $script:OpenPathRoot = $script:previousCurrentPolicyRoot
+    }
+
+    Context "Fallback reader without Read-OpenPathDnsFailureModeState" {
+        BeforeAll {
+            Remove-Item Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
+        }
+
+        It "detects #DESACTIVADO in the explicit root whitelist" {
+            $root = New-CurrentPolicyFixtureRoot
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'whitelist.txt') -Value '# DESACTIVADO' -Encoding UTF8
+
+            $state = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $root
+
+            $state.IsDisabled | Should -BeTrue
+            $state.ProtectedModeEligible | Should -BeFalse
+        }
+
+        It "detects the captive portal marker in the explicit root" {
+            $root = New-CurrentPolicyFixtureRoot
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'captive-portal-active.json') -Value '{}' -Encoding UTF8
+
+            $state = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $root
+
+            $state.PortalModeActive | Should -BeTrue
+            $state.ProtectedModeEligible | Should -BeFalse
+        }
+
+        It "reads DNS failure-mode marker '<Name>' with FailureModeOpenActive=<ExpectedOpen>" -TestCases @(
+            @{ Name = 'open'; Content = '{"mode":"open"}'; ExpectedOpen = $true; ExpectedEligible = $false }
+            @{ Name = 'protected'; Content = '{"mode":"protected"}'; ExpectedOpen = $false; ExpectedEligible = $true }
+            @{ Name = 'corrupt'; Content = '{"mode":'; ExpectedOpen = $false; ExpectedEligible = $true }
+            @{ Name = 'invalid mode'; Content = '{"mode":"unknown"}'; ExpectedOpen = $false; ExpectedEligible = $true }
+        ) {
+            param($Name, $Content, $ExpectedOpen, $ExpectedEligible)
+
+            $root = New-CurrentPolicyFixtureRoot
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'dns-failure-mode.json') -Value $Content -Encoding UTF8
+
+            $state = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $root
+
+            $state.FailureModeOpenActive | Should -Be $ExpectedOpen
+            $state.ProtectedModeEligible | Should -Be $ExpectedEligible
+        }
+
+        It "does not leak host state into an explicit OpenPathRoot" {
+            $hostRoot = New-CurrentPolicyFixtureRoot
+            $targetRoot = New-CurrentPolicyFixtureRoot
+            Set-Content -LiteralPath (Join-Path (Join-Path $hostRoot 'data') 'whitelist.txt') -Value '# DESACTIVADO' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path (Join-Path $hostRoot 'data') 'captive-portal-active.json') -Value '{}' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path (Join-Path $hostRoot 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+            $script:OpenPathRoot = $hostRoot
+
+            $state = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $targetRoot
+
+            $state.IsDisabled | Should -BeFalse
+            $state.PortalModeActive | Should -BeFalse
+            $state.FailureModeOpenActive | Should -BeFalse
+            $state.ProtectedModeEligible | Should -BeTrue
+        }
+    }
+
+    Context "With Read-OpenPathDnsFailureModeState loaded" {
+        BeforeAll {
+            function Read-OpenPathDnsFailureModeState {
+                param([string]$OpenPathRoot = '')
+                $script:readerCalls++
+                $script:readerRoots += [string]$OpenPathRoot
+                if ($script:readerMode) {
+                    return [pscustomobject]@{ mode = $script:readerMode }
+                }
+                $path = Join-Path (Join-Path $OpenPathRoot 'data') 'dns-failure-mode.json'
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+                try {
+                    $state = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    if ($state.PSObject.Properties['mode'] -and [string]$state.mode -in @('protected', 'open')) {
+                        return $state
+                    }
+                }
+                catch {
+                    return $null
+                }
+                return $null
+            }
+        }
+
+        BeforeEach {
+            $script:readerCalls = 0
+            $script:readerRoots = @()
+            $script:readerMode = $null
+        }
+
+        It "calls the loaded reader with the explicit root" {
+            $root = New-CurrentPolicyFixtureRoot
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+
+            $state = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $root
+
+            $state.FailureModeOpenActive | Should -BeTrue
+            $script:readerCalls | Should -Be 1
+            @($script:readerRoots) | Should -Be @($root)
+        }
+
+        It "honors an explicitly bound null FailureModeState instead of auto-reading host state" {
+            $script:readerMode = 'open'
+
+            $explicit = Get-OpenPathEndpointPolicyState `
+                -WhitelistSections ([pscustomobject]@{ IsDisabled = $false }) `
+                -FailureModeState $null
+            $explicit.FailureModeOpenActive | Should -BeFalse
+            $script:readerCalls | Should -Be 0
+
+            $auto = Get-OpenPathEndpointPolicyState -WhitelistSections ([pscustomobject]@{ IsDisabled = $false })
+            $auto.FailureModeOpenActive | Should -BeTrue
+            $script:readerCalls | Should -Be 1
+        }
+    }
+}
+
+Describe "Protected-mode restore AST contracts" {
+    BeforeAll {
+        $script:windowsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+
+        function Get-NormalizedCommandName {
+            param($CommandAst)
+            $name = [string]$CommandAst.GetCommandName()
+            if (-not $name) { return '' }
+            return ($name -replace '^.*\\', '')
+        }
+
+        function Get-CommandTransitionValue {
+            param($CommandAst)
+            $elements = @($CommandAst.CommandElements)
+            for ($index = 1; $index -lt $elements.Count; $index++) {
+                $element = $elements[$index]
+                if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and
+                    $element.ParameterName -eq 'Transition') {
+                    if ($element.Argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                        return [string]$element.Argument.Value
+                    }
+                    if (($index + 1) -lt $elements.Count -and
+                        $elements[$index + 1] -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                        return [string]$elements[$index + 1].Value
+                    }
+                }
+            }
+            return ''
+        }
+
+        function Get-ProductionWindowsPowerShellFiles {
+            Get-ChildItem -LiteralPath $script:windowsRoot -Recurse -File -Include '*.ps1', '*.psm1' |
+                Where-Object { $_.FullName -notmatch '[\\/]tests[\\/]' }
+        }
+
+        function Get-FileRelativeToWindowsRoot {
+            param([string]$FullName)
+            return $FullName.Substring($script:windowsRoot.Length).TrimStart('\', '/').Replace('\', '/')
+        }
+    }
+
+    It "calls the restore eligibility rule before ShouldProcess and every protected-mode mutation" {
+        $domainsPath = Join-Path (Join-Path (Join-Path $script:windowsRoot 'lib') 'internal') 'Common.Domains.ps1'
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($domainsPath, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+
+        $restoreFunction = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Restore-OpenPathProtectedMode'
+            }, $true)
+        $restoreFunction | Should -Not -BeNullOrEmpty
+
+        $commands = @($restoreFunction.Body.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst]
+                }, $true))
+
+        $resolveOffset = $null
+        foreach ($command in $commands) {
+            if ((Get-NormalizedCommandName -CommandAst $command) -eq 'Resolve-OpenPathProtectedModeRestoreEligibility') {
+                if ($null -eq $resolveOffset -or $command.Extent.StartOffset -lt $resolveOffset) {
+                    $resolveOffset = $command.Extent.StartOffset
+                }
+            }
+        }
+        $resolveOffset | Should -Not -BeNullOrEmpty
+
+        foreach ($watched in @('ShouldProcess', 'Restart-AcrylicService', 'Set-LocalDNS', 'Set-OpenPathFirewall', 'Enable-OpenPathFirewall')) {
+            foreach ($command in $commands) {
+                if ((Get-NormalizedCommandName -CommandAst $command) -ne $watched) { continue }
+                [int]$command.Extent.StartOffset | Should -BeGreaterThan ([int]$resolveOffset) -Because "$watched must run after the eligibility gate"
+            }
+        }
+    }
+
+    It "restricts exit-transition overrides to their owning modules" {
+        $violations = [System.Collections.Generic.List[string]]::new()
+        $seenExitCaptivePortal = 0
+        $seenExitDnsOpenMode = 0
+
+        foreach ($file in Get-ProductionWindowsPowerShellFiles) {
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            $errors | Should -BeNullOrEmpty
+            $relative = Get-FileRelativeToWindowsRoot -FullName $file.FullName
+            $commands = @($ast.FindAll({
+                        param($node)
+                        $node -is [System.Management.Automation.Language.CommandAst]
+                    }, $true))
+            foreach ($command in $commands) {
+                $transition = Get-CommandTransitionValue -CommandAst $command
+                if ($transition -notin @('ExitCaptivePortal', 'ExitDnsOpenMode')) { continue }
+                $commandName = Get-NormalizedCommandName -CommandAst $command
+                if ($transition -eq 'ExitCaptivePortal') {
+                    $seenExitCaptivePortal++
+                    if ($relative -ne 'lib/CaptivePortal.psm1') {
+                        $violations.Add("${relative}: $commandName -Transition $transition")
+                    }
+                }
+                else {
+                    $seenExitDnsOpenMode++
+                    $allowed = ($relative -eq 'lib/internal/DNS.ControlPlaneValve.ps1' -and $commandName -eq 'Restore-OpenPathProtectedMode') -or
+                        ($relative -eq 'lib/internal/Watchdog.Runtime.ps1' -and $commandName -eq 'Resolve-OpenPathProtectedModeRestoreEligibility')
+                    if (-not $allowed) {
+                        $violations.Add("${relative}: $commandName -Transition $transition")
+                    }
+                }
+            }
+        }
+
+        $seenExitCaptivePortal | Should -BeGreaterThan 0
+        $seenExitDnsOpenMode | Should -BeGreaterThan 0
+        @($violations) | Should -BeNullOrEmpty
     }
 }

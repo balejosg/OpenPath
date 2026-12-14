@@ -2714,11 +2714,17 @@ function Invoke-OpenPathWatchdogDnsFailureModeExit {
             -TimeoutMilliseconds 0 `
             -Action {
                 $suppressed = [bool]$CheckResult.FailOpenActive
+                $sections = $null
                 try {
                     $sections = Get-OpenPathWhitelistSectionsFromFile -Path (Join-Path $OpenPathRoot 'data\whitelist.txt')
-                    if ($sections -and [bool]$sections.IsDisabled) { $suppressed = $true }
                 }
                 catch { }
+                $portalActive = $false
+                if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+                    try { $portalActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalActive = $false }
+                }
+                $exitPolicyState = Get-OpenPathEndpointPolicyState -WhitelistSections $sections -PortalModeActive:$portalActive
+                $suppressed = [bool]$CheckResult.FailOpenActive -or (-not [bool](Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $exitPolicyState -Transition ExitDnsOpenMode).Allowed)
                 Close-OpenPathDnsFailureMode `
                     -Config $Config `
                     -OpenPathRoot $OpenPathRoot `

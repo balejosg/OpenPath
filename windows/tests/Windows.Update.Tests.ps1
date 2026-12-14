@@ -389,6 +389,47 @@ public static class OpenPathAbandonedMutexHolder {
                 Should -BeLessThan $cycleBody.IndexOf('Get-OpenPathWhitelistDownloadResult')
             $cycleBody | Should -Match "-SkipProtectedModeRestore:\(\`$TriggerSource -eq 'SSE'\)"
         }
+
+        It "Suppresses the startup protected-mode restore when the DNS failure open marker is active" {
+            $runtimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1"
+            $internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+            $root = Join-Path $TestDrive ('startup-policy-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $whitelistPath = Join-Path (Join-Path $root 'data') 'whitelist.txt'
+            Set-Content -LiteralPath $whitelistPath -Value "## WHITELIST`nexample.org" -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+
+            Import-Module $runtimePath -Force
+            InModuleScope Update.Runtime -Parameters @{ InternalPath = $internalPath; Root = $root; WhitelistPath = $whitelistPath } {
+                param($InternalPath, $Root, $WhitelistPath)
+
+                . (Join-Path $InternalPath 'EndpointPolicyState.ps1')
+                $script:startupRoot = $Root
+                $script:startupRestoreCalls = 0
+                $script:startupLogs = @()
+                function script:Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) return [pscustomobject]@{ IsDisabled = $false } }
+                function script:Read-OpenPathDnsFailureModeState {
+                    param([string]$OpenPathRoot = '')
+                    $path = Join-Path (Join-Path $script:startupRoot 'data') 'dns-failure-mode.json'
+                    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+                    try {
+                        $state = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                        if ($state.PSObject.Properties['mode'] -and [string]$state.mode -in @('protected', 'open')) { return $state }
+                    }
+                    catch { return $null }
+                    return $null
+                }
+                function script:Test-OpenPathCaptivePortalModeActive { param([switch]$SkipExpiredRestore) return $false }
+                function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:startupLogs += [string]$Message }
+                function script:Restore-OpenPathProtectedMode { param($Config, $PolicyState) $script:startupRestoreCalls++ }
+
+                $result = Invoke-OpenPathStartupLocalReconcile -WhitelistPath $WhitelistPath -Config ([pscustomobject]@{})
+
+                $result | Should -Be 'ProtectedModeSuppressed'
+                $script:startupRestoreCalls | Should -Be 0
+                ($script:startupLogs -join "`n") | Should -Match 'dns_failure_open_active'
+            }
+        }
     }
 
     Context "Rollback system" {
@@ -808,7 +849,7 @@ public static class OpenPathAbandonedMutexHolder {
 
                 function Write-OpenPathLog { param([string]$Message, [string]$Level) }
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $false } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $false; ProtectedModeEligible = $true } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $false; ProtectedModeEligible = $true } }
                 function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) return $false }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) [pscustomobject]@{ Actions = @() } }
                 function Invoke-OpenPathEndpointStateRepairPlan { param($Plan, $Config) }
@@ -849,7 +890,7 @@ public static class OpenPathAbandonedMutexHolder {
             It "Reopens a disabled classroom on a 304 cycle when protection was re-armed" {
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $true }
 
@@ -861,7 +902,7 @@ public static class OpenPathAbandonedMutexHolder {
             It "Reopens a disabled classroom on a 304 cycle when only the adapter DNS is still pinned locally" {
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
@@ -875,7 +916,7 @@ public static class OpenPathAbandonedMutexHolder {
             It "Keeps a disabled classroom untouched on a 304 cycle when protection is already off" {
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
@@ -891,7 +932,7 @@ public static class OpenPathAbandonedMutexHolder {
                 function Clear-OpenPathCaptivePortalMarker { $script:markerClears++; $true }
                 function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) return (& $Action) }
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true; ReadSucceeded = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
@@ -910,7 +951,7 @@ public static class OpenPathAbandonedMutexHolder {
                 (Get-Item $script:whitelistPath).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-93)
                 Set-Content -Path $script:stalePath -Value '{}'
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
                 function Get-DnsClientServerAddress { param($AddressFamily, $InterfaceIndex, $ErrorAction) [pscustomobject]@{ ServerAddresses = @('192.0.2.53') } }
@@ -928,7 +969,7 @@ public static class OpenPathAbandonedMutexHolder {
                 (Get-Item $script:whitelistPath).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-93)
                 Set-Content -Path $script:stalePath -Value '{}'
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
                 function Get-DnsClientServerAddress { param($AddressFamily, $InterfaceIndex, $ErrorAction) [pscustomobject]@{ ServerAddresses = @('192.0.2.53') } }
@@ -967,7 +1008,7 @@ public static class OpenPathAbandonedMutexHolder {
                 Set-Content -Path $script:stalePath -Value '{}'
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
@@ -992,7 +1033,7 @@ public static class OpenPathAbandonedMutexHolder {
                 Set-Content -Path $script:stalePath -Value '{}'
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $true }
 
@@ -1011,7 +1052,7 @@ public static class OpenPathAbandonedMutexHolder {
                 (Get-Item $script:whitelistPath).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddHours(-93)
                 $script:repairModes = @()
                 function Get-OpenPathWhitelistSectionsFromFile { param([string]$Path) [pscustomobject]@{ IsDisabled = $true } }
-                function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $true; ProtectedModeEligible = $false } }
                 function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $QueueChanged) $script:repairModes += $Mode; [pscustomobject]@{ Actions = @() } }
                 function Test-FirewallActive { $false }
                 function Get-NetAdapter { param($ErrorAction) [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
@@ -1241,6 +1282,49 @@ public static class OpenPathAbandonedMutexHolder {
                 $state = Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath
                 $state.LastError | Should -Match '\[redacted\]'
                 $state.LastError.Length | Should -BeLessOrEqual 200
+            }
+
+            It "Skips protected-mode restore and fail-safe entry when <Name> suppresses restore" -TestCases @(
+                @{ Name = 'a captive portal is active'; PortalActive = $true; DnsOpen = $false }
+                @{ Name = 'the DNS failure open marker is active'; PortalActive = $false; DnsOpen = $true }
+            ) {
+                param($Name, $PortalActive, $DnsOpen)
+
+                $script:testPortalActive = $PortalActive
+                $script:testDnsOpen = $DnsOpen
+                $script:portalModeQueries = @()
+                function Test-OpenPathCaptivePortalModeActive {
+                    param([switch]$SkipExpiredRestore)
+                    $script:portalModeQueries += [bool]$SkipExpiredRestore
+                    return [bool]$script:testPortalActive
+                }
+                function Get-OpenPathEndpointPolicyState {
+                    param($WhitelistSections, $PortalModeActive)
+                    $effectivePortal = ([bool]$PortalModeActive -or [bool]$script:testPortalActive)
+                    $failureOpen = [bool]$script:testDnsOpen
+                    return [pscustomobject]@{
+                        IsDisabled = $false
+                        PortalModeActive = $effectivePortal
+                        FailureModeOpenActive = $failureOpen
+                        ProtectedModeEligible = (-not ($effectivePortal -or $failureOpen))
+                    }
+                }
+
+                Set-Content -Path $script:stalePath -Value '{}'
+                Handle-OpenPathNotModified -Config ([pscustomobject]@{}) -WhitelistPath $script:whitelistPath -StaleFailsafeStatePath $script:stalePath
+
+                $script:protectedModeRestores | Should -Be 0
+                Test-Path $script:stalePath | Should -BeFalse
+                ($script:portalModeQueries -join ',') | Should -Match 'True'
+
+                Set-Content -Path $script:stalePath -Value '{}'
+                Handle-OpenPathDownloadFailure -Config ([pscustomobject]@{}) -WhitelistPath $script:whitelistPath `
+                    -StaleFailsafeStatePath $script:stalePath -StaleWhitelistMaxAgeHours 24 -EnableStaleFailsafe $true `
+                    -StaleFailsafeMinConsecutiveFailures 6 -DownloadFailureStatePath $script:failureStatePath
+
+                $script:failsafeEntries | Should -Be 0
+                $script:protectedModeRestores | Should -Be 0
+                $script:healthStatuses[-1] | Should -Be 'DEGRADED'
             }
         }
 
@@ -2370,7 +2454,7 @@ public static class OpenPathAbandonedMutexHolder {
                 [PSCustomObject]@{ Changed = $true; Processed = 2; Rejected = 0; QueueProcessedMs = 5; OverlayWriteMs = 1; AcrylicHostUpdateMs = 1; AcrylicHostWritten = $true; AcrylicHostsChanged = $true }
             }
             function Get-OpenPathWhitelistSectionsFromFile { param($Path) [PSCustomObject]@{ Whitelist = @('example.com'); BlockedSubdomains = @(); IsDisabled = $false } }
-            function Get-OpenPathEndpointPolicyState { param($WhitelistSections) [PSCustomObject]@{ IsDisabled = $false; ProtectedModeEligible = $true } }
+            function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [PSCustomObject]@{ IsDisabled = $false; ProtectedModeEligible = $true } }
             function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $EnableBrowserPolicies, $QueueChanged) [PSCustomObject]@{ Mode = $Mode; Actions = @('RestoreProtectedMode'); QueueChanged = $false; ProtectedModeEligible = $true } }
             function Invoke-OpenPathEndpointStateRepairPlan {
                 param($Plan, $Config, $BlockedPaths)
@@ -4370,6 +4454,50 @@ public static class OpenPathAbandonedMutexHolder {
                 Should -Invoke Write-OpenPathLog -Times $ExpectedUnknownLogs -Exactly -ParameterFilter {
                     $Message -match 'classroom_state_unknown'
                 }
+            }
+        }
+
+        It "Does not restore protected mode during finalization while <Marker> suppresses it" -TestCases @(
+            @{ Marker = 'captive-portal-active.json'; Content = '{}' }
+            @{ Marker = 'dns-failure-mode.json'; Content = '{"mode":"open"}' }
+        ) {
+            param($Marker, $Content)
+
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+            Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') $Marker) -Value $Content -Encoding UTF8
+
+            InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config } {
+                param($Root, $Journal, $Config)
+
+                $script:OpenPathRoot = $Root
+                $script:finalizationRestores = 0
+                Mock Write-OpenPathLog { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Set-OpenPathConfig { }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                Mock Register-OpenPathFirefoxNativeHost { }
+                Mock Restore-OpenPathProtectedMode { $script:finalizationRestores++ }
+                Mock Start-OpenPathTask { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Remove-OpenPathAgentUpdateBackupDirectories { }
+                Mock Restart-OpenPathResidentAgentProcesses { @() }
+
+                $result = Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config
+
+                $result.Success | Should -BeTrue
+                $script:finalizationRestores | Should -Be 0
+                Should -Invoke Restore-OpenPathProtectedMode -Times 0 -Exactly
             }
         }
 
@@ -6982,6 +7110,72 @@ Describe "Self-update zip bundle" {
             $delay = Get-OpenPathAgentUpdateRetryDelayMilliseconds -ErrorRecord $record
             $delay | Should -BeGreaterOrEqual 2500
             $delay | Should -BeLessThan 2800
+        }
+    }
+
+    Context "Endpoint state repair plan protected-mode gating" {
+        BeforeAll {
+            $internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+            . (Join-Path $internalPath "EndpointPolicyState.ps1")
+            . (Join-Path $internalPath "EndpointStateReconciler.ps1")
+        }
+
+        It "Omits protected-mode repair actions when <Case> blocks eligibility" -TestCases @(
+            @{ Case = 'disabled classroom'; Disabled = $true; Portal = $false; FailureOpen = $false }
+            @{ Case = 'captive portal active'; Disabled = $false; Portal = $true; FailureOpen = $false }
+            @{ Case = 'DNS failure open active'; Disabled = $false; Portal = $false; FailureOpen = $true }
+        ) {
+            param($Case, $Disabled, $Portal, $FailureOpen)
+
+            $failureState = if ($FailureOpen) { [pscustomobject]@{ mode = 'open' } } else { [pscustomobject]@{ mode = 'protected' } }
+            $policyState = Get-OpenPathEndpointPolicyState `
+                -WhitelistSections ([pscustomobject]@{ IsDisabled = $Disabled }) `
+                -PortalModeActive:$Portal `
+                -FailureModeState $failureState
+
+            $plan = New-OpenPathEndpointStateRepairPlan `
+                -PolicyState $policyState `
+                -Mode 'ApplyWhitelist' `
+                -EnableBrowserPolicies:$true
+
+            @($plan.Actions) | Should -Not -Contain 'RestoreProtectedMode'
+            @($plan.Actions) | Should -Not -Contain 'RestoreProtectedModeNoRestart'
+        }
+
+        It "Emits both protected-mode repair actions when the policy allows restore" {
+            $policyState = Get-OpenPathEndpointPolicyState `
+                -WhitelistSections ([pscustomobject]@{ IsDisabled = $false }) `
+                -PortalModeActive:$false `
+                -FailureModeState ([pscustomobject]@{ mode = 'protected' })
+
+            $plan = New-OpenPathEndpointStateRepairPlan `
+                -PolicyState $policyState `
+                -Mode 'ApplyWhitelist' `
+                -EnableBrowserPolicies:$true
+
+            @($plan.Actions) | Should -Be @('RestoreProtectedMode', 'SetAllBrowserPolicy', 'RestoreProtectedModeNoRestart')
+        }
+
+        It "Excludes suppressed protected-mode actions from the applied actions and evidence" {
+            function Restore-OpenPathProtectedMode {
+                param($Config, [switch]$PassThru, [switch]$SkipAcrylicRestart)
+                return [pscustomobject]@{
+                    Executed           = $false
+                    Restarted          = $true
+                    Flushed            = $true
+                    FirewallConfigured = $null
+                    Suppressed         = $true
+                    SuppressedReason   = 'captive_portal_active'
+                }
+            }
+            function Write-OpenPathLog { param($Message, $Level) }
+
+            $plan = [pscustomobject]@{ Actions = @('RestoreProtectedMode', 'RestoreProtectedModeNoRestart') }
+            $result = Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $null
+
+            @($result.AppliedActions).Count | Should -Be 0
+            $result.AcrylicRunning | Should -BeNull
+            $result.DnsFlushed | Should -BeNull
         }
     }
 }

@@ -82,6 +82,24 @@ function Test-OpenPathCaptivePortalModeActive {
             # resolver (127.0.0.1) so enforcement is not bypassed while the marker
             # file exists. The marker is treated as needing-restore (return $false)
             # so the next watchdog cycle retries the full disable path.
+            $failClosedAllowed = $true
+            $failClosedReason = ''
+            if ((Get-Command -Name 'Resolve-OpenPathProtectedModeRestoreEligibility' -ErrorAction SilentlyContinue) -and
+                (Get-Command -Name 'Get-OpenPathCurrentEndpointPolicyState' -ErrorAction SilentlyContinue)) {
+                try {
+                    $failClosedPolicyState = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $script:OpenPathRoot
+                    $failClosedEligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $failClosedPolicyState -Transition ExitCaptivePortal
+                    $failClosedAllowed = [bool]$failClosedEligibility.Allowed
+                    $failClosedReason = [string]$failClosedEligibility.Reason
+                }
+                catch {
+                    $failClosedAllowed = $true
+                }
+            }
+            if (-not $failClosedAllowed) {
+                Write-OpenPathLog "Watchdog: fail-closed DNS reset suppressed by endpoint policy (reason=$failClosedReason)" -Level WARN
+                return $false
+            }
             Write-OpenPathLog "Watchdog: failed to close expired captive portal $markerModeLabel marker; forcing DNS to 127.0.0.1 and treating mode as inactive (fail closed)" -Level WARN
             try {
                 if (Get-Command -Name 'Set-LocalDNS' -ErrorAction SilentlyContinue) {
@@ -1536,10 +1554,25 @@ function Restore-OpenPathLimitedCaptivePortalAttempt {
         return
     }
 
+    if ((Get-Command -Name 'Resolve-OpenPathProtectedModeRestoreEligibility' -ErrorAction SilentlyContinue) -and
+        (Get-Command -Name 'Get-OpenPathCurrentEndpointPolicyState' -ErrorAction SilentlyContinue)) {
+        try {
+            $limitedAttemptPolicyState = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $script:OpenPathRoot
+            $limitedAttemptEligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $limitedAttemptPolicyState -Transition ExitCaptivePortal
+            if (-not [bool]$limitedAttemptEligibility.Allowed) {
+                Write-OpenPathLog "Watchdog: limited captive portal rollback suppressed by endpoint policy (reason=$($limitedAttemptEligibility.Reason))" -Level WARN
+                return
+            }
+        }
+        catch {
+            # Preserve the existing rollback path if the policy-state probe fails.
+        }
+    }
+
     try {
         $config = Get-OpenPathConfig
         Restore-OpenPathCaptivePortalAcrylicHostState | Out-Null
-        Restore-OpenPathProtectedMode -Config $config | Out-Null
+        Restore-OpenPathProtectedMode -Config $config -Transition ExitCaptivePortal -OpenPathRoot $script:OpenPathRoot | Out-Null
     }
     catch {
         Write-OpenPathLog "Watchdog: failed to restore protected mode after limited captive portal setup failure: $_" -Level WARN
@@ -2135,6 +2168,21 @@ function Disable-OpenPathCaptivePortalMode {
         return (Close-OpenPathCaptivePortalForDisabledClassroom)
     }
 
+    if ((Get-Command -Name 'Resolve-OpenPathProtectedModeRestoreEligibility' -ErrorAction SilentlyContinue) -and
+        (Get-Command -Name 'Get-OpenPathCurrentEndpointPolicyState' -ErrorAction SilentlyContinue)) {
+        try {
+            $exitPolicyState = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $script:OpenPathRoot
+            $exitEligibility = Resolve-OpenPathProtectedModeRestoreEligibility -PolicyState $exitPolicyState -Transition ExitCaptivePortal
+            if (-not [bool]$exitEligibility.Allowed) {
+                Write-OpenPathLog "Watchdog: captive portal exit suppressed by endpoint policy (reason=$($exitEligibility.Reason))" -Level WARN
+                return $false
+            }
+        }
+        catch {
+            # Preserve the existing exit path if the policy-state probe fails.
+        }
+    }
+
     $markerPresentAtStart = Test-Path $script:CaptivePortalStatePath
     if ($markerPresentAtStart) {
         Write-OpenPathLog 'Watchdog: Captive portal resolved - restoring DNS protection' -Level WARN
@@ -2162,7 +2210,7 @@ function Disable-OpenPathCaptivePortalMode {
                 continue
             }
 
-            $restored = Restore-OpenPathProtectedMode -Config $Config
+            $restored = Restore-OpenPathProtectedMode -Config $Config -Transition ExitCaptivePortal -OpenPathRoot $script:OpenPathRoot
             if (-not $restored) {
                 Write-OpenPathLog "Watchdog: protected mode restore failed on attempt $attempt; keeping captive portal marker active" -Level WARN
                 continue

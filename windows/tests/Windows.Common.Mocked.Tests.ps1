@@ -1002,6 +1002,62 @@ download.mozilla.org/firefox/releases
                 Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
+
+        It "Suppresses protected-mode restore from a checkpoint when <Marker> blocks it" -TestCases @(
+            @{ Marker = 'captive-portal-active.json'; Content = '{}' }
+            @{ Marker = 'dns-failure-mode.json'; Content = '{"mode":"open"}' }
+        ) {
+            param($Marker, $Content)
+
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-checkpoint-policy-" + [Guid]::NewGuid().ToString())
+            $checkpointDir = Join-Path $tempDir 'checkpoint-001'
+            $checkpointWhitelistPath = Join-Path $checkpointDir 'whitelist.txt'
+            $targetRoot = Join-Path $tempDir 'root'
+            $targetWhitelistPath = Join-Path (Join-Path $targetRoot 'data') 'whitelist.txt'
+            New-Item -ItemType Directory -Path (Join-Path $targetRoot 'data') -Force | Out-Null
+
+            try {
+                New-Item -ItemType Directory -Path $checkpointDir -Force | Out-Null
+                @('google.com', 'example.org') | Set-Content $checkpointWhitelistPath -Encoding UTF8
+                Set-Content -LiteralPath (Join-Path (Join-Path $targetRoot 'data') $Marker) -Value $Content -Encoding UTF8
+
+                InModuleScope Common -Parameters @{ Root = $targetRoot } {
+                    param($Root)
+                    $script:savedCheckpointPolicyRoot = $script:OpenPathRoot
+                    $script:OpenPathRoot = $Root
+                }
+
+                Mock Get-OpenPathLatestCheckpoint {
+                    [PSCustomObject]@{
+                        Path = $checkpointDir
+                        WhitelistPath = $checkpointWhitelistPath
+                        Metadata = $null
+                    }
+                } -ModuleName Common
+                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Restart-AcrylicService { $true } -ModuleName Common
+                Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+                Mock Set-OpenPathFirewall { $true } -ModuleName Common
+                Mock Set-LocalDNS { } -ModuleName Common
+                Mock Enable-OpenPathFirewall { $true } -ModuleName Common
+                Mock Write-OpenPathLog { } -ModuleName Common
+
+                $result = Restore-OpenPathLatestCheckpoint -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) -WhitelistPath $targetWhitelistPath
+
+                $result.Success | Should -BeTrue
+                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
+                Should -Invoke Restart-AcrylicService -ModuleName Common -Times 0 -Exactly
+                Should -Invoke Set-LocalDNS -ModuleName Common -Times 0 -Exactly
+                Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 0 -Exactly
+                Should -Invoke Enable-OpenPathFirewall -ModuleName Common -Times 0 -Exactly
+            }
+            finally {
+                InModuleScope Common {
+                    $script:OpenPathRoot = $script:savedCheckpointPolicyRoot
+                }
+                Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     Context "Restore-OpenPathProtectedMode (Phase 8f F2)" {
@@ -1036,6 +1092,123 @@ download.mozilla.org/firefox/releases
             Should -Invoke Restart-AcrylicService -ModuleName Common -Times 1 -Exactly
             Should -Invoke Set-LocalDNS -ModuleName Common -Times 1 -Exactly
             Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 1 -Exactly
+        }
+    }
+
+    Context "Restore-OpenPathProtectedMode endpoint policy gate" {
+        BeforeEach {
+            $script:gateRoot = Join-Path $TestDrive ('restore-gate-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $script:gateRoot 'data') -Force | Out-Null
+            $script:gateRestarts = 0
+            $script:gateFlushes = 0
+            $script:gateFirewalls = 0
+            $script:gateEnables = 0
+        }
+
+        It "executes the restore and reports PassThru evidence when the policy allows it" {
+            Mock Restart-AcrylicService { $script:gateRestarts++; return $true } -ModuleName Common
+            Mock Set-LocalDNS { $script:gateFlushes++ } -ModuleName Common
+            Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+            Mock Set-OpenPathFirewall { $script:gateFirewalls++; return $true } -ModuleName Common
+            Mock Enable-OpenPathFirewall { $script:gateEnables++; return $true } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+
+            $result = Restore-OpenPathProtectedMode `
+                -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) `
+                -OpenPathRoot $script:gateRoot `
+                -PassThru
+
+            $result.Executed | Should -BeTrue
+            $result.Restarted | Should -BeTrue
+            $result.Flushed | Should -BeTrue
+            $result.FirewallConfigured | Should -BeTrue
+            $result.Suppressed | Should -BeFalse
+            $result.SuppressedReason | Should -Be ''
+            $script:gateRestarts | Should -Be 1
+            $script:gateFlushes | Should -Be 1
+            $script:gateFirewalls | Should -Be 1
+            $script:gateEnables | Should -Be 0
+        }
+
+        It "returns the historical boolean true when the policy allows the restore" {
+            Mock Restart-AcrylicService { return $true } -ModuleName Common
+            Mock Set-LocalDNS { } -ModuleName Common
+            Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+            Mock Set-OpenPathFirewall { return $true } -ModuleName Common
+            Mock Enable-OpenPathFirewall { return $true } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+
+            Restore-OpenPathProtectedMode `
+                -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) `
+                -OpenPathRoot $script:gateRoot | Should -BeTrue
+        }
+
+        It "suppresses the restore with <Reason> and invokes no mutator (<Case>)" -TestCases @(
+            @{ Case = 'disabled'; Reason = 'classroom_disabled'; Setup = 'disabled'; PassThru = $true }
+            @{ Case = 'portal'; Reason = 'captive_portal_active'; Setup = 'portal'; PassThru = $false }
+            @{ Case = 'dns open'; Reason = 'dns_failure_open_active'; Setup = 'dnsopen'; PassThru = $true }
+        ) {
+            param($Case, $Reason, $Setup, $PassThru)
+
+            if ($Setup -eq 'disabled') {
+                Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'whitelist.txt') -Value '# DESACTIVADO' -Encoding UTF8
+            }
+            elseif ($Setup -eq 'portal') {
+                Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'captive-portal-active.json') -Value '{}' -Encoding UTF8
+            }
+            else {
+                Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
+            }
+
+            Mock Restart-AcrylicService { $script:gateRestarts++; return $true } -ModuleName Common
+            Mock Set-LocalDNS { $script:gateFlushes++ } -ModuleName Common
+            Mock Get-AcrylicPath { $script:gateMutated = $true; return 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+            Mock Set-OpenPathFirewall { $script:gateFirewalls++; return $true } -ModuleName Common
+            Mock Enable-OpenPathFirewall { $script:gateEnables++; return $true } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+
+            if ($PassThru) {
+                $result = Restore-OpenPathProtectedMode `
+                    -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) `
+                    -OpenPathRoot $script:gateRoot `
+                    -PassThru
+
+                $result.Executed | Should -BeFalse
+                $result.Restarted | Should -BeNull
+                $result.Flushed | Should -BeNull
+                $result.FirewallConfigured | Should -BeNull
+                $result.Suppressed | Should -BeTrue
+                $result.SuppressedReason | Should -Be $Reason
+            }
+            else {
+                Restore-OpenPathProtectedMode `
+                    -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) `
+                    -OpenPathRoot $script:gateRoot | Should -BeFalse
+            }
+
+            $script:gateRestarts | Should -Be 0
+            $script:gateFlushes | Should -Be 0
+            $script:gateFirewalls | Should -Be 0
+            $script:gateEnables | Should -Be 0
+        }
+
+        It "still allows the portal exit transition while the portal marker is on disk" {
+            Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'captive-portal-active.json') -Value '{}' -Encoding UTF8
+            Mock Restart-AcrylicService { return $true } -ModuleName Common
+            Mock Set-LocalDNS { } -ModuleName Common
+            Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+            Mock Set-OpenPathFirewall { return $true } -ModuleName Common
+            Mock Enable-OpenPathFirewall { return $true } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+
+            $result = Restore-OpenPathProtectedMode `
+                -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) `
+                -OpenPathRoot $script:gateRoot `
+                -Transition ExitCaptivePortal `
+                -PassThru
+
+            $result.Executed | Should -BeTrue
+            $result.Suppressed | Should -BeFalse
         }
     }
 }

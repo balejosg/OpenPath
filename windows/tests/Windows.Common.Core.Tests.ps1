@@ -741,16 +741,26 @@ Describe "Common Module" {
         }
 
         It "Self-update offers a same-version package whose build differs from the recorded one" {
-            $result = InModuleScope Common {
-                Mock Write-OpenPathLog { }
-                Mock Get-OpenPathConfig {
-                    [PSCustomObject]@{ apiUrl = 'https://api.example'; whitelistUrl = 'https://api.example/w/tok/whitelist.txt'; version = '4.2.0'; agentBuild = 'old' }
+            $root = Join-Path $TestDrive ('self-update-build-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $result = InModuleScope Common -Parameters @{ Root = $root } {
+                param($Root)
+                $previousRoot = $script:OpenPathRoot
+                $script:OpenPathRoot = $Root
+                try {
+                    Mock Write-OpenPathLog { }
+                    Mock Get-OpenPathConfig {
+                        [PSCustomObject]@{ apiUrl = 'https://api.example'; whitelistUrl = 'https://api.example/w/tok/whitelist.txt'; version = '4.2.0'; agentBuild = 'old' }
+                    }
+                    Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'tok' }
+                    Mock Invoke-RestMethod {
+                        [PSCustomObject]@{ version = '4.2.0'; build = 'new'; files = @([PSCustomObject]@{ path = 'OpenPath.ps1'; sha256 = ('a' * 64) }) }
+                    }
+                    Invoke-OpenPathAgentSelfUpdate -CheckOnly -Silent
                 }
-                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'tok' }
-                Mock Invoke-RestMethod {
-                    [PSCustomObject]@{ version = '4.2.0'; build = 'new'; files = @([PSCustomObject]@{ path = 'OpenPath.ps1'; sha256 = ('a' * 64) }) }
+                finally {
+                    $script:OpenPathRoot = $previousRoot
                 }
-                Invoke-OpenPathAgentSelfUpdate -CheckOnly -Silent
             }
             $result.Success | Should -BeTrue
             $result.Updated | Should -BeFalse
@@ -758,17 +768,27 @@ Describe "Common Module" {
         }
 
         It "Self-update stays put when the recorded build matches the server build" {
-            $result = InModuleScope Common {
-                Mock Write-OpenPathLog { }
-                Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
-                Mock Get-OpenPathConfig {
-                    [PSCustomObject]@{ apiUrl = 'https://api.example'; whitelistUrl = 'https://api.example/w/tok/whitelist.txt'; version = '4.2.0'; agentBuild = 'same' }
+            $root = Join-Path $TestDrive ('self-update-same-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $result = InModuleScope Common -Parameters @{ Root = $root } {
+                param($Root)
+                $previousRoot = $script:OpenPathRoot
+                $script:OpenPathRoot = $Root
+                try {
+                    Mock Write-OpenPathLog { }
+                    Mock Invoke-OpenPathFirefoxNativeHostCompiledEnsure { }
+                    Mock Get-OpenPathConfig {
+                        [PSCustomObject]@{ apiUrl = 'https://api.example'; whitelistUrl = 'https://api.example/w/tok/whitelist.txt'; version = '4.2.0'; agentBuild = 'same' }
+                    }
+                    Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'tok' }
+                    Mock Invoke-RestMethod {
+                        [PSCustomObject]@{ version = '4.2.0'; build = 'same'; files = @([PSCustomObject]@{ path = 'OpenPath.ps1'; sha256 = ('a' * 64) }) }
+                    }
+                    Invoke-OpenPathAgentSelfUpdate -CheckOnly -Silent
                 }
-                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'tok' }
-                Mock Invoke-RestMethod {
-                    [PSCustomObject]@{ version = '4.2.0'; build = 'same'; files = @([PSCustomObject]@{ path = 'OpenPath.ps1'; sha256 = ('a' * 64) }) }
+                finally {
+                    $script:OpenPathRoot = $previousRoot
                 }
-                Invoke-OpenPathAgentSelfUpdate -CheckOnly -Silent
             }
             $result.Success | Should -BeTrue
             $result.Message | Should -Match 'already up to date'

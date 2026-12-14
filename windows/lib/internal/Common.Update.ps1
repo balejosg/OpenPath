@@ -1372,9 +1372,15 @@ function Complete-OpenPathAgentUpdateFinalization {
                         # Unknown keeps the fail-closed path below; make that visible in the fleet.
                         Write-OpenPathLog 'Agent update finalization could not read the classroom whitelist state (reasonCode=classroom_state_unknown); restoring protected mode' -Level WARN
                     }
-                    if (-not $classroomDisabled) {
+                    $finalizationPolicyState = Get-OpenPathCurrentEndpointPolicyState `
+                        -OpenPathRoot $OpenPathRoot `
+                        -WhitelistSections $classroomSections
+                    $finalizationEligibility = Resolve-OpenPathProtectedModeRestoreEligibility `
+                        -PolicyState $finalizationPolicyState `
+                        -Transition Reconcile
+                    if ([bool]$finalizationEligibility.Allowed) {
                         if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
-                            Restore-OpenPathProtectedMode -Config $Config | Out-Null
+                            Restore-OpenPathProtectedMode -Config $Config -PolicyState $finalizationPolicyState | Out-Null
                         }
                         elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
                             Restart-AcrylicService | Out-Null

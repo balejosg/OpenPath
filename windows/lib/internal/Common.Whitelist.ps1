@@ -271,7 +271,7 @@ function Restore-OpenPathLatestCheckpoint {
         }
 
         Update-AcrylicHost -WhitelistedDomains $domains -BlockedSubdomains @() | Out-Null
-        Restore-OpenPathProtectedMode -Config $Config | Out-Null
+        Restore-OpenPathProtectedMode -Config $Config -WhitelistSections $sections | Out-Null
 
         $result.Success = $true
         $result.CheckpointPath = $checkpoint.Path

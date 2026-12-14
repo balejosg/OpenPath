@@ -211,6 +211,36 @@ describe('ADR 0011: unified failure semantics — both platforms implement prote
     );
   });
 
+  test('Windows protected-mode restore eligibility is owned by EndpointPolicyState.ps1 and enforced by Restore-OpenPathProtectedMode', () => {
+    const policyState = readText('windows/lib/internal/EndpointPolicyState.ps1');
+    assert.ok(
+      policyState.includes('function Resolve-OpenPathProtectedModeRestoreEligibility'),
+      'windows/lib/internal/EndpointPolicyState.ps1 must define Resolve-OpenPathProtectedModeRestoreEligibility'
+    );
+
+    const commonModule = readText('windows/lib/Common.psm1');
+    assert.ok(
+      commonModule.includes("'EndpointPolicyState.ps1'"),
+      'windows/lib/Common.psm1 must dot-source EndpointPolicyState.ps1'
+    );
+
+    const domains = readText('windows/lib/internal/Common.Domains.ps1');
+    const restoreStart = domains.indexOf('function Restore-OpenPathProtectedMode');
+    assert.ok(
+      restoreStart >= 0,
+      'windows/lib/internal/Common.Domains.ps1 must define Restore-OpenPathProtectedMode'
+    );
+    const restoreEnd = domains.indexOf('\nfunction ', restoreStart + 1);
+    const restoreBody =
+      restoreEnd > restoreStart
+        ? domains.slice(restoreStart, restoreEnd)
+        : domains.slice(restoreStart);
+    assert.ok(
+      restoreBody.includes('Resolve-OpenPathProtectedModeRestoreEligibility'),
+      'Restore-OpenPathProtectedMode must call Resolve-OpenPathProtectedModeRestoreEligibility inside its body'
+    );
+  });
+
   test('Windows EndpointStateReconciler.ps1 defines New-OpenPathWatchdogProtectedModeRepairPlan', () => {
     const reconciler = readText('windows/lib/internal/EndpointStateReconciler.ps1');
     assert.ok(
