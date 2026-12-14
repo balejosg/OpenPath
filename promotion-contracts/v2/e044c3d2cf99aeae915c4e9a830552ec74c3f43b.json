@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "openpathSha": "e044c3d2cf99aeae915c4e9a830552ec74c3f43b",
+  "openpathVersion": "4.2.1",
+  "interfaces": {
+    "wrapperIntegration": 1,
+    "windowsOfflineInstaller": 1,
+    "readiness": 1
+  },
+  "components": {
+    "linuxAgent": {
+      "sourceSha": "e044c3d2cf99aeae915c4e9a830552ec74c3f43b",
+      "inputsSha256": "dd776884a85598617db2ad877e9f291f411a49d447945bce5753bbe84eaed837",
+      "packageName": "openpath-dnsmasq",
+      "packageVersion": "0.0.20261214115124-1",
+      "aptSuite": "unstable",
+      "filename": "pool/unstable/main/openpath-dnsmasq_0.0.20261214115124-1_amd64.deb",
+      "sha256": "c88f52e1f5e0da3ae7c053274ee7a7d0ee99d657db6eaeb0a84bb58dcd81f1c3"
+    },
+    "windowsOfflineInstaller": {
+      "sourceSha": "e044c3d2cf99aeae915c4e9a830552ec74c3f43b",
+      "inputsSha256": "dbb3df998145ba534795e3c7e63c8668ea12c1e9bac6a66e1f6ac3057137173b",
+      "version": "4.2.1",
+      "releaseTag": "scripts-v4.2.1-e044c3d2",
+      "templateAsset": "OpenPath-Windows-Setup-Template.exe",
+      "templateSha256": "d7cf14dbe78dbddf141f6042955cab1288304cfe07a1b92cbeba858ce0dc63eb",
+      "payloadManifestAsset": "payload-manifest.json",
+      "payloadManifestSha256": "d4e2e68a4b7ef58988f31572e000bb63fc289045a743a47841e7668cc5c7a0ab"
+    },
+    "browserPolicy": {
+      "sourceSha": "e044c3d2cf99aeae915c4e9a830552ec74c3f43b",
+      "inputsSha256": "ae70b85012e0352c98df6d29d2b7647d5cce4ba5ece820717ebe40111d680d8e",
+      "firefoxExtensionVersion": "2.1.2",
+      "browserPolicySpecSha256": "79a2b760caa228dabbb914044845647005c640cdd6f74d3c9075cb5b9c78d3e8"
+    }
+  }
+}
