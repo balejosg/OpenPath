@@ -104,6 +104,31 @@ setup() {
   [ "$reset_line" -lt "$start_line" ]
 }
 
+# The snapshots of VM 110 moved from SATA to VirtIO SCSI; a fixed "order=sata0" then
+# failed every run right after the pre-lab snapshot.
+@test "WEDU lab boots from the system disk of the VM, whatever its bus" {
+  run awk '/^move_windows_vm_to_lab\(\)/,/^}/' "$SCRIPT"
+  [[ "$output" == *'--boot "order=$SYSTEM_DISK"'* ]]
+  eval "$(awk '/^extract_system_disk\(\)/,/^}/' "$SCRIPT")"
+
+  run extract_system_disk <<'CONFIG'
+boot: order=scsi0
+ide2: local:iso/windows.iso,media=cdrom,size=1K
+sata1: local:iso/virtio-win.iso,media=cdrom,size=1K
+scsi0: pool:vm-110-disk-1,discard=on,iothread=1,size=64G,ssd=1
+scsihw: virtio-scsi-single
+CONFIG
+  [ "$output" = "scsi0" ]
+
+  run extract_system_disk <<'CONFIG'
+boot: order=ide2;sata0;sata2
+ide2: local:iso/windows.iso,media=cdrom,size=1K
+sata0: pool:vm-110-disk-1,discard=on,size=64G,ssd=1
+sata2: local:iso/autounattend.iso,media=cdrom,size=1K
+CONFIG
+  [ "$output" = "sata0" ]
+}
+
 @test "WEDU lab workflow pins the golden base snapshot for VM 110" {
   grep -q "OPENPATH_WEDU_CI_WINDOWS_BASE_SNAPSHOT: \${{ vars.OPENPATH_WEDU_CI_WINDOWS_BASE_SNAPSHOT || 'wedu-golden-20261116' }}" \
     "$PROJECT_DIR/.github/workflows/wedu-captive-portal-lab.yml"

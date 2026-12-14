@@ -40,6 +40,7 @@ VM_STARTED_BY_LAB=0
 RUNNER_SERVICES_STOPPED=0
 ORIGINAL_NET0=""
 ORIGINAL_BOOT=""
+SYSTEM_DISK=""
 RUN_STATUS=0
 CLEANUP_FAILED=0
 
@@ -634,11 +635,31 @@ if (-not (Test-Path -LiteralPath (Join-Path \$repoRoot 'tests\e2e\ci\run-windows
   stop_overlay_server
 }
 
+# Prints the first hard disk in the boot order of a `qm config` read from stdin. The bus
+# depends on the snapshot (SATA or VirtIO SCSI) and the order may start with the installer ISO.
+extract_system_disk() {
+  awk -F': ' '
+    $1 == "boot" { order = $2; sub(/^order=/, "", order) }
+    $1 ~ /^(ide|sata|scsi|virtio)[0-9]+$/ {
+      if ($2 !~ /media=cdrom/) { disk[$1] = 1; disks[++count] = $1 }
+    }
+    END {
+      total = split(order, device, ";")
+      for (i = 1; i <= total; i++) if (device[i] in disk) { print device[i]; exit }
+      if (count == 1) print disks[1]
+    }
+  '
+}
+
 capture_vm_config() {
-  ORIGINAL_NET0="$(ssh_proxmox qm config "$WINDOWS_VMID" | sed -n 's/^net0: //p')"
-  ORIGINAL_BOOT="$(ssh_proxmox qm config "$WINDOWS_VMID" | sed -n 's/^boot: //p')"
+  local config
+  config="$(ssh_proxmox qm config "$WINDOWS_VMID")"
+  ORIGINAL_NET0="$(printf '%s\n' "$config" | sed -n 's/^net0: //p')"
+  ORIGINAL_BOOT="$(printf '%s\n' "$config" | sed -n 's/^boot: //p')"
+  SYSTEM_DISK="$(printf '%s\n' "$config" | extract_system_disk)"
   [ -n "$ORIGINAL_NET0" ] || fail "Unable to read VM $WINDOWS_VMID net0"
-  [ -n "$ORIGINAL_BOOT" ] || ORIGINAL_BOOT='order=sata0'
+  [ -n "$SYSTEM_DISK" ] || fail "Unable to find the system disk of VM $WINDOWS_VMID"
+  [ -n "$ORIGINAL_BOOT" ] || ORIGINAL_BOOT="order=$SYSTEM_DISK"
 }
 
 move_windows_vm_to_lab() {
@@ -661,7 +682,7 @@ move_windows_vm_to_lab() {
     lab_net0="$lab_net0,bridge=vmbr10"
   fi
   ssh_proxmox qm set "$WINDOWS_VMID" --net0 "$lab_net0"
-  ssh_proxmox qm set "$WINDOWS_VMID" --boot order=sata0
+  ssh_proxmox qm set "$WINDOWS_VMID" --boot "order=$SYSTEM_DISK"
   ssh_proxmox qm start "$WINDOWS_VMID"
   wait_windows_qga 90 || fail "QGA did not become ready after moving VM $WINDOWS_VMID to vmbr10"
 }
