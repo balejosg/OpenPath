@@ -264,9 +264,12 @@ same-run Windows qualification
   `workflow_call` with `openpath_sha: ${{ github.sha }}`. Its concurrency
   group is declared at the job level so it serializes in both invocation
   modes.
-- A workflow-level `concurrency` group keyed on the SHA lets a dispatch cancel
-  the in-flight push run of the same SHA; a push run never cancels anything.
-  Do not dispatch the same SHA again while its dispatch run is in flight.
+- A workflow-level `concurrency` group keys push runs on the ref with
+  `cancel-in-progress: true`, so a newer push supersedes an older push train
+  once the cancellation-safe Proxmox cleanup releases the borrowed VM and lock.
+  Manual `workflow_dispatch` runs get their own `run_id` group and neither
+  cancel nor get cancelled. Do not dispatch the same SHA again while its
+  dispatch run is in flight.
 - `Resolve Promotion State` inspects the exact-SHA v2 contract and WEDU
   evidence. An already published v2 contract skips the APT/v2 republication,
   so re-dispatching a promoted SHA publishes nothing new; a completed green

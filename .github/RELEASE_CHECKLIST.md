@@ -30,12 +30,13 @@ Use this checklist before releasing changes to student machines.
 ## Publishing a Release
 
 - [ ] Dispatch `Release Installation Scripts` on `main` for the exact HEAD SHA
-      that must be published. The push-triggered run of that same SHA is
-      cancelled by design (same-SHA concurrency group), and the dispatch run
-      carries the release train: Windows qualification -> tag and GitHub
-      prerelease -> `Release Scripts Success` -> promotion state -> prerelease
-      `.deb` -> APT unstable plus v1 contract -> v2 promotion contract -> WEDU
-      lab dispatch.
+      that must be published. Push-triggered runs group by ref and a newer push
+      supersedes an older push train; each manual dispatch gets its own
+      `run_id` concurrency group without cancelling or being cancelled. The
+      dispatch run carries the release train: Windows qualification -> tag and
+      GitHub prerelease -> `Release Scripts Success` -> promotion state ->
+      prerelease `.deb` -> APT unstable plus v1 contract -> v2 promotion
+      contract -> WEDU lab dispatch.
 - [ ] Do not dispatch the same SHA again while its dispatch run is in flight.
 - [ ] Re-dispatching an already promoted SHA publishes nothing new: an
       existing exact-SHA v2 contract skips the APT/v2 republication, and a

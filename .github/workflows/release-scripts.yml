@@ -9,9 +9,14 @@ permissions:
   actions: read
   contents: write
 
+# A full release train holds the Proxmox Windows lab for ~30-60 min.
+# Commits 06a988d4 and 94817123 stop the borrowed VM and release its lock on
+# cancellation, so newer pushes to main safely supersede an older push run.
+# Manual workflow_dispatch runs keep their own run_id group so operators can
+# retry or publish a specific SHA without cancelling or being cancelled.
 concurrency:
-  group: release-scripts-${{ github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+  group: release-scripts-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   # ============================================

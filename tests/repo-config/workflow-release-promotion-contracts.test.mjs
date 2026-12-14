@@ -291,16 +291,6 @@ test('release train publishes APT, v2 and WEDU only after the canonical Windows 
   const promotionContractJob = getJob(releaseWorkflow, 'promotion-contract', 'release-scripts.yml');
   const weduDispatchJob = getJob(releaseWorkflow, 'dispatch-wedu-lab', 'release-scripts.yml');
 
-  assert.equal(
-    releaseWorkflow.concurrency?.group,
-    'release-scripts-${{ github.sha }}',
-    'a dispatch should share the SHA concurrency group with push runs'
-  );
-  assert.equal(
-    releaseWorkflow.concurrency?.['cancel-in-progress'],
-    "${{ github.event_name == 'workflow_dispatch' }}",
-    'a dispatch should cancel the in-flight push run of the same SHA while push runs never cancel anything'
-  );
   assert.deepEqual(
     getJobNeeds(promotionStateJob),
     ['release', 'release-scripts-success'],
@@ -381,6 +371,21 @@ test('release scripts workflow runs the release train for every main push', () =
   assert.ok(
     hasTrigger(scriptsReleaseWorkflow, 'workflow_dispatch'),
     'release-scripts.yml should support manual workflow_dispatch'
+  );
+});
+
+test('release-scripts supersedes older push runs while isolating manual dispatches by run id', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+
+  assert.equal(
+    workflow.concurrency?.group,
+    "release-scripts-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}",
+    'push runs should group by ref, while each manual dispatch keeps its own run_id group'
+  );
+  assert.equal(
+    workflow.concurrency?.['cancel-in-progress'],
+    "${{ github.event_name != 'workflow_dispatch' }}",
+    'a newer push should cancel the superseded train; manual dispatches neither cancel nor get cancelled'
   );
 });
 
