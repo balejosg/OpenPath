@@ -886,7 +886,10 @@ function Start-OpenPathLabAcceptanceReboot {
     $stableSince = Get-Date
     while ((Get-Date) -lt $stableDeadline) {
         Start-Sleep -Seconds 5
-        $currentBootId = [string](& $Transport.GetGuestBootId $Vmid)
+        # A failed query right after a boot means the same as an empty answer:
+        # the guest has not settled yet.
+        $currentBootId = ''
+        try { $currentBootId = [string](& $Transport.GetGuestBootId $Vmid) } catch { Write-Warning "desktop-lab-boot-id-unreadable $($_.Exception.Message)" }
         if ([string]::IsNullOrWhiteSpace($currentBootId)) { $stableSince = Get-Date; continue }
         if ($currentBootId -ne $bootId) { $bootId = $currentBootId; $stableSince = Get-Date; continue }
         if (((Get-Date) - $stableSince).TotalSeconds -ge 10) { break }
@@ -1097,15 +1100,16 @@ function Invoke-OpenPathLabAcceptanceCleanup {
     $observations = [ordered]@{
         preRebootAdminDesktop        = if ([bool](Get-OpenPathLabField -InputObject $state -Name 'preRebootAdminSessionVerified')) { 'passed' } else { 'failed' }
         firstStudentInteractiveLogon = if ([bool](Get-OpenPathLabField -InputObject $state -Name 'firstStudentLogonVerified')) { 'passed' } else { 'failed' }
-        preRebootStudentBoundary     = if (@($preProbes.criticalUnexpectedDenials).Count -eq 0) { 'passed' } else { 'failed' }
+        preRebootStudentBoundary     = if ($null -ne $preProbes -and @($preProbes.criticalUnexpectedDenials).Count -eq 0) { 'passed' } else { 'failed' }
         loginScreenAfterReboot       = if ([bool](Get-OpenPathLabField -InputObject $state -Name 'loginScreenCaptured')) { 'passed' } else { 'failed' }
         postRebootAdminDesktop       = if ([bool](Get-OpenPathLabField -InputObject $state -Name 'postRebootAdminSessionVerified')) { 'passed' } else { 'failed' }
         postRebootStudentDesktop     = if ([bool](Get-OpenPathLabField -InputObject $state -Name 'postRebootStudentSessionVerified')) { 'passed' } else { 'failed' }
-        postRebootStudentBoundary    = if (@($postProbes.criticalUnexpectedDenials).Count -eq 0) { 'passed' } else { 'failed' }
+        postRebootStudentBoundary    = if ($null -ne $postProbes -and @($postProbes.criticalUnexpectedDenials).Count -eq 0) { 'passed' } else { 'failed' }
         uninstallOrRollback          = if ([bool](Get-OpenPathLabField -InputObject $uninstall.body.state -Name 'uninstallFailed')) { 'failed' } else { 'passed' }
         cleanup                      = if ($clean) { 'passed' } else { 'failed' }
     }
-    if (@($observations.Values | Where-Object { $_ -ne 'passed' }).Count -gt 0) { throw 'desktop-lab-observations-failed' }
+    $failedObservations = @($observations.Keys | Where-Object { $observations[$_] -ne 'passed' })
+    if ($failedObservations.Count -gt 0) { throw "desktop-lab-observations-failed: $($failedObservations -join ',')" }
     if (@($fixtures.Values | Where-Object { $_ -ne 'passed' }).Count -gt 0) { throw 'desktop-lab-fixtures-failed' }
     $scenarioMetadata = [ordered]@{
         scenarioId                = [string](Get-OpenPathLabField -InputObject $Payload -Name 'scenarioId')
@@ -1274,6 +1278,13 @@ function Format-OpenPathLabGuestErrorDetail {
     )
     if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
     $detail = [string]$Text
+    if ($detail.Contains('#< CLIXML')) {
+        # PowerShell mixes its progress records into stderr; left in place they
+        # fill the bounded detail and hide the error.
+        $errorRecords = @([regex]::Matches($detail, '(?s)<S S="Error">(.*?)</S>') | ForEach-Object { $_.Groups[1].Value })
+        $detail = if ($errorRecords.Count -gt 0) { [System.Net.WebUtility]::HtmlDecode((($errorRecords -join ' ') -replace '_x000[DA]_', ' ')) }
+        else { 'no error record in: ' + ($detail -replace '(?s)<Obj S="progress".*?</Obj>', '') }
+    }
     $detail = $detail -replace '/w/[^/\s?#]+/whitelist\.txt', '/w/[redacted]/whitelist.txt'
     $detail = $detail -replace '(?i)(token=)[^&\s]+', '$1[redacted]'
     $detail = ($detail -replace '[\r\n\t]+', ' ').Trim()

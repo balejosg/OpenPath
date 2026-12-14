@@ -730,6 +730,53 @@ function Write-OpenPathLabTestConfigFile {
         }
     }
 
+    It 'reports the guest error instead of the PowerShell progress records around it' {
+        InModuleScope ProxmoxWindowsLab {
+            $progress = '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN><MS><PR N="Record"><AV>Preparing modules for first use.</AV></PR></MS></Obj>'
+            $clixml = '#< CLIXML' + "`r`n" + '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">' + ($progress * 4) +
+                '<S S="Error">Get-CimInstance : The server &quot;x&quot; is shutting down_x000D__x000A_</S><S S="Error">token=super-secret</S></Objs>'
+            $detail = Format-OpenPathLabGuestErrorDetail -Text $clixml
+            $detail | Should -Match 'Get-CimInstance : The server "x" is shutting down'
+            $detail | Should -Not -Match 'Preparing modules|_x000D_|super-secret'
+        }
+    }
+
+    It 'keeps waiting when the boot id cannot be read right after a reboot' {
+        InModuleScope ProxmoxWindowsLab {
+            Mock Start-Sleep { }
+            $script:clock = [datetime]'2026-01-01'
+            Mock Get-Date { $script:clock = $script:clock.AddSeconds(2); $script:clock }
+            $script:bootIdReads = 0
+            $transport = @{
+                RequestGuestReboot = { param($Vmid) }
+                WaitGuestRebooted  = { param($Vmid, $PreviousBootId, $TimeoutSeconds) 'boot-2' }
+                GetGuestBootId     = {
+                    param($Vmid)
+                    $script:bootIdReads++
+                    if ($script:bootIdReads -eq 1) { throw 'desktop-lab-guest-query-failed exitcode=1 err=' }
+                    'boot-2'
+                }
+            }
+            Start-OpenPathLabAcceptanceReboot -Transport $transport -Vmid 111 -PreviousBootId 'boot-1' -TimeoutSeconds 60 | Should -Be 'boot-2'
+            $script:bootIdReads | Should -BeGreaterThan 1
+        }
+    }
+
+    It 'cleans up and names the missing observations when the scene failed before its probes' {
+        $artifacts = New-OpenPathLabTestArtifacts -Root $TestDrive
+        $config = New-OpenPathLabTestConfig
+        $payload = New-OpenPathLabTestPayload -ArtifactsRoot $TestDrive -TemplatePath $artifacts.Template -PersonalizedExePath $artifacts.Personalized -Phase 'cleanup'
+        $statePath = Join-Path $TestDrive 'early-failure-state.json'
+        [ordered]@{ phase = 'prepared'; harnessGuestPath = 'C:\h.ps1'; os = @{ build = '26200' } } | ConvertTo-Json | Set-Content -LiteralPath $statePath
+        InModuleScope ProxmoxWindowsLab -Parameters @{ Payload = $payload; Config = $config; Transport = (New-OpenPathLabTestTransport); StatePath = $statePath } {
+            param($Payload, $Config, $Transport, $StatePath)
+            Mock Send-OpenPathLabAcceptanceStep { [pscustomobject]@{ body = [pscustomobject]@{ clean = $true; state = [pscustomobject]@{ uninstallFailed = $false } } } }
+            Mock Get-OpenPathLabScenario { [pscustomobject]@{ imageIdentity = 'image' } }
+            { Invoke-OpenPathLabAcceptanceCleanup -Payload $Payload -Config $Config -Transport $Transport -Vmid 107 -Snapshot 'base-snap' -Paths ([pscustomobject]@{ GuestDir = 'C:\g' }) -StatePath $StatePath -RestoreBaseline $true } |
+                Should -Throw '*desktop-lab-observations-failed*preRebootStudentBoundary*'
+        }
+    }
+
     It 'kills the guest process and never relaunches a timed-out step (Phase 5.3 B2)' {
         InModuleScope ProxmoxWindowsLab {
             $script:qgaCalls = New-Object System.Collections.ArrayList
