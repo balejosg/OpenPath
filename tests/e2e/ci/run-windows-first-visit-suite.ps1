@@ -21,6 +21,10 @@
 
     Each repetition creates a fresh run/attempt/scenario artifact boundary. The
     verdict comes from the page self-report; the caller aggregates metrics.
+
+    A scene spoiled by the lab (INFRA, or red with whole-VM pauses recorded) is
+    repeated once as `<scene>-retry` after the planned scenes; the repeat
+    decides. A product failure measured without lab trouble is never repeated.
 ##>
 [CmdletBinding()]
 param(
@@ -37,10 +41,19 @@ param(
     [ValidateSet('unchanged', 'on', 'on-before-install')][string]$SmartAppControl = 'unchanged',
     # Phase 6 C: real-site canary inputs (site scenario only).
     [string]$SiteUrl = '',
-    [string]$SiteWhitelist = ''
+    [string]$SiteWhitelist = '',
+    # A repeat only starts when its worst case ends before this many minutes of
+    # suite time; the job times out at 360 and also downloads and uploads.
+    [double]$RetryDeadlineMinutes = 270,
+    # More spoiled scenes than this means a broken lab, not a hiccup.
+    [ValidateRange(0, 9)][int]$MaxRetries = 2
 )
 
 $ErrorActionPreference = 'Stop'
+$suiteClock = [Diagnostics.Stopwatch]::StartNew()
+foreach ($module in @('FirstVisitOutcome.psm1', 'FirstVisitBudget.psm1')) {
+    Import-Module (Join-Path (Join-Path $PSScriptRoot 'first-visit') $module) -Force
+}
 # Phase 6: fail fast before touching the lab.
 $siteScenarios = @($Scenarios | Where-Object { $_ -like 'site*' })
 if ($siteScenarios.Count -gt 0 -and [string]::IsNullOrWhiteSpace($SiteUrl)) {
@@ -76,8 +89,6 @@ if ($null -eq $hostCommand) { $hostCommand = Get-Command -Name 'pwsh' -ErrorActi
 if ($null -eq $hostCommand) { [Console]::Error.WriteLine('BLOCKED_PLATFORM_VALIDATION: PowerShell host unavailable.'); exit 2 }
 $env:OPENPATH_SUITE_KIND = 'FirstVisit'
 $env:OPENPATH_POLICY_CONVERTER_MODE = ''
-$failed = $false
-$blocked = $false
 # The template artifact ships the payload manifest with the exact signed xpi
 # digest the fixture must serve on the managed API path (Phase 3A.2 K1).
 $templateXpiSha = ''
@@ -106,55 +117,97 @@ foreach ($token in $Scenarios) {
     $scenarioRepetitionLimit[$name] = $limit
     $scenarioNames.Add($name) | Out-Null
 }
+function Invoke-FirstVisitScene {
+    param(
+        [Parameter(Mandatory)][string]$Scenario,
+        [Parameter(Mandatory)][int]$Repetition,
+        [string]$Suffix = ''
+    )
+    $scenarioId = "first-visit-$Scenario-r$Repetition$Suffix"
+    $scenarioRoot = Join-Path (Join-Path (Join-Path $ArtifactsRoot $RunId) ([string]$RunAttempt)) $scenarioId
+    New-Item -ItemType Directory -Path $scenarioRoot -Force | Out-Null
+    $payloadPath = Join-Path $scenarioRoot 'controller-payload.json'
+    $labScenario = if ($env:OPENPATH_FIRST_VISIT_LAB_SCENARIO) { [string]$env:OPENPATH_FIRST_VISIT_LAB_SCENARIO } else { 'win11-education-existing-empty' }
+    $payload = [ordered]@{
+        schemaVersion = 2
+        firstVisit    = [ordered]@{
+            scenario          = "first-visit-$Scenario"
+            repetition        = $Repetition
+            labScenario       = $labScenario
+            templateXpiSha256 = $templateXpiSha
+            # Phase 6 B/C: only dispatch inputs reach the guest; they travel
+            # inside the per-scenario payload so no site ever lands in the
+            # repo or in the nightly/auto-run plans.
+            smartAppControl   = $SmartAppControl
+            siteUrl           = $SiteUrl
+            siteWhitelist     = $SiteWhitelist
+        }
+    }
+    [IO.File]::WriteAllText($payloadPath, ($payload | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    $scenarioFailed = $false
+    $sceneBlocked = $false
+    $cleanupFailed = $false
+    foreach ($mode in @('Prepare', 'Observe')) {
+        $phaseArguments = @('-NoProfile', '-NonInteractive')
+        if ([IO.Path]::GetFileName($hostCommand.Source) -ieq 'powershell.exe') { $phaseArguments += @('-ExecutionPolicy', 'Bypass') }
+        & $hostCommand.Source @phaseArguments -File $phaseScript -Mode $mode -RunId $RunId -RunAttempt $RunAttempt -ScenarioId $scenarioId -ArtifactsRoot $ArtifactsRoot -TemplatePath $TemplatePath -PersonalizedExePath $PersonalizedExePath -ControllerCommand $ControllerCommand -ControllerPayloadPath $payloadPath | Out-Host
+        $phaseExit = $LASTEXITCODE
+        if ($phaseExit -ne 0) {
+            $scenarioFailed = $true
+            if ($phaseExit -eq 2) { $sceneBlocked = $true }
+            break
+        }
+    }
+    # Teardown is unconditional: cleanup rolls the VM back and releases the
+    # lab lock even when prepare or observe failed (Phase 3A requirement).
+    $cleanupArguments = @('-NoProfile', '-NonInteractive')
+    if ([IO.Path]::GetFileName($hostCommand.Source) -ieq 'powershell.exe') { $cleanupArguments += @('-ExecutionPolicy', 'Bypass') }
+    & $hostCommand.Source @cleanupArguments -File $phaseScript -Mode 'Cleanup' -RunId $RunId -RunAttempt $RunAttempt -ScenarioId $scenarioId -ArtifactsRoot $ArtifactsRoot -TemplatePath $TemplatePath -PersonalizedExePath $PersonalizedExePath -ControllerCommand $ControllerCommand -ControllerPayloadPath $payloadPath | Out-Host
+    $cleanupExit = $LASTEXITCODE
+    if ($cleanupExit -ne 0) {
+        $scenarioFailed = $true
+        $cleanupFailed = $true
+        if ($cleanupExit -eq 2) { $sceneBlocked = $true }
+    }
+    # A scene whose VM could not be restored is not a candidate for a repeat.
+    $retryReason = ''
+    if (-not $sceneBlocked -and -not $cleanupFailed) {
+        $retryReason = Get-OpenPathFirstVisitSceneRetryReason -SceneRoot $scenarioRoot -Scenario $scenarioId
+    }
+    return [pscustomobject]@{
+        Id          = $scenarioId
+        Scenario    = $Scenario
+        Repetition  = $Repetition
+        Failed      = $scenarioFailed
+        Blocked     = $sceneBlocked
+        RetryReason = $retryReason
+    }
+}
+
+$scenes = New-Object System.Collections.Generic.List[object]
 foreach ($repetition in 1..$Repetitions) {
     foreach ($scenario in $scenarioNames.ToArray()) {
         if ($repetition -gt [int]$scenarioRepetitionLimit[$scenario]) { continue }
-        $scenarioId = "first-visit-$scenario-r$repetition"
-        $scenarioRoot = Join-Path (Join-Path (Join-Path $ArtifactsRoot $RunId) ([string]$RunAttempt)) $scenarioId
-        New-Item -ItemType Directory -Path $scenarioRoot -Force | Out-Null
-        $payloadPath = Join-Path $scenarioRoot 'controller-payload.json'
-        $labScenario = if ($env:OPENPATH_FIRST_VISIT_LAB_SCENARIO) { [string]$env:OPENPATH_FIRST_VISIT_LAB_SCENARIO } else { 'win11-education-existing-empty' }
-        $payload = [ordered]@{
-            schemaVersion = 2
-            firstVisit    = [ordered]@{
-                scenario          = "first-visit-$scenario"
-                repetition        = $repetition
-                labScenario       = $labScenario
-                templateXpiSha256 = $templateXpiSha
-                # Phase 6 B/C: only dispatch inputs reach the guest; they travel
-                # inside the per-scenario payload so no site ever lands in the
-                # repo or in the nightly/auto-run plans.
-                smartAppControl   = $SmartAppControl
-                siteUrl           = $SiteUrl
-                siteWhitelist     = $SiteWhitelist
-            }
-        }
-        [IO.File]::WriteAllText($payloadPath, ($payload | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-        $scenarioFailed = $false
-        foreach ($mode in @('Prepare', 'Observe')) {
-            $phaseArguments = @('-NoProfile', '-NonInteractive')
-            if ([IO.Path]::GetFileName($hostCommand.Source) -ieq 'powershell.exe') { $phaseArguments += @('-ExecutionPolicy', 'Bypass') }
-            & $hostCommand.Source @phaseArguments -File $phaseScript -Mode $mode -RunId $RunId -RunAttempt $RunAttempt -ScenarioId $scenarioId -ArtifactsRoot $ArtifactsRoot -TemplatePath $TemplatePath -PersonalizedExePath $PersonalizedExePath -ControllerCommand $ControllerCommand -ControllerPayloadPath $payloadPath
-            $phaseExit = $LASTEXITCODE
-            if ($phaseExit -ne 0) {
-                $scenarioFailed = $true
-                if ($phaseExit -eq 2) { $blocked = $true }
-                break
-            }
-        }
-        # Teardown is unconditional: cleanup rolls the VM back and releases the
-        # lab lock even when prepare or observe failed (Phase 3A requirement).
-        $cleanupArguments = @('-NoProfile', '-NonInteractive')
-        if ([IO.Path]::GetFileName($hostCommand.Source) -ieq 'powershell.exe') { $cleanupArguments += @('-ExecutionPolicy', 'Bypass') }
-        & $hostCommand.Source @cleanupArguments -File $phaseScript -Mode 'Cleanup' -RunId $RunId -RunAttempt $RunAttempt -ScenarioId $scenarioId -ArtifactsRoot $ArtifactsRoot -TemplatePath $TemplatePath -PersonalizedExePath $PersonalizedExePath -ControllerCommand $ControllerCommand -ControllerPayloadPath $payloadPath
-        $cleanupExit = $LASTEXITCODE
-        if ($cleanupExit -ne 0) {
-            $scenarioFailed = $true
-            if ($cleanupExit -eq 2) { $blocked = $true }
-        }
-        if ($scenarioFailed) { $failed = $true }
+        $scenes.Add((Invoke-FirstVisitScene -Scenario $scenario -Repetition $repetition)) | Out-Null
     }
 }
-if ($blocked) { exit 2 }
-if ($failed) { exit 1 }
+$retryable = @($scenes | Where-Object { $_.RetryReason })
+if ($retryable.Count -gt $MaxRetries) {
+    Write-Host "first-visit retry skipped: $($retryable.Count) scenes spoiled by the lab (limit $MaxRetries)"
+}
+else {
+    $sceneMinutes = [double](Get-OpenPathFirstVisitSceneBudgetSeconds) / 60.0
+    foreach ($scene in $retryable) {
+        if (($suiteClock.Elapsed.TotalMinutes + $sceneMinutes) -gt $RetryDeadlineMinutes) {
+            Write-Host "first-visit retry skipped: no time left for $($scene.Id) ($($scene.RetryReason))"
+            continue
+        }
+        Write-Host "first-visit retry: $($scene.Id) reason=$($scene.RetryReason)"
+        $repeat = Invoke-FirstVisitScene -Scenario $scene.Scenario -Repetition $scene.Repetition -Suffix '-retry'
+        $scene.Failed = $repeat.Failed
+        $scene.Blocked = $repeat.Blocked
+    }
+}
+if (@($scenes | Where-Object { $_.Blocked }).Count -gt 0) { exit 2 }
+if (@($scenes | Where-Object { $_.Failed }).Count -gt 0) { exit 1 }
 exit 0

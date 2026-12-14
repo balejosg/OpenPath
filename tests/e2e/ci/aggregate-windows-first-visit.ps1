@@ -102,6 +102,7 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
         # Phase 6 C: real-site canary summary (empty for every other scenario).
         canaryStatus = ''
         canarySummary = ''
+        retryReason = ''
     }
     $prepareError = ''
     if (Test-Path -LiteralPath $preparePath) {
@@ -204,6 +205,7 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
     if (@($outcome.reasons).Count -gt 0) { $row.reasons = @($outcome.reasons) }
     if (@($outcome.productReasons).Count -gt 0) { $row.productReasons = @($outcome.productReasons) }
     $row.error = $outcome.error
+    $row.retryReason = Get-OpenPathFirstVisitRetryReason -Category $outcome.category -Metrics $metricsObject
     $row.evidenceIncomplete = $outcome.evidenceIncomplete
     if ($outcome.collectError) { $row.collectError = $outcome.collectError }
     if ($null -ne $outcome.blockedPathEnforced) { $row.blockedPathEnforced = $outcome.blockedPathEnforced }
@@ -224,8 +226,18 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
     $rows += [pscustomobject]$row
 }
 
+# The suite repeats a scene the lab spoiled as `<scene>-retry` and the repeat
+# decides. The replaced scene stays in the table, with its own verdict. A
+# product failure measured without lab trouble is never replaced.
+foreach ($row in $rows) {
+    if (-not $row.retryReason -or $row.scenario -like '*-retry') { continue }
+    if (@($rows | Where-Object { $_.scenario -eq "$($row.scenario)-retry" }).Count -eq 0) { continue }
+    $row.category = 'RETRIED'
+    $row.error = "$($row.retryReason): $($row.error)"
+}
+
 $baselines = @{}
-foreach ($group in @($rows | Group-Object { ($_.scenario -replace '-r\d+$', '') })) {
+foreach ($group in @($rows | Where-Object { $_.category -ne 'RETRIED' } | Group-Object { ($_.scenario -replace '-r\d+(-retry)?$', '') })) {
     $waveValues = @{ wave1 = @(); wave2 = @(); wave3 = @() }
     $hostPing = @()
     $hostProcessToScript = @()
@@ -287,7 +299,7 @@ $summary = [ordered]@{
     scenarios     = $rows
     baselines     = $baselines
 }
-$statusOverall = if (@($rows | Where-Object { $_.category -eq 'INFRA' -or $_.category -notin @('PASS', 'CANARY-PASS', 'CANARY-RED') }).Count -gt 0) { 'failed' } else { 'passed' }
+$statusOverall = if (@($rows | Where-Object { $_.category -eq 'INFRA' -or $_.category -notin @('PASS', 'CANARY-PASS', 'CANARY-RED', 'RETRIED') }).Count -gt 0) { 'failed' } else { 'passed' }
 $summary.status = $statusOverall
 
 if ($SummaryJsonPath) { [IO.File]::WriteAllText($SummaryJsonPath, ($summary | ConvertTo-Json -Depth 14), [Text.UTF8Encoding]::new($false)) }

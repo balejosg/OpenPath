@@ -294,6 +294,16 @@ A `vm-stall` overlapping a not-ready retention makes the scene INFRA `vm-stall`
 (the product is not blamed for a hypervisor pause); the raw samples live in
 `stall-samples.json`.
 
+The pauses come in bursts, and a burst also slows the worker between pauses:
+nightlies 47638673619, 48069118385 and 49131829746 failed `too-many-reloads`
+with a 5-13 s first apply (about 2 s otherwise) and pauses recorded 15-51 s from
+the failed hold, so the overlap rule did not apply. The suite therefore repeats
+once, after the planned scenes, every scene that was INFRA or that was red with
+whole-VM pauses recorded. The repeat is stored as `<scene>-retry` and decides the
+result; the replaced scene stays in the summary as `RETRIED` with its own
+verdict. A red scene without pauses is never repeated, a second bad result stays
+red, and no repeat runs with more than two spoiled scenes or without time left.
+
 `smart_app_control: on-before-install` (class-boot only) applies SAC **before**
 the product install: the pre-install cycle boots into enforcement and proves it
 with the positive control, and only then the template installs. The scene

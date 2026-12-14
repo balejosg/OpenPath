@@ -1434,6 +1434,131 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
         }
     }
 
+    Context 'Retry of scenes the lab could not measure' {
+        BeforeAll {
+            $script:retryCi = Join-Path $PSScriptRoot '..\..\tests\e2e\ci'
+            function Write-FirstVisitSceneEvidence {
+                param([string]$Root, [string]$Scene, [string]$Verdict = 'passed', [bool]$VmStall = $false, [string]$PrepareStatus = 'passed')
+                $dir = Join-Path (Join-Path (Join-Path $Root '12345') '1') $Scene
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $dir 'cleanup.json'), '{"status":"passed","error":""}')
+                if ($PrepareStatus -ne 'passed') {
+                    [IO.File]::WriteAllText((Join-Path $dir 'prepare.json'), '{"status":"failed","error":"first-visit-guest-result-missing-prepare-configure"}')
+                    return
+                }
+                $reasons = if ($Verdict -eq 'passed') { @() } else { @('too-many-reloads') }
+                $reloads = if ($Verdict -eq 'passed') { 0 } else { 1 }
+                [IO.File]::WriteAllText((Join-Path $dir 'prepare.json'), '{"status":"passed","error":""}')
+                [IO.File]::WriteAllText((Join-Path $dir 'observe.json'), '{"status":"passed","error":""}')
+                $metrics = [ordered]@{ verdict = $Verdict; reasons = $reasons; reloads = $reloads; waveTimesMs = @{ wave1 = 1000 }; warmup = @{ productReasons = @() }; stall = @{ vmStall = $VmStall } }
+                [IO.File]::WriteAllText((Join-Path $dir 'metrics.json'), ($metrics | ConvertTo-Json -Depth 6))
+            }
+            function Invoke-FirstVisitAggregate {
+                param([string]$Root)
+                $summaryJson = Join-Path $Root 'summary.json'
+                $hostExe = (Get-Process -Id $PID).Path
+                $hostArguments = @('-NoProfile')
+                if ([IO.Path]::GetFileName($hostExe) -ieq 'powershell.exe') { $hostArguments += @('-ExecutionPolicy', 'Bypass') }
+                & $hostExe @hostArguments -File (Join-Path $script:retryCi 'aggregate-windows-first-visit.ps1') -RunId '12345' -RunAttempt 1 -EvidenceRoot $Root -SummaryJsonPath $summaryJson | Out-Null
+                return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Summary = (Get-Content -LiteralPath $summaryJson -Raw | ConvertFrom-Json) }
+            }
+            function Invoke-FirstVisitSuiteWithStub {
+                # Runs the real suite next to a stub phase runner. BadAttempts is
+                # how many attempts of `settled` come out bad before a clean one.
+                param([string]$Failure, [int]$BadAttempts = 1, [string[]]$Scenarios = @('settled', 'floor'), [double]$RetryDeadlineMinutes = 270)
+                $root = Join-Path $TestDrive ('suite-' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path (Join-Path $root 'first-visit') -Force | Out-Null
+                New-Item -ItemType Directory -Path (Join-Path $root 'evidence') -Force | Out-Null
+                Copy-Item -LiteralPath (Join-Path $script:retryCi 'run-windows-first-visit-suite.ps1') -Destination $root
+                foreach ($module in @('FirstVisitOutcome.psm1', 'FirstVisitBudget.psm1')) {
+                    Copy-Item -LiteralPath (Join-Path (Join-Path $script:retryCi 'first-visit') $module) -Destination (Join-Path $root 'first-visit')
+                }
+                $stub = @'
+param([string]$Mode, [string]$RunId, [int]$RunAttempt, [string]$ScenarioId, [string]$ArtifactsRoot, [string]$TemplatePath, [string]$PersonalizedExePath, [string]$ControllerCommand, [string]$ControllerPayloadPath)
+$calls = Join-Path $ArtifactsRoot 'calls.txt'
+Add-Content -LiteralPath $calls -Value "$ScenarioId $Mode"
+$dir = Join-Path (Join-Path (Join-Path $ArtifactsRoot $RunId) ([string]$RunAttempt)) $ScenarioId
+$attempts = @(Get-Content -LiteralPath $calls | Where-Object { $_ -like 'first-visit-settled*Prepare' }).Count
+$bad = ($ScenarioId -like '*settled*') -and ($attempts -le __BAD__)
+if ($Mode -eq 'Cleanup') { Set-Content -LiteralPath (Join-Path $dir 'cleanup.json') -Value '{"status":"passed","error":""}'; exit 0 }
+if ($Mode -eq 'Prepare') {
+    if ($bad -and '__FAILURE__' -eq 'infra') { Set-Content -LiteralPath (Join-Path $dir 'prepare.json') -Value '{"status":"failed","error":"guest-result-missing"}'; exit 1 }
+    Set-Content -LiteralPath (Join-Path $dir 'prepare.json') -Value '{"status":"passed","error":""}'; exit 0
+}
+Set-Content -LiteralPath (Join-Path $dir 'observe.json') -Value '{"status":"passed","error":""}'
+$stall = if ('__FAILURE__' -eq 'vm-stall') { 'true' } else { 'false' }
+$verdict = if ($bad) { 'failed' } else { 'passed' }
+Set-Content -LiteralPath (Join-Path $dir 'metrics.json') -Value ('{"verdict":"' + $verdict + '","reasons":[],"reloads":0,"warmup":{"productReasons":[]},"stall":{"vmStall":' + $stall + '}}')
+exit 0
+'@
+                $stub = $stub.Replace('__BAD__', [string]$BadAttempts).Replace('__FAILURE__', $Failure)
+                [IO.File]::WriteAllText((Join-Path $root 'run-windows-desktop-survival.ps1'), $stub)
+                foreach ($name in @('template.exe', 'personalized.exe', 'controller.ps1')) { [IO.File]::WriteAllText((Join-Path $root $name), '') }
+                $evidence = Join-Path $root 'evidence'
+                $command = "& '$(Join-Path $root 'run-windows-first-visit-suite.ps1')' -RunId 12345 -RunAttempt 1 -ArtifactsRoot '$evidence' -TemplatePath '$(Join-Path $root 'template.exe')' -PersonalizedExePath '$(Join-Path $root 'personalized.exe')' -ControllerCommand '$(Join-Path $root 'controller.ps1')' -Scenarios $($Scenarios -join ',') -RetryDeadlineMinutes $RetryDeadlineMinutes; exit `$LASTEXITCODE"
+                $hostExe = (Get-Process -Id $PID).Path
+                $hostArguments = @('-NoProfile')
+                if ([IO.Path]::GetFileName($hostExe) -ieq 'powershell.exe') { $hostArguments += @('-ExecutionPolicy', 'Bypass') }
+                & $hostExe @hostArguments -Command $command | Out-Null
+                return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Evidence = $evidence; Calls = @(Get-Content -LiteralPath (Join-Path $evidence 'calls.txt')) }
+            }
+        }
+
+        It 'Repeats a scene with <Failure> after the planned scenes and passes on a clean repeat' -TestCases @(
+            @{ Failure = 'infra' }
+            @{ Failure = 'vm-stall' }
+        ) {
+            param($Failure)
+            $run = Invoke-FirstVisitSuiteWithStub -Failure $Failure
+            $run.ExitCode | Should -Be 0
+            $prepared = @($run.Calls | Where-Object { $_ -like '* Prepare' })
+            $prepared | Should -Be @('first-visit-settled-r1 Prepare', 'first-visit-floor-r1 Prepare', 'first-visit-settled-r1-retry Prepare')
+            $run.Calls[-1] | Should -Be 'first-visit-settled-r1-retry Cleanup'
+            (Invoke-FirstVisitAggregate -Root $run.Evidence).ExitCode | Should -Be 0
+        }
+
+        It 'Never repeats a product failure measured without lab trouble' {
+            $run = Invoke-FirstVisitSuiteWithStub -Failure 'product'
+            @($run.Calls | Where-Object { $_ -like '*-retry*' }).Count | Should -Be 0
+            (Invoke-FirstVisitAggregate -Root $run.Evidence).ExitCode | Should -Be 1
+        }
+
+        It 'Repeats once only and stays red when the repeat is bad too' {
+            $run = Invoke-FirstVisitSuiteWithStub -Failure 'infra' -BadAttempts 9
+            $run.ExitCode | Should -Be 1
+            @($run.Calls | Where-Object { $_ -like '*-retry Prepare' }).Count | Should -Be 1
+            (Invoke-FirstVisitAggregate -Root $run.Evidence).ExitCode | Should -Be 1
+        }
+
+        It 'Skips the repeat when it would not fit the job timeout' {
+            $run = Invoke-FirstVisitSuiteWithStub -Failure 'infra' -RetryDeadlineMinutes 1
+            $run.ExitCode | Should -Be 1
+            @($run.Calls | Where-Object { $_ -like '*-retry*' }).Count | Should -Be 0
+        }
+
+        It 'Keeps the replaced scene visible in the summary' {
+            $root = Join-Path $TestDrive ('retry-' + [guid]::NewGuid().ToString('N'))
+            Write-FirstVisitSceneEvidence -Root $root -Scene 'first-visit-hot-r1' -Verdict 'failed' -VmStall $true
+            Write-FirstVisitSceneEvidence -Root $root -Scene 'first-visit-hot-r1-retry'
+            $result = Invoke-FirstVisitAggregate -Root $root
+            $result.ExitCode | Should -Be 0
+            $original = @($result.Summary.scenarios | Where-Object { $_.scenario -eq 'first-visit-hot-r1' })[0]
+            $original.category | Should -Be 'RETRIED'
+            $original.verdict | Should -Be 'failed'
+            $original.error | Should -Match 'vm-stall'
+            # The baseline measures the scene that decided, once.
+            $result.Summary.baselines.'first-visit-hot'.runs | Should -Be 1
+            $result.Summary.baselines.'first-visit-hot'.passed | Should -Be 1
+        }
+
+        It 'Does not let a repeat hide a product failure' {
+            $root = Join-Path $TestDrive ('retry-' + [guid]::NewGuid().ToString('N'))
+            Write-FirstVisitSceneEvidence -Root $root -Scene 'first-visit-hot-r1' -Verdict 'failed'
+            Write-FirstVisitSceneEvidence -Root $root -Scene 'first-visit-hot-r1-retry'
+            (Invoke-FirstVisitAggregate -Root $root).ExitCode | Should -Be 1
+        }
+    }
+
     Context 'Acrylic INI parsing (Phase 6 A)' -Tag 'Phase6' {
         BeforeAll {
             Import-Module (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\first-visit\FirstVisitDnsTopology.psm1') -Force

@@ -248,4 +248,54 @@ function Get-OpenPathFirstVisitSceneOutcome {
     return [pscustomobject]$outcome
 }
 
-Export-ModuleMember -Function Get-OpenPathFirstVisitSceneOutcome, Get-OpenPathFirstVisitOutcomeField
+function Get-OpenPathFirstVisitRetryReason {
+    <#
+    .SYNOPSIS
+    Why one scene deserves a single repeat; empty when its verdict stands.
+    .DESCRIPTION
+    Only lab trouble qualifies: a scene that could not be measured (INFRA), or
+    a red verdict from a scene whose sampler recorded whole-VM pauses. The
+    pauses come in bursts that slow the worker beyond the hold budget without
+    one of them covering the failed hold exactly, so `infraVmStall` misses
+    them. The repeat decides the result; a product failure measured without
+    pauses is never repeated.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Category,
+        [AllowNull()][object]$Metrics = $null
+    )
+    if ($Category -eq 'INFRA') { return 'infra' }
+    if ($Category -eq 'PRODUCT') {
+        $stall = Get-OpenPathFirstVisitOutcomeField -InputObject $Metrics -Name 'stall'
+        if ([bool](Get-OpenPathFirstVisitOutcomeField -InputObject $stall -Name 'vmStall')) { return 'vm-stall' }
+    }
+    return ''
+}
+
+function Get-OpenPathFirstVisitSceneRetryReason {
+    <#
+    .SYNOPSIS
+    Retry reason of one finished scene, from its evidence directory.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$SceneRoot,
+        [Parameter(Mandatory = $true)][string]$Scenario
+    )
+    $evidence = @{}
+    foreach ($name in @('prepare', 'observe', 'observe-verdict', 'metrics')) {
+        $path = Join-Path $SceneRoot "$name.json"
+        $evidence[$name] = $null
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            try { $evidence[$name] = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { $evidence[$name] = $null }
+        }
+    }
+    $observeStatus = [string](Get-OpenPathFirstVisitOutcomeField -InputObject $evidence['observe'] -Name 'status')
+    $observeError = if ($observeStatus -and $observeStatus -ne 'passed') { [string](Get-OpenPathFirstVisitOutcomeField -InputObject $evidence['observe'] -Name 'error') } else { '' }
+    $outcome = Get-OpenPathFirstVisitSceneOutcome -VerdictFile $evidence['observe-verdict'] -Metrics $evidence['metrics'] `
+        -ObserveStatus $observeStatus -ObserveError $observeError -Scenario $Scenario
+    return Get-OpenPathFirstVisitRetryReason -Category $outcome.category -Metrics $evidence['metrics']
+}
+
+Export-ModuleMember -Function Get-OpenPathFirstVisitSceneOutcome, Get-OpenPathFirstVisitOutcomeField, Get-OpenPathFirstVisitRetryReason, Get-OpenPathFirstVisitSceneRetryReason
