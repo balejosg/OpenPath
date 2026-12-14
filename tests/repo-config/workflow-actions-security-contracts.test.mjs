@@ -309,7 +309,7 @@ test('Codecov coverage uploads stay wired to active workflows and the README bad
   const configuredTestTypes = getJobEntries(coverageWorkflow)
     .map(([, job]) => job?.with?.['test-type'])
     .filter(Boolean);
-  for (const testType of ['api', 'web', 'spa', 'shared', 'extension']) {
+  for (const testType of ['api', 'web', 'spa', 'shared', 'domain-db', 'extension']) {
     assert.ok(
       configuredTestTypes.includes(testType),
       `coverage.yml should run the ${testType} coverage lane`
@@ -318,7 +318,7 @@ test('Codecov coverage uploads stay wired to active workflows and the README bad
 
   assert.equal(
     reusableTestWorkflow.on?.workflow_call?.inputs?.['test-type']?.description,
-    'Coverage lane to run (api, web, spa, shared, extension)',
+    'Coverage lane to run (api, web, spa, shared, domain-db, extension)',
     'reusable-test.yml should restrict the reusable coverage workflow to the active Codecov lanes only'
   );
 
@@ -403,6 +403,11 @@ test('Codecov coverage uploads stay wired to active workflows and the README bad
     buildWorkspacesStep.with?.['build-shared'],
     '${{ steps.lane.outputs.build_shared }}',
     'reusable-test.yml should derive shared build dependencies from the lane configuration'
+  );
+  assert.equal(
+    buildWorkspacesStep.with?.['build-domain-db'],
+    '${{ steps.lane.outputs.build_domain_db }}',
+    'reusable-test.yml should derive domain-db build dependencies from the lane configuration'
   );
   assert.equal(
     buildWorkspacesStep.with?.['build-api'],

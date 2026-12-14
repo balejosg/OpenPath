@@ -1,0 +1,32 @@
+{
+  "name": "@openpath/domain-db",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./schema": { "types": "./dist/schema.d.ts", "import": "./dist/schema.js" },
+    "./executor": { "types": "./dist/executor.d.ts", "import": "./dist/executor.js" },
+    "./schedule-clock": {
+      "types": "./dist/schedule-clock.d.ts",
+      "import": "./dist/schedule-clock.js"
+    },
+    "./machine-exemptions": {
+      "types": "./dist/machine-exemptions.d.ts",
+      "import": "./dist/machine-exemptions.js"
+    }
+  },
+  "engines": { "node": ">=20.0.0" },
+  "dependencies": { "drizzle-orm": "^0.45.2" },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.15.29",
+    "c8": "^10.1.3",
+    "eslint": "^10.0.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.20.0"
+  }
+}

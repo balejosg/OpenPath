@@ -22,6 +22,7 @@ const repoRoot = resolve(currentFile, '../../..');
 
 const SOURCE_DIRS = [
   'api/',
+  'domain-db/',
   'react-spa/src/',
   'linux/',
   'windows/lib/',

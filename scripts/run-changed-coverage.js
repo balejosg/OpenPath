@@ -9,6 +9,7 @@ const ROOT_DIR = resolve(import.meta.dirname, '..');
 
 const WORKSPACE_ORDER = [
   { prefix: 'shared/src/', workspace: '@openpath/shared' },
+  { prefix: 'domain-db/src/', workspace: '@openpath/domain-db' },
   { prefix: 'api/src/', workspace: '@openpath/api' },
   { prefix: 'react-spa/src/', workspace: '@openpath/react-spa' },
   { prefix: 'dashboard/src/', workspace: '@openpath/dashboard' },

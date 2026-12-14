@@ -13,6 +13,7 @@ ADR files are retained as decision records, not as operator runbooks. Some still
 
 - [`docs/adr/0009-transactional-service-writes.md`](adr/0009-transactional-service-writes.md)
 - [`docs/adr/0010-public-spa-extension-surface.md`](adr/0010-public-spa-extension-surface.md)
+- [`docs/adr/0012-domain-db-workspace-package.md`](adr/0012-domain-db-workspace-package.md)
 - [`docs/adr/0005-full-postgres-persistence.md`](adr/0005-full-postgres-persistence.md)
 - [`docs/adr/0002-jwt-authentication.md`](adr/0002-jwt-authentication.md)
 

@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       test-type:
-        description: 'Coverage lane to run (api, web, spa, shared, extension)'
+        description: 'Coverage lane to run (api, web, spa, shared, domain-db, extension)'
         required: true
         type: string
       node-version:
@@ -54,6 +54,7 @@ jobs:
           echo "needs_node=true" >> "$GITHUB_OUTPUT"
           echo "needs_postgres=false" >> "$GITHUB_OUTPUT"
           echo "build_shared=false" >> "$GITHUB_OUTPUT"
+          echo "build_domain_db=false" >> "$GITHUB_OUTPUT"
           echo "build_api=false" >> "$GITHUB_OUTPUT"
           echo "build_spa=false" >> "$GITHUB_OUTPUT"
           echo "build_dashboard=false" >> "$GITHUB_OUTPUT"
@@ -64,6 +65,7 @@ jobs:
               {
                 echo "needs_postgres=true"
                 echo "build_shared=true"
+                echo "build_domain_db=true"
                 echo "build_api=true"
                 echo "build_extension=true"
                 echo "test_command=npm run test:coverage --workspace=@openpath/api"
@@ -75,6 +77,7 @@ jobs:
             web)
               {
                 echo "build_shared=true"
+                echo "build_domain_db=true"
                 echo "build_api=true"
                 echo "test_command=npm run test:coverage --workspace=@openpath/dashboard"
                 echo "coverage_file=dashboard/coverage/lcov.info"
@@ -85,6 +88,7 @@ jobs:
             spa)
               {
                 echo "build_shared=true"
+                echo "build_domain_db=true"
                 echo "build_api=true"
                 echo "test_command=npm run test:coverage --workspace=@openpath/react-spa"
                 echo "coverage_file=react-spa/coverage/lcov.info"
@@ -99,6 +103,15 @@ jobs:
                 echo "coverage_file=shared/coverage/lcov.info"
                 echo "coverage_dir=shared/coverage"
                 echo "coverage_flag=shared"
+              } >> "$GITHUB_OUTPUT"
+              ;;
+            domain-db)
+              {
+                echo "build_domain_db=true"
+                echo "test_command=npm run test:coverage --workspace=@openpath/domain-db"
+                echo "coverage_file=domain-db/coverage/lcov.info"
+                echo "coverage_dir=domain-db/coverage"
+                echo "coverage_flag=domain-db"
               } >> "$GITHUB_OUTPUT"
               ;;
             extension)
@@ -127,6 +140,7 @@ jobs:
         uses: ./.github/actions/build-workspaces
         with:
           build-shared: ${{ steps.lane.outputs.build_shared }}
+          build-domain-db: ${{ steps.lane.outputs.build_domain_db }}
           build-api: ${{ steps.lane.outputs.build_api }}
           build-spa: ${{ steps.lane.outputs.build_spa }}
           build-dashboard: ${{ steps.lane.outputs.build_dashboard }}

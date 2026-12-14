@@ -4,7 +4,7 @@
   "version": "4.2.1",
   "license": "AGPL-3.0-or-later",
   "type": "module",
-  "workspaces": ["api", "react-spa", "shared", "dashboard", "firefox-extension"],
+  "workspaces": ["api", "react-spa", "shared", "domain-db", "dashboard", "firefox-extension"],
   "engines": { "node": ">=20.0.0" },
   "packageManager": "npm@10.9.3",
   "overrides": {

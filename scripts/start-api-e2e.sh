@@ -22,7 +22,7 @@ if [ "${SKIP_SPA_BUILD:-0}" != "1" ]; then
 fi
 
 echo "Building shared packages for E2E tests..."
-(cd "$SCRIPT_DIR/.." && npm run build --workspace=@openpath/shared && npm run build --workspace=@openpath/api)
+(cd "$SCRIPT_DIR/.." && npm run build --workspace=@openpath/shared && npm run build --workspace=@openpath/domain-db && npm run build --workspace=@openpath/api)
 
 echo "Preparing E2E test database..."
 (cd "$SCRIPT_DIR/../api" && npm run db:setup:e2e)

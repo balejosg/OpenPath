@@ -23,6 +23,7 @@ const COVERAGE_REPORTS = [
   { workspace: 'api', path: 'api/coverage/coverage-final.json' },
   { workspace: 'react-spa', path: 'react-spa/coverage/coverage-final.json' },
   { workspace: 'shared', path: 'shared/coverage/coverage-final.json' },
+  { workspace: 'domain-db', path: 'domain-db/coverage/coverage-final.json' },
   { workspace: 'dashboard', path: 'dashboard/coverage/coverage-final.json' },
   {
     workspace: 'firefox-extension',
@@ -140,6 +141,7 @@ function filterChangedSourceFiles(files) {
         f.startsWith('api/src/') ||
         f.startsWith('react-spa/src/') ||
         f.startsWith('shared/src/') ||
+        f.startsWith('domain-db/src/') ||
         f.startsWith('dashboard/src/') ||
         f.startsWith('firefox-extension/src/')
     );

@@ -298,6 +298,7 @@ jobs:
         uses: ./.github/actions/build-workspaces
         with:
           build-shared: 'true'
+          build-domain-db: 'true'
           build-api: 'true'
           build-extension: 'true'
 

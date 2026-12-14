@@ -172,6 +172,12 @@ test_exists_for() {
     return 1
   fi
 
+  # Domain DB tests
+  if [[ "$src_file" == domain-db/src/* ]]; then
+    [[ -f "domain-db/tests/${test_name}.test.ts" ]] && return 0
+    return 1
+  fi
+
   # Dashboard tests
   if [[ "$src_file" == dashboard/src/* ]]; then
     [[ -f "dashboard/tests/${test_name}.test.ts" ]] && return 0
@@ -212,7 +218,7 @@ echo "Checking test file coverage for source files..."
 echo ""
 
 # Find all TypeScript source files in tracked workspaces
-for workspace in api react-spa shared dashboard firefox-extension; do
+for workspace in api react-spa shared domain-db dashboard firefox-extension; do
   if [[ ! -d "$workspace/src" ]]; then
     continue
   fi
@@ -290,6 +296,8 @@ if [[ ${#missing_tests[@]} -gt 0 ]]; then
       echo "    Expected: react-spa/src/${rel_dir}/__tests__/${test_name}.test.tsx"
     elif [[ "$file" == shared/src/* ]]; then
       echo "    Expected: shared/tests/${test_name}.test.ts"
+    elif [[ "$file" == domain-db/src/* ]]; then
+      echo "    Expected: domain-db/tests/${test_name}.test.ts"
     elif [[ "$file" == dashboard/src/* ]]; then
       echo "    Expected: dashboard/tests/${test_name}.test.ts"
     elif [[ "$file" == firefox-extension/src/* ]]; then

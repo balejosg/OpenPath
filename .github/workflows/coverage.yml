@@ -8,6 +8,7 @@ on:
       - 'dashboard/**'
       - 'react-spa/**'
       - 'shared/**'
+      - 'domain-db/**'
       - 'firefox-extension/**'
       - 'package.json'
       - 'package-lock.json'
@@ -21,6 +22,7 @@ on:
       - 'dashboard/**'
       - 'react-spa/**'
       - 'shared/**'
+      - 'domain-db/**'
       - 'firefox-extension/**'
       - 'package.json'
       - 'package-lock.json'
@@ -59,6 +61,13 @@ jobs:
     uses: ./.github/workflows/reusable-test.yml
     with:
       test-type: shared
+    secrets: inherit
+
+  domain-db:
+    name: Domain DB Coverage
+    uses: ./.github/workflows/reusable-test.yml
+    with:
+      test-type: domain-db
     secrets: inherit
 
   firefox-extension:

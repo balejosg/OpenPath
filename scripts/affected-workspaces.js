@@ -24,6 +24,7 @@ const WORKSPACE_MAP = {
   'api/': '@openpath/api',
   'react-spa/': '@openpath/react-spa',
   'shared/': '@openpath/shared',
+  'domain-db/': '@openpath/domain-db',
   'dashboard/': '@openpath/dashboard',
   'firefox-extension/': '@openpath/firefox-extension',
 };
@@ -31,6 +32,7 @@ const WORKSPACE_MAP = {
 // Dependency graph: workspace -> workspaces that depend on it
 const DEPENDENTS = {
   '@openpath/shared': ['@openpath/api', '@openpath/react-spa', '@openpath/dashboard'],
+  '@openpath/domain-db': ['@openpath/api'],
 };
 
 // Files that affect all workspaces

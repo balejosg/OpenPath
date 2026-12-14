@@ -140,6 +140,7 @@ jobs:
       - name: Build Firefox extension artifacts
         run: |
           npm run build --workspace=@openpath/shared
+          npm run build --workspace=@openpath/domain-db
           npm run build --workspace=@openpath/firefox-extension
 
       - name: Prepare AMO-signed Firefox release artifacts
@@ -443,7 +444,7 @@ jobs:
         uses: ./.github/actions/setup-node
 
       - name: Build shared workspace
-        run: npm run build --workspace=@openpath/shared
+        run: npm run build --workspace=@openpath/shared && npm run build --workspace=@openpath/domain-db
 
       - name: Download verified template artifact
         uses: actions/download-artifact@v7

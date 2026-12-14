@@ -6,7 +6,7 @@
     "declaration": true,
     "declarationMap": true
   },
-  "references": [{ "path": "../shared" }],
+  "references": [{ "path": "../shared" }, { "path": "../domain-db" }],
   "include": ["src/**/*", "scripts/**/*"],
   "exclude": ["node_modules", "dist", "tests", "tests/load"]
 }

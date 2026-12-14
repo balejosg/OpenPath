@@ -6,6 +6,10 @@ inputs:
     description: 'Build @openpath/shared package'
     required: false
     default: 'true'
+  build-domain-db:
+    description: 'Build @openpath/domain-db package'
+    required: false
+    default: 'false'
   build-api:
     description: 'Build @openpath/api package (for type exports)'
     required: false
@@ -34,6 +38,9 @@ runs:
         filters=()
         if [ "${{ inputs.build-shared }}" = 'true' ]; then
           filters+=(--filter=@openpath/shared)
+        fi
+        if [ "${{ inputs.build-domain-db }}" = 'true' ]; then
+          filters+=(--filter=@openpath/domain-db)
         fi
         if [ "${{ inputs.build-api }}" = 'true' ]; then
           filters+=(--filter=@openpath/api)

@@ -14,6 +14,7 @@ COPY package.docker.json ./package.json
 COPY tsconfig.base.json ./
 COPY api/package.docker.json ./api/package.json
 COPY shared/package.docker.json ./shared/package.json
+COPY domain-db/package.docker.json ./domain-db/package.json
 COPY react-spa/package.docker.json ./react-spa/package.json
 
 # Install all dependencies
@@ -22,13 +23,15 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 # Copy source code
 COPY api ./api
 COPY shared ./shared
+COPY domain-db ./domain-db
 COPY react-spa ./react-spa
 COPY windows ./windows
 COPY runtime ./runtime
 COPY VERSION ./VERSION
 
-# Build shared package first
+# Build shared packages first
 RUN npm run build --workspace=@openpath/shared
+RUN npm run build --workspace=@openpath/domain-db
 
 # Build API (needed for SPA types)
 RUN npm run build --workspace=@openpath/api
@@ -53,6 +56,7 @@ COPY package-lock.json ./
 COPY package.docker.json ./package.json
 COPY api/package.docker.json ./api/package.json
 COPY shared/package.docker.json ./shared/package.json
+COPY domain-db/package.docker.json ./domain-db/package.json
 COPY react-spa/package.docker.json ./react-spa/package.json
 
 # Install production dependencies only. The mounted npm cache is ephemeral and
@@ -62,10 +66,12 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 # Restore runtime package metadata and built artifacts from the builder stage
 COPY --from=builder /app/api/package.json ./api/package.json
 COPY --from=builder /app/shared/package.json ./shared/package.json
+COPY --from=builder /app/domain-db/package.json ./domain-db/package.json
 COPY --from=builder /app/react-spa/package.json ./react-spa/package.json
 COPY --from=builder /app/api/dist ./api/dist
 COPY --from=builder /app/api/drizzle ./api/drizzle
 COPY --from=builder /app/shared/dist ./shared/dist
+COPY --from=builder /app/domain-db/dist ./domain-db/dist
 COPY --from=builder /app/react-spa/dist ./react-spa/dist
 COPY --from=builder /app/api/data ./api/data
 COPY --from=builder /app/windows ./windows

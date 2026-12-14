@@ -57,6 +57,22 @@ export const DOCKER_MANIFEST_CASES = [
     ],
   },
   {
+    packagePath: 'domain-db/package.json',
+    dockerPackagePath: 'domain-db/package.docker.json',
+    keys: [
+      'name',
+      'version',
+      'license',
+      'type',
+      'main',
+      'types',
+      'exports',
+      'engines',
+      'dependencies',
+      'devDependencies',
+    ],
+  },
+  {
     packagePath: 'react-spa/package.json',
     dockerPackagePath: 'react-spa/package.docker.json',
     keys: ['name', 'private', 'version', 'type', 'dependencies', 'devDependencies'],

@@ -26,6 +26,7 @@
 - Transactional service writes: [`docs/adr/0009-transactional-service-writes.md`](adr/0009-transactional-service-writes.md)
 - Public SPA extension surface: [`docs/adr/0010-public-spa-extension-surface.md`](adr/0010-public-spa-extension-surface.md)
 - Unified failure semantics (protected mode): [`docs/adr/0011-unified-failure-semantics.md`](adr/0011-unified-failure-semantics.md)
+- Domain database workspace package: [`docs/adr/0012-domain-db-workspace-package.md`](adr/0012-domain-db-workspace-package.md)
 - Group role join table plan: [`docs/group-role-join-table-plan.md`](group-role-join-table-plan.md)
 - Environment variable registry: [`docs/ENVIRONMENT_VARIABLES.md`](ENVIRONMENT_VARIABLES.md)
 - Agent config parity (cross-platform key mapping): [`docs/agent-config-parity.md`](agent-config-parity.md)
