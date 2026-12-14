@@ -57,10 +57,10 @@ export function firstCiRuleMatch(file, rules) {
   return null;
 }
 
-function firstLaneMatch(files, rules) {
+function firstLaneMatch(files, rules, excludeRules = []) {
   for (const file of files) {
     const rule = firstCiRuleMatch(file, rules);
-    if (rule) {
+    if (rule && firstCiRuleMatch(file, excludeRules) === null) {
       return { file, rule };
     }
   }
@@ -228,7 +228,7 @@ export function selectCiLanes({
   }
 
   for (const lane of catalog.lanes) {
-    const match = firstLaneMatch(changedFiles, lane.rules);
+    const match = firstLaneMatch(changedFiles, lane.rules, lane.exclude ?? []);
     if (match) {
       outputs[lane.output] = 'true';
       matches.push({ output: lane.output, ...match });

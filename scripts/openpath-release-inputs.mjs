@@ -73,7 +73,11 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
       ...FIREFOX_BUILD_FILES,
     ],
     trees: ['windows', 'runtime', ...FIREFOX_RUNTIME_TREES],
-    excludes: ['windows/offline-installer/build'],
+    excludes: [
+      'windows/offline-installer/build',
+      'windows/tests',
+      'windows/offline-installer/tests',
+    ],
   },
   browserPolicy: {
     files: [

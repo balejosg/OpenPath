@@ -161,7 +161,13 @@ function main() {
       continue;
     }
     const excludedPaths =
-      tree === 'windows' ? new Set([join(treeRoot, 'offline-installer', 'build')]) : undefined;
+      tree === 'windows'
+        ? new Set([
+            join(treeRoot, 'offline-installer', 'build'),
+            join(treeRoot, 'tests'),
+            join(treeRoot, 'offline-installer', 'tests'),
+          ])
+        : undefined;
     const packagePrefix = tree === 'runtime' ? 'runtime' : '';
     for (const filePath of listFilesRecursive(treeRoot, excludedPaths)) {
       entries.push(toManifestEntry(filePath, treeRoot, `repo:${tree}`, packagePrefix));

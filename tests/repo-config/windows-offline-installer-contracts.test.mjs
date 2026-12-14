@@ -245,6 +245,21 @@ test('offline installer build helpers enforce trailer format, payload inventory,
     /offline-installer', 'build'/,
     'payload manifest must exclude the NSIS build directory'
   );
+  assert.match(
+    nsiSource,
+    /File \/r \/x "offline-installer\\build" \/x "tests" "\$\{REPO_ROOT\}\\windows\\\*\.\*"/,
+    'NSIS must exclude test directories from the packaged Windows payload'
+  );
+  assert.match(
+    manifestBuilderSource,
+    /join\(treeRoot, 'tests'\)/,
+    'payload manifest must exclude windows/tests from the packaged Windows payload'
+  );
+  assert.match(
+    manifestBuilderSource,
+    /join\(treeRoot, 'offline-installer', 'tests'\)/,
+    'payload manifest must exclude windows/offline-installer/tests from the packaged Windows payload'
+  );
   const staging = readText('windows/lib/install/Installer.Staging.ps1');
   assert.match(staging, /Join-Path \$ScriptDir 'firefox-release'/);
   assert.doesNotMatch(staging, /Join-Path \$ScriptDir 'chromium-managed'/);

@@ -71,6 +71,35 @@ describe('canonical OpenPath release input fingerprints', () => {
     assert.match(fingerprint, /^[a-f0-9]{64}$/);
   });
 
+  test('Windows test suites stay out of the offline installer fingerprint', () => {
+    const repoRoot = createFixture('windowsOfflineInstaller');
+    const initial = computeReleaseInputFingerprint({
+      repoRoot,
+      component: 'windowsOfflineInstaller',
+    });
+
+    for (const relativePath of [
+      'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+      'windows/offline-installer/tests/trailer-roundtrip.test.mjs',
+    ]) {
+      const absolutePath = join(repoRoot, relativePath);
+      mkdirSync(join(absolutePath, '..'), { recursive: true });
+      writeFileSync(absolutePath, `test-only change:${relativePath}\n`);
+    }
+
+    assert.equal(
+      computeReleaseInputFingerprint({ repoRoot, component: 'windowsOfflineInstaller' }),
+      initial
+    );
+    assert.deepEqual(
+      [...RELEASE_INPUT_DEFINITIONS.windowsOfflineInstaller.excludes],
+      ['windows/offline-installer/build', 'windows/offline-installer/tests', 'windows/tests']
+    );
+    const files = listReleaseInputFiles({ repoRoot, component: 'windowsOfflineInstaller' });
+    assert.ok(!files.some((path) => path.startsWith('windows/tests/')));
+    assert.ok(!files.some((path) => path.startsWith('windows/offline-installer/tests/')));
+  });
+
   test('unknown components and missing canonical inputs fail closed', () => {
     assert.throws(
       () => listReleaseInputFiles({ repoRoot: tmpdir(), component: 'unknown' }),

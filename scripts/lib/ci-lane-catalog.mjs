@@ -117,9 +117,15 @@ export const CI_LANE_CATALOG = {
           ...E2E_WORKFLOW_FILES,
           { group: 'windowsOfflineInstaller' },
         ],
+        exclude: [{ prefix: 'windows/tests/' }, { prefix: 'windows/offline-installer/tests/' }],
         examples: {
           positive: ['windows/lib/Firewall.psm1', 'scripts/windows-offline-installer-canary.mjs'],
-          negative: ['linux/lib/dns.sh', 'docs/INDEX.md'],
+          negative: [
+            'linux/lib/dns.sh',
+            'docs/INDEX.md',
+            'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+            'api/tests/health.test.ts',
+          ],
         },
       },
       {
@@ -141,12 +147,18 @@ export const CI_LANE_CATALOG = {
           { prefix: '.github/actions/setup-node/' },
           ...E2E_WORKFLOW_FILES,
         ],
+        exclude: [{ prefix: 'api/tests/' }],
         examples: {
           positive: [
             'api/src/services/request-query.service.ts',
             'tests/selenium/student-policy-flow.e2e.ts',
           ],
-          negative: ['windows/lib/DNS.psm1', 'docs/INDEX.md'],
+          negative: [
+            'windows/lib/DNS.psm1',
+            'docs/INDEX.md',
+            'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+            'api/tests/health.test.ts',
+          ],
         },
       },
       {
@@ -171,9 +183,19 @@ export const CI_LANE_CATALOG = {
           { prefix: '.github/actions/setup-node/' },
           ...E2E_WORKFLOW_FILES,
         ],
+        exclude: [
+          { prefix: 'windows/tests/' },
+          { prefix: 'windows/offline-installer/tests/' },
+          { prefix: 'api/tests/' },
+        ],
         examples: {
           positive: ['windows/OpenPath.ps1', 'api/src/services/request-query.service.ts'],
-          negative: ['linux/lib/dns.sh', 'docs/INDEX.md'],
+          negative: [
+            'linux/lib/dns.sh',
+            'docs/INDEX.md',
+            'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+            'api/tests/health.test.ts',
+          ],
         },
       },
       {
@@ -188,13 +210,19 @@ export const CI_LANE_CATALOG = {
           { exact: 'scripts/lib/windows-direct-diagnostic-modes.mjs' },
           { exact: '.github/workflows/e2e-tests.yml' },
         ],
+        exclude: [{ prefix: 'windows/tests/' }, { prefix: 'windows/offline-installer/tests/' }],
         examples: {
           positive: [
             'windows/lib/DNS.psm1',
             'scripts/run-windows-runner-direct.mjs',
             'scripts/lib/windows-direct-diagnostic-modes.mjs',
           ],
-          negative: ['api/src/routes/health.ts', 'docs/INDEX.md'],
+          negative: [
+            'api/src/routes/health.ts',
+            'docs/INDEX.md',
+            'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+            'api/tests/health.test.ts',
+          ],
         },
       },
       {

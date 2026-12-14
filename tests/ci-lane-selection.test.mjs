@@ -101,6 +101,12 @@ describe('ci lane catalog', () => {
         for (const error of lane.rules.flatMap(ruleShapeErrors)) {
           assert.fail(`${lane.output}: ${error}`);
         }
+        if (lane.exclude !== undefined) {
+          assert.ok(Array.isArray(lane.exclude), `${lane.output} exclude rules should be an array`);
+          for (const error of lane.exclude.flatMap(ruleShapeErrors)) {
+            assert.fail(`${lane.output} exclude: ${error}`);
+          }
+        }
         assert.ok(
           Array.isArray(lane.examples?.positive) && lane.examples.positive.length >= 2,
           `${lane.output} should have at least two positive examples`
@@ -191,6 +197,63 @@ describe('e2e-tests lane selector', () => {
       assert.equal(outputs[lane], 'false', `${lane} should be false`);
     }
     assert.equal(outputs.release_infra_only, 'false');
+  });
+
+  test('Windows test-only changes keep CI coverage but select no E2E lane', () => {
+    for (const file of [
+      'windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1',
+      'windows/offline-installer/tests/trailer-roundtrip.test.mjs',
+    ]) {
+      const ciOutputs = outputsOf({ workflow: 'ci', changedFiles: [file] });
+      assert.equal(ciOutputs.windows_bound, 'true', `${file} should select ci windows_bound`);
+
+      const e2eOutputs = outputsOf({ workflow: 'e2e-tests', changedFiles: [file] });
+      for (const lane of E2E_LANES) {
+        assert.equal(e2eOutputs[lane], 'false', `${file} should not select ${lane}`);
+      }
+    }
+  });
+
+  test('mixed Windows test and product changes still select the Windows E2E lanes', () => {
+    const outputs = outputsOf({
+      workflow: 'e2e-tests',
+      changedFiles: ['windows/tests/Windows.ProxmoxWindowsLab.Tests.ps1', 'windows/lib/DNS.psm1'],
+    });
+    assert.equal(outputs.windows_e2e, 'true');
+    assert.equal(outputs.windows_student_policy, 'true');
+    assert.equal(outputs.windows_captive_portal, 'true');
+    assert.equal(outputs.windows_contract_scenarios, 'true');
+  });
+
+  test('API test-only changes keep delivery contracts but select no E2E lane', () => {
+    const file = 'api/tests/health.test.ts';
+    const ciOutputs = outputsOf({ workflow: 'ci', changedFiles: [file] });
+    assert.equal(ciOutputs.delivery_contracts, 'true');
+    assert.equal(ciOutputs.linux_bound, 'false');
+    assert.equal(ciOutputs.windows_bound, 'false');
+
+    const e2eOutputs = outputsOf({ workflow: 'e2e-tests', changedFiles: [file] });
+    for (const lane of E2E_LANES) {
+      assert.equal(e2eOutputs[lane], 'false', `${file} should not select ${lane}`);
+    }
+  });
+
+  test('mixed API test and product changes still select both student-policy lanes', () => {
+    const outputs = outputsOf({
+      workflow: 'e2e-tests',
+      changedFiles: ['api/tests/health.test.ts', 'api/src/services/request-query.service.ts'],
+    });
+    assert.equal(outputs.linux_student_policy, 'true');
+    assert.equal(outputs.windows_student_policy, 'true');
+  });
+
+  test('installer-contract API tests still select windows_e2e intentionally', () => {
+    const outputs = outputsOf({
+      workflow: 'e2e-tests',
+      changedFiles: ['api/tests/windows-offline-installer-contract.test.ts'],
+    });
+    assert.equal(outputs.windows_e2e, 'true');
+    assert.equal(outputs.windows_student_policy, 'false');
   });
 
   test('a missing diff base selects every lane and explains why', () => {
