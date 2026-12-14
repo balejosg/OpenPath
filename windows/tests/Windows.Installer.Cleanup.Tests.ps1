@@ -815,12 +815,17 @@ Describe "Installer cleanup helper" {
             'lib\internal\DNS.AdapterSnapshot.ps1',
             'lib\internal\Firewall.Teardown.ps1',
             'ExtensionInstallForcelist',
-            'Start-Process -FilePath "$acrylicPath\AcrylicService.exe" -ArgumentList ''/UNINSTALL''',
-            'WaitForExit(120000)',
-            '& sc.exe delete AcrylicDNSProxySvc',
+            'function Remove-OpenPathAcrylicService',
+            '& sc.exe delete $ServiceName',
+            '$delete.ExitCode -in @(0, 1060, 1072)',
             "data\original-dns.json",
             "data\firewall-rules.json"
         )
+        # AcrylicService.exe /UNINSTALL only unregisters the SCM service, but it can
+        # block until the caller's timeout; the uninstaller must delete the service
+        # directly instead of waiting for the helper.
+        $content | Should -Not -Match "-ArgumentList\s+'/UNINSTALL'"
+        $content | Should -Not -Match 'WaitForExit\(120000\)'
     }
     It "Standalone uninstall restores DNS from v2 snapshots and never keeps a loopback resolver" {
         $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
