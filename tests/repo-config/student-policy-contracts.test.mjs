@@ -1136,6 +1136,33 @@ describe('repository verification contract', () => {
     );
   });
 
+  test('Windows browser boundary scopes the temporary student repo grant to the probe tree', () => {
+    const browserBoundaryCi = readText('tests/e2e/ci/run-windows-browser-boundary-ci.ps1');
+
+    assert.match(
+      browserBoundaryCi,
+      /function Grant-OpenPathStudentPathAccess[\s\S]*?'\/Q'[\s\S]*?if \(\$Recurse\) \{ \$icaclsArguments \+= '\/T' \}/,
+      'the temporary student ACL helper should use quiet icacls output and keep /T behind -Recurse'
+    );
+    assert.doesNotMatch(
+      browserBoundaryCi,
+      /icacls\.exe \$script:RepoRoot [^\r\n]*\/T/,
+      'the browser boundary must not walk the whole checkout recursively for the student grant'
+    );
+    assert.ok(
+      browserBoundaryCi.includes(
+        "Grant-OpenPathStudentPathAccess -Path (Join-Path $script:RepoRoot 'tests\\e2e\\ci') -Identity $studentIdentity -Recurse"
+      ),
+      'only the probe directory keeps the recursive student grant'
+    );
+    assert.ok(
+      browserBoundaryCi.includes(
+        "Grant-OpenPathStudentPathAccess -Path $ArtifactsRoot -Identity $studentIdentity -Rights '(OI)(CI)M' -Recurse"
+      ),
+      'the student artifacts root keeps the recursive grant because the student task writes its marker there'
+    );
+  });
+
   test('Firefox approval-max removes the Google game student-policy SSE gate', () => {
     const workflow = readText('.github/workflows/e2e-tests.yml');
     const selector = readText('scripts/select-windows-student-policy-sse-group.mjs');
@@ -1807,6 +1834,43 @@ describe('repository verification contract', () => {
       readinessFunction,
       /\$blockedAddresses -contains \$blockedFixtureIp/,
       'Windows student-policy runner should reject blocked sslip fixture probes that still resolve to 127.0.0.1'
+    );
+  });
+
+  test('Windows student-policy upstream chain probe is bounded and whitelist-aware', () => {
+    const windowsRunner = readText('tests/e2e/ci/run-windows-student-flow.ps1');
+    const chainProbe = windowsRunner.match(
+      /function Test-ProductSslipResolverUpstreamChain \{[\s\S]*?\n\}/
+    )?.[0];
+    assert.ok(
+      chainProbe,
+      'Windows student-policy runner should define the bounded upstream chain probe'
+    );
+
+    assert.match(
+      chainProbe,
+      /Resolve-DnsName -Name 'probe\.127\.0\.0\.1\.sslip\.io' -Server '127\.0\.0\.2'/,
+      'the chain probe should ask the resolver fixture directly for the sslip name'
+    );
+    assert.doesNotMatch(
+      chainProbe,
+      /Resolve-DnsName -Name 'probe\.127\.0\.0\.1\.sslip\.io' -Server '127\.0\.0\.1'/,
+      'the chain probe must not ask Acrylic for an unwhitelisted host'
+    );
+    assert.doesNotMatch(
+      chainProbe,
+      /AddSeconds\(60\)/,
+      'the chain probe must not retry for the old 60 s window'
+    );
+    assert.match(
+      windowsRunner,
+      /function Get-OpenPathWhitelistedSslipHost \{[\s\S]*?## WHITELIST/,
+      'the chain probe should read the installed whitelist sections before probing an sslip host'
+    );
+    assert.match(
+      windowsRunner,
+      /function Set-ProductSslipResolverUpstream \{[\s\S]*?Test-ProductSslipResolverUpstreamChain/,
+      'pinning the upstream should end with the bounded chain probe'
     );
   });
 

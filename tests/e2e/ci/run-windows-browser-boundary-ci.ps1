@@ -354,6 +354,40 @@ function Invoke-StudentBoundaryTask {
     }
 }
 
+function Grant-OpenPathStudentPathAccess {
+    <#
+    .SYNOPSIS
+    Grants a temporary student account access to one path and fails loudly on icacls errors.
+    .DESCRIPTION
+    Recursive icacls over the whole checkout walks node_modules and .git (about 200 s
+    and tens of thousands of stdout lines, which also fed BlobNotFound log losses on
+    the self-hosted runner). Callers scope /T to the small directories the student
+    task really reads and keep the rest non-recursive.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Identity,
+        [string]$Rights = '(RX)',
+        [switch]$Recurse
+    )
+
+    $icaclsArguments = @($Path, '/grant', "${Identity}:$Rights", '/Q')
+    if ($Recurse) { $icaclsArguments += '/T' }
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $icaclsOutput = @(& icacls.exe @icaclsArguments 2>&1) | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }
+        $icaclsExitCode = [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($icaclsExitCode -ne 0) {
+        throw "Failed to grant $Rights on $Path to ${Identity}: icacls exited with $icaclsExitCode$(if ($icaclsOutput.Count -gt 0) { ': ' + (@($icaclsOutput) -join ' ') })"
+    }
+}
+
 function Test-OpenPathWindowsHost {
     $isWindowsVariable = Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue
     if ($null -ne $isWindowsVariable) {
@@ -992,14 +1026,19 @@ try {
     }
     catch {
     }
-    & icacls.exe $ArtifactsRoot /grant "$env:COMPUTERNAME\${studentUserName}:(OI)(CI)M" /T | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to grant artifact permissions to temporary student user: $LASTEXITCODE"
+    $studentIdentity = "$env:COMPUTERNAME\${studentUserName}"
+    Grant-OpenPathStudentPathAccess -Path $ArtifactsRoot -Identity $studentIdentity -Rights '(OI)(CI)M' -Recurse
+    # The student task reads its runner and writes its marker under $StudentArtifacts,
+    # and launches binaries outside the repo; it does not read node_modules or .git.
+    # Keep the ancestors traversable without /T and recurse only into the probe tree.
+    foreach ($studentRepoPath in @(
+            $script:RepoRoot,
+            (Join-Path $script:RepoRoot 'tests'),
+            (Join-Path $script:RepoRoot 'tests\e2e')
+        )) {
+        Grant-OpenPathStudentPathAccess -Path $studentRepoPath -Identity $studentIdentity
     }
-    & icacls.exe $script:RepoRoot /grant "$env:COMPUTERNAME\${studentUserName}:(OI)(CI)RX" /T | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to grant repo read/execute permissions to temporary student user: $LASTEXITCODE"
-    }
+    Grant-OpenPathStudentPathAccess -Path (Join-Path $script:RepoRoot 'tests\e2e\ci') -Identity $studentIdentity -Recurse
 
     Invoke-StudentBoundaryTask -UserName $studentUserName -Password $studentPassword -StudentArtifacts $studentArtifacts
 

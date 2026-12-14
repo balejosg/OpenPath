@@ -1831,12 +1831,120 @@ function Install-AndEnrollClient {
     Write-DiagnosticNote "Scenario file after reconciliation: $(Get-Content $scenarioPath -Raw)"
 }
 
+function Get-OpenPathWhitelistedSslipHost {
+    # Returns the first exact sslip host of the installed whitelist, or '' when the
+    # classroom whitelist has none yet. Acrylic runs in default-deny mode, so a name
+    # that is not in this list is answered NXDOMAIN instead of being forwarded.
+    param([string]$WhitelistPath = 'C:\OpenPath\data\whitelist.txt')
+
+    if (-not (Test-Path -LiteralPath $WhitelistPath -PathType Leaf)) { return '' }
+
+    $inWhitelistSection = $false
+    foreach ($line in @(Get-Content -LiteralPath $WhitelistPath -ErrorAction SilentlyContinue)) {
+        $candidate = ([string]$line).Trim()
+        if (-not $candidate) { continue }
+        if ($candidate.StartsWith('##')) {
+            $inWhitelistSection = $candidate.Equals('## WHITELIST', [System.StringComparison]::OrdinalIgnoreCase)
+            continue
+        }
+        if (-not $inWhitelistSection -or $candidate.StartsWith('#')) { continue }
+        if ($candidate.StartsWith('*.') -or $candidate -match '\s') { continue }
+        # Only a static sslip host proves the chain without depending on the lab
+        # resolver: the product answers those from its generated hosts entry.
+        if ($candidate -match '(?i)(?:^|\.)\d{1,3}(?:[.-]\d{1,3}){3}\.sslip\.io$') { return $candidate }
+    }
+    return ''
+}
+
+function Test-ProductSslipResolverUpstreamChain {
+    # Bounded (at most ~15 s) proof that the pinned upstream chain is in place.
+    # The old probe resolved probe.127.0.0.1.sslip.io through Acrylic for 60 s: the
+    # name is not whitelisted, so default deny answered NXDOMAIN for the whole loop.
+    # Returns diagnostic notes; entries that start with WARNING are degraded, not fatal:
+    # the Selenium DNS assertions are the real acceptance for this chain.
+    $notes = [System.Collections.Generic.List[string]]::new()
+
+    $fixtureAnswered = $false
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            $fixtureResult = Resolve-DnsName -Name 'probe.127.0.0.1.sslip.io' -Server '127.0.0.2' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
+            if (@($fixtureResult | Where-Object { $_.IPAddress -eq '127.0.0.1' }).Count -gt 0) {
+                $fixtureAnswered = $true
+                break
+            }
+        }
+        catch {
+        }
+        if ($attempt -lt 5) { Start-Sleep -Seconds 1 }
+    }
+    if ($fixtureAnswered) {
+        $notes.Add('sslip resolver fixture answers probe.127.0.0.1.sslip.io on 127.0.0.2')
+    }
+    else {
+        $notes.Add('WARNING: sslip resolver fixture did not answer probe.127.0.0.1.sslip.io on 127.0.0.2')
+    }
+
+    $acrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
+    if (-not $acrylicService -or [string]$acrylicService.Status -ne 'Running') {
+        $notes.Add('WARNING: AcrylicDNSProxySvc is not Running after pinning primaryDNS')
+        return [string[]]@($notes)
+    }
+
+    $acrylicListeners = @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::', '::1') })
+    if ($acrylicListeners.Count -gt 0) {
+        $notes.Add('AcrylicDNSProxySvc is listening on local port 53')
+    }
+    else {
+        $notes.Add('WARNING: AcrylicDNSProxySvc is Running but not listening on local port 53')
+    }
+
+    $configurationPath = Get-AcrylicConfigurationPath
+    $upstreamAddresses = @()
+    if ($configurationPath) {
+        $upstreamAddresses = @(
+            Select-String -LiteralPath $configurationPath -Pattern '^\s*(?:Primary|Secondary)ServerAddress\s*=' -ErrorAction SilentlyContinue |
+                ForEach-Object { (([string]$_.Line) -split '=', 2)[1].Trim() } |
+                Where-Object { $_ }
+        )
+    }
+    if ($configurationPath -and $upstreamAddresses.Count -gt 0 -and @($upstreamAddresses | Where-Object { $_ -ne '127.0.0.2' }).Count -eq 0) {
+        $notes.Add("Acrylic upstream points at the sslip resolver fixture (127.0.0.2): $configurationPath")
+    }
+    else {
+        $notes.Add("WARNING: Acrylic upstream is not pinned to 127.0.0.2 (config: $configurationPath; values: $($upstreamAddresses -join ', '))")
+    }
+
+    $whitelistedSslipHost = Get-OpenPathWhitelistedSslipHost
+    if (-not $whitelistedSslipHost) {
+        # The classroom whitelist can still have no sslip host at this point: the
+        # Selenium suite creates them later. Default deny answers every other name
+        # with NXDOMAIN, so there is no whitelisted sslip name to probe yet.
+        $notes.Add('No whitelisted sslip host in the installed whitelist yet; the Selenium DNS assertions verify the Acrylic chain')
+        return [string[]]@($notes)
+    }
+
+    try {
+        $result = Resolve-DnsName -Name $whitelistedSslipHost -Server '127.0.0.1' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
+        if (@($result | Where-Object { $_.IPAddress }).Count -gt 0) {
+            $notes.Add("Acrylic resolves the whitelisted sslip host $whitelistedSslipHost through the product policy")
+        }
+        else {
+            $notes.Add("WARNING: Acrylic returned no address for the whitelisted sslip host $whitelistedSslipHost")
+        }
+    }
+    catch {
+        $notes.Add("WARNING: Acrylic did not resolve the whitelisted sslip host ${whitelistedSslipHost}: $($_.Exception.Message)")
+    }
+
+    return [string[]]@($notes)
+}
+
 function Set-ProductSslipResolverUpstream {
     # The installer captures the live adapter DNS as the product's PrimaryDNS,
     # but the adapter value can be reverted by DHCP/cache refreshes between the
     # verification and the install. Pin the resolver fixture in the installed
-    # config, regenerate the Acrylic configuration and prove the chain end to
-    # end: a whitelisted sslip subdomain must resolve through Acrylic.
+    # config and regenerate the Acrylic configuration.
     $configPath = 'C:\OpenPath\data\config.json'
     if (-not (Test-Path -LiteralPath $configPath)) {
         throw "Installed OpenPath config not found at $configPath"
@@ -1863,24 +1971,14 @@ function Set-ProductSslipResolverUpstream {
     Start-Service AcrylicDNSProxySvc -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 3
 
-    $deadline = (Get-Date).AddSeconds(60)
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $result = Resolve-DnsName -Name 'probe.127.0.0.1.sslip.io' -Server '127.0.0.1' -Type A -DnsOnly -ErrorAction Stop
-            if (@($result | Where-Object { $_.IPAddress -eq '127.0.0.1' }).Count -gt 0) {
-                Write-DiagnosticNote 'Product primaryDNS pinned to the sslip resolver (127.0.0.2) and Acrylic serves sslip names'
-                return $true
-            }
-        }
-        catch {
-            Start-Sleep -Seconds 2
-        }
+    $chainNotes = @(Test-ProductSslipResolverUpstreamChain)
+    foreach ($chainNote in $chainNotes) {
+        Write-DiagnosticNote $chainNote
     }
 
     # The suite's own DNS assertions retry the restart gaps and are the real
-    # acceptance for this chain; surface a degraded probe without blocking.
-    Write-DiagnosticNote 'WARNING: Acrylic chain probe did not observe sslip answers through the resolver fixture after pinning primaryDNS'
-    return $false
+    # acceptance for this chain; surface any degraded probe without blocking.
+    return (-not @($chainNotes | Where-Object { $_ -like 'WARNING:*' }).Count)
 }
 
 function Start-SslipResolver {
