@@ -291,6 +291,17 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+          # Keep node_modules/tests/selenium/node_modules from the previous run on
+          # this persistent runner so Setup Node.js can reuse them when the lockfile
+          # hash and Node.js version match. The next step restores every tracked
+          # file and removes all other untracked state.
+          clean: false
+
+      - name: Reset worktree without the dependency caches
+        shell: bash
+        run: |
+          git reset --hard HEAD
+          git clean -fdx -e node_modules -e tests/selenium/node_modules
 
       - name: Acquire shared Windows runner lock
         id: acquire-runner-lock
@@ -309,6 +320,9 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             tests/selenium/package-lock.json
+          # This job runs on the persistent win11-pro-full runner, whose worktree
+          # keeps node_modules between runs (checkout clean:false above).
+          reuse-installed-deps: 'true'
 
       # The payload hash used to restore or sign the release artifacts is
       # computed over the built extension, so build it first.

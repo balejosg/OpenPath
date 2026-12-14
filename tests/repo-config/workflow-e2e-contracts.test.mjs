@@ -105,6 +105,83 @@ test('setup-node supports extra lockfiles for npm cache keys', () => {
   );
 });
 
+test('setup-node reuses installed dependencies only on the persistent Windows runner', () => {
+  const setupNodeAction = readAction('.github/actions/setup-node/action.yml');
+  const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
+  const windowsStudentPolicyJob = getJob(e2eWorkflow, 'windows-student-policy', 'e2e-tests.yml');
+
+  assert.equal(
+    setupNodeAction.inputs?.['reuse-installed-deps']?.default,
+    'false',
+    'setup-node should keep the installed-dependency reuse opt-in for hosted runners'
+  );
+
+  const installStep = requireStep(
+    setupNodeAction,
+    (step) => step?.name === 'Install dependencies',
+    'setup-node should define the dependency install step'
+  );
+  const installScript = String(installStep.run ?? '');
+  assert.ok(
+    installScript.includes('node_modules/.openpath-lock-hash') &&
+      installScript.includes("createHash('sha256')") &&
+      installScript.includes('package-lock.json'),
+    'setup-node should key the reuse marker on the package-lock.json hash and the Node.js runtime'
+  );
+  assert.ok(
+    installScript.includes('npm ci --prefer-offline --no-audit --fund=false'),
+    'the reuse path should install with the offline-friendly npm ci flags'
+  );
+
+  const checkoutStep = requireStep(
+    windowsStudentPolicyJob,
+    (step) => step?.name === 'Checkout code',
+    'windows-student-policy should keep its checkout step'
+  );
+  assert.equal(
+    checkoutStep.with?.clean,
+    false,
+    'windows-student-policy should keep node_modules across runs instead of cleaning the checkout'
+  );
+
+  const resetStep = requireStep(
+    windowsStudentPolicyJob,
+    (step) => step?.name === 'Reset worktree without the dependency caches',
+    'windows-student-policy should reset the preserved worktree right after checkout'
+  );
+  assert.match(
+    String(resetStep.run ?? ''),
+    /git reset --hard HEAD[\s\S]*git clean -fdx -e node_modules -e tests\/selenium\/node_modules/,
+    'the post-checkout reset should restore tracked files and drop every other untracked path'
+  );
+
+  const studentSetupNode = requireStep(
+    windowsStudentPolicyJob,
+    (step) => step?.uses === './.github/actions/setup-node',
+    'windows-student-policy should use ./.github/actions/setup-node'
+  );
+  assert.equal(
+    studentSetupNode.with?.['reuse-installed-deps'],
+    'true',
+    'windows-student-policy should opt into reusing installed dependencies'
+  );
+
+  const reuseJobs = getJobEntries(e2eWorkflow)
+    .filter(([, job]) =>
+      getSteps(job).some(
+        (step) =>
+          step?.uses === './.github/actions/setup-node' &&
+          step?.with?.['reuse-installed-deps'] === 'true'
+      )
+    )
+    .map(([jobId]) => jobId);
+  assert.deepEqual(
+    reuseJobs,
+    ['windows-student-policy'],
+    'only the persistent Windows runner should reuse installed dependencies'
+  );
+});
+
 test('E2E workflow gates expensive platform lanes on targeted changed paths', () => {
   const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
   const detectJob = getJob(e2eWorkflow, 'detect-relevant-changes', 'e2e-tests.yml');

@@ -1837,6 +1837,22 @@ describe('repository verification contract', () => {
     );
   });
 
+  test('Windows student-policy Selenium install reuses an unchanged lockfile install', () => {
+    const windowsRunner = readText('tests/e2e/ci/run-windows-student-flow.ps1');
+
+    assert.ok(
+      windowsRunner.includes(
+        "$markerPath = Join-Path (Get-Location).Path 'node_modules\\.openpath-lock-hash'"
+      ),
+      'the Selenium dependency step should keep its reuse marker inside tests/selenium/node_modules'
+    );
+    assert.ok(
+      windowsRunner.includes('Get-FileHash -LiteralPath $lockfilePath -Algorithm SHA256') &&
+        windowsRunner.includes('skipping npm ci'),
+      'the Selenium dependency step should skip npm ci when the lockfile hash and Node.js runtime match the marker'
+    );
+  });
+
   test('Windows student-policy upstream chain probe is bounded and whitelist-aware', () => {
     const windowsRunner = readText('tests/e2e/ci/run-windows-student-flow.ps1');
     const chainProbe = windowsRunner.match(

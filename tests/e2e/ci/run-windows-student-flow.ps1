@@ -1069,8 +1069,33 @@ function Ensure-SeleniumDependencies {
     Write-Step 'Ensuring Selenium package dependencies...'
     Push-Location (Join-Path $script:RepoRoot 'tests\selenium')
     try {
-        npm ci --prefer-offline --no-audit --fund=false | Out-Host
-        Assert-LastExitCode 'npm ci (tests/selenium)'
+        # The persistent self-hosted runner keeps tests/selenium/node_modules between
+        # runs (checkout clean:false plus the git clean excludes), so reinstate it only
+        # when the lockfile or the Node.js runtime changed. A fresh hosted checkout has
+        # no marker and still runs npm ci.
+        $lockfilePath = Join-Path (Get-Location).Path 'package-lock.json'
+        $markerPath = Join-Path (Get-Location).Path 'node_modules\.openpath-lock-hash'
+        $installKey = ''
+        if (Test-Path -LiteralPath $lockfilePath -PathType Leaf) {
+            $lockfileHash = (Get-FileHash -LiteralPath $lockfilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $installKey = '{0} {1}' -f (node -v), $lockfileHash
+        }
+
+        $reuseInstalled = (
+            [bool]$installKey -and
+            (Test-Path -LiteralPath $markerPath -PathType Leaf) -and
+            ([string](Get-Content -LiteralPath $markerPath -Raw -ErrorAction SilentlyContinue) -eq $installKey)
+        )
+        if ($reuseInstalled) {
+            Write-Step 'Selenium dependencies match tests/selenium/package-lock.json and the Node.js runtime; skipping npm ci'
+        }
+        else {
+            npm ci --prefer-offline --no-audit --fund=false | Out-Host
+            Assert-LastExitCode 'npm ci (tests/selenium)'
+            if ($installKey) {
+                [System.IO.File]::WriteAllText($markerPath, $installKey)
+            }
+        }
     }
     finally {
         Pop-Location
