@@ -319,6 +319,9 @@ windows/lib/internal/Network.BridgeFilters.ps1|windows/tests/Windows.Network.Tes
 windows/lib/internal/Firewall.Catalog.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Firewall.Policy.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Firewall.Teardown.ps1|windows/tests/Windows.Firewall.Teardown.Tests.ps1,windows/tests/Windows.Firewall.Tests.ps1
+windows/lib/internal/Cleanup.ProcessesAndTasks.ps1|windows/tests/Windows.Cleanup.Leaves.Tests.ps1,windows/tests/Windows.Installer.Cleanup.Tests.ps1
+windows/lib/internal/Cleanup.AppControl.ps1|windows/tests/Windows.Cleanup.Leaves.Tests.ps1,windows/tests/Windows.Installer.Cleanup.Tests.ps1
+windows/lib/internal/Cleanup.Artifacts.ps1|windows/tests/Windows.Cleanup.Leaves.Tests.ps1,windows/tests/Windows.Installer.Cleanup.Tests.ps1
 windows/lib/internal/Firewall.State.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Common.Http.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Common.Http.Assembly.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats

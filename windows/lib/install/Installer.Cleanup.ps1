@@ -2,6 +2,9 @@
 # file so that any caller that dot-sources this helper alone gets a working file.
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\DNS.AdapterSnapshot.ps1')
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Firewall.Teardown.ps1')
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.ProcessesAndTasks.ps1')
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.AppControl.ps1')
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.Artifacts.ps1')
 # Decommission runner paths and task names (a reinstall cancels a pending decommission).
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Decommission.ps1')
 
@@ -85,38 +88,19 @@ function Test-OpenPathExistingInstallation {
         if ($rules.Count -gt 0) { return $true }
     }
 
-    if (Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue) {
-        try {
-            $policyXml = [xml](Get-AppLockerPolicy -Local -Xml)
-            $rules = @($policyXml.AppLockerPolicy.RuleCollection.FilePathRule)
-            if (@($rules | Where-Object {
-                        $null -ne $_ -and
-                        $_ -is [System.Xml.XmlElement] -and
-                        $_.GetAttribute('Name') -like 'OpenPath non-admin app control*'
-                    }).Count -gt 0) {
-                return $true
-            }
-        }
-        catch {
+    try {
+        if ((Get-OpenPathManagedAppLockerRuleCount) -gt 0) {
+            return $true
         }
     }
+    catch {
+    }
 
-    $browserArtifacts = @(
-        "$env:ProgramFiles\Mozilla Firefox\distribution\policies.json",
-        "${env:ProgramFiles(x86)}\Mozilla Firefox\distribution\policies.json"
-    )
-    foreach ($artifactPath in $browserArtifacts) {
+    foreach ($artifactPath in @(Get-OpenPathFirefoxDistributionPolicyPaths)) {
         if ($artifactPath -and (Test-Path $artifactPath)) { return $true }
     }
 
-    $registryArtifacts = @(
-        'HKLM\SOFTWARE\Mozilla\NativeMessagingHosts\whitelist_native_host',
-        'HKLM\SOFTWARE\WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host',
-        'HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist',
-        'HKLM:\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist',
-        'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist',
-        'HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist'
-    )
+    $registryArtifacts = @(Get-OpenPathFirefoxNativeHostRegistryPaths) + @(Get-OpenPathChromiumFallbackPolicyRegistryPaths)
     foreach ($registryPath in $registryArtifacts) {
         if (Test-OpenPathInstallerRegistryPath -RegistryPath $registryPath) { return $true }
     }
@@ -180,11 +164,9 @@ function Stop-OpenPathInstallerScheduledTasks {
     .SYNOPSIS
         Stops and unregisters all OpenPath scheduled tasks matching the OpenPath-* pattern
     #>
-    if (-not (Get-Command -Name Get-ScheduledTask -ErrorAction SilentlyContinue)) { return }
-    $tasks = @(Get-ScheduledTask -TaskName 'OpenPath-*' -ErrorAction SilentlyContinue)
-    foreach ($task in $tasks) {
-        Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false -ErrorAction Stop
+    $result = Remove-OpenPathAgentScheduledTasks -OnUnregisterError Stop
+    if (@($result.Errors).Count -gt 0) {
+        throw $result.Errors[0]
     }
 }
 
@@ -197,30 +179,7 @@ function Stop-OpenPathInstallerRootedProcess {
     #>
     param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
 
-    $processIds = @()
-
-    # Read Path once: it turns null if the process exits between two reads.
-    $processIds += Get-Process -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.Id -ne $PID -and
-            ([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
-        } |
-        Select-Object -ExpandProperty Id
-
-    if (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue) {
-        $escapedRoot = $OpenPathRoot.Replace('\', '\')
-        $processIds += Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.ProcessId -ne $PID -and
-                $_.CommandLine -like "*$escapedRoot*"
-            } |
-            Select-Object -ExpandProperty ProcessId
-    }
-
-    $processIds |
-        Where-Object { $_ } |
-        Select-Object -Unique |
-        ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    $null = Stop-OpenPathRootedProcesses -OpenPathRoot $OpenPathRoot -MaxRounds 1 -SkipWait
 }
 
 function Remove-OpenPathInstallerAppLockerRules {
@@ -230,36 +189,8 @@ function Remove-OpenPathInstallerAppLockerRules {
     #>
     param([string]$OpenPathRoot = 'C:\OpenPath')
 
-    # A clean machine may not have an OpenPath policy at all.  Inspect the
-    # local XML before resolving the owner module so cleanup remains a safe
-    # no-op for that case; an existing OpenPath rule still requires the
-    # central AppControl removal path and therefore fails closed if it is
-    # unavailable.
-    if (-not (Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue)) {
-        throw 'AppLocker policy cmdlet is unavailable; manual recovery is required.'
-    }
-    try {
-        $policyXml = [xml](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        $managedRules = @()
-        foreach ($rule in @($policyXml.SelectNodes('//*[@Name]'))) {
-            if ($rule -is [System.Xml.XmlElement] -and $rule.GetAttribute('Name') -like 'OpenPath non-admin app control*') {
-                $managedRules += $rule
-            }
-        }
-        if ($managedRules.Count -eq 0) { return $true }
-    }
-    catch {
-        throw 'Unable to inspect local AppLocker policy; manual recovery is required.'
-    }
-
-    $modulePath = Join-Path $OpenPathRoot 'lib\AppControl.psm1'
-    if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
-        throw 'AppControl owner module is unavailable; manual recovery is required.'
-    }
-    Import-Module $modulePath -Force -Global -ErrorAction Stop
-    if (-not (Remove-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Confirm:$false)) {
-        throw 'Central AppControl removal did not verify; manual recovery is required.'
-    }
+    $result = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $OpenPathRoot -WhenCmdletUnavailable Throw
+    return $result
 }
 
 function Remove-OpenPathInstallerRestrictedGroup {
@@ -267,14 +198,9 @@ function Remove-OpenPathInstallerRestrictedGroup {
     .SYNOPSIS
         Removes the OpenPath-Restricted local group when it exists. No-op when absent or unavailable.
     #>
-    if (-not (Get-Command -Name Get-LocalGroup -ErrorAction SilentlyContinue)) { return }
-    try {
-        if (Get-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction SilentlyContinue) {
-            Remove-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction Stop
-        }
-    }
-    catch {
-        Write-InstallerWarning "  Failed to remove OpenPath-Restricted group: $_"
+    $result = Remove-OpenPathRestrictedLocalGroup
+    if ($result.Error) {
+        Write-InstallerWarning "  Failed to remove OpenPath-Restricted group: $($result.Error)"
     }
 }
 
@@ -359,52 +285,32 @@ function Remove-OpenPathInstallerBrowserArtifacts {
         Chromium lists/scalars through the policy store. Before that module is imported (for example
         reinstall cleanup) the previous direct key removal is the fallback.
     #>
-    $firefoxPolicies = @(
-        "$env:ProgramFiles\Mozilla Firefox\distribution\policies.json",
-        "${env:ProgramFiles(x86)}\Mozilla Firefox\distribution\policies.json"
-    )
-    foreach ($path in $firefoxPolicies) {
-        if ($path -and (Test-Path $path)) {
-            Remove-Item $path -Force -ErrorAction Stop
+    $firefoxPolicyRemoval = Remove-OpenPathFirefoxDistributionPolicies -OnError Stop
+    if (@($firefoxPolicyRemoval.Errors).Count -gt 0) {
+        throw @($firefoxPolicyRemoval.Errors)[0]
+    }
+
+    # Covers the Firefox ExtensionSettings entry (it calls the Firefox removal itself) and the
+    # Chromium lists/scalars; one failure must not abort the rest of the cleanup.
+    $storeCleanup = Invoke-OpenPathBrowserPolicyStoreCleanup -AllowFirefoxOnlyFallback
+    $storeRemovalDone = [bool]$storeCleanup.StoreSucceeded
+    if ($storeCleanup.StoreAvailable -and -not $storeCleanup.StoreSucceeded) {
+        Write-InstallerWarning "  Could not remove browser policies through the policy store: $($storeCleanup.StoreError)"
+    }
+    elseif (-not $storeCleanup.StoreAvailable) {
+        if ($storeCleanup.FirefoxFallbackError) {
+            Write-InstallerWarning "  Could not remove the Firefox machine extension policy: $($storeCleanup.FirefoxFallbackError)"
+        }
+        elseif ($storeCleanup.FirefoxFallbackUsed -and -not $storeCleanup.FirefoxFallbackRemoved) {
+            Write-InstallerWarning '  The Firefox machine extension policy entry was not removed (absent, externally managed, or a store failure); see the OpenPath log.'
         }
     }
 
-    $storeRemovalDone = $false
-    if (Get-Command -Name Remove-BrowserPolicy -ErrorAction SilentlyContinue) {
-        # Covers the Firefox ExtensionSettings entry (it calls the Firefox removal itself) and the
-        # Chromium lists/scalars; one failure must not abort the rest of the cleanup.
-        try {
-            Remove-BrowserPolicy | Out-Null
-            $storeRemovalDone = $true
-        }
-        catch {
-            Write-InstallerWarning "  Could not remove browser policies through the policy store: $_"
-        }
-    }
-    elseif (Get-Command -Name Remove-OpenPathFirefoxMachineExtensionPolicy -ErrorAction SilentlyContinue) {
-        try {
-            if (-not (Remove-OpenPathFirefoxMachineExtensionPolicy)) {
-                Write-InstallerWarning '  The Firefox machine extension policy entry was not removed (absent, externally managed, or a store failure); see the OpenPath log.'
-            }
-        }
-        catch {
-            Write-InstallerWarning "  Could not remove the Firefox machine extension policy: $_"
-        }
-    }
-
-    $registryPaths = @(
-        'HKLM\SOFTWARE\Mozilla\NativeMessagingHosts\whitelist_native_host',
-        'HKLM\SOFTWARE\WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host'
-    )
+    $registryPaths = @(Get-OpenPathFirefoxNativeHostRegistryPaths)
     if (-not $storeRemovalDone) {
         # Fallback: direct key removal does not touch the local GPO, so say so.
         Write-InstallerWarning '  Browser policy store unavailable; removing Chromium policy keys directly. The local GPO may still hold OpenPath entries.'
-        $registryPaths += @(
-            'HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist',
-            'HKLM:\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist',
-            'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist',
-            'HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist'
-        )
+        $registryPaths += @(Get-OpenPathChromiumFallbackPolicyRegistryPaths)
     }
     foreach ($registryPath in $registryPaths) {
         Remove-OpenPathInstallerRegistryKeyIfPresent -RegistryPath $registryPath
@@ -443,59 +349,10 @@ function Remove-OpenPathInstallerDnsFailureArtifacts {
         [string]$HostsPath = ''
     )
 
-    if ([string]::IsNullOrWhiteSpace($HostsPath)) {
-        $systemRoot = [string]$env:SystemRoot
-        if ([string]::IsNullOrWhiteSpace($systemRoot)) { $systemRoot = 'C:\Windows' }
-        $HostsPath = "$systemRoot\System32\drivers\etc\hosts"
+    $result = Remove-OpenPathDnsFailureCleanupArtifacts -OpenPathRoot $OpenPathRoot -HostsPath $HostsPath
+    if ($result.HostsError -and (Get-Command -Name Write-InstallerWarning -ErrorAction SilentlyContinue)) {
+        Write-InstallerWarning "  Could not remove the control-plane hosts valve: $($result.HostsError)"
     }
-    $hostsPath = $HostsPath
-
-    if (Test-Path $hostsPath) {
-        try {
-            $encoding = [System.Text.Encoding]::GetEncoding(28591)
-            $text = $encoding.GetString([System.IO.File]::ReadAllBytes($hostsPath))
-            $beginMarker = '# BEGIN OpenPath control-plane valve'
-            $endMarker = '# END OpenPath control-plane valve'
-            $changed = $false
-            while ($true) {
-                $startIndex = $text.IndexOf($beginMarker, [System.StringComparison]::Ordinal)
-                if ($startIndex -lt 0) { break }
-                $endIndex = $text.IndexOf($endMarker, $startIndex, [System.StringComparison]::Ordinal)
-                if ($endIndex -lt 0) { break }
-                $endIndex += $endMarker.Length
-                if ($endIndex -lt $text.Length -and $text[$endIndex] -eq "`r") { $endIndex++ }
-                if ($endIndex -lt $text.Length -and $text[$endIndex] -eq "`n") { $endIndex++ }
-                if ($startIndex -ge 2 -and $text.Substring($startIndex - 2, 2) -eq "`r`n") {
-                    $startIndex -= 2
-                }
-                elseif ($startIndex -ge 1 -and $text[$startIndex - 1] -eq "`n") {
-                    $startIndex -= 1
-                }
-                $text = $text.Remove($startIndex, $endIndex - $startIndex)
-                $changed = $true
-            }
-            if ($changed) {
-                [System.IO.File]::WriteAllBytes($hostsPath, $encoding.GetBytes($text))
-            }
-        }
-        catch {
-            if (Get-Command -Name Write-InstallerWarning -ErrorAction SilentlyContinue) {
-                Write-InstallerWarning "  Could not remove the control-plane hosts valve: $_"
-            }
-        }
-    }
-
-    foreach ($relativePath in @(
-            'data\dns-failure-mode.json',
-            'data\control-plane-dns-cache.json',
-            'data\acrylic-repair-state.json'
-        )) {
-        $artifactPath = Join-Path $OpenPathRoot $relativePath
-        if (Test-Path $artifactPath) {
-            Remove-Item -LiteralPath $artifactPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-    Remove-Item -LiteralPath (Join-Path $OpenPathRoot 'data\cache\acrylic') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Remove-OpenPathInstallerInstallRoot {
@@ -693,26 +550,19 @@ function Invoke-OpenPathInstallRollback {
             if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback verification warning: $($remainingTasks.Count) OpenPath scheduled task(s) still present" }
         }
     }
-    if (Get-Command -Name Get-LocalGroup -ErrorAction SilentlyContinue) {
-        if (Get-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction SilentlyContinue) {
+    if (Test-OpenPathRestrictedLocalGroupPresent) {
+        $verifiedNonOperational = $false
+        if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback verification warning: OpenPath-Restricted group still present' }
+    }
+    try {
+        $residualRuleCount = Get-OpenPathManagedAppLockerRuleCount
+        if ($residualRuleCount -gt 0) {
             $verifiedNonOperational = $false
-            if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback verification warning: OpenPath-Restricted group still present' }
+            if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback verification warning: $residualRuleCount OpenPath AppLocker rule(s) still present in local policy" }
         }
     }
-    if (Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue) {
-        try {
-            $localXml = [xml](Get-AppLockerPolicy -Local -Xml -ErrorAction SilentlyContinue)
-            if ($localXml) {
-                $residualRules = @($localXml.SelectNodes("//*[@Name and starts-with(@Name, 'OpenPath non-admin app control')]"))
-                if ($residualRules.Count -gt 0) {
-                    $verifiedNonOperational = $false
-                    if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback verification warning: $($residualRules.Count) OpenPath AppLocker rule(s) still present in local policy" }
-                }
-            }
-        }
-        catch {
-            $rollbackErrors += "applockerVerify: $_"
-        }
+    catch {
+        $rollbackErrors += "applockerVerify: $_"
     }
 
     $script:OpenPathInstallRollbackResult = [pscustomobject]@{

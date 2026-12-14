@@ -64,6 +64,9 @@ if ($Decommission) {
 # Shared reversion leaves: dependency-free, work with no OpenPath module loaded.
 . (Join-Path $PSScriptRoot 'lib\internal\DNS.AdapterSnapshot.ps1')
 . (Join-Path $PSScriptRoot 'lib\internal\Firewall.Teardown.ps1')
+. (Join-Path $PSScriptRoot 'lib\internal\Cleanup.ProcessesAndTasks.ps1')
+. (Join-Path $PSScriptRoot 'lib\internal\Cleanup.AppControl.ps1')
+. (Join-Path $PSScriptRoot 'lib\internal\Cleanup.Artifacts.ps1')
 . (Join-Path $PSScriptRoot 'lib\internal\EndpointLocks.ps1')
 $OpenPathRoot = Resolve-OpenPathWindowsRoot
 $script:OpenPathBrowserPolicyIssues = 0
@@ -105,6 +108,9 @@ function Convert-ToRegistryProviderPath {
     if ($RegistryPath -match '^HKLM\\') {
         return "Registry::HKEY_LOCAL_MACHINE\\$($RegistryPath.Substring(5))"
     }
+    if ($RegistryPath -match '^HKLM:\\') {
+        return (ConvertTo-OpenPathCleanupRegistryProviderPath -RegistryPath $RegistryPath)
+    }
 
     throw "Unsupported registry hive path: $RegistryPath"
 }
@@ -122,12 +128,7 @@ function Remove-RegistryKeyIfPresent {
 }
 
 function Stop-OpenPathScheduledTask {
-    $tasks = Get-ScheduledTask -TaskName "OpenPath-*" -ErrorAction SilentlyContinue
-
-    foreach ($task in $tasks) {
-        Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false -ErrorAction SilentlyContinue
-    }
+    $null = Remove-OpenPathAgentScheduledTasks -OnUnregisterError Continue
 }
 
 function Get-OpenPathUninstallAgentTask {
@@ -660,29 +661,13 @@ function Restore-OpenPathUninstallProtectedState {
 
 function Get-OpenPathUninstallAncestorProcessIds {
     # Returns the ids of $ProcessId and its ancestors from Win32_Process-shaped
-    # rows (ProcessId, ParentProcessId). A wrapper such as
-    # `cmd /c powershell -File C:\OpenPath\Uninstall-OpenPath.ps1` has the
-    # install root in its command line, and killing it would end the caller's
-    # wait early with a bogus exit code.
+    # rows (ProcessId, ParentProcessId) via the shared cleanup leaf.
     param(
         [Parameter(Mandatory = $true)][int]$ProcessId,
         [AllowEmptyCollection()][object[]]$Processes = @()
     )
 
-    $parentById = @{}
-    foreach ($process in @($Processes)) {
-        if ($null -eq $process) { continue }
-        $parentById[[int]$process.ProcessId] = [int]$process.ParentProcessId
-    }
-
-    $ancestors = [System.Collections.Generic.List[int]]::new()
-    $current = $ProcessId
-    while ($current -gt 0 -and -not $ancestors.Contains($current)) {
-        $ancestors.Add($current)
-        if (-not $parentById.ContainsKey($current)) { break }
-        $current = $parentById[$current]
-    }
-    return @($ancestors)
+    return [int[]]@(Get-OpenPathAncestorProcessIds -ProcessId $ProcessId -Processes $Processes)
 }
 
 function Stop-OpenPathRootedProcess {
@@ -691,38 +676,10 @@ function Stop-OpenPathRootedProcess {
     # process while it was being stopped are caught too.
     param([int]$MaxRounds = 3, [int]$ExitWaitSeconds = 15)
 
-    for ($round = 0; $round -lt $MaxRounds; $round++) {
-        $cimProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        $excludedIds = @(Get-OpenPathUninstallAncestorProcessIds -ProcessId $PID -Processes $cimProcesses)
-        $processIds = @()
-
-        # Read Path once: it turns null if the process exits between two reads.
-        $processIds += Get-Process -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.Id -notin $excludedIds -and
-                ([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)
-            } |
-            Select-Object -ExpandProperty Id
-
-        $processIds += $cimProcesses |
-            Where-Object {
-                $_.ProcessId -notin $excludedIds -and
-                $_.CommandLine -like "*$OpenPathRoot*"
-            } |
-            Select-Object -ExpandProperty ProcessId
-
-        $processIds = @($processIds | Where-Object { $_ } | Select-Object -Unique)
-        if ($processIds.Count -eq 0) { return }
-
-        foreach ($processId in $processIds) {
-            Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
-        }
-        # Stop-Process returns once termination is requested; wait for the exit
-        # so a stopped watchdog cannot still be finishing a repair afterwards.
-        Wait-Process -Id $processIds -Timeout $ExitWaitSeconds -ErrorAction SilentlyContinue
+    $result = Stop-OpenPathRootedProcesses -OpenPathRoot $OpenPathRoot -MaxRounds $MaxRounds -ExitWaitSeconds $ExitWaitSeconds
+    if ($result.StillRunning) {
+        Write-Warning "OpenPath processes were still starting after $MaxRounds stop rounds."
     }
-
-    Write-Warning "OpenPath processes were still starting after $MaxRounds stop rounds."
 }
 
 function Enter-OpenPathUninstallUpdateLock {
@@ -755,46 +712,20 @@ function Exit-OpenPathUninstallUpdateLock {
 }
 
 function Get-OpenPathUninstallManagedAppLockerRuleCount {
-    # Counts OpenPath-managed rules in the local AppLocker policy XML; -1 when
-    # AppLocker cannot be queried on this machine.
+    # Counts OpenPath-managed rules in the local AppLocker policy XML via the
+    # shared cleanup leaf; -1 when AppLocker cannot be queried on this machine.
     param([AllowNull()][string]$PolicyXml)
 
     # An unbound [string] parameter is '' (never $null), so test whether it was
     # passed rather than whether it is null.
-    if (-not $PSBoundParameters.ContainsKey('PolicyXml')) {
-        if (-not (Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue)) { return -1 }
-        try {
-            $PolicyXml = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        }
-        catch {
-            throw 'Unable to inspect local AppLocker policy; manual recovery is required.'
-        }
+    if ($PSBoundParameters.ContainsKey('PolicyXml')) {
+        return (Get-OpenPathManagedAppLockerRuleCount -PolicyXml $PolicyXml)
     }
-    if ([string]::IsNullOrWhiteSpace($PolicyXml)) { return 0 }
-
-    try { $policyDocument = [xml]$PolicyXml }
-    catch { throw 'Unable to inspect local AppLocker policy; manual recovery is required.' }
-
-    $count = 0
-    foreach ($rule in @($policyDocument.SelectNodes('//*[@Name]'))) {
-        if ($rule -is [System.Xml.XmlElement] -and $rule.GetAttribute('Name') -like 'OpenPath non-admin app control*') {
-            $count++
-        }
-    }
-    return $count
+    return (Get-OpenPathManagedAppLockerRuleCount)
 }
 
 function Remove-OpenPathFallbackAppLockerRules {
-    if ((Get-OpenPathUninstallManagedAppLockerRuleCount) -eq 0) { return $true }
-
-    $modulePath = Resolve-OpenPathUninstallModulePath -ModuleFileName 'AppControl.psm1'
-    if (-not $modulePath) {
-        throw 'AppControl owner module is unavailable; manual recovery is required.'
-    }
-    Import-Module $modulePath -Force -Global -ErrorAction Stop
-    if (-not (Remove-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Confirm:$false)) {
-        throw 'Central AppControl removal did not verify; manual recovery is required.'
-    }
+    return (Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $OpenPathRoot -ModuleCandidatePaths @((Join-Path $PSScriptRoot 'lib\AppControl.psm1'), (Join-Path $OpenPathRoot 'lib\AppControl.psm1')))
 }
 
 function Restore-OpenPathOriginalDns {
@@ -1026,55 +957,12 @@ function Remove-OpenPathFirewallRules {
 }
 
 function Remove-OpenPathUninstallDnsFailureArtifacts {
-    # Removes the control-plane hosts valve and the DNS failure-mode state/cache files.
-    $systemRoot = [string]$env:SystemRoot
-    if ([string]::IsNullOrWhiteSpace($systemRoot)) { $systemRoot = 'C:\Windows' }
-    $hostsPath = "$systemRoot\System32\drivers\etc\hosts"
-
-    if (Test-Path $hostsPath) {
-        try {
-            $encoding = [System.Text.Encoding]::GetEncoding(28591)
-            $text = $encoding.GetString([System.IO.File]::ReadAllBytes($hostsPath))
-            $beginMarker = '# BEGIN OpenPath control-plane valve'
-            $endMarker = '# END OpenPath control-plane valve'
-            $changed = $false
-            while ($true) {
-                $startIndex = $text.IndexOf($beginMarker, [System.StringComparison]::Ordinal)
-                if ($startIndex -lt 0) { break }
-                $endIndex = $text.IndexOf($endMarker, $startIndex, [System.StringComparison]::Ordinal)
-                if ($endIndex -lt 0) { break }
-                $endIndex += $endMarker.Length
-                if ($endIndex -lt $text.Length -and $text[$endIndex] -eq "`r") { $endIndex++ }
-                if ($endIndex -lt $text.Length -and $text[$endIndex] -eq "`n") { $endIndex++ }
-                if ($startIndex -ge 2 -and $text.Substring($startIndex - 2, 2) -eq "`r`n") {
-                    $startIndex -= 2
-                }
-                elseif ($startIndex -ge 1 -and $text[$startIndex - 1] -eq "`n") {
-                    $startIndex -= 1
-                }
-                $text = $text.Remove($startIndex, $endIndex - $startIndex)
-                $changed = $true
-            }
-            if ($changed) {
-                [System.IO.File]::WriteAllBytes($hostsPath, $encoding.GetBytes($text))
-            }
-        }
-        catch {
-            Write-Host "  WARNING: Could not remove the control-plane hosts valve: $_" -ForegroundColor Yellow
-        }
+    # Removes the control-plane hosts valve and the DNS failure-mode state/cache
+    # files via the shared cleanup leaf.
+    $result = Remove-OpenPathDnsFailureCleanupArtifacts -OpenPathRoot $OpenPathRoot
+    if ($result.HostsError) {
+        Write-Host "  WARNING: Could not remove the control-plane hosts valve: $($result.HostsError)" -ForegroundColor Yellow
     }
-
-    foreach ($relativePath in @(
-            'data\dns-failure-mode.json',
-            'data\control-plane-dns-cache.json',
-            'data\acrylic-repair-state.json'
-        )) {
-        $artifactPath = Join-Path $OpenPathRoot $relativePath
-        if (Test-Path $artifactPath) {
-            Remove-Item -LiteralPath $artifactPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-    Remove-Item -LiteralPath (Join-Path $OpenPathRoot 'data\cache\acrylic') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Remove-OpenPathInstallRoot {
@@ -1331,12 +1219,14 @@ catch {
 if (Get-Command -Name Remove-OpenPathRestrictedGroup -ErrorAction SilentlyContinue) {
     Remove-OpenPathRestrictedGroup | Out-Null
 }
+else {
+    Remove-OpenPathRestrictedLocalGroup | Out-Null
+}
 
 # Both removals swallow their own failures (the AppControl one also returns
 # $false on a busy transaction lock). Record what survived and fail at the end,
 # after the remaining steps ran, so a leftover cannot pass as success.
-if ((Get-Command -Name Get-LocalGroup -ErrorAction SilentlyContinue) -and
-    (Get-LocalGroup -Name 'OpenPath-Restricted' -ErrorAction SilentlyContinue)) {
+if (Test-OpenPathRestrictedLocalGroupPresent) {
     $uninstallLeftovers += 'OpenPath-Restricted group still exists after uninstall.'
 }
 try {
@@ -1351,15 +1241,7 @@ catch {
 # Browser policies (still step 4)
 
 # Firefox
-$firefoxPolicies = @(
-    "$env:ProgramFiles\Mozilla Firefox\distribution\policies.json",
-    "${env:ProgramFiles(x86)}\Mozilla Firefox\distribution\policies.json"
-)
-foreach ($path in $firefoxPolicies) {
-    if (Test-Path $path) {
-        Remove-Item $path -Force -ErrorAction SilentlyContinue
-    }
-}
+Remove-OpenPathFirefoxDistributionPolicies -OnError Continue | Out-Null
 
 # Browser policies live in the registry and in the local GPO (Registry.pol): remove them through
 # the policy store when Browser.psm1 loaded, otherwise fall back to the direct registry logic.
@@ -1386,11 +1268,7 @@ if ($browserPolicyStoreAvailable) {
     Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval $browserPolicyRemoval | Out-Null
 }
 
-$firefoxNativeHostRegistryPaths = @(
-    'HKLM\SOFTWARE\Mozilla\NativeMessagingHosts\whitelist_native_host',
-    'HKLM\SOFTWARE\WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host'
-)
-foreach ($registryPath in $firefoxNativeHostRegistryPaths) {
+foreach ($registryPath in @(Get-OpenPathFirefoxNativeHostRegistryPaths)) {
     Remove-RegistryKeyIfPresent -RegistryPath $registryPath
 }
 
@@ -1432,17 +1310,10 @@ Remove-Item (Join-Path $OpenPathRoot 'native-host') -Recurse -Force -ErrorAction
 Remove-Item (Join-Path $OpenPathRoot 'payload-manifest.json') -Force -ErrorAction SilentlyContinue
 
 # Chrome/Edge registry
-$regPaths = @(
-    "HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist",
-    "HKLM:\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist",
-    "HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist",
-    "HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist"
-)
+$regPaths = @(Get-OpenPathChromiumFallbackPolicyRegistryPaths)
 if (-not $browserPolicyRemovedViaStore) {
     foreach ($path in $regPaths) {
-        if (Test-Path $path) {
-            Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        Remove-RegistryKeyIfPresent -RegistryPath $path
     }
 }
 if ($script:OpenPathBrowserPolicyIssues -gt 0) {

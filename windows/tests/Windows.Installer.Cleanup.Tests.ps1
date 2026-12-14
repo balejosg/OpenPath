@@ -59,20 +59,25 @@ Describe "Installer cleanup helper" {
     It "Matches AppLocker rules by Name attribute instead of XML element name" {
         $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
         $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1"
         $cleanupContent = Get-Content $cleanupHelperPath -Raw
         $uninstallContent = Get-Content $uninstallPath -Raw
+        $leafContent = Get-Content $leafPath -Raw
 
-        Assert-ContentContainsAll -Content $cleanupContent -Needles @(
-            '$_.GetAttribute(''Name'') -like ''OpenPath non-admin app control*''',
+        Assert-ContentContainsAll -Content $leafContent -Needles @(
             '$rule.GetAttribute(''Name'') -like ''OpenPath non-admin app control*'''
+        )
+        Assert-ContentContainsAll -Content $cleanupContent -Needles @(
+            'internal\Cleanup.AppControl.ps1'
         )
         Assert-ContentContainsAll -Content $uninstallContent -Needles @(
-            '$rule.GetAttribute(''Name'') -like ''OpenPath non-admin app control*'''
+            'lib\internal\Cleanup.AppControl.ps1'
         )
 
-        $cleanupContent | Should -Not -Match '\\$rule\\.Name\\s+-like\\s+''OpenPath non-admin app control'
-        $cleanupContent | Should -Not -Match '\\$_\\.Name\\s+-like\\s+''OpenPath non-admin app control'
-        $uninstallContent | Should -Not -Match '\\$rule\\.Name\\s+-like\\s+''OpenPath non-admin app control'
+        $leafContent | Should -Not -Match '\$rule\.Name\s+-like\s+''OpenPath non-admin app control'
+        $leafContent | Should -Not -Match '\$_\.Name\s+-like\s+''OpenPath non-admin app control'
+        $cleanupContent | Should -Not -Match 'GetAttribute\(''Name''\)'
+        $uninstallContent | Should -Not -Match 'GetAttribute\(''Name''\)'
     }
 
     It "Ignores AppLocker policies without rule collections" {
@@ -100,11 +105,23 @@ Describe "Installer cleanup helper" {
 
     It "Removes the OpenPath-Restricted group during cleanup" {
         $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1"
         $cleanupHelper = Get-Content $cleanupHelperPath -Raw
+        $uninstallContent = Get-Content $uninstallPath -Raw
+        $leafContent = Get-Content $leafPath -Raw
 
         Assert-ContentContainsAll -Content $cleanupHelper -Needles @(
             'function Remove-OpenPathInstallerRestrictedGroup',
-            "Remove-LocalGroup -Name 'OpenPath-Restricted'"
+            'internal\Cleanup.AppControl.ps1'
+        )
+        Assert-ContentContainsAll -Content $uninstallContent -Needles @(
+            'lib\internal\Cleanup.AppControl.ps1'
+        )
+        Assert-ContentContainsAll -Content $leafContent -Needles @(
+            'function Remove-OpenPathRestrictedLocalGroup',
+            "[string]`$GroupName = 'OpenPath-Restricted'",
+            'Remove-LocalGroup -Name $GroupName -ErrorAction Stop'
         )
         $appLockerIndex = $cleanupHelper.IndexOf('Remove-OpenPathInstallerAppLockerRules')
         $restrictedGroupIndex = $cleanupHelper.IndexOf('Remove-OpenPathInstallerRestrictedGroup')
@@ -193,6 +210,10 @@ Describe "Installer cleanup helper" {
         Assert-ContentContainsAll -Content $content -Needles @(
             'OpenPath-Restricted group still exists after uninstall.',
             'OpenPath AppLocker rules remain in the local policy after uninstall.',
+            'lib\internal\Cleanup.ProcessesAndTasks.ps1'
+        )
+        $processLeafContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1") -Raw
+        Assert-ContentContainsAll -Content $processLeafContent -Needles @(
             'Wait-Process -Id $processIds -Timeout $ExitWaitSeconds'
         )
     }
@@ -203,6 +224,7 @@ Describe "Installer cleanup helper" {
         # ErrorActionPreference Stop: an error there aborted it with the agent tasks
         # already disabled and OpenPath still installed.
         BeforeAll {
+            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1")
             foreach ($source in @(
                     @{ Path = 'Uninstall-OpenPath.ps1'; Functions = @('Get-OpenPathUninstallAncestorProcessIds', 'Stop-OpenPathRootedProcess') },
                     @{ Path = 'lib/install/Installer.Cleanup.ps1'; Functions = @('Stop-OpenPathInstallerRootedProcess') }
@@ -261,6 +283,8 @@ Describe "Installer cleanup helper" {
 
     Context "Uninstall process and leftover helpers" {
         BeforeAll {
+            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1")
+            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1")
             $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $wanted = @('Get-OpenPathUninstallAncestorProcessIds', 'Get-OpenPathUninstallManagedAppLockerRuleCount')
@@ -814,12 +838,19 @@ Describe "Installer cleanup helper" {
             'function Remove-OpenPathFirewallRules',
             'lib\internal\DNS.AdapterSnapshot.ps1',
             'lib\internal\Firewall.Teardown.ps1',
-            'ExtensionInstallForcelist',
+            'lib\internal\Cleanup.ProcessesAndTasks.ps1',
+            'lib\internal\Cleanup.AppControl.ps1',
+            'lib\internal\Cleanup.Artifacts.ps1',
+            'Get-OpenPathChromiumFallbackPolicyRegistryPaths',
             'function Remove-OpenPathAcrylicService',
             '& sc.exe delete $ServiceName',
             '$delete.ExitCode -in @(0, 1060, 1072)',
             "data\original-dns.json",
             "data\firewall-rules.json"
+        )
+        $artifactsLeaf = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.Artifacts.ps1") -Raw
+        Assert-ContentContainsAll -Content $artifactsLeaf -Needles @(
+            'ExtensionInstallForcelist'
         )
         # AcrylicService.exe /UNINSTALL only unregisters the SCM service, but it can
         # block until the caller's timeout; the uninstaller must delete the service

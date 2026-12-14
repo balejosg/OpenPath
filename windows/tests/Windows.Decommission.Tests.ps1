@@ -297,7 +297,7 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
             $root = Join-Path $sandbox 'OpenPath'
             New-Item -ItemType Directory -Path (Join-Path (Join-Path $runner 'lib') 'internal') -Force | Out-Null
             Copy-Item -LiteralPath $script:UninstallerPath -Destination (Join-Path $runner 'Uninstall-OpenPath.ps1')
-            foreach ($leaf in @('WindowsRoot.ps1', 'DNS.AdapterSnapshot.ps1', 'Firewall.Teardown.ps1', 'EndpointLocks.ps1')) {
+            foreach ($leaf in @('WindowsRoot.ps1', 'DNS.AdapterSnapshot.ps1', 'Firewall.Teardown.ps1', 'Cleanup.ProcessesAndTasks.ps1', 'Cleanup.AppControl.ps1', 'Cleanup.Artifacts.ps1', 'EndpointLocks.ps1')) {
                 Copy-Item -LiteralPath (Join-Path $script:InternalLibPath $leaf) -Destination (Join-Path (Join-Path (Join-Path $runner 'lib') 'internal') $leaf)
             }
             if (-not $NoRoot) {
@@ -391,6 +391,7 @@ function Enter-OpenPathEndpointLock {
         }
 
         It "Stop-OpenPathScheduledTask leaves \OpenPathDecommission registered and running" {
+            . (Join-Path $script:InternalLibPath 'Cleanup.ProcessesAndTasks.ps1')
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:UninstallerPath, [ref]$null, [ref]$null)
             $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-OpenPathScheduledTask' }, $true) | Select-Object -First 1
             . ([scriptblock]::Create($fn.Extent.Text))

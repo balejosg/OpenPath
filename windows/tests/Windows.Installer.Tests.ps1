@@ -2962,14 +2962,19 @@ Describe "Uninstaller" {
     Context "Running task cleanup" {
         It "Stops scheduled tasks and OpenPath-rooted processes before removing installed files" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1"
             $content = Get-Content $scriptPath -Raw
+            $leafContent = Get-Content $leafPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
-                'Stop-ScheduledTask -TaskName $task.TaskName',
                 'Stop-OpenPathRootedProcess',
+                'Remove-OpenPathInstallRoot',
+                'lib\internal\Cleanup.ProcessesAndTasks.ps1'
+            )
+            Assert-ContentContainsAll -Content $leafContent -Needles @(
+                'Stop-ScheduledTask -TaskName $task.TaskName',
                 '([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)',
-                '$_.CommandLine -like "*$OpenPathRoot*"',
-                'Remove-OpenPathInstallRoot'
+                '$_.CommandLine -like "*$OpenPathRoot*"'
             )
         }
     }
@@ -3030,11 +3035,16 @@ Describe "Uninstaller" {
     Context "Firefox native host cleanup" {
         It "Removes Firefox native messaging registry entries and staged host artifacts" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.Artifacts.ps1"
             $content = Get-Content $scriptPath -Raw
+            $leafContent = Get-Content $leafPath -Raw
 
-            Assert-ContentContainsAll -Content $content -Needles @(
+            Assert-ContentContainsAll -Content $leafContent -Needles @(
                 'Mozilla\NativeMessagingHosts\whitelist_native_host',
-                'WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host',
+                'WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host'
+            )
+            Assert-ContentContainsAll -Content $content -Needles @(
+                'Get-OpenPathFirefoxNativeHostRegistryPaths',
                 'OpenPath-NativeHost.ps1',
                 'OpenPath-NativeHost.cmd',
                 'NativeHost.State.ps1',

@@ -531,16 +531,16 @@ load 'test_helper'
 }
 
 @test "windows uninstaller stops live OpenPath tasks before removing install root" {
-    run grep -nF 'Stop-ScheduledTask -TaskName $task.TaskName' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
+    run grep -nF 'Stop-ScheduledTask -TaskName $task.TaskName' "$PROJECT_DIR/windows/lib/internal/Cleanup.ProcessesAndTasks.ps1"
     [ "$status" -eq 0 ]
 
     run grep -nF 'Stop-OpenPathRootedProcess' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF '([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
+    run grep -nF '([string]$_.Path).StartsWith($OpenPathRoot, [System.StringComparison]::OrdinalIgnoreCase)' "$PROJECT_DIR/windows/lib/internal/Cleanup.ProcessesAndTasks.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF '$_.CommandLine -like "*$OpenPathRoot*"' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
+    run grep -nF '$_.CommandLine -like "*$OpenPathRoot*"' "$PROJECT_DIR/windows/lib/internal/Cleanup.ProcessesAndTasks.ps1"
     [ "$status" -eq 0 ]
 
     run grep -nF 'Remove-OpenPathInstallRoot' "$PROJECT_DIR/windows/Uninstall-OpenPath.ps1"
