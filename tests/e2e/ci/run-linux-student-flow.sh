@@ -475,10 +475,11 @@ initialize_test_database() {
 }
 
 prepare_workspace() {
-    echo "Building shared and Firefox extension workspaces..."
+    echo "Building shared, domain-db and Firefox extension workspaces..."
     (
         cd "$PROJECT_ROOT"
         npm run build --workspace=@openpath/shared
+        npm run build --workspace=@openpath/domain-db
         npm run build:cached --workspace=@openpath/firefox-extension
         prepare_firefox_release_artifacts
     )

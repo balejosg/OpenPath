@@ -1103,11 +1103,13 @@ function Ensure-SeleniumDependencies {
 }
 
 function Build-RequiredWorkspaces {
-    Write-Step 'Building shared and Firefox extension workspaces...'
+    Write-Step 'Building shared, domain-db and Firefox extension workspaces...'
     Push-Location $script:RepoRoot
     try {
         npm run build --workspace=@openpath/shared | Out-Host
         Assert-LastExitCode 'npm run build --workspace=@openpath/shared'
+        npm run build --workspace=@openpath/domain-db | Out-Host
+        Assert-LastExitCode 'npm run build --workspace=@openpath/domain-db'
         npm run build:cached --workspace=@openpath/firefox-extension | Out-Host
         Assert-LastExitCode 'npm run build:cached --workspace=@openpath/firefox-extension'
     }

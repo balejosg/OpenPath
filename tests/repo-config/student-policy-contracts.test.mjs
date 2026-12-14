@@ -249,6 +249,43 @@ describe('repository verification contract', () => {
     );
   });
 
+  test('E2E database seeding builds the domain-db package the API schema imports', () => {
+    const seedSources = [
+      'tests/e2e/ci/run-linux-student-flow.sh',
+      'tests/e2e/ci/run-windows-student-flow.ps1',
+      'scripts/e2e-setup.sh',
+    ];
+
+    // db:setup:e2e runs api/src through tsx, and api/src/db/schema.ts resolves
+    // @openpath/domain-db to its dist output, which a fresh checkout lacks.
+    for (const path of seedSources) {
+      const source = readText(path);
+      const buildIndex = source.indexOf('npm run build --workspace=@openpath/domain-db');
+      assert.notEqual(buildIndex, -1, `${path} should build @openpath/domain-db before seeding`);
+      assert.ok(source.includes('npm run db:setup:e2e'), `${path} should seed the E2E database`);
+    }
+
+    const linuxMain = readText(seedSources[0]).split(/^main\(\) \{$/m)[1] ?? '';
+    assert.ok(
+      linuxMain.indexOf('prepare_workspace') !== -1 &&
+        linuxMain.indexOf('prepare_workspace') < linuxMain.indexOf('initialize_test_database'),
+      'the Linux runner should build workspaces before seeding'
+    );
+    const windowsRunner = readText(seedSources[1]);
+    const windowsBuild = windowsRunner.indexOf("-Name 'Build workspaces'");
+    assert.ok(
+      windowsBuild !== -1 &&
+        windowsBuild < windowsRunner.indexOf("-Name 'Initialize test database'"),
+      'the Windows runner should build workspaces before seeding'
+    );
+    const localSetup = readText(seedSources[2]);
+    assert.ok(
+      localSetup.indexOf('npm run build --workspace=@openpath/domain-db') <
+        localSetup.indexOf('npm run db:setup:e2e'),
+      'e2e-setup.sh should build @openpath/domain-db before either seeding path'
+    );
+  });
+
   test('student policy runners use Turbo-backed Firefox extension build while preserving prebuild cleanup', () => {
     const linuxRunner = readText('tests/e2e/ci/run-linux-student-flow.sh');
     const windowsRunner = readText('tests/e2e/ci/run-windows-student-flow.ps1');
