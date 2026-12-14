@@ -567,13 +567,61 @@ test('Firefox runtime extension changes exercise platform readiness gates before
   );
 });
 
-test('E2E release evidence is not cancelled by newer pushes on the same branch', () => {
+test('E2E concurrency serializes only the physical full Windows runner by ref', () => {
   const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
+  const windowsStudentPolicyJob = getJob(e2eWorkflow, 'windows-student-policy', 'e2e-tests.yml');
 
   assert.equal(
-    e2eWorkflow.concurrency?.['cancel-in-progress'],
+    Object.hasOwn(e2eWorkflow, 'concurrency'),
     false,
-    'e2e-tests.yml should preserve in-flight same-SHA release evidence instead of cancelling it on the next push'
+    'e2e-tests.yml should not keep the 3221d097 workflow-level ref lock that queued detection behind Windows lanes'
+  );
+  assert.equal(
+    windowsStudentPolicyJob.concurrency?.group,
+    'e2e-win11-pro-full-${{ github.ref }}',
+    'the full Windows client lane should serialize per physical runner and ref'
+  );
+  assert.equal(
+    windowsStudentPolicyJob.concurrency?.['cancel-in-progress'],
+    false,
+    'a newer push should queue behind in-flight Windows Student Policy evidence instead of cancelling it'
+  );
+
+  for (const freeJobId of [
+    'detect-relevant-changes',
+    'linux-e2e',
+    'linux-student-policy',
+    'linux-contract-scenarios',
+    'e2e-summary',
+  ]) {
+    const job = getJob(e2eWorkflow, freeJobId, 'e2e-tests.yml');
+    assert.equal(
+      Object.hasOwn(job, 'concurrency'),
+      false,
+      `${freeJobId} should not share a Windows runner concurrency group`
+    );
+  }
+
+  for (const labJobId of [
+    'windows-e2e',
+    'windows-captive-portal-navigation',
+    'windows-contract-scenarios',
+  ]) {
+    const job = getJob(e2eWorkflow, labJobId, 'e2e-tests.yml');
+    assert.equal(
+      Object.hasOwn(job, 'concurrency'),
+      false,
+      `${labJobId} should rely on the single self-hosted Windows runner and shared lock rather than a job group that could cancel a sibling job in the same run`
+    );
+  }
+
+  const groups = getJobEntries(e2eWorkflow)
+    .map(([, job]) => job?.concurrency?.group)
+    .filter(Boolean);
+  assert.equal(
+    new Set(groups).size,
+    groups.length,
+    'sibling E2E jobs must never share a concurrency group because GitHub keeps only one pending job per group'
   );
 });
 

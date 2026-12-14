@@ -44,10 +44,6 @@ on:
           - path-blocking
           - exemptions
 
-concurrency:
-  group: e2e-tests-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   detect-relevant-changes:
     name: Detect Relevant Changes
@@ -281,6 +277,14 @@ jobs:
     timeout-minutes: 70
     needs: detect-relevant-changes
     if: needs.detect-relevant-changes.outputs.windows_student_policy == 'true'
+    # The removed workflow-level e2e-tests-${{ github.ref }} group from
+    # 3221d097 queued change detection and Linux lanes behind an earlier
+    # Windows Student Policy run. Serialize only this physical full-windows
+    # runner; never share this group with sibling jobs because GitHub keeps
+    # one pending job per group and would cancel a parallel job in the run.
+    concurrency:
+      group: e2e-win11-pro-full-${{ github.ref }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code

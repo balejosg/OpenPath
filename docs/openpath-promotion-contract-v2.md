@@ -289,7 +289,10 @@ same-run Windows qualification
   already passed is not affected. To publish a superseded SHA anyway, re-run all
   jobs of its `CI` run and then of its release run. A re-run joins the same
   concurrency group, so wait until no other `main` CI run is in flight or it is
-  cancelled. `e2e-tests.yml` keeps its in-flight run on purpose.
+  cancelled. `e2e-tests.yml` has no workflow-level concurrency group:
+  change detection and Linux lanes start immediately, and only the physical
+  full Windows client lane (`windows-student-policy`) serializes same-ref runs
+  with `cancel-in-progress: false`.
 - The WEDU lab is dispatched on the immutable `scripts-v<version>-<short-sha>`
   tag, so its check-run lands on the exact SHA without needing Pages access.
 - `scripts/require-release-quality-gate.mjs` prefers the current run
