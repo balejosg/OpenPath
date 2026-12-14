@@ -2316,11 +2316,21 @@ function Invoke-OpenPathFirstVisitCleanup {
     $body = [ordered]@{ state = [ordered]@{ uninstall = $null; fixtureStopped = $false } }
     # Phase 5.2 C3: each phase owns its step trace.
     $script:OpenPathFirstVisitStepTrace = $null
+    # A snapshot rollback discards the guest disk, so the in-guest uninstall only
+    # earns its ~170 s per scene when the operator disabled the rollback and the VM
+    # must be cleaned in place. The caller passes the resolved value; reading the
+    # config field here keeps the same precedence for direct callers.
+    $effectiveRestore = $RestoreBaseline
+    $restoreValue = Get-OpenPathLabField -InputObject $Config -Name 'restoreBaseline'
+    if ($null -ne $restoreValue) { $effectiveRestore = [bool]$restoreValue }
     try {
         $settings = Get-OpenPathLabAcceptanceSettings -Config $Config
         $state = $null
         if (Test-Path -LiteralPath $StatePath) { $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json }
-        if ($state -and $state.harnessGuestPath) {
+        if ($effectiveRestore) {
+            $body.state.uninstall = [ordered]@{ skipped = $true; reason = 'snapshot-rollback' }
+        }
+        elseif ($state -and $state.harnessGuestPath) {
             $uninstall = Send-OpenPathFirstVisitStep -Payload $Payload -Transport $Transport -Vmid $Vmid -Paths $Paths -Settings $settings -Phase 'cleanup' -Step 'cleanup' -HarnessGuestPath ([string]$state.harnessGuestPath) -TimeoutSeconds 900
             $body.state.uninstall = $uninstall.body.state.clean
         }
@@ -2331,10 +2341,7 @@ function Invoke-OpenPathFirstVisitCleanup {
     finally {
         Stop-OpenPathFirstVisitFixture -Config $Config -Transport $Transport -RunId ([string](Get-OpenPathLabField -InputObject $Payload -Name 'runId')) -ArtifactsRoot ([string](Get-OpenPathLabField -InputObject $Payload -Name 'artifactsRoot'))
         $body.state.fixtureStopped = $true
-        $restore = $true
-        $restoreValue = Get-OpenPathLabField -InputObject $Config -Name 'restoreBaseline'
-        if ($null -ne $restoreValue) { $restore = [bool]$restoreValue }
-        if ($restore) {
+        if ($effectiveRestore) {
             try { & $Transport.StopVm $Vmid | Out-Null } catch { }
             try { & $Transport.RollbackVm $Vmid $Snapshot | Out-Null } catch { }
         }

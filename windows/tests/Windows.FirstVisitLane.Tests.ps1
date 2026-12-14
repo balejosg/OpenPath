@@ -643,6 +643,36 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                 $entries.Count | Should -Be 1
             }
         }
+        It 'Skips the guest uninstall when cleanup rolls the snapshot back' {
+            $state = New-FirstVisitTestState -PlanJson (New-FirstVisitFakePlan)
+            $transport = New-FirstVisitTestTransport -State $state
+            $statePath = Join-Path $script:FirstVisitArtifacts 'acceptance-state.json'
+            [IO.File]::WriteAllText($statePath, '{"harnessGuestPath":"C:\\Windows\\Temp\\openpath-first-visit-harness.ps1"}', [Text.UTF8Encoding]::new($false))
+            $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized -Phase 'cleanup'
+            $result = Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config (New-FirstVisitTestConfig) -Transport $transport
+            $result.status | Should -Be 'passed'
+            @($state.Calls) | Should -Not -Contain 'InvokeGuestPowerShell:cleanup/cleanup'
+            @($state.Calls) | Should -Contain 'StopVm'
+            @($state.Calls) | Should -Contain 'RollbackVm'
+            $result.observation.state.uninstall.skipped | Should -BeTrue
+            $result.observation.state.uninstall.reason | Should -Be 'snapshot-rollback'
+        }
+
+        It 'Runs the guest uninstall when the lab disabled the snapshot rollback' {
+            $state = New-FirstVisitTestState -PlanJson (New-FirstVisitFakePlan)
+            $transport = New-FirstVisitTestTransport -State $state
+            $statePath = Join-Path $script:FirstVisitArtifacts 'acceptance-state.json'
+            [IO.File]::WriteAllText($statePath, '{"harnessGuestPath":"C:\\Windows\\Temp\\openpath-first-visit-harness.ps1"}', [Text.UTF8Encoding]::new($false))
+            $config = New-FirstVisitTestConfig
+            $config | Add-Member -NotePropertyName restoreBaseline -NotePropertyValue $false
+            $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized -Phase 'cleanup'
+            $result = Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config $config -Transport $transport
+            $result.status | Should -Be 'passed'
+            @($state.Calls) | Should -Contain 'InvokeGuestPowerShell:cleanup/cleanup'
+            @($state.Calls) | Should -Contain 'StopVm'
+            @($state.Calls) | Should -Not -Contain 'RollbackVm'
+            $result.observation.state.uninstall.rootGone | Should -BeTrue
+        }
     }
 
     Context 'Metrics extraction' {

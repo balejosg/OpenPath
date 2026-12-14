@@ -108,6 +108,35 @@ describe('first-visit lane contract', () => {
     assert.match(module, /proxmox-lab-lock\.sh/u);
   });
 
+  test('cleanup skips the in-guest uninstall when the snapshot rollback discards the guest disk', () => {
+    const controller = read('tests/e2e/ci/controllers/ProxmoxFirstVisit.ps1');
+    const cleanup = controller.match(
+      /function Invoke-OpenPathFirstVisitCleanup \{[\s\S]*?\n\}/u
+    )?.[0];
+    assert.ok(cleanup, 'the controller should define the first-visit cleanup phase');
+
+    assert.match(
+      cleanup,
+      /\$effectiveRestore = \$RestoreBaseline/u,
+      'cleanup should resolve the rollback decision before touching the guest'
+    );
+    assert.match(
+      cleanup,
+      /if \(\$effectiveRestore\) \{\s*\$body\.state\.uninstall = \[ordered\]@\{ skipped = \$true; reason = 'snapshot-rollback' \}/u,
+      'cleanup should record the skipped guest uninstall instead of running it before a rollback'
+    );
+    assert.match(
+      cleanup,
+      /elseif \(\$state -and \$state\.harnessGuestPath\) \{/u,
+      'the in-guest uninstall should only run when the lab disabled the snapshot rollback'
+    );
+    assert.match(
+      cleanup,
+      /if \(\$effectiveRestore\) \{\s*try \{ & \$Transport\.StopVm \$Vmid \| Out-Null \} catch \{ \}\s*try \{ & \$Transport\.RollbackVm \$Vmid \$Snapshot \| Out-Null \} catch \{ \}/u,
+      'cleanup should still stop the VM and roll it back to the baseline snapshot'
+    );
+  });
+
   test('the fixture stays site-agnostic and generates hosts per run', () => {
     const fixture = read('tests/e2e/ci/first-visit/fixture_server.py');
     assert.match(fixture, /sslip\.io/u);
