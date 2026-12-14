@@ -299,3 +299,49 @@ Describe 'Windows student-policy artifact hygiene (Phase 8b/8d)' {
         [IO.File]::ReadAllText($envSnapshot) | Should -Be $expected
     }
 }
+
+Describe 'Windows student-policy resolver fixture upstream' {
+    BeforeAll {
+        $runnerPath = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-student-flow.ps1')).Path
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$null, [ref]$null)
+        $definition = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-SslipResolverUpstreamDns' }, $true) | Select-Object -First 1
+        . ([scriptblock]::Create($definition.Extent.Text))
+
+        function Get-NetAdapter { }
+        function Set-DnsClientServerAddress { param($InterfaceAlias, $InterfaceIndex, $ServerAddresses) }
+        function Get-DnsClientServerAddress { param($InterfaceAlias, $InterfaceIndex, $AddressFamily) }
+        function Clear-DnsClientCache { }
+        function Write-DiagnosticNote { param($Message) }
+    }
+
+    BeforeEach {
+        # A runner whose NIC was replaced: Windows names the new one 'Ethernet 2'.
+        $script:dnsByIndex = @{ 7 = @('192.0.2.53') }
+        $script:adapters = @(
+            [pscustomobject]@{ Name = 'Ethernet 2'; InterfaceDescription = 'Red Hat VirtIO Ethernet Adapter'; Status = 'Up'; ifIndex = 7 }
+            [pscustomobject]@{ Name = 'Ethernet'; InterfaceDescription = 'Intel(R) PRO/1000'; Status = 'Not Present'; ifIndex = 3 }
+        )
+        Mock Get-NetAdapter { $script:adapters }
+        Mock Set-DnsClientServerAddress { if ($InterfaceIndex) { $script:dnsByIndex[[int]$InterfaceIndex] = $ServerAddresses } }
+        Mock Get-DnsClientServerAddress { if ($InterfaceIndex) { [pscustomobject]@{ ServerAddresses = $script:dnsByIndex[[int]$InterfaceIndex] } } }
+        Mock Start-Sleep { }
+        $script:clock = [datetime]'2026-01-01'
+        Mock Get-Date { $script:clock = $script:clock.AddSeconds(5); $script:clock }
+    }
+
+    It 'Points the active adapter at the fixture whatever Windows calls it' {
+        Set-SslipResolverUpstreamDns | Should -BeTrue
+        $script:dnsByIndex[7] | Should -Be @('127.0.0.2')
+        $script:dnsByIndex.ContainsKey(3) | Should -BeFalse
+    }
+
+    It 'Names the adapters it found when the address is not accepted' {
+        Mock Set-DnsClientServerAddress { }
+        { Set-SslipResolverUpstreamDns } | Should -Throw '*Ethernet 2*192.0.2.53*'
+    }
+
+    It 'Says so when no adapter is up' {
+        $script:adapters = @()
+        { Set-SslipResolverUpstreamDns } | Should -Throw '*no active network adapter*'
+    }
+}

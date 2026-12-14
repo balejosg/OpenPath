@@ -1990,20 +1990,36 @@ function Set-SslipResolverUpstreamDns {
     # lab resolver. The adapter write is verified with retries because a silent
     # failure here makes the install fall back to the lab resolver and the
     # whitelisted sslip subdomains then fail to resolve mid-suite.
+    # The adapter is found by state, not by name: Windows renames it
+    # ('Ethernet 2') when the runner VM gets another network card.
+    $observed = 'no active network adapter'
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
-        Set-DnsClientServerAddress -InterfaceAlias 'Ethernet' -ServerAddresses @('127.0.0.2') -ErrorAction SilentlyContinue | Out-Null
+        $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' })
+        foreach ($adapter in $adapters) {
+            Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('127.0.0.2') -ErrorAction SilentlyContinue | Out-Null
+        }
         Clear-DnsClientCache -ErrorAction SilentlyContinue
-        $current = @(Get-DnsClientServerAddress -InterfaceAlias 'Ethernet' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            ForEach-Object { @($_.ServerAddresses) })
-        if ($current -contains '127.0.0.2') {
-            Write-DiagnosticNote 'Adapter DNS points at the sslip resolver fixture (127.0.0.2)'
-            return $true
+
+        $pending = 0
+        $states = foreach ($adapter in $adapters) {
+            $servers = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                ForEach-Object { @($_.ServerAddresses) })
+            if ($servers -notcontains '127.0.0.2') { $pending++ }
+            "$($adapter.Name)=[$($servers -join ', ')]"
+        }
+        if ($adapters.Count -gt 0) {
+            $observed = $states -join '; '
+            if ($pending -eq 0) {
+                Write-DiagnosticNote "Adapter DNS points at the sslip resolver fixture (127.0.0.2): $observed"
+                return $true
+            }
         }
         Start-Sleep -Seconds 2
     }
 
-    throw "Adapter DNS did not accept the sslip resolver fixture address: $(@(Get-DnsClientServerAddress -InterfaceAlias 'Ethernet' -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { @($_.ServerAddresses) }) -join ', ')"
+    throw "Adapter DNS did not accept the sslip resolver fixture address: $observed"
 }
 
 function Reset-AcrylicDnsForStudentSuite {
