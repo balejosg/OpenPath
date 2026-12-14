@@ -32,12 +32,20 @@ jobs:
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
 
+      # Pinned release instead of the k6 apt repository: its signing key was
+      # rotated in October 2026 and every weekly run failed before measuring.
       - name: Install k6
+        env:
+          K6_VERSION: v2.4.0
+          K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
         run: |
-          sudo gpg -k
-          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
-          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo env DEBIAN_FRONTEND=noninteractive bash -c '. ./linux/lib/apt.sh && apt_install_with_retry "k6" apt-get install -y k6'
+          set -euo pipefail
+          archive="$RUNNER_TEMP/k6.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
+            "https://github.com/grafana/k6/releases/download/${K6_VERSION}/k6-${K6_VERSION}-linux-amd64.tar.gz"
+          echo "${K6_SHA256}  ${archive}" | sha256sum --check
+          sudo tar -xzf "$archive" -C /usr/local/bin --strip-components=1 "k6-${K6_VERSION}-linux-amd64/k6"
+          k6 version
 
       - name: Build workspaces
         uses: ./.github/actions/build-workspaces
@@ -80,6 +88,7 @@ jobs:
           RATE_LIMIT_MAX: 10000
           NODE_ENV: test
         run: |
+          set -o pipefail
           mkdir -p perf-results
           k6 run api/tests/load/load-test.js | tee perf-results/k6-output.txt
 
@@ -150,3 +159,15 @@ jobs:
 
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
           EOF
+
+      # Last on purpose: job.status then carries the outcome of every step above.
+      - name: Report results to Telegram
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_API_BASE: ${{ vars.TELEGRAM_API_BASE }}
+          K6_SUMMARY_JSON: perf-results/k6-summary.json
+          LOAD_TEST_OUTCOME: ${{ job.status }}
+          LOAD_TEST_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/report-load-test.mjs

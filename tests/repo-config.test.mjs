@@ -1,5 +1,6 @@
 import './repo-config/workflow-contracts.test.mjs';
 import './repo-config/first-visit-lab-contracts.test.mjs';
+import './repo-config/load-test-report.test.mjs';
 import './repo-config/npm-audit-critical-check.test.mjs';
 import './repo-config/runtime-contracts.test.mjs';
 import './repo-config/student-policy-contracts.test.mjs';

@@ -383,7 +383,6 @@ describe('repository verification contract', () => {
         '.github/workflows/reusable-deb-publish.yml',
         readText('.github/workflows/reusable-deb-publish.yml'),
       ],
-      ['.github/workflows/perf-test.yml', readText('.github/workflows/perf-test.yml')],
     ];
 
     for (const fragment of [

@@ -28,6 +28,8 @@ const SUMMARY_JSON_PATH = __ENV.K6_SUMMARY_JSON || 'perf-results/k6-summary.json
 export const options = {
   vus: __ENV.K6_VUS ? parseInt(__ENV.K6_VUS, 10) : 10,
   duration: __ENV.K6_DURATION || '30s',
+  // k6 omits p(99) by default, which left the health result as "n/a".
+  summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
   thresholds: {
     http_req_duration: ['p(95)<500'], // 95% of requests under 500ms
     errors: ['rate<0.1'], // Error rate under 10%
