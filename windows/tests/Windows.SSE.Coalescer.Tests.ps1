@@ -321,6 +321,119 @@ Describe "Sse.Coalescer" {
     }
 
     # -------------------------------------------------------------------------
+    Context "Read-SseStreamLine" {
+        BeforeAll {
+            # Reader double: hands out the given tasks one per ReadLineAsync call.
+            function New-SseReaderDouble {
+                param([System.Threading.Tasks.Task[string]]$Task)
+                $reader = [PSCustomObject]@{ Task = $Task }
+                $reader | Add-Member -MemberType ScriptMethod -Name ReadLineAsync -Value { return $this.Task }
+                return $reader
+            }
+        }
+
+        It "returns a line, an empty line, and null at the end of the stream" {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes("data: one`n`n: keep-alive`n")
+            $reader = [System.IO.StreamReader]::new([System.IO.MemoryStream]::new($bytes))
+            try {
+                Read-SseStreamLine -Reader $reader | Should -BeExactly 'data: one'
+                Read-SseStreamLine -Reader $reader | Should -BeExactly ''
+                Read-SseStreamLine -Reader $reader | Should -BeExactly ': keep-alive'
+                $end = Read-SseStreamLine -Reader $reader
+                ($null -eq $end) | Should -BeTrue
+            }
+            finally { $reader.Dispose() }
+        }
+
+        It "gives up right after a resume, when the wall clock jumped over the idle limit" {
+            $source = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
+            $ticks = @{ Calls = 0 }
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            {
+                Read-SseStreamLine -Reader (New-SseReaderDouble $source.Task) -IdleTimeoutSeconds 90 -PollMilliseconds 10 -Clock {
+                    $ticks.Calls++
+                    if ($ticks.Calls -eq 1) { $script:T0 } else { $script:T0.AddMinutes(29) }
+                }
+            } | Should -Throw '*no data*'
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        }
+
+        It "still gives up when the wall clock does not advance" {
+            $source = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
+            {
+                Read-SseStreamLine -Reader (New-SseReaderDouble $source.Task) -IdleTimeoutSeconds 1 -PollMilliseconds 10 -Clock { $script:T0 }
+            } | Should -Throw '*no data*'
+        }
+
+        It "returns data that already arrived even if the clock jumped" {
+            $source = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
+            $source.SetResult('data: late')
+            $ticks = @{ Calls = 0 }
+            Read-SseStreamLine -Reader (New-SseReaderDouble $source.Task) -Clock {
+                $ticks.Calls++
+                $script:T0.AddHours($ticks.Calls)
+            } | Should -BeExactly 'data: late'
+        }
+
+        It "surfaces a connection error instead of hiding it" {
+            $source = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
+            $source.SetException([System.IO.IOException]::new('connection reset'))
+            { Read-SseStreamLine -Reader (New-SseReaderDouble $source.Task) } | Should -Throw '*connection reset*'
+        }
+
+        It "waits longer than the gap between two server keep-alives" {
+            # The API writes a keep-alive every 30s to clients idle for 25s, so a
+            # healthy stream can be silent for almost 60s.
+            Get-SseDefaultIdleTimeout | Should -BeGreaterThan 60
+        }
+
+        It "leaves a silent HTTP stream promptly, including closing it" {
+            Add-Type -AssemblyName 'System.Net.Http'
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $client = $null; $connection = $null; $response = $null; $reader = $null
+            try {
+                $accept = $listener.AcceptTcpClientAsync()
+                $client = [System.Net.Http.HttpClient]::new()
+                $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+                $send = $client.GetAsync(
+                    "http://127.0.0.1:$($listener.LocalEndpoint.Port)/",
+                    [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
+                )
+                $connection = $accept.GetAwaiter().GetResult()
+                $body = "HTTP/1.1 200 OK`r`nContent-Type: text/event-stream`r`nTransfer-Encoding: chunked`r`n`r`n" +
+                "B`r`ndata: one`n`n`r`n"
+                $bytes = [System.Text.Encoding]::ASCII.GetBytes($body)
+                $connection.GetStream().Write($bytes, 0, $bytes.Length)
+                $response = $send.GetAwaiter().GetResult()
+                $reader = [System.IO.StreamReader]::new($response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+
+                Read-SseStreamLine -Reader $reader -IdleTimeoutSeconds 10 | Should -BeExactly 'data: one'
+                Read-SseStreamLine -Reader $reader -IdleTimeoutSeconds 10 | Should -BeExactly ''
+
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                { Read-SseStreamLine -Reader $reader -IdleTimeoutSeconds 1 -PollMilliseconds 100 } | Should -Throw '*no data*'
+                $reader.Dispose()
+                $response.Dispose()
+                $client.Dispose()
+                $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+            }
+            finally {
+                if ($connection) { $connection.Dispose() }
+                $listener.Stop()
+                if ($client) { $client.Dispose() }
+            }
+        }
+
+        It "is the only way Start-SSEListener.ps1 reads the stream" {
+            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $content = Get-Content $listenerPath -Raw
+            $content | Should -Match 'Read-SseStreamLine -Reader \$reader'
+            $content | Should -Not -Match '\$reader\.(ReadLine\(|EndOfStream)'
+        }
+    }
+
+    # -------------------------------------------------------------------------
     Context "Invoke-SseCanarySelfUpdateProcess" {
         It "runs OpenPath.ps1 self-update --canary-only --silent in its own process and succeeds on exit 0" {
             $captured = @{ File = ''; Arguments = '' }

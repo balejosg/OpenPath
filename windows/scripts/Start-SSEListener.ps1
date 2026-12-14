@@ -329,9 +329,7 @@ function Start-SSEConnection {
             # Reset backoff on successful connection
             $backoff = $sseConfig.ReconnectMin
 
-            while (-not $reader.EndOfStream) {
-                $line = $reader.ReadLine()
-
+            while ($null -ne ($line = Read-SseStreamLine -Reader $reader)) {
                 if (-not $line) { continue }
 
                 # SSE format: "data: {json}"

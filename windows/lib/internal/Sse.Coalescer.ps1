@@ -182,6 +182,61 @@ function Get-SseUpdateCooldownFromConfig {
     return $parsed
 }
 
+function Get-SseDefaultIdleTimeout {
+    <#
+    .SYNOPSIS
+        Returns how long, in seconds, the SSE stream may stay silent before it
+        is considered dead. The API sends a keep-alive comment every 30s to
+        clients idle for 25s, so a healthy stream is never silent for 60s.
+    #>
+    return 90
+}
+
+function Read-SseStreamLine {
+    <#
+    .SYNOPSIS
+        Reads one SSE line, giving up when the stream stays silent too long.
+    .DESCRIPTION
+        After sleep or a Wi-Fi drop the socket can be dead without the local TCP
+        stack knowing it: a blocking read then hangs for minutes while rule
+        changes are lost. The silence is measured on the wall clock, which keeps
+        running during sleep, so a dead stream is dropped right after resume.
+        A monotonic clock bounds the wait if the wall clock is set backwards.
+    .PARAMETER Reader
+        The stream reader. After a timeout a read is still pending on it, so the
+        caller must dispose it and reconnect.
+    .PARAMETER Clock
+        Test seam: returns the current UTC time.
+    .OUTPUTS
+        The line (possibly empty), or $null at the end of the stream.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Reader,
+
+        [int]$IdleTimeoutSeconds = (Get-SseDefaultIdleTimeout),
+
+        [int]$PollMilliseconds = 1000,
+
+        [scriptblock]$Clock = { [datetime]::UtcNow }
+    )
+
+    $startedAt = & $Clock
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $readTask = $Reader.ReadLineAsync()
+
+    # WaitAny, unlike Wait, does not throw when the read failed; GetResult below
+    # then surfaces the original error.
+    while ([System.Threading.Tasks.Task]::WaitAny(@($readTask), $PollMilliseconds) -lt 0) {
+        $silentSeconds = [Math]::Max(((& $Clock) - $startedAt).TotalSeconds, $stopwatch.Elapsed.TotalSeconds)
+        if ($silentSeconds -ge $IdleTimeoutSeconds) {
+            throw [System.TimeoutException]::new("no data received for $([int]$silentSeconds)s")
+        }
+    }
+
+    return $readTask.GetAwaiter().GetResult()
+}
+
 function Invoke-SseCanarySelfUpdateProcess {
     <#
     .SYNOPSIS
