@@ -91,36 +91,18 @@ try {
         throw "Agent root does not contain lib/Common.psm1: $root"
     }
 
-    $moduleOrder = @(
-        'DNS',
-        'Network',
-        'Services',
-        'Browser',
-        'CaptivePortal',
-        'AppControl',
-        'Firewall',
-        'Common',
-        'Update.Runtime'
-    )
-    foreach ($moduleName in $moduleOrder) {
-        $modulePath = Join-Path $root ("lib/{0}.psm1" -f $moduleName)
-        Import-Module $modulePath -Force -Global -ErrorAction Stop
-    }
-
     $watchdogRuntimePath = Join-Path $root 'lib/internal/Watchdog.Runtime.ps1'
     if (-not (Test-Path -LiteralPath $watchdogRuntimePath -PathType Leaf)) {
         throw "Agent root does not contain lib/internal/Watchdog.Runtime.ps1: $root"
     }
     . $watchdogRuntimePath
 
-    $missingCommands = @(
-        $requiredCommands | Where-Object {
-            -not (Get-Command -Name $_ -ErrorAction SilentlyContinue)
-        }
-    )
-    if ($missingCommands.Count -gt 0) {
-        throw "Agent tree is missing required commands: $($missingCommands -join ', ')"
-    }
+    Import-Module (Join-Path $root 'lib/ScriptBootstrap.psm1') -Force
+    Initialize-OpenPathScriptSession `
+        -OpenPathRoot $root `
+        -Profile 'HealthGate' `
+        -RequiredCommands $requiredCommands `
+        -ScriptName 'Test-OpenPathAgentUpdateHealth.ps1' | Out-Null
 
     # Behavior check: the leaf must read live state and return the expected
     # shape. It never throws by design; a throw here means the new tree is

@@ -24,7 +24,40 @@ function Import-OpenPathUpdateRuntimeHelper {
 
     . $Path
 
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors)
+    if ($null -ne $parseErrors -and $parseErrors.Count -gt 0) {
+        throw "Failed to parse update runtime helper '$Path': $($parseErrors -join '; ')"
+    }
+
+    $topLevelFunctions = @(
+        $ast.FindAll({
+                param($node)
+                if ($node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) {
+                    return $false
+                }
+                $parent = $node.Parent
+                while ($null -ne $parent) {
+                    if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+                        return $false
+                    }
+                    $parent = $parent.Parent
+                }
+                return $true
+            }, $true)
+    )
+
     foreach ($functionName in $FunctionNames) {
+        $null = Get-Command -Name $functionName -CommandType Function -ErrorAction Stop
+    }
+
+    $namesToPromote = @(
+        @($FunctionNames)
+        @($topLevelFunctions | ForEach-Object { $_.Name })
+    ) | Select-Object -Unique
+
+    foreach ($functionName in @($namesToPromote)) {
         $command = Get-Command -Name $functionName -CommandType Function -ErrorAction Stop
         Set-Item -Path "Function:script:$functionName" -Value $command.ScriptBlock -Force
     }
@@ -52,7 +85,7 @@ function Initialize-OpenPathUpdateRuntimeSession {
         return
     }
 
-    Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Force
+    Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Global
     Initialize-OpenPathScriptSession `
         -OpenPathRoot $OpenPathRoot `
         -DependentModules @('DNS', 'Network', 'Firewall', 'Browser', 'CaptivePortal') `

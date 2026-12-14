@@ -78,5 +78,7 @@ Export-ModuleMember -Function @(
     'Disable-OpenPathControlPlaneValve',
     'Enable-OpenPathDnsFailureOpenMode',
     'Close-OpenPathDnsFailureMode',
-    'Remove-OpenPathOrphanControlPlaneValve'
+    'Remove-OpenPathOrphanControlPlaneValve',
+    'Get-AcrylicService',
+    'Read-OpenPathRuntimeDependencyOverlay'
 )

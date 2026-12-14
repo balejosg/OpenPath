@@ -1,12 +1,12 @@
 # OpenPath browser diagnostics for Windows
 
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction Stop
 
 function Get-OpenPathBrowserDoctorScheduledTaskDiagnostic {
     <#

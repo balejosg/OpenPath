@@ -65,24 +65,30 @@ Describe "Operational Command Script" {
     }
 
     Context "Module import order" {
-        It "Keeps Firewall, AppControl and CaptivePortal commands after every module import" {
-            # Browser's enforcement-status module force-imports Firewall into its
-            # own scope, unloading an earlier session import; status then always
-            # reported "Firewall active: False". Replay the CLI's real import
-            # sequence in a child session so this module state cannot leak.
+        It "Keeps Firewall, AppControl and CaptivePortal commands after the Cli profile bootstrap" {
             $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
-            $openPathRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-            $importLines = @(Select-String -Path $scriptPath -Pattern '^\s*Import-Module "\$openPathRoot\\lib\\' | ForEach-Object { $_.Line.Trim() })
-            $importLines.Count | Should -BeGreaterThan 0
-            $importText = $importLines -join "`n"
-            $importText | Should -Match 'Firewall\.psm1'
-            $importText | Should -Match 'CaptivePortal\.psm1'
-            $importText.IndexOf('CaptivePortal.psm1') | Should -BeLessThan $importText.IndexOf('Firewall.psm1')
+            $content = Get-Content $scriptPath -Raw
+            Assert-ContentContainsAll -Content $content -Needles @(
+                "Import-Module (Join-Path `$openPathRoot 'lib\ScriptBootstrap.psm1') -Force",
+                'Initialize-OpenPathScriptSession `',
+                "-Profile 'Cli'",
+                "'Test-FirewallActive'",
+                "'Get-OpenPathNonAdminAppControlHealth'",
+                "'Test-OpenPathCaptivePortalModeActive'"
+            )
+            $content | Should -Not -Match 'OpenPath\.ps1 failed to import required common commands'
 
+            $openPathRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+            $escapedRoot = $openPathRoot.Replace("'", "''")
             $replay = @(
-                "`$openPathRoot = '$($openPathRoot.Replace("'", "''"))'"
-                foreach ($line in $importLines) { "$line 3>`$null 2>`$null" }
-                "([bool](Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue))"
+                "`$ErrorActionPreference = 'Stop'"
+                "`$ProgressPreference = 'SilentlyContinue'"
+                "`$WarningPreference = 'SilentlyContinue'"
+                "`$InformationPreference = 'SilentlyContinue'"
+                "`$openPathRoot = '$escapedRoot'"
+                "Import-Module (Join-Path `$openPathRoot 'lib\ScriptBootstrap.psm1') -Force"
+                "Initialize-OpenPathScriptSession -OpenPathRoot `$openPathRoot -Profile 'Cli' -ScriptName 'OpenPath.ps1-test' | Out-Null"
+                "([bool](Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue)) -and ([bool](Get-Command -Name Get-OpenPathConfig -ErrorAction SilentlyContinue))"
             ) -join "`n"
             $shell = (Get-Process -Id $PID).Path
             $output = @(& $shell -NoProfile -NonInteractive -Command $replay 2>$null)
@@ -455,8 +461,10 @@ Describe "Operational Command Script" {
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
-                '$BrowserModulePath = "$OpenPathRoot\lib\Browser.psm1"',
-                'Import-Module $BrowserModulePath -Force',
+                'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Force',
+                'Initialize-OpenPathScriptSession `',
+                "-Profile 'TokenRotation'",
+                "'Sync-OpenPathFirefoxNativeHostState'",
                 'Sync-OpenPathFirefoxNativeHostState -Config $config -ClearWhitelist | Out-Null',
                 'Failed to sync Firefox native host state after token rotation'
             )

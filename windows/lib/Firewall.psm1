@@ -46,5 +46,6 @@ Export-ModuleMember -Function @(
     'Test-FirewallActive',
     'Get-FirewallStatus',
     'Disable-OpenPathFirewall',
-    'Enable-OpenPathFirewall'
+    'Enable-OpenPathFirewall',
+    'Resolve-OpenPathEgressFloorRestrictedSid'
 )

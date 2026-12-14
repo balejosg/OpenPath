@@ -75,8 +75,18 @@ if (-not (Test-Path $RotateCompatPath)) {
     exit 1
 }
 
-Import-Module $CommonModulePath -Force
-Import-Module $BrowserModulePath -Force
+Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Force
+Initialize-OpenPathScriptSession `
+    -OpenPathRoot $OpenPathRoot `
+    -Profile 'TokenRotation' `
+    -RequiredCommands @(
+    'Get-OpenPathConfig',
+    'Set-OpenPathConfig',
+    'Set-OpenPathConfigValue',
+    'Get-OpenPathMachineName',
+    'Sync-OpenPathFirefoxNativeHostState'
+) `
+    -ScriptName 'Rotate-Token.ps1' | Out-Null
 . $RotateCompatPath
 
 $config = Get-OpenPathConfig

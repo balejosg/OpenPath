@@ -6,15 +6,15 @@ if (Test-Path (Join-Path $PSScriptRoot 'internal\WindowsRoot.ps1')) {
 }
 $script:OpenPathRoot = if (Get-Command -Name Resolve-OpenPathWindowsRoot -ErrorAction SilentlyContinue) { Resolve-OpenPathWindowsRoot } else { "C:\OpenPath" }
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction SilentlyContinue
-Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction SilentlyContinue
+Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction SilentlyContinue
 $runtimeModulePath = Join-Path $PSScriptRoot 'AppControl.WindowsRuntime.psm1'
 $transactionModulePath = Join-Path $PSScriptRoot 'AppControl.Transaction.psm1'
 if (-not (Test-Path -LiteralPath $runtimeModulePath -PathType Leaf) -or
     -not (Test-Path -LiteralPath $transactionModulePath -PathType Leaf)) {
     throw 'appcontrol_required_dependency_missing'
 }
-Import-Module $runtimeModulePath -Force -ErrorAction Stop
-Import-Module $transactionModulePath -Force -ErrorAction Stop
+Import-Module $runtimeModulePath -ErrorAction Stop
+Import-Module $transactionModulePath -ErrorAction Stop
 $postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
 if (-not (Test-Path -LiteralPath $postureLeafPath -PathType Leaf)) {
     throw 'appcontrol_required_dependency_missing'
@@ -3966,5 +3966,6 @@ Export-ModuleMember -Function @(
     'Remove-OpenPathNonAdminAppControl',
     'Get-OpenPathRestrictedGroupSid',
     'Sync-OpenPathRestrictedGroup',
-    'Remove-OpenPathRestrictedGroup'
+    'Remove-OpenPathRestrictedGroup',
+    'Get-OpenPathAppControlPendingRecovery'
 )

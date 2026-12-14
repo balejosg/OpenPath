@@ -3,7 +3,7 @@
 . (Join-Path $PSScriptRoot 'internal\WindowsRoot.ps1')
 $script:OpenPathRoot = Resolve-OpenPathWindowsRoot
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction SilentlyContinue
-Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
 
 $script:OpenPathFirefoxConfigMarker = '// OpenPath managed Firefox network hardening'
 

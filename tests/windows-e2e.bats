@@ -70,7 +70,7 @@ load 'test_helper'
     run grep -nF 'Invoke-OpenPathUpdateCycle -OpenPathRoot $OpenPathRoot' "$PROJECT_DIR/windows/scripts/Update-OpenPath.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF 'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Force' "$PROJECT_DIR/windows/lib/Update.Runtime.psm1"
+    run grep -nF 'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Global' "$PROJECT_DIR/windows/lib/Update.Runtime.psm1"
     [ "$status" -eq 0 ]
 
     run grep -nF 'Initialize-OpenPathScriptSession' "$PROJECT_DIR/windows/lib/Update.Runtime.psm1"
@@ -167,11 +167,14 @@ load 'test_helper'
     [ "$status" -ne 0 ]
 }
 
-@test "windows cli re-imports Common globally before self-update commands" {
-    run grep -nF 'Import-Module "$openPathRoot\lib\Common.psm1" -Force -Global' "$PROJECT_DIR/windows/OpenPath.ps1"
+@test "windows cli bootstraps the Cli profile through ScriptBootstrap before self-update commands" {
+    run grep -nF "Import-Module (Join-Path \$openPathRoot 'lib\ScriptBootstrap.psm1') -Force" "$PROJECT_DIR/windows/OpenPath.ps1"
     [ "$status" -eq 0 ]
 
-    run grep -nF 'OpenPath.ps1 failed to import required common commands' "$PROJECT_DIR/windows/OpenPath.ps1"
+    run grep -nF 'Initialize-OpenPathScriptSession `' "$PROJECT_DIR/windows/OpenPath.ps1"
+    [ "$status" -eq 0 ]
+
+    run grep -nF -- "-Profile 'Cli'" "$PROJECT_DIR/windows/OpenPath.ps1"
     [ "$status" -eq 0 ]
 
     run grep -nF "'Invoke-OpenPathAgentSelfUpdate'" "$PROJECT_DIR/windows/OpenPath.ps1"

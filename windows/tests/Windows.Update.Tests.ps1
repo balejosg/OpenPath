@@ -282,7 +282,7 @@ public static class OpenPathAbandonedMutexHolder {
             )
 
             Assert-ContentContainsAll -Content $runtimeContent -Needles @(
-                'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Force',
+                'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Global',
                 'Initialize-OpenPathScriptSession `',
                 '-OpenPathRoot $OpenPathRoot',
                 '-DependentModules @(''DNS'', ''Network'', ''Firewall'', ''Browser'', ''CaptivePortal'')',

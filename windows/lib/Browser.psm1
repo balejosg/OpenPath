@@ -5,15 +5,15 @@
 $script:OpenPathRoot = Resolve-OpenPathWindowsRoot
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\PolicyStore.psm1" -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxConfig.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.ReadinessFacts.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Diagnostics.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.EnforcementStatus.psm1" -Force -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxConfig.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.ReadinessFacts.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Diagnostics.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.EnforcementStatus.psm1" -ErrorAction Stop
 
 function Sync-OpenPathFirefoxNativeHostArtifacts {
     # delegates to the firefox native host module to copy staged native artifacts

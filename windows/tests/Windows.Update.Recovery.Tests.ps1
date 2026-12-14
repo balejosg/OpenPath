@@ -387,6 +387,8 @@ Export-ModuleMember -Function *
             foreach ($name in $modules.Keys) {
                 Set-Content -LiteralPath (Join-Path $lib $name) -Value $modules[$name] -Encoding ASCII
             }
+            $scriptBootstrapSource = Join-Path (Join-Path $script:WindowsRoot 'lib') 'ScriptBootstrap.psm1'
+            Copy-Item -LiteralPath $scriptBootstrapSource -Destination (Join-Path $lib 'ScriptBootstrap.psm1') -Force
             Set-Content -LiteralPath (Join-Path $internal 'Watchdog.Runtime.ps1') `
                 -Value @(
                 'function Invoke-OpenPathWatchdogChecks { }',

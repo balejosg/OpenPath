@@ -105,5 +105,6 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAgentUpdateFinalizationRetryDue',
     'Read-OpenPathAgentUpdateRecoveryState',
     'Test-OpenPathAgentUpdateRecoveryBlocked',
-    'Send-OpenPathAgentUpdateRecoveryReport'
+    'Send-OpenPathAgentUpdateRecoveryReport',
+    'Complete-OpenPathAgentUpdateFinalization'
 )

@@ -1,10 +1,10 @@
 # OpenPath Browser Enforcement Status Module for Windows
 
-Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\AppControl.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Firewall.psm1" -Force -ErrorAction SilentlyContinue
+Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.RequestReadiness.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\AppControl.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Firewall.psm1" -ErrorAction SilentlyContinue
 . (Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1')
 
 function Get-OpenPathBrowserStatusConfigValue {

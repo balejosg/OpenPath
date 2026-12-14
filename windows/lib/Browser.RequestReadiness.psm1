@@ -1,10 +1,10 @@
 # OpenPath browser request readiness facts for Windows
 
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.ReadinessFacts.psm1" -Force -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.ReadinessFacts.psm1" -ErrorAction Stop
 
 function Test-OpenPathBrowserRequestSetupReady {
     # returns true when the config contains a complete, valid request setup; delegates to the shared state projection

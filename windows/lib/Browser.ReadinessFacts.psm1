@@ -1,12 +1,12 @@
 # OpenPath browser request readiness fact collectors for Windows
 
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Common.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -Force -ErrorAction Stop
-Import-Module "$PSScriptRoot\AppControl.psm1" -Force -ErrorAction SilentlyContinue
+Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxPolicy.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.FirefoxNativeHost.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction Stop
+Import-Module "$PSScriptRoot\AppControl.psm1" -ErrorAction SilentlyContinue
 
 function Test-OpenPathFirefoxNativeHostRegistrationProof {
     <#

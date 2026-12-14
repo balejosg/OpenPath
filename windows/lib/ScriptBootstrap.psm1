@@ -1,6 +1,59 @@
 # OpenPath Script Bootstrap Module for Windows
 # Centralizes standalone script initialization for PowerShell entrypoints.
 
+$script:OpenPathCanonicalModuleOrder = @(
+    'PolicyStore',
+    'RequestSetup.State',
+    'DNS',
+    'Network',
+    'Services',
+    'Browser',
+    'CaptivePortal',
+    'AppControl',
+    'Firewall',
+    'Update.Runtime'
+)
+
+function Get-OpenPathCanonicalModuleOrder {
+    <#
+    .SYNOPSIS
+        Returns the canonical top-level module load order for OpenPath runtime scripts.
+    #>
+    [CmdletBinding()]
+    param()
+
+    return @($script:OpenPathCanonicalModuleOrder)
+}
+
+function Get-OpenPathScriptSessionProfile {
+    <#
+    .SYNOPSIS
+        Resolves the module list for a named standalone script session profile.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Profile
+    )
+
+    $profiles = @{
+        'Cli' = @('DNS', 'Services', 'Browser', 'CaptivePortal', 'AppControl', 'Firewall')
+        'Watchdog' = @('DNS', 'Network', 'Firewall', 'Browser', 'CaptivePortal', 'AppControl')
+        'Update' = @('DNS', 'Network', 'Firewall', 'Browser', 'CaptivePortal')
+        'CaptivePortalRecovery' = @('DNS', 'Firewall', 'CaptivePortal')
+        'Enrollment' = @('Browser')
+        'TokenRotation' = @('Browser')
+        'SseListener' = @()
+        'HealthGate' = @('DNS', 'Network', 'Services', 'Browser', 'CaptivePortal', 'AppControl', 'Firewall', 'Update.Runtime')
+    }
+
+    if (-not $profiles.ContainsKey($Profile)) {
+        throw "Unknown OpenPath script session profile: $Profile"
+    }
+
+    return @($profiles[$Profile])
+}
+
 function Initialize-OpenPathScriptSession {
     <#
     .SYNOPSIS
@@ -15,39 +68,57 @@ function Initialize-OpenPathScriptSession {
 
         [string[]]$RequiredCommands = @(),
 
-        [string]$ScriptName = 'OpenPath script'
+        [string]$ScriptName = 'OpenPath script',
+
+        [string]$Profile = ''
     )
 
     $orderedModules = @($DependentModules)
-    if ($orderedModules -contains 'Firewall') {
-        $orderedModules = @($orderedModules | Where-Object { $_ -ne 'Firewall' })
-        $insertAfter = -1
-        for ($index = 0; $index -lt $orderedModules.Count; $index++) {
-            if ($orderedModules[$index] -in @('Browser', 'CaptivePortal')) {
-                $insertAfter = $index
-            }
-        }
+    if (-not [string]::IsNullOrWhiteSpace($Profile)) {
+        $orderedModules = @($orderedModules) + @(Get-OpenPathScriptSessionProfile -Profile $Profile)
+    }
 
-        if ($insertAfter -lt 0 -or $insertAfter -ge ($orderedModules.Count - 1)) {
-            $orderedModules = @($orderedModules) + @('Firewall')
+    $uniqueModules = @()
+    $seenModules = @{}
+    foreach ($moduleName in @($orderedModules)) {
+        if (-not $moduleName) {
+            continue
         }
-        else {
-            $orderedModules = @($orderedModules[0..$insertAfter]) + @('Firewall') + @($orderedModules[($insertAfter + 1)..($orderedModules.Count - 1)])
+        $moduleKey = [string]$moduleName
+        if ($seenModules.ContainsKey($moduleKey)) {
+            continue
+        }
+        $seenModules[$moduleKey] = $true
+        $uniqueModules += $moduleKey
+    }
+
+    $canonicalModules = @()
+    foreach ($canonicalName in $script:OpenPathCanonicalModuleOrder) {
+        if ($seenModules.ContainsKey($canonicalName)) {
+            $canonicalModules += $canonicalName
+            $seenModules.Remove($canonicalName)
         }
     }
+    foreach ($moduleName in $uniqueModules) {
+        if ($seenModules.ContainsKey($moduleName)) {
+            $canonicalModules += $moduleName
+            $seenModules.Remove($moduleName)
+        }
+    }
+    $orderedModules = @($canonicalModules)
 
     foreach ($moduleName in @($orderedModules)) {
         if (-not $moduleName -or $moduleName -in @('Common', 'ScriptBootstrap')) {
             continue
         }
 
-        Import-Module (Join-Path $OpenPathRoot "lib\$moduleName.psm1") -Force -Global
+        Import-Module (Join-Path $OpenPathRoot "lib\$moduleName.psm1") -Force -Global -ErrorAction Stop
     }
 
     # Import Common globally after dependent modules so exported helpers stay
     # visible in standalone script sessions. Avoid -Force here: reloading
     # Common unloads modules that depend on it in the same session.
-    Import-Module (Join-Path $OpenPathRoot 'lib\Common.psm1') -Global
+    Import-Module (Join-Path $OpenPathRoot 'lib\Common.psm1') -Global -ErrorAction Stop
 
     $missingCommands = @(
         $RequiredCommands | Where-Object {
@@ -63,5 +134,7 @@ function Initialize-OpenPathScriptSession {
 }
 
 Export-ModuleMember -Function @(
-    'Initialize-OpenPathScriptSession'
+    'Initialize-OpenPathScriptSession',
+    'Get-OpenPathCanonicalModuleOrder',
+    'Get-OpenPathScriptSessionProfile'
 )

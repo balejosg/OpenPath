@@ -282,6 +282,7 @@ windows/scripts/Collect-WeduCaptivePortalDiagnostics.ps1|tests/wedu-captive-port
 windows/scripts/OpenPath-NativeHost.ps1|windows/tests/Windows.Tests.ps1
 windows/scripts/Test-DNSHealth.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/Update.Runtime.psm1|windows/tests/Windows.Tests.ps1
+windows/lib/ScriptBootstrap.psm1|windows/tests/Windows.ModuleContracts.Tests.ps1,windows/tests/Windows.Services.Tests.ps1
 windows/lib/internal/NativeHost.State.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/NativeHost.Protocol.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/NativeHost.Actions.ps1|windows/tests/Windows.Tests.ps1

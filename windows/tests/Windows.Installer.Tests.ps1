@@ -2976,6 +2976,10 @@ Describe "Uninstaller" {
 
     Context "Acrylic service removal" {
         BeforeAll {
+            if (-not (Get-Command -Name 'Stop-Service' -ErrorAction SilentlyContinue)) {
+                # non-Windows pwsh has no Stop-Service cmdlet; provide a mockable stub.
+                function global:Stop-Service { param([string]$Name, [switch]$Force) }
+            }
             $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($functionName in @('Invoke-OpenPathScDelete', 'Remove-OpenPathAcrylicService')) {

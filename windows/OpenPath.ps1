@@ -345,37 +345,22 @@ try {
     # Repair a tree left mid-update before any module is imported.
     try { & (Join-Path $openPathRoot 'scripts\Recover-OpenPathAgentUpdate.ps1') -OpenPathRoot $openPathRoot } catch { }
 
-    # Import dependent modules first, then re-import Common globally so its
-    # exported helpers remain visible across standalone CLI command execution.
-    Import-Module "$openPathRoot\lib\DNS.psm1" -Force
-    Import-Module "$openPathRoot\lib\Services.psm1" -Force
-    Import-Module "$openPathRoot\lib\Browser.psm1" -Force -Global
-    Import-Module "$openPathRoot\lib\Common.psm1" -Force -Global
-    . "$openPathRoot\lib\internal\Common.Redaction.ps1"
-    Import-Module "$openPathRoot\lib\AppControl.psm1" -Force -Global -ErrorAction Stop
-    # Status reads the captive-portal marker without closing an expired one, so
-    # the observer never changes DNS. CaptivePortal imports Common in its own
-    # scope; keep it ahead of the final Firewall import, which must stay last.
-    Import-Module "$openPathRoot\lib\CaptivePortal.psm1" -Force -Global -ErrorAction Stop
-    # Browser's enforcement-status module force-imports Firewall into its own
-    # scope, which unloads an earlier session import (status then reports the
-    # firewall inactive). Import it last, as ScriptBootstrap does.
-    Import-Module "$openPathRoot\lib\Firewall.psm1" -Force
-    . "$openPathRoot\lib\internal\Watchdog.Runtime.ps1"
+    Import-Module (Join-Path $openPathRoot 'lib\ScriptBootstrap.psm1') -Force
+    Initialize-OpenPathScriptSession `
+        -OpenPathRoot $openPathRoot `
+        -Profile 'Cli' `
+        -RequiredCommands @(
+            'Get-OpenPathConfig',
+            'Get-OpenPathMachineTokenFromWhitelistUrl',
+            'Invoke-OpenPathAgentSelfUpdate',
+            'Test-FirewallActive',
+            'Get-OpenPathNonAdminAppControlHealth',
+            'Test-OpenPathCaptivePortalModeActive'
+        ) `
+        -ScriptName 'OpenPath.ps1' | Out-Null
 
-    $requiredCommonCommands = @(
-        'Get-OpenPathConfig',
-        'Get-OpenPathMachineTokenFromWhitelistUrl',
-        'Invoke-OpenPathAgentSelfUpdate'
-    )
-    $missingCommonCommands = @(
-        $requiredCommonCommands | Where-Object {
-            -not (Get-Command -Name $_ -ErrorAction SilentlyContinue)
-        }
-    )
-    if ($missingCommonCommands.Count -gt 0) {
-        throw "OpenPath.ps1 failed to import required common commands: $($missingCommonCommands -join ', ')"
-    }
+    . "$openPathRoot\lib\internal\Common.Redaction.ps1"
+    . "$openPathRoot\lib\internal\Watchdog.Runtime.ps1"
 
     $scriptsPath = "$openPathRoot\scripts"
     $commandName = $Command.ToLowerInvariant()

@@ -1,6 +1,6 @@
 # OpenPath browser inventory for Windows
 
-Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -Force -ErrorAction Stop
+Import-Module "$PSScriptRoot\Browser.EnforcementDecision.psm1" -ErrorAction Stop
 $script:OpenPathBrowserInventoryDiscoveryErrors = @()
 
 function Get-OpenPathBrowserInventoryUninstallEntries {
