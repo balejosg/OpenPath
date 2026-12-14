@@ -325,6 +325,59 @@ function Start-OpenPathUninstallAcrylic {
     }
 }
 
+function Invoke-OpenPathScDelete {
+    # sc.exe delete wrapped in a function so the uninstaller tests can mock the native
+    # call, and so its stderr never becomes a terminating error while the uninstaller
+    # runs with $ErrorActionPreference = 'Stop'.
+    param([Parameter(Mandatory = $true)][string]$ServiceName)
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = @(& sc.exe delete $ServiceName 2>&1) |
+            ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ }
+        return [pscustomobject]@{
+            ExitCode = [int]$LASTEXITCODE
+            Output = (@($output) -join ' ')
+        }
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+}
+
+function Remove-OpenPathAcrylicService {
+    # Removes the Acrylic service registration without its blocking /UNINSTALL helper.
+    # AcrylicService.exe /UNINSTALL only unregisters the service from the SCM, but it can
+    # stay alive until the caller's timeout (the uninstaller used to wait 120 s and then
+    # delete the service with sc.exe anyway). Stop the service, terminate a lingering
+    # AcrylicService.exe under a short bound, and delete the registration directly.
+    # 1060 (service does not exist) and 1072 (marked for deletion) are success: another
+    # removal or the SCM already retired it.
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$ServiceName)
+
+    Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+    $stopDeadline = (Get-Date).AddSeconds(5)
+    do {
+        $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if (-not $service -or [string]$service.Status -eq 'Stopped') { break }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $stopDeadline)
+    if ($service -and [string]$service.Status -ne 'Stopped') {
+        Stop-Process -Name 'AcrylicService' -Force -ErrorAction SilentlyContinue
+    }
+
+    $delete = Invoke-OpenPathScDelete -ServiceName $ServiceName
+    $success = $delete.ExitCode -in @(0, 1060, 1072)
+    return [pscustomobject]@{
+        Success = [bool]$success
+        ExitCode = [int]$delete.ExitCode
+        Detail = $(if ($success) { '' } else { "sc.exe delete $ServiceName exited with $($delete.ExitCode): $($delete.Output)" })
+    }
+}
+
 function Read-OpenPathUninstallConfig {
     # The agent's config.json, or $null when it is missing or unreadable.
     $configPath = Join-Path $OpenPathRoot 'data\config.json'
@@ -1401,32 +1454,19 @@ if ($openNetworkFailures.Count -gt 0) {
     }
 }
 elseif ($acrylicService) {
-    Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
-    
     if (-not $KeepAcrylic) {
-        # Uninstall Acrylic service
-        $acrylicPath = "${env:ProgramFiles(x86)}\Acrylic DNS Proxy"
-        if (Test-Path "$acrylicPath\AcrylicService.exe") {
-            # AcrylicService.exe /UNINSTALL can block indefinitely (for example when
-            # its service or driver is still in use). Bound the wait, terminate the
-            # helper, and rely on the sc.exe service deletion below so the
-            # standalone uninstall never hangs.
-            $acrylicUninstall = Start-Process -FilePath "$acrylicPath\AcrylicService.exe" -ArgumentList '/UNINSTALL' -PassThru -WindowStyle Hidden -ErrorAction SilentlyContinue
-            if ($acrylicUninstall) {
-                if (-not $acrylicUninstall.WaitForExit(120000)) {
-                    Write-Host "  Acrylic uninstaller did not exit within 120s; terminating it" -ForegroundColor Yellow
-                    try { $acrylicUninstall.Kill() } catch {}
-                }
-                try { $acrylicUninstall.Dispose() } catch {}
-            }
+        # Do not invoke AcrylicService.exe /UNINSTALL: it only unregisters the SCM
+        # service and can block for minutes; remove the registration directly.
+        $acrylicRemoval = Remove-OpenPathAcrylicService -ServiceName $acrylicService.Name
+        if ($acrylicRemoval.Success) {
+            Write-Host "  Acrylic stopped and uninstalled" -ForegroundColor Green
         }
-        $remainingAcrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
-        if ($remainingAcrylicService) {
-            & sc.exe delete AcrylicDNSProxySvc 2>$null | Out-Null
+        else {
+            Write-Host "  Acrylic service could not be deleted: $($acrylicRemoval.Detail)" -ForegroundColor Yellow
         }
-        Write-Host "  Acrylic stopped and uninstalled" -ForegroundColor Green
     }
     else {
+        Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
         Write-Host "  Acrylic stopped (kept installed)" -ForegroundColor Green
     }
 }

@@ -2974,6 +2974,55 @@ Describe "Uninstaller" {
         }
     }
 
+    Context "Acrylic service removal" {
+        BeforeAll {
+            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
+            foreach ($functionName in @('Invoke-OpenPathScDelete', 'Remove-OpenPathAcrylicService')) {
+                $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $functionName }, $true) | Select-Object -First 1
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+        }
+
+        It "Deletes the Acrylic service without waiting for the /UNINSTALL helper" {
+            $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $content = Get-Content $scriptPath -Raw
+
+            Assert-ContentContainsAll -Content $content -Needles @(
+                'function Remove-OpenPathAcrylicService',
+                '& sc.exe delete $ServiceName',
+                '$delete.ExitCode -in @(0, 1060, 1072)'
+            )
+            $content | Should -Not -Match "-ArgumentList\s+'/UNINSTALL'"
+            $content | Should -Not -Match 'Start-Process -FilePath .*AcrylicService'
+            $content | Should -Not -Match 'WaitForExit\(120000\)'
+        }
+
+        It "Stops the service and treats an already-removed service as success" {
+            Mock Get-Service { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Stopped' } }
+            Mock Stop-Service { }
+            Mock Invoke-OpenPathScDelete { [pscustomobject]@{ ExitCode = 1060; Output = '' } }
+
+            $result = Remove-OpenPathAcrylicService -ServiceName 'AcrylicDNSProxySvc'
+
+            $result.Success | Should -BeTrue
+            $result.ExitCode | Should -Be 1060
+            Should -Invoke Stop-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'AcrylicDNSProxySvc' }
+            Should -Invoke Invoke-OpenPathScDelete -Times 1 -Exactly -ParameterFilter { $ServiceName -eq 'AcrylicDNSProxySvc' }
+        }
+
+        It "Reports an unexpected service deletion failure" {
+            Mock Get-Service { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Stopped' } }
+            Mock Stop-Service { }
+            Mock Invoke-OpenPathScDelete { [pscustomobject]@{ ExitCode = 5; Output = 'Access is denied.' } }
+
+            $result = Remove-OpenPathAcrylicService -ServiceName 'AcrylicDNSProxySvc'
+
+            $result.Success | Should -BeFalse
+            $result.Detail | Should -Match 'Access is denied'
+        }
+    }
+
     Context "Firefox native host cleanup" {
         It "Removes Firefox native messaging registry entries and staged host artifacts" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
