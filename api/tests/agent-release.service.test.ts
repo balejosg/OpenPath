@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import {
   computeAgentBuild,
   getActiveAgentRelease,
+  getActiveCanaryFirefoxXpi,
   getAgentReleaseFile,
   listAgentRingHostnames,
   publishAgentRelease,
@@ -859,5 +860,74 @@ await describe('canary agent releases', { concurrency: false }, async () => {
     const unknownMachine = await setMachineAgentRing('pc-ghost', 'stable', repository);
     assert.equal(unknownMachine.ok, false);
     assert.equal(unknownMachine.error.code, 'NOT_FOUND');
+  });
+
+  await describe('active canary Firefox extension', async () => {
+    const extensionId = 'openpath-block-monitor@openpath';
+    const metadataPath = 'browser-extension/firefox-release/metadata.json';
+    const xpiPath = 'browser-extension/firefox-release/openpath-firefox-extension.xpi';
+    const xpi = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+
+    async function publish(entries: Record<string, string | Buffer>): Promise<FakeRepository> {
+      const repository = new FakeRepository();
+      const files = Object.entries(entries).map(([path, body]) => {
+        const content = Buffer.from(body);
+        return {
+          path,
+          content,
+          sha256: createHash('sha256').update(content).digest('hex'),
+          size: content.length,
+        };
+      });
+      await repository.publishRelease(
+        { build: 'a'.repeat(64), ring: 'canary', sourceSha: SOURCE_SHA, signature: 'signature' },
+        files,
+        {
+          content: Buffer.from('zip'),
+          sha256: 'b'.repeat(64),
+          size: 3,
+          fileCount: 1,
+          signature: null,
+        }
+      );
+      return repository;
+    }
+
+    const metadata = JSON.stringify({ extensionId, version: '2.1.2.5' });
+
+    await test('returns the exact signed bytes for the version of the active canary', async () => {
+      const repository = await publish({ [metadataPath]: metadata, [xpiPath]: xpi });
+      assert.deepEqual(await getActiveCanaryFirefoxXpi('2.1.2.5', extensionId, repository), xpi);
+    });
+
+    await test('returns nothing for another version', async () => {
+      const repository = await publish({ [metadataPath]: metadata, [xpiPath]: xpi });
+      assert.equal(await getActiveCanaryFirefoxXpi('2.1.2.6', extensionId, repository), null);
+    });
+
+    await test('returns nothing without an active canary', async () => {
+      const repository = await publish({ [metadataPath]: metadata, [xpiPath]: xpi });
+      await repository.retireRelease('a'.repeat(64));
+      assert.equal(await getActiveCanaryFirefoxXpi('2.1.2.5', extensionId, repository), null);
+    });
+
+    for (const [name, entries] of [
+      ['the XPI is missing', { [metadataPath]: metadata }],
+      ['the metadata is missing', { [xpiPath]: xpi }],
+      ['the metadata is not JSON', { [metadataPath]: '{', [xpiPath]: xpi }],
+      ['the metadata is null', { [metadataPath]: 'null', [xpiPath]: xpi }],
+      [
+        'the extension id differs',
+        {
+          [metadataPath]: JSON.stringify({ extensionId: 'x@y', version: '2.1.2.5' }),
+          [xpiPath]: xpi,
+        },
+      ],
+    ] as [string, Record<string, string | Buffer>][]) {
+      await test(`returns nothing when ${name}`, async () => {
+        const repository = await publish(entries);
+        assert.equal(await getActiveCanaryFirefoxXpi('2.1.2.5', extensionId, repository), null);
+      });
+    }
   });
 });

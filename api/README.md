@@ -68,7 +68,7 @@ Current REST endpoints include:
 - enrollment/bootstrap: `/api/enroll/:classroomId`, `/api/enroll/:classroomId/ticket`, `/api/enroll/:classroomId/windows.ps1`
 - agent delivery: `/api/agent/windows/bootstrap/manifest`, `/api/agent/windows/manifest`, `/api/agent/linux/manifest`, `/api/agent/linux/packages/:version`
 - machine whitelist delivery: `/w/whitelist.txt`, `/w/:machineToken/whitelist.txt`
-- extension delivery: `/api/extensions/firefox/openpath.xpi`
+- extension delivery: `/api/extensions/firefox/openpath.xpi` (with `?openpath_version=`, the exact version of the active canary release is served from that release; any other request gets the deployed XPI)
 - exports: `/export/:name.txt`
 - Swagger/OpenAPI: `/api-docs`, `/api-docs.json`
 

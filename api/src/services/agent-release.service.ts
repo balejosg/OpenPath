@@ -31,6 +31,7 @@ import {
   verifyAgentReleaseBundleSignature,
   verifyAgentReleaseSignature,
 } from '../lib/agent-release-signature.js';
+import { logger } from '../lib/logger.js';
 import { buildStoredZip } from '../lib/server-asset-windows.js';
 
 export type AgentRing = 'stable' | 'canary';
@@ -145,6 +146,8 @@ export type AgentReleaseResult<T> = { ok: true; data: T } | { ok: false; error: 
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const SOURCE_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
+const FIREFOX_RELEASE_METADATA_PATH = 'browser-extension/firefox-release/metadata.json';
+const FIREFOX_RELEASE_XPI_PATH = 'browser-extension/firefox-release/openpath-firefox-extension.xpi';
 
 function normalizeReleasePath(value: string): string | null {
   const normalized = value.trim().replaceAll('\\', '/');
@@ -713,4 +716,52 @@ export async function getAgentReleaseBundle(
     return { ok: false, error: { code: 'NOT_FOUND', message: 'bundle not found in the release' } };
   }
   return { ok: true, data: record };
+}
+
+function parseFirefoxReleaseMetadata(
+  content: Buffer
+): { extensionId?: unknown; version?: unknown } | null {
+  try {
+    const parsed: unknown = JSON.parse(content.toString('utf8'));
+    return typeof parsed === 'object' && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The signed XPI published with the active canary, only when it is exactly the
+ * requested version of the expected extension. Retired canaries are never served.
+ */
+export async function getActiveCanaryFirefoxXpi(
+  version: string,
+  extensionId: string,
+  repository: AgentReleaseRepository = agentReleaseRepository
+): Promise<Buffer | null> {
+  const release = await repository.getActiveRelease('canary');
+  if (!release) {
+    return null;
+  }
+
+  const metadataFile = await repository.getReleaseFile(
+    release.build,
+    FIREFOX_RELEASE_METADATA_PATH
+  );
+  const metadata = metadataFile ? parseFirefoxReleaseMetadata(metadataFile.content) : null;
+  if (metadata?.extensionId !== extensionId) {
+    logger.warn('The active canary has no usable Firefox extension metadata', {
+      build: release.build,
+    });
+    return null;
+  }
+  if (metadata.version !== version) {
+    return null;
+  }
+
+  const xpi = await repository.getReleaseFile(release.build, FIREFOX_RELEASE_XPI_PATH);
+  if (!xpi) {
+    logger.warn('The active canary has no Firefox extension package', { build: release.build });
+    return null;
+  }
+  return xpi.content;
 }
