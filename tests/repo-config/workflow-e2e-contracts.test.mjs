@@ -115,6 +115,16 @@ test('setup-node reuses installed dependencies only on the persistent Windows ru
     'false',
     'setup-node should keep the installed-dependency reuse opt-in for hosted runners'
   );
+  const upstreamSetupNode = requireStep(
+    setupNodeAction,
+    (step) => typeof step?.uses === 'string' && step.uses.startsWith('actions/setup-node@'),
+    'setup-node should invoke actions/setup-node'
+  );
+  assert.equal(
+    upstreamSetupNode.with?.cache,
+    "${{ inputs.reuse-installed-deps != 'true' && 'npm' || '' }}",
+    'setup-node should skip the GitHub Actions npm cache restore on the reuse path while hosted jobs keep it'
+  );
 
   const installStep = requireStep(
     setupNodeAction,

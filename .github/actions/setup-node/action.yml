@@ -34,7 +34,11 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
-        cache: 'npm'
+        # When the persistent runner reuses node_modules, restoring the ~690 MB
+        # GitHub Actions npm cache only to skip npm ci is slower (~120 s) than
+        # the reuse check; the runner keeps its own local npm cache for lockfile
+        # changes. Hosted jobs keep the npm cache unchanged.
+        cache: ${{ inputs.reuse-installed-deps != 'true' && 'npm' || '' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     - name: Restore Playwright browser cache
