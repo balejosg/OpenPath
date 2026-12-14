@@ -80,8 +80,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Install Node dependencies
-        run: npm ci
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
 
       - name: Build Firefox extension artifacts
         run: |
@@ -243,13 +243,12 @@ jobs:
 
   policy-converter-contrast:
     name: PolicyConverter ${{ matrix.mode }} contrast
-    needs: [windows-offline-template, windows-personalized-http-e2e, windows-desktop-survival]
-    if: ${{ needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' && needs.windows-desktop-survival.result == 'success' }}
+    needs: [windows-offline-template, windows-personalized-http-e2e]
+    if: ${{ needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         mode: [Untouched, Started]
 
@@ -386,8 +385,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Install Node dependencies
-        run: npm ci
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
 
       - name: Build shared workspace
         run: npm run build --workspace=@openpath/shared

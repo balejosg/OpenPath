@@ -465,6 +465,23 @@ test('release scripts workflow builds the offline NSIS template on a pinned Wind
   }
 });
 
+test('release scripts Windows installer jobs reuse setup-node npm caching', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+
+  for (const jobId of ['windows-offline-template', 'windows-personalized-http-e2e']) {
+    const job = getJob(workflow, jobId, 'release-scripts.yml');
+    assert.ok(
+      getSteps(job).some((step) => step?.uses === './.github/actions/setup-node'),
+      `${jobId} should use ./.github/actions/setup-node for npm caching`
+    );
+    assert.equal(
+      getSteps(job).some((step) => String(step?.run ?? '').trim() === 'npm ci'),
+      false,
+      `${jobId} should not run an uncached npm ci directly`
+    );
+  }
+});
+
 test('release scripts workflow publishes template assets while retaining the Windows zip', () => {
   const releaseWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
   const releaseJob = getJob(releaseWorkflow, 'release', 'release-scripts.yml');
@@ -647,7 +664,9 @@ test('promotion contract publication requires the canonical same-SHA Windows rel
   for (const requiredJob of [
     'windows-offline-template',
     'policy-converter-contrast',
+    'policy-converter-contrast-bundle',
     'windows-personalized-http-e2e',
+    'windows-desktop-survival',
     'release',
   ]) {
     assert.ok(
@@ -673,6 +692,7 @@ test('promotion contract publication requires the canonical same-SHA Windows rel
   for (const requiredJob of [
     'windows-offline-template',
     'policy-converter-contrast',
+    'policy-converter-contrast-bundle',
     'windows-personalized-http-e2e',
     'windows-desktop-survival',
   ]) {

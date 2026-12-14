@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { getJob, getJobNeeds, readWorkflow } from './helpers/workflow-yaml.mjs';
 import { readText } from './support.mjs';
 
 function extractFunctionBody(text, functionName) {
@@ -1116,8 +1117,10 @@ test('release template workflow prepares signed Firefox artifacts through the ca
   );
 });
 
-test('release workflow gates on a serialized PolicyConverter contrast over identical payload bytes', () => {
+test('release workflow gates on a PolicyConverter contrast over identical payload bytes', () => {
   const workflow = readText('.github/workflows/release-scripts.yml');
+  const parsedWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const contrastJob = getJob(parsedWorkflow, 'policy-converter-contrast', 'release-scripts.yml');
   const validate = workflow.indexOf('Validate personalized trailer with PowerShell');
   const diagnosticUpload = workflow.indexOf('Upload PolicyConverter contrast inputs');
 
@@ -1129,13 +1132,35 @@ test('release workflow gates on a serialized PolicyConverter contrast over ident
   );
   assert.match(workflow, /probePayloadSha256/);
   assert.match(workflow, /executableSha256/);
-  assert.match(workflow, /policy-converter-contrast:[\s\S]*needs: windows-offline-template/);
+  assert.deepEqual(
+    getJobNeeds(contrastJob),
+    ['windows-offline-template', 'windows-personalized-http-e2e'],
+    'contrast must not wait for windows-desktop-survival'
+  );
+  assert.match(
+    String(contrastJob.if ?? ''),
+    /needs\.windows-offline-template\.result == 'success'[\s\S]*needs\.windows-personalized-http-e2e\.result == 'success'/
+  );
+  assert.doesNotMatch(
+    String(contrastJob.if ?? ''),
+    /windows-desktop-survival/,
+    'contrast must run alongside desktop survival, not after it'
+  );
   assert.match(workflow, /matrix:[\s\S]*mode: \[Untouched, Started\]/);
   assert.match(
     workflow,
     /-SuiteKind PolicyConverterContrast[\s\S]*-PolicyConverterMode '\$\{\{ matrix\.mode \}\}'/
   );
-  assert.match(workflow, /fail-fast: false[\s\S]*max-parallel: 1/);
+  assert.equal(
+    contrastJob.strategy?.['fail-fast'],
+    false,
+    'one contrast mode failure must not cancel the other mode'
+  );
+  assert.equal(
+    Object.hasOwn(contrastJob.strategy ?? {}, 'max-parallel'),
+    false,
+    'both contrast modes must run in parallel on independent hosted Windows VMs'
+  );
   assert.doesNotMatch(
     workflow,
     /continue-on-error:\s*true/,
@@ -1172,7 +1197,9 @@ test('canonical Windows release gate runs fail-closed for skipped jobs and missi
   for (const job of [
     'windows-offline-template',
     'policy-converter-contrast',
+    'policy-converter-contrast-bundle',
     'windows-personalized-http-e2e',
+    'windows-desktop-survival',
     'release',
   ]) {
     assert.match(gate, new RegExp(`needs\\.${job}\\.result \\}\\}" != "success"`));
