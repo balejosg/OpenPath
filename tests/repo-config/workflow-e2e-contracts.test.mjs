@@ -125,6 +125,11 @@ test('setup-node reuses installed dependencies only on the persistent Windows ru
     "${{ inputs.reuse-installed-deps != 'true' && 'npm' || '' }}",
     'setup-node should skip the GitHub Actions npm cache restore on the reuse path while hosted jobs keep it'
   );
+  assert.equal(
+    upstreamSetupNode.with?.['package-manager-cache'],
+    "${{ inputs.reuse-installed-deps != 'true' }}",
+    'setup-node should also disable setup-node v6 auto package-manager caching on the reuse path'
+  );
 
   const installStep = requireStep(
     setupNodeAction,
