@@ -508,13 +508,22 @@ test('required Windows CI runs Pester in an untracked child host without success
     'the isolated Pester runner should exclude local-only Windows aggregator suites from the CI Pester path set'
   );
   assert.ok(
-    windowsPesterShardPlan.includes("$heavySuiteName = 'Windows.AppControl.Tests.ps1'") &&
+    windowsPesterShardPlan.includes("$script:HeavySuiteName = 'Windows.AppControl.Tests.ps1'") &&
       windowsPesterShardPlan.includes('$remainingSuitePaths') &&
       windowsPesterShardPlan.includes('$heavyPartitionTags') &&
+      windowsPesterShardPlan.includes('$script:MeasuredSuiteWeightSeconds') &&
+      windowsPesterShardPlan.includes('$script:MeasuredPartitionWeightSeconds') &&
+      windowsPesterShardPlan.includes('Get-WindowsPesterLongestProcessingTimePlan') &&
       windowsPesterShardPlan.includes('AppControlShardA1') &&
       windowsPesterShardPlan.includes('AppControlShardB2') &&
       windowsPesterShardPlan.includes('needs at least'),
-    'the Windows Pester shard plan should reserve the measured four-way AppControl split and fail closed below six shards'
+    'the Windows Pester shard plan should reserve the measured four-way AppControl split, keep measured weights for the hosted LPT plan, and fail closed below six shards'
+  );
+  assert.ok(
+    windowsPesterRunner.includes('ExtraSuitePaths') &&
+      windowsPesterRunner.includes('$unitTag = [string]$unit.Tag') &&
+      windowsPesterRunner.includes("Add('-Tag'); [void]$startInfo.ArgumentList.Add($unitTag)"),
+    'the isolated Pester runner should execute a tagged AppControl partition and the untagged extra suites of the same hosted shard'
   );
   assert.ok(
     windowsPesterRunner.includes('Import-Module (Join-Path $PSScriptRoot') &&

@@ -414,6 +414,43 @@ The same change removes about 150 s of waiting from four tests:
 `Windows.FirstVisitLane` waited out a 45 s measurement that asserted nothing, and
 `Windows.Common.Mocked` sent DNS probes without a mock (24 s).
 
+## Hosted Pester shard rebalance with measured weights (2026-12-14)
+
+Eight shards did not fix the spread on their own. Round-robin over the 74
+non-AppControl leaf suites still put the heaviest files in the same shard while
+shards 1-4 finished their AppControl partition early. Per-shard wall clock from
+the `windows-hosted-pester-progress-*.json` artifacts of the last two green
+hosted runs:
+
+| Run           | SHA        | Shards 1-4 (AppControl) | Shards 5-8 (remainder)    |
+| ------------- | ---------- | ----------------------- | ------------------------- |
+| `49251684621` | `cce776fb` | `50 / 40 / 43 / 54 s`   | `422 / 282 / 240 / 212 s` |
+| `49256022353` | `dce4b694` | `68 / 71 / 41 / 62 s`   | `440 / 244 / 202 / 233 s` |
+
+Worst measured suites, same two artifacts: `Windows.Decommission` 139 s,
+`Windows.Update` 130 s, `Windows.Watchdog` 90 s, `Windows.Installer` 81 s,
+`Windows.Update.Recovery` 71 s, `Windows.BrowserBoundaryProbe` 55 s,
+`Windows.NativeHostParityProducers` 49 s. Everything else measured under 45 s.
+
+Change: `WindowsPesterShardPlan.psm1` keeps the measured six-shard split for the
+self-hosted lane and, for seven or more shards, schedules the same leaf suites
+with Longest Processing Time first over a static table of those measured seconds
+(default 5 s for a suite that is not measured yet, file name as tie-break). The
+four AppControl partitions seed shards 1-4, so a hosted shard can run one tagged
+partition and then a few untagged suites; the isolated runner now executes those
+as separate runs and merges their NUnit XML into the shard result, keeping the
+2,737-test total unchanged. Replaying both artifacts through the new plan puts
+every hosted shard at about `181`-`186 s` of measured work (the weights are the
+worst case of the two runs, so the real run should be lower).
+
+The plan is still deterministic and fail-closed: shard counts of two to five
+throw, both a missing and a duplicated leaf suite fail the plan test, and the
+four partition tags appear exactly once each.
+
+Follow-up: measure the next ten Windows pushes. The change failed if the hosted
+`Windows Agent Tests (Pester, hosted)` job stays above 4 min at p90 or if any
+shard reports a different test total.
+
 ## Remaining Optimization Questions
 
 - Measure sustained queue pressure with the hosted Windows gate before adding

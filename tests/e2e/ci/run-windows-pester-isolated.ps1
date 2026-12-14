@@ -371,13 +371,35 @@ function Invoke-WindowsPesterSuite {
     }
 
     $plan = Get-WindowsPesterShardPlan -AllSuitePaths $allSuitePaths -ShardIndex $ShardIndex -ShardCount $ShardCount
-    $suitePaths = @($plan.SuitePaths)
+
+    # A hosted LPT shard can run one tagged AppControl partition and then a set
+    # of untagged leaf suites, so every unit carries its own tag filter. The
+    # six-shard self-hosted plan keeps one tag (or none) for the whole shard.
+    $units = New-Object System.Collections.ArrayList
+    $taggedSuitePaths = @($plan.SuitePaths)
+    if ($plan.Tag) {
+        if ($taggedSuitePaths.Count -ne 1) {
+            throw "A tagged Pester shard must select exactly one suite; selected $($taggedSuitePaths.Count)."
+        }
+        [void]$units.Add([pscustomobject]@{ Path = $taggedSuitePaths[0]; Tag = [string]$plan.Tag })
+    }
+    else {
+        foreach ($path in $taggedSuitePaths) {
+            [void]$units.Add([pscustomobject]@{ Path = $path; Tag = '' })
+        }
+    }
+    foreach ($path in @($plan.ExtraSuitePaths)) {
+        [void]$units.Add([pscustomobject]@{ Path = $path; Tag = '' })
+    }
+    if ($units.Count -eq 0) {
+        throw "Pester shard $ShardIndex of $ShardCount selected no test files."
+    }
 
     $shardFilter = ''
     if ($plan.Tag) { $shardFilter = " (filter: Tag=$($plan.Tag))" }
     elseif ($plan.ExcludeTag) { $shardFilter = " (filter: ExcludeTag=$($plan.ExcludeTag))" }
 
-    Write-Host ("Running Windows Pester shard {0}/{1}: {2}/{3} files{4}" -f $ShardIndex, $ShardCount, $suitePaths.Count, $allSuitePaths.Count, $shardFilter)
+    Write-Host ("Running Windows Pester shard {0}/{1}: {2} run(s) from {3} discovered files{4}" -f $ShardIndex, $ShardCount, $units.Count, $allSuitePaths.Count, $shardFilter)
 
     $progress = [ordered]@{
         schemaVersion       = 1
@@ -387,9 +409,10 @@ function Invoke-WindowsPesterSuite {
         updatedAt           = ''
         fileTimeoutSeconds  = $FileTimeoutSeconds
         totalBudgetSeconds  = $TimeoutSeconds
+        estimatedSeconds    = [int]$plan.EstimatedSeconds
         files               = @()
     }
-    $perFileAuto = [int][Math]::Max(240, 3 * ($TimeoutSeconds / [Math]::Max(1, $suitePaths.Count)))
+    $perFileAuto = [int][Math]::Max(240, 3 * ($TimeoutSeconds / [Math]::Max(1, $units.Count)))
     $scriptPath = $PSCommandPath
     $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
     $progressPartsRoot = Join-Path ([IO.Path]::GetTempPath()) ("openpath-pester-parts-" + [guid]::NewGuid().ToString('N'))
@@ -412,7 +435,9 @@ function Invoke-WindowsPesterSuite {
         return "<child stream did not close within $TimeoutMilliseconds ms>"
     }
 
-    foreach ($file in $suitePaths) {
+    foreach ($unit in $units) {
+        $file = $unit.Path
+        $unitTag = [string]$unit.Tag
         $leaf = Split-Path $file -Leaf
         $remaining = $TimeoutSeconds - [int]$watch.Elapsed.TotalSeconds
         $effectiveTimeout = if ($FileTimeoutSeconds -gt 0) { $FileTimeoutSeconds } else { $perFileAuto }
@@ -420,6 +445,7 @@ function Invoke-WindowsPesterSuite {
         $fileProgress = [ordered]@{
             file             = $leaf
             path             = $file
+            tag              = $unitTag
             status           = 'running'
             startedAt        = [DateTime]::UtcNow.ToString('o')
             elapsedMs        = -1
@@ -454,8 +480,8 @@ function Invoke-WindowsPesterSuite {
         foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-Child', '-SuiteFile', $file, '-RepoRoot', $RepoRoot, '-ResultsPath', $partXml, '-ShardIndex', [string]$ShardIndex, '-ShardCount', [string]$ShardCount)) {
             [void]$startInfo.ArgumentList.Add($argument)
         }
-        if ($plan.Tag) { [void]$startInfo.ArgumentList.Add('-Tag'); [void]$startInfo.ArgumentList.Add([string]$plan.Tag) }
-        if ($plan.ExcludeTag) { [void]$startInfo.ArgumentList.Add('-ExcludeTag'); [void]$startInfo.ArgumentList.Add([string]$plan.ExcludeTag) }
+        if ($unitTag) { [void]$startInfo.ArgumentList.Add('-Tag'); [void]$startInfo.ArgumentList.Add($unitTag) }
+        elseif ($plan.ExcludeTag) { [void]$startInfo.ArgumentList.Add('-ExcludeTag'); [void]$startInfo.ArgumentList.Add([string]$plan.ExcludeTag) }
         $null = $startInfo.Environment.Remove('RUNNER_TRACKING_ID')
 
         $process = [System.Diagnostics.Process]::Start($startInfo)
