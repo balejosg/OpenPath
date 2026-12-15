@@ -59,7 +59,8 @@ function New-NativeHostParityFixture {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
-        [Parameter(Mandatory = $true)][string]$Root
+        [Parameter(Mandatory = $true)][string]$Root,
+        [switch]$IncludeLoopbackRule
     )
 
     $native = Join-Path $Root 'browser-extension\firefox\native'
@@ -89,17 +90,23 @@ function New-NativeHostParityFixture {
     }
     [IO.File]::WriteAllText((Join-Path $native 'native-state.json'), ($state | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
 
-    $whitelist = @(
+    $whitelistLines = @(
         '## WHITELIST',
         'anchor1.parity.invalid',
-        'depwhitelisted.parity.invalid',
+        'depwhitelisted.parity.invalid'
+    )
+    if ($IncludeLoopbackRule) {
+        $whitelistLines += 'localhost'
+    }
+    $whitelistLines += @(
         '## BLOCKED-SUBDOMAINS',
         'blocked9.parity.invalid',
         '## BLOCKED-PATHS',
         'anchor1.parity.invalid/blocked',
         '## ALLOWED-PATHS',
         'anchor1.parity.invalid/allowed'
-    ) -join "`r`n"
+    )
+    $whitelist = $whitelistLines -join "`r`n"
     [IO.File]::WriteAllText((Join-Path $native 'whitelist.txt'), $whitelist + "`r`n", [Text.UTF8Encoding]::new($false))
 
     $config = [ordered]@{

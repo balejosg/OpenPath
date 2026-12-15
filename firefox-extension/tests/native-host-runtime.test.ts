@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -234,10 +235,78 @@ void test('linux native host classifies every host in the shared loopback fixtur
   );
 });
 
-void test('linux native host never reports loopback hosts as blocked', () => {
+void test('linux native host applies the localhost rule to the shared loopback fixture', () => {
+  const fixturePath = new URL('../../tests/contracts/loopback-hosts.json', import.meta.url);
+  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+    host: string;
+    loopback: boolean;
+  }[];
+  const nativeHostFixture = fixture.filter((entry) => !entry.host.startsWith('['));
+  const domains = nativeHostFixture.map((entry) => entry.host);
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-'));
   const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  const env = {
+    ...process.env,
+    OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+    OPENPATH_WHITELIST_CMD: join(runtimeDir, 'missing-whitelist-command'),
+    OPENPATH_WHITELIST_FILE: whitelistPath,
+    XDG_DATA_HOME: runtimeDir,
+  };
+
   writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n', 'utf8');
+  const withoutRule = runNativeHostCheck(env, domains) as {
+    results?: {
+      domain?: string;
+      policy_decision?: string;
+      policy_reason?: string;
+      in_whitelist?: boolean;
+      resolves?: boolean;
+      resolved_ip?: unknown;
+    }[];
+  };
+  assert.deepStrictEqual(
+    (withoutRule.results ?? []).map((result) => [result.policy_decision, result.policy_reason]),
+    nativeHostFixture.map((entry) => [
+      'blocked',
+      entry.loopback ? 'loopback-not-allowed' : 'default-deny',
+    ])
+  );
+  for (const result of withoutRule.results ?? []) {
+    assert.equal(result.in_whitelist, false, result.domain);
+    assert.equal(result.resolves, false, result.domain);
+    assert.equal(result.resolved_ip, null, result.domain);
+  }
+
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n LOCALHOST. \n', 'utf8');
+  const withRule = runNativeHostCheck(env, domains) as {
+    results?: {
+      domain?: string;
+      policy_decision?: string;
+      policy_reason?: string;
+      in_whitelist?: boolean;
+      resolves?: boolean;
+      resolved_ip?: unknown;
+    }[];
+  };
+  assert.deepStrictEqual(
+    (withRule.results ?? []).map((result) => [result.policy_decision, result.policy_reason]),
+    nativeHostFixture.map((entry) => [
+      entry.loopback ? 'allowed' : 'blocked',
+      entry.loopback ? 'loopback' : 'default-deny',
+    ])
+  );
+  for (const [index, result] of (withRule.results ?? []).entries()) {
+    const caseEntry = nativeHostFixture[index];
+    assert.equal(result.in_whitelist, caseEntry?.loopback, result.domain);
+    assert.equal(result.resolves, false, result.domain);
+    assert.equal(result.resolved_ip, null, result.domain);
+  }
+});
+
+void test('linux native host allows loopback hosts when the policy is disabled', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-disabled-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  writeFileSync(whitelistPath, '#DESACTIVADO\n## WHITELIST\nallowed.example\n', 'utf8');
   const response = runNativeHostCheck(
     {
       ...process.env,
@@ -246,20 +315,102 @@ void test('linux native host never reports loopback hosts as blocked', () => {
       OPENPATH_WHITELIST_FILE: whitelistPath,
       XDG_DATA_HOME: runtimeDir,
     },
-    ['127.0.0.1', '127.1.2.3', 'localhost', '127.0.0.1.example', '127.0.0.256', '128.0.0.1']
-  ) as { results?: Record<string, unknown>[] };
+    ['localhost', '127.0.0.1', '0.0.0.0', 'blocked.example']
+  ) as { results?: { policy_decision?: string; policy_reason?: string }[] };
 
-  assert.deepStrictEqual(
-    (response.results ?? []).map((result) => [result.policy_decision, result.policy_reason]),
-    [
-      ['allowed', 'loopback'],
-      ['allowed', 'loopback'],
-      ['allowed', 'loopback'],
-      ['blocked', 'default-deny'],
-      ['blocked', 'default-deny'],
-      ['blocked', 'default-deny'],
-    ]
+  for (const result of response.results ?? []) {
+    assert.equal(result.policy_decision, 'allowed');
+    assert.equal(result.policy_reason, 'policy-inactive');
+  }
+});
+
+void test('linux native host keeps protected infrastructure ahead of loopback', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-protected-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n', 'utf8');
+  const nativeHostPath = new URL('../native/openpath-native-host.py', import.meta.url).pathname;
+  const code = [
+    'import importlib.util, json, sys',
+    'spec = importlib.util.spec_from_file_location("openpath_native_host", sys.argv[1])',
+    'module = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(module)',
+    'module.PROTECTED_POLICY_HOSTS.add("127.0.0.1")',
+    'print(json.dumps(module.check_domain("127.0.0.1")))',
+  ].join('\n');
+  const result = spawnSync('python3', ['-c', code, nativeHostPath], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+      OPENPATH_WHITELIST_CMD: '',
+      OPENPATH_WHITELIST_FILE: whitelistPath,
+      XDG_DATA_HOME: runtimeDir,
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout) as {
+    policy_decision?: string;
+    policy_reason?: string;
+    resolves?: boolean;
+  };
+  assert.equal(parsed.policy_decision, 'allowed');
+  assert.equal(parsed.policy_reason, 'protected-infrastructure');
+  assert.equal(parsed.resolves, false);
+});
+
+void test('linux native host leaves non-loopback names on the normal whitelist path', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-normal-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  writeFileSync(whitelistPath, '## WHITELIST\nlocaltest.me\n', 'utf8');
+  const response = runNativeHostCheck(
+    {
+      ...process.env,
+      OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+      OPENPATH_WHITELIST_CMD: '',
+      OPENPATH_WHITELIST_FILE: whitelistPath,
+      XDG_DATA_HOME: runtimeDir,
+    },
+    ['localtest.me']
+  ) as { results?: { policy_decision?: string; policy_reason?: string }[] };
+
+  assert.equal(response.results?.[0]?.policy_decision, 'allowed');
+  assert.equal(response.results?.[0]?.policy_reason, 'whitelist-domain');
+});
+
+void test('linux native host skips DNS resolution for loopback verdicts', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-dns-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  const markerPath = join(runtimeDir, 'dns-called.txt');
+  const whitelistCmd = join(runtimeDir, 'whitelist-cmd.sh');
+  writeFileSync(
+    whitelistCmd,
+    ['#!/bin/sh', 'touch "$OPENPATH_DNS_MARKER"', 'printf "203.0.113.10\\n"', ''].join('\n'),
+    'utf8'
   );
+  chmodSync(whitelistCmd, 0o755);
+  const env = {
+    ...process.env,
+    OPENPATH_DNS_MARKER: markerPath,
+    OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+    OPENPATH_WHITELIST_CMD: whitelistCmd,
+    OPENPATH_WHITELIST_FILE: whitelistPath,
+    XDG_DATA_HOME: runtimeDir,
+  };
+
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n', 'utf8');
+  runNativeHostCheck(env, ['localhost', '127.0.0.1']);
+  assert.equal(existsSync(markerPath), false);
+
+  writeFileSync(whitelistPath, '## WHITELIST\nlocalhost\n', 'utf8');
+  const allowed = runNativeHostCheck(env, ['localhost', '127.0.0.1']) as {
+    results?: { policy_decision?: string; policy_reason?: string; resolves?: boolean }[];
+  };
+  assert.equal(existsSync(markerPath), false);
+  for (const result of allowed.results ?? []) {
+    assert.equal(result.policy_decision, 'allowed');
+    assert.equal(result.policy_reason, 'loopback');
+    assert.equal(result.resolves, false);
+  }
 });
 
 void test('linux policy revision changes when an exact runtime dependency changes', () => {
@@ -676,6 +827,53 @@ void test('native host update-whitelist without domains preserves legacy trigger
   assert.equal(response.action, 'update-whitelist');
   assert.equal(response.message, 'OpenPath update triggered');
   assert.deepEqual(response.domains, []);
+  assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
+});
+
+void test('native host update-whitelist waits until localhost reaches the local whitelist', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-update-localhost-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  const updateScript = join(runtimeDir, 'openpath-update.sh');
+  const markerPath = join(runtimeDir, 'update-invocations.txt');
+  const lockPath = join(runtimeDir, 'native-update.lock');
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n', 'utf8');
+  writeFileSync(
+    updateScript,
+    [
+      '#!/bin/sh',
+      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
+      '(sleep 0.2; printf "## WHITELIST\\nallowed.example\\nlocalhost\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      'exit 0',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+  chmodSync(updateScript, 0o755);
+
+  const response = runNativeHostOnce(
+    {
+      ...process.env,
+      OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
+      OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
+      OPENPATH_NATIVE_HOST_UPDATE_LOCK: lockPath,
+      OPENPATH_UPDATE_MARKER: markerPath,
+      OPENPATH_WHITELIST_FILE: whitelistPath,
+      XDG_DATA_HOME: runtimeDir,
+    },
+    { action: 'update-whitelist', domains: ['localhost'] }
+  ) as {
+    success?: boolean;
+    action?: string;
+    message?: string;
+    domains?: string[];
+    error?: string;
+  };
+
+  assert.equal(response.success, true);
+  assert.equal(response.action, 'update-whitelist');
+  assert.equal(response.message, 'OpenPath update wrote expected domains');
+  assert.deepEqual(response.domains, ['localhost']);
+  assert.match(readFileSync(whitelistPath, 'utf8'), /^localhost$/m);
   assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
 });
 

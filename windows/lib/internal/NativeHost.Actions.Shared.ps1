@@ -37,6 +37,22 @@ function Test-NativeHostLoopbackHost {
     return ($normalized -match "^127(?:\.$octet){3}`$")
 }
 
+function Test-NativeHostLoopbackRule {
+    <#
+    .SYNOPSIS
+    True when the Whitelist section contains the exact localhost rule after trimming, lowercasing and removing trailing dots.
+    #>
+    param([AllowNull()][PSCustomObject]$Sections)
+
+    if (-not $Sections -or -not $Sections.PSObject.Properties['Whitelist']) { return $false }
+    foreach ($entry in @($Sections.Whitelist)) {
+        if ($null -eq $entry) { continue }
+        $normalized = ([string]$entry).Trim().TrimEnd('.').ToLowerInvariant()
+        if ($normalized -eq 'localhost') { return $true }
+    }
+    return $false
+}
+
 function Get-NativeHostPolicyDecision {
     param(
         [Parameter(Mandatory = $true)][string]$Domain,
@@ -55,10 +71,6 @@ function Get-NativeHostPolicyDecision {
         return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'policy-inactive'; Active = $false; InWhitelist = $true; Version = $version }
     }
 
-    if (Test-NativeHostLoopbackHost -Hostname $Domain) {
-        return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'loopback'; Active = $true; InWhitelist = $true; Version = $version }
-    }
-
     $whitelistSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($Sections.Whitelist)) {
         $normalized = Normalize-NativeHostRuntimeDependencyHost -Value $entry
@@ -67,6 +79,12 @@ function Get-NativeHostPolicyDecision {
     $protected = Get-OpenPathRuntimeDependencyProtectedHosts -State $State
     if (Test-OpenPathProtectedRuntimeDependencyHost -Hostname $Domain -ProtectedHosts $protected) {
         return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'protected-infrastructure'; Active = $true; InWhitelist = $true; Version = $version }
+    }
+    if (Test-NativeHostLoopbackHost -Hostname $Domain) {
+        if (Test-NativeHostLoopbackRule -Sections $Sections) {
+            return [PSCustomObject]@{ Decision = 'allowed'; Reason = 'loopback'; Active = $true; InWhitelist = $true; Version = $version }
+        }
+        return [PSCustomObject]@{ Decision = 'blocked'; Reason = 'loopback-not-allowed'; Active = $true; InWhitelist = $false; Version = $version }
     }
     if (Test-NativeHostBlockedSubdomainMatch -Domain $Domain -BlockedSubdomains @($Sections.BlockedSubdomains)) {
         return [PSCustomObject]@{ Decision = 'blocked'; Reason = 'blocked-subdomain'; Active = $true; InWhitelist = $false; Version = $version }

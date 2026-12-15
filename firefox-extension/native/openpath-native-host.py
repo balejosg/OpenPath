@@ -1011,6 +1011,14 @@ def is_loopback_host(host):
     )
 
 
+def has_loopback_rule(entries):
+    """True when the Whitelist entries contain the exact localhost rule."""
+    for entry in entries or []:
+        if isinstance(entry, str) and entry.strip().strip(".").lower() == "localhost":
+            return True
+    return False
+
+
 def policy_covers_host(host, entries):
     return any(host == entry or host.endswith(f".{entry}") for entry in entries)
 
@@ -1230,6 +1238,7 @@ def check_domain(domain):
         }
     """
     normalized_domain = domain.strip().strip(".").lower()
+    loopback_host = is_loopback_host(normalized_domain)
     whitelist_cmd = get_whitelist_command_path()
     snapshot = read_policy_snapshot()
     result = {
@@ -1250,18 +1259,25 @@ def check_domain(domain):
                 policy_decision="allowed",
                 policy_reason="policy-inactive",
             )
-        elif is_loopback_host(normalized_domain):
-            result.update(
-                in_whitelist=True,
-                policy_decision="allowed",
-                policy_reason="loopback",
-            )
         elif policy_covers_host(normalized_domain, snapshot["protected_hosts"]):
             result.update(
                 in_whitelist=True,
                 policy_decision="allowed",
                 policy_reason="protected-infrastructure",
             )
+        elif loopback_host:
+            if has_loopback_rule(snapshot["whitelist"]):
+                result.update(
+                    in_whitelist=True,
+                    policy_decision="allowed",
+                    policy_reason="loopback",
+                )
+            else:
+                result.update(
+                    in_whitelist=False,
+                    policy_decision="blocked",
+                    policy_reason="loopback-not-allowed",
+                )
         elif policy_blocks_subdomain(normalized_domain, snapshot["blocked_subdomains"]):
             result.update(policy_decision="blocked", policy_reason="blocked-subdomain")
         elif policy_covers_host(normalized_domain, snapshot["whitelist"]):
@@ -1284,6 +1300,9 @@ def check_domain(domain):
             )
         else:
             result.update(policy_decision="blocked", policy_reason="default-deny")
+
+    if loopback_host:
+        return result
 
     if whitelist_cmd is None:
         resolves, resolved_ip = resolve_domain_with_system_dns(normalized_domain)

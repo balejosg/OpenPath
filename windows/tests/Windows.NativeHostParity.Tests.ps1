@@ -216,6 +216,51 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
+    Context 'Loopback fixture parity' {
+        It 'Applies the same loopback verdicts with and without the localhost rule' {
+            $fixture = @(Get-ContractFixtureJson -FileName 'loopback-hosts.json' | Where-Object { -not $_.host.StartsWith('[') })
+            $domains = @($fixture | ForEach-Object { [string]$_.host })
+            $ruleFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'loopback-rule-reference') -IncludeLoopbackRule
+            $ruleCases = @(
+                @{ name = 'check-loopback'; message = @{ action = 'check'; domains = $domains } }
+            )
+            $ruleResponses = @(Invoke-NativeHostParitySession `
+                    -FilePath $script:ParityHostCommand.FilePath `
+                    -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $ruleFixture.Native 'OpenPath-NativeHost.ps1')) `
+                    -Cases $ruleCases `
+                    -PerMessageTimeoutSeconds 60)
+            $ruleResults = @($ruleResponses[0].response.results)
+            for ($index = 0; $index -lt $fixture.Count; $index++) {
+                $case = $fixture[$index]
+                $entry = $ruleResults[$index]
+                if ($case.loopback) {
+                    $entry.policy_decision | Should -Be 'allowed' -Because $case.host
+                    $entry.policy_reason | Should -Be 'loopback' -Because $case.host
+                }
+                else {
+                    $entry.policy_decision | Should -Be 'blocked' -Because $case.host
+                    $entry.policy_reason | Should -Be 'default-deny' -Because $case.host
+                }
+            }
+
+            if ($script:ParityCompilerAvailable) {
+                $ruleCandidate = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'loopback-rule-candidate') -IncludeLoopbackRule
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -CompilerPath (Get-NativeHostParityCompiler)
+                $compiled | Should -Not -BeNullOrEmpty
+                $candidateResponses = @(Invoke-NativeHostParitySession `
+                        -FilePath $compiled `
+                        -Cases $ruleCases `
+                        -PerMessageTimeoutSeconds 60)
+                $difference = Compare-NativeHostParityValue `
+                    -Reference $ruleResponses[0].response `
+                    -Candidate $candidateResponses[0].response `
+                    -MaskedKeys $script:ParityMaskedKeys `
+                    -ListFields $script:ParityListFields
+                $difference | Should -Be ''
+            }
+        }
+    }
+
     Context 'Hook mechanism (Phase 5.3 P1)' {
         It 'Runs BeforeCaseScripts before the matching case on every platform' {
             # The mechanism must be exercised on Linux too: the producer suite

@@ -2971,17 +2971,102 @@ Describe "Browser Module - Native Host" {
                 }
             }
 
-            It "Never reports loopback hosts as blocked" {
-                $sections = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+            It "Blocks loopback hosts without the localhost rule and allows them with it" {
+                $fixture = @(Get-ContractFixtureJson -FileName 'loopback-hosts.json' | Where-Object { -not $_.host.StartsWith('[') })
+                $domains = @($fixture | ForEach-Object { [string]$_.host })
+                $withoutRule = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+                $blocked = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = $domains }) `
+                    -Sections $withoutRule `
+                    -State ([PSCustomObject]@{})
+
+                for ($index = 0; $index -lt $fixture.Count; $index++) {
+                    $case = $fixture[$index]
+                    $entry = $blocked.results[$index]
+                    if ($case.loopback) {
+                        $entry.policy_decision | Should -Be 'blocked' -Because $case.host
+                        $entry.policy_reason | Should -Be 'loopback-not-allowed' -Because $case.host
+                        $entry.in_whitelist | Should -BeFalse -Because $case.host
+                    }
+                    else {
+                        $entry.policy_decision | Should -Be 'blocked' -Because $case.host
+                        $entry.policy_reason | Should -Be 'default-deny' -Because $case.host
+                    }
+                    $entry.resolved_ip | Should -BeNullOrEmpty -Because $case.host
+                }
+
+                $withRule = [PSCustomObject]@{ Whitelist = @(' LOCALHOST. '); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+                $allowed = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = $domains }) `
+                    -Sections $withRule `
+                    -State ([PSCustomObject]@{})
+
+                for ($index = 0; $index -lt $fixture.Count; $index++) {
+                    $case = $fixture[$index]
+                    $entry = $allowed.results[$index]
+                    if ($case.loopback) {
+                        $entry.policy_decision | Should -Be 'allowed' -Because $case.host
+                        $entry.policy_reason | Should -Be 'loopback' -Because $case.host
+                        $entry.in_whitelist | Should -BeTrue -Because $case.host
+                    }
+                    else {
+                        $entry.policy_decision | Should -Be 'blocked' -Because $case.host
+                        $entry.policy_reason | Should -Be 'default-deny' -Because $case.host
+                    }
+                    $entry.resolved_ip | Should -BeNullOrEmpty -Because $case.host
+                }
+            }
+
+            It "Treats disabled policy as allowing loopback hosts too" {
+                $sections = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $true; PolicyKnown = $true; PolicyVersion = 'disabled-v1' }
                 $result = Invoke-NativeHostCheckAction `
-                    -Message ([PSCustomObject]@{ domains = @('127.0.0.1', '127.1.2.3', 'localhost', '127.0.0.1.example', '127.0.0.256', '128.0.0.1') }) `
+                    -Message ([PSCustomObject]@{ domains = @('localhost', '127.0.0.1', '0.0.0.0', 'blocked.example') }) `
                     -Sections $sections `
                     -State ([PSCustomObject]@{})
 
-                @($result.results | ForEach-Object { $_.policy_reason }) |
-                    Should -Be @('loopback', 'loopback', 'loopback', 'default-deny', 'default-deny', 'default-deny')
-                @($result.results | ForEach-Object { $_.policy_decision }) |
-                    Should -Be @('allowed', 'allowed', 'allowed', 'blocked', 'blocked', 'blocked')
+                foreach ($entry in @($result.results)) {
+                    $entry.policy_decision | Should -Be 'allowed' -Because $entry.domain
+                    $entry.policy_reason | Should -Be 'policy-inactive' -Because $entry.domain
+                }
+            }
+
+            It "Keeps protected infrastructure ahead of the loopback rule" {
+                $state = [PSCustomObject]@{ apiUrl = 'http://127.0.0.1:8080' }
+                $withoutRule = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+                $result = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = @('127.0.0.1', 'localhost') }) `
+                    -Sections $withoutRule `
+                    -State $state
+
+                $result.results[0].policy_decision | Should -Be 'allowed'
+                $result.results[0].policy_reason | Should -Be 'protected-infrastructure'
+                $result.results[0].resolved_ip | Should -BeNullOrEmpty
+                $result.results[1].policy_decision | Should -Be 'blocked'
+                $result.results[1].policy_reason | Should -Be 'loopback-not-allowed'
+            }
+
+            It "Leaves non-loopback names on the normal whitelist path" {
+                $sections = [PSCustomObject]@{ Whitelist = @('localtest.me'); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
+                $result = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = @('localtest.me') }) `
+                    -Sections $sections `
+                    -State ([PSCustomObject]@{})
+
+                $result.results[0].policy_decision | Should -Be 'allowed'
+                $result.results[0].policy_reason | Should -Be 'whitelist-domain'
+            }
+
+            It "Matches only the exact localhost whitelist entry for the loopback rule" {
+                (Test-NativeHostLoopbackRule -Sections ([PSCustomObject]@{ Whitelist = @(' LOCALHOST. ') })) | Should -BeTrue
+                (Test-NativeHostLoopbackRule -Sections ([PSCustomObject]@{ Whitelist = @('app.localhost') })) | Should -BeFalse
+                (Test-NativeHostLoopbackRule -Sections ([PSCustomObject]@{ Whitelist = @('localhost.example') })) | Should -BeFalse
+            }
+
+            It "Waits for localhost in the native whitelist mirror" {
+                function Get-WhitelistSections {
+                    return [PSCustomObject]@{ Whitelist = @('localhost') }
+                }
+                (Test-NativeWhitelistContainsDomains -Domains @('localhost')) | Should -BeTrue
             }
 
             It "Dispatches get-policy-version from the same snapshot revision" {

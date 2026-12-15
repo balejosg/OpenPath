@@ -1202,6 +1202,18 @@ namespace OpenPathNativeHost
             return System.Text.RegularExpressions.Regex.IsMatch(normalized, "^127(?:\\." + octet + "){3}$");
         }
 
+        private static bool HasLoopbackRule(WhitelistSections sections)
+        {
+            if (sections == null || sections.Whitelist == null) { return false; }
+            foreach (string entry in sections.Whitelist)
+            {
+                if (entry == null) { continue; }
+                string normalized = entry.Trim().TrimEnd('.').ToLowerInvariant();
+                if (normalized == "localhost") { return true; }
+            }
+            return false;
+        }
+
         private static PolicyDecision GetPolicyDecision(string domain, WhitelistSections sections, JsonObject state, HashSet<string> whitelistSet, HashSet<string> protectedHosts, HashSet<string> blockedSet)
         {
             PolicyDecision decision = new PolicyDecision();
@@ -1225,21 +1237,22 @@ namespace OpenPathNativeHost
                 decision.Version = version;
                 return decision;
             }
-            if (IsLoopbackHost(domain))
-            {
-                decision.Decision = "allowed";
-                decision.Reason = "loopback";
-                decision.Active = true;
-                decision.InWhitelist = true;
-                decision.Version = version;
-                return decision;
-            }
             if (ProtectedHostMatch(domain, protectedHosts))
             {
                 decision.Decision = "allowed";
                 decision.Reason = "protected-infrastructure";
                 decision.Active = true;
                 decision.InWhitelist = true;
+                decision.Version = version;
+                return decision;
+            }
+            if (IsLoopbackHost(domain))
+            {
+                bool loopbackAllowed = HasLoopbackRule(sections);
+                decision.Decision = loopbackAllowed ? "allowed" : "blocked";
+                decision.Reason = loopbackAllowed ? "loopback" : "loopback-not-allowed";
+                decision.Active = true;
+                decision.InWhitelist = loopbackAllowed;
                 decision.Version = version;
                 return decision;
             }
@@ -1584,7 +1597,8 @@ namespace OpenPathNativeHost
                 PolicyDecision decision = GetPolicyDecision(domain, sections, state, whitelistSet, protectedHosts, blockedSet);
                 bool inWhitelist = decision.InWhitelist;
                 string portalSignal = GetPortalRecoverySignal(domain, message);
-                string resolvedIp = inWhitelist && decision.Reason != "loopback" ? ResolveDomainIp(domain) : null;
+                bool loopbackHost = IsLoopbackHost(domain);
+                string resolvedIp = inWhitelist && !loopbackHost && decision.Reason != "loopback" ? ResolveDomainIp(domain) : null;
                 JsonObject result = new JsonObject();
                 result.Add("domain", domain);
                 result.Add("in_whitelist", inWhitelist);
