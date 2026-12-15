@@ -620,6 +620,7 @@ export function createBackgroundRuntime(
       onRuntimeDependencyReleased: (context) => {
         runtimeDependencyAutoReload.noteDependencyReleased(context);
       },
+      getLoopbackPolicyVerdict: () => loopbackPolicyController.getVerdict(),
       getTransportState: () => nativeMessagingClient.getTransportState(),
       recordExtensionDiagnostic,
       prewarmNativeTransport: () => {

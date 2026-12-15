@@ -74,6 +74,11 @@ function createListenerHarness(
     recordDependencyObservationEvent?: Parameters<
       typeof registerBackgroundListeners
     >[0]['recordDependencyObservationEvent'];
+    getLoopbackPolicyVerdict?: () => {
+      decision: 'allowed' | 'blocked';
+      reason: string;
+      version: string;
+    } | null;
     prewarmNativeTransport?: () => void;
     shouldCancelPendingRuntimeDependency?: () => boolean;
     usesPersistentBudgets?: () => boolean;
@@ -208,6 +213,9 @@ function createListenerHarness(
     },
     handleRuntimeMessage:
       options.handleRuntimeMessage ?? ((): Promise<undefined> => Promise.resolve(undefined)),
+    ...(options.getLoopbackPolicyVerdict
+      ? { getLoopbackPolicyVerdict: options.getLoopbackPolicyVerdict }
+      : {}),
     ...(options.localRuntimeDependencyTimeoutMs !== undefined
       ? { localRuntimeDependencyTimeoutMs: options.localRuntimeDependencyTimeoutMs }
       : {}),
@@ -403,7 +411,7 @@ void describe('background listeners blocked-screen routing', () => {
     assert.ok(harness.webRequestBefore);
     assert.deepEqual(harness.beforeRequestFilters, [
       {
-        urls: ['<all_urls>'],
+        urls: ['<all_urls>', 'ws://*/*', 'wss://*/*'],
       },
     ]);
   });
@@ -894,6 +902,116 @@ void describe('background listeners blocked-screen routing', () => {
     );
     assert.deepEqual(harness.autoAllowCalls, []);
     assert.equal(harness.addedBlocks[0]?.error, `PUBLIC_IP_LITERAL_POLICY:${ip}`);
+  });
+
+  void test('blocks loopback main frames with the blocked screen and cancels other request types', () => {
+    const harness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+    });
+    assert.ok(harness.webRequestBefore);
+
+    const mainResult = harness.webRequestBefore({
+      type: 'main_frame',
+      tabId: 4,
+      url: 'http://127.0.0.1:8080/game',
+      originUrl: 'https://origin.example/page',
+      documentUrl: 'https://origin.example/page',
+    } as WebRequest.OnBeforeRequestDetailsType) as { redirectUrl?: string } | undefined;
+    assert.ok(mainResult?.redirectUrl);
+    const redirect = new URL(mainResult.redirectUrl);
+    assert.match(redirect.pathname, /^\/+blocked\/blocked\.html$/);
+    assert.equal(redirect.searchParams.get('domain'), '127.0.0.1');
+    assert.equal(redirect.searchParams.get('error'), 'LOOPBACK_NOT_ALLOWED:127.0.0.1');
+    assert.equal(redirect.searchParams.get('origin'), 'origin.example');
+    assert.equal(harness.addedBlocks[0]?.error, 'LOOPBACK_NOT_ALLOWED:127.0.0.1');
+
+    for (const type of ['sub_frame', 'xmlhttprequest', 'websocket', 'image', 'script']) {
+      const result = harness.webRequestBefore({
+        type,
+        tabId: 4,
+        url: 'http://localhost:8080/asset',
+      } as WebRequest.OnBeforeRequestDetailsType);
+      assert.deepEqual(result, { cancel: true }, type);
+    }
+  });
+
+  void test('does not leak file origins or UNC servers when blocking loopback requests', () => {
+    const recorded: unknown[] = [];
+    const harness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+      recordDependencyObservationEvent: (event) => {
+        recorded.push(event);
+      },
+    });
+    assert.ok(harness.webRequestBefore);
+
+    harness.webRequestBefore({
+      type: 'main_frame',
+      tabId: 4,
+      url: 'http://localhost:8080/game',
+      documentUrl: 'file:///C:/Users/alumno/juego.html',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    harness.webRequestBefore({
+      type: 'xmlhttprequest',
+      tabId: 4,
+      url: 'http://127.0.0.1:8080/api',
+      documentUrl: 'file://servidor/recurso/juego.html',
+    } as WebRequest.OnBeforeRequestDetailsType);
+
+    assert.equal(harness.addedBlocks[0]?.origin, null);
+    assert.equal(harness.addedBlocks[1]?.origin, null);
+    const serialized = JSON.stringify(recorded);
+    assert.equal(serialized.includes('juego.html'), false);
+    assert.equal(serialized.includes('servidor'), false);
+    assert.equal(serialized.includes('C:/Users'), false);
+  });
+
+  void test('loopback evaluation never blocks extension requests and respects verdicts', () => {
+    const blockedHarness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+    });
+    assert.ok(blockedHarness.webRequestBefore);
+    assert.equal(
+      blockedHarness.webRequestBefore({
+        type: 'xmlhttprequest',
+        tabId: 4,
+        url: 'http://localhost:8080/api',
+        originUrl: 'moz-extension://abc/blocked/blocked.html',
+      } as WebRequest.OnBeforeRequestDetailsType),
+      undefined
+    );
+    assert.deepEqual(blockedHarness.addedBlocks, []);
+
+    for (const verdict of [
+      { decision: 'allowed' as const, reason: 'loopback', version: 'policy-v1' },
+      null,
+    ]) {
+      const harness = createListenerHarness({
+        getLoopbackPolicyVerdict: () => verdict,
+      });
+      assert.ok(harness.webRequestBefore);
+      assert.equal(
+        harness.webRequestBefore({
+          type: 'main_frame',
+          tabId: 4,
+          url: 'http://localhost:8080/game',
+        } as WebRequest.OnBeforeRequestDetailsType),
+        undefined
+      );
+      assert.deepEqual(harness.addedBlocks, []);
+    }
   });
 
   void test('leaves private IP literal navigations (captive portals, gateways) alone', () => {

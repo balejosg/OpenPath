@@ -86,6 +86,7 @@
   "blockedPageMessage": {
     "message": "Si forma parte de tu actividad, puedes pedir que lo revisen. La solicitud quedará pendiente hasta que la aprueben."
   },
+  "blockedLoopbackMessage": { "message": "localhost no está permitido en este grupo" },
   "blockedRequestedSiteAria": { "message": "Sitio solicitado" },
   "blockedRequestedSiteLabel": { "message": "Sitio solicitado" },
   "blockedReasonLabel": { "message": "¿Por qué lo necesitas?" },

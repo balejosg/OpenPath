@@ -19,6 +19,11 @@ import {
 } from './blocked-screen-navigation-controller.js';
 import { evaluateGoogleGameBlocking, isGoogleGamePolicyOutcome } from './google-game-blocking.js';
 import { evaluatePublicIpLiteral } from './background-ip-literal-rules.js';
+import {
+  evaluateLoopbackPolicy,
+  isLoopbackHostname,
+  type LoopbackPolicyVerdict,
+} from './background-loopback-policy.js';
 import type { OpenPathDependencyObservationEventInput } from './dependency-observation-diagnostics.js';
 import type { NavigationState } from './navigation-state.js';
 
@@ -87,6 +92,7 @@ interface BackgroundListenersOptions {
   /** Throttled local browser-activity heartbeat callback. */
   noteBrowserActivity?: () => void;
   /** Phase 2E E1: current persistent transport state for hold diagnostics. */
+  getLoopbackPolicyVerdict?: () => LoopbackPolicyVerdict | null;
   getTransportState?: () => string;
   /** Phase 2E E1: records a held dependency request and its outcome. */
   recordExtensionDiagnostic?: (event: {
@@ -141,10 +147,28 @@ function extractRequestHostname(url: string | undefined): string | null {
 
   try {
     const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
     return parsed.hostname.toLowerCase();
   } catch {
     return null;
   }
+}
+
+function sanitizeBlockedOriginUrl(originUrl: string | undefined): string | undefined {
+  if (!originUrl) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(originUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return originUrl;
 }
 
 function isDependencyRequestType(type: unknown): type is string {
@@ -525,16 +549,17 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
         ...(anchorHost ? { anchorHost } : {}),
         ...(dependencyHost ? { dependencyHost } : {}),
       });
+      const extensionOrigin = options.browser.runtime.getURL('/');
       const result =
         options.evaluateBlockedPath(details) ??
-        evaluatePublicIpLiteral(details, {
-          extensionOrigin: options.browser.runtime.getURL('/'),
+        evaluateLoopbackPolicy(details, {
+          extensionOrigin,
+          verdict: options.getLoopbackPolicyVerdict?.() ?? null,
         }) ??
+        evaluatePublicIpLiteral(details, { extensionOrigin }) ??
         options.evaluateBlockedSubdomain(details) ??
         options.evaluateAllowedPath(details) ??
-        evaluateGoogleGameBlocking(details, {
-          extensionOrigin: options.browser.runtime.getURL('/'),
-        });
+        evaluateGoogleGameBlocking(details, { extensionOrigin });
       if (!result) {
         if (details.type === 'main_frame' && details.tabId >= 0 && dependencyHost) {
           tabAnchorHosts.set(details.tabId, dependencyHost);
@@ -659,7 +684,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
           details.tabId,
           hostname,
           reason,
-          details.originUrl ?? details.documentUrl
+          sanitizeBlockedOriginUrl(details.originUrl ?? details.documentUrl)
         );
         options.saveBlockedPageContext?.(details.tabId, hostname, details.url);
       }
@@ -670,7 +695,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
 
       return { cancel: true };
     },
-    { urls: ['<all_urls>'] },
+    { urls: ['<all_urls>', 'ws://*/*', 'wss://*/*'] },
     ['blocking']
   );
 
@@ -761,18 +786,20 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
         frameId: details.frameId,
         ...(navigationHost ? { anchorHost: navigationHost } : {}),
       });
-      void blockedScreenNavigation
-        .handleNativePolicyNavigationPreflight({
-          frameId: details.frameId,
-          tabId: details.tabId,
-          url: details.url,
-        })
-        .catch((error: unknown) => {
-          logger.warn('[Monitor] Falló el preflight de navegación', {
-            error: getErrorMessage(error),
+      if (!navigationHost || !isLoopbackHostname(navigationHost)) {
+        void blockedScreenNavigation
+          .handleNativePolicyNavigationPreflight({
+            frameId: details.frameId,
             tabId: details.tabId,
+            url: details.url,
+          })
+          .catch((error: unknown) => {
+            logger.warn('[Monitor] Falló el preflight de navegación', {
+              error: getErrorMessage(error),
+              tabId: details.tabId,
+            });
           });
-        });
+      }
 
       if (
         shouldClearBlockedMonitorStateOnNavigate(

@@ -32,6 +32,35 @@ void test('blocked-monitor-state stores blocked domains and serializes them by t
   assert.equal(badgeCalls.length > 0, true);
 });
 
+void test('blocked-monitor-state never stores file origins or UNC server names', () => {
+  const state = createBlockedMonitorState(
+    {
+      setBadgeBackgroundColor: () => undefined,
+      setBadgeText: () => undefined,
+    },
+    {
+      extractHostname: (url) => new URL(url).hostname,
+      now: () => 123,
+    }
+  );
+
+  state.addBlockedDomain(
+    7,
+    'localhost',
+    'LOOPBACK_NOT_ALLOWED:localhost',
+    'file:///C:/Users/a/juego.html'
+  );
+  state.addBlockedDomain(
+    7,
+    '127.0.0.1',
+    'LOOPBACK_NOT_ALLOWED:127.0.0.1',
+    'file://servidor/recurso/juego.html'
+  );
+
+  assert.equal(state.getBlockedDomainsForTab(7).localhost?.origin, null);
+  assert.equal(state.getBlockedDomainsForTab(7)['127.0.0.1']?.origin, null);
+});
+
 void test('blocked-monitor-state stores detected status as a localization key', () => {
   const state = createBlockedMonitorState(
     {

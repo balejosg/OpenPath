@@ -1,7 +1,10 @@
 import { parseIpv6 } from './background-ip-literal-rules.js';
 import { getErrorMessage, logger } from './logger.js';
 import type { VerifyResponse } from './native-messaging-client.js';
+import { buildBlockedScreenRedirectUrl, isExtensionUrl } from './path-blocking.js';
 import { normalizePolicyDecision } from './policy-decision.js';
+
+export const LOOPBACK_NOT_ALLOWED_REASON = 'LOOPBACK_NOT_ALLOWED';
 
 const LOOPBACK_POLICY_REFRESH_INTERVAL_MS = 60000;
 const LOOPBACK_POLICY_INITIAL_RETRY_DELAY_MS = 2000;
@@ -62,6 +65,82 @@ export interface LoopbackPolicyVerdict {
   decision: 'allowed' | 'blocked';
   reason: string;
   version: string;
+}
+
+export interface LoopbackPolicyRequest {
+  type?: string;
+  url: string;
+  originUrl?: string;
+  documentUrl?: string;
+}
+
+export interface LoopbackPolicyOutcome {
+  cancel?: boolean;
+  redirectUrl?: string;
+  reason: string;
+}
+
+function extractSafeOriginHostname(
+  originUrl: string | undefined,
+  documentUrl: string | undefined
+): string | null {
+  const raw = originUrl ?? documentUrl;
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+export function evaluateLoopbackPolicy(
+  details: LoopbackPolicyRequest,
+  options: { extensionOrigin?: string; verdict?: LoopbackPolicyVerdict | null }
+): LoopbackPolicyOutcome | null {
+  const verdict = options.verdict;
+  if (verdict?.decision !== 'blocked') {
+    return null;
+  }
+  if (isExtensionUrl(details.url)) {
+    return null;
+  }
+  if (
+    (details.originUrl && isExtensionUrl(details.originUrl)) ||
+    (details.documentUrl && isExtensionUrl(details.documentUrl))
+  ) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(details.url);
+  } catch {
+    return null;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname || !isLoopbackHostname(hostname)) {
+    return null;
+  }
+
+  const reason = `${LOOPBACK_NOT_ALLOWED_REASON}:${hostname}`;
+  if (details.type === 'main_frame' && options.extensionOrigin) {
+    return {
+      redirectUrl: buildBlockedScreenRedirectUrl({
+        extensionOrigin: options.extensionOrigin,
+        hostname,
+        error: reason,
+        origin: extractSafeOriginHostname(details.originUrl, details.documentUrl),
+      }),
+      reason,
+    };
+  }
+  return { cancel: true, reason };
 }
 
 interface NativePolicyVersionResponse {

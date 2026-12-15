@@ -348,6 +348,117 @@ void describe('blocked page entrypoint', () => {
     }
   });
 
+  void test('shows the loopback message and submits localhost while restoring the original host URL', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, message, navigations, runtimeMessages } = installSubmitFixture({
+      blockedDomain: '127.0.0.1',
+      error: 'LOOPBACK_NOT_ALLOWED:127.0.0.1',
+      originalUrl: 'http://127.0.0.1:8080/juego.html',
+      statusPayloads: [{ success: true, status: 'approved', domain: 'localhost' }],
+      verifyResponse: {
+        success: true,
+        results: [{ domain: 'localhost', inWhitelist: true }],
+      },
+    });
+
+    main();
+    assert.match(message.textContent, /localhost is not allowed in this group/);
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.deepEqual(
+      runtimeMessages.find(
+        (entry) => (entry as { action?: string }).action === 'submitBlockedDomainRequest'
+      ),
+      {
+        action: 'submitBlockedDomainRequest',
+        domain: 'localhost',
+        reason: 'needed for class',
+        error: 'LOOPBACK_NOT_ALLOWED:127.0.0.1',
+      }
+    );
+    assert.deepEqual(
+      runtimeMessages.find(
+        (entry) => (entry as { action?: string }).action === 'getBlockedPageContext'
+      ),
+      { action: 'getBlockedPageContext', domain: '127.0.0.1' }
+    );
+    assert.deepEqual(navigations, ['http://127.0.0.1:8080/juego.html']);
+  });
+
+  void test('submits canonical localhost through the direct native runtime branch', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, fetchBodies, navigations, runtimeMessages } = installSubmitFixture({
+      blockedDomain: '127.0.0.1',
+      error: 'LOOPBACK_NOT_ALLOWED:127.0.0.1',
+      nativeSubmit: true,
+      originalUrl: 'http://127.0.0.1:8080/juego.html',
+      statusPayloads: [{ success: true, status: 'approved', domain: 'localhost' }],
+      verifyResponse: {
+        success: true,
+        results: [{ domain: 'localhost', inWhitelist: true }],
+      },
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.equal((fetchBodies[0] as { domain?: string } | undefined)?.domain, 'localhost');
+    assert.deepEqual(
+      runtimeMessages.find(
+        (entry) => (entry as { action?: string }).action === 'getBlockedPageContext'
+      ),
+      { action: 'getBlockedPageContext', domain: '127.0.0.1' }
+    );
+    assert.deepEqual(navigations, ['http://127.0.0.1:8080/juego.html']);
+  });
+
+  void test('shows the Spanish loopback message in the message paragraph', () => {
+    clearBlockedPageGlobals();
+    const messageElement = new MockElement();
+
+    Object.defineProperties(globalThis, {
+      browser: {
+        configurable: true,
+        value: {
+          i18n: {
+            getMessage: (key: string): string =>
+              key === 'blockedLoopbackMessage' ? 'localhost no está permitido en este grupo' : '',
+          },
+        },
+      },
+      document: {
+        configurable: true,
+        value: {
+          getElementById: (): null => null,
+          getElementsByClassName: (
+            className: string
+          ): { item: (index: number) => MockElement | null } => ({
+            item: (index: number): MockElement | null =>
+              className === 'message' && index === 0 ? messageElement : null,
+          }),
+        },
+      },
+      window: {
+        configurable: true,
+        value: {
+          history: { length: 1, back: (): void => undefined },
+          location: {
+            replace: (): void => undefined,
+            search: '?domain=localhost&error=LOOPBACK_NOT_ALLOWED%3Alocalhost',
+          },
+        },
+      },
+    });
+
+    main();
+
+    assert.equal(messageElement.textContent, 'localhost no está permitido en este grupo');
+  });
+
   void test('keeps visible rejection state without navigation', async () => {
     clearBlockedPageGlobals();
 
@@ -526,18 +637,25 @@ void describe('blocked page entrypoint', () => {
 
 function installSubmitFixture(options: {
   blockedDomain?: string;
+  error?: string;
+  nativeSubmit?: boolean;
   originalUrl?: string;
   submitPayload?: unknown;
   statusPayloads?: unknown[];
   verifyResponse?: unknown;
 }): {
   elements: Map<string, MockElement>;
+  fetchBodies: unknown[];
   fetchUrls: string[];
+  message: MockElement;
   navigations: string[];
   runtimeMessages: unknown[];
 } {
   const blockedDomain = options.blockedDomain ?? 'blocked.example';
+  const error = options.error ?? 'WINDOWS_CANARY';
   const originalUrl = options.originalUrl ?? `https://${blockedDomain}/lesson`;
+  const message = new MockElement();
+  const fetchBodies: unknown[] = [];
   const elements = new Map(
     [
       'blocked-domain',
@@ -570,6 +688,29 @@ function installSubmitFixture(options: {
           contains: () => Promise.resolve(true),
         },
         runtime: {
+          ...(options.nativeSubmit
+            ? {
+                getManifest: (): { version: string } => ({ version: '2.0.0-test' }),
+                sendNativeMessage: (_hostName: string, message: unknown): Promise<unknown> => {
+                  const action = (message as { action?: string }).action;
+                  if (action === 'get-config') {
+                    return Promise.resolve({
+                      success: true,
+                      requestApiUrl: 'https://api.example',
+                      fallbackApiUrls: [],
+                      enableRequests: true,
+                    });
+                  }
+                  if (action === 'get-hostname') {
+                    return Promise.resolve({ success: true, hostname: 'lab-pc-01' });
+                  }
+                  if (action === 'get-machine-token') {
+                    return Promise.resolve({ success: true, token: 'machine-token' });
+                  }
+                  return Promise.resolve({ success: true });
+                },
+              }
+            : {}),
           sendMessage: (message: unknown) => {
             runtimeMessages.push(message);
             const action = (message as { action?: string }).action;
@@ -621,11 +762,26 @@ function installSubmitFixture(options: {
       configurable: true,
       value: {
         getElementById: (id: string): MockElement | null => elements.get(id) ?? null,
+        getElementsByClassName: (
+          className: string
+        ): { item: (index: number) => MockElement | null } => ({
+          item: (index: number): MockElement | null =>
+            className === 'message' && index === 0 ? message : null,
+        }),
       },
     },
     fetch: {
       configurable: true,
-      value: (url: string) => {
+      value: (url: string, init?: RequestInit) => {
+        if (options.nativeSubmit && url.endsWith('/api/requests/submit')) {
+          fetchBodies.push(typeof init?.body === 'string' ? JSON.parse(init.body) : {});
+          return Promise.resolve(
+            new Response(JSON.stringify({ success: true, id: 'request-1', status: 'pending' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
         fetchUrls.push(url);
         const payload = statusPayloads.shift() ?? {
           success: true,
@@ -656,7 +812,7 @@ function installSubmitFixture(options: {
           replace: (url: string): void => {
             navigations.push(url);
           },
-          search: `?domain=${encodeURIComponent(blockedDomain)}&error=WINDOWS_CANARY`,
+          search: `?domain=${encodeURIComponent(blockedDomain)}&error=${encodeURIComponent(error)}`,
         },
         sessionStorage: {
           getItem: () => null,
@@ -669,5 +825,5 @@ function installSubmitFixture(options: {
     },
   });
 
-  return { elements, fetchUrls, navigations, runtimeMessages };
+  return { elements, fetchBodies, fetchUrls, message, navigations, runtimeMessages };
 }

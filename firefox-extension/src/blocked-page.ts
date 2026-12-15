@@ -18,6 +18,10 @@ import { submitBlockedDomainRequest as submitBlockedDomainRequestViaApi } from '
 import { fetchWithFallback } from './lib/request-api.js';
 import { localizeDocument, t } from './lib/i18n.js';
 import { withTimeoutOrThrow } from './lib/async-timeout.js';
+import {
+  isLoopbackHostname,
+  LOOPBACK_NOT_ALLOWED_REASON,
+} from './lib/background-loopback-policy.js';
 
 interface BlockedPageRuntime {
   sendMessage(message: unknown): Promise<unknown>;
@@ -67,6 +71,27 @@ function setText(id: string, value: string): void {
 
 function setFeedback(text: string): void {
   setText('copy-feedback', text);
+}
+
+function applyBlockedReasonMessage(error: string): void {
+  const normalized = error.trim();
+  if (
+    normalized === LOOPBACK_NOT_ALLOWED_REASON ||
+    normalized.startsWith(`${LOOPBACK_NOT_ALLOWED_REASON}:`)
+  ) {
+    const messages =
+      typeof document.getElementsByClassName === 'function'
+        ? document.getElementsByClassName('message')
+        : null;
+    const message = messages ? (messages.item(0) as HTMLElement | null) : null;
+    if (message) {
+      message.textContent = t('blockedLoopbackMessage');
+    }
+  }
+}
+
+function canonicalizeRequestDomain(domain: string): string {
+  return isLoopbackHostname(domain.trim()) ? 'localhost' : domain;
 }
 
 function setRequestStatus(text: string, type?: RequestStatusType): void {
@@ -499,6 +524,7 @@ export function main(): void {
 
   setText('blocked-error', context.error);
   setText('blocked-origin', context.displayOrigin);
+  applyBlockedReasonMessage(context.error);
 
   getElement('go-back')?.addEventListener('click', () => {
     if (window.history.length > 1) {
@@ -551,7 +577,7 @@ export function main(): void {
 
         setRequestStatus(t('blockedSendingRequest'), 'pending');
         const response = (await submitUnblockRequest({
-          domain: context.blockedDomain,
+          domain: canonicalizeRequestDomain(context.blockedDomain),
           reason,
           origin: context.origin,
           error: context.error,

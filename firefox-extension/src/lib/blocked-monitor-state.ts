@@ -125,7 +125,20 @@ export function createBlockedMonitorState(
   ): void {
     ensureTabStorage(tabId);
 
-    const originHostname = originUrl ? options.extractHostname(originUrl) : null;
+    const originHostname: string | null = ((): string | null => {
+      if (!originUrl) {
+        return null;
+      }
+      try {
+        const parsed = new URL(originUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+      return options.extractHostname(originUrl);
+    })();
 
     if (!blockedDomains[tabId]?.has(hostname)) {
       blockedDomains[tabId]?.set(hostname, {
