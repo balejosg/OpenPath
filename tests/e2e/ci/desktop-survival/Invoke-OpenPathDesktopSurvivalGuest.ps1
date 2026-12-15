@@ -38,6 +38,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:Failures = New-Object System.Collections.Generic.List[string]
+# Reusable (v2) installers abort silently without /Pin (ErrorLevel 11). The lab has no reachable
+# API, so this well-formed but unissued PIN fails the exchange as offline and the installer
+# continues with enrollment deferred, as on a classroom PC without internet. v1 ignores /Pin.
+$script:SyntheticEnrollmentPin = 'TEST-2345'
 
 function Add-OpenPathLabFailure {
     param([Parameter(Mandatory = $true)][string]$Message)
@@ -888,7 +892,7 @@ function Invoke-OpenPathLabStep {
 
             if ($script:Failures.Count -eq 0) {
                 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
-                $process = Start-Process -FilePath $PersonalizedExePath -ArgumentList '/S' -Wait -PassThru
+                $process = Start-Process -FilePath $PersonalizedExePath -ArgumentList @('/S', "/Pin=$script:SyntheticEnrollmentPin") -Wait -PassThru
                 $stopwatch.Stop()
                 $state.installExitCode = $process.ExitCode
                 $state.installSeconds = [math]::Round($stopwatch.Elapsed.TotalSeconds, 1)

@@ -115,3 +115,18 @@ test('web-generated installer payload selects the managed-browser compatibility 
   assert.match(offline, /ManagedBrowserCompatibility/);
   assert.match(offline, /ApprovedApplicationCatalog/);
 });
+
+test('Desktop Survival installs the reusable v2 installer with a synthetic PIN that defers enrollment', () => {
+  const guest = read('tests/e2e/ci/desktop-survival/Invoke-OpenPathDesktopSurvivalGuest.ps1');
+  // Without /Pin a v2 installer aborts silently with ErrorLevel 11. The lab has no reachable
+  // API, so a well-formed PIN fails the exchange as offline (30) and installs with the PIN
+  // deferred; v1 installers ignore /Pin.
+  const pin = guest.match(/\$script:SyntheticEnrollmentPin = '([^']+)'/u)?.[1];
+  assert.ok(pin, 'the guest must declare its synthetic enrollment PIN');
+  assert.match(pin, /^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/u);
+  assert.match(
+    guest,
+    /Start-Process -FilePath \$PersonalizedExePath -ArgumentList @\('\/S', "\/Pin=\$script:SyntheticEnrollmentPin"\) -Wait -PassThru/u
+  );
+  assert.doesNotMatch(guest, /-ArgumentList '\/S' -Wait/u);
+});

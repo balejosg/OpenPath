@@ -33,7 +33,7 @@ async function generateInstaller({ baseUrl, accessToken, classroomId, fetchImpl 
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ classroomId }),
+      body: JSON.stringify(classroomId ? { classroomId } : {}),
     });
   } catch {
     throw new Error('generation-network-error');
@@ -110,6 +110,27 @@ async function downloadAndVerify({
   };
 }
 
+/**
+ * A reusable (v2) reference is HMAC-signed and served until it expires, so a replay must
+ * return the same verified bytes; a legacy single-use (v1) reference must turn 410.
+ */
+async function verifyReusableReplay({ resolvedUrl, expectedSha256, fetchImpl = fetch }) {
+  let response;
+  try {
+    response = await fetchImpl(resolvedUrl);
+  } catch {
+    throw new Error('replay-network-error');
+  }
+  if (response.status !== 200) throw new Error(`replay-status-${String(response.status)}`);
+  let bytes;
+  try {
+    bytes = Buffer.from(await response.arrayBuffer());
+  } catch {
+    throw new Error('replay-body-error');
+  }
+  if (sha256(bytes) !== expectedSha256) throw new Error('replay-checksum');
+}
+
 async function waitForConsumed({
   resolvedUrl,
   fetchImpl = fetch,
@@ -163,23 +184,29 @@ export async function runWindowsOfflineInstallerCanary({
     outputPath,
     fetchImpl,
   });
-  await waitForConsumed({
-    resolvedUrl,
-    fetchImpl,
-    nowImpl,
-    sleepImpl,
-    replayDeadlineMs,
-  });
+  const reusable = result.reusable === true;
+  if (reusable) {
+    await verifyReusableReplay({ resolvedUrl, expectedSha256: actualSha256, fetchImpl });
+  } else {
+    await waitForConsumed({
+      resolvedUrl,
+      fetchImpl,
+      nowImpl,
+      sleepImpl,
+      replayDeadlineMs,
+    });
+  }
   return {
     status: 'ok',
     version: result.version,
     fileName: result.fileName,
+    reusable,
     bytesVerified: true,
     downloadStatus: 200,
     downloadBytes: contentLength,
     downloadSha256: actualSha256,
     headersVerified: true,
-    replayStatus: 410,
+    replayStatus: reusable ? 200 : 410,
   };
 }
 
@@ -187,7 +214,8 @@ async function main() {
   const result = await runWindowsOfflineInstallerCanary({
     baseUrl: requiredEnv('OPENPATH_CANARY_BASE_URL').replace(/\/+$/u, ''),
     accessToken: requiredEnv('OPENPATH_CANARY_ACCESS_TOKEN'),
-    classroomId: requiredEnv('OPENPATH_CANARY_CLASSROOM_ID'),
+    // Optional since reusable (v2) installers: an admin generates one without a classroom.
+    classroomId: process.env.OPENPATH_CANARY_CLASSROOM_ID?.trim() || undefined,
     downloadBaseUrl: process.env.OPENPATH_CANARY_DOWNLOAD_BASE_URL?.trim(),
     outputPath: process.env.OPENPATH_CANARY_OUTPUT_PATH?.trim(),
   });

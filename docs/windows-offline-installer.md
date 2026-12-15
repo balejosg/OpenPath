@@ -257,34 +257,41 @@ updating `OPENPATH_WINDOWS_OFFLINE_TEMPLATE_*` for the target environment.
 
 ## Canary and Windows evidence
 
-The authenticated API canary checks generation, `200` attachment download, byte
-hash, and replay `410` within two seconds. It never prints the access token,
-reference, URL, or response payload:
+The authenticated API canary checks generation, `200` attachment download and
+byte hash, then the replay contract of the reference it received: a reusable
+(schemaVersion 2) reference must serve the same bytes again (`replayStatus`
+`200`), a legacy single-use reference must turn `410` within two seconds. Generation
+is admin-only, so use an admin access token; `OPENPATH_CANARY_CLASSROOM_ID` is
+optional and only needed against a server that still generates per-classroom
+installers. It never prints the access token, reference, URL, or response payload:
 
 ```bash
 OPENPATH_CANARY_BASE_URL=https://api.example.test \
-OPENPATH_CANARY_ACCESS_TOKEN='<redacted>' \
-OPENPATH_CANARY_CLASSROOM_ID='<classroom-id>' \
+OPENPATH_CANARY_ACCESS_TOKEN='<redacted-admin-token>' \
 npm run canary:windows-offline-installer
 ```
 
-The release workflow also runs the real executable lane on an isolated Windows
-runner. It customizes the template, launches the personalized NSIS executable
-unattended, validates the extracted payload manifest and pending DPAPI state,
-then starts a local HTTPS enrollment fixture and calls the existing retry path.
-This is the evidence required to claim that the generated `.exe` executes; it
-does not introduce a second Windows runtime.
+The schemaVersion 1 executable lane (`run-windows-offline-installer-exe.ps1`)
+customizes the template, launches the personalized NSIS executable unattended,
+validates the extracted payload manifest and pending DPAPI state, then starts a
+local HTTPS enrollment fixture and calls the existing retry path. No release job
+runs it today; the evidence that the generated reusable `.exe` executes comes
+from Windows Desktop Survival, and neither introduces a second Windows runtime.
 
 The automatic Release Installation Scripts workflow runs the end-to-end
-HTTP-to-EXE lane in a separate fresh `windows-personalized-http-e2e` Windows
-job after the pinned template artifact is built. It starts the real API and
-PostgreSQL, creates a classroom, generates a fresh artifact/reference,
-downloads the executable through the download route, verifies the response and
-SHA-256, asserts replay `410`, and passes that downloaded file to the physical
-executable lane. The separate runner is intentional: the existing physical
-installer test changes Windows policy, so it must not affect the process that
-starts the HTTP-to-EXE test. Only safe status, size, hash, and boolean evidence
-is uploaded; credentials and references stay in process memory.
+HTTP-to-EXE lane with `-GenerateOnly` in a separate fresh
+`windows-personalized-http-e2e` Windows job after the pinned template artifact
+is built. It starts the real API and PostgreSQL, generates a reusable installer
+as an admin (no classroom), downloads the executable through the download
+route, verifies the response and SHA-256, asserts that a replay serves the same
+bytes (`200`), and requires a schemaVersion 2 trailer. Windows Desktop Survival
+then installs that executable silently with a synthetic `/Pin`: the lab has no
+reachable API, so the exchange fails as offline and enrollment is deferred.
+Physical mode (without `-GenerateOnly`) fails fast with
+`physical-exe-v2-unsupported`: `run-windows-offline-installer-exe.ps1` still
+expects a schemaVersion 1 classroom trailer, which the API no longer generates.
+Only safe status, size, hash, and boolean evidence is uploaded; credentials and
+references stay in process memory.
 
 For quick target-platform evidence, the read-only PowerShell helper validates the
 trailer, classroom ID, optional API URL, and file hash. It does not install or
@@ -297,8 +304,8 @@ pwsh -NoProfile -File .\tests\e2e\ci\run-windows-offline-installer-canary.ps1 `
   -ExpectedApiUrl 'https://api.example.test'
 ```
 
-The real release lane can be invoked from the repository root after the Windows
-template build has produced a personalized executable:
+The schemaVersion 1 executable lane can still be invoked from the repository
+root for a legacy per-classroom executable:
 
 ```powershell
 pwsh -NoProfile -File .\tests\e2e\ci\run-windows-offline-installer-exe.ps1 `

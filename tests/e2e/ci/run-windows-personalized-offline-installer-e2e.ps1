@@ -124,6 +124,8 @@ function Get-SafeFailureCode {
     switch -Regex ($message) {
         'administrator-required' { return 'administrator-required' }
         'windows-only-lane' { return 'windows-only-lane' }
+        'physical-exe-v2-unsupported' { return 'physical-exe-v2-unsupported' }
+        'generated-trailer-(?<code>validation-failed|not-v2)' { return "generated-trailer-$($Matches['code'])" }
         'api-exited-before-ready:(?<code>api-[a-z0-9-]+)' { return $Matches['code'] }
         'Access is denied|UnauthorizedAccess' { return 'access-denied' }
         'cannot find the path|does not exist' { return 'path-not-found' }
@@ -163,7 +165,10 @@ function Get-SafeCanaryContractFailureCode {
 
     if ($Evidence.status -ne 'ok') { return 'canary-result-status' }
     if ($Evidence.downloadStatus -ne 200) { return 'canary-result-download-status' }
-    if ($Evidence.replayStatus -ne 410) { return 'canary-result-replay-status' }
+    # Installers are reusable (v2) since enrollment PINs: the signed reference keeps serving
+    # the same bytes until it expires instead of turning 410 after one download.
+    if ($Evidence.reusable -ne $true) { return 'canary-result-not-reusable' }
+    if ($Evidence.replayStatus -ne 200) { return 'canary-result-replay-status' }
     if ($Evidence.headersVerified -ne $true) { return 'canary-result-headers' }
     if (-not ($Evidence.downloadBytes -gt 0)) { return 'canary-result-bytes' }
     if ([string]$Evidence.downloadSha256 -notmatch '^[0-9a-f]{64}$') {
@@ -577,7 +582,7 @@ function Start-Api {
 }
 
 function Get-BackendScenario {
-    Write-Step 'Creating a real teacher session and classroom through the API...'
+    Write-Step 'Creating real admin and teacher sessions and a classroom through the API...'
     $errorPath = Join-Path $script:ArtifactsRoot 'backend-bootstrap.err.log'
     Push-Location $script:RepoRoot
     try {
@@ -601,7 +606,7 @@ function Get-BackendScenario {
     }
     if (
         [string]::IsNullOrWhiteSpace([string]$scenario.classroom.id) -or
-        [string]::IsNullOrWhiteSpace([string]$scenario.auth.teacher.accessToken)
+        [string]::IsNullOrWhiteSpace([string]$scenario.auth.admin.accessToken)
     ) {
         throw 'backend-bootstrap-missing-session'
     }
@@ -625,8 +630,9 @@ function Invoke-RealHttpCanary {
     try {
         $env:OPENPATH_CANARY_BASE_URL = "http://127.0.0.1:$ApiPort"
         $env:OPENPATH_CANARY_DOWNLOAD_BASE_URL = "http://127.0.0.1:$ApiPort"
-        $env:OPENPATH_CANARY_ACCESS_TOKEN = [string]$Scenario.auth.teacher.accessToken
-        $env:OPENPATH_CANARY_CLASSROOM_ID = [string]$Scenario.classroom.id
+        # Generation is admin-only and classroom-free for reusable (v2) installers.
+        $env:OPENPATH_CANARY_ACCESS_TOKEN = [string]$Scenario.auth.admin.accessToken
+        Remove-Item Env:OPENPATH_CANARY_CLASSROOM_ID -ErrorAction SilentlyContinue
         $env:OPENPATH_CANARY_OUTPUT_PATH = $downloadPath
 
         Push-Location $script:RepoRoot
@@ -684,6 +690,7 @@ function Invoke-RealHttpCanary {
         generateStatus = 200
         downloadStatus = [int]$evidence.downloadStatus
         replayStatus   = [int]$evidence.replayStatus
+        reusable       = [bool]$evidence.reusable
         headersVerified = [bool]$evidence.headersVerified
     }
 }
@@ -804,6 +811,13 @@ try {
         throw 'administrator-required'
     }
 
+    if (-not $GenerateOnly) {
+        throw 'physical-exe-v2-unsupported'
+    }
+    # Physical mode drives run-windows-offline-installer-exe.ps1, which still expects a v1
+    # classroom trailer and REGISTERED retry; the API now generates only reusable v2 installers
+    # that enroll with a PIN. Desktop Survival installs the generated v2 executable instead.
+
     $script:CurrentStage = 'prepare'
     [System.IO.Directory]::CreateDirectory($script:ArtifactsRoot) | Out-Null
     $script:RunRoot = Join-Path -Path $script:TempRoot -ChildPath "openpath-personalized-offline-installer-$([guid]::NewGuid().ToString('N'))"
@@ -831,9 +845,13 @@ try {
         $trailerValidationPath = Join-Path $script:ArtifactsRoot 'generated-trailer-validation.json'
         $nativePowerShell = Get-Command powershell.exe -ErrorAction SilentlyContinue
         if ($null -eq $nativePowerShell) { throw 'native-powershell-reader-missing' }
-        & $nativePowerShell.Source -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:RepoRoot 'windows/offline-installer/scripts/Read-Trailer.ps1') -ExecutablePath $httpEvidence.downloadPath -OutputConfigPath $trailerValidationPath
+        $trailerSchemaPath = Join-Path $script:ArtifactsRoot 'generated-trailer-schema-version.txt'
+        & $nativePowerShell.Source -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:RepoRoot 'windows/offline-installer/scripts/Read-Trailer.ps1') -ExecutablePath $httpEvidence.downloadPath -OutputConfigPath $trailerValidationPath -SchemaVersionPath $trailerSchemaPath
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $trailerValidationPath -PathType Leaf)) { throw 'generated-trailer-validation-failed' }
         Remove-Item -LiteralPath $trailerValidationPath -Force -ErrorAction SilentlyContinue
+        $trailerSchemaVersion = if (Test-Path -LiteralPath $trailerSchemaPath -PathType Leaf) { (Get-Content -LiteralPath $trailerSchemaPath -Raw).Trim() } else { '' }
+        Remove-Item -LiteralPath $trailerSchemaPath -Force -ErrorAction SilentlyContinue
+        if ($trailerSchemaVersion -ne '2') { throw 'generated-trailer-not-v2' }
         $descriptorPath = Join-Path $script:ArtifactsRoot 'generated-executable-descriptor.json'
         [IO.File]::WriteAllText($descriptorPath, ([ordered]@{
                     status = 'generated'

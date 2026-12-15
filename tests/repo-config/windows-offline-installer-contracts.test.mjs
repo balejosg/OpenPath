@@ -1268,3 +1268,40 @@ test('NSIS warns when this Windows loads AppLocker without enforcing it', () => 
     /Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-notice'[\s\S]*?Set-Content -LiteralPath \$WarningStatusPath -Value 'appcontrol_edition_not_enforced'/
   );
 });
+
+test('Windows personalized EXE lane generates the reusable v2 installer as an admin', () => {
+  const lane = readText('tests/e2e/ci/run-windows-personalized-offline-installer-e2e.ps1');
+  const canaryBody = extractFunctionBody(lane, 'Invoke-RealHttpCanary');
+  assert.match(
+    canaryBody,
+    /\$env:OPENPATH_CANARY_ACCESS_TOKEN = \[string\]\$Scenario\.auth\.admin\.accessToken/,
+    'installer generation is admin-only since reusable v2 installers'
+  );
+  assert.doesNotMatch(
+    canaryBody,
+    /\$env:OPENPATH_CANARY_CLASSROOM_ID\s*=/,
+    'a reusable v2 installer is generated without a classroom'
+  );
+
+  const contractBody = extractFunctionBody(lane, 'Get-SafeCanaryContractFailureCode');
+  assert.match(contractBody, /\$Evidence\.reusable -ne \$true/);
+  assert.match(
+    contractBody,
+    /\$Evidence\.replayStatus -ne 200/,
+    'a reusable reference must keep serving the same bytes, not turn 410'
+  );
+
+  const generateOnlyStart = lane.indexOf("$script:CurrentStage = 'generate-only-descriptor'");
+  assert.ok(generateOnlyStart >= 0);
+  assert.match(
+    lane.slice(generateOnlyStart),
+    /-SchemaVersionPath \$trailerSchemaPath[\s\S]*-ne '2'[\s\S]*throw 'generated-trailer-not-v2'/,
+    'the generated executable must carry a schemaVersion 2 trailer'
+  );
+
+  assert.match(
+    lane,
+    /if \(-not \$GenerateOnly\) \{\s*throw 'physical-exe-v2-unsupported'/,
+    'physical mode must fail fast: its canonical EXE lane still expects a v1 classroom trailer'
+  );
+});

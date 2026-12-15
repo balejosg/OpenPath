@@ -164,6 +164,7 @@ test('windows offline installer canary verifies bytes and bounded single-use rep
     status: 'ok',
     version: '4.1.0',
     fileName: 'OpenPath-Lab-Windows-Setup.exe',
+    reusable: false,
     bytesVerified: true,
     downloadStatus: 200,
     downloadBytes: bytes.length,
@@ -413,4 +414,91 @@ test('windows offline installer canary can persist the verified executable witho
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+function installerResponse(bytes) {
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'content-type': 'application/octet-stream',
+      'content-disposition': 'attachment; filename="OpenPath-Windows-Setup.exe"',
+      'cache-control': 'no-store',
+      'content-length': String(bytes.length),
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+function reusableFetch({ bytes, replayBytes = bytes, replayStatus = 200, onGenerate }) {
+  let downloads = 0;
+  const fetchImpl = async (url, options) => {
+    if (String(url).endsWith('/trpc/windowsOfflineInstaller.generate')) {
+      onGenerate?.(JSON.parse(String(options?.body)));
+      return new Response(
+        JSON.stringify({
+          result: {
+            data: {
+              fileName: 'OpenPath-Windows-Setup.exe',
+              version: '4.2.0',
+              sha256: hash(bytes),
+              downloadUrl: '/api/windows-offline-installer/download?ref=reusable-ref',
+              reusable: true,
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    downloads += 1;
+    if (downloads === 1) return installerResponse(bytes);
+    if (replayStatus !== 200) return new Response(null, { status: replayStatus });
+    return installerResponse(replayBytes);
+  };
+  return { fetchImpl, downloads: () => downloads };
+}
+
+test('windows offline installer canary generates a reusable v2 installer without a classroom', async () => {
+  const bytes = Buffer.from('reusable-installer');
+  let generateBody;
+  const { fetchImpl, downloads } = reusableFetch({
+    bytes,
+    onGenerate: (body) => {
+      generateBody = body;
+    },
+  });
+
+  const result = await runWindowsOfflineInstallerCanary({
+    baseUrl: 'https://api.example.test',
+    accessToken: 'admin-token',
+    fetchImpl,
+  });
+
+  assert.deepEqual(generateBody, {});
+  assert.equal(downloads(), 2);
+  assert.equal(result.reusable, true);
+  assert.equal(result.replayStatus, 200);
+  assert.equal(result.downloadSha256, hash(bytes));
+});
+
+test('windows offline installer canary requires a reusable replay to serve the same bytes', async () => {
+  const bytes = Buffer.from('reusable-installer');
+  const changed = reusableFetch({ bytes, replayBytes: Buffer.from('different-bytes!!!') });
+  await assert.rejects(
+    runWindowsOfflineInstallerCanary({
+      baseUrl: 'https://api.example.test',
+      accessToken: 'admin-token',
+      fetchImpl: changed.fetchImpl,
+    }),
+    /replay-checksum/u
+  );
+
+  const gone = reusableFetch({ bytes, replayStatus: 410 });
+  await assert.rejects(
+    runWindowsOfflineInstallerCanary({
+      baseUrl: 'https://api.example.test',
+      accessToken: 'admin-token',
+      fetchImpl: gone.fetchImpl,
+    }),
+    /replay-status-410/u
+  );
 });
