@@ -5,6 +5,8 @@ import { TRPCError } from '@trpc/server';
 
 import type { Context } from '../src/trpc/context.js';
 import { appRouter } from '../src/trpc/routers/index.js';
+import { toTrpcError } from '../src/trpc/routers/enrollment-pin.js';
+import { EnrollmentPinError } from '../src/services/enrollment-pin.service.js';
 
 const teacherUser = {
   sub: 'teacher-1',
@@ -47,5 +49,27 @@ void describe('enrollment PIN and installer admin authorization', () => {
       () => caller.windowsOfflineInstaller.generate({ classroomId: 'classroom-1' }),
       (error: unknown) => error instanceof TRPCError && error.code === 'FORBIDDEN'
     );
+  });
+
+  void test('maps enrollment PIN service errors to stable tRPC errors', () => {
+    const forbidden = toTrpcError(new EnrollmentPinError('FORBIDDEN', 'nope'));
+    assert.equal(forbidden.code, 'FORBIDDEN');
+    assert.equal(forbidden.message, 'Admin access required');
+
+    const notFound = toTrpcError(new EnrollmentPinError('NOT_FOUND', 'missing'));
+    assert.equal(notFound.code, 'NOT_FOUND');
+    assert.equal(notFound.message, 'Classroom not found');
+
+    const misconfigured = toTrpcError(new EnrollmentPinError('MISCONFIGURED', 'no secret'));
+    assert.equal(misconfigured.code, 'INTERNAL_SERVER_ERROR');
+    assert.equal(misconfigured.message, 'Enrollment PIN capability unavailable');
+
+    const conflict = toTrpcError(new EnrollmentPinError('CONFLICT', 'conflict'));
+    assert.equal(conflict.code, 'INTERNAL_SERVER_ERROR');
+    assert.equal(conflict.message, 'Failed to manage enrollment PIN');
+
+    const unexpected = toTrpcError(new Error('db down'));
+    assert.equal(unexpected.code, 'INTERNAL_SERVER_ERROR');
+    assert.equal(unexpected.message, 'Failed to manage enrollment PIN');
   });
 });

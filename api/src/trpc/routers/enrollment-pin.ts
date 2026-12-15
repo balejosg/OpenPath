@@ -13,7 +13,7 @@ const classroomPinInput = z.object({
   classroomId: z.string().min(1).max(128),
 });
 
-function toTrpcError(error: unknown): TRPCError {
+export function toTrpcError(error: unknown): TRPCError {
   if (error instanceof EnrollmentPinError) {
     if (error.code === 'FORBIDDEN') {
       return new TRPCError({ code: 'FORBIDDEN', message: 'Admin access required' });
