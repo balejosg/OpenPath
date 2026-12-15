@@ -25,11 +25,19 @@ export default function DomainRequests({ canDeleteRequests = true }: DomainReque
         sortBy={viewModel.filters.sortBy}
         sourceFilter={viewModel.filters.sourceFilter}
         pageSize={viewModel.filters.pageSize}
+        admin={viewModel.admin}
+        scopeFilter={viewModel.filters.scopeFilter}
+        groupFilter={viewModel.filters.groupFilter}
+        groupOptions={viewModel.filters.groupOptions}
+        myPendingCount={viewModel.filters.myPendingCount}
+        allPendingCount={viewModel.filters.allPendingCount}
         onSearchChange={viewModel.filters.onSearchChange}
         onStatusFilterChange={viewModel.filters.onStatusFilterChange}
         onSortChange={viewModel.filters.onSortChange}
         onSourceFilterChange={viewModel.filters.onSourceFilterChange}
         onPageSizeChange={viewModel.filters.onPageSizeChange}
+        onScopeFilterChange={viewModel.filters.onScopeFilterChange}
+        onGroupFilterChange={viewModel.filters.onGroupFilterChange}
         onClearSearch={viewModel.filters.onClearSearch}
       />
 

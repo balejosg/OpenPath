@@ -5,7 +5,8 @@ import { selectActiveClassroomRowsFromModels } from '../lib/classroom-selectors'
 import { useClassroomListModelsQuery } from './useClassroomsList';
 import { useIntervalRefetch, useRefetchOnFocus } from './useLiveRefetch';
 import { useT } from '../i18n/product-i18n';
-import { getGroupLabel } from '../lib/groups';
+import { getGroupLabel, isOwnGroup } from '../lib/groups';
+import { getCurrentUser } from '../lib/auth';
 
 interface StatsData {
   groupCount: number;
@@ -29,6 +30,7 @@ export interface DashboardGroup {
   whitelistCount: number;
   blockedSubdomainCount: number;
   blockedPathCount: number;
+  ownerUserId?: string | null;
   createdAt?: string;
   updatedAt?: string | null;
 }
@@ -135,8 +137,14 @@ export function useDashboardViewModel() {
     void fetchGroups();
   }, []);
 
+  const currentUserId = getCurrentUser()?.id ?? null;
+
   const sortedGroups = useMemo(() => {
     const sorted = [...groups].sort((a, b) => {
+      const aOwn = isOwnGroup(a, currentUserId);
+      const bOwn = isOwnGroup(b, currentUserId);
+      if (aOwn !== bOwn) return aOwn ? -1 : 1;
+
       switch (sortBy) {
         case 'name':
           return getGroupLabel(a).localeCompare(getGroupLabel(b));
@@ -156,7 +164,7 @@ export function useDashboardViewModel() {
     });
 
     return sorted.slice(0, MAX_QUICK_ACCESS_GROUPS);
-  }, [groups, sortBy]);
+  }, [groups, sortBy, currentUserId]);
 
   const hasMoreGroups = groups.length > MAX_QUICK_ACCESS_GROUPS;
 

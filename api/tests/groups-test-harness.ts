@@ -14,6 +14,8 @@ export interface GroupWithCounts {
   name: string;
   displayName: string;
   enabled: boolean;
+  ownerUserId?: string | null;
+  ownerName?: string | null;
   createdAt: string;
   updatedAt: string | null;
   whitelistCount: number;

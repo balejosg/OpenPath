@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
-import { classrooms, db, schedules, whitelistGroups, whitelistRules } from '../db/index.js';
+import { and, eq, getTableColumns, gt, isNull, or } from 'drizzle-orm';
+import { classrooms, db, schedules, users, whitelistGroups, whitelistRules } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import { logger } from './logger.js';
@@ -16,32 +16,43 @@ import {
   type SystemStatus,
 } from './groups-storage-shared.js';
 
-export async function getAllGroups(): Promise<GroupWithCounts[]> {
-  const groups = await db.select().from(whitelistGroups);
-  const rules = await db.select().from(whitelistRules);
-
-  return groups.map((group) => {
-    const groupRules = rules.filter((rule) => rule.groupId === group.id);
-    return {
-      ...dbGroupToApi(group),
-      whitelistCount: groupRules.filter((rule) => rule.type === 'whitelist').length,
-      blockedSubdomainCount: groupRules.filter((rule) => rule.type === 'blocked_subdomain').length,
-      blockedPathCount: groupRules.filter((rule) => rule.type === 'blocked_path').length,
-    };
-  });
-}
-
-export async function getGroupById(id: string): Promise<GroupWithCounts | null> {
-  const [group] = await db.select().from(whitelistGroups).where(eq(whitelistGroups.id, id));
-  if (!group) return null;
-
-  const rules = await db.select().from(whitelistRules).where(eq(whitelistRules.groupId, id));
+function groupWithCounts(
+  group: typeof whitelistGroups.$inferSelect,
+  ownerName: string | null,
+  rules: (typeof whitelistRules.$inferSelect)[]
+): GroupWithCounts {
   return {
-    ...dbGroupToApi(group),
+    ...dbGroupToApi(group, ownerName),
     whitelistCount: rules.filter((rule) => rule.type === 'whitelist').length,
     blockedSubdomainCount: rules.filter((rule) => rule.type === 'blocked_subdomain').length,
     blockedPathCount: rules.filter((rule) => rule.type === 'blocked_path').length,
   };
+}
+
+export async function getAllGroups(): Promise<GroupWithCounts[]> {
+  const groupRows = await db
+    .select({ ...getTableColumns(whitelistGroups), ownerName: users.name })
+    .from(whitelistGroups)
+    .leftJoin(users, eq(whitelistGroups.ownerUserId, users.id));
+  const rules = await db.select().from(whitelistRules);
+
+  return groupRows.map(({ ownerName, ...group }) => {
+    const groupRules = rules.filter((rule) => rule.groupId === group.id);
+    return groupWithCounts(group, ownerName ?? null, groupRules);
+  });
+}
+
+export async function getGroupById(id: string): Promise<GroupWithCounts | null> {
+  const [row] = await db
+    .select({ ...getTableColumns(whitelistGroups), ownerName: users.name })
+    .from(whitelistGroups)
+    .leftJoin(users, eq(whitelistGroups.ownerUserId, users.id))
+    .where(eq(whitelistGroups.id, id));
+  if (!row) return null;
+
+  const { ownerName, ...group } = row;
+  const rules = await db.select().from(whitelistRules).where(eq(whitelistRules.groupId, id));
+  return groupWithCounts(group, ownerName ?? null, rules);
 }
 
 export async function getGroupMetaById(id: string): Promise<GroupMeta | null> {
@@ -72,16 +83,16 @@ export async function touchGroupUpdatedAt(id: string, executor: DbExecutor = db)
 }
 
 export async function getGroupByName(name: string): Promise<GroupWithCounts | null> {
-  const [group] = await db.select().from(whitelistGroups).where(eq(whitelistGroups.name, name));
-  if (!group) return null;
+  const [row] = await db
+    .select({ ...getTableColumns(whitelistGroups), ownerName: users.name })
+    .from(whitelistGroups)
+    .leftJoin(users, eq(whitelistGroups.ownerUserId, users.id))
+    .where(eq(whitelistGroups.name, name));
+  if (!row) return null;
 
+  const { ownerName, ...group } = row;
   const rules = await db.select().from(whitelistRules).where(eq(whitelistRules.groupId, group.id));
-  return {
-    ...dbGroupToApi(group),
-    whitelistCount: rules.filter((rule) => rule.type === 'whitelist').length,
-    blockedSubdomainCount: rules.filter((rule) => rule.type === 'blocked_subdomain').length,
-    blockedPathCount: rules.filter((rule) => rule.type === 'blocked_path').length,
-  };
+  return groupWithCounts(group, ownerName ?? null, rules);
 }
 
 export async function createGroup(

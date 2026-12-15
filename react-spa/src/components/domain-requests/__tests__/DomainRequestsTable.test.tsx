@@ -12,6 +12,8 @@ const pendingRow = {
   reason: 'Necesario para clase',
   machineHostname: 'host-1',
   groupName: 'Grupo 1',
+  isOwnGroup: false,
+  groupOwnerName: null,
   sourceSummary: 'Manual/API · Origen: teacher.local · Host: host-1',
   formattedCreatedAt: '01/04/2026',
   blockCauseLabel: null,
@@ -24,6 +26,7 @@ function buildModel(overrides: Partial<DomainRequestsTableModel> = {}): DomainRe
   return {
     rows: [pendingRow],
     emptyState: null,
+    showGroupOwnership: false,
     canDeleteRequests: true,
     onClearFilters: vi.fn(),
     bulkSelection: {
@@ -152,6 +155,37 @@ describe('DomainRequestsTable', () => {
     );
 
     expect(screen.queryByText(/Bloqueado por regla/)).not.toBeInTheDocument();
+  });
+
+  it('shows Your group badges and author metadata when ownership is shown', () => {
+    render(
+      <DomainRequestsTable
+        model={buildModel({
+          showGroupOwnership: true,
+          rows: [
+            { ...pendingRow, id: 'own', domain: 'own.example.com', isOwnGroup: true },
+            {
+              ...pendingRow,
+              id: 'foreign',
+              domain: 'foreign.example.com',
+              isOwnGroup: false,
+              groupOwnerName: 'Teacher Two',
+            },
+            {
+              ...pendingRow,
+              id: 'orphan',
+              domain: 'orphan.example.com',
+              isOwnGroup: false,
+              groupOwnerName: null,
+            },
+          ],
+        })}
+      />
+    );
+
+    expect(screen.getByText('Your group')).toBeInTheDocument();
+    expect(screen.getByText('Teacher Two')).toBeInTheDocument();
+    expect(screen.getByText('No author')).toBeInTheDocument();
   });
 
   it('can hide delete actions while keeping approve and reject available', () => {

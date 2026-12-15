@@ -16,6 +16,7 @@ export interface GroupWithCounts {
   enabled: boolean;
   visibility: GroupVisibility;
   ownerUserId: string | null;
+  ownerName: string | null;
   createdAt: string;
   updatedAt: string | null;
   whitelistCount: number;
@@ -185,7 +186,8 @@ export interface IGroupsStorage {
 }
 
 export function dbGroupToApi(
-  group: WhitelistGroup
+  group: WhitelistGroup,
+  ownerName: string | null = null
 ): Omit<GroupWithCounts, 'whitelistCount' | 'blockedSubdomainCount' | 'blockedPathCount'> {
   return {
     id: group.id,
@@ -194,6 +196,7 @@ export function dbGroupToApi(
     enabled: group.enabled === 1,
     visibility: group.visibility === 'instance_public' ? 'instance_public' : 'private',
     ownerUserId: group.ownerUserId ?? null,
+    ownerName,
     createdAt: group.createdAt?.toISOString() ?? new Date().toISOString(),
     updatedAt: group.updatedAt?.toISOString() ?? null,
   };

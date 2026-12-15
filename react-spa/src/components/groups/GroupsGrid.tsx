@@ -60,22 +60,25 @@ export function GroupsGrid({
         <div className="col-span-full text-center py-12 text-slate-500">
           {activeView === 'library'
             ? t('groups.grid.emptyLibrary')
-            : admin
-              ? t('groups.grid.emptyAdmin')
-              : teacherCanCreateGroups
-                ? t('groups.grid.emptyTeacherCanCreate')
-                : t('groups.grid.emptyTeacherNoCreate')}
+            : activeView === 'my' && admin
+              ? t('groups.grid.emptyAdminMy')
+              : admin
+                ? t('groups.grid.emptyAdmin')
+                : teacherCanCreateGroups
+                  ? t('groups.grid.emptyTeacherCanCreate')
+                  : t('groups.grid.emptyTeacherNoCreate')}
 
-          {activeView === 'my' && !admin && teacherCanCreateGroups && (
+          {(activeView === 'my' && admin) ||
+          (activeView === 'my' && !admin && teacherCanCreateGroups) ? (
             <div className="mt-4">
               <button
                 onClick={onOpenNewModal}
                 className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm"
               >
-                {t('groups.grid.createFirstPolicy')}
+                {admin ? t('groups.grid.createFirstGroup') : t('groups.grid.createFirstPolicy')}
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       ) : (
         groups.map((group) => (
@@ -102,6 +105,11 @@ export function GroupsGrid({
                 <p className="text-xs text-slate-500 mt-1 line-clamp-1">
                   {activeView === 'library' ? group.name : group.description}
                 </p>
+                {activeView === 'all' && !group.isOwn && (
+                  <p className="text-xs text-slate-400 mt-1 truncate">
+                    {group.ownerName ?? t('groups.grid.ownerUnassigned')}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -115,6 +123,11 @@ export function GroupsGrid({
 
               <div className="flex justify-between items-center pt-1">
                 <div className="flex items-center gap-2">
+                  {activeView === 'all' && group.isOwn && (
+                    <span className="text-xs px-2 py-0.5 rounded-full border font-medium border-blue-200 bg-blue-50 text-blue-700">
+                      {t('groups.grid.yours')}
+                    </span>
+                  )}
                   <span
                     className={`text-xs px-2 py-0.5 rounded-full border font-medium ${group.status === 'Active' ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
                   >

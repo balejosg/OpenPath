@@ -19,6 +19,8 @@ describe('GroupsGrid', () => {
             domainCount: 4,
             status: 'Active',
             visibility: 'instance_public',
+            isOwn: false,
+            ownerName: null,
           },
         ]}
         loading={false}
@@ -58,6 +60,8 @@ describe('GroupsGrid', () => {
             domainCount: 3,
             status: 'Active',
             visibility: 'private',
+            isOwn: true,
+            ownerName: 'Admin',
           },
         ]}
         loading={false}

@@ -3,6 +3,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Classroom, ClassroomExemption } from '../../../types';
 
+vi.mock('../../../lib/auth', () => ({
+  isAdmin: () => true,
+  getCurrentUser: () => ({ id: 'admin-1' }),
+}));
+
 vi.mock('../../../lib/trpc', () => ({
   trpc: {
     enrollmentPin: {
@@ -119,6 +124,28 @@ describe('ClassroomMachinesCard', () => {
       'Mantenimiento',
       null
     );
+  });
+
+  it('groups exemption group options by ownership for admins', () => {
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          groups: [
+            { id: 'own-1', name: 'Own group', ownerUserId: 'admin-1', enabled: true },
+            { id: 'other-1', name: 'Other group', ownerUserId: 'teacher-2', enabled: true },
+          ],
+        })}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exempt' }));
+
+    const select = screen.getByLabelText('Group');
+    const optgroups = Array.from(select.querySelectorAll('optgroup'));
+    expect(optgroups.map((group) => group.getAttribute('label'))).toEqual([
+      'My groups',
+      'Other groups',
+    ]);
   });
 
   it('renders the classroom PIN bar only for admins', () => {

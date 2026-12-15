@@ -122,6 +122,24 @@ await describe('Groups Router - authorization and CRUD', { timeout: 30000 }, asy
       assert.strictEqual(data.id, testGroupId);
       assert.strictEqual(data.displayName, 'CRUD Test Group');
       assert.strictEqual(data.enabled, true);
+      assert.ok(data.ownerUserId);
+      assert.strictEqual(data.ownerName, 'Groups Test Admin');
+    });
+
+    await test('should expose owner metadata in groups.list', async () => {
+      const response = await getHarness().trpcQuery(
+        'groups.list',
+        undefined,
+        bearerAuth(getHarness().adminToken)
+      );
+      assertStatus(response, 200);
+
+      const { data } = (await parseTRPC(response)) as { data?: GroupWithCounts[] };
+      assert.ok(Array.isArray(data));
+      const listed = data.find((group) => group.id === testGroupId);
+      assert.ok(listed);
+      assert.ok(listed.ownerUserId);
+      assert.strictEqual(listed.ownerName, 'Groups Test Admin');
     });
 
     await test('should get group by name', async () => {
@@ -135,6 +153,8 @@ await describe('Groups Router - authorization and CRUD', { timeout: 30000 }, asy
       const { data } = (await parseTRPC(response)) as { data?: GroupWithCounts };
       assert.ok(data);
       assert.strictEqual(data.id, testGroupId);
+      assert.ok(data.ownerUserId);
+      assert.strictEqual(data.ownerName, 'Groups Test Admin');
     });
 
     await test('should update a group', async () => {

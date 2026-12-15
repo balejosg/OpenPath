@@ -14,12 +14,14 @@ interface AuthResult {
 
 export interface PushScenario {
   adminToken: string;
+  adminUserId: string;
   teacherToken: string;
   teacherUserId: string;
 }
 
 export interface PushSubscriptionPayload {
   endpoint: string;
+  expirationTime: number | null;
   keys: {
     auth: string;
     p256dh: string;
@@ -111,6 +113,7 @@ export async function parseTRPC(
 export function createMockSubscription(label: string): PushSubscriptionPayload {
   return {
     endpoint: `https://fcm.googleapis.com/fcm/send/${label}-${Date.now().toString()}`,
+    expirationTime: null,
     keys: {
       p256dh:
         'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
@@ -119,9 +122,19 @@ export function createMockSubscription(label: string): PushSubscriptionPayload {
   };
 }
 
+function tokenSubject(token: string): string {
+  const payload = token.split('.')[1];
+  if (!payload) return '';
+  const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+    sub?: string;
+  };
+  return decoded.sub ?? '';
+}
+
 async function provisionPushScenario(): Promise<PushScenario> {
   const adminToken = (await getHarness().bootstrapAdminSession({ name: 'Push Test Admin' }))
     .accessToken;
+  const adminUserId = tokenSubject(adminToken);
   const teacherEmail = `push-test-teacher-${randomUUID()}@test.local`;
   const teacherPassword = 'TeacherPassword123!';
 
@@ -163,6 +176,7 @@ async function provisionPushScenario(): Promise<PushScenario> {
 
   return {
     adminToken,
+    adminUserId,
     teacherToken,
     teacherUserId,
   };

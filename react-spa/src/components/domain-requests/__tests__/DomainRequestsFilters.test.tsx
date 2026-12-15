@@ -53,4 +53,51 @@ describe('DomainRequestsFilters', () => {
     expect(onPageSizeChange).toHaveBeenCalledWith(50);
     expect(onClearSearch).toHaveBeenCalled();
   });
+
+  it('renders admin scope tabs with pending counts and group filter', () => {
+    const onScopeFilterChange = vi.fn();
+    const onGroupFilterChange = vi.fn();
+
+    render(
+      <DomainRequestsFilters
+        searchInputRef={createRef<HTMLInputElement>()}
+        searchTerm=""
+        statusFilter="all"
+        sortBy="pending"
+        sourceFilter="all"
+        pageSize={20}
+        admin
+        scopeFilter="my"
+        groupFilter=""
+        groupOptions={[
+          { value: 'group-1', label: 'My Group' },
+          { value: 'group-2', label: 'Other Group' },
+        ]}
+        myPendingCount={2}
+        allPendingCount={5}
+        onSearchChange={vi.fn()}
+        onStatusFilterChange={vi.fn()}
+        onSortChange={vi.fn()}
+        onSourceFilterChange={vi.fn()}
+        onPageSizeChange={vi.fn()}
+        onScopeFilterChange={onScopeFilterChange}
+        onGroupFilterChange={onGroupFilterChange}
+        onClearSearch={vi.fn()}
+      />
+    );
+
+    const myButton = screen.getByRole('button', { name: /my groups/i });
+    const allButton = screen.getByRole('button', { name: /all groups/i });
+    expect(myButton).toHaveAttribute('aria-pressed', 'true');
+    expect(myButton).toHaveTextContent('2');
+    expect(allButton).toHaveTextContent('5');
+
+    fireEvent.click(allButton);
+    expect(onScopeFilterChange).toHaveBeenCalledWith('all');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by group' }), {
+      target: { value: 'group-1' },
+    });
+    expect(onGroupFilterChange).toHaveBeenCalledWith('group-1');
+  });
 });

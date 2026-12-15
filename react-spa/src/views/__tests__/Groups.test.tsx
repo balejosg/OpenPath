@@ -25,6 +25,7 @@ const mockLibraryListGroups = vi.fn();
 const mockCloneGroup = vi.fn();
 const isAdminMock = vi.fn(() => true);
 const isTeacherMock = vi.fn(() => false);
+const getCurrentUserMock = vi.fn<() => { id: string } | null>(() => ({ id: 'admin-1' }));
 
 vi.mock('../../lib/trpc', () => ({
   trpc: {
@@ -47,6 +48,7 @@ vi.mock('../../components/ui/Toast', () => ({
 vi.mock('../../lib/auth', () => ({
   isAdmin: () => isAdminMock(),
   isTeacher: () => isTeacherMock(),
+  getCurrentUser: () => getCurrentUserMock(),
 }));
 
 describe('Groups view', () => {
@@ -54,6 +56,7 @@ describe('Groups view', () => {
     vi.clearAllMocks();
     isAdminMock.mockReturnValue(true);
     isTeacherMock.mockReturnValue(false);
+    getCurrentUserMock.mockReturnValue({ id: 'admin-1' });
     mockCreateGroup.mockResolvedValue({ id: 'group-2' });
     mockListGroups.mockResolvedValue([
       {
@@ -169,5 +172,112 @@ describe('Groups view', () => {
       id: 'clone-1',
       name: 'Biblioteca Copia',
     });
+  });
+
+  it('opens admins in My groups when they own a group and shows ownership in All groups', async () => {
+    mockListGroups.mockResolvedValue([
+      {
+        id: 'own-group',
+        name: 'own-group',
+        displayName: 'Own Group',
+        whitelistCount: 1,
+        blockedSubdomainCount: 0,
+        blockedPathCount: 0,
+        enabled: true,
+        visibility: 'private',
+        ownerUserId: 'admin-1',
+        ownerName: 'Admin One',
+      },
+      {
+        id: 'foreign-group',
+        name: 'foreign-group',
+        displayName: 'Foreign Group',
+        whitelistCount: 1,
+        blockedSubdomainCount: 0,
+        blockedPathCount: 0,
+        enabled: true,
+        visibility: 'private',
+        ownerUserId: 'teacher-2',
+        ownerName: 'Teacher Two',
+      },
+      {
+        id: 'orphan-group',
+        name: 'orphan-group',
+        displayName: 'Orphan Group',
+        whitelistCount: 1,
+        blockedSubdomainCount: 0,
+        blockedPathCount: 0,
+        enabled: true,
+        visibility: 'private',
+        ownerUserId: null,
+        ownerName: null,
+      },
+    ]);
+
+    renderGroups();
+
+    const myTab = await screen.findByRole('button', { name: /my groups/i });
+    const allTab = screen.getByRole('button', { name: /all groups/i });
+
+    await waitFor(() => {
+      expect(myTab).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(allTab).toHaveAttribute('aria-pressed', 'false');
+    expect(await screen.findByText('own-group')).toBeInTheDocument();
+    expect(screen.queryByText('foreign-group')).not.toBeInTheDocument();
+
+    fireEvent.click(allTab);
+
+    expect(allTab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('foreign-group')).toBeInTheDocument();
+    expect(screen.getByText('Teacher Two')).toBeInTheDocument();
+    expect(screen.getByText('Yours')).toBeInTheDocument();
+    expect(screen.getByText('No author')).toBeInTheDocument();
+  });
+
+  it('opens admins with no own groups in All groups and offers a create CTA in empty My groups', async () => {
+    mockListGroups.mockResolvedValueOnce([
+      {
+        id: 'foreign-group',
+        name: 'foreign-group',
+        displayName: 'Foreign Group',
+        whitelistCount: 1,
+        blockedSubdomainCount: 0,
+        blockedPathCount: 0,
+        enabled: true,
+        visibility: 'private',
+        ownerUserId: 'teacher-2',
+        ownerName: 'Teacher Two',
+      },
+    ]);
+
+    renderGroups();
+
+    const allTab = await screen.findByRole('button', { name: /all groups/i });
+    await waitFor(() => {
+      expect(allTab).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(await screen.findByText('foreign-group')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /my groups/i }));
+
+    expect(
+      screen.getByText('You do not have your own groups yet. Create one to get started.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /\+\s*create\s*my\s*first\s*group/i })
+    ).toBeInTheDocument();
+  });
+
+  it('keeps two tabs for teachers', async () => {
+    isAdminMock.mockReturnValue(false);
+    isTeacherMock.mockReturnValue(true);
+
+    renderGroups();
+
+    await screen.findByText('grupo-1');
+    expect(screen.getByRole('button', { name: /my groups/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /library/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /all groups/i })).not.toBeInTheDocument();
   });
 });

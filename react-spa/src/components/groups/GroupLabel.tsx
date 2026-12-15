@@ -12,6 +12,8 @@ export interface GroupLike {
   displayName?: string | null;
   enabled?: boolean | number | null;
   status?: string | null;
+  ownerUserId?: string | null;
+  ownerName?: string | null;
 }
 
 export function toDisplayOnlyGroup(

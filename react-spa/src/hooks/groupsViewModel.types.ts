@@ -7,7 +7,7 @@ export type AllowedGroup = GroupsListOutput[number];
 type LibraryListOutput = Awaited<ReturnType<typeof trpc.groups.libraryList.query>>;
 export type LibraryGroup = LibraryListOutput[number];
 
-export type GroupsActiveView = 'my' | 'library';
+export type GroupsActiveView = 'my' | 'all' | 'library';
 
 export interface GroupCardViewModel {
   id: string;
@@ -17,4 +17,6 @@ export interface GroupCardViewModel {
   domainCount: number;
   status: 'Active' | 'Inactive';
   visibility: GroupVisibility;
+  isOwn: boolean;
+  ownerName: string | null;
 }

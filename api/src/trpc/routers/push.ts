@@ -40,6 +40,7 @@ export const pushRouter = router({
       subscriptions: subscriptions.map((s) => ({
         id: s.id,
         groupIds: s.groupIds,
+        scope: push.resolvePresentedSubscriptionScope(s),
         createdAt: s.createdAt,
         userAgent: s.userAgent,
       })),

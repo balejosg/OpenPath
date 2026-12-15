@@ -28,6 +28,7 @@ function okGroup(overrides: Record<string, unknown> = {}): GroupsResult<{
   enabled: boolean;
   visibility: 'private' | 'instance_public';
   ownerUserId: string | null;
+  ownerName: string | null;
   createdAt: string;
   updatedAt: string | null;
   whitelistCount: number;
@@ -43,6 +44,7 @@ function okGroup(overrides: Record<string, unknown> = {}): GroupsResult<{
       enabled: true,
       visibility: 'private',
       ownerUserId: null,
+      ownerName: null,
       createdAt: '',
       updatedAt: null,
       whitelistCount: 0,

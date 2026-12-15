@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { isAdmin, isTeacher } from '../lib/auth';
 import { useGroupsViewModelActions } from './groupsViewModelActions';
 import { useGroupsViewModelData } from './groupsViewModelData';
@@ -20,7 +21,23 @@ export function useGroupsViewModel({ onNavigateToRules }: UseGroupsViewModelOpti
   const admin = isAdmin();
   const teacherCanCreateGroups = isTeacher();
   const canCreateGroups = admin || teacherCanCreateGroups;
-  const data = useGroupsViewModelData(state.activeView);
+  const data = useGroupsViewModelData(state.activeView, admin);
+
+  useEffect(() => {
+    if (!admin || state.hasUserSelectedView || data.isLoading) return;
+
+    const nextView = data.ownGroups.length > 0 ? 'my' : 'all';
+    if (state.activeView !== nextView) {
+      state.setActiveViewFromDefault(nextView);
+    }
+  }, [
+    admin,
+    state.hasUserSelectedView,
+    state.activeView,
+    state.setActiveViewFromDefault,
+    data.isLoading,
+    data.ownGroups.length,
+  ]);
 
   const actions = useGroupsViewModelActions({
     state,
@@ -34,6 +51,8 @@ export function useGroupsViewModel({ onNavigateToRules }: UseGroupsViewModelOpti
     admin,
     teacherCanCreateGroups,
     canCreateGroups,
+    myGroupCount: data.myGroupCount,
+    allGroupCount: data.allGroupCount,
     groups: data.groups,
     loading: data.loading,
     error: data.error,

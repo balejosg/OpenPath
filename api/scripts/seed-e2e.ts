@@ -85,6 +85,7 @@ export async function seedE2E(): Promise<void> {
       .onConflictDoNothing();
 
     // Create test users
+    let adminUserId = '';
     for (const user of TEST_USERS) {
       console.log(`Creating user: ${user.email}`);
 
@@ -149,6 +150,17 @@ export async function seedE2E(): Promise<void> {
           .values({ roleId: existingRole[0].id, groupId: TEST_GROUP.id })
           .onConflictDoNothing();
       }
+
+      if (user.role === 'admin') {
+        adminUserId = finalUserId;
+      }
+    }
+
+    if (adminUserId !== '') {
+      await db
+        .update(whitelistGroups)
+        .set({ ownerUserId: adminUserId })
+        .where(eq(whitelistGroups.id, TEST_GROUP.id));
     }
 
     console.log('\n✅ E2E seed complete!');

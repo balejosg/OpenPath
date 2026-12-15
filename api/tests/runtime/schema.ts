@@ -303,6 +303,18 @@ async function ensureClassroomEnrollmentPinsSchema(): Promise<void> {
   }
 }
 
+async function ensurePushSubscriptionScopeSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0034_push_subscription_scope.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -315,6 +327,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureMachineDecommissionSchema();
   await ensureRoleGroupsSchema();
   await ensureClassroomEnrollmentPinsSchema();
+  await ensurePushSubscriptionScopeSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }

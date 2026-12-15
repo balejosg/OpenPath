@@ -1,0 +1,1 @@
+ALTER TABLE "push_subscriptions" ADD COLUMN IF NOT EXISTS "scope" varchar(20) DEFAULT 'groups' NOT NULL;

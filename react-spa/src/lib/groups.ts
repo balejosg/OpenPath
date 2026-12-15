@@ -18,6 +18,33 @@ export function isGroupEnabledLike(group: GroupEnabledLike): boolean {
   return true;
 }
 
+export interface GroupOwnershipLike {
+  ownerUserId?: string | null;
+}
+
+export function isOwnGroup(
+  group: Pick<GroupOwnershipLike, 'ownerUserId'>,
+  currentUserId: string | null | undefined
+): boolean {
+  return Boolean(currentUserId && group.ownerUserId && group.ownerUserId === currentUserId);
+}
+
+export function partitionGroupsByOwnership<T extends Pick<GroupOwnershipLike, 'ownerUserId'>>(
+  groups: readonly T[],
+  currentUserId: string | null | undefined
+): { ownGroups: T[]; otherGroups: T[] } {
+  const ownGroups: T[] = [];
+  const otherGroups: T[] = [];
+  for (const group of groups) {
+    if (isOwnGroup(group, currentUserId)) {
+      ownGroups.push(group);
+    } else {
+      otherGroups.push(group);
+    }
+  }
+  return { ownGroups, otherGroups };
+}
+
 export interface GroupNameLike {
   name: string;
   displayName?: string | null;

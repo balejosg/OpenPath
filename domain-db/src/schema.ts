@@ -465,6 +465,8 @@ export const pushSubscriptions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     // Deferred normalization: values are validated on write; '*' remains a deliberate wildcard sentinel.
     groupIds: text('group_ids').array().notNull(),
+    // 'own' | 'all' | 'groups'; legacy/explicit group-list subscriptions remain 'groups'.
+    scope: varchar('scope', { length: 20 }).default('groups').notNull(),
     endpoint: text('endpoint').unique().notNull(),
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),

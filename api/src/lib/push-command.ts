@@ -15,17 +15,20 @@ import {
   type NotificationPayload,
   type NotificationResult,
   type PushSubscriptionData,
+  type PushSubscriptionScope,
   type SubscriptionRecord,
   normalizeAndValidateSubscriptionGroupIds,
+  resolvePresentedSubscriptionScope,
   VAPID_CONFIGURED,
 } from './push-shared.js';
-import { getSubscriptionsForGroup } from './push-query.js';
+import { getGroupSubscriptionContext, getSubscriptionsForGroup } from './push-query.js';
 
 export async function saveSubscription(
   userId: string,
   groupIds: string[],
   subscription: PushSubscriptionData,
-  userAgent = ''
+  userAgent = '',
+  scope: PushSubscriptionScope = 'groups'
 ): Promise<SubscriptionRecord> {
   const validatedGroupIds = await normalizeAndValidateSubscriptionGroupIds(groupIds);
 
@@ -35,6 +38,7 @@ export async function saveSubscription(
     id: `push_${uuidv4().slice(0, 8)}`,
     userId,
     groupIds: validatedGroupIds,
+    scope,
     endpoint: subscription.endpoint,
     p256dh: subscription.keys.p256dh,
     auth: subscription.keys.auth,
@@ -47,6 +51,7 @@ export async function saveSubscription(
     id: record.id,
     userId,
     groupIds: validatedGroupIds,
+    scope,
     subscription,
     userAgent,
     createdAt: new Date().toISOString(),
@@ -78,26 +83,45 @@ export async function notifyTeachersOfNewRequest(
     return { sent: 0, failed: 0, disabled: true };
   }
 
+  const group = await getGroupSubscriptionContext(request.groupId);
+  const groupName =
+    group?.name !== undefined && group.name !== ''
+      ? group.name
+      : group?.displayName !== undefined && group.displayName !== ''
+        ? group.displayName
+        : request.groupId;
+  const ownerUserId = group?.ownerUserId ?? null;
+
   const subscriptions = await getSubscriptionsForGroup(request.groupId);
   if (subscriptions.length === 0) {
     return { sent: 0, failed: 0, noSubscriptions: true };
   }
 
-  const payload: NotificationPayload = {
-    title: '📨 New request',
-    body: `Domain: ${request.domain}`,
-    icon: config.pushIconPath,
-    badge: config.pushBadgePath,
-    data: {
-      requestId: request.id,
-      domain: request.domain,
-      groupId: request.groupId,
-      url: `/?highlight=${request.id}`,
-    },
-  };
-
   const results = await Promise.allSettled(
-    subscriptions.map((sub) => webPush.sendNotification(sub.subscription, JSON.stringify(payload)))
+    subscriptions.map((sub) => {
+      const isOwnGroup = Boolean(ownerUserId && sub.userId === ownerUserId);
+      const isAllScope = resolvePresentedSubscriptionScope(sub) === 'all';
+      const title = isOwnGroup
+        ? '📨 New request in your group'
+        : isAllScope
+          ? '📨 New request in another group'
+          : '📨 New request';
+      const payload: NotificationPayload = {
+        title,
+        body: `Domain: ${request.domain} · Group: ${groupName}`,
+        icon: config.pushIconPath,
+        badge: config.pushBadgePath,
+        data: {
+          requestId: request.id,
+          domain: request.domain,
+          groupId: request.groupId,
+          groupName,
+          isOwnGroup,
+          url: `/?highlight=${request.id}`,
+        },
+      };
+      return webPush.sendNotification(sub.subscription, JSON.stringify(payload));
+    })
   );
 
   let sent = 0;

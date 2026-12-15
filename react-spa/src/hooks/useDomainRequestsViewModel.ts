@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
 import type { RequestBlockCause } from '@openpath/shared/schemas';
 import { STATUS_COLORS } from '../views/domain-requests.constants';
@@ -11,6 +11,7 @@ import {
   type SourceFilter,
 } from './useDomainRequestsState';
 import { useOpenPathI18n } from '../i18n/product-i18n';
+import { getCurrentUser, isAdmin } from '../lib/auth';
 
 interface UseDomainRequestsViewModelOptions {
   canDeleteRequests: boolean;
@@ -31,6 +32,8 @@ export interface DomainRequestsRowViewModel {
   reason: string | null;
   machineHostname: string;
   groupName: string;
+  isOwnGroup: boolean;
+  groupOwnerName: string | null;
   status: RequestStatus;
   statusLabel: string;
   statusClassName: string;
@@ -48,13 +51,23 @@ export function useDomainRequestsViewModel({
   const { locale, t } = useOpenPathI18n();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>('all');
+  const admin = isAdmin();
+  const currentUserId = getCurrentUser()?.id ?? null;
 
-  const data = useDomainRequestsData(statusFilter);
+  const data = useDomainRequestsData(statusFilter, admin);
   const state = useDomainRequestsState({
     requests: data.requests,
     groups: data.groups,
     statusFilter,
+    admin,
+    currentUserId,
+    pendingRequests: data.pendingRequests,
   });
+
+  const groupsById = useMemo(
+    () => new Map(data.groups.map((group) => [group.path, group] as const)),
+    [data.groups]
+  );
 
   const bulkActions = useDomainRequestsBulkActions({
     requests: data.requests,
@@ -131,6 +144,7 @@ export function useDomainRequestsViewModel({
   const clearFilters = () => {
     setStatusFilter('all');
     state.setSourceFilter('all');
+    state.setGroupFilter('');
     clearSearch();
   };
 
@@ -153,12 +167,17 @@ export function useDomainRequestsViewModel({
       request.errorType ? t('domainRequests.source.error', { error: request.errorType }) : null,
     ].filter(Boolean);
 
+    const group = groupsById.get(request.groupId);
+    const isOwnGroup = Boolean(admin && currentUserId && group?.ownerUserId === currentUserId);
+
     return {
       id: request.id,
       domain: request.domain,
       reason: request.reason,
       machineHostname: request.machineHostname ?? '—',
       groupName: state.getGroupName(request.groupId),
+      isOwnGroup,
+      groupOwnerName: group?.ownerName ?? null,
       status: request.status,
       statusLabel: getStatusLabel(request.status),
       statusClassName: STATUS_COLORS[request.status],
@@ -178,10 +197,15 @@ export function useDomainRequestsViewModel({
         : 'no-requests'
       : null;
 
+  const groupOptions = data.groups
+    .filter((group) => !admin || state.scopeFilter !== 'my' || state.ownGroupIds.has(group.path))
+    .map((group) => ({ value: group.path, label: group.name }));
+
   return {
     loading,
     error: data.error,
     pendingCount: state.pendingCount,
+    admin,
     filters: {
       searchInputRef,
       searchTerm: state.searchTerm,
@@ -189,16 +213,24 @@ export function useDomainRequestsViewModel({
       sortBy: state.sortBy,
       sourceFilter: state.sourceFilter,
       pageSize: state.pageSize,
+      scopeFilter: state.scopeFilter,
+      groupFilter: state.groupFilter,
+      groupOptions,
+      myPendingCount: state.myPendingCount,
+      allPendingCount: state.allPendingCount,
       onSearchChange: state.setSearchTerm,
       onStatusFilterChange: setStatusFilter,
       onSortChange: state.setSortBy,
       onSourceFilterChange: state.setSourceFilter,
       onPageSizeChange: state.setPageSize,
+      onScopeFilterChange: state.setScopeFilter,
+      onGroupFilterChange: state.setGroupFilter,
       onClearSearch: clearSearch,
     },
     table: {
       rows,
       emptyState,
+      showGroupOwnership: admin,
       canDeleteRequests,
       onClearFilters: clearFilters,
       bulkSelection: {

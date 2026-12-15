@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { trpc } from '../lib/trpc';
-import { getGroupLabel, isGroupEnabledLike } from '../lib/groups';
+import { getCurrentUser } from '../lib/auth';
+import { getGroupLabel, isGroupEnabledLike, partitionGroupsByOwnership } from '../lib/groups';
 
 type GroupsListOutput = Awaited<ReturnType<typeof trpc.groups.list.query>>;
 type AllowedGroup = GroupsListOutput[number];
@@ -28,10 +29,21 @@ export function useAllowedGroups() {
   });
 
   const groups = query.data ?? EMPTY_GROUPS;
+  const currentUserId = getCurrentUser()?.id ?? null;
 
   const groupById = useMemo(() => {
     return new Map<string, AllowedGroup>(groups.map((g) => [g.id, g] as const));
   }, [groups]);
+
+  const { ownGroups, otherGroups } = useMemo(
+    () => partitionGroupsByOwnership(groups, currentUserId),
+    [groups, currentUserId]
+  );
+
+  const ownGroupIds = useMemo(
+    () => new Set<string>(ownGroups.map((group) => group.id)),
+    [ownGroups]
+  );
 
   const options = useMemo<AllowedGroupOption[]>(() => {
     return groups.filter(isGroupEnabled).map((g) => ({
@@ -47,6 +59,10 @@ export function useAllowedGroups() {
     groups,
     groupById,
     options,
+    currentUserId,
+    ownGroups,
+    otherGroups,
+    ownGroupIds,
     isLoading,
     error,
     refetch: query.refetch,

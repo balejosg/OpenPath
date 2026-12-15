@@ -1,9 +1,10 @@
 import React from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 
-import type { AllowedGroupOption } from '../../hooks/useAllowedGroups';
 import { Modal } from '../ui/Modal';
 import { useT } from '../../i18n/product-i18n';
+import { GroupSelect } from '../groups/GroupSelect';
+import type { GroupLike } from '../groups/GroupLabel';
 
 interface NewClassroomModalProps {
   isOpen: boolean;
@@ -11,7 +12,7 @@ interface NewClassroomModalProps {
   newName: string;
   newGroup: string;
   newError: string;
-  groupOptions: AllowedGroupOption[];
+  groups: readonly GroupLike[];
   onClose: () => void;
   onNameChange: (value: string) => void;
   onGroupChange: (value: string) => void;
@@ -24,7 +25,7 @@ const NewClassroomModal: React.FC<NewClassroomModalProps> = ({
   newName,
   newGroup,
   newError,
-  groupOptions,
+  groups,
   onClose,
   onNameChange,
   onGroupChange,
@@ -56,21 +57,22 @@ const NewClassroomModal: React.FC<NewClassroomModalProps> = ({
           )}
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label
+            htmlFor="new-classroom-initial-group"
+            className="block text-sm font-medium text-slate-700 mb-1"
+          >
             {t('classrooms.modal.new.initialGroup')}
           </label>
-          <select
+          <GroupSelect
+            id="new-classroom-initial-group"
             value={newGroup}
-            onChange={(e) => onGroupChange(e.target.value)}
+            onChange={onGroupChange}
+            groups={groups}
+            includeNoneOption
+            noneLabel={t('classrooms.modal.new.noGroup')}
+            inactiveBehavior="hide"
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-          >
-            <option value="">{t('classrooms.modal.new.noGroup')}</option>
-            {groupOptions.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
         <div className="flex gap-3 pt-2">
           <button

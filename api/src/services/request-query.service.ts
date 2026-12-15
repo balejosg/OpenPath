@@ -84,9 +84,15 @@ export async function getStats(): Promise<RequestStats> {
   return storage.getStats();
 }
 
-export async function listGroupsForUser(
-  user: JWTPayload
-): Promise<{ id: string; name: string; path: string }[]> {
+export async function listGroupsForUser(user: JWTPayload): Promise<
+  {
+    id: string;
+    name: string;
+    path: string;
+    ownerUserId: string | null;
+    ownerName: string | null;
+  }[]
+> {
   const allGroups = await groupsStorage.getAllGroups();
   const userGroups = auth.getApprovalGroups(user);
   const filteredGroups =
@@ -100,6 +106,8 @@ export async function listGroupsForUser(
     id: group.id,
     name: group.name,
     path: group.id,
+    ownerUserId: group.ownerUserId,
+    ownerName: group.ownerName,
   }));
 }
 

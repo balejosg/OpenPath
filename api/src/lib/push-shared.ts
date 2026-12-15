@@ -10,6 +10,26 @@ import { pushSubscriptions, whitelistGroups } from '../db/schema.js';
 import { logger } from './logger.js';
 import { config } from '../config.js';
 
+export type PushSubscriptionScope = 'own' | 'all' | 'groups';
+
+export function normalizePushSubscriptionScope(value: unknown): PushSubscriptionScope {
+  if (value === 'own' || value === 'all' || value === 'groups') return value;
+  return 'groups';
+}
+
+/**
+ * Scope shown to clients: a legacy 'groups' subscription carrying the '*' wildcard
+ * receives every group, so it is presented as 'all'.
+ */
+export function resolvePresentedSubscriptionScope(
+  subscription: Pick<SubscriptionRecord, 'scope' | 'groupIds'>
+): PushSubscriptionScope {
+  if (subscription.scope === 'groups' && subscription.groupIds.includes('*')) {
+    return 'all';
+  }
+  return normalizePushSubscriptionScope(subscription.scope);
+}
+
 export interface PushSubscriptionData {
   endpoint: string;
   expirationTime: number | null;
@@ -23,6 +43,7 @@ export interface SubscriptionRecord {
   id: string;
   userId: string;
   groupIds: string[];
+  scope: PushSubscriptionScope;
   subscription: PushSubscriptionData;
   userAgent: string;
   createdAt: string;
@@ -37,6 +58,8 @@ export interface NotificationPayload {
     requestId: string;
     domain: string;
     groupId: string;
+    groupName?: string;
+    isOwnGroup?: boolean;
     url: string;
   };
 }
@@ -97,6 +120,7 @@ export function dbRowToRecord(row: typeof pushSubscriptions.$inferSelect): Subsc
     id: row.id,
     userId: row.userId,
     groupIds: row.groupIds,
+    scope: normalizePushSubscriptionScope(row.scope),
     subscription: {
       endpoint: row.endpoint,
       expirationTime: null,

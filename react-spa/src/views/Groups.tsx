@@ -21,6 +21,8 @@ const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => 
         activeView={viewModel.activeView}
         admin={viewModel.admin}
         canCreateGroups={viewModel.canCreateGroups}
+        myCount={viewModel.myGroupCount}
+        allCount={viewModel.allGroupCount}
         onActiveViewChange={viewModel.setActiveView}
         onOpenNewModal={viewModel.openNewModal}
         headerActions={headerActions}

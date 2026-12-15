@@ -1,21 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
 import { normalizeSearchTerm, useNormalizedSearch } from './useNormalizedSearch';
 import type { DomainRequestGroup } from './useDomainRequestsData';
 
 export type SortOption = 'pending' | 'newest' | 'oldest';
 export type SourceFilter = 'all' | 'firefox-extension' | 'manual';
+export type ScopeFilter = 'my' | 'all';
 
 interface UseDomainRequestsStateOptions {
   requests: DomainRequest[];
   groups: DomainRequestGroup[];
   statusFilter: RequestStatus | 'all';
+  admin?: boolean;
+  currentUserId?: string | null;
+  pendingRequests?: DomainRequest[];
 }
 
 export function useDomainRequestsState({
   requests,
   groups,
   statusFilter,
+  admin = false,
+  currentUserId = null,
+  pendingRequests,
 }: UseDomainRequestsStateOptions) {
   const [searchTerm, setSearchTerm] = useState('');
   const normalizedSearchTerm = useNormalizedSearch(searchTerm);
@@ -24,6 +31,36 @@ export function useDomainRequestsState({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
+  const [scopeFilter, setScopeFilterState] = useState<ScopeFilter>('all');
+  const [hasUserSelectedScope, setHasUserSelectedScope] = useState(false);
+  const [groupFilter, setGroupFilter] = useState('');
+
+  const ownGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!admin || !currentUserId) return ids;
+    for (const group of groups) {
+      if (group.ownerUserId === currentUserId) {
+        ids.add(group.path);
+      }
+    }
+    return ids;
+  }, [groups, admin, currentUserId]);
+
+  useEffect(() => {
+    if (!admin || hasUserSelectedScope) return;
+    const nextScope: ScopeFilter = ownGroupIds.size > 0 ? 'my' : 'all';
+    if (scopeFilter !== nextScope) {
+      setScopeFilterState(nextScope);
+    }
+  }, [admin, hasUserSelectedScope, ownGroupIds.size, scopeFilter]);
+
+  const setScopeFilter = useCallback((nextScope: ScopeFilter) => {
+    setHasUserSelectedScope(true);
+    setScopeFilterState(nextScope);
+    setGroupFilter('');
+  }, []);
+
+  const effectiveScope: ScopeFilter = admin ? scopeFilter : 'all';
 
   const filteredRequests = useMemo(
     () =>
@@ -35,11 +72,25 @@ export function useDomainRequestsState({
 
         if (!matchesSearch) return false;
         if (statusFilter !== 'all' && req.status !== statusFilter) return false;
-        if (sourceFilter === 'all') return true;
-        if (sourceFilter === 'firefox-extension') return req.source === 'firefox-extension';
-        return (req.source ?? 'manual') !== 'firefox-extension';
+        if (sourceFilter === 'firefox-extension' && req.source !== 'firefox-extension')
+          return false;
+        if (sourceFilter === 'manual' && (req.source ?? 'manual') === 'firefox-extension') {
+          return false;
+        }
+        if (admin && effectiveScope === 'my' && !ownGroupIds.has(req.groupId)) return false;
+        if (groupFilter !== '' && req.groupId !== groupFilter) return false;
+        return true;
       }),
-    [requests, normalizedSearchTerm, sourceFilter, statusFilter]
+    [
+      requests,
+      normalizedSearchTerm,
+      sourceFilter,
+      statusFilter,
+      admin,
+      effectiveScope,
+      ownGroupIds,
+      groupFilter,
+    ]
   );
 
   const sortedRequests = useMemo(() => {
@@ -106,8 +157,35 @@ export function useDomainRequestsState({
     );
   }, [filteredRequests]);
 
+  const pendingSource = useMemo(
+    () => pendingRequests ?? requests.filter((request) => request.status === 'pending'),
+    [pendingRequests, requests]
+  );
+
+  const myPendingCount = useMemo(
+    () =>
+      pendingSource.reduce(
+        (count, request) =>
+          request.status === 'pending' && ownGroupIds.has(request.groupId) ? count + 1 : count,
+        0
+      ),
+    [pendingSource, ownGroupIds]
+  );
+
+  const allPendingCount = useMemo(
+    () =>
+      pendingSource.reduce(
+        (count, request) => (request.status === 'pending' ? count + 1 : count),
+        0
+      ),
+    [pendingSource]
+  );
+
   const hasActiveFilters =
-    normalizedSearchTerm.length > 0 || statusFilter !== 'all' || sourceFilter !== 'all';
+    normalizedSearchTerm.length > 0 ||
+    statusFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    groupFilter !== '';
   const canBulkSelectInPage = pendingIdsInPage.length > 0;
   const bulkSelectTitle = canBulkSelectInPage
     ? 'Select pending items on this page'
@@ -117,7 +195,7 @@ export function useDomainRequestsState({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, sourceFilter, sortBy, pageSize]);
+  }, [searchTerm, statusFilter, sourceFilter, sortBy, pageSize, scopeFilter, groupFilter]);
 
   useEffect(() => {
     setSelectedRequestIds((prev) => {
@@ -163,6 +241,13 @@ export function useDomainRequestsState({
     setPageSize,
     selectedRequestIds,
     setSelectedRequestIds,
+    scopeFilter,
+    setScopeFilter,
+    groupFilter,
+    setGroupFilter,
+    ownGroupIds,
+    myPendingCount,
+    allPendingCount,
     filteredRequests,
     sortedRequests,
     paginatedRequests,

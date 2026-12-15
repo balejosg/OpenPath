@@ -2,18 +2,22 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { GroupVisibility } from '@openpath/shared';
 import { trpc } from '../lib/trpc';
+import { isOwnGroup } from '../lib/groups';
 import { useAllowedGroups } from './useAllowedGroups';
 import type { GroupsActiveView, GroupCardViewModel, LibraryGroup } from './groupsViewModel.types';
 
-export function useGroupsViewModelData(activeView: GroupsActiveView) {
+export function useGroupsViewModelData(activeView: GroupsActiveView, admin: boolean) {
   const {
     groups: allowedGroups,
+    ownGroups: allowedOwnGroups,
+    currentUserId,
     groupById: allowedGroupById,
     isLoading,
     error: groupsQueryError,
     refetch: refetchGroups,
   } = useAllowedGroups();
 
+  const ownGroups = allowedOwnGroups;
   const libraryQuery = useQuery({
     queryKey: ['groups.libraryList'],
     queryFn: () => trpc.groups.libraryList.query(),
@@ -24,11 +28,22 @@ export function useGroupsViewModelData(activeView: GroupsActiveView) {
   const libraryLoading =
     libraryQuery.status === 'pending' || libraryQuery.fetchStatus === 'fetching';
   const libraryError = libraryQuery.error ? 'Unable to load library' : null;
-  const visibleGroups = activeView === 'library' ? libraryGroups : allowedGroups;
+  const visibleGroups =
+    activeView === 'library'
+      ? libraryGroups
+      : activeView === 'all'
+        ? allowedGroups
+        : admin
+          ? ownGroups
+          : allowedGroups;
 
   const groups = useMemo<GroupCardViewModel[]>(() => {
     return visibleGroups.map((group) => {
       const status: 'Active' | 'Inactive' = group.enabled ? 'Active' : 'Inactive';
+      const ownership = group as {
+        ownerUserId?: string | null;
+        ownerName?: string | null;
+      };
 
       return {
         id: group.id,
@@ -38,9 +53,11 @@ export function useGroupsViewModelData(activeView: GroupsActiveView) {
         domainCount: group.whitelistCount + group.blockedSubdomainCount + group.blockedPathCount,
         status,
         visibility: (group.visibility as GroupVisibility | undefined) ?? 'private',
+        isOwn: activeView !== 'library' && isOwnGroup(ownership, currentUserId),
+        ownerName: ownership.ownerName ?? null,
       };
     });
-  }, [visibleGroups]);
+  }, [visibleGroups, activeView, currentUserId]);
 
   const loading = activeView === 'library' ? libraryLoading : isLoading;
   const error =
@@ -58,10 +75,15 @@ export function useGroupsViewModelData(activeView: GroupsActiveView) {
   return {
     groups,
     loading,
+    isLoading,
     error,
     refetchActiveView,
     allowedGroups,
     allowedGroupById,
+    ownGroups,
+    currentUserId,
+    myGroupCount: admin ? ownGroups.length : allowedGroups.length,
+    allGroupCount: allowedGroups.length,
     libraryGroups,
     refetchGroups,
     groupsQueryError,

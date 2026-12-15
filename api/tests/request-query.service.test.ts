@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
-import { db, requests, whitelistRules } from '../src/db/index.js';
+import { db, requests, users, whitelistGroups, whitelistRules } from '../src/db/index.js';
 import * as groupsStorage from '../src/lib/groups-storage.js';
 import * as requestQueryService from '../src/services/request-query.service.js';
 import type { JWTPayload } from '../src/lib/auth.js';
@@ -10,6 +10,8 @@ import { insertWhitelistGroup, registerRequestApiLifecycle } from './request-api
 
 const RUN_ID = Math.random().toString(36).slice(2, 8);
 const GROUP_ID = `rqbc-${RUN_ID}`;
+const OWNED_GROUP_ID = `rqown-${RUN_ID}`;
+const OWNER_USER_ID = `rqowner-${RUN_ID}`;
 const REQUEST_IDS = [`rqp-${RUN_ID}`, `rqa-${RUN_ID}`];
 
 const adminUser: JWTPayload = {
@@ -25,6 +27,17 @@ registerRequestApiLifecycle();
 void describe('request-query block cause', () => {
   before(async () => {
     await insertWhitelistGroup(GROUP_ID);
+    await db.insert(users).values({
+      id: OWNER_USER_ID,
+      email: `${OWNER_USER_ID}@example.test`,
+      name: 'Request Query Owner',
+    });
+    await db.insert(whitelistGroups).values({
+      id: OWNED_GROUP_ID,
+      name: OWNED_GROUP_ID,
+      displayName: 'Owned Query Group',
+      ownerUserId: OWNER_USER_ID,
+    });
     const blockedRule = await groupsStorage.createRule(
       GROUP_ID,
       'blocked_subdomain',
@@ -54,7 +67,8 @@ void describe('request-query block cause', () => {
   after(async () => {
     await db.delete(requests).where(inArray(requests.id, REQUEST_IDS));
     await db.delete(whitelistRules).where(eq(whitelistRules.groupId, GROUP_ID));
-    await db.execute(sql.raw(`DELETE FROM whitelist_groups WHERE id='${GROUP_ID}'`));
+    await db.delete(whitelistGroups).where(inArray(whitelistGroups.id, [GROUP_ID, OWNED_GROUP_ID]));
+    await db.delete(users).where(eq(users.id, OWNER_USER_ID));
   });
 
   void test('listRequests attaches blockCause to pending only', async () => {
@@ -100,7 +114,14 @@ void describe('request-query block cause', () => {
     assert.equal(typeof stats.pending, 'number');
 
     const groups = await requestQueryService.listGroupsForUser(adminUser);
-    assert.ok(groups.some((group) => group.id === GROUP_ID));
+    const anonymousGroup = groups.find((group) => group.id === GROUP_ID);
+    assert.ok(anonymousGroup);
+    assert.equal(anonymousGroup.ownerUserId, null);
+    assert.equal(anonymousGroup.ownerName, null);
+    const ownedGroup = groups.find((group) => group.id === OWNED_GROUP_ID);
+    assert.ok(ownedGroup);
+    assert.equal(ownedGroup.ownerUserId, OWNER_USER_ID);
+    assert.equal(ownedGroup.ownerName, 'Request Query Owner');
 
     const blockedDomains = await requestQueryService.listBlockedDomains(GROUP_ID);
     assert.deepEqual(blockedDomains, ['gemini.google.com']);

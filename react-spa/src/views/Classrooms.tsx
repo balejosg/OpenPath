@@ -46,7 +46,6 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     isFavoriteClassroom,
     toggleFavoriteClassroom,
     groupById,
-    groupOptions,
     isInitialLoading,
     loadError,
     newModal,
@@ -227,7 +226,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         newName={newModal.newName}
         newGroup={newModal.newGroup}
         newError={newModal.newError}
-        groupOptions={groupOptions}
+        groups={allowedGroups}
         onClose={newModal.close}
         onNameChange={newModal.setName}
         onGroupChange={newModal.setGroup}

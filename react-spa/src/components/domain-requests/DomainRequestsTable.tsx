@@ -122,7 +122,21 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-sm text-slate-600">{request.machineHostname}</td>
-                  <td className="px-4 py-3 text-sm text-slate-600">{request.groupName}</td>
+                  <td className="px-4 py-3 text-sm text-slate-600">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{request.groupName}</span>
+                      {model.showGroupOwnership && request.isOwnGroup && (
+                        <span className="text-xs px-2 py-0.5 rounded-full border font-medium border-blue-200 bg-blue-50 text-blue-700">
+                          {t('domainRequests.table.yourGroup')}
+                        </span>
+                      )}
+                    </div>
+                    {model.showGroupOwnership && !request.isOwnGroup && (
+                      <div className="text-xs text-slate-400 mt-0.5">
+                        {request.groupOwnerName ?? t('groups.grid.ownerUnassigned')}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={`text-xs px-2 py-0.5 rounded-full border font-medium ${request.statusClassName}`}

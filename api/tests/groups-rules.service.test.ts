@@ -26,6 +26,7 @@ function createGroup(overrides: Partial<GroupWithCounts> = {}): GroupWithCounts 
     id: 'group-1',
     name: 'Group 1',
     ownerUserId: null,
+    ownerName: null,
     updatedAt: null,
     visibility: 'private',
     whitelistCount: 0,

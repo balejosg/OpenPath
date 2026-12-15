@@ -17,6 +17,7 @@ describe('CloneGroupModal', () => {
           createdAt: '2026-04-01T10:00:00.000Z',
           updatedAt: null,
           ownerUserId: null,
+          ownerName: null,
           whitelistCount: 1,
           blockedSubdomainCount: 0,
           blockedPathCount: 0,
