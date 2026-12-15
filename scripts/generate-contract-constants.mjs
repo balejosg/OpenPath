@@ -13,9 +13,12 @@ const GENERATED_BANNER =
 
 export function loadContract(rootDir = projectRoot) {
   const raw = JSON.parse(readFileSync(resolve(rootDir, CONTRACT_PATH), 'utf8'));
-  const { disabledSentinel, sectionHeaders, captivePortalProbeDomains } = raw;
+  const { disabledSentinel, sectionHeaders, loopbackRule, captivePortalProbeDomains } = raw;
   if (!disabledSentinel.startsWith('#')) {
     throw new Error('disabledSentinel must start with "#"');
+  }
+  if (typeof loopbackRule !== 'string' || loopbackRule.length === 0) {
+    throw new Error('loopbackRule must be a non-empty string');
   }
   const { linux, windows, windowsDetectionHosts } = captivePortalProbeDomains;
   for (const domain of linux) {
@@ -32,6 +35,7 @@ export function loadContract(rootDir = projectRoot) {
     disabledSentinel,
     disabledSentinelWord: disabledSentinel.replace(/^#\s*/, ''),
     sectionHeaders,
+    loopbackRule,
     linux,
     windows,
     windowsDetectionHosts,
@@ -44,6 +48,9 @@ export async function buildTsConstants(contract) {
 
 /** First-line marker that disables enforcement for a whitelist.txt document. */
 export const WHITELIST_DISABLED_SENTINEL = '${contract.disabledSentinel}';
+
+/** Single whitelist rule that governs all loopback access. */
+export const WHITELIST_LOOPBACK_RULE = '${contract.loopbackRule}';
 
 /** Section headers of the whitelist.txt wire format, in canonical emit order. */
 export const WHITELIST_SECTION_HEADERS = {
@@ -81,6 +88,8 @@ export function buildShConstants(contract) {
 OPENPATH_CONTRACT_DISABLED_SENTINEL='${contract.disabledSentinel}'
 # shellcheck disable=SC2034
 OPENPATH_CONTRACT_DISABLED_SENTINEL_WORD='${contract.disabledSentinelWord}'
+# shellcheck disable=SC2034
+OPENPATH_CONTRACT_LOOPBACK_RULE='${contract.loopbackRule}'
 # shellcheck disable=SC2034
 OPENPATH_CONTRACT_SECTION_WHITELIST='${contract.sectionHeaders.whitelist}'
 # shellcheck disable=SC2034

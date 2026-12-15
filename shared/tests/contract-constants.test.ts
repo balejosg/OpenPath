@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LINUX_CAPTIVE_PORTAL_PROBE_DOMAINS,
   WHITELIST_DISABLED_SENTINEL,
+  WHITELIST_LOOPBACK_RULE,
   WHITELIST_SECTION_HEADERS,
   WINDOWS_CAPTIVE_PORTAL_DETECTION_HOSTS,
   WINDOWS_CAPTIVE_PORTAL_PROBE_DOMAINS,
@@ -23,6 +24,10 @@ describe('contract-constants', () => {
         allowedPaths: '## ALLOWED-PATHS',
       }
     );
+  });
+
+  it('pins the loopback whitelist rule literal', () => {
+    assert.equal(WHITELIST_LOOPBACK_RULE, 'localhost');
   });
 
   it('keeps the legacy and current Firefox portal-detection hosts probeable', () => {

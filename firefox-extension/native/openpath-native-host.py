@@ -998,9 +998,12 @@ def read_policy_snapshot():
 
 def is_loopback_host(host):
     """Loopback never leaves the machine nor uses DNS, so policy does not cover it."""
-    if host == "localhost":
+    normalized = host.strip().strip(".").lower()
+    if normalized == "localhost" or normalized.endswith(".localhost"):
         return True
-    octets = host.split(".")
+    if normalized == "0.0.0.0":
+        return True
+    octets = normalized.split(".")
     return (
         len(octets) == 4
         and octets[0] == "127"

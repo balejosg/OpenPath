@@ -39,6 +39,12 @@ Describe 'Contract constants sync-guard (whitelist-format.contract.json)' {
         Import-Module (Join-Path $repoRoot 'windows' 'lib' 'CaptivePortal.psm1') -Force
     }
 
+    Context 'Loopback whitelist rule literal' {
+        It 'pins the contract loopback rule to localhost' {
+            $script:Contract.loopbackRule | Should -BeExactly 'localhost'
+        }
+    }
+
     Context 'Windows captive-portal probe domains (Common.Domains.Catalog.ps1)' {
         It 'matches the contract windows probe list exactly, order preserved' {
             $actual = @(Get-OpenPathCaptivePortalProbeDomains)

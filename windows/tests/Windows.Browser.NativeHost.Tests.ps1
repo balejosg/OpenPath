@@ -2959,6 +2959,18 @@ Describe "Browser Module - Native Host" {
                 $result.results[2].policy_reason | Should -Be 'captive-portal-domain'
             }
 
+            It "Classifies every host in the shared loopback fixture" {
+                $fixture = @(Get-ContractFixtureJson -FileName 'loopback-hosts.json')
+                $fixture.Count | Should -BeGreaterThan 0
+                foreach ($case in $fixture) {
+                    if ($case.host.StartsWith('[')) {
+                        @(Get-NativeHostValidDomains -Domains @($case.host)).Count | Should -Be 0 -Because $case.host
+                        continue
+                    }
+                    (Test-NativeHostLoopbackHost -Hostname $case.host) | Should -Be ([bool]$case.loopback) -Because $case.host
+                }
+            }
+
             It "Never reports loopback hosts as blocked" {
                 $sections = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @(); IsDisabled = $false; PolicyKnown = $true; PolicyVersion = 'policy-v1' }
                 $result = Invoke-NativeHostCheckAction `

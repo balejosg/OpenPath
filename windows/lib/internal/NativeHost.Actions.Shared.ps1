@@ -23,12 +23,18 @@ function Get-NativeHostValidDomains {
 function Test-NativeHostLoopbackHost {
     <#
     .SYNOPSIS
-    True for localhost and 127.0.0.0/8 literals: they never leave the machine nor use DNS, so policy does not cover them.
+    True for localhost, *.localhost, 0.0.0.0 and 127.0.0.0/8 literals: they never leave the machine nor use DNS, so policy does not cover them.
     #>
     param([AllowNull()][string]$Hostname)
 
+    if ([string]::IsNullOrWhiteSpace($Hostname)) { return $false }
+    $normalized = $Hostname.Trim().TrimEnd('.').ToLowerInvariant()
+    if ($normalized -eq 'localhost' -or $normalized.EndsWith('.localhost', [System.StringComparison]::Ordinal)) {
+        return $true
+    }
+    if ($normalized -eq '0.0.0.0') { return $true }
     $octet = '(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]{1,2})'
-    return ($Hostname -match "^(?:localhost|127(?:\.$octet){3})`$")
+    return ($normalized -match "^127(?:\.$octet){3}`$")
 }
 
 function Get-NativeHostPolicyDecision {

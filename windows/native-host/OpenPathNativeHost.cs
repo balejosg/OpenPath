@@ -1187,12 +1187,19 @@ namespace OpenPathNativeHost
             public string Version = "";
         }
 
-        // localhost and 127.0.0.0/8 never leave the machine nor use DNS, so
-        // policy does not cover them.
+        // localhost, *.localhost, 127.0.0.0/8 and 0.0.0.0 never leave the
+        // machine nor use DNS, so policy does not cover them.
         private static bool IsLoopbackHost(string hostname)
         {
             const string octet = "(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]{1,2})";
-            return hostname != null && System.Text.RegularExpressions.Regex.IsMatch(hostname, "^(?:localhost|127(?:\\." + octet + "){3})$");
+            if (hostname == null) { return false; }
+            string normalized = hostname.Trim().TrimEnd('.').ToLowerInvariant();
+            if (normalized == "localhost" || normalized.EndsWith(".localhost", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (normalized == "0.0.0.0") { return true; }
+            return System.Text.RegularExpressions.Regex.IsMatch(normalized, "^127(?:\\." + octet + "){3}$");
         }
 
         private static PolicyDecision GetPolicyDecision(string domain, WhitelistSections sections, JsonObject state, HashSet<string> whitelistSet, HashSet<string> protectedHosts, HashSet<string> blockedSet)

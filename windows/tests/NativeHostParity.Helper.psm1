@@ -159,6 +159,12 @@ function New-NativeHostParitySequence {
     [CmdletBinding()]
     param()
 
+    $loopbackFixturePath = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') '..') 'tests') 'contracts') 'loopback-hosts.json'
+    $loopbackHosts = @(
+        (Get-Content -LiteralPath $loopbackFixturePath -Raw | ConvertFrom-Json) |
+            ForEach-Object { [string]$_.host }
+    )
+
     $cases = @(
         # Phase 8e E0.3: the UTF-8 preamble a .NET Framework parent can write
         # before the first frame; both hosts must discard exactly one.
@@ -174,6 +180,7 @@ function New-NativeHostParitySequence {
         @{ name = 'get-blocked-subdomains'; message = @{ action = 'get-blocked-subdomains' } },
         @{ name = 'get-policy-version'; message = @{ action = 'get-policy-version' } },
         @{ name = 'check'; message = @{ action = 'check'; domains = @('anchor1.parity.invalid', 'depwhitelisted.parity.invalid', 'blocked9.parity.invalid', 'exactdep.parity.invalid', 'portal.parity.invalid', 'unlisted1.parity.invalid', '127.0.0.1', 'localhost', '127.0.0.256') } },
+        @{ name = 'check-loopback-fixture'; message = @{ action = 'check'; domains = $loopbackHosts } },
         @{ name = 'update-whitelist-noop'; message = @{ action = 'update-whitelist'; domains = @('depwhitelisted.parity.invalid') } },
         @{ name = 'dependency-invalid-payload'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid' } },
         @{ name = 'dependency-same-host'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid'; dependencyHost = 'anchor1.parity.invalid'; requestType = 'script' } },

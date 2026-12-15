@@ -205,6 +205,35 @@ void test('linux native host applies protected hosts and exact runtime dependenc
   );
 });
 
+void test('linux native host classifies every host in the shared loopback fixture', () => {
+  const fixturePath = new URL('../../tests/contracts/loopback-hosts.json', import.meta.url);
+  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+    host: string;
+    loopback: boolean;
+  }[];
+  const nativeHostPath = new URL('../native/openpath-native-host.py', import.meta.url).pathname;
+  const nonIpv6 = fixture.filter((entry) => !entry.host.startsWith('['));
+  const code = [
+    'import importlib.util, json, sys',
+    'spec = importlib.util.spec_from_file_location("openpath_native_host", sys.argv[1])',
+    'module = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(module)',
+    'hosts = json.loads(sys.argv[2])',
+    'print(json.dumps([module.is_loopback_host(host) for host in hosts]))',
+  ].join('\n');
+  const result = spawnSync(
+    'python3',
+    ['-c', code, nativeHostPath, JSON.stringify(nonIpv6.map((entry) => entry.host))],
+    { encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const actual = JSON.parse(result.stdout) as boolean[];
+  assert.deepStrictEqual(
+    actual,
+    nonIpv6.map((entry) => entry.loopback)
+  );
+});
+
 void test('linux native host never reports loopback hosts as blocked', () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-'));
   const whitelistPath = join(runtimeDir, 'whitelist.txt');

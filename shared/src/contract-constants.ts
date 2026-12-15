@@ -3,6 +3,9 @@
 /** First-line marker that disables enforcement for a whitelist.txt document. */
 export const WHITELIST_DISABLED_SENTINEL = '#DESACTIVADO';
 
+/** Single whitelist rule that governs all loopback access. */
+export const WHITELIST_LOOPBACK_RULE = 'localhost';
+
 /** Section headers of the whitelist.txt wire format, in canonical emit order. */
 export const WHITELIST_SECTION_HEADERS = {
   whitelist: '## WHITELIST',

@@ -14,6 +14,10 @@ setup() {
     [ "$OPENPATH_CONTRACT_DISABLED_SENTINEL_WORD" = "DESACTIVADO" ]
 }
 
+@test "loopback rule is the exact localhost literal" {
+    [ "$OPENPATH_CONTRACT_LOOPBACK_RULE" = "localhost" ]
+}
+
 @test "section headers match the wire format" {
     [ "$OPENPATH_CONTRACT_SECTION_WHITELIST" = "## WHITELIST" ]
     [ "$OPENPATH_CONTRACT_SECTION_BLOCKED_SUBDOMAINS" = "## BLOCKED-SUBDOMAINS" ]
