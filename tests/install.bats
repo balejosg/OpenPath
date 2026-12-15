@@ -164,6 +164,60 @@ load 'test_helper'
     [ "$postinst_detect_line" -lt "$postinst_free_line" ]
 }
 
+@test "free_port_53 names the holder of port 53 when it stays occupied" {
+    local helper_script="$TEST_TMP_DIR/run-free-port-53-busy.sh"
+    local state_dir="$TEST_TMP_DIR/free-port-53-busy-state"
+
+    mkdir -p "$state_dir"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+log_file="$state_dir/calls.log"
+: > "$log_file"
+
+log() {
+    printf 'log %s\n' "$*" >> "$log_file"
+}
+
+systemctl() {
+    if [ "$1" = "is-active" ]; then
+        if [ "$2" = "systemd-resolved.socket" ]; then echo active; return 0; fi
+        echo inactive
+        return 3
+    fi
+    return 0
+}
+
+ss() {
+    echo 'Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process'
+    echo 'udp   UNCONN 0      0      127.0.0.53%lo:53   0.0.0.0:*         users:(("systemd-resolve",pid=4242,fd=13))'
+}
+
+sleep() {
+    :
+}
+
+source "$project_dir/linux/lib/dns-runtime.sh"
+free_port_53
+echo "rc=$?"
+cat "$log_file"
+EOF
+    chmod +x "$helper_script"
+
+    run "$helper_script" "$PROJECT_DIR" "$state_dir"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=1"* ]]
+    [[ "$output" == *"Port 53 still occupied after 30 seconds"* ]]
+    [[ "$output" == *'systemd-resolve",pid=4242'* ]]
+    [[ "$output" == *"systemd-resolved.socket=active"* ]]
+    [[ "$output" == *"dnsmasq=inactive"* ]]
+}
+
 @test "free_port_53 stops distro dnsmasq before disabling systemd-resolved" {
     local helper_script="$TEST_TMP_DIR/run-free-port-53.sh"
     local state_dir="$TEST_TMP_DIR/free-port-53-state"

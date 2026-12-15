@@ -150,6 +150,16 @@ free_port_53() {
     done
 
     log "⚠ Port 53 still occupied after 30 seconds"
+    # Name the holder and the unit states: without them a timeout (seen once on a
+    # fresh Ubuntu 26.04 CI runner) cannot be told apart from a socket-activated
+    # systemd-resolved restart or a third-party resolver.
+    local holder unit
+    while IFS= read -r holder; do
+        log "  port 53 holder: $holder"
+    done < <(ss -tulpn 2>/dev/null | grep ":53 " || true)
+    for unit in systemd-resolved.socket systemd-resolved dnsmasq; do
+        log "  $unit=$(systemctl is-active "$unit" 2>/dev/null || true)"
+    done
     return 1
 }
 
