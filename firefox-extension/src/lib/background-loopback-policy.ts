@@ -1,0 +1,208 @@
+import { parseIpv6 } from './background-ip-literal-rules.js';
+import { getErrorMessage, logger } from './logger.js';
+import type { VerifyResponse } from './native-messaging-client.js';
+import { normalizePolicyDecision } from './policy-decision.js';
+
+const LOOPBACK_POLICY_REFRESH_INTERVAL_MS = 60000;
+const LOOPBACK_POLICY_INITIAL_RETRY_DELAY_MS = 2000;
+const LOOPBACK_POLICY_MAX_RETRIES = 3;
+
+const IPV4_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+function parseIpv4(host: string): number[] | null {
+  const match = IPV4_PATTERN.exec(host);
+  if (!match) {
+    return null;
+  }
+  const octets = match.slice(1).map(Number);
+  return octets.every((octet) => octet <= 255) ? octets : null;
+}
+
+function isLoopbackIpv4(octets: readonly number[]): boolean {
+  return octets[0] === 127 || octets.every((octet) => octet === 0);
+}
+
+function isLoopbackIpv6(groups: readonly number[]): boolean {
+  const firstFiveZero = groups.slice(0, 5).every((group) => group === 0);
+  if (firstFiveZero && groups[5] === 0xffff) {
+    const high = groups[6] ?? 0;
+    const low = groups[7] ?? 0;
+    return ((high >> 8) & 0xff) === 127 || (high === 0 && low === 0);
+  }
+  return groups.slice(0, 7).every((group) => group === 0) && (groups[7] ?? 0) <= 1;
+}
+
+/**
+ * True for the loopback class governed by the `localhost` whitelist rule:
+ * localhost and *.localhost, 127.0.0.0/8, 0.0.0.0, ::1, ::, ::ffff:127.0.0.0/104
+ * and ::ffff:0.0.0.0. Input is the hostname as returned by URL.hostname.
+ */
+export function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (!host) {
+    return false;
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    return true;
+  }
+
+  const unbracketed = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const ipv4 = parseIpv4(unbracketed);
+  if (ipv4) {
+    return isLoopbackIpv4(ipv4);
+  }
+  if (!unbracketed.includes(':')) {
+    return false;
+  }
+  const ipv6 = parseIpv6(unbracketed);
+  return ipv6 ? isLoopbackIpv6(ipv6) : false;
+}
+
+export interface LoopbackPolicyVerdict {
+  decision: 'allowed' | 'blocked';
+  reason: string;
+  version: string;
+}
+
+interface NativePolicyVersionResponse {
+  success: boolean;
+  version?: string;
+  error?: string;
+}
+
+interface BackgroundLoopbackPolicyControllerOptions {
+  checkDomains: (domains: string[]) => Promise<VerifyResponse>;
+  getPolicyVersion?: () => Promise<NativePolicyVersionResponse>;
+}
+
+export interface BackgroundLoopbackPolicyController {
+  forceRefresh: () => Promise<{ success: boolean; error?: string }>;
+  getVerdict: () => LoopbackPolicyVerdict | null;
+  init: () => Promise<void>;
+  refresh: (force?: boolean) => Promise<boolean>;
+  startRefreshLoop: () => void;
+}
+
+export function createBackgroundLoopbackPolicyController(
+  options: BackgroundLoopbackPolicyControllerOptions
+): BackgroundLoopbackPolicyController {
+  let verdict: LoopbackPolicyVerdict | null = null;
+  let refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  function extractVerdict(response: VerifyResponse): LoopbackPolicyVerdict | null {
+    if (!response.success) {
+      return null;
+    }
+    const result =
+      response.results.find((entry) => entry.domain.trim().toLowerCase() === 'localhost') ??
+      response.results[0];
+    if (!result) {
+      return null;
+    }
+    const normalized = normalizePolicyDecision(result);
+    if (normalized.decision === 'unknown' || normalized.version === null) {
+      return null;
+    }
+    return {
+      decision: normalized.decision,
+      reason: normalized.reason ?? '',
+      version: normalized.version,
+    };
+  }
+
+  async function refresh(force = false): Promise<boolean> {
+    try {
+      if (!force && verdict) {
+        if (!options.getPolicyVersion) {
+          return true;
+        }
+        const versionResponse = await options.getPolicyVersion();
+        if (!versionResponse.success) {
+          logger.warn('[Monitor] No se pudo consultar la versión de política para loopback', {
+            error: versionResponse.error,
+          });
+          return false;
+        }
+        if (versionResponse.version === verdict.version) {
+          return true;
+        }
+      }
+
+      const response = await options.checkDomains(['localhost']);
+      if (!response.success) {
+        logger.warn('[Monitor] No se pudo obtener veredicto de loopback', {
+          error: response.error,
+        });
+        return false;
+      }
+      const nextVerdict = extractVerdict(response);
+      if (!nextVerdict) {
+        logger.warn('[Monitor] Veredicto de loopback no disponible', {
+          error: response.error,
+        });
+        return true;
+      }
+
+      verdict = nextVerdict;
+      logger.info('[Monitor] Loopback policy updated', {
+        decision: verdict.decision,
+        reason: verdict.reason,
+        version: verdict.version,
+      });
+      return true;
+    } catch (error) {
+      logger.warn('[Monitor] Fallo al refrescar la política de loopback', {
+        error: getErrorMessage(error),
+      });
+      return false;
+    }
+  }
+
+  function startRefreshLoop(): void {
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+    }
+    refreshTimer = setInterval(() => {
+      void refresh(false);
+    }, LOOPBACK_POLICY_REFRESH_INTERVAL_MS);
+  }
+
+  async function init(): Promise<void> {
+    for (let attempt = 0; attempt < LOOPBACK_POLICY_MAX_RETRIES; attempt++) {
+      const ok = await refresh(true);
+      if (ok) {
+        return;
+      }
+      const delay = LOOPBACK_POLICY_INITIAL_RETRY_DELAY_MS * Math.pow(2, attempt);
+      logger.warn('[Monitor] Reintentando carga de política de loopback', {
+        attempt: attempt + 1,
+        nextRetryMs: delay,
+      });
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, delay);
+      });
+    }
+    logger.error('[Monitor] No se pudo cargar la política de loopback tras reintentos', {
+      maxRetries: LOOPBACK_POLICY_MAX_RETRIES,
+    });
+  }
+
+  async function forceRefresh(): Promise<{ success: boolean; error?: string }> {
+    try {
+      const success = await refresh(true);
+      return success
+        ? { success: true }
+        : { success: false, error: 'No se pudo refrescar la política de loopback' };
+    } catch (error) {
+      return { success: false, error: getErrorMessage(error) };
+    }
+  }
+
+  return {
+    forceRefresh,
+    getVerdict: () => verdict,
+    init,
+    refresh,
+    startRefreshLoop,
+  };
+}

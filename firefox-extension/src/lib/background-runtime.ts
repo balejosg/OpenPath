@@ -4,6 +4,7 @@ import { createBackgroundMessageHandler } from './background-message-handler.js'
 import { createBackgroundPathRulesController } from './background-path-rules.js';
 import { createBackgroundSubdomainRulesController } from './background-subdomain-rules.js';
 import { createBackgroundAllowedPathRulesController } from './background-allowed-path-rules.js';
+import { createBackgroundLoopbackPolicyController } from './background-loopback-policy.js';
 import type { NativeAllowedPathsResponse } from './allowed-path.js';
 import { createBackgroundTabReconciliationController } from './background-tab-reconciliation.js';
 import { logger, getErrorMessage } from './logger.js';
@@ -162,6 +163,24 @@ export function createBackgroundRuntime(
         action: 'get-allowed-paths',
       })) as NativeAllowedPathsResponse,
   });
+  const getPolicyVersion = async (): Promise<{
+    success: boolean;
+    version?: string;
+    error?: string;
+  }> => {
+    const response = (await nativeMessagingClient.sendCheapRead({
+      action: 'get-policy-version',
+    })) as { success?: boolean; version?: string; error?: string };
+    return {
+      success: response.success === true,
+      version: typeof response.version === 'string' ? response.version : '',
+      ...(typeof response.error === 'string' ? { error: response.error } : {}),
+    };
+  };
+  const loopbackPolicyController = createBackgroundLoopbackPolicyController({
+    checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
+    getPolicyVersion,
+  });
   const captivePortalRecoveryController = createCaptivePortalRecoveryController({
     getCanonicalUrl: async () => {
       const canonicalUrl = getCaptivePortalApi()?.canonicalURL;
@@ -210,21 +229,13 @@ export function createBackgroundRuntime(
 
   const navigationState = createNavigationState();
   const tabReconciliationController = createBackgroundTabReconciliationController({
-    getPolicyVersion: async () => {
-      const response = (await nativeMessagingClient.sendCheapRead({
-        action: 'get-policy-version',
-      })) as { success?: boolean; version?: string; error?: string };
-      return {
-        success: response.success === true,
-        version: typeof response.version === 'string' ? response.version : '',
-        ...(typeof response.error === 'string' ? { error: response.error } : {}),
-      };
-    },
+    getPolicyVersion,
     checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
     getCurrentTabUrl: async (tabId) => (await browser.tabs.get(tabId)).url,
     navigationState,
     onPolicyVersionChange: () => {
       blockedScreenConfirmer.clearCache();
+      void loopbackPolicyController.refresh(false);
     },
     queryTabs: () => browser.tabs.query({}),
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
@@ -446,6 +457,7 @@ export function createBackgroundRuntime(
     const [pathRefresh, subdomainRefresh] = await Promise.all([
       blockedPathRulesController.refresh(true).catch(() => false),
       blockedSubdomainRulesController.refresh(true).catch(() => false),
+      loopbackPolicyController.refresh(true).catch(() => false),
     ]);
     const success = nativeUpdate && pathRefresh && subdomainRefresh;
 
@@ -513,6 +525,7 @@ export function createBackgroundRuntime(
           blockedPathRulesController.refresh(true),
           blockedSubdomainRulesController.refresh(true),
           allowedPathRulesController.refresh(true),
+          loopbackPolicyController.refresh(true),
         ]);
       }
       return response;
@@ -625,10 +638,12 @@ export function createBackgroundRuntime(
     await blockedPathRulesController.init();
     await blockedSubdomainRulesController.init();
     await allowedPathRulesController.init();
+    await loopbackPolicyController.init();
     await tabReconciliationController.init();
     blockedPathRulesController.startRefreshLoop();
     blockedSubdomainRulesController.startRefreshLoop();
     allowedPathRulesController.startRefreshLoop();
+    loopbackPolicyController.startRefreshLoop();
     tabReconciliationController.startRefreshLoop();
     logger.info('[Blocking Monitor] Background script v2.0.0 (MV3) loaded');
   }

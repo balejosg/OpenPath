@@ -1251,3 +1251,54 @@ void test('background runtime redirects already-open tabs when policy removes th
     harness.restoreGlobals();
   }
 });
+
+void test('background runtime refreshes the loopback verdict at startup and after update flows', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    nativeMessageResponder: (message) => {
+      if ((message as { action?: string }).action !== 'check') {
+        return undefined;
+      }
+      return {
+        success: true,
+        results: ((message as { domains?: string[] }).domains ?? []).map((domain) => ({
+          domain,
+          in_whitelist: domain === 'localhost',
+          policy_active: true,
+          policy_decision: domain === 'localhost' ? 'allowed' : 'blocked',
+          policy_reason: domain === 'localhost' ? 'loopback' : 'default-deny',
+          policy_version: 'policy-v1',
+          resolves: false,
+        })),
+      };
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    assert.equal(countNativeChecks(harness.nativeMessages, 'localhost'), 1);
+
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage(
+      { action: 'triggerWhitelistUpdate', domains: ['localhost'] },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    assert.equal(countNativeChecks(harness.nativeMessages, 'localhost'), 2);
+
+    harness.runtimeMessage(
+      { action: 'retryLocalUpdate', hostname: 'example.com', tabId: 5 },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    assert.equal(countNativeChecks(harness.nativeMessages, 'localhost'), 3);
+  } finally {
+    harness.restoreGlobals();
+  }
+});

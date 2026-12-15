@@ -373,8 +373,10 @@ void test('linux native host leaves non-loopback names on the normal whitelist p
     ['localtest.me']
   ) as { results?: { policy_decision?: string; policy_reason?: string }[] };
 
-  assert.equal(response.results?.[0]?.policy_decision, 'allowed');
-  assert.equal(response.results?.[0]?.policy_reason, 'whitelist-domain');
+  const firstResult = response.results?.[0];
+  assert.ok(firstResult);
+  assert.equal(firstResult.policy_decision, 'allowed');
+  assert.equal(firstResult.policy_reason, 'whitelist-domain');
 });
 
 void test('linux native host skips DNS resolution for loopback verdicts', () => {

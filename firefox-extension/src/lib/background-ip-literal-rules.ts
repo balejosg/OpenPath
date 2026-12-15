@@ -45,7 +45,7 @@ function isNonPublicIpv4(octets: number[]): boolean {
 }
 
 /** Expands an IPv6 literal into 8 16-bit groups, or null if it is not one. */
-function parseIpv6(host: string): number[] | null {
+export function parseIpv6(host: string): number[] | null {
   if (!host.includes(':')) {
     return null;
   }
