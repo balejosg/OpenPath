@@ -470,6 +470,43 @@ await describe('canary agent releases', { concurrency: false }, async () => {
     assert.deepEqual(await response.json(), { success: false, error: 'Invalid release token' });
   });
 
+  await test('the stable release endpoint reports the build stable machines are served', async () => {
+    const repository = new FakeRepository();
+    repository.ring = 'stable';
+    const manifest = await getWindowsAgentManifest('pc-stable', {
+      repository,
+      onMachineSeen: noopSeen,
+    });
+    assert.ok(manifest.ok);
+
+    const response = await fetch(`${baseUrl}/api/agent/windows/releases/stable`, {
+      headers: { 'x-openpath-release-token': 'release-token' },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0');
+    assert.deepEqual(await response.json(), {
+      success: true,
+      release: {
+        build: manifest.data.build,
+        ring: 'stable',
+        version: manifest.data.version,
+        fileCount: manifest.data.files.length,
+      },
+    });
+  });
+
+  await test('the stable release endpoint needs the release token', async () => {
+    const missing = await fetch(`${baseUrl}/api/agent/windows/releases/stable`);
+    assert.equal(missing.status, 403);
+
+    const wrong = await fetch(`${baseUrl}/api/agent/windows/releases/stable`, {
+      headers: { 'x-openpath-release-token': 'wrong' },
+    });
+    assert.equal(wrong.status, 403);
+    assert.deepEqual(await wrong.json(), { success: false, error: 'Invalid release token' });
+  });
+
   await test('a missing publish token is rejected', async () => {
     const response = await fetch(`${baseUrl}/api/agent/windows/releases`, {
       method: 'POST',

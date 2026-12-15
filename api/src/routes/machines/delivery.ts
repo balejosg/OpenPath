@@ -21,6 +21,7 @@ import {
 import {
   getLinuxAgentManifest,
   getLinuxAgentPackage,
+  getStableWindowsAgentRelease,
   getWindowsAgentBundle,
   getWindowsAgentFile,
   getWindowsAgentManifest,
@@ -203,6 +204,40 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
       }
     )
   );
+
+  // What stable machines are served, for operator fleet checks. Stable has no
+  // release record: the build is the fingerprint of the deployed package.
+  app.get('/api/agent/windows/releases/stable', (req: Request, res: Response): void => {
+    if (!authorizeAgentRelease(req, res)) {
+      return;
+    }
+
+    let result: ReturnType<typeof getStableWindowsAgentRelease>;
+    try {
+      result = getStableWindowsAgentRelease();
+    } catch (error) {
+      logger.error('Error reading stable Windows agent release', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      sendJsonInternalError(res);
+      return;
+    }
+    if (!result.ok) {
+      sendMachineServiceError(res, result.error);
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({
+      success: true,
+      release: {
+        build: result.data.build,
+        ring: 'stable',
+        version: result.data.version,
+        fileCount: result.data.fileCount,
+      },
+    });
+  });
 
   app.get(
     '/api/agent/windows/bootstrap/manifest',

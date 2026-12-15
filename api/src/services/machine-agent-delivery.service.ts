@@ -79,6 +79,12 @@ export interface WindowsAgentManifestOutput {
   bundle?: AgentReleaseBundleDescriptor;
 }
 
+export interface StableWindowsAgentReleaseOutput {
+  build: string;
+  version: string;
+  fileCount: number;
+}
+
 export interface WindowsAgentBundleOutput {
   body: Buffer;
   sha256: string;
@@ -352,6 +358,28 @@ export async function getWindowsAgentManifest(
   };
 }
 
+/**
+ * The build stable machines are served now: the same fingerprint the stable
+ * manifest carries, read without a machine token so an operator holding the
+ * release token can check a stable fleet against it.
+ */
+export function getStableWindowsAgentRelease(): MachineAgentDeliveryResult<StableWindowsAgentReleaseOutput> {
+  const files = buildWindowsAgentFileManifest();
+  if (files.length === 0) {
+    return {
+      ok: false,
+      error: { code: 'UNAVAILABLE', message: 'Windows agent package unavailable' },
+    };
+  }
+
+  const build = computeWindowsAgentBuild(toManifestFiles(files));
+  stableBuildCache = { value: build, expiresAt: Date.now() + STABLE_BUILD_CACHE_MS };
+  return {
+    ok: true,
+    data: { build, version: readServerVersion(), fileCount: files.length },
+  };
+}
+
 export async function getWindowsAgentFile(
   machineHostname: string,
   requestedPath: string,
@@ -601,6 +629,7 @@ export async function getLinuxAgentPackage(
 }
 
 export default {
+  getStableWindowsAgentRelease,
   getLinuxAgentManifest,
   getLinuxAgentPackage,
   getWindowsAgentBundle,

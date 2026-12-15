@@ -30,6 +30,7 @@ await describe('machine routes - agent delivery', async () => {
         'POST /api/agent/windows/releases/:build/retire',
         'POST /api/agent/windows/rings',
         'GET /api/agent/windows/releases/active',
+        'GET /api/agent/windows/releases/stable',
         'GET /api/agent/linux/manifest',
         'GET /api/agent/linux/packages/:version',
         'GET /api/machines/client-config',
