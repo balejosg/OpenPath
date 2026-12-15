@@ -97,6 +97,34 @@ await describe('groups rules service', async () => {
     assert.deepEqual(publishedGroups, ['group-1']);
   });
 
+  await test('accepts and persists the localhost whitelist rule', async () => {
+    const createdRules: { type: string; value: string }[] = [];
+
+    const result = await createRule(
+      {
+        groupId: 'group-1',
+        type: 'whitelist',
+        value: 'http://LOCALHOST/',
+      },
+      {
+        bulkDeleteRules: () => Promise.resolve(0),
+        createRule: (_groupId, type, value) => {
+          createdRules.push({ type, value });
+          return Promise.resolve({ success: true, id: 'rule-localhost' });
+        },
+        deleteRule: () => Promise.resolve(false),
+        getGroupById: () => Promise.resolve(createGroup()),
+        getRuleById: () => Promise.resolve(null),
+        getRulesByIds: () => Promise.resolve([]),
+        publishWhitelistChanged: () => undefined,
+        withTransaction: runWithFakeTx,
+      }
+    );
+
+    assert.deepEqual(result, { ok: true, data: { id: 'rule-localhost' } });
+    assert.deepEqual(createdRules, [{ type: 'whitelist', value: 'localhost' }]);
+  });
+
   await test('rejects invalid rule values before touching storage', async () => {
     const result = await createRule(
       {

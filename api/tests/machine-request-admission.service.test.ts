@@ -99,6 +99,20 @@ await describe('machine request admission service — submit path', async () => 
     });
   });
 
+  await test('accepts localhost submissions', async () => {
+    const { deps, createdRequests } = createDeps();
+
+    const result = await createSubmittedMachineRequest(
+      { domainRaw: 'http://localhost/', hostnameRaw: 'lab-host-01', token: 'token' },
+      deps
+    );
+
+    assert.ok(result.ok);
+    assert.equal(result.data.domain, 'localhost');
+    assert.equal(createdRequests.length, 1);
+    assert.equal(createdRequests[0]?.domain, 'localhost');
+  });
+
   await test('manual submissions return the exact request host', async () => {
     const { deps, createdRequests } = createDeps();
 

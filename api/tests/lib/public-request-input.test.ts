@@ -80,6 +80,17 @@ void describe('public-request-input', () => {
     assert.strictEqual(parsed.domain, 'example.com');
   });
 
+  void test('parseWhitelistDomain accepts and cleans localhost', () => {
+    const parsed = parseWhitelistDomain(' http://LOCALHOST/ ');
+    if (!parsed.ok) {
+      assert.fail(`Expected ok domain parse, got error: ${parsed.error}`);
+    }
+    assert.strictEqual(parsed.domain, 'localhost');
+
+    const subdomain = parseWhitelistDomain('app.localhost');
+    assert.strictEqual(subdomain.ok, false);
+  });
+
   void test('parseWhitelistDomain rejects empty/invalid domains', () => {
     const emptyParsed = parseWhitelistDomain('   ');
     assert.strictEqual(emptyParsed.ok, false);

@@ -62,6 +62,32 @@ await describe('Groups Router - export flows', { timeout: 30000 }, async () => {
       assert.ok(data.content.includes('export-test-2.com'));
     });
 
+    await test('should export the localhost rule under WHITELIST', async () => {
+      const localhostGroupId = (
+        await getHarness().createGroup({
+          displayName: 'Localhost Export Test Group',
+          name: uniqueGroupName('localhost-export'),
+        })
+      ).id;
+
+      const createResponse = await getHarness().trpcMutate(
+        'groups.createRule',
+        { groupId: localhostGroupId, type: 'whitelist', value: 'localhost' },
+        bearerAuth(getHarness().adminToken)
+      );
+      assertStatus(createResponse, 200);
+
+      const response = await getHarness().trpcQuery(
+        'groups.export',
+        { groupId: localhostGroupId },
+        bearerAuth(getHarness().adminToken)
+      );
+      assertStatus(response, 200);
+
+      const { data } = (await parseTRPC(response)) as { data?: { content: string } };
+      assert.ok(data?.content.includes('## WHITELIST\nlocalhost\n'));
+    });
+
     await test('should export all groups', async () => {
       const response = await getHarness().trpcQuery(
         'groups.exportAll',

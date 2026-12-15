@@ -47,6 +47,26 @@ void describe('Request API tests - tRPC request procedures', async () => {
       assert.strictEqual(data.status, 'pending');
     });
 
+    await test('should accept a localhost request', async () => {
+      const groupId = `localhost-request-${Date.now().toString()}`;
+      await insertWhitelistGroup(groupId);
+
+      const response = await trpcMutate('requests.create', {
+        domain: 'localhost',
+        reason: 'Testing localhost request',
+        requesterEmail: 'test@example.com',
+        groupId,
+      });
+      assert.strictEqual(response.status, 200);
+
+      const { data } = (await parseTRPC(response)) as {
+        data?: { domain: string; id: string; status: string };
+      };
+      assert.ok(data);
+      assert.strictEqual(data.domain, 'localhost');
+      assert.strictEqual(data.status, 'pending');
+    });
+
     await test('should reject request without domain', async () => {
       const response = await trpcMutate('requests.create', {
         reason: 'Testing',
