@@ -8,48 +8,70 @@
 > `api/src/services/windows-offline-installer-artifact.service.ts`, and
 > `api/src/services/windows-offline-installer-provision.service.ts`
 
-OpenPath provides a generic, authenticated way to create a personalized Windows
-offline installer. A caller with teacher access to a classroom uses the public
-tRPC procedure, receives safe metadata, and follows the short-lived download URL:
+OpenPath provides a generic, authenticated way to download one reusable
+per-instance Windows offline installer (trailer `schemaVersion: 2`) and manage a
+temporary classroom enrollment PIN. Only administrators (`adminProcedure`) may
+generate the installer, read/generate/revoke a classroom PIN, or exchange it:
 
 ```text
-Classroom -> Enroll -> Windows -> Download Windows installer (.exe)
+Classroom -> Enroll -> Windows -> Download Windows installer (.exe) + Temporary classroom PIN
 ```
 
-OpenPath owns the template, payload format, artifact lifecycle, authorization,
-and download route. A wrapper may provide the surrounding classroom UI, but it
-must call the public SPA/tRPC surface and must not import API internals or add
-OpenPath concepts for a particular SaaS product.
+The reusable installer embeds only `apiUrl` and default `options`; it contains
+no enrollment token, no classroom id, and no expiry. At install time the school
+administrator enters the 8-character temporary classroom PIN (`XXXX-XXXX`,
+alphabet `23456789ABCDEFGHJKMNPQRSTVWXYZ`, valid for 2 hours by default, one
+active PIN per classroom, revocable). The Windows installer exchanges it at
+`POST /api/enroll/pin/exchange` for a short-lived classroom-scoped enrollment
+token (`min(15m, PIN remaining lifetime)`).
+
+OpenPath owns the template, payload format, artifact cache, PIN lifecycle,
+authorization, and download route. A wrapper may provide the surrounding
+classroom UI, but it must call the public SPA/tRPC surface and must not import
+API internals or add OpenPath concepts for a particular SaaS product.
 
 ## Public API contract
 
-Authenticated teachers call:
+Authenticated administrators call:
 
 ```text
 POST /trpc/windowsOfflineInstaller.generate
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{"classroomId":"<classroom-id>"}
+{"classroomId":"<optional-classroom-id>"}
 ```
 
 The success response contains only this metadata:
 
 ```json
 {
-  "fileName": "OpenPath-Aula-1-Windows-Setup.exe",
+  "fileName": "OpenPath-Windows-Setup.exe",
   "version": "4.2.1",
   "sha256": "<64 lowercase hex characters>",
-  "tokenExpiresAt": "2026-08-25T12:00:00.000Z",
   "downloadUrl": "https://api.example.test/api/windows-offline-installer/download?ref=<opaque-reference>",
-  "downloadExpiresAt": "2026-08-25T10:10:00.000Z"
+  "downloadExpiresAt": "2026-08-25T10:10:00.000Z",
+  "reusable": true
 }
 ```
 
-Every generation creates a new opaque reference. The response never exposes a
-filesystem path, raw enrollment token, JWT, internal credential, or template
-location. Existing authentication, classroom authorization, and enrollment
-ticket primitives remain the source of authorization and enrollment data.
+The artifact is cached deterministically by `(templateVersion, templateCommit,
+apiUrl)`. Every generation returns a fresh opaque reusable download reference
+signed by the server; the response never exposes a filesystem path, enrollment
+token, JWT, internal credential, or template location. Teachers and students
+receive `403 FORBIDDEN` from installer generation and PIN management.
+
+Administrators manage the classroom PIN through `adminProcedure` procedures
+`enrollmentPin.getActivePin`, `enrollmentPin.generatePin`, and
+`enrollmentPin.revokePin` (input `{ classroomId }`). PINs are stored only as a
+unique HMAC-SHA256 lookup digest plus AES-256-GCM ciphertext bound to the
+classroom id with AAD; both keys are derived with HKDF from the server secret.
+`POST /api/enroll/pin/exchange` accepts `{ pin }` (case/space/hyphen tolerant),
+is rate-limited per client IP, always returns `Cache-Control: no-store`, and
+returns a uniform `403 Invalid or expired enrollment PIN` for unknown, expired,
+revoked, or malformed PINs. Offline Windows installs can defer only network
+failures and save the PIN encrypted with machine-scope DPAPI + `RestrictedRoot`
+ACL up to 24 hours; HTTP 400/403/429 fail immediately and are never deferred.
 
 The binary route is:
 
@@ -57,9 +79,12 @@ The binary route is:
 GET /api/windows-offline-installer/download?ref=<opaque-reference>
 ```
 
-The route validates request syntax before it looks up a reference. It returns
-`200` with an attachment only when the reference is valid, the artifact exists,
-and its size and SHA-256 match the database record:
+Reusable references are verified with HMAC-SHA256 and served repeatedly without
+consuming or deleting the cached artifact; legacy schemaVersion 1 references
+keep the single-use database reference lifecycle below. The route validates
+request syntax before it looks up a reference. It returns `200` with an
+attachment only when the reference is valid, the artifact exists, and its size
+and SHA-256 match the stored record:
 
 | Condition                            |           Status | Meaning                                                          |
 | ------------------------------------ | ---------------: | ---------------------------------------------------------------- |
@@ -96,7 +121,10 @@ references only after their leases are gone. The maintenance lifecycle runs
 once before the API listens and periodically while it lives; it passes
 `OPENPATH_WINDOWS_OFFLINE_ARTIFACT_RETENTION_HOURS` to the orphan scan. Recent
 unreferenced files remain within that bounded retention window, while older
-personalized artifacts are removed. The template root is never scanned.
+personalized artifacts are removed. The template root is never scanned. Cached reusable instance artifacts
+(`reusable-<key>.exe` and their metadata sidecar) are never deleted by
+maintenance while active. Expired or revoked classroom enrollment PIN rows are
+cleaned up by the same maintenance lifecycle.
 
 `GET /health` is liveness only and remains `200` while a dependency is degraded.
 `GET /ready` is the deployment readiness endpoint: it returns `200` only when
@@ -211,15 +239,21 @@ silently start with an unusable offline-installer action.
 
 ## UI and wrapper integration
 
-The OpenPath SPA exposes `WindowsOfflineInstallerAction` through the public SPA
-surface. The Windows option is first in the enrollment modal. Generation starts
-only after the user clicks the visible download action; the page does not mount
-with an automatic download or persistent `href`. Each explicit click generates
-a fresh reference and immediately starts that download through an ephemeral
-anchor; the reference is never left reusable in the DOM. The user can see
-version/hash/expiry metadata, retry a failed generation, and use the PowerShell
-fallback when appropriate. Strings and error states are localized in English
-and Spanish.
+The OpenPath SPA exposes `WindowsOfflineInstallerAction` and the
+`EnrollmentPinPanel` component through the public SPA surface. The Windows
+option is first in the enrollment modal (visible only to admins) and shows the
+two-step flow: download the reusable `.exe` (works for any classroom and does
+not expire) and manage/copy the temporary classroom PIN (generate, regenerate,
+copy, revoke; 2-hour validity). Admins also see a compact active-PIN bar in the
+classroom Machines tab while a PIN is active. Teachers and students do not see
+the enrollment action, the PIN panel, or PIN controls. Strings and error states
+are localized in English and Spanish.
+
+The NSIS template prompts for the temporary PIN (or reads `/Pin=...` in silent
+installs) and stages the exchange result in an ACL-restricted file inside the
+installer's private temporary directory. Windows NSIS template changes require
+rebuilding and publishing `OpenPath-Windows-Setup-Template.exe` in CI and
+updating `OPENPATH_WINDOWS_OFFLINE_TEMPLATE_*` for the target environment.
 
 ## Canary and Windows evidence
 

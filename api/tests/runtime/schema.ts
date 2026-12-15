@@ -291,6 +291,18 @@ async function ensureRoleGroupsSchema(): Promise<void> {
   }
 }
 
+async function ensureClassroomEnrollmentPinsSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0033_naive_donald_blake.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -302,6 +314,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureUserFavoriteClassroomsSchema();
   await ensureMachineDecommissionSchema();
   await ensureRoleGroupsSchema();
+  await ensureClassroomEnrollmentPinsSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }

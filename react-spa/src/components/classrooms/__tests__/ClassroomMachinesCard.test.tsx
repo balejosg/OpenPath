@@ -2,6 +2,26 @@ import type React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Classroom, ClassroomExemption } from '../../../types';
+
+vi.mock('../../../lib/trpc', () => ({
+  trpc: {
+    enrollmentPin: {
+      getActivePin: {
+        query: vi.fn(() =>
+          Promise.resolve({
+            active: false,
+            pin: null,
+            expiresAt: null,
+            useCount: 0,
+          })
+        ),
+      },
+      generatePin: { mutate: vi.fn() },
+      revokePin: { mutate: vi.fn() },
+    },
+  },
+}));
+
 import ClassroomMachinesCard from '../ClassroomMachinesCard';
 
 function buildClassroom(overrides: Partial<Classroom> = {}): Classroom {
@@ -99,6 +119,30 @@ describe('ClassroomMachinesCard', () => {
       'Mantenimiento',
       null
     );
+  });
+
+  it('renders the classroom PIN bar only for admins', () => {
+    const adminView = render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: true,
+          enrollmentPinPanel: <div data-testid="custom-pin-bar">PIN A7K9-3M2P</div>,
+        })}
+      />
+    );
+    expect(screen.getByTestId('custom-pin-bar')).toBeInTheDocument();
+    adminView.unmount();
+
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          enrollmentPinPanel: <div data-testid="custom-pin-bar">PIN A7K9-3M2P</div>,
+        })}
+      />
+    );
+    expect(screen.queryByTestId('custom-pin-bar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install computers/i })).not.toBeInTheDocument();
   });
 
   it('renders empty and teacher no-active-schedule states without release controls', () => {

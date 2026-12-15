@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { access, rm, stat } from 'node:fs/promises';
+import { access, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type express from 'express';
@@ -15,7 +15,12 @@ import {
   type WindowsOfflineDownloadRefsService,
 } from '../services/windows-offline-installer-download-refs.service.js';
 import { sanitizeWindowsInstallerFileName } from '../services/windows-offline-installer-artifact.service.js';
-import { hashFileSha256 } from '../lib/windows-offline-installer.js';
+import {
+  hashFileSha256,
+  isReusableWindowsOfflineDownloadReference,
+  verifyReusableWindowsOfflineDownloadReference,
+} from '../lib/windows-offline-installer.js';
+import { getJwtSecret } from '../lib/auth-config.js';
 import { resolveWindowsOfflineInstallerArtifactsDir } from '../lib/windows-offline-installer-config.js';
 import { logger } from '../lib/logger.js';
 
@@ -33,6 +38,7 @@ export interface WindowsOfflineInstallerRouteDeps {
   > &
     Partial<Pick<WindowsOfflineDownloadRefsService, 'renewAttempt' | 'transferLeaseMs'>>;
   clearIntervalImpl?: WindowsOfflineInstallerClearInterval;
+  downloadSecret?: string;
   resolveArtifactPath: (artifactStorageFileName: string) => string;
   setIntervalImpl?: WindowsOfflineInstallerSetInterval;
 }
@@ -57,8 +63,100 @@ function sendSafeError(res: Parameters<RequestHandler>[1], status: number, error
 export function createWindowsOfflineInstallerDownloadHandler(
   deps: WindowsOfflineInstallerRouteDeps
 ): RequestHandler {
+  const logReusableFailure = (): void => {
+    logger.warn('offline_installer_artifact_unavailable', { code: 'ARTIFACT_INVALID' });
+  };
+
+  const serveReusableReference = (reference: string, res: Parameters<RequestHandler>[1]): void => {
+    let secret: string;
+    try {
+      secret = deps.downloadSecret ?? getJwtSecret();
+    } catch {
+      sendSafeError(res, 500, 'Download failed');
+      return;
+    }
+
+    const verified = verifyReusableWindowsOfflineDownloadReference(reference, secret);
+    if (!verified.ok) {
+      sendSafeError(
+        res,
+        verified.reason === 'EXPIRED' ? 410 : 404,
+        'Download reference unavailable'
+      );
+      return;
+    }
+
+    void Promise.resolve()
+      .then(async () => {
+        let artifactPath: string;
+        try {
+          artifactPath = deps.resolveArtifactPath(verified.artifactStorageFileName);
+        } catch {
+          logReusableFailure();
+          sendSafeError(res, 404, 'Installer artifact unavailable');
+          return;
+        }
+
+        let artifactStat;
+        try {
+          await access(artifactPath);
+          artifactStat = await stat(artifactPath);
+          if (!artifactStat.isFile()) throw new Error('not a file');
+
+          const metadataPath = path.join(
+            path.dirname(artifactPath),
+            `.${path.basename(artifactPath)}.json`
+          );
+          const metadata = JSON.parse(await readFile(metadataPath, 'utf8')) as {
+            sha256?: unknown;
+            size?: unknown;
+            fileName?: unknown;
+          };
+          if (
+            typeof metadata.sha256 !== 'string' ||
+            typeof metadata.size !== 'number' ||
+            metadata.size !== artifactStat.size ||
+            metadata.fileName !== 'OpenPath-Windows-Setup.exe'
+          ) {
+            throw new Error('cache metadata mismatch');
+          }
+          const artifactHash = await hashFileSha256(artifactPath);
+          if (artifactHash !== metadata.sha256) throw new Error('artifact checksum mismatch');
+        } catch {
+          logReusableFailure();
+          sendSafeError(res, 404, 'Installer artifact unavailable');
+          return;
+        }
+
+        res.status(200);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', 'attachment; filename="OpenPath-Windows-Setup.exe"');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Length', String(artifactStat.size));
+
+        const stream = createReadStream(artifactPath);
+        stream.on('error', () => {
+          logger.warn('offline_installer_download_stream_failed', { code: 'STREAM_FAILED' });
+          if (!res.destroyed) res.destroy();
+        });
+        res.on('close', () => {
+          if (!res.writableFinished && !stream.destroyed) stream.destroy();
+        });
+        stream.pipe(res);
+      })
+      .catch(() => {
+        logger.error('offline_installer_download_failed', { code: 'DOWNLOAD_FAILED' });
+        sendSafeError(res, 500, 'Download failed');
+      });
+  };
+
   return (req, res): void => {
     const reference = req.query.ref;
+    if (typeof reference === 'string' && isReusableWindowsOfflineDownloadReference(reference)) {
+      serveReusableReference(reference, res);
+      return;
+    }
     if (typeof reference !== 'string' || !isValidWindowsOfflineDownloadReference(reference)) {
       // The public contract distinguishes invalid request syntax from a valid
       // opaque reference that is not present in storage. Do not include the

@@ -513,4 +513,28 @@ void describe('OpenPath Windows offline installer download references', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  void test('maintenance never deletes an active cached reusable instance artifact', async () => {
+    const service = createWindowsOfflineDownloadRefsService();
+    const root = await mkdtemp(path.join(tmpdir(), 'openpath-ref-reusable-cache-'));
+    const storageFileName = `reusable-${'a'.repeat(32)}.exe`;
+    const artifactPath = path.join(root, storageFileName);
+    const metadataPath = path.join(root, `.${storageFileName}.json`);
+
+    try {
+      await writeFile(artifactPath, 'cached reusable installer');
+      await writeFile(metadataPath, '{"schemaVersion":1}');
+      await utimes(
+        artifactPath,
+        new Date('2020-01-01T00:00:00.000Z'),
+        new Date('2020-01-01T00:00:00.000Z')
+      );
+
+      await service.cleanupExpired(root, { artifactRetentionHours: 1 });
+
+      assert.equal(await readFile(artifactPath, 'utf8'), 'cached reusable installer');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

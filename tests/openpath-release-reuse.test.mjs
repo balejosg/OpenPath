@@ -117,7 +117,7 @@ function createPagesFixture({ contract, debBytes }) {
   return pagesRoot;
 }
 
-function createHarness({ tagTargetSha, checksGreen, mutateRepo = () => {} } = {}) {
+function createHarness({ tagTargetSha, checksGreen, mutateRepo = () => undefined } = {}) {
   const repoRoot = createInputFixture();
   const fixture = buildPreviousContract(repoRoot);
   const pagesRoot = createPagesFixture(fixture);

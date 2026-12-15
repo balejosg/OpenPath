@@ -11,16 +11,16 @@ interface InstallerResult {
   fileName: string;
   version: string;
   sha256: string;
-  tokenExpiresAt: string;
   downloadUrl: string;
   downloadExpiresAt: string;
+  reusable: boolean;
 }
 
 interface InstallerMetadata {
   fileName: string;
   version: string;
   sha256: string;
-  tokenExpiresAt: string;
+  reusable: boolean;
 }
 
 type Progress = 'idle' | 'generating' | 'ready' | 'error';
@@ -57,7 +57,7 @@ export default function WindowsOfflineInstallerAction({ classroomId }: Props): R
           fileName: nextResult.fileName,
           version: nextResult.version,
           sha256: nextResult.sha256,
-          tokenExpiresAt: nextResult.tokenExpiresAt,
+          reusable: nextResult.reusable,
         });
         setProgress('ready');
 
@@ -136,8 +136,8 @@ export default function WindowsOfflineInstallerAction({ classroomId }: Props): R
           {t('enroll.modal.windowsInstaller.metadata', {
             version: result.version,
             sha256: result.sha256.slice(0, 12),
-            expiresAt: result.tokenExpiresAt,
           })}
+          {result.reusable ? ` · ${t('enroll.modal.windowsInstaller.reusable')}` : null}
         </span>
       ) : null}
     </div>

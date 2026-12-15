@@ -24,6 +24,7 @@ export async function resetDb(): Promise<void> {
     'email_verification_tokens',
     'windows_offline_download_transfer_leases',
     'windows_offline_download_refs',
+    'classroom_enrollment_pins',
   ];
 
   for (const table of tables) {

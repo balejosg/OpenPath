@@ -456,6 +456,15 @@ test('Windows release evidence prepares the personalized NSIS executable for the
   );
   assert.match(
     nsiSource,
+    /File "\/oname=Exchange-EnrollmentPin\.ps1" "\$\{REPO_ROOT\}\\windows\\offline-installer\\scripts\\Exchange-EnrollmentPin\.ps1"/,
+    'NSIS must stage the enrollment PIN exchange helper before validating v2 trailers'
+  );
+  assert.match(nsiSource, /!include "nsDialogs\.nsh"/);
+  assert.match(nsiSource, /\$\{GetOptions\} \$CommandLineParameters "\/Pin="/);
+  assert.match(nsiSource, /-PinExchangeResultPath "\$INSTDIR\\pin-exchange-result\.json"/);
+  assert.match(nsiSource, /-DeferredEnrollmentPinPath "\$INSTDIR\\deferred-enrollment-pin\.txt"/);
+  assert.match(
+    nsiSource,
     /CopyFiles \/SILENT "\$EXEDIR\\\$EXEFILE" "\$INSTDIR"[\s\S]*-ExecutablePath "\$INSTDIR\\\$EXEFILE"/,
     'NSIS must pass an exact temporary copy of the running executable to the trailer reader'
   );
@@ -744,12 +753,18 @@ test('NSIS asks before disabling Smart App Control and keeps silent installs exp
     /ReadRegDWORD \$SacPolicyState HKLM "SYSTEM\\CurrentControlSet\\Control\\CI\\Policy" "VerifiedAndReputablePolicyState"/
   );
 
-  // The yes/no dialog only exists in the 1 (enforcement) / 2 (evaluation)
-  // branch, defaults to No and never runs in silent installs.
-  assert.equal((nsiSource.match(/MessageBox MB_YESNO/g) || []).length, 1);
+  // The Smart App Control yes/no dialog only exists in the 1 (enforcement) /
+  // 2 (evaluation) branch, defaults to No and never runs in silent installs.
+  // A second yes/no prompt is the schemaVersion 2 offline-deferral question.
+  assert.equal((nsiSource.match(/MessageBox MB_YESNO/g) || []).length, 2);
+  assert.match(
+    nsiSource,
+    /MessageBox MB_YESNO\|MB_ICONQUESTION\|MB_DEFBUTTON1 "No se pudo contactar con el servidor\./,
+    'interactive offline fallback must ask before deferring enrollment'
+  );
   const strcmpOne = nsiSource.indexOf('StrCmp $SacPolicyState "1"');
   const strcmpTwo = nsiSource.indexOf('StrCmp $SacPolicyState "2"');
-  const messageBox = nsiSource.indexOf('MessageBox MB_YESNO');
+  const messageBox = nsiSource.indexOf('MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2');
   const doneLabel = nsiSource.indexOf('smart_app_control_done:');
   assert.ok(strcmpOne > 0 && strcmpTwo > strcmpOne, 'both policy states must reach the decision');
   assert.ok(

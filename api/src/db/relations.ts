@@ -20,6 +20,7 @@ import {
   passwordResetTokens,
   emailVerificationTokens,
   windowsOfflineDownloadRefs,
+  classroomEnrollmentPins,
 } from './schema.js';
 
 // =============================================================================
@@ -33,6 +34,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   passwordResetTokens: many(passwordResetTokens),
   emailVerificationTokens: many(emailVerificationTokens),
   windowsOfflineDownloadRefs: many(windowsOfflineDownloadRefs),
+  classroomEnrollmentPins: many(classroomEnrollmentPins),
 }));
 
 // =============================================================================
@@ -75,6 +77,18 @@ export const classroomsRelations = relations(classrooms, ({ many }) => ({
   schedules: many(schedules),
   machineExemptions: many(machineExemptions),
   windowsOfflineDownloadRefs: many(windowsOfflineDownloadRefs),
+  classroomEnrollmentPins: many(classroomEnrollmentPins),
+}));
+
+export const classroomEnrollmentPinsRelations = relations(classroomEnrollmentPins, ({ one }) => ({
+  classroom: one(classrooms, {
+    fields: [classroomEnrollmentPins.classroomId],
+    references: [classrooms.id],
+  }),
+  createdByUser: one(users, {
+    fields: [classroomEnrollmentPins.createdBy],
+    references: [users.id],
+  }),
 }));
 
 export const windowsOfflineDownloadRefsRelations = relations(

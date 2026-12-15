@@ -16,6 +16,7 @@ import {
   createWindowsOfflineInstallerMaintenance,
   type WindowsOfflineInstallerMaintenance,
 } from './services/windows-offline-installer-maintenance.service.js';
+import { cleanupExpiredClassroomPins } from './services/enrollment-pin.service.js';
 
 export interface ServerRuntimeDeps {
   cleanupTokenBlacklist: () => Promise<void>;
@@ -68,7 +69,9 @@ const defaultDeps: ServerRuntimeDeps = {
   loggerInstance: logger,
   processApi: process,
   verifyWindowsOfflineInstallerPreflight,
-  windowsOfflineInstallerMaintenance: createWindowsOfflineInstallerMaintenance(),
+  windowsOfflineInstallerMaintenance: createWindowsOfflineInstallerMaintenance({
+    cleanupExpiredClassroomPins: () => cleanupExpiredClassroomPins(),
+  }),
 };
 
 interface ListenableApp {

@@ -4,6 +4,7 @@ import { AlertCircle, Copy, Check } from 'lucide-react';
 import type { Classroom } from '../../types';
 import { Modal } from '../ui/Modal';
 import { useT } from '../../i18n/product-i18n';
+import EnrollmentPinPanel from './EnrollmentPinPanel';
 
 interface EnrollClassroomModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ interface EnrollClassroomModalProps {
   enrollPlatform: 'linux' | 'windows';
   enrollCommand: string;
   windowsInstallAction?: React.ReactNode;
+  windowsPinPanel?: React.ReactNode;
   onClose: () => void;
   onSelectPlatform: (platform: 'linux' | 'windows') => void;
   onCopy: () => void;
@@ -25,6 +27,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
   enrollPlatform,
   enrollCommand,
   windowsInstallAction,
+  windowsPinPanel,
   onClose,
   onSelectPlatform,
   onCopy,
@@ -72,13 +75,32 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
           {t('enroll.modal.platformLinux')}
         </button>
       </div>
-      {enrollPlatform === 'windows' && windowsInstallAction ? (
-        <div data-testid="windows-install-action" className="mb-4">
-          {windowsInstallAction}
-        </div>
-      ) : null}
       {enrollPlatform === 'windows' ? (
         <>
+          <div data-testid="windows-enrollment-step-installer" className="mb-4">
+            <h3 className="mb-1 text-sm font-semibold text-slate-800">
+              {t('enroll.modal.windowsStepInstallerTitle')}
+            </h3>
+            <p className="mb-2 text-xs text-slate-500">
+              {t('enroll.modal.windowsStepInstallerNote')}
+            </p>
+            {windowsInstallAction ? (
+              <div data-testid="windows-install-action" className="mb-1">
+                {windowsInstallAction}
+              </div>
+            ) : null}
+          </div>
+          <div data-testid="windows-enrollment-step-pin" className="mb-4">
+            <h3 className="mb-1 text-sm font-semibold text-slate-800">
+              {t('enroll.modal.windowsStepPinTitle')}
+            </h3>
+            {windowsPinPanel !== undefined ? (
+              windowsPinPanel
+            ) : (
+              <EnrollmentPinPanel classroomId={selectedClassroom.id} variant="modal" />
+            )}
+            <p className="mt-2 text-xs text-slate-500">{t('enroll.modal.windowsStepPinNote')}</p>
+          </div>
           <h3 className="mb-2 text-sm font-semibold text-slate-800">
             {t('enroll.modal.windowsPowerShellAlternative')}
           </h3>

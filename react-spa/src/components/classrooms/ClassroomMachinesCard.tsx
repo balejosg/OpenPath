@@ -5,10 +5,12 @@ import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { isGroupEnabled, type GroupLike } from '../groups/GroupLabel';
 import { configPostureEntries } from '../../lib/config-posture';
 import RemoveMachineDialog from './RemoveMachineDialog';
+import EnrollmentPinPanel from './EnrollmentPinPanel';
 
 interface ClassroomMachinesCardProps {
   admin: boolean;
   classroom: Classroom;
+  enrollmentPinPanel?: React.ReactNode;
   groups: GroupLike[];
   hasActiveSchedule: boolean;
   exemptionByMachineId: ReadonlyMap<string, ClassroomExemption>;
@@ -34,6 +36,7 @@ interface ClassroomMachinesCardProps {
 export default function ClassroomMachinesCard({
   admin,
   classroom,
+  enrollmentPinPanel,
   groups,
   hasActiveSchedule,
   exemptionByMachineId,
@@ -108,6 +111,10 @@ export default function ClassroomMachinesCard({
           </span>
         </div>
       </div>
+
+      {admin
+        ? (enrollmentPinPanel ?? <EnrollmentPinPanel classroomId={classroom.id} variant="bar" />)
+        : null}
 
       {exemptionsError && (
         <div className="mb-3 p-3 bg-red-50 text-red-600 text-sm rounded-lg border border-red-100 flex items-center gap-2">

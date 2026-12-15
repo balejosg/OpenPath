@@ -7,6 +7,7 @@ import {
   buildWindowsEnrollmentBootstrap,
   issueEnrollmentTicket,
 } from '../services/enrollment.service.js';
+import { exchangeEnrollmentPin } from '../services/enrollment-pin.service.js';
 import {
   createAsyncRouteHandler,
   sendJsonInternalError,
@@ -53,7 +54,53 @@ function getTicketExpiresIn(
   return { ok: true, value: raw };
 }
 
+function getEnrollmentPinFromBody(body: unknown): string {
+  if (typeof body !== 'object' || body === null) return '';
+  const pin = (body as Record<string, unknown>).pin;
+  return typeof pin === 'string' ? pin : '';
+}
+
 export function registerEnrollmentRoutes(app: Express): void {
+  app.post(
+    '/api/enroll/pin/exchange',
+    createAsyncRouteHandler(
+      'Enrollment PIN exchange error',
+      sendJsonInternalError,
+      async (req: Request, res: Response): Promise<void> => {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+
+        const result = await exchangeEnrollmentPin({
+          pin: getEnrollmentPinFromBody(req.body),
+        });
+        if (!result.ok) {
+          if (result.error.code === 'MISCONFIGURED') {
+            res.status(503).json({
+              success: false,
+              error: 'Enrollment PIN capability unavailable',
+            });
+            return;
+          }
+          res.status(403).json({
+            success: false,
+            error: 'Invalid or expired enrollment PIN',
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          classroomId: result.data.classroomId,
+          classroomName: result.data.classroomName,
+          enrollmentToken: result.data.enrollmentToken,
+          expiresAt: result.data.expiresAt,
+          captivePortalDomains: result.data.captivePortalDomains,
+        });
+      }
+    )
+  );
+
   app.post(
     '/api/enroll/:classroomId/ticket',
     createAsyncRouteHandler(

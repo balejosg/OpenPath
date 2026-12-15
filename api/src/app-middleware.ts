@@ -224,6 +224,23 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
     keyGenerator: (req) => req.ip ?? 'unknown',
     skip: () => rateLimitDisabled,
   });
+
+  const enrollmentPinExchangeLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    skipSuccessfulRequests: true,
+    message: {
+      success: false,
+      error: 'Too many enrollment PIN attempts, please try again later',
+      code: 'ENROLLMENT_PIN_RATE_LIMITED',
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.ip ?? 'unknown',
+    skip: () => rateLimitDisabled,
+  });
+  app.use('/api/enroll/pin/exchange', enrollmentPinExchangeLimiter);
+
   app.use('/trpc/auth.login', authLimiter);
   app.use('/trpc/auth.register', authLimiter);
   app.use('/trpc/auth.googleLogin', authLimiter);

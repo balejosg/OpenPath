@@ -382,6 +382,34 @@ export const windowsOfflineDownloadTransferLeases = pgTable(
 );
 
 // =============================================================================
+// Classroom Enrollment Pins Table
+// =============================================================================
+
+export const classroomEnrollmentPins = pgTable(
+  'classroom_enrollment_pins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    classroomId: varchar('classroom_id', { length: 50 })
+      .notNull()
+      .references(() => classrooms.id, { onDelete: 'cascade' }),
+    pinHmac: varchar('pin_hmac', { length: 64 }).notNull().unique(),
+    pinCiphertext: text('pin_ciphertext').notNull(),
+    createdBy: varchar('created_by', { length: 50 }).references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    useCount: integer('use_count').default(0).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('classroom_enrollment_pins_classroom_created_idx').on(table.classroomId, table.createdAt),
+    index('classroom_enrollment_pins_expires_idx').on(table.expiresAt),
+  ]
+);
+
+// =============================================================================
 // Settings Table
 // =============================================================================
 
@@ -649,6 +677,9 @@ export type AgentReleaseFile = typeof agentReleaseFiles.$inferSelect;
 export type NewAgentReleaseFile = typeof agentReleaseFiles.$inferInsert;
 export type AgentReleaseBundle = typeof agentReleaseBundles.$inferSelect;
 export type NewAgentReleaseBundle = typeof agentReleaseBundles.$inferInsert;
+
+export type ClassroomEnrollmentPin = typeof classroomEnrollmentPins.$inferSelect;
+export type NewClassroomEnrollmentPin = typeof classroomEnrollmentPins.$inferInsert;
 
 export type WhitelistGroup = typeof whitelistGroups.$inferSelect;
 export type NewWhitelistGroup = typeof whitelistGroups.$inferInsert;

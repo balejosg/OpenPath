@@ -9,6 +9,8 @@ import {
   WINDOWS_OFFLINE_INSTALLER_CONFIG_SCHEMA,
   WINDOWS_OFFLINE_INSTALLER_EPILOGUE_SIZE,
   WINDOWS_OFFLINE_INSTALLER_HEADER_SIZE,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
   WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION,
   WINDOWS_OFFLINE_INSTALLER_SLOT_LENGTH,
 } from '@openpath/shared/windows-offline-installer';
@@ -27,6 +29,16 @@ const validConfig = WINDOWS_OFFLINE_INSTALLER_CONFIG_SCHEMA.parse({
   enrollmentToken: 'header.payload.signature',
   enrollmentTokenExpiresAt: '2026-08-22T10:00:00.000Z',
   captivePortalDomains: ['login.example.invalid'],
+  options: {
+    approvedStudentBrowsers: ['Firefox'],
+    installFirefoxIfMissing: true,
+    enforceManagedBrowserBoundary: true,
+  },
+});
+
+const validReusableConfig = WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA.parse({
+  schemaVersion: WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
+  apiUrl: 'https://example.invalid/api',
   options: {
     approvedStudentBrowsers: ['Firefox'],
     installFirefoxIfMissing: true,
@@ -95,9 +107,53 @@ void describe('windows offline installer trailer', () => {
 
       const badVersionPath = path.join(directoryPath, 'bad-version.exe');
       const badVersion = Buffer.from(trailer);
-      badVersion.writeUInt16LE(WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION + 1, 8);
+      badVersion.writeUInt16LE(WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION + 1, 8);
       await writeFile(badVersionPath, badVersion);
       await assert.rejects(() => parseFromFile(badVersionPath), /schema version/i);
+    });
+  });
+
+  void test('round trips a schemaVersion 2 reusable trailer and validates header/payload agreement', async () => {
+    const trailer = serialize(validReusableConfig);
+    assert.equal(trailer.readUInt16LE(8), WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION);
+    const payload = Buffer.from(JSON.stringify(validReusableConfig), 'utf8');
+    assert.deepEqual(
+      trailer.subarray(
+        WINDOWS_OFFLINE_INSTALLER_HEADER_SIZE,
+        WINDOWS_OFFLINE_INSTALLER_HEADER_SIZE + payload.length
+      ),
+      payload
+    );
+
+    await withTempDir(async (directoryPath) => {
+      const filePath = path.join(directoryPath, 'reusable.exe');
+      await writeFile(filePath, Buffer.concat([Buffer.from('MZ-prefix', 'utf8'), trailer]));
+      const parsed = await parseFromFile(filePath);
+      assert.deepEqual(parsed.config, validReusableConfig);
+
+      const mismatchedPath = path.join(directoryPath, 'mismatch.exe');
+      const mismatched = Buffer.from(trailer);
+      mismatched.writeUInt16LE(WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION, 8);
+      await writeFile(mismatchedPath, mismatched);
+      await assert.rejects(() => parseFromFile(mismatchedPath), /schemaVersion does not match/i);
+    });
+  });
+
+  void test('overlays v2 payloads onto a template trailer', async () => {
+    await withTempDir(async (directoryPath) => {
+      const templatePath = path.join(directoryPath, 'template.exe');
+      const outputPath = path.join(directoryPath, 'output.exe');
+      await writeFile(
+        templatePath,
+        Buffer.concat([Buffer.from('prefix', 'utf8'), serialize(validConfig)])
+      );
+      await applyOverlay(templatePath, outputPath, validReusableConfig);
+      assert.deepEqual((await parseFromFile(outputPath)).config, validReusableConfig);
+      const outputBytes = await readFile(outputPath);
+      assert.equal(
+        outputBytes.readUInt16LE(outputBytes.length - 16 - 65536 - 52 + 8),
+        WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION
+      );
     });
   });
 
@@ -273,6 +329,7 @@ void describe('windows offline installer trailer', () => {
       ]);
 
       const parsed = await parseFromFile(outputPath);
+      assert.ok('classroomId' in parsed.config);
       assert.ok(
         parsed.config.classroomId === outputA.classroomId ||
           parsed.config.classroomId === outputB.classroomId

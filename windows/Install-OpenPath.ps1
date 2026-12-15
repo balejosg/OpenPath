@@ -52,6 +52,9 @@ param(
     [ValidateSet('ReportOnly', 'RemoveKnownInstallers', 'Disabled')]
     [string]$BrowserCleanupMode = 'ReportOnly',
     [string]$OfflineConfigPath = "",
+    [string]$PinExchangeResultPath = "",
+    [string]$DeferredEnrollmentPinPath = "",
+    [string]$EnrollmentPin = "",
     [string]$TimingOutputPath = "",
     [string]$FailureStatusPath = "",
     [string]$RuntimeStatusPath = "",
@@ -101,6 +104,9 @@ $OpenPathRoot = Resolve-OpenPathWindowsRoot
 . (Join-Path $installerHelperRoot 'Installer.SmartAppControl.ps1')
 
 $offlineMode = [bool]$OfflineConfigPath
+$offlineConfigMode = 'EmbeddedToken'
+$deferredPinMode = $false
+$deferredEnrollmentPinValue = ''
 $offlineEnrollmentExpiresAt = ''
 if ($offlineMode) {
     if (-not (Test-Path $OfflineConfigPath)) {
@@ -117,12 +123,81 @@ if ($offlineMode) {
     }
 
     $apiBaseUrl = $offlineConfig.ApiUrl
-    $ClassroomId = $offlineConfig.ClassroomId
-    $EnrollmentToken = $offlineConfig.EnrollmentToken
-    $offlineEnrollmentExpiresAt = $offlineConfig.EnrollmentTokenExpiresAt.ToString('o')
-    if (@($CaptivePortalDomains).Count -eq 0 -and @($offlineConfig.CaptivePortalDomains).Count -gt 0) {
-        $CaptivePortalDomains = @($offlineConfig.CaptivePortalDomains)
+    if ($offlineConfig.PSObject.Properties['ConfigMode'] -and [string]$offlineConfig.ConfigMode -eq 'Pin') {
+        $offlineConfigMode = 'Pin'
     }
+
+    if ($offlineConfigMode -eq 'EmbeddedToken') {
+        $ClassroomId = $offlineConfig.ClassroomId
+        $EnrollmentToken = $offlineConfig.EnrollmentToken
+        if ($offlineConfig.EnrollmentTokenExpiresAt) {
+            $offlineEnrollmentExpiresAt = $offlineConfig.EnrollmentTokenExpiresAt.ToString('o')
+        }
+        if (@($CaptivePortalDomains).Count -eq 0 -and @($offlineConfig.CaptivePortalDomains).Count -gt 0) {
+            $CaptivePortalDomains = @($offlineConfig.CaptivePortalDomains)
+        }
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($PinExchangeResultPath)) {
+        if (-not (Test-Path -LiteralPath $PinExchangeResultPath -PathType Leaf)) {
+            Write-Host 'ERROR: Enrollment PIN exchange result not found' -ForegroundColor Red
+            exit 10
+        }
+        try {
+            $pinResult = Get-Content -LiteralPath $PinExchangeResultPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        }
+        catch {
+            Write-Host 'ERROR: Enrollment PIN exchange result is invalid' -ForegroundColor Red
+            exit 10
+        }
+        $ClassroomId = if ($pinResult.PSObject.Properties['classroomId']) { [string]$pinResult.classroomId } else { '' }
+        $EnrollmentToken = if ($pinResult.PSObject.Properties['enrollmentToken']) { [string]$pinResult.enrollmentToken } else { '' }
+        $offlineEnrollmentExpiresAt = if ($pinResult.PSObject.Properties['expiresAt']) { [string]$pinResult.expiresAt } else { '' }
+        if ([string]::IsNullOrWhiteSpace($ClassroomId) -or [string]::IsNullOrWhiteSpace($EnrollmentToken) -or [string]::IsNullOrWhiteSpace($offlineEnrollmentExpiresAt)) {
+            Write-Host 'ERROR: Enrollment PIN exchange result is incomplete' -ForegroundColor Red
+            exit 10
+        }
+        if (@($CaptivePortalDomains).Count -eq 0 -and $pinResult.PSObject.Properties['captivePortalDomains'] -and $null -ne $pinResult.captivePortalDomains) {
+            $CaptivePortalDomains = @($pinResult.captivePortalDomains | ForEach-Object { [string]$_ })
+        }
+    }
+    else {
+        if (-not [string]::IsNullOrWhiteSpace($DeferredEnrollmentPinPath)) {
+            if (-not (Test-Path -LiteralPath $DeferredEnrollmentPinPath -PathType Leaf)) {
+                Write-Host 'ERROR: Deferred enrollment PIN input not found' -ForegroundColor Red
+                exit 10
+            }
+            try {
+                $rawDeferredPin = (Get-Content -LiteralPath $DeferredEnrollmentPinPath -Raw -Encoding UTF8).Trim()
+                if ($rawDeferredPin.StartsWith('{')) {
+                    $pinObject = $rawDeferredPin | ConvertFrom-Json -ErrorAction Stop
+                    if ($pinObject.PSObject.Properties['pin']) {
+                        $rawDeferredPin = [string]$pinObject.pin
+                    }
+                }
+                $deferredEnrollmentPinValue = $rawDeferredPin
+            }
+            catch {
+                $deferredEnrollmentPinValue = ''
+            }
+            finally {
+                Remove-Item -LiteralPath $DeferredEnrollmentPinPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($EnrollmentPin)) {
+            $deferredEnrollmentPinValue = $EnrollmentPin
+        }
+
+        $normalizedDeferredPin = ConvertTo-OpenPathNormalizedEnrollmentPin -Pin $deferredEnrollmentPinValue
+        if ([string]::IsNullOrEmpty($normalizedDeferredPin)) {
+            Write-Host 'ERROR: A valid enrollment PIN is required for this installer' -ForegroundColor Red
+            exit 10
+        }
+        $deferredEnrollmentPinValue = $normalizedDeferredPin
+        $deferredPinMode = $true
+        $ClassroomId = ''
+        $EnrollmentToken = ''
+    }
+
     if (@($offlineConfig.ApprovedStudentBrowsers).Count -gt 0) {
         $ApprovedStudentBrowsers = @($offlineConfig.ApprovedStudentBrowsers)
     }
@@ -150,17 +225,22 @@ if ($ApprovedApplicationCatalogPath) {
     }
 }
 
-$enrollmentContext = Resolve-OpenPathInstallerEnrollmentContext `
-    -ApiBaseUrl $apiBaseUrl `
-    -Classroom $Classroom `
-    -ClassroomId $ClassroomId `
-    -RegistrationToken $RegistrationToken `
-    -EnrollmentToken $EnrollmentToken `
-    -Unattended:$Unattended
+if ($deferredPinMode) {
+    $classroomModeRequested = $true
+}
+else {
+    $enrollmentContext = Resolve-OpenPathInstallerEnrollmentContext `
+        -ApiBaseUrl $apiBaseUrl `
+        -Classroom $Classroom `
+        -ClassroomId $ClassroomId `
+        -RegistrationToken $RegistrationToken `
+        -EnrollmentToken $EnrollmentToken `
+        -Unattended:$Unattended
 
-$classroomModeRequested = [bool]$enrollmentContext.ClassroomModeRequested
-$RegistrationToken = [string]$enrollmentContext.RegistrationToken
-$EnrollmentToken = [string]$enrollmentContext.EnrollmentToken
+    $classroomModeRequested = [bool]$enrollmentContext.ClassroomModeRequested
+    $RegistrationToken = [string]$enrollmentContext.RegistrationToken
+    $EnrollmentToken = [string]$enrollmentContext.EnrollmentToken
+}
 $enforceManagedBrowserBoundary = [bool]$EnforceManagedBrowserBoundary
 if ($classroomModeRequested -and $Unattended -and -not $PSBoundParameters.ContainsKey('EnforceManagedBrowserBoundary')) {
     $enforceManagedBrowserBoundary = $true
@@ -664,50 +744,69 @@ $enrollmentError = ''
 if ($classroomModeRequested) {
     $phaseResult = Invoke-OpenPathPlannedPhase -Name 'enrollment' -Action {
         Start-OpenPathInstallTimedStep -Name 'enrollment'
-        $script:OpenPathInstallerCurrentPhase = 'enrollment-attempt'
-        $enrollmentResult = Invoke-OpenPathInstallerEnrollment `
-            -OpenPathRoot $OpenPathRoot `
-            -ApiBaseUrl $apiBaseUrl `
-            -Classroom $Classroom `
-            -ClassroomId $ClassroomId `
-            -EnrollmentToken $EnrollmentToken `
-            -RegistrationToken $RegistrationToken `
-            -MachineName $MachineName `
-            -Unattended:$Unattended
-
-        $machineRegistered = [string]$enrollmentResult.MachineRegistered
-        if ($enrollmentResult.PSObject.Properties['EnrollmentError'] -and $enrollmentResult.EnrollmentError) {
-            $enrollmentError = [string]$enrollmentResult.EnrollmentError
+        if ($deferredPinMode) {
+            $script:OpenPathInstallerCurrentPhase = 'enrollment-save-pending'
+            Save-OpenPathPendingEnrollmentState `
+                -OpenPathRoot $OpenPathRoot `
+                -ApiUrl $apiBaseUrl `
+                -Mode 'pin' `
+                -EnrollmentPin $deferredEnrollmentPinValue `
+                -FailureStatusPath $FailureStatusPath
+            $script:OpenPathInstallerCurrentPhase = 'enrollment-pending-saved'
+            $deferredEnrollmentPinValue = ''
+            Set-Variable -Name deferredEnrollmentPinValue -Scope Script -Value ''
+            $machineRegistered = 'PENDING'
+            Set-Variable -Name machineRegistered -Scope Script -Value $machineRegistered
+            Complete-OpenPathInstallTimedStep -Name 'enrollment' -Status $machineRegistered
+            Write-InstallerWarning '  Enrollment deferred offline; encrypted classroom PIN saved and retry scheduled on next startup with connectivity.'
         }
-        if ($enrollmentResult.WhitelistUrl) {
-            $WhitelistUrl = [string]$enrollmentResult.WhitelistUrl
-        }
-        Set-Variable -Name machineRegistered -Scope Script -Value $machineRegistered
-        Set-Variable -Name enrollmentError -Scope Script -Value $enrollmentError
-        Set-Variable -Name WhitelistUrl -Scope Script -Value $WhitelistUrl
-        Complete-OpenPathInstallTimedStep -Name 'enrollment' -Status $machineRegistered
+        else {
+            $script:OpenPathInstallerCurrentPhase = 'enrollment-attempt'
+            $enrollmentResult = Invoke-OpenPathInstallerEnrollment `
+                -OpenPathRoot $OpenPathRoot `
+                -ApiBaseUrl $apiBaseUrl `
+                -Classroom $Classroom `
+                -ClassroomId $ClassroomId `
+                -EnrollmentToken $EnrollmentToken `
+                -RegistrationToken $RegistrationToken `
+                -MachineName $MachineName `
+                -Unattended:$Unattended
 
-        if ($classroomModeRequested -and $Unattended -and $machineRegistered -ne 'REGISTERED') {
-            if ($offlineMode) {
-                $script:OpenPathInstallerCurrentPhase = 'enrollment-save-pending'
-                Save-OpenPathPendingEnrollmentState `
-                    -OpenPathRoot $OpenPathRoot `
-                    -ApiUrl $apiBaseUrl `
-                    -ClassroomId $ClassroomId `
-                    -EnrollmentToken $EnrollmentToken `
-                    -ExpiresAt $offlineEnrollmentExpiresAt `
-                    -FailureStatusPath $FailureStatusPath
-                $script:OpenPathInstallerCurrentPhase = 'enrollment-pending-saved'
-                $machineRegistered = 'PENDING'
-                Set-Variable -Name machineRegistered -Scope Script -Value $machineRegistered
-                Write-InstallerWarning '  Enrollment deferred; pending state saved and retry scheduled on next startup with connectivity.'
+            $machineRegistered = [string]$enrollmentResult.MachineRegistered
+            if ($enrollmentResult.PSObject.Properties['EnrollmentError'] -and $enrollmentResult.EnrollmentError) {
+                $enrollmentError = [string]$enrollmentResult.EnrollmentError
             }
-            else {
-                Write-InstallerError 'ERROR: Classroom enrollment did not complete; domain requests will not be configured.'
-                if ($enrollmentError) {
-                    Write-InstallerError "  $enrollmentError"
+            if ($enrollmentResult.WhitelistUrl) {
+                $WhitelistUrl = [string]$enrollmentResult.WhitelistUrl
+            }
+            Set-Variable -Name machineRegistered -Scope Script -Value $machineRegistered
+            Set-Variable -Name enrollmentError -Scope Script -Value $enrollmentError
+            Set-Variable -Name WhitelistUrl -Scope Script -Value $WhitelistUrl
+            Complete-OpenPathInstallTimedStep -Name 'enrollment' -Status $machineRegistered
+
+            if ($classroomModeRequested -and $Unattended -and $machineRegistered -ne 'REGISTERED') {
+                if ($offlineMode) {
+                    $script:OpenPathInstallerCurrentPhase = 'enrollment-save-pending'
+                    Save-OpenPathPendingEnrollmentState `
+                        -OpenPathRoot $OpenPathRoot `
+                        -ApiUrl $apiBaseUrl `
+                        -Mode 'token' `
+                        -ClassroomId $ClassroomId `
+                        -EnrollmentToken $EnrollmentToken `
+                        -ExpiresAt $offlineEnrollmentExpiresAt `
+                        -FailureStatusPath $FailureStatusPath
+                    $script:OpenPathInstallerCurrentPhase = 'enrollment-pending-saved'
+                    $machineRegistered = 'PENDING'
+                    Set-Variable -Name machineRegistered -Scope Script -Value $machineRegistered
+                    Write-InstallerWarning '  Enrollment deferred; pending state saved and retry scheduled on next startup with connectivity.'
                 }
-                throw 'Classroom enrollment did not complete'
+                else {
+                    Write-InstallerError 'ERROR: Classroom enrollment did not complete; domain requests will not be configured.'
+                    if ($enrollmentError) {
+                        Write-InstallerError "  $enrollmentError"
+                    }
+                    throw 'Classroom enrollment did not complete'
+                }
             }
         }
     }

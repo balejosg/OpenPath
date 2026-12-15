@@ -75,7 +75,8 @@ export interface MintWindowsOfflineDownloadReferenceInput {
 const RAW_REFERENCE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const REFERENCE_HASH_PATTERN = /^[0-9a-f]{64}$/u;
 const STORAGE_ARTIFACT_FILE_PATTERN =
-  /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.exe$/u;
+  /^(?:reusable-[0-9a-f]{32}|[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.exe$/u;
+const REUSABLE_STORAGE_ARTIFACT_PATTERN = /^reusable-[0-9a-f]{32}\.exe$/u;
 const STAGING_ARTIFACT_FILE_PATTERN =
   /^\.\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.staging\.exe$/u;
 const ORPHAN_ARTIFACT_GRACE_MS = 5 * 60 * 1000;
@@ -494,6 +495,10 @@ export function createWindowsOfflineDownloadRefsService(
     const staleFileNames = new Set(deletedRows.map((row) => row.artifactStorageFileName));
     const removeArtifact = (fileName: string, onlyIfOlderThanGrace = false): void => {
       try {
+        // Reusable instance installers are shared cache entries, not
+        // single-use personalized artifacts. Maintenance must never delete
+        // them while they are the active cached artifact for the instance.
+        if (REUSABLE_STORAGE_ARTIFACT_PATTERN.test(fileName)) return;
         const isStoredArtifact = STORAGE_ARTIFACT_FILE_PATTERN.test(fileName);
         const isStagingArtifact = STAGING_ARTIFACT_FILE_PATTERN.test(fileName);
         if (!isStoredArtifact && !isStagingArtifact) return;

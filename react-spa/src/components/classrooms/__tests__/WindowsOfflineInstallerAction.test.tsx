@@ -26,7 +26,9 @@ vi.mock('../../../i18n/product-i18n', () => ({
       'enroll.modal.windowsInstaller.retryAction': 'Retry download',
       'enroll.modal.windowsInstaller.regenerateAction': 'Generate a new installer',
       'enroll.modal.windowsInstaller.error': 'Could not generate the installer.',
-      'enroll.modal.windowsInstaller.metadata': `v${String(params?.version)} · SHA-256 ${String(params?.sha256)}… · token expires ${String(params?.expiresAt)}`,
+      'enroll.modal.windowsInstaller.metadata': `v${String(params?.version)} · SHA-256 ${String(params?.sha256)}…`,
+      'enroll.modal.windowsInstaller.reusable':
+        'Reusable · works for any classroom and does not expire',
     };
     return messages[key] ?? key;
   },
@@ -34,12 +36,12 @@ vi.mock('../../../i18n/product-i18n', () => ({
 
 function buildResult(downloadUrl: string) {
   return {
-    fileName: 'OpenPath-Lab-Windows-Setup.exe',
+    fileName: 'OpenPath-Windows-Setup.exe',
     version: '4.1.0',
     sha256: 'a'.repeat(64),
-    tokenExpiresAt: '2026-08-25T20:00:00.000Z',
     downloadUrl,
     downloadExpiresAt: '2026-08-25T19:45:00.000Z',
+    reusable: true,
   };
 }
 

@@ -31,6 +31,7 @@ export interface WindowsOfflineInstallerMaintenance {
 
 export interface WindowsOfflineInstallerMaintenanceDeps {
   cleanupExpired?: (artifactsDir: string, options?: CleanupExpiredOptions) => Promise<number>;
+  cleanupExpiredClassroomPins?: () => Promise<number>;
   clearIntervalImpl?: ClearIntervalImpl;
   env?: Readonly<Record<string, string | undefined>>;
   intervalMs?: number;
@@ -75,6 +76,14 @@ export function createWindowsOfflineInstallerMaintenance(
   let cleanupInFlight: Promise<void> | undefined;
 
   async function performCleanup(): Promise<void> {
+    if (deps.cleanupExpiredClassroomPins) {
+      try {
+        await deps.cleanupExpiredClassroomPins();
+      } catch {
+        loggerInstance.warn('enrollment_pin_maintenance_failed', { code: 'CLEANUP_FAILED' });
+      }
+    }
+
     if (!isWindowsOfflineInstallerConfigured(env)) return;
 
     let config;

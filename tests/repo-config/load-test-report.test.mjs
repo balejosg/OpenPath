@@ -53,7 +53,7 @@ function harness({ summary, env = {}, responses = [{ ok: true, status: 200 }] } 
           if (next instanceof Error) throw next;
           return next;
         },
-        sleep: async () => {},
+        sleep: () => Promise.resolve(),
         log: (line) => logs.push(line),
       }),
   };

@@ -1,18 +1,23 @@
-import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  MAX_WINDOWS_OFFLINE_INSTALLER_CAPTIVE_PORTAL_DOMAINS,
-  MAX_WINDOWS_OFFLINE_INSTALLER_CAPTIVE_PORTAL_DOMAIN_LENGTH,
-  WINDOWS_OFFLINE_INSTALLER_CONFIG_SCHEMA,
-  WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION,
-  type WindowsOfflineInstallerConfig as WindowsOfflineInstallerPayload,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
+  type WindowsOfflineInstallerReusableConfig,
 } from '@openpath/shared/windows-offline-installer';
-import { z } from 'zod';
 
-import { getClassroomById } from '../lib/classroom-storage.js';
-import { applyOverlay, hashFileSha256 } from '../lib/windows-offline-installer.js';
+import { isAdminToken } from '../lib/auth.js';
+import { getJwtSecret } from '../lib/auth-config.js';
+import {
+  applyOverlay,
+  computeReusableInstallerCacheKey,
+  createReusableWindowsOfflineDownloadReference,
+  hashFileSha256,
+  reusableInstallerStorageFileName,
+} from '../lib/windows-offline-installer.js';
+import { validateArtifactStorageFileName } from './windows-offline-installer-download-refs.service.js';
 import {
   loadWindowsOfflineInstallerConfig,
   type WindowsOfflineInstallerConfig,
@@ -23,12 +28,6 @@ import {
   type CachedWindowsOfflineTemplate,
 } from '../lib/windows-offline-installer-template.js';
 import { logger } from '../lib/logger.js';
-import { issueEnrollmentTicket } from './enrollment-access.service.js';
-import {
-  createWindowsOfflineDownloadRefsService,
-  validateArtifactStorageFileName,
-  type WindowsOfflineDownloadRefsService,
-} from './windows-offline-installer-download-refs.service.js';
 import type { JWTPayload } from '../types/index.js';
 
 export class WindowsOfflineInstallerError extends Error {
@@ -43,7 +42,7 @@ export class WindowsOfflineInstallerError extends Error {
 
 export interface GenerateWindowsOfflineInstallerInput {
   apiUrl: string;
-  classroomId: string;
+  classroomId?: string;
   user: JWTPayload;
 }
 
@@ -51,44 +50,37 @@ export interface WindowsOfflineInstallerArtifact {
   fileName: string;
   version: string;
   sha256: string;
-  tokenExpiresAt: string;
   downloadUrl: string;
   downloadExpiresAt: string;
+  reusable: true;
   artifactPath: string;
   reference: string;
   referenceHash: string;
   expiresAt: Date;
 }
 
-interface ClassroomForInstaller {
-  id: string;
-  name: string;
-  displayName: string;
-  captivePortalDomains?: string[] | null;
-}
-
-interface ArtifactRefs {
-  invalidateReference: (rawToken: string) => Promise<void>;
-  revokeReferencesForArtifact: (artifactStorageFileName: string) => Promise<boolean>;
-  mintReference: WindowsOfflineDownloadRefsService['mintReference'];
-}
-
 export interface ArtifactServiceDeps {
   applyOverlay?: typeof applyOverlay;
   env?: Readonly<Record<string, string | undefined>>;
-  findClassroom?: (classroomId: string) => Promise<ClassroomForInstaller | null>;
-  issueEnrollmentTicket?: typeof issueEnrollmentTicket;
   loadTemplate?: (config: WindowsOfflineInstallerConfig) => CachedWindowsOfflineTemplate;
   now?: () => Date;
-  refs?: ArtifactRefs;
   renameArtifact?: (sourcePath: string, targetPath: string) => Promise<void>;
+  signingSecret?: string;
 }
 
-const TTL_TOLERANCE_MS = 5 * 60 * 1000;
-const CAPTIVE_DOMAIN_SCHEMA = z
-  .array(z.string().min(1).max(MAX_WINDOWS_OFFLINE_INSTALLER_CAPTIVE_PORTAL_DOMAIN_LENGTH))
-  .max(MAX_WINDOWS_OFFLINE_INSTALLER_CAPTIVE_PORTAL_DOMAINS)
-  .catch([]);
+interface ReusableArtifactCacheMetadata {
+  schemaVersion: 1;
+  cacheKeyHash: string;
+  templateVersion: string;
+  templateCommit: string;
+  apiUrl: string;
+  fileName: string;
+  version: string;
+  sha256: string;
+  size: number;
+}
+
+const REUSABLE_INSTALLER_FILE_NAME = 'OpenPath-Windows-Setup.exe';
 
 export function sanitizeWindowsInstallerFileName(classroomName: string): string {
   const sanitized = classroomName
@@ -113,39 +105,55 @@ function buildDownloadUrl(baseUrl: string, rawReference: string): string {
   return url.toString();
 }
 
-function readCaptivePortalDomains(classroom: ClassroomForInstaller): string[] {
-  return CAPTIVE_DOMAIN_SCHEMA.parse(classroom.captivePortalDomains ?? []);
+function reusableCacheMetadataPath(artifactsDir: string, storageFileName: string): string {
+  return path.join(artifactsDir, `.${storageFileName}.json`);
 }
 
-function mapEnrollmentError(code: string): string {
-  if (code === 'FORBIDDEN') return 'FORBIDDEN';
-  if (code === 'NOT_FOUND') return 'NOT_FOUND';
-  if (code === 'UNAUTHORIZED') return 'UNAUTHORIZED';
-  return 'TOKEN_FAILED';
-}
-
-function verifyEnrollmentExpiry(expiresAt: string, now: Date, tokenTtlHours: number): void {
-  const expiry = Date.parse(expiresAt);
-  const nowMs = now.getTime();
-  const maximum = nowMs + tokenTtlHours * 60 * 60 * 1000 + TTL_TOLERANCE_MS;
-  if (!Number.isFinite(expiry) || expiry <= nowMs || expiry > maximum) {
-    throw new WindowsOfflineInstallerError('TOKEN_FAILED', 'Enrollment token lifetime invalid');
+function parseReusableCacheMetadata(raw: string): ReusableArtifactCacheMetadata | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
   }
+
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.schemaVersion !== 1) return null;
+  const requiredStrings = [
+    'cacheKeyHash',
+    'templateVersion',
+    'templateCommit',
+    'apiUrl',
+    'fileName',
+    'version',
+    'sha256',
+  ];
+  for (const key of requiredStrings) {
+    if (typeof record[key] !== 'string' || record[key].length === 0) return null;
+  }
+  if (
+    typeof record.size !== 'number' ||
+    !Number.isInteger(record.size) ||
+    record.size <= 0 ||
+    !/^[0-9a-f]{64}$/u.test(String(record.sha256))
+  ) {
+    return null;
+  }
+  if (record.fileName !== REUSABLE_INSTALLER_FILE_NAME) return null;
+
+  return parsed as ReusableArtifactCacheMetadata;
 }
 
 export interface WindowsOfflineInstallerService {
   generate(input: GenerateWindowsOfflineInstallerInput): Promise<WindowsOfflineInstallerArtifact>;
   resolvePublishedArtifactPath(referenceHash: string): string;
-  refs: ArtifactRefs;
 }
 
 export function createWindowsOfflineInstallerService(
   deps: ArtifactServiceDeps = {}
 ): WindowsOfflineInstallerService {
-  const refs = deps.refs ?? createWindowsOfflineDownloadRefsService();
   const applyInstallerOverlay = deps.applyOverlay ?? applyOverlay;
-  const findClassroom = deps.findClassroom ?? getClassroomById;
-  const issueTicket = deps.issueEnrollmentTicket ?? issueEnrollmentTicket;
   const now = deps.now ?? ((): Date => new Date());
   const renameArtifact = deps.renameArtifact ?? rename;
 
@@ -178,38 +186,11 @@ export function createWindowsOfflineInstallerService(
     }
   }
 
-  async function generate(
-    input: GenerateWindowsOfflineInstallerInput
-  ): Promise<WindowsOfflineInstallerArtifact> {
-    const config = loadConfig(input.apiUrl);
-    const ticketResult = await issueTicket({
-      classroomId: input.classroomId,
-      user: input.user,
-      expiresIn: `${String(config.tokenTtlHours)}h`,
-    });
-    if (!ticketResult.ok) {
-      throw new WindowsOfflineInstallerError(
-        mapEnrollmentError(ticketResult.error.code),
-        ticketResult.error.message
-      );
-    }
-    verifyEnrollmentExpiry(ticketResult.data.expiresAt, now(), config.tokenTtlHours);
-
-    const classroom = await findClassroom(input.classroomId);
-    if (!classroom) {
-      throw new WindowsOfflineInstallerError('NOT_FOUND', 'Classroom not found');
-    }
-
-    const template = loadTemplate(config);
-    let payload: WindowsOfflineInstallerPayload;
+  function buildReusablePayload(apiUrl: string): WindowsOfflineInstallerReusableConfig {
     try {
-      payload = WINDOWS_OFFLINE_INSTALLER_CONFIG_SCHEMA.parse({
-        schemaVersion: WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION,
-        apiUrl: input.apiUrl,
-        classroomId: input.classroomId,
-        enrollmentToken: ticketResult.data.enrollmentToken,
-        enrollmentTokenExpiresAt: ticketResult.data.expiresAt,
-        captivePortalDomains: readCaptivePortalDomains(classroom),
+      return WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA.parse({
+        schemaVersion: WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
+        apiUrl,
         options: {
           approvedStudentBrowsers: ['Firefox'],
           installFirefoxIfMissing: true,
@@ -224,6 +205,140 @@ export function createWindowsOfflineInstallerService(
     } catch {
       throw new WindowsOfflineInstallerError('PAYLOAD_INVALID', 'Installer payload invalid');
     }
+  }
+
+  function resolveSigningSecret(): string {
+    return deps.signingSecret ?? process.env.JWT_SECRET?.trim() ?? getJwtSecret();
+  }
+
+  async function readVerifiedCache(params: {
+    artifactsDir: string;
+    storageFileName: string;
+    cacheKeyHash: string;
+    templateVersion: string;
+    templateCommit: string;
+    apiUrl: string;
+  }): Promise<{ sha256: string } | null> {
+    try {
+      const raw = await readFile(
+        reusableCacheMetadataPath(params.artifactsDir, params.storageFileName),
+        'utf8'
+      );
+      const metadata = parseReusableCacheMetadata(raw);
+      if (!metadata) return null;
+      if (
+        metadata.cacheKeyHash !== params.cacheKeyHash ||
+        metadata.templateVersion !== params.templateVersion ||
+        metadata.templateCommit !== params.templateCommit ||
+        metadata.apiUrl !== params.apiUrl
+      ) {
+        return null;
+      }
+
+      const artifactPath = path.join(params.artifactsDir, params.storageFileName);
+      const fileStat = await stat(artifactPath);
+      if (!fileStat.isFile() || fileStat.size !== metadata.size) return null;
+      const actualSha256 = await hashFileSha256(artifactPath);
+      if (actualSha256 !== metadata.sha256) return null;
+      return { sha256: metadata.sha256 };
+    } catch {
+      return null;
+    }
+  }
+
+  async function ensureReusableArtifact(params: {
+    config: WindowsOfflineInstallerConfig;
+    template: CachedWindowsOfflineTemplate;
+    payload: WindowsOfflineInstallerReusableConfig;
+    storageFileName: string;
+    cacheKeyHash: string;
+  }): Promise<{ artifactPath: string; sha256: string }> {
+    const { config, template, payload, storageFileName, cacheKeyHash } = params;
+    const artifactPath = path.join(config.artifactsDir, storageFileName);
+    const cached = await readVerifiedCache({
+      artifactsDir: config.artifactsDir,
+      storageFileName,
+      cacheKeyHash,
+      templateVersion: config.templateVersion,
+      templateCommit: config.templateCommit,
+      apiUrl: payload.apiUrl,
+    });
+    if (cached) {
+      return { artifactPath, sha256: cached.sha256 };
+    }
+
+    const stagingPath = path.join(
+      config.artifactsDir,
+      `.${String(process.pid)}-${randomUUID()}.staging.exe`
+    );
+    const metadataPath = reusableCacheMetadataPath(config.artifactsDir, storageFileName);
+    const stagingMetadataPath = `${metadataPath}.${String(process.pid)}.${randomUUID()}.tmp`;
+
+    try {
+      try {
+        await applyInstallerOverlay(template.filePath, stagingPath, payload);
+      } catch {
+        throw new WindowsOfflineInstallerError('OVERLAY_FAILED', 'Template customization failed');
+      }
+
+      const artifactSha256 = await hashFileSha256(stagingPath);
+      const artifactSize = (await stat(stagingPath)).size;
+      const metadata: ReusableArtifactCacheMetadata = {
+        schemaVersion: 1,
+        cacheKeyHash,
+        templateVersion: config.templateVersion,
+        templateCommit: config.templateCommit,
+        apiUrl: payload.apiUrl,
+        fileName: REUSABLE_INSTALLER_FILE_NAME,
+        version: template.version,
+        sha256: artifactSha256,
+        size: artifactSize,
+      };
+
+      try {
+        await renameArtifact(stagingPath, artifactPath);
+      } catch {
+        await rm(artifactPath, { force: true });
+        throw new WindowsOfflineInstallerError(
+          'ARTIFACT_PUBLISH_FAILED',
+          'Installer artifact could not be published'
+        );
+      }
+
+      try {
+        await writeFile(stagingMetadataPath, `${JSON.stringify(metadata)}\n`, { mode: 0o600 });
+        await rename(stagingMetadataPath, metadataPath);
+      } catch {
+        await rm(stagingMetadataPath, { force: true });
+        throw new WindowsOfflineInstallerError(
+          'ARTIFACT_PUBLISH_FAILED',
+          'Installer cache metadata could not be published'
+        );
+      }
+
+      return { artifactPath, sha256: artifactSha256 };
+    } finally {
+      await rm(stagingPath, { force: true });
+      await rm(stagingMetadataPath, { force: true });
+    }
+  }
+
+  async function generate(
+    input: GenerateWindowsOfflineInstallerInput
+  ): Promise<WindowsOfflineInstallerArtifact> {
+    if (!isAdminToken(input.user)) {
+      throw new WindowsOfflineInstallerError('FORBIDDEN', 'Admin access required');
+    }
+
+    const config = loadConfig(input.apiUrl);
+    const template = loadTemplate(config);
+    const payload = buildReusablePayload(input.apiUrl);
+    const cacheKeyHash = computeReusableInstallerCacheKey({
+      templateVersion: config.templateVersion,
+      templateCommit: config.templateCommit,
+      apiUrl: input.apiUrl,
+    });
+    const storageFileName = reusableInstallerStorageFileName(cacheKeyHash);
 
     try {
       await mkdir(config.artifactsDir, { recursive: true, mode: 0o700 });
@@ -235,99 +350,48 @@ export function createWindowsOfflineInstallerService(
       );
     }
 
-    const stagingPath = path.join(
-      config.artifactsDir,
-      `.${String(process.pid)}-${randomUUID()}.staging.exe`
-    );
-    const artifactFileName = sanitizeWindowsInstallerFileName(classroom.name);
-    let artifactStorageFileName: string | undefined;
-    let publishedPath: string | undefined;
-
+    let artifact: { artifactPath: string; sha256: string };
     try {
-      try {
-        await applyInstallerOverlay(template.filePath, stagingPath, payload);
-      } catch {
-        throw new WindowsOfflineInstallerError('OVERLAY_FAILED', 'Template customization failed');
-      }
-
-      const artifactSha256 = await hashFileSha256(stagingPath);
-      const artifactSize = (await stat(stagingPath)).size;
-      artifactStorageFileName = validateArtifactStorageFileName(`${randomUUID()}.exe`);
-      publishedPath = path.join(config.artifactsDir, artifactStorageFileName);
-
-      try {
-        await renameArtifact(stagingPath, publishedPath);
-      } catch {
-        await rm(publishedPath, { force: true });
-        throw new WindowsOfflineInstallerError(
-          'ARTIFACT_PUBLISH_FAILED',
-          'Installer artifact could not be published'
-        );
-      }
-
-      let minted: Awaited<ReturnType<ArtifactRefs['mintReference']>>;
-      try {
-        minted = await refs.mintReference({
-          classroomId: input.classroomId,
-          classroomName: classroom.name,
-          createdBy: input.user.sub,
-          artifactFileName,
-          artifactStorageFileName,
-          artifactSha256,
-          artifactSize,
-          ttlMinutes: config.downloadRefTtlMinutes,
-          maxAttempts: config.downloadRefMaxAttempts,
-        });
-      } catch {
-        throw new WindowsOfflineInstallerError(
-          'REFERENCE_MINT_FAILED',
-          'Could not mint download reference'
-        );
-      }
-      return {
-        fileName: artifactFileName,
-        version: template.version,
-        sha256: artifactSha256,
-        tokenExpiresAt: ticketResult.data.expiresAt,
-        downloadUrl: buildDownloadUrl(input.apiUrl, minted.rawToken),
-        downloadExpiresAt: minted.ref.expiresAt.toISOString(),
-        artifactPath: publishedPath,
-        reference: minted.rawToken,
-        referenceHash: minted.ref.referenceHash,
-        expiresAt: minted.ref.expiresAt,
-      };
+      artifact = await ensureReusableArtifact({
+        config,
+        template,
+        payload,
+        storageFileName,
+        cacheKeyHash,
+      });
     } catch (error) {
-      await rm(stagingPath, { force: true });
-      let canRemovePublishedArtifact = true;
-      if (publishedPath && artifactStorageFileName) {
-        try {
-          canRemovePublishedArtifact =
-            await refs.revokeReferencesForArtifact(artifactStorageFileName);
-        } catch {
-          canRemovePublishedArtifact = false;
-          logger.error('offline_installer_reference_revoke_failed', {
-            code: 'REVOKE_FAILED',
-          });
-        }
-      }
-      if (publishedPath && canRemovePublishedArtifact) {
-        await rm(publishedPath, { force: true }).catch(() => {
-          logger.error('offline_installer_artifact_remove_failed', {
-            code: 'ARTIFACT_REMOVE_FAILED',
-          });
-        });
-      } else if (publishedPath) {
-        // Keep the bytes while a reference or an uncertain database write may
-        // still protect them. Maintenance can remove them after the row/lease
-        // is gone; deleting first would create a live reference to no file.
-        logger.warn('offline_installer_artifact_retained', {
-          code: 'REFERENCE_PROTECTION_UNKNOWN',
-        });
-      }
       if (error instanceof WindowsOfflineInstallerError) throw error;
       logger.error('offline_installer_generation_failed', { code: 'GENERATION_FAILED' });
       throw new WindowsOfflineInstallerError('GENERATION_FAILED', 'Installer generation failed');
     }
+
+    const expiresAt = new Date(now().getTime() + config.downloadRefTtlMinutes * 60_000);
+    let rawReference: string;
+    try {
+      rawReference = createReusableWindowsOfflineDownloadReference({
+        cacheKeyHash,
+        expiresAt,
+        secret: resolveSigningSecret(),
+      });
+    } catch {
+      throw new WindowsOfflineInstallerError(
+        'REFERENCE_MINT_FAILED',
+        'Could not create download reference'
+      );
+    }
+
+    return {
+      fileName: REUSABLE_INSTALLER_FILE_NAME,
+      version: template.version,
+      sha256: artifact.sha256,
+      downloadUrl: buildDownloadUrl(input.apiUrl, rawReference),
+      downloadExpiresAt: expiresAt.toISOString(),
+      reusable: true,
+      artifactPath: artifact.artifactPath,
+      reference: rawReference,
+      referenceHash: createHash('sha256').update(rawReference).digest('hex'),
+      expiresAt,
+    };
   }
 
   function resolvePublishedArtifactPath(referenceHash: string): string {
@@ -339,5 +403,5 @@ export function createWindowsOfflineInstallerService(
     return path.join(config.artifactsDir, validateArtifactStorageFileName(storageFileName));
   }
 
-  return { generate, resolvePublishedArtifactPath, refs };
+  return { generate, resolvePublishedArtifactPath };
 }

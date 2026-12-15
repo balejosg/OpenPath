@@ -12,6 +12,7 @@ import { groupsRouter } from './groups.js';
 import { backupRouter } from './backup.js';
 import { apiTokensRouter } from './api-tokens.js';
 import { windowsOfflineInstallerRouter } from './windows-offline-installer.js';
+import { enrollmentPinRouter } from './enrollment-pin.js';
 
 export const appRouter = router({
   auth: authRouter,
@@ -27,6 +28,7 @@ export const appRouter = router({
   backup: backupRouter,
   apiTokens: apiTokensRouter,
   windowsOfflineInstaller: windowsOfflineInstallerRouter,
+  enrollmentPin: enrollmentPinRouter,
 });
 
 export type AppRouter = typeof appRouter;

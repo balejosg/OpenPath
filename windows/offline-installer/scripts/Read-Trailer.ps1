@@ -12,7 +12,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutputConfigPath,
 
-    [string]$StatusPath = ''
+    [string]$StatusPath = '',
+
+    [string]$SchemaVersionPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -117,7 +119,7 @@ try {
         $payloadLength = [BitConverter]::ToUInt32($header, 12)
         $declaredSlotLength = [BitConverter]::ToUInt32($header, 16)
 
-        if ($schemaVersion -ne 1) { throw "Unsupported schemaVersion $schemaVersion" }
+        if ($schemaVersion -notin @(1, 2)) { throw "Unsupported schemaVersion $schemaVersion" }
         if ($flags -ne 0) { throw "Reserved flags must be zero (got $flags)" }
         if ($declaredSlotLength -ne $slotLength) { throw 'Header and epilogue slot lengths disagree' }
         if ($payloadLength -gt $slotLength) { throw 'Payload exceeds the fixed slot size' }
@@ -164,8 +166,13 @@ try {
         throw "Trailer payload is not valid JSON: $_"
     }
 
+    $configSchemaProperty = $config.PSObject.Properties['schemaVersion']
+    if (-not $configSchemaProperty -or [int]$configSchemaProperty.Value -ne [int]$schemaVersion) {
+        throw 'Trailer payload schemaVersion does not match the binary header'
+    }
+
     $classroomProperty = $config.PSObject.Properties['classroomId']
-    if ($classroomProperty -and [string]$classroomProperty.Value -eq 'template-placeholder') {
+    if ($schemaVersion -eq 1 -and $classroomProperty -and [string]$classroomProperty.Value -eq 'template-placeholder') {
         Write-TrailerDiagnostic -Result 1
         Write-Error 'This is the uncustomized template; generate a classroom installer before installing.'
         exit 10
@@ -179,10 +186,18 @@ try {
     }
     [System.IO.File]::WriteAllText($OutputConfigPath, $configText, (New-Object System.Text.UTF8Encoding($false)))
     Set-OpenPathCapabilityStorageAcl -Path $OutputConfigPath -Profile RestrictedRoot
+    if (-not [string]::IsNullOrWhiteSpace($SchemaVersionPath)) {
+        Set-Content -LiteralPath $SchemaVersionPath -Value ([string]$schemaVersion) -NoNewline -Encoding ASCII -Force
+    }
     $script:TrailerDiagnosticStage = 5
     Write-TrailerDiagnostic -Result 0
 
-    Write-Host "Offline configuration extracted for classroom $($validated.ClassroomId)"
+    if ([string]$validated.ConfigMode -eq 'Pin') {
+        Write-Host 'Offline configuration extracted for reusable instance installer'
+    }
+    else {
+        Write-Host "Offline configuration extracted for classroom $($validated.ClassroomId)"
+    }
     exit 0
 }
 catch {

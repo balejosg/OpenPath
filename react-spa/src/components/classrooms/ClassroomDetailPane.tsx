@@ -22,6 +22,7 @@ interface CalendarGroupDisplay {
 interface ClassroomDetailPaneProps {
   admin: boolean;
   canDeleteClassroom?: boolean;
+  enrollmentPinPanel?: React.ReactNode;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
   classroomConfigError: string;
@@ -71,6 +72,7 @@ type ClassroomDetailTab = 'settings' | 'machines' | 'schedule';
 export default function ClassroomDetailPane({
   admin,
   canDeleteClassroom,
+  enrollmentPinPanel,
   allowedGroups,
   calendarGroupsForDisplay,
   classroomConfigError,
@@ -201,6 +203,7 @@ export default function ClassroomDetailPane({
           <ClassroomMachinesCard
             admin={admin}
             classroom={selectedClassroom}
+            enrollmentPinPanel={enrollmentPinPanel}
             groups={allowedGroups as GroupLike[]}
             hasActiveSchedule={activeSchedule !== null}
             exemptionByMachineId={exemptionByMachineId}

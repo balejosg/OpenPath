@@ -111,6 +111,24 @@ void describe('Security tests - privacy boundaries and public rate limits', () =
     assert.ok(errorMessage.includes('unrecognized_keys'));
   });
 
+  void test('rate limits failed enrollment PIN exchange attempts per client IP', async () => {
+    const statuses: number[] = [];
+    for (let index = 0; index < 11; index += 1) {
+      const { status } = await request('/api/enroll/pin/exchange', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.82',
+        },
+        body: JSON.stringify({ pin: 'A7K9-3M2P' }),
+      });
+      statuses.push(status);
+    }
+
+    assert.equal(statuses[0], 403);
+    assert.ok(statuses.includes(429), `expected rate limit, got ${statuses.join(',')}`);
+  });
+
   void test('keeps the public manual request rate limit tight', async () => {
     const responses = await Promise.all(
       Array.from({ length: 6 }, () =>

@@ -6,9 +6,11 @@ if (-not (Get-Command -Name 'Set-OpenPathCapabilityStorageAcl' -ErrorAction Sile
 }
 
 $script:OpenPathOfflineConfigSchemaVersion = 1
+$script:OpenPathOfflineReusableConfigSchemaVersion = 2
 $script:OpenPathOfflineMaxCaptivePortalDomains = 16
 $script:OpenPathOfflineMaxStringChars = 2048
 $script:OpenPathOfflineApprovedBrowsers = @('Firefox', 'Chrome', 'Edge')
+$script:OpenPathEnrollmentPinAlphabetPattern = '^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$'
 
 function Assert-OpenPathOfflineSchemaVersion {
     param(
@@ -17,9 +19,15 @@ function Assert-OpenPathOfflineSchemaVersion {
     )
 
     $versionProperty = $Config.PSObject.Properties['schemaVersion']
-    if (-not $versionProperty -or $versionProperty.Value -ne $script:OpenPathOfflineConfigSchemaVersion) {
-        throw "Offline installer configuration schemaVersion must be $($script:OpenPathOfflineConfigSchemaVersion)"
+    if (-not $versionProperty) {
+        throw "Offline installer configuration schemaVersion must be $($script:OpenPathOfflineConfigSchemaVersion) or $($script:OpenPathOfflineReusableConfigSchemaVersion)"
     }
+    $schemaVersion = 0
+    if (-not [int]::TryParse([string]$versionProperty.Value, [ref]$schemaVersion) -or
+        $schemaVersion -notin @($script:OpenPathOfflineConfigSchemaVersion, $script:OpenPathOfflineReusableConfigSchemaVersion)) {
+        throw "Offline installer configuration schemaVersion must be $($script:OpenPathOfflineConfigSchemaVersion) or $($script:OpenPathOfflineReusableConfigSchemaVersion)"
+    }
+    return $schemaVersion
 }
 
 function Assert-OpenPathOfflineHttpsUrl {
@@ -106,45 +114,61 @@ function ConvertFrom-OpenPathOfflineConfigObject {
         throw 'Offline installer configuration must be a JSON object'
     }
 
-    Assert-OpenPathOfflineSchemaVersion -Config $Config
+    $schemaVersion = Assert-OpenPathOfflineSchemaVersion -Config $Config
+    $configMode = if ($schemaVersion -eq $script:OpenPathOfflineReusableConfigSchemaVersion) { 'Pin' } else { 'EmbeddedToken' }
 
-    foreach ($requiredName in @('apiUrl', 'classroomId', 'enrollmentToken', 'enrollmentTokenExpiresAt')) {
-        $property = $Config.PSObject.Properties[$requiredName]
-        if (-not $property) {
-            throw "Offline installer configuration is missing required field '$requiredName'"
+    if ($schemaVersion -eq $script:OpenPathOfflineReusableConfigSchemaVersion) {
+        $apiUrlProperty = $Config.PSObject.Properties['apiUrl']
+        if (-not $apiUrlProperty) {
+            throw "Offline installer configuration is missing required field 'apiUrl'"
         }
+        Assert-OpenPathOfflineHttpsUrl -Value ([string]$Config.apiUrl) -Name 'apiUrl'
+        $classroomId = ''
+        $enrollmentToken = ''
+        $expiresAt = $null
+        $captivePortalDomains = @()
     }
-
-    Assert-OpenPathOfflineHttpsUrl -Value ([string]$Config.apiUrl) -Name 'apiUrl'
-    Assert-OpenPathOfflineNonEmptyString `
-        -Value ([string]$Config.classroomId) `
-        -Name 'classroomId' `
-        -MaximumLength 128
-    Assert-OpenPathOfflineNonEmptyString `
-        -Value ([string]$Config.enrollmentToken) `
-        -Name 'enrollmentToken' `
-        -MaximumLength 8192
-
-    $expiresAt = ConvertTo-OpenPathOfflineUtcDateTime `
-        -Value $Config.enrollmentTokenExpiresAt `
-        -Name 'enrollmentTokenExpiresAt'
-
-    $captivePortalDomains = @()
-    $domainsProperty = $Config.PSObject.Properties['captivePortalDomains']
-    if ($domainsProperty -and $null -ne $domainsProperty.Value) {
-        if ($domainsProperty.Value -isnot [System.Array]) {
-            throw 'Offline installer configuration field captivePortalDomains must be an array'
+    else {
+        foreach ($requiredName in @('apiUrl', 'classroomId', 'enrollmentToken', 'enrollmentTokenExpiresAt')) {
+            $property = $Config.PSObject.Properties[$requiredName]
+            if (-not $property) {
+                throw "Offline installer configuration is missing required field '$requiredName'"
+            }
         }
-        if (@($domainsProperty.Value).Count -gt $script:OpenPathOfflineMaxCaptivePortalDomains) {
-            throw "Offline installer configuration field captivePortalDomains exceeds the maximum of $($script:OpenPathOfflineMaxCaptivePortalDomains) entries"
+
+        Assert-OpenPathOfflineHttpsUrl -Value ([string]$Config.apiUrl) -Name 'apiUrl'
+        Assert-OpenPathOfflineNonEmptyString `
+            -Value ([string]$Config.classroomId) `
+            -Name 'classroomId' `
+            -MaximumLength 128
+        Assert-OpenPathOfflineNonEmptyString `
+            -Value ([string]$Config.enrollmentToken) `
+            -Name 'enrollmentToken' `
+            -MaximumLength 8192
+
+        $expiresAt = ConvertTo-OpenPathOfflineUtcDateTime `
+            -Value $Config.enrollmentTokenExpiresAt `
+            -Name 'enrollmentTokenExpiresAt'
+        $classroomId = [string]$Config.classroomId
+        $enrollmentToken = [string]$Config.enrollmentToken
+
+        $captivePortalDomains = @()
+        $domainsProperty = $Config.PSObject.Properties['captivePortalDomains']
+        if ($domainsProperty -and $null -ne $domainsProperty.Value) {
+            if ($domainsProperty.Value -isnot [System.Array]) {
+                throw 'Offline installer configuration field captivePortalDomains must be an array'
+            }
+            if (@($domainsProperty.Value).Count -gt $script:OpenPathOfflineMaxCaptivePortalDomains) {
+                throw "Offline installer configuration field captivePortalDomains exceeds the maximum of $($script:OpenPathOfflineMaxCaptivePortalDomains) entries"
+            }
+            foreach ($domain in @($domainsProperty.Value)) {
+                Assert-OpenPathOfflineNonEmptyString `
+                    -Value ([string]$domain) `
+                    -Name 'captivePortalDomains entry' `
+                    -MaximumLength 253
+            }
+            $captivePortalDomains = @($domainsProperty.Value | ForEach-Object { [string]$_ })
         }
-        foreach ($domain in @($domainsProperty.Value)) {
-            Assert-OpenPathOfflineNonEmptyString `
-                -Value ([string]$domain) `
-                -Name 'captivePortalDomains entry' `
-                -MaximumLength 253
-        }
-        $captivePortalDomains = @($domainsProperty.Value | ForEach-Object { [string]$_ })
     }
 
     $installFirefoxIfMissing = $false
@@ -207,9 +231,11 @@ function ConvertFrom-OpenPathOfflineConfigObject {
     }
 
     return [PSCustomObject]@{
+        SchemaVersion = $schemaVersion
+        ConfigMode = $configMode
         ApiUrl = [string]$Config.apiUrl
-        ClassroomId = [string]$Config.classroomId
-        EnrollmentToken = [string]$Config.enrollmentToken
+        ClassroomId = $classroomId
+        EnrollmentToken = $enrollmentToken
         EnrollmentTokenExpiresAt = $expiresAt
         CaptivePortalDomains = $captivePortalDomains
         InstallFirefoxIfMissing = $installFirefoxIfMissing
@@ -217,6 +243,141 @@ function ConvertFrom-OpenPathOfflineConfigObject {
         ApprovedStudentBrowsers = $approvedStudentBrowsers
         AppControlProfile = $appControlProfile
         ApprovedApplicationCatalog = $approvedApplicationCatalog
+    }
+}
+
+function ConvertTo-OpenPathNormalizedEnrollmentPin {
+    param(
+        [AllowNull()]
+        [string]$Pin
+    )
+
+    if ($null -eq $Pin) {
+        return ''
+    }
+    $normalized = ($Pin -replace '[\s-]+', '').ToUpperInvariant()
+    if ($normalized -notmatch $script:OpenPathEnrollmentPinAlphabetPattern) {
+        return ''
+    }
+    return $normalized
+}
+
+function Invoke-OpenPathEnrollmentPinExchange {
+    <#
+    .SYNOPSIS
+        Exchanges a temporary classroom PIN for a short-lived enrollment token.
+    .DESCRIPTION
+        Returns a structured outcome that distinguishes OK, INVALID_OR_EXPIRED
+        (HTTP 400/403/429), and NETWORK_UNAVAILABLE. The PIN and enrollment token
+        are never written to logs or diagnostic files.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ApiUrl,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Pin,
+
+        [string]$FailureStatusPath = ''
+    )
+
+    $normalizedPin = ConvertTo-OpenPathNormalizedEnrollmentPin -Pin $Pin
+    if ([string]::IsNullOrEmpty($normalizedPin)) {
+        return [PSCustomObject]@{
+            Outcome = 'INVALID_OR_EXPIRED'
+            HttpStatus = 400
+            ClassroomId = ''
+            ClassroomName = ''
+            EnrollmentToken = ''
+            ExpiresAt = ''
+            CaptivePortalDomains = @()
+            ErrorCode = 'invalid_pin_format'
+        }
+    }
+
+    try {
+        Assert-OpenPathOfflineHttpsUrl -Value $ApiUrl -Name 'apiUrl'
+    }
+    catch {
+        return [PSCustomObject]@{
+            Outcome = 'NETWORK_UNAVAILABLE'
+            HttpStatus = 0
+            ClassroomId = ''
+            ClassroomName = ''
+            EnrollmentToken = ''
+            ExpiresAt = ''
+            CaptivePortalDomains = @()
+            ErrorCode = 'invalid_api_url'
+        }
+    }
+
+    $endpoint = "$($ApiUrl.TrimEnd('/'))/api/enroll/pin/exchange"
+    $requestBody = @{ pin = $normalizedPin } | ConvertTo-Json -Compress
+
+    try {
+        Write-OpenPathOfflineInstallPhase -Path $FailureStatusPath -Phase 'enrollment-pin-exchange'
+        $response = Invoke-RestMethod `
+            -Uri $endpoint `
+            -Method Post `
+            -Body $requestBody `
+            -ContentType 'application/json' `
+            -ErrorAction Stop
+
+        $domains = @()
+        if ($response -and $response.PSObject.Properties['captivePortalDomains'] -and $null -ne $response.captivePortalDomains) {
+            $domains = @($response.captivePortalDomains | ForEach-Object { [string]$_ })
+        }
+        return [PSCustomObject]@{
+            Outcome = 'OK'
+            HttpStatus = 200
+            ClassroomId = if ($response -and $response.PSObject.Properties['classroomId']) { [string]$response.classroomId } else { '' }
+            ClassroomName = if ($response -and $response.PSObject.Properties['classroomName']) { [string]$response.classroomName } else { '' }
+            EnrollmentToken = if ($response -and $response.PSObject.Properties['enrollmentToken']) { [string]$response.enrollmentToken } else { '' }
+            ExpiresAt = if ($response -and $response.PSObject.Properties['expiresAt']) { [string]$response.expiresAt } else { '' }
+            CaptivePortalDomains = $domains
+            ErrorCode = ''
+        }
+    }
+    catch {
+        $httpStatus = 0
+        try {
+            if ($_.Exception -and $_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
+                $httpStatus = [int]$_.Exception.Response.StatusCode
+            }
+        }
+        catch {
+            try {
+                $httpStatus = [int]$_.Exception.Response.StatusCode.value__
+            }
+            catch {
+                $httpStatus = 0
+            }
+        }
+
+        if ($httpStatus -in @(400, 403, 429)) {
+            return [PSCustomObject]@{
+                Outcome = 'INVALID_OR_EXPIRED'
+                HttpStatus = $httpStatus
+                ClassroomId = ''
+                ClassroomName = ''
+                EnrollmentToken = ''
+                ExpiresAt = ''
+                CaptivePortalDomains = @()
+                ErrorCode = 'invalid_or_expired'
+            }
+        }
+
+        return [PSCustomObject]@{
+            Outcome = 'NETWORK_UNAVAILABLE'
+            HttpStatus = $httpStatus
+            ClassroomId = ''
+            ClassroomName = ''
+            EnrollmentToken = ''
+            ExpiresAt = ''
+            CaptivePortalDomains = @()
+            ErrorCode = 'network_unavailable'
+        }
     }
 }
 
@@ -677,8 +838,9 @@ function Save-OpenPathPendingEnrollmentState {
     .SYNOPSIS
         Persists deferred enrollment state protected by machine-scope DPAPI and restrictive ACLs.
     .DESCRIPTION
-        The enrollment token is never written in plaintext. If DPAPI or ACL protection cannot be
-        applied the function throws instead of leaving the token readable on disk.
+        The enrollment token or classroom PIN is never written in plaintext. If DPAPI or ACL
+        protection cannot be applied the function throws instead of leaving the credential
+        readable on disk. mode='pin' stores { mode, apiUrl, enrollmentPin, savedAtUtc }.
     #>
     [CmdletBinding()]
     param(
@@ -688,26 +850,52 @@ function Save-OpenPathPendingEnrollmentState {
         [Parameter(Mandatory = $true)]
         [string]$ApiUrl,
 
-        [Parameter(Mandatory = $true)]
-        [string]$ClassroomId,
+        [ValidateSet('token', 'pin')]
+        [string]$Mode = 'token',
 
-        [Parameter(Mandatory = $true)]
-        [string]$EnrollmentToken,
+        [string]$ClassroomId = '',
 
-        [Parameter(Mandatory = $true)]
-        [string]$ExpiresAt,
+        [string]$EnrollmentToken = '',
+
+        [string]$ExpiresAt = '',
+
+        [string]$EnrollmentPin = '',
 
         [string]$FailureStatusPath = ''
     )
 
+    if (-not $PSBoundParameters.ContainsKey('Mode') -and -not [string]::IsNullOrWhiteSpace($EnrollmentPin)) {
+        $Mode = 'pin'
+    }
+
     Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
 
-    $state = [PSCustomObject]@{
-        apiUrl = $ApiUrl
-        classroomId = $ClassroomId
-        enrollmentToken = $EnrollmentToken
-        expiresAt = $ExpiresAt
-        savedAtUtc = [System.DateTime]::UtcNow.ToString('o')
+    if ($Mode -eq 'pin') {
+        $normalizedPin = ConvertTo-OpenPathNormalizedEnrollmentPin -Pin $EnrollmentPin
+        if ([string]::IsNullOrEmpty($normalizedPin)) {
+            throw 'Enrollment PIN is invalid'
+        }
+        $state = [PSCustomObject]@{
+            mode = 'pin'
+            apiUrl = $ApiUrl
+            enrollmentPin = $normalizedPin
+            savedAtUtc = [System.DateTime]::UtcNow.ToString('o')
+        }
+    }
+    else {
+        if ([string]::IsNullOrWhiteSpace($ClassroomId) -or
+            [string]::IsNullOrWhiteSpace($EnrollmentToken) -or
+            [string]::IsNullOrWhiteSpace($ExpiresAt)) {
+            throw 'Pending enrollment token state requires classroomId, enrollmentToken, and expiresAt'
+        }
+        $state = [PSCustomObject]@{
+            mode = 'token'
+            apiUrl = $ApiUrl
+            classroomId = $ClassroomId
+            enrollmentToken = $EnrollmentToken
+            expiresAt = $ExpiresAt
+            savedAtUtc = [System.DateTime]::UtcNow.ToString('o')
+        }
     }
 
     Write-OpenPathOfflineInstallPhase -Path $FailureStatusPath -Phase 'enrollment-pending-protect'
@@ -734,11 +922,16 @@ function Save-OpenPathPendingEnrollmentState {
         $aclFailurePhase = Get-OpenPathPendingEnrollmentAclFailurePhase -ErrorRecord $_
         Write-OpenPathOfflineInstallPhase -Path $FailureStatusPath -Phase $aclFailurePhase
         Remove-Item $statePath -Force -ErrorAction SilentlyContinue
-        throw "Could not apply restrictive ACLs to pending enrollment state; token was not persisted: $_"
+        throw "Could not apply restrictive ACLs to pending enrollment state; credential was not persisted: $_"
     }
 
     Write-OpenPathOfflineInstallPhase -Path $FailureStatusPath -Phase 'enrollment-pending-complete'
-    Write-OpenPathLog "Saved deferred enrollment state for classroom $ClassroomId" -Level INFO
+    if ($Mode -eq 'pin') {
+        Write-OpenPathLog 'Saved deferred enrollment PIN state' -Level INFO
+    }
+    else {
+        Write-OpenPathLog "Saved deferred enrollment state for classroom $ClassroomId" -Level INFO
+    }
     return $statePath
 }
 
@@ -792,13 +985,27 @@ function Clear-OpenPathPendingEnrollmentState {
 function Test-OpenPathPendingEnrollmentExpired {
     <#
     .SYNOPSIS
-        Returns true when the pending enrollment expiry instant has passed.
+        Returns true when the pending enrollment credential has expired.
+    .DESCRIPTION
+        Token mode uses the embedded token expiry. Pin mode expires 24 hours after
+        savedAtUtc so deferred offline credentials are never retained indefinitely.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [object]$State
     )
+
+    $mode = if ($State.PSObject.Properties['mode']) { [string]$State.mode } else { 'token' }
+    if ($mode -eq 'pin') {
+        if (-not $State.PSObject.Properties['savedAtUtc']) {
+            return $true
+        }
+        $savedAtUtc = ConvertTo-OpenPathOfflineUtcDateTime `
+            -Value $State.savedAtUtc `
+            -Name 'pending enrollment savedAtUtc'
+        return ([System.DateTime]::UtcNow -gt $savedAtUtc.AddHours(24))
+    }
 
     $expiresAt = ConvertTo-OpenPathOfflineUtcDateTime `
         -Value $State.expiresAt `
@@ -807,14 +1014,108 @@ function Test-OpenPathPendingEnrollmentExpired {
     return ([System.DateTime]::UtcNow -ge $expiresAt)
 }
 
+function Write-OpenPathPendingEnrollmentExpiredMarker {
+    <#
+    .SYNOPSIS
+        Writes a secret-free EXPIRED marker for diagnostic purposes.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [string]$Mode = 'token',
+
+        [string]$ClassroomId = '',
+
+        [string]$ExpiresAt = '',
+
+        [string]$SavedAtUtc = '',
+
+        [Parameter(Mandatory = $true)]
+        [string]$Diagnostic
+    )
+
+    $dataDir = Join-Path $OpenPathRoot 'data'
+    if (-not (Test-Path $dataDir)) {
+        New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    }
+    $marker = [ordered]@{ status = 'EXPIRED' }
+    if ($Mode -eq 'pin') {
+        $marker.mode = 'pin'
+        if (-not [string]::IsNullOrWhiteSpace($SavedAtUtc)) {
+            $marker.savedAtUtc = $SavedAtUtc
+        }
+    }
+    else {
+        if (-not [string]::IsNullOrWhiteSpace($ClassroomId)) {
+            $marker.classroomId = $ClassroomId
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ExpiresAt)) {
+            $marker.expiresAt = $ExpiresAt
+        }
+    }
+    $marker.diagnostic = $Diagnostic
+    ([PSCustomObject]$marker) | ConvertTo-Json -Compress |
+        Set-Content -LiteralPath (Join-Path $dataDir 'pending-enrollment.json') -Encoding UTF8
+}
+
+function Update-OpenPathPendingEnrollmentCaptivePortalDomains {
+    <#
+    .SYNOPSIS
+        Updates config.json captivePortalDomains after a successful deferred PIN exchange.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [AllowNull()]
+        [object]$CaptivePortalDomains
+    )
+
+    $domains = @()
+    if ($null -ne $CaptivePortalDomains) {
+        $domains = @($CaptivePortalDomains | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+    }
+    if ($domains.Count -eq 0) {
+        return
+    }
+
+    $configPath = Join-Path $OpenPathRoot 'data\config.json'
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        return
+    }
+
+    try {
+        $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        if ($config.PSObject.Properties['captivePortalDomains']) {
+            $config.captivePortalDomains = $domains
+        }
+        else {
+            $config | Add-Member -NotePropertyName 'captivePortalDomains' -NotePropertyValue $domains -Force
+        }
+        $json = $config | ConvertTo-Json -Depth 10
+        [System.IO.File]::WriteAllText(
+            $configPath,
+            $json,
+            (New-Object System.Text.UTF8Encoding($false))
+        )
+    }
+    catch {
+        Write-OpenPathLog 'Deferred enrollment could not update captive portal domains' -Level WARN
+    }
+}
+
 function Invoke-OpenPathPendingEnrollmentRetry {
     <#
     .SYNOPSIS
         Attempts deferred enrollment from pending state during startup/watchdog cycles.
     .DESCRIPTION
-        On success the pending state is cleared immediately. After token expiry the DPAPI blob is
-        deleted, an EXPIRED marker without secrets is retained for diagnosis, and an actionable
-        error requiring re-installation is logged. The bearer token is never logged.
+        On success the pending state is cleared immediately. After expiry or a rejected
+        PIN (HTTP 400/403), the DPAPI blob is deleted, a secret-free EXPIRED marker is
+        retained for diagnosis, and an actionable error is logged. Network failures and
+        rate limiting keep the pending state for the next cycle. Credentials are never logged.
     #>
     [CmdletBinding()]
     param([string]$OpenPathRoot = '')
@@ -824,16 +1125,84 @@ function Invoke-OpenPathPendingEnrollmentRetry {
         return [PSCustomObject]@{ Outcome = 'NOT_PENDING'; MachineRegistered = '' }
     }
 
+    $mode = if ($state.PSObject.Properties['mode']) { [string]$state.mode } else { 'token' }
+    if ($mode -eq 'pin') {
+        if (Test-OpenPathPendingEnrollmentExpired -State $state) {
+            Clear-OpenPathPendingEnrollmentState -OpenPathRoot $OpenPathRoot
+            Write-OpenPathPendingEnrollmentExpiredMarker `
+                -OpenPathRoot $OpenPathRoot `
+                -Mode 'pin' `
+                -SavedAtUtc ([string]$state.savedAtUtc) `
+                -Diagnostic 'Deferred enrollment PIN expired after 24 hours offline. Generate a new classroom PIN and re-run the installer.'
+            Write-OpenPathLog 'Deferred enrollment failed: temporary classroom PIN expired. Generate a new classroom PIN and re-run the installer.' -Level ERROR
+            return [PSCustomObject]@{ Outcome = 'EXPIRED'; MachineRegistered = '' }
+        }
+
+        $exchange = Invoke-OpenPathEnrollmentPinExchange `
+            -ApiUrl ([string]$state.apiUrl) `
+            -Pin ([string]$state.enrollmentPin)
+        if ($exchange.Outcome -eq 'INVALID_OR_EXPIRED') {
+            if ([int]$exchange.HttpStatus -eq 429) {
+                Write-OpenPathLog 'Deferred enrollment PIN exchange was rate limited; will retry on the next cycle' -Level WARN
+                return [PSCustomObject]@{ Outcome = 'FAILED'; MachineRegistered = '' }
+            }
+            Clear-OpenPathPendingEnrollmentState -OpenPathRoot $OpenPathRoot
+            Write-OpenPathPendingEnrollmentExpiredMarker `
+                -OpenPathRoot $OpenPathRoot `
+                -Mode 'pin' `
+                -SavedAtUtc ([string]$state.savedAtUtc) `
+                -Diagnostic 'Temporary classroom PIN was rejected or revoked. Generate a new classroom PIN and re-run the installer.'
+            Write-OpenPathLog 'Deferred enrollment failed: temporary classroom PIN was rejected or revoked. Generate a new classroom PIN and re-run the installer.' -Level ERROR
+            return [PSCustomObject]@{ Outcome = 'EXPIRED'; MachineRegistered = '' }
+        }
+        if ($exchange.Outcome -ne 'OK') {
+            Write-OpenPathLog 'Deferred enrollment retry skipped: server unreachable; will retry on the next cycle' -Level WARN
+            return [PSCustomObject]@{ Outcome = 'FAILED'; MachineRegistered = '' }
+        }
+
+        $enrollScript = Join-Path $OpenPathRoot 'scripts\Enroll-Machine.ps1'
+        if (-not (Test-Path $enrollScript)) {
+            Write-OpenPathLog 'Deferred enrollment retry skipped: enrollment script not found' -Level WARN
+            return [PSCustomObject]@{ Outcome = 'FAILED'; MachineRegistered = '' }
+        }
+
+        try {
+            Update-OpenPathPendingEnrollmentCaptivePortalDomains `
+                -OpenPathRoot $OpenPathRoot `
+                -CaptivePortalDomains $exchange.CaptivePortalDomains
+            $enrollParams = @{
+                ApiUrl = [string]$state.apiUrl
+                ClassroomId = [string]$exchange.ClassroomId
+                EnrollmentToken = [string]$exchange.EnrollmentToken
+                OpenPathRoot = $OpenPathRoot
+                Unattended = $true
+                SkipTokenValidation = $true
+                Quiet = $true
+            }
+
+            $enrollResult = & $enrollScript @enrollParams
+            if ($enrollResult -and $enrollResult.Success) {
+                Clear-OpenPathPendingEnrollmentState -OpenPathRoot $OpenPathRoot
+                Write-OpenPathLog 'Deferred enrollment completed successfully on retry' -Level INFO
+                return [PSCustomObject]@{ Outcome = 'REGISTERED'; MachineRegistered = 'REGISTERED'; WhitelistUrl = [string]$enrollResult.WhitelistUrl }
+            }
+
+            Write-OpenPathLog 'Deferred enrollment retry did not complete; will retry on the next cycle' -Level WARN
+            return [PSCustomObject]@{ Outcome = 'FAILED'; MachineRegistered = '' }
+        }
+        catch {
+            Write-OpenPathLog "Deferred enrollment retry failed without exposing credentials: $_" -Level WARN
+            return [PSCustomObject]@{ Outcome = 'FAILED'; MachineRegistered = '' }
+        }
+    }
+
     if (Test-OpenPathPendingEnrollmentExpired -State $state) {
         Clear-OpenPathPendingEnrollmentState -OpenPathRoot $OpenPathRoot
-        $expiredMarker = [PSCustomObject]@{
-            status = 'EXPIRED'
-            classroomId = [string]$state.classroomId
-            expiresAt = [string]$state.expiresAt
-            diagnostic = 'Embedded enrollment token expired before the machine obtained connectivity. Re-install with a fresh offline installer.'
-        }
-        $expiredMarker | ConvertTo-Json -Compress |
-            Set-Content -LiteralPath (Join-Path $OpenPathRoot 'data\pending-enrollment.json') -Encoding UTF8
+        Write-OpenPathPendingEnrollmentExpiredMarker `
+            -OpenPathRoot $OpenPathRoot `
+            -ClassroomId ([string]$state.classroomId) `
+            -ExpiresAt ([string]$state.expiresAt) `
+            -Diagnostic 'Embedded enrollment token expired before the machine obtained connectivity. Re-install with a fresh offline installer.'
         Write-OpenPathLog 'Deferred enrollment failed: embedded token expired. Re-install OpenPath with a fresh offline installer.' -Level ERROR
         return [PSCustomObject]@{ Outcome = 'EXPIRED'; MachineRegistered = '' }
     }

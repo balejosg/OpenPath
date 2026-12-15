@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  ENROLLMENT_PIN_ALPHABET,
+  ENROLLMENT_PIN_INPUT_SCHEMA,
+  ENROLLMENT_PIN_LENGTH,
+  formatEnrollmentPin,
   MAX_WINDOWS_OFFLINE_INSTALLER_API_URL_LENGTH,
   MAX_WINDOWS_OFFLINE_INSTALLER_APPROVED_STUDENT_BROWSERS,
   MAX_WINDOWS_OFFLINE_INSTALLER_APPROVED_STUDENT_BROWSER_LENGTH,
@@ -9,11 +13,15 @@ import {
   MAX_WINDOWS_OFFLINE_INSTALLER_CAPTIVE_PORTAL_DOMAIN_LENGTH,
   MAX_WINDOWS_OFFLINE_INSTALLER_CLASSROOM_ID_LENGTH,
   MAX_WINDOWS_OFFLINE_INSTALLER_ENROLLMENT_TOKEN_LENGTH,
+  normalizeEnrollmentPin,
+  WINDOWS_OFFLINE_INSTALLER_ANY_CONFIG_SCHEMA,
   WINDOWS_OFFLINE_INSTALLER_CONFIG_SCHEMA,
   WINDOWS_OFFLINE_INSTALLER_EPILOGUE_SIZE,
   WINDOWS_OFFLINE_INSTALLER_HEADER_MAGIC,
   WINDOWS_OFFLINE_INSTALLER_HEADER_SIZE,
   WINDOWS_OFFLINE_INSTALLER_PAYLOAD_SCHEMA,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA,
+  WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
   WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION,
   WINDOWS_OFFLINE_INSTALLER_SLOT_LENGTH,
   WINDOWS_OFFLINE_INSTALLER_TRAILER_SIZE,
@@ -154,8 +162,46 @@ void describe('windows offline installer contract', () => {
     );
   });
 
+  void it('parses a reusable schemaVersion 2 config without classroom or token fields', () => {
+    const reusable = {
+      schemaVersion: WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION,
+      apiUrl: 'https://example.invalid/api',
+      options: validConfig.options,
+    } as const;
+
+    assert.deepEqual(WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA.parse(reusable), reusable);
+    assert.deepEqual(WINDOWS_OFFLINE_INSTALLER_ANY_CONFIG_SCHEMA.parse(reusable), reusable);
+    assert.deepEqual(WINDOWS_OFFLINE_INSTALLER_ANY_CONFIG_SCHEMA.parse(validConfig), validConfig);
+    assert.throws(() =>
+      WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA.parse({
+        ...reusable,
+        classroomId: 'classroom-123',
+      })
+    );
+    assert.throws(() =>
+      WINDOWS_OFFLINE_INSTALLER_REUSABLE_CONFIG_SCHEMA.parse({
+        ...reusable,
+        enrollmentToken: 'token',
+      })
+    );
+  });
+
+  void it('exports the enrollment PIN alphabet, normalization, formatting, and input schema', () => {
+    assert.equal(ENROLLMENT_PIN_ALPHABET, '23456789ABCDEFGHJKMNPQRSTVWXYZ');
+    assert.equal(ENROLLMENT_PIN_ALPHABET.length, 30);
+    assert.equal(ENROLLMENT_PIN_LENGTH, 8);
+    assert.equal(normalizeEnrollmentPin(' a7k9-3m2p '), 'A7K93M2P');
+    assert.equal(normalizeEnrollmentPin('A7K9 3M2P'), 'A7K93M2P');
+    assert.equal(formatEnrollmentPin('a7k93m2p'), 'A7K9-3M2P');
+    assert.equal(ENROLLMENT_PIN_INPUT_SCHEMA.parse(' a7k9-3m2p '), 'A7K93M2P');
+    assert.throws(() => normalizeEnrollmentPin('A7K9-3M20'));
+    assert.throws(() => normalizeEnrollmentPin('A7K9-3M2I'));
+    assert.throws(() => ENROLLMENT_PIN_INPUT_SCHEMA.parse('short'));
+  });
+
   void it('exports sane trailer constants', () => {
     assert.equal(WINDOWS_OFFLINE_INSTALLER_SCHEMA_VERSION, 1);
+    assert.equal(WINDOWS_OFFLINE_INSTALLER_REUSABLE_SCHEMA_VERSION, 2);
     assert.equal(WINDOWS_OFFLINE_INSTALLER_SLOT_LENGTH, 65_536);
     assert.equal(WINDOWS_OFFLINE_INSTALLER_HEADER_MAGIC.length, 8);
     assert.equal(WINDOWS_OFFLINE_INSTALLER_HEADER_SIZE, 52);

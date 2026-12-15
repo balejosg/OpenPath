@@ -35,6 +35,8 @@ ManifestDPIAware true
 ; Phase 8e E2: FileFunc provides ${GetParameters}/${GetOptions} for the silent
 ; /DisableSmartAppControl opt-in.
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
+!include "nsDialogs.nsh"
 
 ; The executable evidence lane reads a two-byte marker from %TEMP%. Keep the
 ; stage values stable and the exit value bounded to one byte; the marker must
@@ -61,6 +63,16 @@ Var DisableSmartAppControlFlag
 Var SmartAppControlArgument
 Var CommandLineParameters
 Var SmartAppControlOptionValue
+Var EnrollmentPinOptionValue
+Var EnrollmentPinValue
+Var EnrollmentPinErrorMessage
+Var EnrollmentPinDialog
+Var EnrollmentPinInputControl
+Var EnrollmentPinErrorLabel
+Var EnrollmentPinSchemaVersion
+Var EnrollmentInstallArguments
+Var EnrollmentPinExchangeExitCode
+Var DeferredEnrollmentPinFilePath
 
 Name "${PRODUCT_NAME}"
 OutFile "${BUILD_DIR}\OpenPath-Windows-Setup.exe"
@@ -84,7 +96,145 @@ Function .onInit
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json"
+    Delete "$INSTDIR\enrollment-pin-input.txt"
+    Delete "$INSTDIR\deferred-enrollment-pin.txt"
+    Delete "$INSTDIR\pin-exchange-result.json"
+    Delete "$INSTDIR\offline-config-schema.txt"
+    StrCpy $EnrollmentPinValue ""
+    StrCpy $EnrollmentPinErrorMessage ""
+    StrCpy $EnrollmentInstallArguments ""
+    Call ReadEnrollmentPinOption
     Call ResolveNativeWindowsPowerShell
+FunctionEnd
+
+Function ReadEnrollmentPinOption
+    StrCpy $EnrollmentPinValue ""
+    ClearErrors
+    ${GetParameters} $CommandLineParameters
+    IfErrors pin_option_done
+    ${GetOptions} $CommandLineParameters "/Pin=" $EnrollmentPinOptionValue
+    IfErrors pin_option_done
+    StrCpy $EnrollmentPinValue $EnrollmentPinOptionValue
+pin_option_done:
+FunctionEnd
+
+Function ShowEnrollmentPinDialog
+    nsDialogs::Create 1018
+    Pop $EnrollmentPinDialog
+    ${If} $EnrollmentPinDialog == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateLabel} 0 0 100% 24u "Enter the temporary classroom PIN (XXXX-XXXX) shown in the admin panel."
+    Pop $0
+    ${If} $EnrollmentPinErrorMessage != ""
+        ${NSD_CreateLabel} 0 26u 100% 18u $EnrollmentPinErrorMessage
+        Pop $EnrollmentPinErrorLabel
+    ${EndIf}
+    ${NSD_CreateText} 0 48u 100% 14u $EnrollmentPinValue
+    Pop $EnrollmentPinInputControl
+    nsDialogs::Show
+FunctionEnd
+
+Function EnrollmentPinDialogLeave
+    ${NSD_GetText} $EnrollmentPinInputControl $EnrollmentPinValue
+FunctionEnd
+
+Function WriteDeferredEnrollmentPinFile
+    StrCpy $DeferredEnrollmentPinFilePath "$INSTDIR\deferred-enrollment-pin.txt"
+    Delete "$DeferredEnrollmentPinFilePath"
+    FileOpen $0 "$DeferredEnrollmentPinFilePath" w
+    FileWrite $0 "$EnrollmentPinValue"
+    FileClose $0
+    ; Restrict the transient PIN file to SYSTEM and Administrators (RestrictedRoot).
+    ClearErrors
+    ExecWait '"$SYSDIR\icacls.exe" "$DeferredEnrollmentPinFilePath" /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"' $3
+    StrCmp $3 "0" pin_file_protected
+    SetErrorLevel 24
+    Abort
+pin_file_protected:
+FunctionEnd
+
+Function HandleEnrollmentPinFlow
+    StrCpy $EnrollmentInstallArguments ""
+    FileOpen $0 "$INSTDIR\offline-config-schema.txt" r
+    IfErrors pin_flow_done
+    FileRead $0 $EnrollmentPinSchemaVersion
+    FileClose $0
+    StrCmp $EnrollmentPinSchemaVersion "2" pin_flow_v2 pin_flow_done
+
+pin_flow_v2:
+    StrCmp $EnrollmentPinValue "" pin_prompt_loop pin_exchange_attempt
+
+pin_prompt_loop:
+    IfSilent pin_missing_silent
+    StrCpy $EnrollmentPinValue ""
+    Call ShowEnrollmentPinDialog
+    StrCmp $EnrollmentPinValue "" pin_prompt_loop
+    Goto pin_exchange_attempt
+
+pin_missing_silent:
+    SetErrorLevel 11
+    Abort
+
+pin_exchange_attempt:
+    Call WriteDeferredEnrollmentPinFile
+    Rename "$INSTDIR\deferred-enrollment-pin.txt" "$INSTDIR\enrollment-pin-input.txt"
+    Delete "$INSTDIR\pin-exchange-result.json"
+    ClearErrors
+    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Exchange-EnrollmentPin.ps1" -ConfigPath "$INSTDIR\offline-config.json" -PinPath "$INSTDIR\enrollment-pin-input.txt" -ResultPath "$INSTDIR\pin-exchange-result.json"' $EnrollmentPinExchangeExitCode
+    Delete "$INSTDIR\enrollment-pin-input.txt"
+    IfErrors pin_exchange_exec_error
+    IfFileExists "$INSTDIR\pin-exchange-result.json" pin_exchange_ok pin_exchange_not_ok
+
+pin_exchange_ok:
+    StrCpy $EnrollmentInstallArguments ' -PinExchangeResultPath "$INSTDIR\pin-exchange-result.json"'
+    Goto pin_flow_done
+
+pin_exchange_not_ok:
+    StrCmp $EnrollmentPinExchangeExitCode "20" pin_exchange_invalid
+    StrCmp $EnrollmentPinExchangeExitCode "30" pin_exchange_offline
+    Goto pin_exchange_local_error
+
+pin_exchange_invalid:
+    IfSilent pin_exchange_invalid_silent
+    StrCpy $EnrollmentPinErrorMessage "Invalid or expired PIN. Enter a valid, active classroom PIN (XXXX-XXXX)."
+    Goto pin_prompt_loop
+
+pin_exchange_invalid_silent:
+    SetErrorLevel 21
+    Abort
+
+pin_exchange_local_error:
+    IfSilent pin_exchange_local_error_silent
+    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN could not be verified. Please try again."
+    Goto pin_prompt_loop
+
+pin_exchange_local_error_silent:
+    SetErrorLevel 23
+    Abort
+
+pin_exchange_offline:
+    IfSilent pin_exchange_offline_silent
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "No se pudo contactar con el servidor. ¿Instalar ahora y completar el registro automáticamente cuando el equipo tenga internet (mientras el PIN siga vigente)?" IDNO pin_exchange_offline_declined
+    Call WriteDeferredEnrollmentPinFile
+    StrCpy $EnrollmentInstallArguments ' -DeferredEnrollmentPinPath "$INSTDIR\deferred-enrollment-pin.txt"'
+    Goto pin_flow_done
+
+pin_exchange_offline_declined:
+    SetErrorLevel 22
+    Abort
+
+pin_exchange_offline_silent:
+    Call WriteDeferredEnrollmentPinFile
+    StrCpy $EnrollmentInstallArguments ' -DeferredEnrollmentPinPath "$INSTDIR\deferred-enrollment-pin.txt"'
+    Goto pin_flow_done
+
+pin_exchange_exec_error:
+    IfSilent pin_exchange_local_error_silent
+    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN verifier could not start. Please try again."
+    Goto pin_prompt_loop
+
+pin_flow_done:
 FunctionEnd
 
 Function ResolveNativeWindowsPowerShell
@@ -215,6 +365,7 @@ Section "ReadTrailer" SEC00
     File "/oname=Installer.Offline.ps1" "${REPO_ROOT}\windows\lib\install\Installer.Offline.ps1"
     SetOutPath "$INSTDIR\scripts"
     File "/oname=Read-Trailer.ps1" "${REPO_ROOT}\windows\offline-installer\scripts\Read-Trailer.ps1"
+    File "/oname=Exchange-EnrollmentPin.ps1" "${REPO_ROOT}\windows\offline-installer\scripts\Exchange-EnrollmentPin.ps1"
 
     ; Windows may deny a second reader while the running installer image is
     ; held open. Validate an exact byte-for-byte temporary copy of this same
@@ -228,8 +379,9 @@ Section "ReadTrailer" SEC00
     ; Remove stale output before invoking the reader. A successful reader
     ; commits its validated configuration by creating this file.
     Delete "$INSTDIR\offline-config.json"
+    Delete "$INSTDIR\offline-config-schema.txt"
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Read-Trailer.ps1" -ExecutablePath "$INSTDIR\$EXEFILE" -OutputConfigPath "$INSTDIR\offline-config.json" -StatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt"' $0
+    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Read-Trailer.ps1" -ExecutablePath "$INSTDIR\$EXEFILE" -OutputConfigPath "$INSTDIR\offline-config.json" -StatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt" -SchemaVersionPath "$INSTDIR\offline-config-schema.txt"' $0
     IfErrors trailer_exec_error
     IfFileExists "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt" trailer_marker_present trailer_marker_missing
 trailer_marker_missing:
@@ -283,6 +435,7 @@ trailer_ok:
     Call WriteOfflineStage
     ; The diagnostic is already a bounded two-byte marker in %TEMP%; it is
     ; never used to decide whether installation passes.
+    Call HandleEnrollmentPinFlow
     Goto trailer_done
 trailer_exec_error:
     StrCpy $0 "${OFFLINE_STATUS_EXEC_ERROR}"
@@ -336,7 +489,7 @@ Section "RunInstaller" SEC02
     ; the flag to the child installer; silent installs never prompt.
     Call ResolveSmartAppControlDecision
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -WarningStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" -Unattended$SmartAppControlArgument' $1
+    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -WarningStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt"$EnrollmentInstallArguments -Unattended$SmartAppControlArgument' $1
     IfErrors installer_exec_error
     Push "${OFFLINE_STAGE_RUN_INSTALLER_EXIT}"
     Push $1

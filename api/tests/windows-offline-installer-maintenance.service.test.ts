@@ -135,6 +135,21 @@ void test('serializes slow periodic cleanup and waits for the active run on shut
   assert.equal(activeCleanups, 0);
 });
 
+void test('cleans expired classroom enrollment pins even when the installer is not configured', async () => {
+  let pinCleanupCalls = 0;
+  const maintenance = createWindowsOfflineInstallerMaintenance({
+    env: {},
+    cleanupExpired: () => Promise.resolve(0),
+    cleanupExpiredClassroomPins: () => {
+      pinCleanupCalls += 1;
+      return Promise.resolve(3);
+    },
+  });
+
+  await maintenance.runStartupCleanup();
+  assert.equal(pinCleanupCalls, 1);
+});
+
 void test('bounds shutdown when cleanup never settles and reports only a safe code', async () => {
   const warnings: string[] = [];
   let intervalCallback: (() => void) | undefined;

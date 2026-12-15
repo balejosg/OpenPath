@@ -20,6 +20,7 @@ interface ClassroomsProps {
   initialSelectedClassroomId?: string | null;
   onInitialSelectedClassroomIdConsumed?: () => void;
   renderWindowsInstallAction?: (classroomId: string) => React.ReactNode;
+  renderEnrollmentPinPanel?: (classroomId: string, variant: 'bar' | 'modal') => React.ReactNode;
   /**
    * Host override for the delete entry point. Defaults to the admin role; a
    * wrapper whose server permits teachers to delete empty classrooms can opt
@@ -32,6 +33,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
   renderWindowsInstallAction,
+  renderEnrollmentPinPanel,
   canDeleteClassroom,
 }) => {
   const t = useT();
@@ -146,6 +148,15 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       ))
     : undefined;
 
+  const machinesPinPanel =
+    admin && selectedClassroom
+      ? renderEnrollmentPinPanel?.(selectedClassroom.id, 'bar')
+      : undefined;
+  const modalPinPanel =
+    admin && selectedClassroom
+      ? renderEnrollmentPinPanel?.(selectedClassroom.id, 'modal')
+      : undefined;
+
   return (
     <div className="flex flex-col gap-6 lg:h-full lg:min-h-0 lg:flex-row lg:overflow-hidden">
       <ClassroomListPane
@@ -169,6 +180,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         <ClassroomDetailPane
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
+          enrollmentPinPanel={machinesPinPanel}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}
           classroomConfigError={classroomConfigError}
@@ -320,6 +332,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         enrollPlatform={enrollModal.enrollPlatform}
         enrollCommand={enrollModal.enrollCommand}
         windowsInstallAction={windowsInstallAction}
+        windowsPinPanel={modalPinPanel}
         onClose={enrollModal.close}
         onSelectPlatform={enrollModal.selectPlatform}
         onCopy={enrollModal.copy}

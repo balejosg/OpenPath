@@ -6,10 +6,10 @@ import {
   createWindowsOfflineInstallerService,
   WindowsOfflineInstallerError,
 } from '../../services/windows-offline-installer-artifact.service.js';
-import { router, teacherProcedure } from '../trpc.js';
+import { adminProcedure, router } from '../trpc.js';
 
 const generateInput = z.object({
-  classroomId: z.string().min(1).max(128),
+  classroomId: z.string().min(1).max(128).optional(),
 });
 
 function toTrpcError(error: unknown): TRPCError {
@@ -18,7 +18,7 @@ function toTrpcError(error: unknown): TRPCError {
       return new TRPCError({ code: 'NOT_FOUND', message: 'Classroom not found' });
     }
     if (error.code === 'FORBIDDEN') {
-      return new TRPCError({ code: 'FORBIDDEN', message: 'Classroom access denied' });
+      return new TRPCError({ code: 'FORBIDDEN', message: 'Admin access required' });
     }
     if (error.code === 'UNAUTHORIZED') {
       return new TRPCError({ code: 'UNAUTHORIZED', message: 'Authentication required' });
@@ -31,11 +31,11 @@ function toTrpcError(error: unknown): TRPCError {
 }
 
 export const windowsOfflineInstallerRouter = router({
-  generate: teacherProcedure.input(generateInput).mutation(async ({ ctx, input }) => {
+  generate: adminProcedure.input(generateInput).mutation(async ({ ctx, input }) => {
     try {
       const artifact = await createWindowsOfflineInstallerService().generate({
         apiUrl: getPublicBaseUrl(ctx.req),
-        classroomId: input.classroomId,
+        ...(input.classroomId !== undefined ? { classroomId: input.classroomId } : {}),
         user: ctx.user,
       });
 
@@ -43,9 +43,9 @@ export const windowsOfflineInstallerRouter = router({
         fileName: artifact.fileName,
         version: artifact.version,
         sha256: artifact.sha256,
-        tokenExpiresAt: artifact.tokenExpiresAt,
         downloadUrl: artifact.downloadUrl,
         downloadExpiresAt: artifact.downloadExpiresAt,
+        reusable: artifact.reusable,
       };
     } catch (error) {
       throw toTrpcError(error);

@@ -99,12 +99,38 @@ Describe "Offline installer" {
             { Read-OpenPathOfflineConfigText -ConfigJson $json } | Should -Throw
         }
 
+        It "Accepts a reusable schemaVersion 2 configuration with apiUrl and options only" {
+            $configPath = Join-Path $script:OfflineTestRoot 'reusable-offline-config.json'
+            @'
+{
+  "schemaVersion": 2,
+  "apiUrl": "https://api.example.test",
+  "options": {
+    "approvedStudentBrowsers": ["Firefox"],
+    "installFirefoxIfMissing": true,
+    "enforceManagedBrowserBoundary": true
+  }
+}
+'@ | Set-Content -LiteralPath $configPath -Encoding UTF8
+
+            $config = Read-OpenPathOfflineConfig -Path $configPath
+
+            $config.SchemaVersion | Should -Be 2
+            $config.ConfigMode | Should -Be 'Pin'
+            $config.ApiUrl | Should -Be 'https://api.example.test'
+            $config.ClassroomId | Should -Be ''
+            $config.EnrollmentToken | Should -Be ''
+            $config.EnforceManagedBrowserBoundary | Should -BeTrue
+            $config.AppControlProfile | Should -Be 'ManagedBrowserCompatibility'
+        }
+
         It "Rejects plaintext http API URLs, wrong schema versions, malformed JSON, and missing fields" {
             $rejectCases = @(
                 @{ json = '{"schemaVersion":1,"apiUrl":"http://api.example.test","classroomId":"r","enrollmentToken":"t","enrollmentTokenExpiresAt":"2026-08-22T10:00:00.000Z"}'; because = 'http apiUrl' },
-                @{ json = '{"schemaVersion":2,"apiUrl":"https://api.example.test","classroomId":"r","enrollmentToken":"t","enrollmentTokenExpiresAt":"2026-08-22T10:00:00.000Z"}'; because = 'unsupported schemaVersion' },
+                @{ json = '{"schemaVersion":3,"apiUrl":"https://api.example.test","options":{}}'; because = 'unsupported schemaVersion' },
                 @{ json = '{not-json'; because = 'malformed JSON' },
                 @{ json = '{"schemaVersion":1,"apiUrl":"https://api.example.test"}'; because = 'missing required fields' },
+                @{ json = '{"schemaVersion":2}'; because = 'missing apiUrl' },
                 @{ json = '{"schemaVersion":1,"apiUrl":"https://api.example.test","classroomId":"r","enrollmentToken":"t","enrollmentTokenExpiresAt":"not-a-date"}'; because = 'invalid date' }
             )
 
@@ -113,6 +139,13 @@ Describe "Offline installer" {
                 $case.json | Set-Content -LiteralPath $configPath -Encoding UTF8
                 { Read-OpenPathOfflineConfig -Path $configPath } | Should -Throw -Because $case.because
             }
+        }
+
+        It "Normalizes enrollment PIN input and validates the unambiguous alphabet" {
+            ConvertTo-OpenPathNormalizedEnrollmentPin -Pin ' a7k9-3m2p ' | Should -Be 'A7K93M2P'
+            ConvertTo-OpenPathNormalizedEnrollmentPin -Pin 'A7K9 3M2P' | Should -Be 'A7K93M2P'
+            ConvertTo-OpenPathNormalizedEnrollmentPin -Pin 'A7K9-3M2I' | Should -Be ''
+            ConvertTo-OpenPathNormalizedEnrollmentPin -Pin 'A7K9-3M20' | Should -Be ''
         }
 
         It "Fails closed when the configuration file does not exist" {
@@ -444,14 +477,39 @@ Describe "Offline installer" {
             Read-OpenPathPendingEnrollmentState -OpenPathRoot (Join-Path $script:OfflineTestRoot 'empty-root') | Should -BeNullOrEmpty
         }
 
-        It "Detects expired pending state" {
+        It "Detects expired pending token and PIN state" {
             $expiredState = [PSCustomObject]@{ expiresAt = [System.DateTime]::UtcNow.AddMinutes(-5).ToString('yyyy-MM-ddTHH:mm:ss.fffffff') + 'Z' }
             $liveState = [PSCustomObject]@{ expiresAt = [System.DateTime]::UtcNow.AddHours(1).ToString('yyyy-MM-ddTHH:mm:ss.fffffff') + 'Z' }
             $jsonRoundTrippedExpiredState = (@{ expiresAt = $expiredState.expiresAt } | ConvertTo-Json -Compress | ConvertFrom-Json)
+            $expiredPinState = [PSCustomObject]@{ mode = 'pin'; savedAtUtc = [System.DateTime]::UtcNow.AddHours(-25).ToString('o') }
+            $livePinState = [PSCustomObject]@{ mode = 'pin'; savedAtUtc = [System.DateTime]::UtcNow.AddHours(-23).ToString('o') }
 
             Test-OpenPathPendingEnrollmentExpired -State $expiredState | Should -BeTrue
             Test-OpenPathPendingEnrollmentExpired -State $liveState | Should -BeFalse
             Test-OpenPathPendingEnrollmentExpired -State $jsonRoundTrippedExpiredState | Should -BeTrue
+            Test-OpenPathPendingEnrollmentExpired -State $expiredPinState | Should -BeTrue
+            Test-OpenPathPendingEnrollmentExpired -State $livePinState | Should -BeFalse
+        }
+
+        It "Saves deferred PIN state with DPAPI LocalMachine and ACL RestrictedRoot" -Skip:(($null -ne $IsWindows) -and (-not $IsWindows)) {
+            $openPathRoot = Join-Path $script:OfflineTestRoot 'pin-agent-root'
+            New-Item -ItemType Directory -Path (Join-Path $openPathRoot 'data') -Force | Out-Null
+            Mock Write-OpenPathLog { }
+
+            $statePath = Save-OpenPathPendingEnrollmentState `
+                -OpenPathRoot $openPathRoot `
+                -ApiUrl 'https://api.example.test' `
+                -Mode 'pin' `
+                -EnrollmentPin 'A7K9-3M2P'
+
+            $statePath | Should -BeLike '*.dpapi'
+            $rawBytes = [System.IO.File]::ReadAllBytes($statePath)
+            [System.Text.Encoding]::UTF8.GetString($rawBytes) | Should -Not -Match 'A7K9'
+            $state = Read-OpenPathPendingEnrollmentState -OpenPathRoot $openPathRoot
+            $state.mode | Should -Be 'pin'
+            $state.enrollmentPin | Should -Be 'A7K93M2P'
+            $state.apiUrl | Should -Be 'https://api.example.test'
+            $state.savedAtUtc | Should -Not -BeNullOrEmpty
         }
 
         It "Transitions expired state to an EXPIRED marker without secrets and logs re-installation guidance" -Skip:(($null -ne $IsWindows) -and (-not $IsWindows)) {
@@ -486,11 +544,23 @@ Describe "Offline installer" {
                 'Clear-OpenPathPendingEnrollmentState',
                 'Outcome = ''REGISTERED''',
                 'Unattended = $true',
-                'Quiet = $true'
+                'Quiet = $true',
+                'Invoke-OpenPathEnrollmentPinExchange',
+                'Write-OpenPathPendingEnrollmentExpiredMarker'
             )
 
             $retryBody | Should -Not -Match 'Write-OpenPathLog[^\r\n]*\$state\.enrollmentToken'
             $retryBody | Should -Not -Match 'Write-Host[^\r\n]*\$state\.enrollmentToken'
+            $retryBody | Should -Not -Match 'Write-OpenPathLog[^\r\n]*\$state\.enrollmentPin'
+            $retryBody | Should -Not -Match 'Write-Host[^\r\n]*\$state\.enrollmentPin'
+        }
+
+        It "Exchanges dialog keeps PIN out of logs and markers" {
+            $exchangeScript = Get-Content (Join-Path $PSScriptRoot ".." "offline-installer" "scripts" "Exchange-EnrollmentPin.ps1") -Raw
+            $exchangeScript | Should -Match 'Invoke-OpenPathEnrollmentPinExchange'
+            $exchangeScript | Should -Match 'Set-OpenPathCapabilityStorageAcl -Path \$ResultPath -Profile RestrictedRoot'
+            $exchangeScript | Should -Not -Match 'Write-Host[^\r\n]*\$pin'
+            $exchangeScript | Should -Not -Match 'Write-OpenPathLog[^\r\n]*\$pin'
         }
     }
 

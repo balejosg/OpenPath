@@ -753,13 +753,33 @@ export const productI18nCatalogs = {
     'enroll.modal.windowsNote':
       'Run PowerShell as Administrator. The installer registers the computer with a classroom token and configures daily silent agent updates.',
     'enroll.modal.windowsPowerShellAlternative': 'PowerShell alternative',
+    'enroll.modal.windowsStepInstallerTitle': 'Step 1 · Download the Windows installer (.exe)',
+    'enroll.modal.windowsStepInstallerNote':
+      'Reusable instance installer: it works for any classroom and does not expire.',
+    'enroll.modal.windowsStepPinTitle': 'Step 2 · Enter the temporary PIN for this classroom',
+    'enroll.modal.windowsStepPinNote':
+      'The PIN is valid for 2 hours, there is only one active PIN per classroom and it can be revoked at any time.',
     'enroll.modal.windowsInstaller.linkAction': 'Download Windows installer (.exe)',
     'enroll.modal.windowsInstaller.generating': 'Generating installer…',
     'enroll.modal.windowsInstaller.retryAction': 'Retry download',
     'enroll.modal.windowsInstaller.regenerateAction': 'Generate a new installer',
     'enroll.modal.windowsInstaller.error': 'Could not generate the installer.',
-    'enroll.modal.windowsInstaller.metadata':
-      'v{version} · SHA-256 {sha256}… · token expires {expiresAt}',
+    'enroll.modal.windowsInstaller.metadata': 'v{version} · SHA-256 {sha256}…',
+    'enroll.modal.windowsInstaller.reusable':
+      'Reusable · works for any classroom and does not expire',
+    'enroll.pin.title': 'Classroom temporary PIN',
+    'enroll.pin.loading': 'Loading PIN…',
+    'enroll.pin.notActive': 'No active PIN',
+    'enroll.pin.generate': 'Generate PIN',
+    'enroll.pin.generating': 'Generating…',
+    'enroll.pin.regenerate': 'Regenerate',
+    'enroll.pin.revoke': 'Revoke',
+    'enroll.pin.copy': 'Copy',
+    'enroll.pin.copied': 'Copied',
+    'enroll.pin.expiresIn': 'Expires in {remaining} ({time})',
+    'enroll.pin.instructions':
+      'Run the installer on each Windows computer and enter this PIN when prompted.',
+    'enroll.pin.error': 'Could not manage the classroom PIN.',
     'calendar.header.time': 'Time',
     'calendar.day.monday.short': 'Mon',
     'calendar.day.tuesday.short': 'Tue',
@@ -1600,13 +1620,33 @@ export const productI18nCatalogs = {
     'enroll.modal.windowsNote':
       'Ejecuta PowerShell como administrador. El instalador registra el equipo con un token de aula y configura actualizaciones silenciosas diarias del agente.',
     'enroll.modal.windowsPowerShellAlternative': 'Alternativa PowerShell',
+    'enroll.modal.windowsStepInstallerTitle': 'Paso 1 · Descarga el instalador de Windows (.exe)',
+    'enroll.modal.windowsStepInstallerNote':
+      'Instalador reutilizable de la instancia: sirve para cualquier aula y no caduca.',
+    'enroll.modal.windowsStepPinTitle': 'Paso 2 · Introduce el PIN temporal de esta aula',
+    'enroll.modal.windowsStepPinNote':
+      'El PIN es válido durante 2 horas, solo hay un PIN activo por aula y se puede revocar en cualquier momento.',
     'enroll.modal.windowsInstaller.linkAction': 'Descargar instalador de Windows (.exe)',
     'enroll.modal.windowsInstaller.generating': 'Generando instalador…',
     'enroll.modal.windowsInstaller.retryAction': 'Reintentar descarga',
     'enroll.modal.windowsInstaller.regenerateAction': 'Generar un instalador nuevo',
     'enroll.modal.windowsInstaller.error': 'No se pudo generar el instalador.',
-    'enroll.modal.windowsInstaller.metadata':
-      'v{version} · SHA-256 {sha256}… · el token caduca {expiresAt}',
+    'enroll.modal.windowsInstaller.metadata': 'v{version} · SHA-256 {sha256}…',
+    'enroll.modal.windowsInstaller.reusable':
+      'Reutilizable · sirve para cualquier aula y no caduca',
+    'enroll.pin.title': 'PIN temporal del aula',
+    'enroll.pin.loading': 'Cargando PIN…',
+    'enroll.pin.notActive': 'No hay PIN activo',
+    'enroll.pin.generate': 'Generar PIN',
+    'enroll.pin.generating': 'Generando…',
+    'enroll.pin.regenerate': 'Regenerar',
+    'enroll.pin.revoke': 'Revocar',
+    'enroll.pin.copy': 'Copiar',
+    'enroll.pin.copied': 'Copiado',
+    'enroll.pin.expiresIn': 'Caduca en {remaining} ({time})',
+    'enroll.pin.instructions':
+      'Ejecuta el instalador en cada equipo Windows e introduce este PIN cuando lo solicite.',
+    'enroll.pin.error': 'No se pudo gestionar el PIN del aula.',
     'calendar.header.time': 'Hora',
     'calendar.day.monday.short': 'Lun',
     'calendar.day.tuesday.short': 'Mar',

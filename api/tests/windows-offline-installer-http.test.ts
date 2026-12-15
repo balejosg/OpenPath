@@ -88,7 +88,7 @@ after(async () => {
 });
 
 void describe('OpenPath Windows offline installer HTTP capability', () => {
-  void test('generates a personalized executable and consumes its download once', async () => {
+  void test('generates one reusable instance executable and serves it repeatedly', async () => {
     const response = await harness.trpcMutate(
       'windowsOfflineInstaller.generate',
       { classroomId },
@@ -100,16 +100,30 @@ void describe('OpenPath Windows offline installer HTTP capability', () => {
         fileName: string;
         version: string;
         sha256: string;
-        tokenExpiresAt: string;
         downloadUrl: string;
         downloadExpiresAt: string;
+        reusable: boolean;
       };
     };
 
     assert.equal(payload.data.version, '4.1.0');
-    assert.match(payload.data.fileName, /\.exe$/u);
+    assert.equal(payload.data.fileName, 'OpenPath-Windows-Setup.exe');
+    assert.equal(payload.data.reusable, true);
+    assert.equal('tokenExpiresAt' in payload.data, false);
     assert.match(payload.data.sha256, /^[0-9a-f]{64}$/u);
     assert.match(payload.data.downloadUrl, /^https:\/\/openpath\.example\.test\/api\//u);
+
+    const secondGenerate = await harness.trpcMutate(
+      'windowsOfflineInstaller.generate',
+      { classroomId },
+      bearerAuth(adminToken)
+    );
+    assertStatus(secondGenerate, 200);
+    const secondPayload = (await parseTRPC(secondGenerate)) as {
+      data: { sha256: string; fileName: string; reusable: boolean };
+    };
+    assert.equal(secondPayload.data.sha256, payload.data.sha256);
+    assert.equal(secondPayload.data.reusable, true);
 
     const localDownloadUrl = payload.data.downloadUrl.replace(
       'https://openpath.example.test',
@@ -122,17 +136,17 @@ void describe('OpenPath Windows offline installer HTTP capability', () => {
     assert.equal(download.headers.get('content-type'), 'application/octet-stream');
 
     const replay = await fetch(localDownloadUrl);
-    assert.equal(replay.status, 410);
+    assert.equal(replay.status, 200);
+    assert.equal(digest(Buffer.from(await replay.arrayBuffer())), payload.data.sha256);
   });
 
-  void test('maps a missing classroom to a not-found tRPC error', async () => {
+  void test('allows admins to generate the reusable installer without a classroom id', async () => {
     const response = await harness.trpcMutate(
       'windowsOfflineInstaller.generate',
-      { classroomId: 'classroom-does-not-exist' },
+      {},
       bearerAuth(adminToken)
     );
-
-    assert.equal(response.status, 404);
+    assertStatus(response, 200);
   });
 
   void test('maps a teacher without classroom scope to a forbidden tRPC error', async () => {

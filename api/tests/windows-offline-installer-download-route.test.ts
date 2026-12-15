@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -10,6 +10,12 @@ import {
   DownloadReferenceError,
   type DownloadRefRecord,
 } from '../src/services/windows-offline-installer-download-refs.service.js';
+import {
+  computeReusableInstallerCacheKey,
+  createReusableWindowsOfflineDownloadReference,
+  reusableInstallerStorageFileName,
+} from '../src/lib/windows-offline-installer.js';
+import { getJwtSecret } from '../src/lib/auth-config.js';
 import {
   createWindowsOfflineInstallerDownloadHandler,
   type WindowsOfflineInstallerRouteDeps,
@@ -415,6 +421,80 @@ void describe('OpenPath Windows offline installer download route', () => {
       assert.equal(renewalCalls, 1);
       assert.equal(releaseCalls, 1);
     }
+  });
+
+  void test('serves reusable signed references repeatedly without deleting the cached artifact', async () => {
+    const secret = getJwtSecret();
+    const cacheKeyHash = computeReusableInstallerCacheKey({
+      templateVersion: '4.1.0',
+      templateCommit: 'c'.repeat(40),
+      apiUrl: 'https://openpath.example.test',
+    });
+    const storageFileName = reusableInstallerStorageFileName(cacheKeyHash);
+    const artifactPath = path.join(artifactsDir, storageFileName);
+    const reusableBytes = Buffer.from('reusable-instance-exe-bytes');
+    const reusableSha = createHash('sha256').update(reusableBytes).digest('hex');
+    await writeFile(artifactPath, reusableBytes);
+    await writeFile(
+      path.join(artifactsDir, `.${storageFileName}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        cacheKeyHash,
+        templateVersion: '4.1.0',
+        templateCommit: 'c'.repeat(40),
+        apiUrl: 'https://openpath.example.test',
+        fileName: 'OpenPath-Windows-Setup.exe',
+        version: '4.1.0',
+        sha256: reusableSha,
+        size: reusableBytes.length,
+      })
+    );
+    const referenceToken = createReusableWindowsOfflineDownloadReference({
+      cacheKeyHash,
+      expiresAt: new Date(Date.now() + 60_000),
+      secret,
+    });
+
+    let consumeCalls = 0;
+    await withRouteServer(
+      {
+        consumeAttempt: () => {
+          consumeCalls += 1;
+          return Promise.reject(new DownloadReferenceError('INVALID', 'must not be called'));
+        },
+        releaseAttempt: () => Promise.resolve(),
+        markConsumed: () => Promise.resolve(false),
+      },
+      (fileName) => path.join(artifactsDir, fileName),
+      async (url) => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const response = await fetch(
+            `${url}/api/windows-offline-installer/download?ref=${referenceToken}`
+          );
+          assert.equal(response.status, 200);
+          assert.deepEqual(Buffer.from(await response.arrayBuffer()), reusableBytes);
+          assert.equal(
+            response.headers.get('content-disposition'),
+            'attachment; filename="OpenPath-Windows-Setup.exe"'
+          );
+        }
+        const expired = createReusableWindowsOfflineDownloadReference({
+          cacheKeyHash,
+          expiresAt: new Date(Date.now() - 60_000),
+          secret,
+        });
+        const expiredResponse = await fetch(
+          `${url}/api/windows-offline-installer/download?ref=${expired}`
+        );
+        assert.equal(expiredResponse.status, 410);
+      },
+      {
+        // The route handler is created inside withRouteServer without a custom
+        // secret, so use the same process test secret fallback.
+      }
+    );
+    assert.equal(consumeCalls, 0);
+    assert.equal((await stat(artifactPath)).isFile(), true);
   });
 
   void test('does not leave a transfer active when marking completion fails', async () => {

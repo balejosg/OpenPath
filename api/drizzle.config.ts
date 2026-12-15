@@ -26,6 +26,7 @@ export default defineConfig({
     'tokens',
     'windows_offline_download_refs',
     'windows_offline_download_transfer_leases',
+    'classroom_enrollment_pins',
     'settings',
     'password_reset_tokens',
     'email_verification_tokens',

@@ -57,6 +57,29 @@ test('appended template executable exposes a valid discoverable trailer', async 
   assert.equal(parsed.config.classroomId, 'template-placeholder');
 });
 
+test('api serializer round trips a schemaVersion 2 reusable trailer', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'opws-roundtrip-v2-'));
+  const filePath = join(tempDir, 'reusable.exe');
+  writeFileSync(
+    filePath,
+    serialize({
+      schemaVersion: 2,
+      apiUrl: 'https://api.example.test',
+      options: {
+        approvedStudentBrowsers: ['Firefox'],
+        installFirefoxIfMissing: true,
+        enforceManagedBrowserBoundary: true,
+      },
+    })
+  );
+
+  const parsed = await parseFromFile(filePath);
+  assert.equal(parsed.config.schemaVersion, 2);
+  assert.equal(parsed.config.apiUrl, 'https://api.example.test');
+  assert.equal('classroomId' in parsed.config, false);
+  assert.equal('enrollmentToken' in parsed.config, false);
+});
+
 test('api serializer and the mjs placeholder writer agree on trailer geometry', () => {
   const fromApi = serialize({
     schemaVersion: 1,

@@ -4,3 +4,9 @@ export { ConfirmDialog, DangerConfirmDialog } from '../components/ui/ConfirmDial
 export { Input } from '../components/ui/Input';
 export { Modal } from '../components/ui/Modal';
 export { default as WindowsOfflineInstallerAction } from '../components/classrooms/WindowsOfflineInstallerAction';
+export { default as EnrollmentPinPanel } from '../components/classrooms/EnrollmentPinPanel';
+export type {
+  ClassroomEnrollmentPinState,
+  EnrollmentPinClient,
+  EnrollmentPinPanelProps,
+} from '../components/classrooms/EnrollmentPinPanel';
