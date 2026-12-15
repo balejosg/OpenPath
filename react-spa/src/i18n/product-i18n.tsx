@@ -459,6 +459,7 @@ export const productI18nCatalogs = {
     'rules.validation.domainConsecutiveDots': 'Domain cannot contain consecutive dots (..)',
     'rules.validation.domainInvalidFormat': 'Invalid domain format. Valid example: example.com',
     'rules.validation.domainLabelTooLong': 'Each domain label must be at most 63 characters',
+    'rules.validation.localhostSubdomain': 'Use the localhost rule instead of localhost subdomains',
     'rules.validation.subdomainTooShort': 'Subdomain is too short (minimum 4 characters)',
     'rules.validation.subdomainTooLong': 'Subdomain exceeds the allowed 253 characters',
     'rules.validation.subdomainConsecutiveDots': 'Subdomain cannot contain consecutive dots (..)',
@@ -1332,6 +1333,8 @@ export const productI18nCatalogs = {
       'Formato de dominio inválido. Ejemplo válido: example.com',
     'rules.validation.domainLabelTooLong':
       'Cada parte del dominio debe tener como máximo 63 caracteres',
+    'rules.validation.localhostSubdomain':
+      'Usa la regla localhost en lugar de subdominios de localhost',
     'rules.validation.subdomainTooShort': 'El subdominio es demasiado corto (mínimo 4 caracteres)',
     'rules.validation.subdomainTooLong': 'El subdominio excede los 253 caracteres permitidos',
     'rules.validation.subdomainConsecutiveDots':

@@ -206,6 +206,28 @@ describe('DomainRequestsDialogs', () => {
     ).toBeInTheDocument();
   });
 
+  it('approves a localhost request', () => {
+    const onApproveConfirm = vi.fn();
+    const localhostRequest = { ...request, domain: 'localhost' };
+
+    render(
+      <DomainRequestsDialogs
+        model={buildModel({
+          approveModal: { open: true, request: localhostRequest },
+          onApproveConfirm,
+        })}
+      />
+    );
+
+    expect(screen.getByText(/Approve access to localhost/i)).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Approve Request' })).getByRole('button', {
+        name: 'Confirm',
+      })
+    );
+    expect(onApproveConfirm).toHaveBeenCalled();
+  });
+
   it('confirms single approve and delete dialogs', () => {
     const onApproveConfirm = vi.fn();
     const onDeleteConfirm = vi.fn();

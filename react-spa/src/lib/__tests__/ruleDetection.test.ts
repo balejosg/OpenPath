@@ -144,6 +144,13 @@ describe('ruleDetection', () => {
     });
 
     describe('edge cases', () => {
+      it('detects localhost as a whitelist rule with high confidence', () => {
+        const result = detectRuleType('localhost');
+        expect(result.type).toBe('whitelist');
+        expect(result.cleanedValue).toBe('localhost');
+        expect(result.confidence).toBe('high');
+      });
+
       it('handles empty existing whitelist', () => {
         const result = detectRuleType('example.com', []);
         expect(result.type).toBe('whitelist');
@@ -296,6 +303,19 @@ describe('ruleDetection', () => {
       it('rejects numeric TLD', () => {
         const result = validateRuleValue('example.123', 'whitelist');
         expect(result.valid).toBe(false);
+      });
+
+      it('accepts localhost and rejects localhost subdomains with localized messages', () => {
+        expect(validateRuleValue('localhost', 'whitelist').valid).toBe(true);
+
+        const english = validateRuleValue('app.localhost', 'whitelist', 'en');
+        expect(english.valid).toBe(false);
+        expect(english.error).toContain('localhost');
+
+        const spanish = validateRuleValue('app.localhost', 'whitelist', 'es');
+        expect(spanish.valid).toBe(false);
+        expect(spanish.error).toContain('localhost');
+        expect(spanish.error).toContain('subdominios');
       });
     });
 

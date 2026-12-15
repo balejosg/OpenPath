@@ -150,6 +150,7 @@ const RULE_VALIDATION_MESSAGE_KEYS: Partial<Record<RuleValidationCode, ProductI1
   DOMAIN_CONSECUTIVE_DOTS: 'rules.validation.domainConsecutiveDots',
   DOMAIN_INVALID_FORMAT: 'rules.validation.domainInvalidFormat',
   DOMAIN_LABEL_TOO_LONG: 'rules.validation.domainLabelTooLong',
+  DOMAIN_LOCALHOST_SUBDOMAIN: 'rules.validation.localhostSubdomain',
   SUBDOMAIN_TOO_SHORT: 'rules.validation.subdomainTooShort',
   SUBDOMAIN_TOO_LONG: 'rules.validation.subdomainTooLong',
   SUBDOMAIN_CONSECUTIVE_DOTS: 'rules.validation.subdomainConsecutiveDots',

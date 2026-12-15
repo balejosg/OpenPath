@@ -4,6 +4,7 @@ import { RulesManager } from '../RulesManager';
 
 // Mock the hooks and components
 const mockBulkCreateRules = vi.fn().mockResolvedValue({ created: 5, total: 5 });
+const mockAddRule = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
 vi.mock('../../hooks/useRulesManager', () => ({
   useRulesManager: () => ({
@@ -37,7 +38,7 @@ vi.mock('../../hooks/useRulesManager', () => ({
     isAllSelected: false,
     hasSelection: false,
     // Actions
-    addRule: vi.fn().mockResolvedValue(true),
+    addRule: mockAddRule,
     deleteRule: vi.fn(),
     bulkDeleteRules: vi.fn().mockResolvedValue(undefined),
     bulkCreateRules: mockBulkCreateRules,
@@ -177,6 +178,24 @@ describe('RulesManager View', () => {
     render(<RulesManager {...defaultProps} />);
 
     expect(screen.getByText('google.com')).toBeInTheDocument();
+  });
+
+  it('adds localhost from the rules manager', async () => {
+    mockAddRule.mockClear();
+    render(<RulesManager {...defaultProps} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/add domain/i), {
+      target: { value: 'localhost' },
+    });
+
+    expect(screen.getByText(/Will be added as/i)).toBeInTheDocument();
+    const addButton = screen.getByRole('button', { name: /add/i });
+    expect(addButton).toBeEnabled();
+    fireEvent.click(addButton);
+
+    await waitFor(() => {
+      expect(mockAddRule).toHaveBeenCalledWith('localhost');
+    });
   });
 });
 
