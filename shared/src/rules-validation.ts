@@ -22,6 +22,7 @@ export type RuleValidationCode =
   | 'DOMAIN_CONSECUTIVE_DOTS'
   | 'DOMAIN_INVALID_FORMAT'
   | 'DOMAIN_LABEL_TOO_LONG'
+  | 'DOMAIN_LOCALHOST_SUBDOMAIN'
   | 'SUBDOMAIN_TOO_SHORT'
   | 'SUBDOMAIN_TOO_LONG'
   | 'SUBDOMAIN_CONSECUTIVE_DOTS'
@@ -132,11 +133,27 @@ function validateDomain(domain: string): RuleValidationResult {
   return { valid: true };
 }
 
+function isLocalhostSubdomain(value: string): boolean {
+  const normalized = value.toLowerCase();
+  return normalized === '*.localhost' || normalized.endsWith('.localhost');
+}
+
+function localhostSubdomainError(): RuleValidationResult {
+  return {
+    valid: false,
+    code: 'DOMAIN_LOCALHOST_SUBDOMAIN',
+    error: 'Use the localhost rule instead of localhost subdomains',
+  };
+}
+
 /**
  * Validate that a subdomain pattern is well-formed.
  * Accepts: domain.tld, sub.domain.tld, *.domain.tld
  */
 function validateSubdomain(value: string): RuleValidationResult {
+  if (isLocalhostSubdomain(value)) {
+    return localhostSubdomainError();
+  }
   if (value.length < 4) {
     return {
       valid: false,
@@ -306,6 +323,12 @@ export function validateRuleValue(value: string, type: RuleType): RuleValidation
 
   switch (type) {
     case 'whitelist':
+      if (isLocalhostSubdomain(cleaned)) {
+        return localhostSubdomainError();
+      }
+      if (cleaned === 'localhost') {
+        return { valid: true };
+      }
       return validateDomain(cleaned);
     case 'blocked_subdomain':
       return validateSubdomain(cleaned);

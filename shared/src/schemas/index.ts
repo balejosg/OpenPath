@@ -396,13 +396,17 @@ export const DomainSchema = z
   .string()
   .min(4, 'Domain too short')
   .max(253, 'Domain exceeds maximum length of 253 characters')
-  .regex(DOMAIN_REGEX, 'Invalid domain format')
+  .refine((domain) => domain === 'localhost' || DOMAIN_REGEX.test(domain), 'Invalid domain format')
   .refine((domain) => !domain.includes('..'), 'Domain cannot contain consecutive dots')
   .refine((domain) => {
     // Validate each label length (max 63 chars)
     const labels = domain.replace(/^\*\./, '').split('.');
     return labels.every((label) => label.length <= 63);
-  }, 'Each domain label must be 63 characters or less');
+  }, 'Each domain label must be 63 characters or less')
+  .refine((domain) => {
+    const normalized = domain.toLowerCase();
+    return normalized !== '*.localhost' && !normalized.endsWith('.localhost');
+  }, 'Use the localhost rule instead of localhost subdomains');
 
 export const CreateRequestDTO = z
   .object({

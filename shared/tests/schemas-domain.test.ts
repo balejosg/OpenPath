@@ -49,6 +49,19 @@ describe('DomainSchema', () => {
     const maxLabel = `${'a'.repeat(63)}.com`;
     assert.doesNotThrow(() => DomainSchema.parse(maxLabel));
   });
+
+  it('accepts localhost and rejects other single-label names', () => {
+    assert.doesNotThrow(() => DomainSchema.parse('localhost'));
+    for (const domain of ['intranet', 'router', 'printer']) {
+      assert.throws(() => DomainSchema.parse(domain), `Should reject: ${domain}`);
+    }
+  });
+
+  it('rejects localhost subdomains and wildcard localhost', () => {
+    for (const domain of ['app.localhost', '*.localhost', '*.x.localhost']) {
+      assert.throws(() => DomainSchema.parse(domain), `Should reject: ${domain}`);
+    }
+  });
 });
 
 const domainRequestBase = {

@@ -267,6 +267,45 @@ describe('validateRuleValue - edge cases', () => {
     const result = validateRuleValue('example.museum', 'whitelist');
     assert.strictEqual(result.valid, true);
   });
+
+  it('accepts the exact localhost whitelist rule after cleaning', () => {
+    for (const value of ['localhost', 'LOCALHOST', 'http://localhost/', '  LOCALHOST  ']) {
+      const result = validateRuleValue(value, 'whitelist');
+      assert.strictEqual(result.valid, true, `Expected "${value}" to be valid`);
+    }
+  });
+
+  it('rejects localhost for non-whitelist rule types', () => {
+    for (const type of ['blocked_subdomain', 'blocked_path', 'allowed_path'] as const) {
+      assert.strictEqual(
+        validateRuleValue('localhost', type).valid,
+        false,
+        `Expected localhost to be invalid for ${type}`
+      );
+    }
+    assert.strictEqual(validateRuleValue('localhost/x', 'blocked_path').valid, false);
+    assert.strictEqual(validateRuleValue('localhost/x', 'allowed_path').valid, false);
+  });
+
+  it('rejects other single-label names in whitelist rules', () => {
+    for (const value of ['intranet', 'router', 'printer']) {
+      assert.strictEqual(validateRuleValue(value, 'whitelist').valid, false);
+    }
+  });
+
+  it('rejects localhost subdomains with DOMAIN_LOCALHOST_SUBDOMAIN', () => {
+    for (const type of ['whitelist', 'blocked_subdomain'] as const) {
+      for (const value of ['app.localhost', '*.localhost', '*.x.localhost', 'deep.x.localhost']) {
+        const result = validateRuleValue(value, type);
+        assert.strictEqual(result.valid, false, `Expected "${value}" (${type}) to be invalid`);
+        assert.strictEqual(
+          result.code,
+          'DOMAIN_LOCALHOST_SUBDOMAIN',
+          `Expected DOMAIN_LOCALHOST_SUBDOMAIN for "${value}" (${type})`
+        );
+      }
+    }
+  });
 });
 
 // =============================================================================
