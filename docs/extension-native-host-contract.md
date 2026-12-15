@@ -248,6 +248,49 @@ logical hard limit. Neither timeout creates a blocked verdict.
 
 ---
 
+---
+
+## Whitelist rule semantics: `localhost` (loopback class)
+
+The exact whitelist rule `localhost` governs access to the local machine. It is
+the only accepted name for the loopback class: other single-label names
+(`intranet`, `router`, `printer`) are rejected, and `app.localhost`, `*.localhost`
+and any nested wildcard localhost form are rejected with
+`DOMAIN_LOCALHOST_SUBDOMAIN` in the panel/API.
+
+The loopback class is defined identically in the native hosts and the extension:
+
+- host names: `localhost` and `*.localhost`;
+- IPv4: `127.0.0.0/8` and `0.0.0.0`;
+- IPv6 (classified by the extension, which receives bracketed `URL.hostname`
+  values): `::1`, `::`, `::ffff:127.0.0.0/104` and `::ffff:0.0.0.0`.
+
+Policy decision order is: unknown snapshot -> disabled policy (`policy-inactive`)
+-> `protected-infrastructure` -> loopback rule -> blocked-subdomain ->
+whitelist-domain -> runtime dependency -> captive portal -> default deny. A
+loopback-class host therefore never overrides protected infrastructure. With the
+`localhost` rule it resolves to `allowed` / `loopback`; without it, it resolves to
+`blocked` / `loopback-not-allowed`. Neither verdict performs DNS resolution or
+runs the whitelist CLI.
+
+The rule itself has no DNS, Acrylic or firewall effect: it is preserved in the
+downloaded/local `whitelist.txt` and the native-host mirror so the native hosts
+can consult it, but Acrylic and dnsmasq omit it from forward rules, affinity
+masks and ipsets.
+
+The extension asks the native host `check(['localhost'])` and caches that verdict
+per `policy_version` (refreshing at startup, every 60 s as a fallback, on policy
+version changes and after successful `update-whitelist` flows). A missing native
+verdict fails open. With a `blocked` verdict, `webRequest.onBeforeRequest`
+redirects `main_frame` loopback requests to the blocked screen with
+`LOOPBACK_NOT_ALLOWED:<host>` and cancels every other request type for the whole
+loopback class; requests whose document/origin is the extension itself are never
+blocked. Requests from the blocked screen for any loopback host are canonicalized
+to `localhost` before submission while the original host URL is kept for restoring
+the page after approval.
+
+---
+
 ## Internal extension messages (not native host)
 
 The following message types travel between extension pages (blocked-page / popup) and the
