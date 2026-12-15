@@ -5,6 +5,21 @@ if (-not (Get-Command -Name 'Get-OpenPathWhitelistSectionsFromLines' -ErrorActio
     }
 }
 
+function Test-OpenPathWhitelistPolicyRule {
+    <#
+    .SYNOPSIS
+        True for whitelist policy tokens that govern local access without DNS or firewall effects.
+    #>
+    param([AllowNull()][string]$Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return $false
+    }
+
+    $normalized = $Value.Trim().TrimEnd('.').ToLowerInvariant()
+    return ($normalized -eq 'localhost')
+}
+
 function Get-ValidWhitelistDomainsFromFile {
     <#
     .SYNOPSIS
@@ -22,7 +37,7 @@ function Get-ValidWhitelistDomainsFromFile {
     return @(
         @($sections.Whitelist) |
             ForEach-Object { $_.Trim() } |
-            Where-Object { Test-OpenPathDomainFormat -Domain $_ }
+            Where-Object { (Test-OpenPathDomainFormat -Domain $_) -or (Test-OpenPathWhitelistPolicyRule -Value $_) }
     )
 }
 

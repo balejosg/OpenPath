@@ -89,7 +89,8 @@ function Get-OpenPathFromUrl {
             $normalizedDomain = ([string]$domain).Trim().Trim('.')
             if (-not $normalizedDomain) { continue }
 
-            if ((Test-OpenPathDomainFormat -Domain $normalizedDomain) -and $whitelistSeen.Add($normalizedDomain)) {
+            $isValidWhitelistEntry = (Test-OpenPathDomainFormat -Domain $normalizedDomain) -or (Test-OpenPathWhitelistPolicyRule -Value $normalizedDomain)
+            if ($isValidWhitelistEntry -and $whitelistSeen.Add($normalizedDomain)) {
                 $effectiveWhitelist.Add($normalizedDomain) | Out-Null
             }
         }
@@ -147,7 +148,7 @@ function Get-OpenPathFromUrl {
 
     Write-OpenPathLog "Parsed: $($result.Whitelist.Count) whitelisted, $($result.BlockedSubdomains.Count) blocked subdomains, $($result.BlockedPaths.Count) blocked paths, disabled=$($result.IsDisabled)"
 
-    $validDomains = $result.Whitelist | Where-Object { Test-OpenPathDomainFormat -Domain $_ }
+    $validDomains = $result.Whitelist | Where-Object { (Test-OpenPathDomainFormat -Domain $_) -or (Test-OpenPathWhitelistPolicyRule -Value $_) }
     $minRequiredDomains = 1
     if ($validDomains.Count -lt $minRequiredDomains) {
         Write-OpenPathLog "Downloaded whitelist appears invalid ($($validDomains.Count) valid domains, minimum $minRequiredDomains required)" -Level ERROR

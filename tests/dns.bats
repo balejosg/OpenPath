@@ -828,6 +828,30 @@ PY
     grep -q "server=/test.com/8.8.8.8" "$DNSMASQ_CONF"
 }
 
+@test "generate_dnsmasq_config does not emit DNS or ipset entries for the localhost rule" {
+    export DNSMASQ_CONF="$TEST_TMP_DIR/dnsmasq.d/url-whitelist.conf"
+    export PRIMARY_DNS="8.8.8.8"
+    export VERSION="3.5"
+    export LOG_FILE="$TEST_TMP_DIR/openpath.log"
+
+    mkdir -p "$(dirname "$DNSMASQ_CONF")"
+
+    log() { echo "$1"; }
+    export -f log
+
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/dns.sh"
+
+    WHITELIST_DOMAINS=("localhost")
+    BLOCKED_SUBDOMAINS=()
+    BLOCKED_PATHS=()
+
+    generate_dnsmasq_config
+
+    ! grep -q "server=/localhost/" "$DNSMASQ_CONF"
+    ! grep -q "ipset=/localhost/" "$DNSMASQ_CONF"
+}
+
 @test "generate_dnsmasq_config emits ipset= allow directives for whitelist and captive probes" {
     export DNSMASQ_CONF="$TEST_TMP_DIR/dnsmasq.d/url-whitelist.conf"
     export PRIMARY_DNS="8.8.8.8"

@@ -201,7 +201,7 @@ function New-AcrylicHostsDefinition {
         [pscustomobject]$DnsSettings = (Get-OpenPathDnsSettings)
     )
 
-    $effectiveWhitelistedDomains = @($WhitelistedDomains)
+    $effectiveWhitelistedDomains = @($WhitelistedDomains | Where-Object { $_ -and (Test-OpenPathDomainFormat -Domain ([string]$_).Trim()) })
     $originalWhitelistedDomainCount = $effectiveWhitelistedDomains.Count
     $wasTruncated = $false
     if ($effectiveWhitelistedDomains.Count -gt $DnsSettings.MaxDomains) {

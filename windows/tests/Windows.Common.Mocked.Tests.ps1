@@ -174,6 +174,21 @@ Describe "Common Module - Mocked Tests" {
             $result.ImplicitDomains | Should -Not -Contain "domain1.com"
         }
 
+        It "Preserves the localhost policy rule when protected domains are injected" {
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{
+                    StatusCode = 200
+                    Content    = "## WHITELIST`nlocalhost"
+                    ETag       = $null
+                }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url "http://test.example.com/whitelist.txt"
+            $result.IsDisabled | Should -BeFalse
+            $result.Whitelist | Should -Contain "localhost"
+            $result.Whitelist | Should -Contain "github.com"
+        }
+
         It "Falls back to protected domains when whitelist has insufficient valid domains" {
             Mock Invoke-OpenPathHttpGetText {
                 [PSCustomObject]@{ StatusCode = 200; Content = "not-a-domain"; ETag = $null }
@@ -980,6 +995,41 @@ download.mozilla.org/firefox/releases
                 (Get-Content -LiteralPath $targetWhitelistPath -Raw) | Should -Match '# DESACTIVADO'
                 Should -Invoke Update-AcrylicHost -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Restore-OpenPathProtectedMode -ModuleName Common -Times 0 -Exactly
+            }
+            finally {
+                Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Restores a checkpoint whose only whitelist rule is localhost" {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-checkpoint-localhost-" + [Guid]::NewGuid().ToString())
+            $checkpointDir = Join-Path $tempDir 'checkpoint-001'
+            $checkpointWhitelistPath = Join-Path $checkpointDir 'whitelist.txt'
+            $targetWhitelistPath = Join-Path $tempDir 'whitelist.txt'
+
+            try {
+                New-Item -ItemType Directory -Path $checkpointDir -Force | Out-Null
+                @('## WHITELIST', 'localhost') | Set-Content $checkpointWhitelistPath -Encoding UTF8
+
+                Mock Get-OpenPathLatestCheckpoint {
+                    [PSCustomObject]@{
+                        Path = $checkpointDir
+                        WhitelistPath = $checkpointWhitelistPath
+                        Metadata = $null
+                    }
+                } -ModuleName Common
+                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Restart-AcrylicService { $true } -ModuleName Common
+                Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
+                Mock Set-OpenPathFirewall { $true } -ModuleName Common
+                Mock Set-LocalDNS { } -ModuleName Common
+                Mock Enable-OpenPathFirewall { $true } -ModuleName Common
+
+                $result = Restore-OpenPathLatestCheckpoint -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) -WhitelistPath $targetWhitelistPath
+
+                $result.Success | Should -BeTrue
+                $result.DomainCount | Should -Be 1
+                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
             }
             finally {
                 Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue

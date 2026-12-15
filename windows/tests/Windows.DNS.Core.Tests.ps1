@@ -1192,6 +1192,26 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
+        It "Keeps the localhost policy rule out of Acrylic hosts and the affinity mask" {
+            InModuleScope DNS {
+                $definition = New-AcrylicHostsDefinition `
+                    -WhitelistedDomains @('example.com', 'localhost') `
+                    -DnsSettings ([PSCustomObject]@{
+                        PrimaryDNS = '1.1.1.1'
+                        SecondaryDNS = '1.0.0.1'
+                        MaxDomains = 10
+                    })
+
+                $content = ConvertTo-AcrylicHostsContent -Definition $definition
+
+                $content | Should -Match '(?m)^FW example\.com$'
+                $content | Should -Not -Match '(?m)^FW localhost$'
+                $content | Should -Not -Match '(?m)^FW >localhost$'
+                $definition.EffectiveWhitelistedDomains | Should -Not -Contain 'localhost'
+                $definition.DomainAffinityMask | Should -Not -Match '(?:^|;)localhost(?:;|$)'
+            }
+        }
+
         It "Renders Microsoft system domains as essential FW rules" {
             InModuleScope DNS {
                 $definition = New-AcrylicHostsDefinition `

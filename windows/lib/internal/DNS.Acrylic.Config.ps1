@@ -245,9 +245,10 @@ function Set-AcrylicConfiguration {
             @($group.Domains)
         }
     )
+    $effectiveWhitelistedDomains = @($WhitelistedDomains | Where-Object { $_ -and (Test-OpenPathDomainFormat -Domain ([string]$_).Trim()) })
     $affinityMaskEntries = @(
         Get-AcrylicAffinityMaskEntries -Domains $essentialForwardDomains
-        Get-AcrylicAffinityMaskEntries -Domains $WhitelistedDomains -BlockedSubdomains $BlockedSubdomains
+        Get-AcrylicAffinityMaskEntries -Domains $effectiveWhitelistedDomains -BlockedSubdomains $BlockedSubdomains
         Get-AcrylicExactAffinityMaskEntries -Domains (Get-AcrylicAllowedRuntimeDependencyDomains -Domains $RuntimeDependencyDomains -BlockedSubdomains $BlockedSubdomains)
         Get-AcrylicExactAffinityMaskEntries -Domains $CaptivePortalDomains
     ) | Select-Object -Unique
