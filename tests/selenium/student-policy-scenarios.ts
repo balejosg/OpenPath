@@ -677,6 +677,9 @@ export function buildBaselineWhitelistHosts(
     scenario.fixtures.cdnPortal,
     scenario.fixtures.site,
     scenario.fixtures.apiSite,
+    // Browser control-plane pages may be opened on 127.0.0.1/localhost; the
+    // extension blocks the whole loopback class unless the localhost rule exists.
+    'localhost',
   ];
 
   const apiHostname = new URL(scenario.apiUrl).hostname;

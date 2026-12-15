@@ -872,6 +872,8 @@ test('student policy baseline whitelists the native API hostname when it is poli
 
   assert.ok(baseline.restricted.includes('host.docker.internal'));
   assert.ok(baseline.alternate.includes('host.docker.internal'));
+  assert.ok(baseline.restricted.includes('localhost'));
+  assert.ok(baseline.alternate.includes('localhost'));
 });
 
 test('student policy baseline ignores literal API addresses that cannot be DNS whitelist rules', () => {
@@ -889,6 +891,8 @@ test('student policy baseline ignores literal API addresses that cannot be DNS w
 
   assert.ok(!baseline.restricted.includes('127.0.0.1'));
   assert.ok(!baseline.alternate.includes('127.0.0.1'));
+  assert.ok(baseline.restricted.includes('localhost'));
+  assert.ok(baseline.alternate.includes('localhost'));
 });
 
 test('openAndExpectBlocked treats navigation timeout as blocked navigation', async () => {

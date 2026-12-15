@@ -611,6 +611,9 @@ hosts = [
     scenario['fixtures']['site'],
     scenario['fixtures']['apiSite'],
     'host.docker.internal',
+    # The browser fast-fail probe opens its control page on 127.0.0.1; the
+    # extension requires the localhost rule for the whole loopback class.
+    'localhost',
 ]
 
 seen = set()
