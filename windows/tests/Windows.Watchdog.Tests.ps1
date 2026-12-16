@@ -4565,6 +4565,9 @@ Describe "Watchdog checks the egress floor invariant outside the protected-mode 
             ConvertTo-Json | Set-Content -LiteralPath $script:invariantGateLatch -Encoding UTF8
         function Get-OpenPathWatchdogTaskHealth { param($OpenPathRoot) [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
         function global:Get-OpenPathWhitelistSectionsFromFile { param($Path) throw 'whitelist unreadable' }
+        # The latch cause must still hold: never depend on whether this machine
+        # really has an OpenPath-Restricted group (a CI runner may).
+        function global:Resolve-OpenPathEgressFloorRestrictedSid { throw 'OpenPath-Restricted group could not be resolved' }
         function Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks { param($Config, $PortalModeActive, $CaptiveState) [pscustomobject]@{ Issues = @(); ReasonCodes = @() } }
         function global:Get-Service { param($DisplayName, $ErrorAction) return $null }
         function New-OpenPathWatchdogProtectedModeRepairPlan { param($PolicyState, $AcrylicServiceRunning, $AcrylicServiceAutoStart, $DnsResolutionHealthy, $DnsSinkholeHealthy, $FirewallActive, $LocalDnsConfigured, $AffectedLocalDnsAdapterNames, $BridgeFiltersDetected, $AffectedBridgeFilterAdapterNames) [pscustomobject]@{ Actions = @(); Issues = @(); RecoveryEligibleIssues = @() } }
@@ -4585,6 +4588,7 @@ Describe "Watchdog checks the egress floor invariant outside the protected-mode 
 
     AfterEach {
         Remove-Item Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathWhitelistSectionsFromFile -ErrorAction SilentlyContinue
+        Remove-Item Function:\Resolve-OpenPathEgressFloorRestrictedSid -ErrorAction SilentlyContinue
         Remove-Item Function:\Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks, Function:\Get-Service -ErrorAction SilentlyContinue
         Remove-Item Function:\New-OpenPathWatchdogProtectedModeRepairPlan, Function:\Invoke-OpenPathEndpointStateRepairPlan -ErrorAction SilentlyContinue
         Remove-Item Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue

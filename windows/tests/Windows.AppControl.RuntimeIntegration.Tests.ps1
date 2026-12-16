@@ -17,6 +17,14 @@ Describe 'AppControl public runtime integration' {
         if (-not (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue)) { function global:Get-AppLockerFileInformation { param($Packages, $Path, $ErrorAction); [pscustomobject]@{ AppX = $true; Publisher = [pscustomobject]@{ PublisherName = 'CN=Runtime'; ProductName = 'Runtime'; BinaryName = '*' } } } }
         if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
         if (-not (Get-Command Set-Service -ErrorAction SilentlyContinue)) { function global:Set-Service { param($Name, $StartupType, $ErrorAction) } }
+        # Present on every platform so the restricted-group branch of the public
+        # mutation always runs and must be mocked: on a real Windows runner it would
+        # otherwise create OpenPath-Restricted and enroll the machine's local users.
+        if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) { function global:Get-LocalGroup { param($Name, $ErrorAction) } }
+    }
+
+    BeforeEach {
+        Mock Sync-OpenPathRestrictedGroup { $true } -ModuleName AppControl
     }
 
     It 'fails closed before Set-AppLockerPolicy when strict installed intent is absent' {
@@ -68,6 +76,7 @@ Describe 'AppControl public runtime integration' {
             Should -Invoke Get-OpenPathWindowsRuntimeBaseline -Times 1 -Exactly
             Should -Invoke Invoke-OpenPathAppLockerPackageEvaluation -Times 1 -Exactly
             Should -Invoke Set-AppLockerPolicy -Times 1 -Exactly
+            Should -Invoke Sync-OpenPathRestrictedGroup -Times 1 -Exactly
             $stateFile = Get-ChildItem -LiteralPath (Join-Path $TestDrive 'data/appcontrol-transactions') -Filter state.json -File -Recurse | Select-Object -First 1
             $state = Get-Content -LiteralPath $stateFile.FullName -Raw | ConvertFrom-Json
             $state.State | Should -Be 'committed'
