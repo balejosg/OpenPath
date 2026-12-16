@@ -97,13 +97,14 @@ From the shared workspace the same lanes are `../scripts/validate-hypothesis.sh 
 
 ## Repo Map
 
-- `linux/`: Bash endpoint agent (`dnsmasq`, firewall rules, systemd, browser policy helpers)
-- `windows/`: PowerShell endpoint agent (Acrylic DNS Proxy, Windows Firewall, Task Scheduler, browser rollout)
-- `api/`: Express + tRPC service with PostgreSQL/Drizzle
+- `linux/`: Bash endpoint agent (`dnsmasq`, firewall rules, systemd, browser policy helpers); instructions: [`linux/AGENTS.md`](linux/AGENTS.md)
+- `windows/`: PowerShell endpoint agent (Acrylic DNS Proxy, Windows Firewall, Task Scheduler, browser rollout); module map and required checks: [`windows/AGENTS.md`](windows/AGENTS.md)
+- `api/`: Express + tRPC service with PostgreSQL/Drizzle; instructions: [`api/AGENTS.md`](api/AGENTS.md)
 - `dashboard/`: REST compatibility proxy over API tRPC routes
 - `react-spa/`: React SPA and Playwright/Vitest coverage
 - `shared/`: shared Zod schemas, helpers, and contract types
-- `firefox-extension/`: browser extension and release artifact tooling
+- `domain-db/`: `@openpath/domain-db` workspace package owning the canonical Drizzle schema, injectable `DbExecutor` persistence primitives, and pure schedule-clock math; no process config, pool, or HTTP concerns (ADR 0012). Test with `npm test --workspace=@openpath/domain-db`.
+- `firefox-extension/`: browser extension and release artifact tooling; instructions: [`firefox-extension/AGENTS.md`](firefox-extension/AGENTS.md)
 
 Start with:
 
@@ -132,6 +133,9 @@ Script names here do NOT mean the same thing as in downstream wrapper repositori
 - `test:repo-test-files`: enforces that every source file has a test file. Run after adding or removing source files.
 - `docker:manifests` / `docker:manifests:check`: write / verify the `package.docker.json` manifests. Run after changing workspace deps or versions.
 - `check:ps-culture`: flags unsafe `[DateTime]::Parse` calls. Run after editing any `.ps1` file.
+- `contract:constants:check`: verifies generated contract constants match `shared/contracts/whitelist-format.contract.json`; run `contract:constants` to resync.
+- `windows:recovery-core:check`: verifies the embedded recovery core regions in `windows/scripts/Recover-OpenPathAgentUpdate.ps1` match their sources; run `windows:recovery-core` to resync.
+- `ops:change-brief`: prints the minimum verification path and context files for the current diff (`../scripts/change-brief.mjs --workspace .. --repo openpath`).
 - `lint:shell`: shellcheck at warning severity. Run after editing any Bash script.
 - `security:files`, `security:secrets`, `security:audit`: sensitive file patterns, secretlint, and `npm audit` failing on critical vulnerabilities. Run the relevant one after adding config or credential-adjacent files, or changing dependencies.
 - `size:check`: bundle size limit; silently skipped unless `react-spa/dist` is built.
@@ -145,7 +149,7 @@ Before renaming files or functions, check [`docs/contract-tests.md`](docs/contra
 
 Use the smallest relevant test surface first.
 
-- Per workspace: `npm test --workspace=@openpath/<name>` for `api`, `dashboard`, `react-spa`, `shared` and `firefox-extension`.
+- Per workspace: `npm test --workspace=@openpath/<name>` for `api`, `dashboard`, `react-spa`, `shared`, `domain-db` and `firefox-extension`.
 - API: `npm test` runs the fast DB-free unit suite (what CI unit lanes, turbo, and pre-push run); `npm run test:smoke:db --workspace=@openpath/api` runs the PostgreSQL-backed HTTP/DB smoke suite; `npm run test:all --workspace=@openpath/api` runs every suite plus uncovered top-level test files. Focused, same workspace: `test:auth`, `test:setup`, `test:e2e`, `test:security`.
 - React SPA e2e: `npm run test:e2e:smoke`, then `npm run test:e2e`.
 - Linux agent contracts: `cd tests && bats *.bats`, `npm run test:installer:linux`, `npm run test:installer:apt`, `npm run test:student-policy:linux`.
