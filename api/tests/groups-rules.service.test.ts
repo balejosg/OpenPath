@@ -125,6 +125,64 @@ await describe('groups rules service', async () => {
     assert.deepEqual(createdRules, [{ type: 'whitelist', value: 'localhost' }]);
   });
 
+  await test('accepts and persists the file:// whitelist rule canonically', async () => {
+    for (const inputValue of ['file://', 'FILE:///', ' file:// ']) {
+      const createdRules: { type: string; value: string }[] = [];
+
+      const result = await createRule(
+        {
+          groupId: 'group-1',
+          type: 'whitelist',
+          value: inputValue,
+        },
+        {
+          bulkDeleteRules: () => Promise.resolve(0),
+          createRule: (_groupId, type, value) => {
+            createdRules.push({ type, value });
+            return Promise.resolve({ success: true, id: 'rule-file' });
+          },
+          deleteRule: () => Promise.resolve(false),
+          getGroupById: () => Promise.resolve(createGroup()),
+          getRuleById: () => Promise.resolve(null),
+          getRulesByIds: () => Promise.resolve([]),
+          publishWhitelistChanged: () => undefined,
+          withTransaction: runWithFakeTx,
+        }
+      );
+
+      assert.deepEqual(result, { ok: true, data: { id: 'rule-file' } }, inputValue);
+      assert.deepEqual(createdRules, [{ type: 'whitelist', value: 'file://' }], inputValue);
+    }
+  });
+
+  await test('rejects file:// paths and file:// in non-whitelist types', async () => {
+    for (const input of [
+      { type: 'whitelist', value: 'file:///C:/aula/' },
+      { type: 'blocked_subdomain', value: 'file://' },
+      { type: 'blocked_path', value: 'file://' },
+      { type: 'allowed_path', value: 'file://' },
+    ]) {
+      const result = await createRule(
+        {
+          groupId: 'group-1',
+          type: input.type as 'whitelist',
+          value: input.value,
+        },
+        {
+          bulkDeleteRules: () => Promise.resolve(0),
+          createRule: () => Promise.resolve({ success: true, id: 'unexpected' }),
+          deleteRule: () => Promise.resolve(false),
+          getGroupById: () => Promise.resolve(createGroup()),
+          getRuleById: () => Promise.resolve(null),
+          getRulesByIds: () => Promise.resolve([]),
+          publishWhitelistChanged: () => undefined,
+          withTransaction: runWithFakeTx,
+        }
+      );
+      assert.equal(result.ok, false, `${input.type} ${input.value}`);
+    }
+  });
+
   await test('rejects invalid rule values before touching storage', async () => {
     const result = await createRule(
       {

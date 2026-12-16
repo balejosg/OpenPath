@@ -144,6 +144,9 @@ export const CC_SLDS = new Set([
  * getRootDomain('facebook.com/gaming') // 'facebook.com'
  */
 export const getRootDomain = (value: string): string => {
+  if (value.trim().toLowerCase() === 'file://') {
+    return 'file://';
+  }
   try {
     // Remove protocol and www prefix
     let domain = value.replace(/^(https?:\/\/)?(www\.)?/, '');

@@ -306,6 +306,32 @@ describe('validateRuleValue - edge cases', () => {
       }
     }
   });
+
+  it('canonicalizes file:// variants in cleanRuleValue and accepts them for whitelist', () => {
+    for (const value of ['file:', 'file:/', 'file://', 'file:///', 'FILE://', ' file:// ']) {
+      assert.strictEqual(cleanRuleValue(value), 'file://', value);
+      const result = validateRuleValue(value, 'whitelist');
+      assert.strictEqual(result.valid, true, value);
+    }
+  });
+
+  it('rejects file:// paths with LOCAL_CONTENT_PATH and file:// in non-whitelist types', () => {
+    for (const value of ['file:///C:/aula/', 'file://servidor/x', 'FILE:///C:/aula/']) {
+      const result = validateRuleValue(value, 'whitelist');
+      assert.strictEqual(result.valid, false, value);
+      assert.strictEqual(result.code, 'LOCAL_CONTENT_PATH', value);
+    }
+    for (const type of ['blocked_subdomain', 'blocked_path', 'allowed_path'] as const) {
+      assert.strictEqual(validateRuleValue('file://', type).valid, false, type);
+    }
+    assert.strictEqual(validateRuleValue('file://', 'blocked_subdomain').valid, false);
+  });
+
+  it('keeps existing http(s) cleaning unchanged alongside file://', () => {
+    assert.strictEqual(cleanRuleValue('http://Example.COM/'), 'example.com');
+    assert.strictEqual(cleanRuleValue('https://example.com/path', true), 'example.com/path');
+    assert.strictEqual(cleanRuleValue('*://example.com/'), 'example.com');
+  });
 });
 
 // =============================================================================

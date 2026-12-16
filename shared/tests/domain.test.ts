@@ -108,6 +108,11 @@ describe('getRootDomain', () => {
       assert.strictEqual(getRootDomain('localhost'), 'localhost');
     });
 
+    it('should keep the file:// rule as its own root', () => {
+      assert.strictEqual(getRootDomain('file://'), 'file://');
+      assert.strictEqual(getRootDomain('FILE://'), 'file://');
+    });
+
     it('should handle empty string', () => {
       assert.strictEqual(getRootDomain(''), '');
     });

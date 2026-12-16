@@ -31,7 +31,8 @@ export type RuleValidationCode =
   | 'PATH_MISSING_SLASH'
   | 'PATH_INVALID_DOMAIN'
   | 'PATH_EMPTY'
-  | 'PATH_INVALID_CHARS';
+  | 'PATH_INVALID_CHARS'
+  | 'LOCAL_CONTENT_PATH';
 
 /** Result of validating a rule value. */
 export interface RuleValidationResult {
@@ -74,8 +75,11 @@ export function cleanRuleValue(value: string, preservePath = false): string {
   cleaned = cleaned.replace(/^https?:\/\//, '');
   cleaned = cleaned.replace(/^\*:\/\//, '');
 
+  // Canonicalize the local-content rule before trailing-slash cleanup.
+  cleaned = cleaned.replace(/^file:\/{0,3}$/, 'file://');
+
   // Remove trailing slash if it's just a domain (no path content after /)
-  if (!preservePath) {
+  if (!preservePath && cleaned !== 'file://') {
     cleaned = cleaned.replace(/\/$/, '');
   }
 
@@ -328,6 +332,16 @@ export function validateRuleValue(value: string, type: RuleType): RuleValidation
       }
       if (cleaned === 'localhost') {
         return { valid: true };
+      }
+      if (cleaned === 'file://') {
+        return { valid: true };
+      }
+      if (cleaned.startsWith('file:')) {
+        return {
+          valid: false,
+          code: 'LOCAL_CONTENT_PATH',
+          error: 'The file:// rule opens all local files and does not accept paths',
+        };
       }
       return validateDomain(cleaned);
     case 'blocked_subdomain':

@@ -151,6 +151,22 @@ describe('ruleDetection', () => {
         expect(result.confidence).toBe('high');
       });
 
+      it('detects file:// rules and paths as whitelist before path detection', () => {
+        expect(detectRuleType('file://')).toMatchObject({
+          type: 'whitelist',
+          cleanedValue: 'file://',
+          confidence: 'high',
+        });
+        expect(detectRuleType('file:///C:/aula/')).toMatchObject({
+          type: 'whitelist',
+          confidence: 'high',
+        });
+        expect(detectRuleType('FILE://')).toMatchObject({
+          type: 'whitelist',
+          cleanedValue: 'file://',
+        });
+      });
+
       it('handles empty existing whitelist', () => {
         const result = detectRuleType('example.com', []);
         expect(result.type).toBe('whitelist');
@@ -420,6 +436,23 @@ describe('ruleDetection', () => {
 
       it('trims whitespace', () => {
         expect(validateRuleValue('  google.com  ', 'whitelist').valid).toBe(true);
+      });
+
+      it('accepts the canonical file:// rule and rejects paths with localized messages', () => {
+        expect(validateRuleValue('file://', 'whitelist').valid).toBe(true);
+        expect(validateRuleValue('FILE:///', 'whitelist').valid).toBe(true);
+
+        const enResult = validateRuleValue('file:///C:/aula/', 'whitelist', 'en');
+        expect(enResult.valid).toBe(false);
+        expect(enResult.error).toBe(
+          'The file:// rule opens all local files and does not accept paths'
+        );
+
+        const esResult = validateRuleValue('file:///C:/aula/', 'whitelist', 'es');
+        expect(esResult.valid).toBe(false);
+        expect(esResult.error).toBe(
+          'La regla file:// abre todos los archivos locales y no admite rutas'
+        );
       });
     });
   });

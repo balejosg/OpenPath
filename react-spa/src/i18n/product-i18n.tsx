@@ -470,6 +470,8 @@ export const productI18nCatalogs = {
     'rules.validation.pathEmpty': 'Path after the domain cannot be empty',
     'rules.validation.pathInvalidChars': 'Path contains unsupported characters (spaces)',
     'rules.validation.pathInvalidDomain': 'Invalid domain in path: {domainError}',
+    'rules.validation.localContentPath':
+      'The file:// rule opens all local files and does not accept paths',
     'rules.validation.invalidFormat': 'Invalid format',
     'rules.group.status.allowed': 'Allowed',
     'rules.group.status.blocked': 'Blocked',
@@ -1348,6 +1350,8 @@ export const productI18nCatalogs = {
     'rules.validation.pathEmpty': 'La ruta después del dominio no puede estar vacía',
     'rules.validation.pathInvalidChars': 'La ruta contiene caracteres no permitidos (espacios)',
     'rules.validation.pathInvalidDomain': 'Dominio inválido en la ruta: {domainError}',
+    'rules.validation.localContentPath':
+      'La regla file:// abre todos los archivos locales y no admite rutas',
     'rules.validation.invalidFormat': 'Formato inválido',
     'rules.group.status.allowed': 'Permitido',
     'rules.group.status.blocked': 'Bloqueado',

@@ -70,6 +70,17 @@ export function detectRuleType(
 ): DetectionResult {
   const cleaned = cleanRuleValue(value, true);
 
+  // Rule 0: file:// is always the whitelist rule, including invalid path forms
+  // that must be reported as LOCAL_CONTENT_PATH rather than PATH_INVALID_DOMAIN.
+  if (cleaned.startsWith('file:')) {
+    return {
+      type: 'whitelist',
+      cleanedValue: cleanRuleValue(value, false),
+      confidence: 'high',
+      reason: translateProductText(locale, 'rules.detect.whitelistReason'),
+    };
+  }
+
   // Rule 1: Contains "/" -> it's a path rule
   if (cleaned.includes('/')) {
     return {
@@ -159,6 +170,7 @@ const RULE_VALIDATION_MESSAGE_KEYS: Partial<Record<RuleValidationCode, ProductI1
   PATH_MISSING_SLASH: 'rules.validation.pathMissingSlash',
   PATH_EMPTY: 'rules.validation.pathEmpty',
   PATH_INVALID_CHARS: 'rules.validation.pathInvalidChars',
+  LOCAL_CONTENT_PATH: 'rules.validation.localContentPath',
 };
 
 function toRuleValidationError(
