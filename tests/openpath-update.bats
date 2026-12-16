@@ -109,6 +109,39 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "validate_whitelist_content accepts a structured whitelist whose only rule is file://" {
+    local whitelist_file="$TEST_TMP_DIR/local-content-whitelist.txt"
+    local helper_script="$TEST_TMP_DIR/run-validate-local-content-whitelist.sh"
+    cat > "$whitelist_file" <<'EOF'
+## WHITELIST
+file://
+EOF
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+
+project_dir="$1"
+whitelist_file="$2"
+extracted_script="${TMPDIR:-/tmp}/openpath-update-validate-local-content.$$.$RANDOM.sh"
+
+log_warn() { :; }
+
+cp "$project_dir/linux/lib/openpath-update-whitelist.sh" "$extracted_script"
+source "$extracted_script"
+
+MIN_VALID_DOMAINS=5
+MAX_DOMAINS=500
+
+validate_whitelist_content "$whitelist_file"
+EOF
+    chmod +x "$helper_script"
+
+    run "$helper_script" "$PROJECT_DIR" "$whitelist_file"
+
+    [ "$status" -eq 0 ]
+}
+
 @test "validate_whitelist_content rejects zero-domain content without integer expression errors" {
     local whitelist_file="$TEST_TMP_DIR/empty-whitelist.txt"
     local helper_script="$TEST_TMP_DIR/run-validate-empty-whitelist.sh"

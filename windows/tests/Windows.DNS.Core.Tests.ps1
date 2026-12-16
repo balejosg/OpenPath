@@ -1212,6 +1212,26 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
+        It "Keeps the file:// rule out of Acrylic hosts and the affinity mask" {
+            InModuleScope DNS {
+                $definition = New-AcrylicHostsDefinition `
+                    -WhitelistedDomains @('example.com', 'file://') `
+                    -DnsSettings ([PSCustomObject]@{
+                        PrimaryDNS = '1.1.1.1'
+                        SecondaryDNS = '1.0.0.1'
+                        MaxDomains = 10
+                    })
+
+                $content = ConvertTo-AcrylicHostsContent -Definition $definition
+
+                $content | Should -Match '(?m)^FW example\.com$'
+                $content | Should -Not -Match '(?m)^FW file://$'
+                $content | Should -Not -Match '(?m)^FW >file://$'
+                $definition.EffectiveWhitelistedDomains | Should -Not -Contain 'file://'
+                $definition.DomainAffinityMask | Should -Not -Match '(?:^|;)file://(?:;|$)'
+            }
+        }
+
         It "Renders Microsoft system domains as essential FW rules" {
             InModuleScope DNS {
                 $definition = New-AcrylicHostsDefinition `

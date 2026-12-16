@@ -189,6 +189,21 @@ Describe "Common Module - Mocked Tests" {
             $result.Whitelist | Should -Contain "github.com"
         }
 
+        It "Preserves the file:// policy rule when protected domains are injected" {
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{
+                    StatusCode = 200
+                    Content    = "## WHITELIST`nfile://"
+                    ETag       = $null
+                }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url "http://test.example.com/whitelist.txt"
+            $result.IsDisabled | Should -BeFalse
+            $result.Whitelist | Should -Contain "file://"
+            $result.Whitelist | Should -Contain "github.com"
+        }
+
         It "Falls back to protected domains when whitelist has insufficient valid domains" {
             Mock Invoke-OpenPathHttpGetText {
                 [PSCustomObject]@{ StatusCode = 200; Content = "not-a-domain"; ETag = $null }

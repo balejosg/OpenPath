@@ -899,6 +899,26 @@ Describe "Common Module" {
             }
         }
 
+        It "Includes the exact file:// policy rule" {
+            $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-domains-local-content-" + [Guid]::NewGuid().ToString() + ".txt")
+
+            try {
+                @('## WHITELIST', 'file://', 'google.com') | Set-Content $tempFile -Encoding UTF8
+
+                $domains = InModuleScope Common -Parameters @{
+                    TempFile = $tempFile
+                } {
+                    Get-ValidWhitelistDomainsFromFile -Path $TempFile
+                }
+
+                $domains | Should -Contain 'file://'
+                $domains | Should -Contain 'google.com'
+            }
+            finally {
+                Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+
         It "Returns an empty array when file does not exist" {
             $missingPath = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString() + '.txt')
             $domains = InModuleScope Common -Parameters @{

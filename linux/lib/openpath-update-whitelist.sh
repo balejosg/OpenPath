@@ -38,7 +38,10 @@ validate_whitelist_content() {
         local localhost_lines
         localhost_lines=$(grep -ciE '^[[:space:]]*localhost[[:space:]]*$' "$file" 2>/dev/null || true)
         localhost_lines="${localhost_lines:-0}"
-        valid_lines=$((valid_lines + localhost_lines))
+        local local_content_lines
+        local_content_lines=$(grep -ciE '^[[:space:]]*file://[[:space:]]*$' "$file" 2>/dev/null || true)
+        local_content_lines="${local_content_lines:-0}"
+        valid_lines=$((valid_lines + localhost_lines + local_content_lines))
         if grep -Eq '^## (WHITELIST|BLOCKED-SUBDOMAINS|BLOCKED-PATHS)$' "$file" 2>/dev/null; then
             has_openpath_sections=true
         fi

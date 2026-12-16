@@ -17,7 +17,7 @@ function Test-OpenPathWhitelistPolicyRule {
     }
 
     $normalized = $Value.Trim().TrimEnd('.').ToLowerInvariant()
-    return ($normalized -eq 'localhost')
+    return ($normalized -eq 'localhost' -or $normalized -eq 'file://')
 }
 
 function Get-ValidWhitelistDomainsFromFile {
