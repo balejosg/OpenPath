@@ -59,7 +59,7 @@ Root causes verified in code (commit `2342794d`):
 - Native messaging payload stays `anchorHost + dependencyHost + requestType`;
   no request bodies, cookies, headers, or page content are added.
 - Blocking waits remain bounded; the extension must not stall Firefox.
-- OpenPath stays agnostic of ClassroomPath.
+- OpenPath stays agnostic of downstream wrappers.
 - Contract tests read some sources as raw text: check
   `docs/contract-tests.md` before renaming files or exported functions.
 

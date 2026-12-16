@@ -117,7 +117,7 @@ Node.js `>= 20` with npm workspaces from the repo root; `bats` for Bash tests; P
 
 ### Script Semantics
 
-Script names here do NOT mean the same thing as in ClassroomPath -- do not assume cross-repo symmetry.
+Script names here do NOT mean the same thing as in downstream wrapper repositories -- do not assume cross-repo symmetry.
 
 - `verify:quick`: typecheck + lint + format:check -- **no tests**. Fast feedback on TS/lint changes.
 - `verify:static`: turbo typecheck + lint across all workspaces in parallel; no format check, no tests.

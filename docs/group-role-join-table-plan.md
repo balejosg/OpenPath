@@ -65,7 +65,7 @@ migration window.
   of stored group memberships.
 - Missing groups in legacy arrays must not block migration; the backfill should
   report them and skip invalid join rows.
-- OpenPath must not gain any ClassroomPath-specific table, environment variable,
+- OpenPath must not gain any downstream-wrapper-specific table, environment variable,
   or tenant assumption.
 
 ## Verification
