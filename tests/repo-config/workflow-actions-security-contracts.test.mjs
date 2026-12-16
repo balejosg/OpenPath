@@ -46,6 +46,8 @@ describe('repository verification contract', () => {
           'github/codeql-action/upload-sarif@v4',
         ],
         requiredRuns: [
+          'curl -fsSL --retry 5 --retry-all-errors -o "$archive"',
+          'echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check',
           'gitleaks dir . --redact --no-banner --no-color --verbose',
           'npm audit --audit-level=high --json > audit-report.json || true',
           'node scripts/check-npm-audit-critical.mjs audit-report.json',
