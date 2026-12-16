@@ -607,6 +607,88 @@ void describe('background listeners blocked-screen routing', () => {
     ]);
   });
 
+  void test('never holds requests sent by the extension blocked page as page dependencies', () => {
+    const harness = createListenerHarness({
+      allowLocalRuntimeDependency: () => Promise.resolve({ success: true, queued: true }),
+      shouldCancelPendingRuntimeDependency: () => true,
+      usesPersistentBudgets: () => true,
+    });
+    assert.ok(harness.webNavigationBefore);
+    assert.ok(harness.webRequestBefore);
+
+    // The student opens a blocked site; the tab is then shown the extension's
+    // blocked page, whose "request unblock" form POSTs to the request API.
+    harness.webNavigationBefore({
+      frameId: 0,
+      tabId: 61,
+      url: 'https://blocked-site.example/lesson',
+    });
+    const blockedPageUrl =
+      'moz-extension://unit-test/blocked/blocked.html?domain=blocked-site.example';
+    harness.webNavigationBefore({ frameId: 0, tabId: 61, url: blockedPageUrl });
+
+    const result = harness.webRequestBefore({
+      documentUrl: blockedPageUrl,
+      originUrl: blockedPageUrl,
+      tabId: 61,
+      type: 'xmlhttprequest',
+      url: 'https://api.example:3101/api/requests/submit',
+    } as WebRequest.OnBeforeRequestDetailsType);
+
+    assert.equal(result, undefined);
+    assert.deepEqual(harness.localRuntimeDependencyCalls, []);
+    assert.deepEqual(harness.cancelledRuntimeDependencies, []);
+  });
+
+  void test('never holds requests sent by a blocked screen shown inside an allowed page iframe', () => {
+    const harness = createListenerHarness({
+      allowLocalRuntimeDependency: () => Promise.resolve({ success: true, queued: true }),
+    });
+    assert.ok(harness.webNavigationBefore);
+    assert.ok(harness.webRequestBefore);
+
+    // The top frame stays on an allowed site, so it remains the tab anchor.
+    harness.webNavigationBefore({ frameId: 0, tabId: 63, url: 'https://allowed.example/lesson' });
+    const framedBlockedPageUrl =
+      'moz-extension://unit-test/blocked/blocked.html?domain=embedded.example';
+
+    const result = harness.webRequestBefore({
+      documentUrl: framedBlockedPageUrl,
+      frameId: 4,
+      originUrl: framedBlockedPageUrl,
+      tabId: 63,
+      type: 'xmlhttprequest',
+      url: 'https://api.example:3101/api/requests/submit',
+    } as WebRequest.OnBeforeRequestDetailsType);
+
+    assert.equal(result, undefined);
+    assert.deepEqual(harness.localRuntimeDependencyCalls, []);
+  });
+
+  void test('drops the previous site as tab anchor once the top frame leaves http(s)', () => {
+    const harness = createListenerHarness({
+      allowLocalRuntimeDependency: () => Promise.resolve({ success: true, queued: true }),
+    });
+    assert.ok(harness.webNavigationBefore);
+    assert.ok(harness.webNavigationCommitted);
+    assert.ok(harness.webRequestBefore);
+
+    harness.webNavigationBefore({ frameId: 0, tabId: 62, url: 'https://allowed.example/lesson' });
+    // A webRequest redirect to a non-http document only reports the final URL
+    // through onCommitted.
+    harness.webNavigationCommitted({ frameId: 0, tabId: 62, url: 'file:///C:/Users/a/page.html' });
+
+    const result = harness.webRequestBefore({
+      documentUrl: 'file:///C:/Users/a/page.html',
+      tabId: 62,
+      type: 'script',
+      url: 'https://cdn.example.net/assets/app.js',
+    } as WebRequest.OnBeforeRequestDetailsType);
+
+    assert.equal(result, undefined);
+    assert.deepEqual(harness.localRuntimeDependencyCalls, []);
+  });
+
   void test('soft-times out xhr dependency requests while native work continues in background', async () => {
     const nativePayloads: unknown[] = [];
     let resolveNativeCall!: () => void;

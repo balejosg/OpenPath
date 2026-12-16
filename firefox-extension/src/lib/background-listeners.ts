@@ -8,7 +8,12 @@ import {
 } from './runtime-dependency-protocol.js';
 import { t } from './i18n.js';
 import { shouldClearBlockedMonitorStateOnNavigate } from './blocked-screen-contract.js';
-import { BLOCKED_SCREEN_PATH, ROUTE_BLOCK_REASON, extractHostname } from './path-blocking.js';
+import {
+  BLOCKED_SCREEN_PATH,
+  ROUTE_BLOCK_REASON,
+  extractHostname,
+  isExtensionUrl,
+} from './path-blocking.js';
 import { BLOCKED_SUBDOMAIN_REASON } from './subdomain-blocking.js';
 import { ALLOWED_PATH_BLOCK_REASON } from './allowed-path.js';
 import {
@@ -184,6 +189,20 @@ function sanitizeBlockedOriginUrl(originUrl: string | undefined): string | undef
 
 function isDependencyRequestType(type: unknown): type is string {
   return typeof type === 'string' && type.length > 0 && type !== 'main_frame';
+}
+
+/**
+ * Requests sent by the extension's own pages (blocked screen, popup) are not
+ * resources of the site shown before them, so they never enter the
+ * runtime-dependency hold.
+ */
+function isExtensionInitiatedRequest(
+  details: Pick<WebRequest.OnBeforeRequestDetailsType, 'documentUrl' | 'originUrl'>
+): boolean {
+  return (
+    (details.documentUrl !== undefined && isExtensionUrl(details.documentUrl)) ||
+    (details.originUrl !== undefined && isExtensionUrl(details.originUrl))
+  );
 }
 
 function normalizeCaptivePortalRecoveryHost(hostname: string | null): string | null {
@@ -654,6 +673,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
           !options.allowLocalRuntimeDependency ||
           !isDependencyRequestType(details.type) ||
           details.tabId < 0 ||
+          isExtensionInitiatedRequest(details) ||
           !anchorHost ||
           !dependencyHost ||
           anchorHost === dependencyHost
@@ -829,6 +849,11 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     (details: WebNavigation.OnBeforeNavigateDetailsType) => {
       handleLocalContentNavigation(details);
       const navigationHost = extractRequestHostname(details.url);
+      if (details.frameId === 0 && !navigationHost) {
+        // The top frame left http(s) (extension page, file://, about:): the
+        // previous site no longer anchors this tab's requests.
+        tabAnchorHosts.delete(details.tabId);
+      }
       if (details.frameId === 0 && navigationHost) {
         tabAnchorHosts.set(details.tabId, navigationHost);
         startCaptivePortalRecoveryNavigation(
@@ -894,6 +919,11 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     handleLocalContentNavigation(details);
     if (details.frameId !== 0) {
       return;
+    }
+    // A webRequest redirect (e.g. to the blocked screen) reports its final
+    // non-http(s) document only here, not through onBeforeNavigate.
+    if (!extractRequestHostname(details.url)) {
+      tabAnchorHosts.delete(details.tabId);
     }
     options.noteNavigationCommitted?.({
       tabId: details.tabId,
