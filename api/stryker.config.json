@@ -13,7 +13,7 @@
   },
   "checkers": ["typescript"],
   "typescriptChecker": {
-    "prioritizePerformance": true
+    "prioritizePerformanceOverAccuracy": true
   },
   "mutate": ["src/lib/*.ts", "src/trpc/*.ts", "!src/lib/*.test.ts"]
 }

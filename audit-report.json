@@ -1,113 +1,22 @@
 {
   "auditReportVersion": 2,
-  "vulnerabilities": {
-    "@stryker-mutator/core": {
-      "name": "@stryker-mutator/core",
-      "severity": "moderate",
-      "isDirect": true,
-      "via": ["@stryker-mutator/instrumenter"],
-      "effects": ["@stryker-mutator/typescript-checker"],
-      "range": "8.0.0 - 9.6.1",
-      "nodes": ["api/node_modules/@stryker-mutator/core"],
-      "fixAvailable": {
-        "name": "@stryker-mutator/core",
-        "version": "10.1.1",
-        "isSemVerMajor": true
-      }
-    },
-    "@stryker-mutator/instrumenter": {
-      "name": "@stryker-mutator/instrumenter",
-      "severity": "moderate",
-      "isDirect": false,
-      "via": ["semver"],
-      "effects": ["@stryker-mutator/core"],
-      "range": "8.0.0 - 9.6.1",
-      "nodes": ["api/node_modules/@stryker-mutator/instrumenter"],
-      "fixAvailable": {
-        "name": "@stryker-mutator/core",
-        "version": "10.1.1",
-        "isSemVerMajor": true
-      }
-    },
-    "@stryker-mutator/typescript-checker": {
-      "name": "@stryker-mutator/typescript-checker",
-      "severity": "moderate",
-      "isDirect": true,
-      "via": ["@stryker-mutator/core", "semver"],
-      "effects": [],
-      "range": "<=9.6.1",
-      "nodes": ["api/node_modules/@stryker-mutator/typescript-checker"],
-      "fixAvailable": {
-        "name": "@stryker-mutator/typescript-checker",
-        "version": "10.1.1",
-        "isSemVerMajor": true
-      }
-    },
-    "semver": {
-      "name": "semver",
-      "severity": "moderate",
-      "isDirect": false,
-      "via": [
-        {
-          "source": 1253088,
-          "name": "semver",
-          "dependency": "semver",
-          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
-          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6",
-          "severity": "moderate",
-          "cwe": ["CWE-400", "CWE-770"],
-          "cvss": {
-            "score": 6.2,
-            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": ">=7.0.0 <7.8.6"
-        },
-        {
-          "source": 1253089,
-          "name": "semver",
-          "dependency": "semver",
-          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
-          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6",
-          "severity": "moderate",
-          "cwe": ["CWE-400", "CWE-770"],
-          "cvss": {
-            "score": 6.2,
-            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": ">=6.0.0 <6.3.2"
-        }
-      ],
-      "effects": ["@stryker-mutator/instrumenter", "@stryker-mutator/typescript-checker"],
-      "range": "6.0.0 - 6.3.1 || 7.0.0 - 7.8.5",
-      "nodes": [
-        "node_modules/@babel/core/node_modules/semver",
-        "node_modules/@babel/helper-compilation-targets/node_modules/semver",
-        "node_modules/@babel/helper-create-class-features-plugin/node_modules/semver",
-        "node_modules/semver"
-      ],
-      "fixAvailable": {
-        "name": "@stryker-mutator/typescript-checker",
-        "version": "10.1.1",
-        "isSemVerMajor": true
-      }
-    }
-  },
+  "vulnerabilities": {},
   "metadata": {
     "vulnerabilities": {
       "info": 0,
       "low": 0,
-      "moderate": 4,
+      "moderate": 0,
       "high": 0,
       "critical": 0,
-      "total": 4
+      "total": 0
     },
     "dependencies": {
       "prod": 265,
-      "dev": 988,
+      "dev": 1063,
       "optional": 111,
       "peer": 11,
       "peerOptional": 0,
-      "total": 1256
+      "total": 1331
     }
   }
 }
