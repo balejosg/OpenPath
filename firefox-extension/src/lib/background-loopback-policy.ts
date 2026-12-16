@@ -243,6 +243,56 @@ interface BackgroundLoopbackPolicyControllerOptions {
   getPolicyVersion?: () => Promise<NativePolicyVersionResponse>;
 }
 
+export interface CachedPolicyRefreshSchedulerOptions {
+  initialRetryDelayMs: number;
+  intervalMs: number;
+  maxRetries: number;
+  refresh: (force?: boolean) => Promise<boolean>;
+  logLabel: string;
+}
+
+export interface CachedPolicyRefreshScheduler {
+  init: () => Promise<void>;
+  startRefreshLoop: () => void;
+}
+
+export function createCachedPolicyRefreshScheduler(
+  options: CachedPolicyRefreshSchedulerOptions
+): CachedPolicyRefreshScheduler {
+  let refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  function startRefreshLoop(): void {
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+    }
+    refreshTimer = setInterval(() => {
+      void options.refresh(false);
+    }, options.intervalMs);
+  }
+
+  async function init(): Promise<void> {
+    for (let attempt = 0; attempt < options.maxRetries; attempt++) {
+      const ok = await options.refresh(true);
+      if (ok) {
+        return;
+      }
+      const delay = options.initialRetryDelayMs * Math.pow(2, attempt);
+      logger.warn(`[Monitor] Reintentando carga de política de ${options.logLabel}`, {
+        attempt: attempt + 1,
+        nextRetryMs: delay,
+      });
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, delay);
+      });
+    }
+    logger.error(`[Monitor] No se pudo cargar la política de ${options.logLabel} tras reintentos`, {
+      maxRetries: options.maxRetries,
+    });
+  }
+
+  return { init, startRefreshLoop };
+}
+
 export interface BackgroundLoopbackPolicyController {
   forceRefresh: () => Promise<{ success: boolean; error?: string }>;
   getVerdict: () => LoopbackPolicyVerdict | null;
@@ -255,7 +305,6 @@ export function createBackgroundLoopbackPolicyController(
   options: BackgroundLoopbackPolicyControllerOptions
 ): BackgroundLoopbackPolicyController {
   let verdict: LoopbackPolicyVerdict | null = null;
-  let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
   function extractVerdict(response: VerifyResponse): LoopbackPolicyVerdict | null {
     if (!response.success) {
@@ -326,34 +375,13 @@ export function createBackgroundLoopbackPolicyController(
     }
   }
 
-  function startRefreshLoop(): void {
-    if (refreshTimer) {
-      clearInterval(refreshTimer);
-    }
-    refreshTimer = setInterval(() => {
-      void refresh(false);
-    }, LOOPBACK_POLICY_REFRESH_INTERVAL_MS);
-  }
-
-  async function init(): Promise<void> {
-    for (let attempt = 0; attempt < LOOPBACK_POLICY_MAX_RETRIES; attempt++) {
-      const ok = await refresh(true);
-      if (ok) {
-        return;
-      }
-      const delay = LOOPBACK_POLICY_INITIAL_RETRY_DELAY_MS * Math.pow(2, attempt);
-      logger.warn('[Monitor] Reintentando carga de política de loopback', {
-        attempt: attempt + 1,
-        nextRetryMs: delay,
-      });
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, delay);
-      });
-    }
-    logger.error('[Monitor] No se pudo cargar la política de loopback tras reintentos', {
-      maxRetries: LOOPBACK_POLICY_MAX_RETRIES,
-    });
-  }
+  const scheduler = createCachedPolicyRefreshScheduler({
+    initialRetryDelayMs: LOOPBACK_POLICY_INITIAL_RETRY_DELAY_MS,
+    intervalMs: LOOPBACK_POLICY_REFRESH_INTERVAL_MS,
+    maxRetries: LOOPBACK_POLICY_MAX_RETRIES,
+    refresh,
+    logLabel: 'loopback',
+  });
 
   async function forceRefresh(): Promise<{ success: boolean; error?: string }> {
     try {
@@ -369,8 +397,8 @@ export function createBackgroundLoopbackPolicyController(
   return {
     forceRefresh,
     getVerdict: () => verdict,
-    init,
+    init: scheduler.init,
     refresh,
-    startRefreshLoop,
+    startRefreshLoop: scheduler.startRefreshLoop,
   };
 }

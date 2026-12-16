@@ -5,6 +5,10 @@ import { createBackgroundPathRulesController } from './background-path-rules.js'
 import { createBackgroundSubdomainRulesController } from './background-subdomain-rules.js';
 import { createBackgroundAllowedPathRulesController } from './background-allowed-path-rules.js';
 import { createBackgroundLoopbackPolicyController } from './background-loopback-policy.js';
+import {
+  createBackgroundLocalContentPolicyController,
+  type LocalContentPolicyResponse,
+} from './background-local-content-policy.js';
 import type { NativeAllowedPathsResponse } from './allowed-path.js';
 import { createBackgroundTabReconciliationController } from './background-tab-reconciliation.js';
 import { logger, getErrorMessage } from './logger.js';
@@ -181,6 +185,13 @@ export function createBackgroundRuntime(
     checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
     getPolicyVersion,
   });
+  const localContentPolicyController = createBackgroundLocalContentPolicyController({
+    getLocalContentPolicy: async () =>
+      (await nativeMessagingClient.sendCheapRead({
+        action: 'get-local-content-policy',
+      })) as LocalContentPolicyResponse,
+    getPolicyVersion,
+  });
   const captivePortalRecoveryController = createCaptivePortalRecoveryController({
     getCanonicalUrl: async () => {
       const canonicalUrl = getCaptivePortalApi()?.canonicalURL;
@@ -236,6 +247,7 @@ export function createBackgroundRuntime(
     onPolicyVersionChange: () => {
       blockedScreenConfirmer.clearCache();
       void loopbackPolicyController.refresh(false);
+      void localContentPolicyController.refresh(false);
     },
     queryTabs: () => browser.tabs.query({}),
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
@@ -458,6 +470,7 @@ export function createBackgroundRuntime(
       blockedPathRulesController.refresh(true).catch(() => false),
       blockedSubdomainRulesController.refresh(true).catch(() => false),
       loopbackPolicyController.refresh(true).catch(() => false),
+      localContentPolicyController.refresh(true).catch(() => false),
     ]);
     const success = nativeUpdate && pathRefresh && subdomainRefresh;
 
@@ -526,6 +539,7 @@ export function createBackgroundRuntime(
           blockedSubdomainRulesController.refresh(true),
           allowedPathRulesController.refresh(true),
           loopbackPolicyController.refresh(true),
+          localContentPolicyController.refresh(true),
         ]);
       }
       return response;
@@ -640,11 +654,13 @@ export function createBackgroundRuntime(
     await blockedSubdomainRulesController.init();
     await allowedPathRulesController.init();
     await loopbackPolicyController.init();
+    await localContentPolicyController.init();
     await tabReconciliationController.init();
     blockedPathRulesController.startRefreshLoop();
     blockedSubdomainRulesController.startRefreshLoop();
     allowedPathRulesController.startRefreshLoop();
     loopbackPolicyController.startRefreshLoop();
+    localContentPolicyController.startRefreshLoop();
     tabReconciliationController.startRefreshLoop();
     logger.info('[Blocking Monitor] Background script v2.0.0 (MV3) loaded');
   }

@@ -1252,6 +1252,56 @@ void test('background runtime redirects already-open tabs when policy removes th
   }
 });
 
+void test('background runtime refreshes the local-content verdict at startup and after update flows', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    nativeMessageResponder: (message) => {
+      if ((message as { action?: string }).action !== 'get-local-content-policy') {
+        return undefined;
+      }
+      return {
+        success: true,
+        action: 'get-local-content-policy',
+        policy_decision: 'blocked',
+        policy_reason: 'local-content-not-allowed',
+        policy_version: 'policy-v1',
+      };
+    },
+  });
+  const countLocalContentChecks = (): number =>
+    harness.nativeMessages.filter(
+      (message) => (message as { action?: string }).action === 'get-local-content-policy'
+    ).length;
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    assert.equal(countLocalContentChecks(), 1);
+
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage(
+      { action: 'triggerWhitelistUpdate', domains: ['localhost'] },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    assert.equal(countLocalContentChecks(), 2);
+
+    harness.runtimeMessage(
+      { action: 'retryLocalUpdate', hostname: 'example.com', tabId: 5 },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    assert.equal(countLocalContentChecks(), 3);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
 void test('background runtime refreshes the loopback verdict at startup and after update flows', async () => {
   const harness = createRuntimeHarnessWithOptions({
     captivePortalState: 'not_captive_portal',
