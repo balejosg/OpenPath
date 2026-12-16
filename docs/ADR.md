@@ -13,6 +13,7 @@ ADR files are retained as decision records, not as operator runbooks. Some still
 
 - [`docs/adr/0009-transactional-service-writes.md`](adr/0009-transactional-service-writes.md)
 - [`docs/adr/0010-public-spa-extension-surface.md`](adr/0010-public-spa-extension-surface.md)
+- [`docs/adr/0011-unified-failure-semantics.md`](adr/0011-unified-failure-semantics.md)
 - [`docs/adr/0012-domain-db-workspace-package.md`](adr/0012-domain-db-workspace-package.md)
 - [`docs/adr/0005-full-postgres-persistence.md`](adr/0005-full-postgres-persistence.md)
 - [`docs/adr/0002-jwt-authentication.md`](adr/0002-jwt-authentication.md)
@@ -29,6 +30,8 @@ ADR files are retained as decision records, not as operator runbooks. Some still
 
 - API write integrity: `0009`
 - SPA downstream integration boundary: `0010`
+- Endpoint failure semantics (protected mode on both platforms): `0011`
+- Domain database workspace package boundary: `0012`
 - Persistence model: `0005`
 - Auth/session model: `0002`
 - DNS and platform architecture background: `0001`, `0003`

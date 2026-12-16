@@ -4,6 +4,7 @@
 > Applies to: OpenPath repository
 > Last verified: 2026-12-14
 > Source of truth: `docs/contract-tests.md` -- update this file whenever a source-text contract test is added, removed, or its guarded files change.
+> This file is over 200 KB: search it with `rg -n '<file-or-symbol>' docs/contract-tests.md` instead of loading it whole.
 
 ## What is a source-text contract test?
 
@@ -611,7 +612,7 @@ input is a fixed numeric ISO format) and have a test that proves it.
 
 ---
 
-### react-spa/src/i18n/**tests**/product-i18n.test.tsx
+### react-spa/src/i18n/`__tests__`/product-i18n.test.tsx
 
 Guards product i18n catalogs and ~16 SPA component files for migrated UI literal absence.
 
@@ -641,7 +642,7 @@ Guards product i18n catalogs and ~16 SPA component files for migrated UI literal
 
 ---
 
-### react-spa/src/public/**tests**/i18n.test.ts
+### react-spa/src/public/`__tests__`/i18n.test.ts
 
 Guards the react-spa `package.json` exports map for the public-i18n surface.
 

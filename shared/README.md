@@ -26,7 +26,10 @@ It also exposes stable subpath exports for:
 - `@openpath/shared/domain`
 - `@openpath/shared/rules-validation`
 - `@openpath/shared/roles`
+- `@openpath/shared/schedule-time`
+- `@openpath/shared/schemas`
 - `@openpath/shared/slug`
+- `@openpath/shared/windows-offline-installer`
 
 ## Local Workflow
 

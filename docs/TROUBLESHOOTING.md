@@ -8,7 +8,7 @@
 ## Choose the Right Surface
 
 - Linux agent issues: [`../linux/TROUBLESHOOTING.md`](../linux/TROUBLESHOOTING.md)
-- Windows agent issues: [`../windows/README.md`](../windows/README.md)
+- Windows agent issues: [`../windows/TROUBLESHOOTING.md`](../windows/TROUBLESHOOTING.md)
 - API/runtime issues: [`../api/README.md`](../api/README.md)
 - Extension distribution or AMO issues: [`../firefox-extension/README.md`](../firefox-extension/README.md)
 
