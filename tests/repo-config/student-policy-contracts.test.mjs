@@ -1684,8 +1684,8 @@ describe('repository verification contract', () => {
 
     assert.match(
       dnsConfigModule,
-      /\$essentialForwardDomains = @\([\s\S]*?Get-AcrylicEssentialDomainGroups[\s\S]*?\)[\s\S]*?Get-AcrylicAffinityMaskEntries -Domains \$essentialForwardDomains[\s\S]*?Get-AcrylicAffinityMaskEntries -Domains \$WhitelistedDomains -BlockedSubdomains \$BlockedSubdomains/,
-      'Set-AcrylicConfiguration should build upstream forwarding masks from essential domains and blocked-descendant-aware whitelisted domains'
+      /\$essentialForwardDomains = @\([\s\S]*?Get-AcrylicEssentialDomainGroups[\s\S]*?\)[\s\S]*?\$effectiveWhitelistedDomains = @\(\$WhitelistedDomains \| Where-Object \{[^}]*Test-OpenPathDomainFormat[^}]*\}\)[\s\S]*?Get-AcrylicAffinityMaskEntries -Domains \$essentialForwardDomains[\s\S]*?Get-AcrylicAffinityMaskEntries -Domains \$effectiveWhitelistedDomains -BlockedSubdomains \$BlockedSubdomains/,
+      'Set-AcrylicConfiguration should build upstream forwarding masks from essential domains and blocked-descendant-aware whitelisted domains, dropping policy rules such as localhost that are not DNS domains'
     );
     assert.match(
       dnsConfigModule,
