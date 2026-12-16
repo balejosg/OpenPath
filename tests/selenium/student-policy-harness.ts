@@ -235,7 +235,7 @@ export async function runStudentPolicySuite(
       );
     }
   } finally {
-    writeStudentPolicyScenarioTimings(diagnosticsDir);
+    writeStudentPolicyScenarioTimings(diagnosticsDir, mode);
   }
 
   return { success: true, diagnosticsDir };

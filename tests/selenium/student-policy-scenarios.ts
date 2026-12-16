@@ -13,8 +13,11 @@ import {
   buildFixtureUrl,
   buildScenarioHost,
   escapeRegExp,
+  diffPlatformCommandStats,
+  getPlatformCommandStats,
   getStudentHostSuffix,
   optionalEnv,
+  type PlatformCommandStats,
   readWhitelistFile,
   runPlatformCommand,
 } from './student-policy-env';
@@ -72,6 +75,7 @@ interface StudentPolicyScenarioTiming {
   endedAt: string;
   durationMs: number;
   durationSeconds: number;
+  platformCommands: Partial<PlatformCommandStats>;
 }
 
 export function findResidualWhitelistEntries(
@@ -275,6 +279,7 @@ let activeScenarioTiming: {
   name: string;
   startedAt: string;
   startedAtNs: bigint;
+  platformCommandsAtStart: PlatformCommandStats;
 } | null = null;
 
 const scenarioTimings: StudentPolicyScenarioTiming[] = [];
@@ -792,6 +797,7 @@ function logScenarioStep(message: string): void {
     name: message,
     startedAt: new Date().toISOString(),
     startedAtNs: process.hrtime.bigint(),
+    platformCommandsAtStart: getPlatformCommandStats(),
   };
   process.stdout.write(`student-policy: ${message}\n`);
 }
@@ -811,6 +817,10 @@ function finishActiveScenarioTiming(): void {
     endedAt,
     durationMs,
     durationSeconds: Number((durationMs / 1000).toFixed(3)),
+    platformCommands: diffPlatformCommandStats(
+      activeScenarioTiming.platformCommandsAtStart,
+      getPlatformCommandStats()
+    ),
   });
   activeScenarioTiming = null;
 }
@@ -821,18 +831,31 @@ export function addMillisecondsToIsoTimestamp(value: string, milliseconds: numbe
   return new Date(instant.getTime() + milliseconds).toISOString();
 }
 
-export function writeStudentPolicyScenarioTimings(diagnosticsDir: string): void {
+const SCENARIO_TIMINGS_FILE_NAME = 'student-policy-scenario-timings.json';
+
+// The shared file keeps its fixed name for existing artifact collectors; a lane
+// that runs several policy modes in one diagnostics directory (Windows: sse then
+// fallback) also gets one file per mode, so a later run cannot overwrite an
+// earlier one.
+export function getScenarioTimingFileNames(mode: string | undefined): string[] {
+  const names = [SCENARIO_TIMINGS_FILE_NAME];
+  if (mode !== undefined && /^[a-z0-9-]+$/.test(mode)) {
+    names.push(`student-policy-scenario-timings-${mode}.json`);
+  }
+  return names;
+}
+
+export function writeStudentPolicyScenarioTimings(diagnosticsDir: string, mode?: string): void {
   finishActiveScenarioTiming();
   if (scenarioTimings.length === 0) {
     return;
   }
 
   mkdirSync(diagnosticsDir, { recursive: true });
-  writeFileSync(
-    join(diagnosticsDir, 'student-policy-scenario-timings.json'),
-    `${JSON.stringify(scenarioTimings, null, 2)}\n`,
-    'utf8'
-  );
+  const contents = `${JSON.stringify(scenarioTimings, null, 2)}\n`;
+  for (const fileName of getScenarioTimingFileNames(mode)) {
+    writeFileSync(join(diagnosticsDir, fileName), contents, 'utf8');
+  }
 }
 
 function observerKindForProbe(probeId: string): string {

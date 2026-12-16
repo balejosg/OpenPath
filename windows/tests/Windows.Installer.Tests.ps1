@@ -105,6 +105,37 @@ Describe "Installer" {
             $failure.RecoveryHint | Should -Be 'Re-run enrollment after checking API URL and token.'
         }
 
+        It "Writes phase durations next to the timed steps in the installer timing file" {
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1")
+            $script:OpenPathInstallTimingRecords = @([pscustomobject]@{
+                    name = 'acrylic'; status = 'success'; startedAt = '2026-12-16T10:00:00.0000000Z'
+                    endedAt = '2026-12-16T10:00:01.0000000Z'; durationMs = 1000; durationSeconds = 1.0; error = $null
+                })
+            $script:OpenPathInstallPhaseResults = @(
+                Invoke-OpenPathInstallPhase -Phase ([pscustomobject]@{
+                        Name = 'runtime'; Inputs = @{}; RecoveryHint = ''
+                        Action = { Start-Sleep -Milliseconds 30 }
+                    })
+                Invoke-OpenPathInstallPhase -Phase ([pscustomobject]@{
+                        Name = 'native-host'; Inputs = @{}; RecoveryHint = ''
+                        Action = { throw 'compile failed' }
+                    })
+            )
+            $timingPath = Join-Path $TestDrive 'install-timing.json'
+
+            Save-OpenPathInstallTiming -Path $timingPath
+
+            $records = @(Get-Content -LiteralPath $timingPath -Raw | ConvertFrom-Json)
+            @($records.name) | Should -Be @('acrylic', 'phase:runtime', 'phase:native-host')
+            $runtime = $records | Where-Object name -eq 'phase:runtime'
+            $runtime.kind | Should -Be 'phase'
+            $runtime.status | Should -Be 'success'
+            [int]$runtime.durationMs | Should -BeGreaterOrEqual 30
+            { [DateTime]::Parse([string]$runtime.startedAt, [Globalization.CultureInfo]::InvariantCulture) } | Should -Not -Throw
+            ($records | Where-Object name -eq 'phase:native-host').status | Should -Be 'failed'
+            ($records | Where-Object name -eq 'acrylic').kind | Should -Be 'step'
+        }
+
         It "Keeps Install-OpenPath public parameters compatible while using the phase pipeline helper" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw

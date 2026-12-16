@@ -1772,6 +1772,9 @@ function Install-AndEnrollClient {
         # "<path>.appcontrol.json" (AppControl substep and reasonCodes) so an
         # AppControl failure is diagnosable from the uploaded artifacts.
         $installFailureStatusPath = Join-Path $script:ArtifactsRoot 'windows-student-policy-install-failure'
+        # Per-step and per-phase installer durations, so a slow install can be
+        # attributed from the uploaded artifacts.
+        $installTimingPath = Join-Path $script:ArtifactsRoot 'windows-student-policy-install-timings.json'
 
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:RepoRoot 'windows\Install-OpenPath.ps1') `
             -WhitelistUrl $Scenario.machine.whitelistUrl `
@@ -1780,6 +1783,7 @@ function Install-AndEnrollClient {
             -AppControlProfile StrictApplicationAllowlist `
             -ApprovedApplicationCatalogPath $strictCatalogPath `
             -FailureStatusPath $installFailureStatusPath `
+            -TimingOutputPath $installTimingPath `
             -SkipPreflight `
             -Unattended
 

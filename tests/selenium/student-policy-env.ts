@@ -118,18 +118,104 @@ function normalizeCommandOutput(stdout: unknown, stderr: unknown): string {
   return `${String(stdout ?? '')}${String(stderr ?? '')}`.trim();
 }
 
+export type PlatformCommandCategory = 'dns' | 'http' | 'update' | 'sse-toggle' | 'other';
+
+export interface PlatformCommandCategoryStats {
+  count: number;
+  failed: number;
+  totalMs: number;
+}
+
+export type PlatformCommandStats = Record<PlatformCommandCategory, PlatformCommandCategoryStats>;
+
+const PLATFORM_COMMAND_CATEGORIES: readonly PlatformCommandCategory[] = [
+  'dns',
+  'http',
+  'update',
+  'sse-toggle',
+  'other',
+];
+
+function createEmptyPlatformCommandStats(): PlatformCommandStats {
+  return {
+    dns: { count: 0, failed: 0, totalMs: 0 },
+    http: { count: 0, failed: 0, totalMs: 0 },
+    update: { count: 0, failed: 0, totalMs: 0 },
+    'sse-toggle': { count: 0, failed: 0, totalMs: 0 },
+    other: { count: 0, failed: 0, totalMs: 0 },
+  };
+}
+
+// Every platform command (DNS/HTTP probes, forced updates, SSE toggles) spawns a
+// process; these running totals let the scenario timings attribute that cost.
+const platformCommandStats = createEmptyPlatformCommandStats();
+
+export function classifyPlatformCommand(command: string): PlatformCommandCategory {
+  if (command === getUpdateCommand()) {
+    return 'update';
+  }
+  if (command === getDisableSseCommand() || command === getEnableSseCommand()) {
+    return 'sse-toggle';
+  }
+  if (/\bResolve-DnsName\b|\bdig @/.test(command)) {
+    return 'dns';
+  }
+  if (/-EncodedCommand\b|^curl\s/.test(command)) {
+    return 'http';
+  }
+  return 'other';
+}
+
+export function getPlatformCommandStats(): PlatformCommandStats {
+  const snapshot = createEmptyPlatformCommandStats();
+  for (const category of PLATFORM_COMMAND_CATEGORIES) {
+    snapshot[category] = { ...platformCommandStats[category] };
+  }
+  return snapshot;
+}
+
+export function diffPlatformCommandStats(
+  before: PlatformCommandStats,
+  after: PlatformCommandStats
+): Partial<PlatformCommandStats> {
+  const delta: Partial<PlatformCommandStats> = {};
+  for (const category of PLATFORM_COMMAND_CATEGORIES) {
+    const count = after[category].count - before[category].count;
+    if (count > 0) {
+      delta[category] = {
+        count,
+        failed: after[category].failed - before[category].failed,
+        totalMs: after[category].totalMs - before[category].totalMs,
+      };
+    }
+  }
+  return delta;
+}
+
+function recordPlatformCommand(command: string, startedAt: bigint, failed: boolean): void {
+  const stats = platformCommandStats[classifyPlatformCommand(command)];
+  stats.count += 1;
+  stats.totalMs += Number((process.hrtime.bigint() - startedAt) / 1_000_000n);
+  if (failed) {
+    stats.failed += 1;
+  }
+}
+
 export async function runPlatformCommandResult(command: string): Promise<PlatformCommandResult> {
+  const startedAt = process.hrtime.bigint();
   try {
     const { stdout, stderr } = await exec(command, {
       maxBuffer: PLATFORM_COMMAND_MAX_BUFFER_BYTES,
       timeout: PLATFORM_COMMAND_TIMEOUT_MS,
     });
+    recordPlatformCommand(command, startedAt, false);
     return {
       output: normalizeCommandOutput(stdout, stderr),
       exitCode: 0,
       failed: false,
     };
   } catch (error) {
+    recordPlatformCommand(command, startedAt, true);
     const commandError = error as {
       stdout?: unknown;
       stderr?: unknown;

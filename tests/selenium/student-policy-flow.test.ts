@@ -16,10 +16,17 @@ import { matchesRequestDomain } from './student-policy-client';
 import { openAndExpectBlocked, submitBlockedScreenRequest } from './student-policy-driver-browser';
 import {
   allowFirefoxExtensionPageNavigation,
+  classifyPlatformCommand,
   DEFAULT_TIMEOUT_MS,
+  diffPlatformCommandStats,
+  getDisableSseCommand,
+  getEnableSseCommand,
+  getPlatformCommandStats,
   getStudentPolicyCoverageProfile,
+  getUpdateCommand,
   PLATFORM_COMMAND_MAX_BUFFER_BYTES,
   PLATFORM_COMMAND_TIMEOUT_MS,
+  runPlatformCommandResult,
 } from './student-policy-env';
 import { getBlockedPathRulesDebug } from './student-policy-driver-runtime';
 import {
@@ -39,6 +46,7 @@ import {
   buildLinuxRuntimeDependencyApplyPlan,
   findResidualWhitelistEntries,
   addMillisecondsToIsoTimestamp,
+  getScenarioTimingFileNames,
 } from './student-policy-scenarios';
 
 function createScenario(): StudentScenario {
@@ -1800,4 +1808,57 @@ test('allows Marionette navigation to moz-extension pages without overriding an 
   const explicit: NodeJS.ProcessEnv = { MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '0' };
   allowFirefoxExtensionPageNavigation(explicit);
   assert.equal(explicit.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS, '0');
+});
+
+test('classifies platform commands so probe cost can be attributed', () => {
+  assert.equal(classifyPlatformCommand(buildWindowsBlockedDnsCommand('a.example')), 'dns');
+  assert.equal(
+    classifyPlatformCommand('sh -c "dig @127.0.0.1 a.example +short +time=3 || true"'),
+    'dns'
+  );
+  assert.equal(classifyPlatformCommand(buildWindowsHttpProbeCommand('http://a.example/')), 'http');
+  assert.equal(
+    classifyPlatformCommand(
+      "curl -fsS --connect-timeout 3 --max-time 5 'http://a.example/' >/dev/null"
+    ),
+    'http'
+  );
+  assert.equal(classifyPlatformCommand(getUpdateCommand()), 'update');
+  assert.equal(classifyPlatformCommand(getDisableSseCommand()), 'sse-toggle');
+  assert.equal(classifyPlatformCommand(getEnableSseCommand()), 'sse-toggle');
+  assert.equal(classifyPlatformCommand('echo hello'), 'other');
+});
+
+test('runPlatformCommandResult records count, failures and duration per category', async () => {
+  const node = JSON.stringify(process.execPath);
+  const before = getPlatformCommandStats();
+
+  await runPlatformCommandResult(`${node} -e "process.exit(0)"`);
+  await runPlatformCommandResult(`${node} -e "process.exit(3)"`);
+
+  const delta = diffPlatformCommandStats(before, getPlatformCommandStats());
+  assert.deepEqual(Object.keys(delta), ['other']);
+  assert.equal(delta.other?.count, 2);
+  assert.equal(delta.other?.failed, 1);
+  assert.ok((delta.other?.totalMs ?? -1) >= 0);
+});
+
+test('diffPlatformCommandStats omits categories without calls', () => {
+  const stats = getPlatformCommandStats();
+  assert.deepEqual(diffPlatformCommandStats(stats, stats), {});
+});
+
+test('scenario timings keep the shared file and add one file per policy mode', () => {
+  assert.deepEqual(getScenarioTimingFileNames(undefined), ['student-policy-scenario-timings.json']);
+  assert.deepEqual(getScenarioTimingFileNames('sse'), [
+    'student-policy-scenario-timings.json',
+    'student-policy-scenario-timings-sse.json',
+  ]);
+  assert.deepEqual(getScenarioTimingFileNames('fallback'), [
+    'student-policy-scenario-timings.json',
+    'student-policy-scenario-timings-fallback.json',
+  ]);
+  assert.deepEqual(getScenarioTimingFileNames('../escape'), [
+    'student-policy-scenario-timings.json',
+  ]);
 });

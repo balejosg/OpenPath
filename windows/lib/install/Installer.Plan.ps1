@@ -167,6 +167,7 @@ function Invoke-OpenPathInstallPhase {
         [object]$Context = $null
     )
 
+    $startedAt = [DateTime]::UtcNow
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $errorRecord = $null
     $status = 'success'
@@ -206,6 +207,7 @@ function Invoke-OpenPathInstallPhase {
         Success = $success
         Status = $status
         DurationMs = [int64]$stopwatch.ElapsedMilliseconds
+        StartedAt = $startedAt.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
         Inputs = ConvertTo-OpenPathInstallPhaseInput -Inputs $Phase.Inputs
         Error = $normalizedError
         RecoveryHint = [string]$Phase.RecoveryHint

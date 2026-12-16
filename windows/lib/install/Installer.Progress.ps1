@@ -167,7 +167,10 @@ function Complete-OpenPathInstallTimedStep {
 }
 
 function Save-OpenPathInstallTiming {
-    # serializes the accumulated timing records to a json file at path; no-op when path is empty.
+    # serializes the timed steps (kind=step) and every installer phase run so far
+    # (kind=phase, name prefixed with "phase:") to a json file at path; no-op when
+    # path is empty. Phases cover the work no timed step measures, such as runtime
+    # file staging or the native host build.
     param(
         [string]$Path = ''
     )
@@ -180,8 +183,34 @@ function Save-OpenPathInstallTiming {
             New-Item -ItemType Directory -Path $parent -Force | Out-Null
         }
 
-        @($script:OpenPathInstallTimingRecords) |
-            ConvertTo-Json -Depth 5 |
+        $records = [System.Collections.Generic.List[object]]::new()
+        foreach ($step in @($script:OpenPathInstallTimingRecords | Where-Object { $null -ne $_ })) {
+            $records.Add([PSCustomObject]@{
+                    kind            = 'step'
+                    name            = $step.name
+                    status          = $step.status
+                    startedAt       = $step.startedAt
+                    endedAt         = $step.endedAt
+                    durationMs      = $step.durationMs
+                    durationSeconds = $step.durationSeconds
+                    error           = $step.error
+                })
+        }
+        foreach ($phase in @($script:OpenPathInstallPhaseResults | Where-Object { $null -ne $_ })) {
+            $durationMs = [int64]$phase.DurationMs
+            $records.Add([PSCustomObject]@{
+                    kind            = 'phase'
+                    name            = "phase:$($phase.Name)"
+                    status          = [string]$phase.Status
+                    startedAt       = if ($phase.PSObject.Properties['StartedAt']) { [string]$phase.StartedAt } else { $null }
+                    endedAt         = $null
+                    durationMs      = $durationMs
+                    durationSeconds = [Math]::Round($durationMs / 1000.0, 3)
+                    error           = if ($phase.Error) { [string]$phase.Error.Message } else { $null }
+                })
+        }
+
+        ConvertTo-Json -InputObject @($records.ToArray()) -Depth 5 |
             Set-Content -Path $Path -Encoding UTF8
     }
     catch {

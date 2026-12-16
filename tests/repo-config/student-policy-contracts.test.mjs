@@ -1363,7 +1363,7 @@ describe('repository verification contract', () => {
     );
     assert.match(
       harness,
-      /writeStudentPolicyScenarioTimings\(diagnosticsDir\)/,
+      /writeStudentPolicyScenarioTimings\(diagnosticsDir, mode\)/,
       'Selenium harness should flush per-scenario timing evidence after every run'
     );
   });
