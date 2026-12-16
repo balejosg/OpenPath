@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import {
   PUBLIC_IP_LITERAL_REASON,
   evaluatePublicIpLiteral,
+  isNonPublicIpLiteralHost,
   isPublicIpLiteralHost,
 } from '../src/lib/background-ip-literal-rules.js';
 
@@ -98,6 +99,10 @@ void describe('Firefox public IP-literal blocking', () => {
         null,
         url
       );
+      assert.equal(isNonPublicIpLiteralHost(host), true, host);
+    }
+    for (const host of ['example.test', '1.2.3', '1.2.3.256', '[not:an:ip]', '']) {
+      assert.equal(isNonPublicIpLiteralHost(host), false, host);
     }
     // Boundaries just outside the private blocks are public.
     assert.equal(isPublicIpLiteralHost('172.32.0.1'), true);

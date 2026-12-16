@@ -4,7 +4,9 @@ import { test } from 'node:test';
 
 import {
   createBackgroundLoopbackPolicyController,
+  evaluateLocalNetworkSubresourcePolicy,
   evaluateLoopbackPolicy,
+  isLocalNetworkTargetHostname,
   isLoopbackHostname,
   LOOPBACK_NOT_ALLOWED_REASON,
 } from '../src/lib/background-loopback-policy.js';
@@ -295,6 +297,160 @@ void test('evaluateLoopbackPolicy skips extension documents and non-blocked verd
   );
   assert.equal(
     evaluateLoopbackPolicy({ type: 'main_frame', url: 'https://example.com/' }, blockedOptions),
+    null
+  );
+});
+
+void test('classifies local network targets (non-public non-loopback IPs and local names)', () => {
+  const localTargets = [
+    '10.0.0.1',
+    '10.255.255.255',
+    '172.16.0.1',
+    '172.31.255.255',
+    '192.168.1.1',
+    '192.168.255.255',
+    '100.64.0.1',
+    '100.127.255.255',
+    '169.254.1.1',
+    '[fc00::1]',
+    '[fd00::1]',
+    '[fe80::1]',
+    '[::ffff:192.168.1.1]',
+    '[::ffff:10.1.2.3]',
+    'pc27',
+    'nas.local',
+    'impresora.aula.local',
+  ];
+  for (const host of localTargets) {
+    assert.equal(isLocalNetworkTargetHostname(host), true, host);
+  }
+
+  const notLocalTargets = [
+    '8.8.8.8',
+    '172.32.0.1',
+    '100.128.0.1',
+    '169.253.0.1',
+    '192.169.1.1',
+    '[2001:db8::1]',
+    '[::1]',
+    '[::]',
+    '[::ffff:127.0.0.1]',
+    'localhost',
+    'app.localhost',
+    'example.com',
+    'localhost.example.com',
+    '',
+  ];
+  for (const host of notLocalTargets) {
+    assert.equal(isLocalNetworkTargetHostname(host), false, host);
+  }
+});
+
+void test('local-network subresource policy cancels private and local targets from local documents', () => {
+  const options = { extensionOrigin: 'moz-extension://unit-test/', verdict: BLOCKED_VERDICT };
+  const localDocuments = [
+    { documentUrl: 'file:///C:/Users/alumno/juego.html' },
+    { documentUrl: 'file://servidor/recurso/juego.html' },
+    { documentUrl: 'jar:file:///C:/x.zip!/index.html' },
+    { documentUrl: 'data:text/html,<h1>x</h1>' },
+    { documentUrl: 'blob:https://example.org/1234' },
+    { documentUrl: 'about:blank' },
+    {
+      frameAncestors: [{ url: 'about:srcdoc' }, { url: 'file:///C:/Users/alumno/envoltorio.html' }],
+    },
+  ];
+  const targets = [
+    'http://10.1.2.3:8080/a',
+    'http://172.16.1.2:8080/a',
+    'http://192.168.1.10:8080/a',
+    'http://100.64.1.2:8080/a',
+    'http://169.254.1.2:8080/a',
+    'http://[fe80::1]:8080/a',
+    'http://[fd00::1]:8080/a',
+    'http://[::ffff:192.168.1.1]:8080/a',
+    'ws://192.168.1.10:8081/socket',
+    'http://pc27:8080/a',
+    'http://nas.local:8080/a',
+  ];
+  for (const document of localDocuments) {
+    for (const type of ['sub_frame', 'xmlhttprequest', 'websocket', 'image']) {
+      for (const url of targets) {
+        const hostname = new URL(url).hostname.toLowerCase();
+        assert.deepEqual(
+          evaluateLocalNetworkSubresourcePolicy({ ...document, type, url }, options),
+          { cancel: true, reason: `${LOOPBACK_NOT_ALLOWED_REASON}:${hostname}` },
+          `${type} ${url} ${JSON.stringify(document)}`
+        );
+      }
+    }
+  }
+});
+
+void test('local-network subresource policy respects verdicts, top-level document and main frames', () => {
+  const blockedOptions = {
+    extensionOrigin: 'moz-extension://unit-test/',
+    verdict: BLOCKED_VERDICT,
+  };
+  const request = {
+    type: 'xmlhttprequest',
+    url: 'http://192.168.1.10:8080/api',
+    documentUrl: 'file:///C:/Users/alumno/juego.html',
+  };
+
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy(request, {
+      ...blockedOptions,
+      verdict: { decision: 'allowed', reason: 'loopback', version: 'v1' },
+    }),
+    null
+  );
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy(request, { ...blockedOptions, verdict: null }),
+    null
+  );
+
+  for (const documentUrl of ['https://school.example/app', 'http://portal.example/login']) {
+    assert.equal(
+      evaluateLocalNetworkSubresourcePolicy({ ...request, documentUrl }, blockedOptions),
+      null,
+      documentUrl
+    );
+    assert.equal(
+      evaluateLocalNetworkSubresourcePolicy(
+        {
+          ...request,
+          frameAncestors: [{ url: 'file:///C:/outer.html' }, { url: documentUrl }],
+        },
+        blockedOptions
+      ),
+      null,
+      `frameAncestors ${documentUrl}`
+    );
+  }
+
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy({ ...request, type: 'main_frame' }, blockedOptions),
+    null
+  );
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy(
+      { ...request, originUrl: 'moz-extension://abc/blocked/blocked.html' },
+      blockedOptions
+    ),
+    null
+  );
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy(
+      { ...request, documentUrl: 'moz-extension://abc/blocked/blocked.html' },
+      blockedOptions
+    ),
+    null
+  );
+  assert.equal(
+    evaluateLocalNetworkSubresourcePolicy(
+      { ...request, url: 'http://8.8.8.8/api' },
+      blockedOptions
+    ),
     null
   );
 });

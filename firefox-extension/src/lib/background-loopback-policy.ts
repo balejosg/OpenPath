@@ -1,4 +1,4 @@
-import { parseIpv6 } from './background-ip-literal-rules.js';
+import { isNonPublicIpLiteralHost, parseIpv6 } from './background-ip-literal-rules.js';
 import { getErrorMessage, logger } from './logger.js';
 import type { VerifyResponse } from './native-messaging-client.js';
 import { buildBlockedScreenRedirectUrl, isExtensionUrl } from './path-blocking.js';
@@ -74,6 +74,47 @@ export interface LoopbackPolicyRequest {
   documentUrl?: string;
 }
 
+export interface LocalNetworkSubresourcePolicyRequest extends LoopbackPolicyRequest {
+  frameAncestors?: readonly { url?: string }[];
+}
+
+const LOCAL_DOCUMENT_PROTOCOLS = new Set(['file:', 'jar:', 'data:', 'blob:', 'about:']);
+
+/**
+ * True for a non-public, non-loopback target reachable on the local network:
+ * private/CGNAT/link-local/ULA IP literals, dotless hostnames and *.local.
+ */
+export function isLocalNetworkTargetHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  if (!host || isLoopbackHostname(host)) {
+    return false;
+  }
+  if (isNonPublicIpLiteralHost(host)) {
+    return true;
+  }
+  if (host.startsWith('[') || host.includes(':')) {
+    return false;
+  }
+  return !host.includes('.') || host.endsWith('.local');
+}
+
+function getTopLevelDocumentUrl(details: LocalNetworkSubresourcePolicyRequest): string | undefined {
+  const ancestors = details.frameAncestors;
+  if (ancestors && ancestors.length > 0) {
+    const topLevel = ancestors[ancestors.length - 1];
+    return typeof topLevel?.url === 'string' ? topLevel.url : undefined;
+  }
+  return details.documentUrl ?? details.originUrl;
+}
+
+function isLocalDocumentUrl(url: string): boolean {
+  try {
+    return LOCAL_DOCUMENT_PROTOCOLS.has(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export interface LoopbackPolicyOutcome {
   cancel?: boolean;
   redirectUrl?: string;
@@ -141,6 +182,54 @@ export function evaluateLoopbackPolicy(
     };
   }
   return { cancel: true, reason };
+}
+
+/**
+ * Cancels local-network subresources requested by a local document when the
+ * active group has no `localhost` rule. Web pages keep their existing policy.
+ */
+export function evaluateLocalNetworkSubresourcePolicy(
+  details: LocalNetworkSubresourcePolicyRequest,
+  options: { extensionOrigin?: string; verdict?: LoopbackPolicyVerdict | null }
+): LoopbackPolicyOutcome | null {
+  if (options.verdict?.decision !== 'blocked') {
+    return null;
+  }
+  if (details.type === 'main_frame') {
+    return null;
+  }
+  if (isExtensionUrl(details.url)) {
+    return null;
+  }
+  if (
+    (details.originUrl && isExtensionUrl(details.originUrl)) ||
+    (details.documentUrl && isExtensionUrl(details.documentUrl))
+  ) {
+    return null;
+  }
+  if (
+    (details.frameAncestors ?? []).some((ancestor) => ancestor.url && isExtensionUrl(ancestor.url))
+  ) {
+    return null;
+  }
+
+  const documentUrl = getTopLevelDocumentUrl(details);
+  if (!documentUrl || !isLocalDocumentUrl(documentUrl)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(details.url);
+  } catch {
+    return null;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname || !isLocalNetworkTargetHostname(hostname)) {
+    return null;
+  }
+
+  return { cancel: true, reason: `${LOOPBACK_NOT_ALLOWED_REASON}:${hostname}` };
 }
 
 interface NativePolicyVersionResponse {

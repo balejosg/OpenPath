@@ -1028,6 +1028,147 @@ void describe('background listeners blocked-screen routing', () => {
     assert.deepEqual(harness.addedBlocks, []);
   });
 
+  void test('blocks local-network subresources from local documents when localhost is blocked', () => {
+    const recorded: unknown[] = [];
+    const harness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+      recordDependencyObservationEvent: (event) => {
+        recorded.push(event);
+      },
+    });
+    assert.ok(harness.webRequestBefore);
+
+    const result = harness.webRequestBefore({
+      type: 'xmlhttprequest',
+      tabId: 4,
+      url: 'http://192.168.1.10:8080/api',
+      documentUrl: 'file:///C:/Users/alumno/juego.html',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    assert.deepEqual(result, { cancel: true });
+    const firstBlock = harness.addedBlocks[0];
+    assert.ok(firstBlock);
+    assert.equal(firstBlock.error, 'LOOPBACK_NOT_ALLOWED:192.168.1.10');
+    assert.equal(firstBlock.origin, null);
+
+    const frameAncestorResult = harness.webRequestBefore({
+      type: 'sub_frame',
+      tabId: 4,
+      url: 'http://nas.local:8080/frame',
+      documentUrl: 'about:blank',
+      frameAncestors: [{ url: 'about:srcdoc' }, { url: 'file:///C:/Users/alumno/aula.html' }],
+    } as unknown as WebRequest.OnBeforeRequestDetailsType);
+    assert.deepEqual(frameAncestorResult, { cancel: true });
+    assert.equal(harness.addedBlocks[1]?.error, 'LOOPBACK_NOT_ALLOWED:nas.local');
+
+    const dotlessResult = harness.webRequestBefore({
+      type: 'image',
+      tabId: 4,
+      url: 'http://pc27:8080/logo.png',
+      documentUrl: 'jar:file:///C:/juego.zip!/index.html',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    assert.deepEqual(dotlessResult, { cancel: true });
+
+    const ipv6Result = harness.webRequestBefore({
+      type: 'websocket',
+      tabId: 4,
+      url: 'ws://[fe80::1]:8081/socket',
+      documentUrl: 'data:text/html,<h1>x</h1>',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    assert.deepEqual(ipv6Result, { cancel: true });
+    assert.equal(harness.addedBlocks[3]?.error, 'LOOPBACK_NOT_ALLOWED:[fe80::1]');
+
+    const serialized = JSON.stringify({ addedBlocks: harness.addedBlocks, recorded });
+    assert.equal(serialized.includes('C:/Users'), false);
+    assert.equal(serialized.includes('juego.html'), false);
+    assert.equal(serialized.includes('aula.html'), false);
+  });
+
+  void test('local-network subresource policy keeps web pages, verdicts and main frames unchanged', async () => {
+    for (const verdict of [
+      { decision: 'allowed' as const, reason: 'loopback', version: 'policy-v1' },
+      null,
+    ]) {
+      const harness = createListenerHarness({
+        getLoopbackPolicyVerdict: () => verdict,
+      });
+      assert.ok(harness.webRequestBefore);
+      assert.equal(
+        harness.webRequestBefore({
+          type: 'xmlhttprequest',
+          tabId: 4,
+          url: 'http://192.168.1.10:8080/api',
+          documentUrl: 'file:///C:/Users/alumno/juego.html',
+        } as WebRequest.OnBeforeRequestDetailsType),
+        undefined
+      );
+      assert.deepEqual(harness.addedBlocks, []);
+    }
+
+    const blockedHarness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+    });
+    assert.ok(blockedHarness.webRequestBefore);
+
+    const webPageResult = blockedHarness.webRequestBefore({
+      type: 'xmlhttprequest',
+      tabId: 4,
+      url: 'http://192.168.1.10:8080/api',
+      documentUrl: 'https://school.example/app',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    if (webPageResult instanceof Promise) {
+      await webPageResult;
+    } else {
+      assert.notDeepEqual(webPageResult, { cancel: true });
+    }
+    assert.deepEqual(blockedHarness.addedBlocks, []);
+    assert.equal(
+      blockedHarness.webRequestBefore({
+        type: 'xmlhttprequest',
+        tabId: 4,
+        url: 'http://192.168.1.10:8080/api',
+        originUrl: 'moz-extension://abc/blocked/blocked.html',
+        documentUrl: 'file:///C:/Users/alumno/juego.html',
+      } as WebRequest.OnBeforeRequestDetailsType),
+      undefined
+    );
+    assert.equal(
+      blockedHarness.webRequestBefore({
+        type: 'main_frame',
+        tabId: 4,
+        url: 'http://192.168.1.10:8080/api',
+        documentUrl: 'file:///C:/Users/alumno/juego.html',
+      } as WebRequest.OnBeforeRequestDetailsType),
+      undefined
+    );
+    assert.deepEqual(blockedHarness.addedBlocks, []);
+
+    const publicHarness = createListenerHarness({
+      getLoopbackPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'loopback-not-allowed',
+        version: 'policy-v1',
+      }),
+    });
+    assert.ok(publicHarness.webRequestBefore);
+    const publicIp = `http://${String(11 + Math.floor(Math.random() * 89))}.1.2.3/literal`;
+    const publicResult = publicHarness.webRequestBefore({
+      type: 'xmlhttprequest',
+      tabId: 4,
+      url: publicIp,
+      documentUrl: 'file:///C:/Users/alumno/juego.html',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    assert.deepEqual(publicResult, { cancel: true });
+    assert.match(publicHarness.addedBlocks[0]?.error ?? '', /^PUBLIC_IP_LITERAL_POLICY:/);
+  });
+
   void test('redirects a main-frame timeout when native policy confirms the hostname is blocked', async () => {
     const harness = createListenerHarness({
       confirmBlockedScreenNavigation: () => Promise.resolve(true),

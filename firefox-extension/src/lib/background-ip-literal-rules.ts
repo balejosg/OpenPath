@@ -123,6 +123,17 @@ export function isPublicIpLiteralHost(hostname: string): boolean {
   return ipv6 ? !isNonPublicIpv6(ipv6) : false;
 }
 
+/** True when `hostname` is a non-public IPv4/IPv6 literal (including loopback). */
+export function isNonPublicIpLiteralHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  const ipv4 = parseIpv4(host);
+  if (ipv4) {
+    return isNonPublicIpv4(ipv4);
+  }
+  const ipv6 = parseIpv6(host);
+  return ipv6 ? isNonPublicIpv6(ipv6) : false;
+}
+
 export function evaluatePublicIpLiteral(
   details: PublicIpLiteralRequest,
   options: { extensionOrigin?: string } = {}

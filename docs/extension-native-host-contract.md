@@ -289,6 +289,19 @@ blocked. Requests from the blocked screen for any loopback host are canonicalize
 to `localhost` before submission while the original host URL is kept for restoring
 the page after approval.
 
+When the cached loopback verdict is `blocked`, the same `onBeforeRequest` chain
+also cancels non-`main_frame` subresources requested from local documents
+(`file:`, `jar:`, `data:`, `blob:` or `about:` top-level URL, resolved from the
+last `frameAncestors` entry or `documentUrl`/`originUrl`) whose destination is a
+non-public non-loopback IP literal (`10/8`, `172.16/12`, `192.168/16`,
+`100.64/10`, `169.254/16`, `fc00::/7`, `fe80::/10` and `::ffff:` forms), a
+dotless hostname or a `*.local` name. The cancellation reuses
+`LOOPBACK_NOT_ALLOWED:<host>` and does not apply to web pages (`http(s)`),
+`main_frame` navigations or extension requests. With the `localhost` rule
+allowed, or without a verdict, local-network subresources are not blocked. Local
+document paths and UNC hostnames are never attached to blocked-domain origins,
+dependency observations or diagnostics.
+
 ---
 
 ## Internal extension messages (not native host)

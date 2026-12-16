@@ -20,6 +20,7 @@ import {
 import { evaluateGoogleGameBlocking, isGoogleGamePolicyOutcome } from './google-game-blocking.js';
 import { evaluatePublicIpLiteral } from './background-ip-literal-rules.js';
 import {
+  evaluateLocalNetworkSubresourcePolicy,
   evaluateLoopbackPolicy,
   isLoopbackHostname,
   type LoopbackPolicyVerdict,
@@ -550,11 +551,16 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
         ...(dependencyHost ? { dependencyHost } : {}),
       });
       const extensionOrigin = options.browser.runtime.getURL('/');
+      const loopbackVerdict = options.getLoopbackPolicyVerdict?.() ?? null;
       const result =
         options.evaluateBlockedPath(details) ??
         evaluateLoopbackPolicy(details, {
           extensionOrigin,
-          verdict: options.getLoopbackPolicyVerdict?.() ?? null,
+          verdict: loopbackVerdict,
+        }) ??
+        evaluateLocalNetworkSubresourcePolicy(details, {
+          extensionOrigin,
+          verdict: loopbackVerdict,
         }) ??
         evaluatePublicIpLiteral(details, { extensionOrigin }) ??
         options.evaluateBlockedSubdomain(details) ??
