@@ -20,6 +20,12 @@ import {
 import { evaluateGoogleGameBlocking, isGoogleGamePolicyOutcome } from './google-game-blocking.js';
 import { evaluatePublicIpLiteral } from './background-ip-literal-rules.js';
 import {
+  classifyLocalDocument,
+  getLocalContentDisplayName,
+  LOCAL_CONTENT_NOT_ALLOWED_REASON,
+  type LocalContentPolicyVerdict,
+} from './background-local-content-policy.js';
+import {
   evaluateLocalNetworkSubresourcePolicy,
   evaluateLoopbackPolicy,
   isLoopbackHostname,
@@ -92,6 +98,10 @@ interface BackgroundListenersOptions {
   noteHistoryStateUpdated?: (context: MainFrameNavigationContext) => void;
   /** Throttled local browser-activity heartbeat callback. */
   noteBrowserActivity?: () => void;
+  /** Current cached local-content verdict, if any. */
+  getLocalContentPolicyVerdict?: () => LocalContentPolicyVerdict | null;
+  /** Waits up to the cold-start budget for a local-content verdict. */
+  waitForLocalContentPolicyVerdict?: () => Promise<LocalContentPolicyVerdict | null>;
   /** Phase 2E E1: current persistent transport state for hold diagnostics. */
   getLoopbackPolicyVerdict?: () => LoopbackPolicyVerdict | null;
   getTransportState?: () => string;
@@ -530,6 +540,56 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       ? { saveBlockedPageContext: options.saveBlockedPageContext }
       : {}),
   });
+  function handleLocalContentNavigation(details: {
+    frameId: number;
+    tabId: number;
+    url: string;
+  }): void {
+    if (classifyLocalDocument(details.url) !== 'governed') {
+      return;
+    }
+    let protocol: string;
+    try {
+      protocol = new URL(details.url).protocol;
+    } catch {
+      return;
+    }
+    if (protocol === 'data:' && details.frameId !== 0) {
+      return;
+    }
+
+    const decide = async (): Promise<void> => {
+      let verdict = options.getLocalContentPolicyVerdict?.() ?? null;
+      if (!verdict && options.waitForLocalContentPolicyVerdict) {
+        try {
+          verdict = await options.waitForLocalContentPolicyVerdict();
+        } catch {
+          verdict = null;
+        }
+      }
+      if (verdict?.decision !== 'blocked') {
+        return;
+      }
+
+      const hostname = getLocalContentDisplayName(details.url);
+      if (details.tabId >= 0) {
+        options.addBlockedDomain(details.tabId, hostname, LOCAL_CONTENT_NOT_ALLOWED_REASON, null);
+      }
+      await options.redirectToBlockedScreen({
+        tabId: details.tabId,
+        hostname,
+        error: LOCAL_CONTENT_NOT_ALLOWED_REASON,
+        origin: null,
+      });
+    };
+
+    void decide().catch((error: unknown) => {
+      logger.warn('[Monitor] Falló la gestión de contenido local bloqueado', {
+        error: getErrorMessage(error),
+      });
+    });
+  }
+
   options.browser.webRequest.onBeforeRequest.addListener(
     (details: WebRequest.OnBeforeRequestDetailsType) => {
       const dependencyHost = extractRequestHostname(details.url);
@@ -767,6 +827,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
 
   options.browser.webNavigation.onBeforeNavigate.addListener(
     (details: WebNavigation.OnBeforeNavigateDetailsType) => {
+      handleLocalContentNavigation(details);
       const navigationHost = extractRequestHostname(details.url);
       if (details.frameId === 0 && navigationHost) {
         tabAnchorHosts.set(details.tabId, navigationHost);
@@ -830,6 +891,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     }
   ).onCommitted;
   webNavigationOnCommitted?.addListener((details: WebNavigation.OnCommittedDetailsType) => {
+    handleLocalContentNavigation(details);
     if (details.frameId !== 0) {
       return;
     }

@@ -53,7 +53,11 @@ function extractMessageHostname(url: unknown): string | undefined {
     return undefined;
   }
   try {
-    return new URL(url).hostname.toLowerCase();
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    return parsed.hostname.toLowerCase();
   } catch {
     return undefined;
   }

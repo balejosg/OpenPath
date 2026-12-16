@@ -22,6 +22,7 @@ import {
   isLoopbackHostname,
   LOOPBACK_NOT_ALLOWED_REASON,
 } from './lib/background-loopback-policy.js';
+import { LOCAL_CONTENT_NOT_ALLOWED_REASON } from './lib/background-local-content-policy.js';
 
 interface BlockedPageRuntime {
   sendMessage(message: unknown): Promise<unknown>;
@@ -73,20 +74,35 @@ function setFeedback(text: string): void {
   setText('copy-feedback', text);
 }
 
+function isLocalContentBlockedError(error: string): boolean {
+  const normalized = error.trim();
+  return (
+    normalized === LOCAL_CONTENT_NOT_ALLOWED_REASON ||
+    normalized.startsWith(`${LOCAL_CONTENT_NOT_ALLOWED_REASON}:`)
+  );
+}
+
 function applyBlockedReasonMessage(error: string): void {
   const normalized = error.trim();
-  if (
+  let messageKey: string | null = null;
+  if (isLocalContentBlockedError(normalized)) {
+    messageKey = 'blockedLocalContentMessage';
+  } else if (
     normalized === LOOPBACK_NOT_ALLOWED_REASON ||
     normalized.startsWith(`${LOOPBACK_NOT_ALLOWED_REASON}:`)
   ) {
-    const messages =
-      typeof document.getElementsByClassName === 'function'
-        ? document.getElementsByClassName('message')
-        : null;
-    const message = messages ? (messages.item(0) as HTMLElement | null) : null;
-    if (message) {
-      message.textContent = t('blockedLoopbackMessage');
-    }
+    messageKey = 'blockedLoopbackMessage';
+  }
+  if (!messageKey) {
+    return;
+  }
+  const messages =
+    typeof document.getElementsByClassName === 'function'
+      ? document.getElementsByClassName('message')
+      : null;
+  const message = messages ? (messages.item(0) as HTMLElement | null) : null;
+  if (message) {
+    message.textContent = t(messageKey);
   }
 }
 
@@ -541,6 +557,19 @@ export function main(): void {
       setFeedback(ok ? t('blockedDomainCopied') : t('blockedDomainCopyFailed'));
     })();
   });
+
+  if (isLocalContentBlockedError(context.error)) {
+    setText('blocked-domain', context.blockedDomain);
+    const requestForm = getElement('request-form');
+    if (requestForm) {
+      requestForm.hidden = true;
+      const formStyle = (requestForm as unknown as { style?: { display?: string } }).style;
+      if (formStyle) {
+        formStyle.display = 'none';
+      }
+    }
+    return;
+  }
 
   const reasonInput = getElement('request-reason') as HTMLInputElement | null;
   const submitBtn = getElement('submit-unblock-request') as HTMLButtonElement | null;

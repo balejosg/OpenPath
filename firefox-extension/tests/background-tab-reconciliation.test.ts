@@ -192,6 +192,43 @@ void test('does not revive reconciliation after a same-URL navigation gets a new
   assert.deepStrictEqual(redirects, []);
 });
 
+void test('reconciles governed local documents with the local-content verdict', async () => {
+  const redirects: unknown[] = [];
+  let decision: 'allowed' | 'blocked' = 'allowed';
+  const controller = createBackgroundTabReconciliationController({
+    getPolicyVersion: () => Promise.resolve({ success: true, version: 'v1' }),
+    checkDomains: () => verify([]),
+    getLocalContentPolicyVerdict: () => ({
+      decision,
+      reason: decision === 'blocked' ? 'local-content-not-allowed' : 'local-content',
+      version: 'v1',
+    }),
+    queryTabs: () =>
+      Promise.resolve([
+        tab(71, 'file:///C:/Users/alumno/juego.html'),
+        tab(72, 'file:///C:/Users/alumno/nota.txt'),
+        tab(73, 'https://allowed.test/'),
+      ]),
+    redirectToBlockedScreen: (r) => {
+      redirects.push(r);
+      return Promise.resolve();
+    },
+  });
+
+  assert.strictEqual(await controller.refresh(true), true);
+  assert.deepStrictEqual(redirects, []);
+
+  decision = 'blocked';
+  assert.strictEqual(await controller.refresh(true), true);
+  assert.deepStrictEqual(redirects, [
+    {
+      tabId: 71,
+      hostname: 'juego.html',
+      error: 'LOCAL_CONTENT_NOT_ALLOWED',
+    },
+  ]);
+});
+
 void test('shares redirect reservation with the active navigation coordinator', async () => {
   const navigationState = createNavigationState();
   const url = 'https://blocked.test/page';

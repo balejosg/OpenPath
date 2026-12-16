@@ -79,6 +79,16 @@ function createListenerHarness(
       reason: string;
       version: string;
     } | null;
+    getLocalContentPolicyVerdict?: () => {
+      decision: 'allowed' | 'blocked';
+      reason: string;
+      version: string;
+    } | null;
+    waitForLocalContentPolicyVerdict?: () => Promise<{
+      decision: 'allowed' | 'blocked';
+      reason: string;
+      version: string;
+    } | null>;
     prewarmNativeTransport?: () => void;
     shouldCancelPendingRuntimeDependency?: () => boolean;
     usesPersistentBudgets?: () => boolean;
@@ -215,6 +225,12 @@ function createListenerHarness(
       options.handleRuntimeMessage ?? ((): Promise<undefined> => Promise.resolve(undefined)),
     ...(options.getLoopbackPolicyVerdict
       ? { getLoopbackPolicyVerdict: options.getLoopbackPolicyVerdict }
+      : {}),
+    ...(options.getLocalContentPolicyVerdict
+      ? { getLocalContentPolicyVerdict: options.getLocalContentPolicyVerdict }
+      : {}),
+    ...(options.waitForLocalContentPolicyVerdict
+      ? { waitForLocalContentPolicyVerdict: options.waitForLocalContentPolicyVerdict }
       : {}),
     ...(options.localRuntimeDependencyTimeoutMs !== undefined
       ? { localRuntimeDependencyTimeoutMs: options.localRuntimeDependencyTimeoutMs }
@@ -1167,6 +1183,147 @@ void describe('background listeners blocked-screen routing', () => {
     } as WebRequest.OnBeforeRequestDetailsType);
     assert.deepEqual(publicResult, { cancel: true });
     assert.match(publicHarness.addedBlocks[0]?.error ?? '', /^PUBLIC_IP_LITERAL_POLICY:/);
+  });
+
+  void test('redirects governed local documents on every navigation event and in subframes', async () => {
+    const blockedVerdict = {
+      decision: 'blocked' as const,
+      reason: 'local-content-not-allowed',
+      version: 'policy-v1',
+    };
+    const harness = createListenerHarness({
+      getLocalContentPolicyVerdict: () => blockedVerdict,
+    });
+    assert.ok(harness.webNavigationBefore);
+    assert.ok(harness.webNavigationCommitted);
+
+    harness.webNavigationBefore({ frameId: 0, tabId: 7, url: 'file:///C:/Users/a/juego.html' });
+    harness.webNavigationBefore({ frameId: 0, tabId: 7, url: 'file:///C:/Users/a/juego.html' });
+    harness.webNavigationCommitted({ frameId: 0, tabId: 8, url: 'file:///C:/Users/a/juego.html' });
+    harness.webNavigationBefore({ frameId: 3, tabId: 9, url: 'file://servidor/recurso/juego.svg' });
+    harness.webNavigationCommitted({
+      frameId: 4,
+      tabId: 10,
+      url: 'jar:file:///C:/x.zip!/index.html',
+    });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(
+      harness.redirects.map((entry) => [entry.tabId, entry.hostname, entry.error, entry.origin]),
+      [
+        [7, 'juego.html', 'LOCAL_CONTENT_NOT_ALLOWED', null],
+        [7, 'juego.html', 'LOCAL_CONTENT_NOT_ALLOWED', null],
+        [8, 'juego.html', 'LOCAL_CONTENT_NOT_ALLOWED', null],
+        [9, 'juego.svg', 'LOCAL_CONTENT_NOT_ALLOWED', null],
+        [10, 'index.html', 'LOCAL_CONTENT_NOT_ALLOWED', null],
+      ]
+    );
+  });
+
+  void test('data: documents only redirect in the main frame and non-governed URLs pass', async () => {
+    const blockedVerdict = {
+      decision: 'blocked' as const,
+      reason: 'local-content-not-allowed',
+      version: 'policy-v1',
+    };
+    const harness = createListenerHarness({
+      getLocalContentPolicyVerdict: () => blockedVerdict,
+    });
+    assert.ok(harness.webNavigationBefore);
+    assert.ok(harness.webNavigationCommitted);
+
+    const dataUrl = 'data:text/html,<script>1</script>';
+    harness.webNavigationBefore({ frameId: 2, tabId: 11, url: dataUrl });
+    harness.webNavigationCommitted({ frameId: 2, tabId: 11, url: dataUrl });
+    await waitForAsyncListeners();
+    assert.equal(harness.redirects.length, 0);
+
+    harness.webNavigationBefore({ frameId: 0, tabId: 12, url: dataUrl });
+    await waitForAsyncListeners();
+    assert.deepEqual(
+      harness.redirects.map((entry) => [entry.tabId, entry.hostname, entry.error]),
+      [[12, 'data:', 'LOCAL_CONTENT_NOT_ALLOWED']]
+    );
+  });
+
+  void test('local content blocking waits for a cold-start verdict and does nothing when allowed or unknown', async () => {
+    let waited = 0;
+    const coldHarness = createListenerHarness({
+      getLocalContentPolicyVerdict: () => null,
+      waitForLocalContentPolicyVerdict: () => {
+        waited++;
+        return Promise.resolve({
+          decision: 'blocked' as const,
+          reason: 'local-content-not-allowed',
+          version: 'cold',
+        });
+      },
+    });
+    assert.ok(coldHarness.webNavigationBefore);
+    coldHarness.webNavigationBefore({
+      frameId: 0,
+      tabId: 20,
+      url: 'file:///C:/Users/a/archivo',
+    });
+    await waitForAsyncListeners();
+    assert.equal(waited, 1);
+    assert.equal(coldHarness.redirects[0]?.hostname, 'archivo');
+
+    for (const verdict of [
+      { decision: 'allowed' as const, reason: 'local-content', version: 'v1' },
+      null,
+    ]) {
+      const harness = createListenerHarness({
+        getLocalContentPolicyVerdict: () => verdict,
+        waitForLocalContentPolicyVerdict: () => Promise.resolve(verdict),
+      });
+      assert.ok(harness.webNavigationBefore);
+      harness.webNavigationBefore({ frameId: 0, tabId: 21, url: 'file:///C:/a/juego.html' });
+      harness.webNavigationBefore({ frameId: 0, tabId: 22, url: 'file:///C:/a/nota.txt' });
+      harness.webNavigationBefore({ frameId: 0, tabId: 23, url: 'https://example.org/juego.html' });
+      await waitForAsyncListeners();
+      assert.deepEqual(harness.redirects, []);
+    }
+  });
+
+  void test('local content redirects and blocked state never leak local paths or UNC servers', async () => {
+    const recorded: unknown[] = [];
+    const harness = createListenerHarness({
+      getLocalContentPolicyVerdict: () => ({
+        decision: 'blocked',
+        reason: 'local-content-not-allowed',
+        version: 'policy-v1',
+      }),
+      recordDependencyObservationEvent: (event) => {
+        recorded.push(event);
+      },
+    });
+    assert.ok(harness.webNavigationBefore);
+
+    harness.webNavigationBefore({
+      frameId: 0,
+      tabId: 24,
+      url: 'file:///C:/Users/alumno/juego.html',
+    });
+    harness.webNavigationBefore({
+      frameId: 0,
+      tabId: 25,
+      url: 'file://servidor/recurso/juego.html',
+    });
+    await waitForAsyncListeners();
+
+    const serialized = JSON.stringify({
+      redirects: harness.redirects,
+      blocks: harness.addedBlocks,
+      recorded,
+      navigations: harness.mainFrameNavigations,
+      requests: harness.mainFrameRequests,
+    });
+    assert.equal(serialized.includes('file:'), false);
+    assert.equal(serialized.includes('C:/Users'), false);
+    assert.equal(serialized.includes('alumno'), false);
+    assert.equal(serialized.includes('servidor'), false);
+    assert.equal(serialized.includes('recurso'), false);
   });
 
   void test('redirects a main-frame timeout when native policy confirms the hostname is blocked', async () => {

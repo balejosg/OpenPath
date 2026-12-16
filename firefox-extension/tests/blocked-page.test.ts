@@ -7,6 +7,8 @@ class MockElement {
   private currentTextContent = '';
   value = '';
   disabled = false;
+  hidden = false;
+  readonly style: { display: string } = { display: '' };
   readonly classes = new Set<string>();
   private readonly listeners = new Map<string, (() => void)[]>();
 
@@ -457,6 +459,71 @@ void describe('blocked page entrypoint', () => {
     main();
 
     assert.equal(messageElement.textContent, 'localhost no está permitido en este grupo');
+  });
+
+  void test('shows the localized local-content message and hides the request form', () => {
+    for (const [locale, expected] of [
+      ['en', 'Local files are not allowed in this group'],
+      ['es', 'Los archivos locales no están permitidos en este grupo'],
+    ] as const) {
+      clearBlockedPageGlobals();
+      const messageElement = new MockElement();
+      const elements = new Map(
+        [
+          'blocked-domain',
+          'blocked-error',
+          'blocked-origin',
+          'go-back',
+          'copy-domain',
+          'request-form',
+        ].map((id) => [id, new MockElement()])
+      );
+
+      Object.defineProperties(globalThis, {
+        browser: {
+          configurable: true,
+          value: {
+            i18n: {
+              getMessage: (key: string): string =>
+                key === 'blockedLocalContentMessage' ? expected : '',
+            },
+          },
+        },
+        document: {
+          configurable: true,
+          value: {
+            getElementById: (id: string): MockElement | null => elements.get(id) ?? null,
+            getElementsByClassName: (
+              className: string
+            ): { item: (index: number) => MockElement | null } => ({
+              item: (index: number): MockElement | null =>
+                className === 'message' && index === 0 ? messageElement : null,
+            }),
+          },
+        },
+        navigator: {
+          configurable: true,
+          value: { clipboard: { writeText: (): Promise<void> => Promise.resolve() } },
+        },
+        window: {
+          configurable: true,
+          value: {
+            history: { length: 1, back: (): void => undefined },
+            location: {
+              replace: (): void => undefined,
+              search: '?domain=juego.html&error=LOCAL_CONTENT_NOT_ALLOWED',
+            },
+          },
+        },
+      });
+
+      main();
+
+      assert.equal(messageElement.textContent, expected, locale);
+      assert.equal(elements.get('blocked-domain')?.textContent, 'juego.html', locale);
+      assert.equal(elements.get('request-form')?.hidden, true, locale);
+      assert.equal(elements.get('request-form')?.style.display, 'none', locale);
+    }
   });
 
   void test('keeps visible rejection state without navigation', async () => {

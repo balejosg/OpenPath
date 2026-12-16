@@ -83,6 +83,7 @@ const fallbackMessages: Record<string, string> = {
   blockedPageMessage:
     'If it is part of your activity, you can request a review. The request will remain pending until it is approved.',
   blockedLoopbackMessage: 'localhost is not allowed in this group',
+  blockedLocalContentMessage: 'Local files are not allowed in this group',
   blockedRequestedSiteAria: 'Requested site',
   blockedRequestedSiteLabel: 'Requested site',
   blockedReasonLabel: 'Why do you need it?',

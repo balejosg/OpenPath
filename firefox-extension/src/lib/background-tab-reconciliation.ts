@@ -8,6 +8,12 @@ import {
   type NavigationState,
 } from './navigation-state.js';
 import { normalizePolicyDecision, permitsPolicyRedirect } from './policy-decision.js';
+import {
+  classifyLocalDocument,
+  getLocalContentDisplayName,
+  LOCAL_CONTENT_NOT_ALLOWED_REASON,
+  type LocalContentPolicyVerdict,
+} from './background-local-content-policy.js';
 
 export const TAB_RECONCILE_INTERVAL_MS = 5000;
 const TAB_RECONCILE_INITIAL_RETRY_DELAY_MS = 2000;
@@ -29,9 +35,10 @@ export interface BlockedTabRedirect {
 
 interface BackgroundTabReconciliationControllerOptions {
   getPolicyVersion: () => Promise<NativePolicyVersionResponse>;
-  onPolicyVersionChange?: (version: string) => void;
+  onPolicyVersionChange?: (version: string) => void | Promise<void>;
   checkDomains: (domains: string[]) => Promise<VerifyResponse>;
   getCurrentTabUrl?: (tabId: number) => Promise<string | null | undefined>;
+  getLocalContentPolicyVerdict?: () => LocalContentPolicyVerdict | null;
   navigationState?: NavigationState;
   queryTabs: () => Promise<Tabs.Tab[]>;
   redirectToBlockedScreen: (redirect: BlockedTabRedirect) => Promise<void>;
@@ -78,54 +85,72 @@ export function createBackgroundTabReconciliationController(
         tabHosts.push({ tab: candidate, host, identity });
       }
     }
-    if (tabHosts.length === 0) {
-      return true;
-    }
+    if (tabHosts.length > 0) {
+      const uniqueHosts = [...new Set(tabHosts.map((entry) => entry.host))];
+      const checkResponse = await options.checkDomains(uniqueHosts);
+      if (!checkResponse.success) {
+        logger.warn('[Monitor] check de hosts falló durante la reconciliación', {
+          error: checkResponse.error,
+        });
+        return false;
+      }
 
-    const uniqueHosts = [...new Set(tabHosts.map((entry) => entry.host))];
-    const checkResponse = await options.checkDomains(uniqueHosts);
-    if (!checkResponse.success) {
-      logger.warn('[Monitor] check de hosts falló durante la reconciliación', {
-        error: checkResponse.error,
-      });
-      return false;
-    }
+      const resultByHost = new Map<string, VerifyResponse['results'][number]>();
+      for (const result of checkResponse.results) {
+        resultByHost.set(result.domain.toLowerCase(), result);
+      }
 
-    const resultByHost = new Map<string, VerifyResponse['results'][number]>();
-    for (const result of checkResponse.results) {
-      resultByHost.set(result.domain.toLowerCase(), result);
-    }
-
-    for (const { tab, host, identity } of tabHosts) {
-      const result = resultByHost.get(host);
-      if (
-        result &&
-        permitsPolicyRedirect(normalizePolicyDecision(result), policyVersion) &&
-        typeof tab.id === 'number' &&
-        navigationState.isCurrent(identity)
-      ) {
-        try {
-          if (options.getCurrentTabUrl) {
-            const currentUrl = await options.getCurrentTabUrl(tab.id);
-            if (currentUrl !== identity.url || !navigationState.isCurrent(identity)) continue;
+      for (const { tab, host, identity } of tabHosts) {
+        const result = resultByHost.get(host);
+        if (
+          result &&
+          permitsPolicyRedirect(normalizePolicyDecision(result), policyVersion) &&
+          typeof tab.id === 'number' &&
+          navigationState.isCurrent(identity)
+        ) {
+          try {
+            if (options.getCurrentTabUrl) {
+              const currentUrl = await options.getCurrentTabUrl(tab.id);
+              if (currentUrl !== identity.url || !navigationState.isCurrent(identity)) continue;
+            }
+            if (!navigationState.reserveRedirect(identity)) continue;
+            await options.redirectToBlockedScreen({
+              tabId: tab.id,
+              hostname: host,
+              error: WHITELIST_POLICY_REMOVED_REASON,
+            });
+            navigationState.markShown(identity);
+          } catch (error) {
+            navigationState.releaseRedirect(identity);
+            logger.warn('[Monitor] No se pudo redirigir la pestaña bloqueada', {
+              tabId: tab.id,
+              host,
+              error: getErrorMessage(error),
+            });
           }
-          if (!navigationState.reserveRedirect(identity)) continue;
+        }
+      }
+    }
+
+    if (options.getLocalContentPolicyVerdict?.()?.decision === 'blocked') {
+      for (const candidate of tabs) {
+        if (typeof candidate.id !== 'number' || !candidate.url) continue;
+        if (classifyLocalDocument(candidate.url) !== 'governed') continue;
+        try {
           await options.redirectToBlockedScreen({
-            tabId: tab.id,
-            hostname: host,
-            error: WHITELIST_POLICY_REMOVED_REASON,
+            tabId: candidate.id,
+            hostname: getLocalContentDisplayName(candidate.url),
+            error: LOCAL_CONTENT_NOT_ALLOWED_REASON,
           });
-          navigationState.markShown(identity);
         } catch (error) {
-          navigationState.releaseRedirect(identity);
-          logger.warn('[Monitor] No se pudo redirigir la pestaña bloqueada', {
-            tabId: tab.id,
-            host,
+          logger.warn('[Monitor] No se pudo redirigir la pestaña de contenido local', {
+            tabId: candidate.id,
             error: getErrorMessage(error),
           });
         }
       }
     }
+
     return true;
   }
 
@@ -143,7 +168,7 @@ export function createBackgroundTabReconciliationController(
       if (!force && version === state.version) {
         return true;
       }
-      if (version !== state.version) options.onPolicyVersionChange?.(version);
+      if (version !== state.version) await options.onPolicyVersionChange?.(version);
 
       const reconciled = await reconcileOpenTabs(version);
       if (!reconciled) {

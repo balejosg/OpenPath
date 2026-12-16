@@ -83,6 +83,7 @@
     "message": "If it is part of your activity, you can request a review. The request will remain pending until it is approved."
   },
   "blockedLoopbackMessage": { "message": "localhost is not allowed in this group" },
+  "blockedLocalContentMessage": { "message": "Local files are not allowed in this group" },
   "blockedRequestedSiteAria": { "message": "Requested site" },
   "blockedRequestedSiteLabel": { "message": "Requested site" },
   "blockedReasonLabel": { "message": "Why do you need it?" },

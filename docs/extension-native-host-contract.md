@@ -304,6 +304,53 @@ dependency observations or diagnostics.
 
 ---
 
+## Whitelist rule semantics: `file://` (local content)
+
+The exact whitelist rule `file://` governs local documents that can execute
+code. The panel/API canonicalize `file:`, `file:/`, `file://` and `file:///`
+to `file://`; any `file://` path is rejected with `LOCAL_CONTENT_PATH`, and
+`file://` is rejected by `DomainSchema` and `parseWhitelistDomain` so students
+cannot request it. Access requests remain limited to `localhost` and normal
+domains.
+
+The extension classifies local documents as `none`, `safe` or `governed`:
+
+- `file:` folders and the safe extensions `txt`, `pdf`, `png`, `jpg`, `jpeg`,
+  `gif`, `webp`, `bmp`, `mp3`, `mp4`, `webm`, `ogg`, `wav`, `csv`, `json` are
+  `safe`; every other `file:` URL (including extensionless files) is
+  `governed`. The raw path is checked in lowercase without query or fragment.
+- `data:` URLs with MIME `text/html`, `application/xhtml+xml`, `image/svg+xml`,
+  `text/xml` or `application/xml` (MIME compared lowercase, ignoring
+  parameters/`;base64`) are `governed`; all other `data:` URLs are `none`.
+- `jar:` is always `governed`; all other schemes are `none`.
+
+The native host serves `{ action: "get-local-content-policy" }` (no parameters;
+chatty action) from the same policy snapshot as `check` and
+`get-policy-version`. It returns `{ success, action, policy_decision,
+policy_reason, policy_version }` without `policy_active`: unknown policy fails
+with the same `error` as `get-policy-version`; `#DESACTIVADO` is
+`allowed`/`policy-inactive`; a `## WHITELIST` entry exactly `file://` (trimmed,
+lowercase) is `allowed`/`local-content`; otherwise
+`blocked`/`local-content-not-allowed`. `file:` in other sections or `file:/`
+does not count.
+
+The extension controller refreshes this verdict at startup, on policy version
+changes, after `update-whitelist` success and every 60 s; errors or an old host
+returning `Unknown action` leave no verdict (or preserve the last known one) and
+never block. When the verdict is `blocked`, `webNavigation.onBeforeNavigate`
+and `webNavigation.onCommitted` redirect the tab to the blocked screen with
+`LOCAL_CONTENT_NOT_ALLOWED` for every `governed` `file:`/`jar:` document in any
+frame and `data:` documents in the main frame only, acting on every event
+without deduplication. A cold handler waits up to 2 s for a verdict. The
+blocked screen shows only the file name, localizes the message
+(`blockedLocalContentMessage`), and hides the request form completely. Tab
+reconciliation applies the same verdict to already-open governed tabs at
+startup and whenever the verdict becomes `blocked`. Local paths and UNC server
+names are never included in blocked-domain origins, dependency observations,
+activity, diagnostics or requests.
+
+---
+
 ## Internal extension messages (not native host)
 
 The following message types travel between extension pages (blocked-page / popup) and the

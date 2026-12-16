@@ -244,10 +244,13 @@ export function createBackgroundRuntime(
     checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
     getCurrentTabUrl: async (tabId) => (await browser.tabs.get(tabId)).url,
     navigationState,
-    onPolicyVersionChange: () => {
+    getLocalContentPolicyVerdict: () => localContentPolicyController.getVerdict(),
+    onPolicyVersionChange: async () => {
       blockedScreenConfirmer.clearCache();
-      void loopbackPolicyController.refresh(false);
-      void localContentPolicyController.refresh(false);
+      await Promise.all([
+        loopbackPolicyController.refresh(false),
+        localContentPolicyController.refresh(false),
+      ]);
     },
     queryTabs: () => browser.tabs.query({}),
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
@@ -634,6 +637,8 @@ export function createBackgroundRuntime(
       onRuntimeDependencyReleased: (context) => {
         runtimeDependencyAutoReload.noteDependencyReleased(context);
       },
+      getLocalContentPolicyVerdict: () => localContentPolicyController.getVerdict(),
+      waitForLocalContentPolicyVerdict: () => localContentPolicyController.waitForVerdict(2000),
       getLoopbackPolicyVerdict: () => loopbackPolicyController.getVerdict(),
       getTransportState: () => nativeMessagingClient.getTransportState(),
       recordExtensionDiagnostic,
