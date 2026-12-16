@@ -60,7 +60,8 @@ function New-NativeHostParityFixture {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Root,
-        [switch]$IncludeLoopbackRule
+        [switch]$IncludeLoopbackRule,
+        [switch]$IncludeLocalContentRule
     )
 
     $native = Join-Path $Root 'browser-extension\firefox\native'
@@ -97,6 +98,9 @@ function New-NativeHostParityFixture {
     )
     if ($IncludeLoopbackRule) {
         $whitelistLines += 'localhost'
+    }
+    if ($IncludeLocalContentRule) {
+        $whitelistLines += 'file://'
     }
     $whitelistLines += @(
         '## BLOCKED-SUBDOMAINS',
@@ -186,6 +190,7 @@ function New-NativeHostParitySequence {
         @{ name = 'get-allowed-paths'; message = @{ action = 'get-allowed-paths' } },
         @{ name = 'get-blocked-subdomains'; message = @{ action = 'get-blocked-subdomains' } },
         @{ name = 'get-policy-version'; message = @{ action = 'get-policy-version' } },
+        @{ name = 'get-local-content-policy'; message = @{ action = 'get-local-content-policy' } },
         @{ name = 'check'; message = @{ action = 'check'; domains = @('anchor1.parity.invalid', 'depwhitelisted.parity.invalid', 'blocked9.parity.invalid', 'exactdep.parity.invalid', 'portal.parity.invalid', 'unlisted1.parity.invalid', '127.0.0.1', 'localhost', '127.0.0.256') } },
         @{ name = 'check-loopback-fixture'; message = @{ action = 'check'; domains = $loopbackHosts } },
         @{ name = 'update-whitelist-noop'; message = @{ action = 'update-whitelist'; domains = @('depwhitelisted.parity.invalid') } },

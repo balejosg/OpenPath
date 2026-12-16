@@ -3079,6 +3079,99 @@ Describe "Browser Module - Native Host" {
                 $response.action | Should -Be 'get-policy-version'
                 $response.version | Should -Be 'policy-v2'
             }
+
+            It "Dispatches get-local-content-policy from the same snapshot revision" {
+                $withoutRule = [PSCustomObject]@{
+                    Whitelist = @('allowed.example', 'file:/')
+                    BlockedSubdomains = @()
+                    BlockedPaths = @('file://')
+                    IsDisabled = $false
+                    PolicyKnown = $true
+                    PolicyVersion = 'policy-v2'
+                }
+                $response = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-local-content-policy' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $withoutRule `
+                    -Action 'get-local-content-policy'
+                $versionResponse = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-policy-version' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $withoutRule `
+                    -Action 'get-policy-version'
+                $response.success | Should -BeTrue
+                $response.action | Should -Be 'get-local-content-policy'
+                $response.policy_decision | Should -Be 'blocked'
+                $response.policy_reason | Should -Be 'local-content-not-allowed'
+                $response.policy_version | Should -Be $versionResponse.version
+                $response.PSObject.Properties['policy_active'] | Should -BeNullOrEmpty
+
+                $withRule = [PSCustomObject]@{
+                    Whitelist = @(' FILE:// ')
+                    BlockedSubdomains = @()
+                    IsDisabled = $false
+                    PolicyKnown = $true
+                    PolicyVersion = 'policy-v3'
+                }
+                $allowed = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-local-content-policy' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $withRule `
+                    -Action 'get-local-content-policy'
+                $allowed.policy_decision | Should -Be 'allowed'
+                $allowed.policy_reason | Should -Be 'local-content'
+                $allowed.policy_version | Should -Be 'policy-v3'
+
+                $disabled = [PSCustomObject]@{
+                    Whitelist = @()
+                    BlockedSubdomains = @()
+                    IsDisabled = $true
+                    PolicyKnown = $true
+                    PolicyVersion = 'policy-disabled'
+                }
+                $inactive = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-local-content-policy' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $disabled `
+                    -Action 'get-local-content-policy'
+                $inactive.policy_decision | Should -Be 'allowed'
+                $inactive.policy_reason | Should -Be 'policy-inactive'
+
+                $unknown = [PSCustomObject]@{ Whitelist = @(); IsDisabled = $false; PolicyKnown = $false; PolicyVersion = '' }
+                $failed = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-local-content-policy' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $unknown `
+                    -Action 'get-local-content-policy'
+                $failedVersion = Invoke-NativeHostMessageAction `
+                    -Message ([PSCustomObject]@{ action = 'get-policy-version' }) `
+                    -State ([PSCustomObject]@{}) `
+                    -Sections $unknown `
+                    -Action 'get-policy-version'
+                $failed.success | Should -BeFalse
+                $failed.action | Should -Be 'get-local-content-policy'
+                $failed.error | Should -Be $failedVersion.error
+
+                (Test-NativeHostLocalContentRule -Sections ([PSCustomObject]@{ Whitelist = @(' FILE:// ') })) | Should -BeTrue
+                (Test-NativeHostLocalContentRule -Sections ([PSCustomObject]@{ Whitelist = @('file:/', 'file:///C:/x') })) | Should -BeFalse
+                (Test-NativeHostLocalContentRule -Sections ([PSCustomObject]@{ Whitelist = @(); BlockedPaths = @('file://') })) | Should -BeFalse
+
+                $checkSections = [PSCustomObject]@{
+                    Whitelist = @('allowed.example', 'file://')
+                    BlockedSubdomains = @()
+                    IsDisabled = $false
+                    PolicyKnown = $true
+                    PolicyVersion = 'policy-v4'
+                }
+                $checked = Invoke-NativeHostCheckAction `
+                    -Message ([PSCustomObject]@{ domains = @('allowed.example', 'blocked.example') }) `
+                    -Sections $checkSections `
+                    -State ([PSCustomObject]@{})
+                $checked.results[0].policy_reason | Should -Be 'whitelist-domain'
+                $checked.results[1].policy_reason | Should -Be 'default-deny'
+
+                (Test-NativeHostChattyAction -Action 'get-local-content-policy') | Should -BeTrue
+            }
         }
     }
 }

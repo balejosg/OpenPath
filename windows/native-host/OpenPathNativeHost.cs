@@ -1214,6 +1214,17 @@ namespace OpenPathNativeHost
             return false;
         }
 
+        private static bool HasLocalContentRule(WhitelistSections sections)
+        {
+            if (sections == null || sections.Whitelist == null) { return false; }
+            foreach (string entry in sections.Whitelist)
+            {
+                if (entry == null) { continue; }
+                if (entry.Trim().ToLowerInvariant() == "file://") { return true; }
+            }
+            return false;
+        }
+
         private static PolicyDecision GetPolicyDecision(string domain, WhitelistSections sections, JsonObject state, HashSet<string> whitelistSet, HashSet<string> protectedHosts, HashSet<string> blockedSet)
         {
             PolicyDecision decision = new PolicyDecision();
@@ -1577,6 +1588,39 @@ namespace OpenPathNativeHost
             response.Add("success", true);
             response.Add("action", "get-policy-version");
             response.Add("version", version);
+            return response;
+        }
+
+        private static JsonObject LocalContentPolicyResponse(WhitelistSections sections)
+        {
+            bool known = sections.PolicyKnown;
+            string version = sections.PolicyVersion == null ? "" : sections.PolicyVersion;
+            if (!known || version.Length == 0)
+            {
+                JsonObject failure = new JsonObject();
+                failure.Add("success", false);
+                failure.Add("action", "get-local-content-policy");
+                failure.Add("error", "policy-unavailable");
+                return failure;
+            }
+            string decision = "blocked";
+            string reason = "local-content-not-allowed";
+            if (sections.IsDisabled)
+            {
+                decision = "allowed";
+                reason = "policy-inactive";
+            }
+            else if (HasLocalContentRule(sections))
+            {
+                decision = "allowed";
+                reason = "local-content";
+            }
+            JsonObject response = new JsonObject();
+            response.Add("success", true);
+            response.Add("action", "get-local-content-policy");
+            response.Add("policy_decision", decision);
+            response.Add("policy_reason", reason);
+            response.Add("policy_version", version);
             return response;
         }
 
@@ -3931,6 +3975,7 @@ namespace OpenPathNativeHost
         private static bool IsChattyAction(string action)
         {
             return action == "check-local-runtime-dependency" || action == "get-policy-version" ||
+                action == "get-local-content-policy" ||
                 action == "get-blocked-paths" || action == "get-blocked-subdomains" ||
                 action == "get-allowed-paths" || action == "report-extension-diagnostics" ||
                 action == "record-browser-activity";
@@ -4051,6 +4096,7 @@ namespace OpenPathNativeHost
                 case "get-blocked-subdomains": return BlockedSubdomainsResponse(sections);
                 case "check": return CheckResponse(message, sections, state);
                 case "get-policy-version": return PolicyVersionResponse(sections);
+                case "get-local-content-policy": return LocalContentPolicyResponse(sections);
                 case "update-whitelist":
                     return UpdateTask(GetMessageDomains(message), null, "", 45);
                 case ActionAllowLocal: return LocalDependencyAction(message, sections, state);

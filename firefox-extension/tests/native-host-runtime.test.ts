@@ -324,6 +324,102 @@ void test('linux native host allows loopback hosts when the policy is disabled',
   }
 });
 
+void test('linux native host serves get-local-content-policy from the same snapshot', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-local-content-'));
+  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  const env = {
+    ...process.env,
+    OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
+    OPENPATH_WHITELIST_CMD: '',
+    OPENPATH_WHITELIST_FILE: whitelistPath,
+    XDG_DATA_HOME: runtimeDir,
+  };
+
+  const missingEnv = { ...env, OPENPATH_WHITELIST_FILE: join(runtimeDir, 'missing.txt') };
+  const missingPolicy = runNativeHostOnce(missingEnv, {
+    action: 'get-local-content-policy',
+  }) as { success?: boolean; action?: string; error?: string };
+  const missingVersion = runNativeHostOnce(missingEnv, {
+    action: 'get-policy-version',
+  }) as { success?: boolean; error?: string };
+  assert.equal(missingPolicy.success, false);
+  assert.equal(missingPolicy.action, 'get-local-content-policy');
+  assert.equal(missingPolicy.error, missingVersion.error);
+
+  writeFileSync(
+    whitelistPath,
+    '## WHITELIST\nallowed.example\nfile:/\n## BLOCKED-PATHS\nfile://\n',
+    'utf8'
+  );
+  const blocked = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
+    success?: boolean;
+    action?: string;
+    policy_decision?: string;
+    policy_reason?: string;
+    policy_version?: string;
+  };
+  const blockedVersion = runNativeHostOnce(env, { action: 'get-policy-version' }) as {
+    version?: string;
+  };
+  assert.equal(blocked.success, true);
+  assert.equal(blocked.action, 'get-local-content-policy');
+  assert.equal(blocked.policy_decision, 'blocked');
+  assert.equal(blocked.policy_reason, 'local-content-not-allowed');
+  assert.equal(blocked.policy_version, blockedVersion.version);
+
+  writeFileSync(whitelistPath, '## WHITELIST\nallowed.example\n FILE:// \n', 'utf8');
+  const allowed = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
+    success?: boolean;
+    policy_decision?: string;
+    policy_reason?: string;
+    policy_version?: string;
+  };
+  assert.equal(allowed.success, true);
+  assert.equal(allowed.policy_decision, 'allowed');
+  assert.equal(allowed.policy_reason, 'local-content');
+  assert.equal(
+    allowed.policy_version,
+    (runNativeHostOnce(env, { action: 'get-policy-version' }) as { version?: string }).version
+  );
+
+  const checkResponse = runNativeHostCheck(env, ['allowed.example', 'blocked.example']) as {
+    results?: { domain?: string; policy_decision?: string; policy_reason?: string }[];
+  };
+  assert.deepStrictEqual(
+    (checkResponse.results ?? []).map((result) => [
+      result.domain,
+      result.policy_decision,
+      result.policy_reason,
+    ]),
+    [
+      ['allowed.example', 'allowed', 'whitelist-domain'],
+      ['blocked.example', 'blocked', 'default-deny'],
+    ]
+  );
+
+  writeFileSync(whitelistPath, '#DESACTIVADO\n## WHITELIST\nallowed.example\n', 'utf8');
+  const disabled = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
+    success?: boolean;
+    policy_decision?: string;
+    policy_reason?: string;
+  };
+  assert.equal(disabled.success, true);
+  assert.equal(disabled.policy_decision, 'allowed');
+  assert.equal(disabled.policy_reason, 'policy-inactive');
+
+  const nativeHostPath = new URL('../native/openpath-native-host.py', import.meta.url).pathname;
+  const chattyCode = [
+    'import importlib.util, json, sys',
+    'spec = importlib.util.spec_from_file_location("openpath_native_host", sys.argv[1])',
+    'module = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(module)',
+    'print(json.dumps("get-local-content-policy" in module.CHATTY_ACTIONS))',
+  ].join('\n');
+  const chatty = spawnSync('python3', ['-c', chattyCode, nativeHostPath], { encoding: 'utf8' });
+  assert.equal(chatty.status, 0, chatty.stderr);
+  assert.equal(JSON.parse(chatty.stdout), true);
+});
+
 void test('linux native host keeps protected infrastructure ahead of loopback', () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-loopback-protected-'));
   const whitelistPath = join(runtimeDir, 'whitelist.txt');

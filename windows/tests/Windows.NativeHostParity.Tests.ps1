@@ -261,6 +261,45 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
+    Context 'Local-content rule parity' {
+        It 'Applies the same local-content verdict with and without the file:// rule' {
+            $ruleFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-content-rule-reference') -IncludeLocalContentRule
+            $ruleCases = @(
+                @{ name = 'get-local-content-policy'; message = @{ action = 'get-local-content-policy' } },
+                @{ name = 'get-policy-version'; message = @{ action = 'get-policy-version' } }
+            )
+            $ruleResponses = @(Invoke-NativeHostParitySession `
+                    -FilePath $script:ParityHostCommand.FilePath `
+                    -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $ruleFixture.Native 'OpenPath-NativeHost.ps1')) `
+                    -Cases $ruleCases `
+                    -PerMessageTimeoutSeconds 60)
+            $policy = $ruleResponses[0].response
+            $policy.success | Should -BeTrue
+            $policy.action | Should -Be 'get-local-content-policy'
+            $policy.policy_decision | Should -Be 'allowed'
+            $policy.policy_reason | Should -Be 'local-content'
+            $policy.policy_version | Should -Be $ruleResponses[1].response.version
+
+            if ($script:ParityCompilerAvailable) {
+                $ruleCandidate = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-content-rule-candidate') -IncludeLocalContentRule
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -CompilerPath (Get-NativeHostParityCompiler)
+                $compiled | Should -Not -BeNullOrEmpty
+                $candidateResponses = @(Invoke-NativeHostParitySession `
+                        -FilePath $compiled `
+                        -Cases $ruleCases `
+                        -PerMessageTimeoutSeconds 60)
+                for ($index = 0; $index -lt $ruleCases.Count; $index++) {
+                    $difference = Compare-NativeHostParityValue `
+                        -Reference $ruleResponses[$index].response `
+                        -Candidate $candidateResponses[$index].response `
+                        -MaskedKeys $script:ParityMaskedKeys `
+                        -ListFields $script:ParityListFields
+                    $difference | Should -Be '' -Because $ruleCases[$index].name
+                }
+            }
+        }
+    }
+
     Context 'Hook mechanism (Phase 5.3 P1)' {
         It 'Runs BeforeCaseScripts before the matching case on every platform' {
             # The mechanism must be exercised on Linux too: the producer suite

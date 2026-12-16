@@ -143,6 +143,10 @@ function Invoke-NativeHostMessageAction {
             return @{ success = $true; action = 'get-policy-version'; version = $version }
         }
 
+        'get-local-content-policy' {
+            return (Invoke-NativeHostLocalContentPolicyAction -Sections $sections)
+        }
+
         'update-whitelist' {
             $domains = Get-NativeHostValidDomains -Domains @($Message.domains)
             return (Invoke-UpdateTask -Domains $domains)

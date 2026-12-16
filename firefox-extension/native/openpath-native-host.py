@@ -48,6 +48,7 @@ EXTENSION_DIAGNOSTICS_CONF_DEFAULT = "/etc/openpath/extension-diagnostics.conf"
 CHATTY_ACTIONS = {
     "check-local-runtime-dependency",
     "get-policy-version",
+    "get-local-content-policy",
     "get-blocked-paths",
     "get-blocked-subdomains",
     "get-allowed-paths",
@@ -1019,6 +1020,14 @@ def has_loopback_rule(entries):
     return False
 
 
+def has_local_content_rule(entries):
+    """True when the Whitelist entries contain the exact file:// rule."""
+    for entry in entries or []:
+        if isinstance(entry, str) and entry.strip().lower() == "file://":
+            return True
+    return False
+
+
 def policy_covers_host(host, entries):
     return any(host == entry or host.endswith(f".{entry}") for entry in entries)
 
@@ -1600,6 +1609,30 @@ def get_policy_version():
     return {"success": True, "action": "get-policy-version", "version": snapshot["version"]}
 
 
+def get_local_content_policy():
+    """Returns the group's local-content verdict from the same snapshot as check."""
+    snapshot = read_policy_snapshot()
+    if not snapshot.get("known"):
+        return {
+            "success": False,
+            "action": "get-local-content-policy",
+            "error": snapshot.get("error", "policy-unavailable"),
+        }
+    if not snapshot.get("active"):
+        decision, reason = "allowed", "policy-inactive"
+    elif has_local_content_rule(snapshot.get("whitelist", [])):
+        decision, reason = "allowed", "local-content"
+    else:
+        decision, reason = "blocked", "local-content-not-allowed"
+    return {
+        "success": True,
+        "action": "get-local-content-policy",
+        "policy_decision": decision,
+        "policy_reason": reason,
+        "policy_version": snapshot["version"],
+    }
+
+
 def dispatch_message(message):
     """Procesa un mensaje y devuelve la respuesta"""
 
@@ -1659,6 +1692,9 @@ def dispatch_message(message):
 
     elif action == "get-policy-version":
         return get_policy_version()
+
+    elif action == "get-local-content-policy":
+        return get_local_content_policy()
 
     elif action == "allow-local-runtime-dependency":
         mode = str(message.get("mode", "")).strip().lower()

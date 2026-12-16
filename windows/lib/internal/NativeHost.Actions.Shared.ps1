@@ -53,6 +53,54 @@ function Test-NativeHostLoopbackRule {
     return $false
 }
 
+function Test-NativeHostLocalContentRule {
+    <#
+    .SYNOPSIS
+    True when the Whitelist section contains the exact file:// local-content rule after trimming and lowercasing.
+    #>
+    param([AllowNull()][PSCustomObject]$Sections)
+
+    if (-not $Sections -or -not $Sections.PSObject.Properties['Whitelist']) { return $false }
+    foreach ($entry in @($Sections.Whitelist)) {
+        if ($null -eq $entry) { continue }
+        $normalized = ([string]$entry).Trim().ToLowerInvariant()
+        if ($normalized -eq 'file://') { return $true }
+    }
+    return $false
+}
+
+function Invoke-NativeHostLocalContentPolicyAction {
+    param([Parameter(Mandatory = $true)][PSCustomObject]$Sections)
+
+    $known = $Sections.PSObject.Properties['PolicyKnown'] -and $Sections.PolicyKnown -eq $true
+    $version = if ($Sections.PSObject.Properties['PolicyVersion']) { [string]$Sections.PolicyVersion } else { '' }
+    if (-not $known -or -not $version) {
+        return @{ success = $false; action = 'get-local-content-policy'; error = 'policy-unavailable' }
+    }
+
+    $disabled = $Sections.PSObject.Properties['IsDisabled'] -and $Sections.IsDisabled -eq $true
+    if ($disabled) {
+        $decision = 'allowed'
+        $reason = 'policy-inactive'
+    }
+    elseif (Test-NativeHostLocalContentRule -Sections $Sections) {
+        $decision = 'allowed'
+        $reason = 'local-content'
+    }
+    else {
+        $decision = 'blocked'
+        $reason = 'local-content-not-allowed'
+    }
+
+    return @{
+        success = $true
+        action = 'get-local-content-policy'
+        policy_decision = $decision
+        policy_reason = $reason
+        policy_version = $version
+    }
+}
+
 function Get-NativeHostPolicyDecision {
     param(
         [Parameter(Mandatory = $true)][string]$Domain,
@@ -258,6 +306,7 @@ $script:NativeHostDependencyReadyState = @{}
 $script:NativeHostChattyActions = @(
     'check-local-runtime-dependency',
     'get-policy-version',
+    'get-local-content-policy',
     'get-blocked-paths',
     'get-blocked-subdomains',
     'get-allowed-paths',
