@@ -47,10 +47,11 @@ the allowlist must stay minimal and evidence-derived.
 
 ## Downstream release gates
 
-A push whose whole range is docs/markdown does not trigger the `CI` or `E2E Tests` workflows
-(their `paths:` filters exclude it), so such SHAs carry NO `CI Success` / `E2E Summary`
-check-runs -- absent, not green. Downstream release gates that require check-runs on an exact
-pinned SHA must not pin a docs-only SHA; pin the newest SHA whose CI actually ran.
+Since `3221d097` (2026-12-10), every push to `main` triggers the `CI` and `E2E Tests` workflows
+and change detection selects the lanes; there are no `paths:` workflow filters. A run cancelled by
+a newer push (`ci.yml` `concurrency.cancel-in-progress: true`) can still leave its SHA without
+`CI Success` / `E2E Summary` check-runs (cancelled or absent, not green). Downstream release gates
+that require check-runs on an exact pinned SHA must pin a SHA whose checks ran and are green.
 
 ## Extending the allowlist
 
