@@ -90,7 +90,7 @@ Do not run `npm run verify:full` manually immediately before every push just to 
 Do not use broad CI or release workflows as the first signal for a development hypothesis when a cheaper lane can falsify it first. Default order:
 
 1. Focused local suite or `npm run verify:quick`.
-2. Direct runner connection for Windows-targeted endpoint, browser-policy, or runtime hypotheses: `npm run diagnostics:windows:direct`, or focused Pester / `npm run test:student-policy:windows` on a Windows-capable machine.
+2. Direct runner connection for Windows-targeted endpoint, browser-policy, or runtime hypotheses: `npm run diagnostics:windows:direct`, or focused Pester / `npm run test:student-policy:windows` on a Windows-capable machine. `--source-mode local-overlay --dirty` ships the uncommitted working tree; the result carries a tree id and is not evidence for any commit.
 3. Broader CI for integrated evidence.
 
 From the shared workspace the same lanes are `../scripts/validate-hypothesis.sh openpath local` and `openpath windows-direct`. Keep `openpath windows-gh --integration` for integration-time verification rather than the default development loop.

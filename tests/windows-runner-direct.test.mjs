@@ -18,13 +18,14 @@ const currentFilePath = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFilePath), '..');
 const scriptPath = resolve(projectRoot, 'scripts/run-windows-runner-direct.mjs');
 
-function runDirectDiagnostic(args) {
+function runDirectDiagnostic(args, extraEnv = {}) {
   return spawnSync(process.execPath, [scriptPath, ...args], {
     cwd: projectRoot,
     encoding: 'utf8',
     env: {
       ...process.env,
       OPENPATH_WINDOWS_DIRECT_DRY_RUN: '1',
+      ...extraEnv,
     },
   });
 }
@@ -153,6 +154,7 @@ describe('direct OpenPath Windows runner diagnostic', () => {
       result.stderr,
       /pester, browser-boundary, dns-discovery-spike, dns-evidence-matrix, dns-evidence-matrix-v2, dns-observability-controls, acrylic-purgecache-spike, acrylic-split-dns-spike, browser-dependency-observability-spike, captive-portal-navigation, captive-portal-wedu-lab, or all/
     );
+    assert.match(result.stderr, /--dirty/);
   });
 
   test('package.json exposes the direct Windows diagnostic entrypoint', () => {
@@ -196,10 +198,11 @@ describe('direct OpenPath Windows runner diagnostic', () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /source_mode=local-overlay/);
+    assert.match(result.stdout, /dirty=disabled/);
     assert.match(result.stdout, /overlay_host=<auto-detect-from-guest-route>/);
-    assert.match(
-      result.stdout,
-      /git archive --format=zip --output .*openpath-local-overlay\.zip HEAD/
+    assert.ok(
+      result.stdout.split(/\r?\n/).some((line) => line.endsWith('openpath-local-overlay.zip HEAD')),
+      result.stdout
     );
     assert.match(
       result.stdout,
@@ -208,6 +211,54 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     assert.match(
       result.stdout,
       /Expand-Archive -LiteralPath <temp-zip> -DestinationPath %TEMP%\\openpath-direct-overlay-<guid> -Force/
+    );
+  });
+
+  test('rejects --dirty without local-overlay', () => {
+    const result = runDirectDiagnostic(['--dirty']);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--dirty requires --source-mode local-overlay/);
+  });
+
+  test('plans a dirty local overlay from a temporary index in dry-run', () => {
+    const result = runDirectDiagnostic(['--source-mode', 'local-overlay', '--dirty']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /dirty=enabled/);
+    assert.ok(
+      result.stdout.includes('GIT_INDEX_FILE=<temp-index> git read-tree HEAD'),
+      result.stdout
+    );
+    assert.ok(result.stdout.includes('GIT_INDEX_FILE=<temp-index> git add -A'), result.stdout);
+    assert.ok(result.stdout.includes('GIT_INDEX_FILE=<temp-index> git write-tree'), result.stdout);
+    assert.match(
+      result.stdout,
+      /git archive --format=zip --output .*openpath-local-overlay\.zip <worktree-tree>/
+    );
+    assert.ok(
+      !result.stdout
+        .split(/\r?\n/)
+        .some((line) => line.endsWith('openpath-local-overlay.zip HEAD')),
+      result.stdout
+    );
+  });
+
+  test('environment variable enables dirty mode', () => {
+    const result = runDirectDiagnostic(['--source-mode', 'local-overlay'], {
+      OPENPATH_WINDOWS_DIRECT_DIRTY: '1',
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /dirty=enabled/);
+  });
+
+  test('clean-tree refusal mentions --dirty', () => {
+    const script = readText('scripts/run-windows-runner-direct.mjs');
+
+    assert.match(
+      script,
+      /function assertCleanWorktreeForOverlay\(\) \{[\s\S]*?'local-overlay validates committed HEAD only; commit or clean local OpenPath changes, or pass --dirty to ship the working tree\.'[\s\S]*?\n\}/
     );
   });
 

@@ -27,6 +27,12 @@ import {
   WINDOWS_DIRECT_RUN_MODE_NAMES,
   resolveWindowsDirectDiagnosticMode,
 } from './lib/windows-direct-diagnostic-modes.mjs';
+import {
+  assertDirtyArtifactDirAllowed,
+  formatOverlaySourceLines,
+  resolveOverlaySource,
+  writeOverlaySourceManifest,
+} from './lib/windows-direct-overlay-source.mjs';
 
 const DEFAULT_PROXMOX_HOST = 'whitelist-proxmox';
 const DEFAULT_WINDOWS_RUNNER_VMID = '105';
@@ -279,6 +285,7 @@ Options:
   --results-path <path>       Result file path on the Windows runner relative to the repo root (default: ${DEFAULT_RESULTS_RELATIVE_PATH})
   --runner-repo-root <path>   Explicit OpenPath checkout root on the Windows runner (default: auto-detect under ${DEFAULT_RUNNER_ROOT_GLOB})
   --source-mode <mode>        Source to execute on Windows: runner-checkout or local-overlay (default: ${DEFAULT_SOURCE_MODE})
+  --dirty                     With --source-mode local-overlay, ship the uncommitted working tree (tracked changes, deletions and untracked non-ignored files) instead of HEAD
   --mode <mode>               What to run: pester, browser-boundary, dns-discovery-spike, dns-evidence-matrix, dns-evidence-matrix-v2, dns-observability-controls, acrylic-purgecache-spike, acrylic-split-dns-spike, browser-dependency-observability-spike, captive-portal-navigation, captive-portal-wedu-lab, or all (default: ${DEFAULT_RUN_MODE})
   --overlay-host <ip>         Local host/IP the Windows VM can use to download the local overlay ZIP
   --browser-enforcement-report
@@ -301,6 +308,7 @@ function parseArgs(argv) {
     resultsPath: process.env.OPENPATH_WINDOWS_DIRECT_RESULTS_PATH ?? DEFAULT_RESULTS_RELATIVE_PATH,
     runnerRepoRoot: process.env.OPENPATH_WINDOWS_DIRECT_RUNNER_REPO_ROOT ?? '',
     sourceMode: process.env.OPENPATH_WINDOWS_DIRECT_SOURCE_MODE ?? DEFAULT_SOURCE_MODE,
+    dirty: process.env.OPENPATH_WINDOWS_DIRECT_DIRTY === '1',
     mode: process.env.OPENPATH_WINDOWS_DIRECT_MODE ?? DEFAULT_RUN_MODE,
     overlayHost: process.env.OPENPATH_WINDOWS_DIRECT_OVERLAY_HOST ?? '',
     browserEnforcementReport:
@@ -333,6 +341,8 @@ function parseArgs(argv) {
       options.runnerRepoRoot = next();
     } else if (arg === '--source-mode') {
       options.sourceMode = next();
+    } else if (arg === '--dirty') {
+      options.dirty = true;
     } else if (arg === '--mode') {
       options.mode = next();
     } else if (arg === '--overlay-host') {
@@ -355,6 +365,9 @@ function parseArgs(argv) {
         ...SOURCE_MODES,
       ].join(', ')}`
     );
+  }
+  if (options.dirty && options.sourceMode !== 'local-overlay') {
+    throw new Error('--dirty requires --source-mode local-overlay');
   }
   if (!RUN_MODES.has(options.mode)) {
     throw new Error(
@@ -707,16 +720,23 @@ function assertCleanWorktreeForOverlay() {
   const status = runCommand(['git', 'status', '--porcelain'], { capture: true });
   if (status.trim()) {
     throw new Error(
-      'local-overlay validates committed HEAD only; commit or clean local OpenPath changes before running it.'
+      'local-overlay validates committed HEAD only; commit or clean local OpenPath changes, or pass --dirty to ship the working tree.'
     );
   }
 }
 
-function createLocalOverlayArchive(artifactDir) {
-  assertCleanWorktreeForOverlay();
+function createLocalOverlayArchive(artifactDir, { dirty }) {
   const overlayZipPath = resolve(artifactDir, OVERLAY_ZIP_NAME);
+  if (dirty) {
+    assertDirtyArtifactDirAllowed({ repoRoot: projectRoot, artifactDir });
+    const source = resolveOverlaySource({ repoRoot: projectRoot, includeWorktree: true });
+    runCommand(['git', 'archive', '--format=zip', '--output', overlayZipPath, source.treeId]);
+    return { zipPath: overlayZipPath, source };
+  }
+  assertCleanWorktreeForOverlay();
+  const source = resolveOverlaySource({ repoRoot: projectRoot, includeWorktree: false });
   runCommand(['git', 'archive', '--format=zip', '--output', overlayZipPath, 'HEAD']);
-  return overlayZipPath;
+  return { zipPath: overlayZipPath, source };
 }
 
 function startOverlayServer(overlayZipPath, overlayHost) {
@@ -2888,6 +2908,7 @@ async function main() {
     )}`
   );
   console.log(`source_mode=${options.sourceMode}`);
+  console.log(`dirty=${options.dirty ? 'enabled' : 'disabled'}`);
   console.log(`mode=${options.mode}`);
   console.log(`runner_repo_root=${options.runnerRepoRoot || '<auto-detect-on-runner>'}`);
   console.log(
@@ -2902,6 +2923,7 @@ async function main() {
   }
 
   let overlayServer;
+  let localOverlaySource;
   let windowsOverlayRoot = '';
   let runnerRepoRoot = DRY_RUN ? options.runnerRepoRoot || '' : '';
   let modesToRun = [];
@@ -2911,9 +2933,18 @@ async function main() {
   try {
     if (options.sourceMode === 'local-overlay') {
       if (DRY_RUN) {
-        console.log(
-          `git archive --format=zip --output ${resolve(artifactDir, OVERLAY_ZIP_NAME)} HEAD`
-        );
+        if (options.dirty) {
+          console.log('GIT_INDEX_FILE=<temp-index> git read-tree HEAD');
+          console.log('GIT_INDEX_FILE=<temp-index> git add -A');
+          console.log('GIT_INDEX_FILE=<temp-index> git write-tree');
+          console.log(
+            `git archive --format=zip --output ${resolve(artifactDir, OVERLAY_ZIP_NAME)} <worktree-tree>`
+          );
+        } else {
+          console.log(
+            `git archive --format=zip --output ${resolve(artifactDir, OVERLAY_ZIP_NAME)} HEAD`
+          );
+        }
         console.log(
           'Invoke-WebRequest -Uri http://<overlay-host>:<port>/openpath-local-overlay.zip -OutFile <temp-zip>'
         );
@@ -2923,7 +2954,14 @@ async function main() {
         runnerRepoRoot = options.runnerRepoRoot || '%TEMP%\\openpath-direct-overlay-<guid>';
       } else {
         console.log('step=create-local-overlay-archive');
-        const overlayZipPath = createLocalOverlayArchive(artifactDir);
+        const { zipPath: overlayZipPath, source } = createLocalOverlayArchive(artifactDir, {
+          dirty: options.dirty,
+        });
+        localOverlaySource = source;
+        for (const line of formatOverlaySourceLines(source)) {
+          console.log(line);
+        }
+        writeOverlaySourceManifest({ artifactDir, source });
         console.log('step=detect-windows-guest-ip');
         const guestIp = getWindowsGuestIPv4(options);
         console.log('step=start-local-overlay-server');
@@ -3005,7 +3043,13 @@ async function main() {
     }
   }
 
-  console.log(`direct OpenPath Windows runner diagnostic complete: ${artifactDir}`);
+  const worktreeSuffix =
+    localOverlaySource?.kind === 'worktree'
+      ? ` (uncommitted worktree tree=${localOverlaySource.treeId}; not evidence for any commit)`
+      : '';
+  console.log(
+    `direct OpenPath Windows runner diagnostic complete: ${artifactDir}${worktreeSuffix}`
+  );
 }
 
 const isDirectExecution = process.argv[1] ? resolve(process.argv[1]) === currentFilePath : false;
