@@ -8,17 +8,13 @@ import {
   type PaginatedGroupedRulesResult,
 } from './groups-storage-shared.js';
 
-function filterRulesByEnabled<T extends { enabled: number }>(rules: T[], enabled?: boolean): T[] {
-  return enabled === undefined ? rules : rules.filter((rule) => (rule.enabled === 1) === enabled);
-}
-
 export async function getRulesByGroupGrouped(
   options: ListRulesGroupedOptions
 ): Promise<PaginatedGroupedRulesResult> {
   const { groupId, type, enabled, limit = 20, offset = 0, search } = options;
-  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type, enabled });
 
-  let filtered = filterRulesByEnabled(rules, enabled);
+  let filtered = rules;
   if (search?.trim()) {
     const searchLower = search.toLowerCase().trim();
     filtered = filtered.filter((rule) => rule.value.toLowerCase().includes(searchLower));

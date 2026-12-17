@@ -8,6 +8,7 @@ import {
   approveWhitelistRequest,
   bulkDeleteWhitelistRules,
   createManualWhitelistRule,
+  deleteWhitelistRule,
   type WhitelistRuleCommandDependencies,
 } from '../src/services/whitelist-rule-command.service.js';
 import type { StoredDomainRequest } from '../src/services/request-command-shared.js';
@@ -337,6 +338,20 @@ await describe('whitelist rule command service', async () => {
       'request:request-1:approved:pending',
       'commit',
     ]);
+  });
+
+  await test('does not publish when deleteRuleReturningGroup reports no deletion', async () => {
+    const { calls, deps } = createDeps({
+      deleteRuleReturningGroup: (id, executor) => {
+        calls.push(`delete-returning:${id}:${executor === tx ? 'tx' : 'root'}`);
+        return Promise.resolve({ deleted: false, groupId: null });
+      },
+    });
+
+    const result = await deleteWhitelistRule({ groupId: 'group-a', id: 'missing' }, deps);
+
+    assert.deepEqual(result, { deleted: false });
+    assert.deepEqual(calls, ['begin', 'delete-returning:missing:tx', 'commit']);
   });
 
   await test('bulk deletion publishes each affected group after commit', async () => {

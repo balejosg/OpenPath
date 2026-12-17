@@ -633,4 +633,21 @@ await describe('groups rules service', async () => {
     assert.deepEqual(result, { ok: true, data: { deleted: true } });
     assert.deepEqual(publishedGroups, ['group-real']);
   });
+
+  await test('deleteRule skips the group lookup when deleteRuleReturningGroup is wired', async () => {
+    const publishedGroups: string[] = [];
+
+    const result = await deleteRule('rule-1', undefined, {
+      deleteRule: () => Promise.reject(new Error('legacy deleteRule should not be used')),
+      deleteRuleReturningGroup: () => Promise.resolve({ deleted: true, groupId: 'group-real' }),
+      getRuleById: () => Promise.reject(new Error('getRuleById should not be called')),
+      publishWhitelistChanged: (groupId: string) => {
+        publishedGroups.push(groupId);
+      },
+      withTransaction: runWithFakeTx,
+    });
+
+    assert.deepEqual(result, { ok: true, data: { deleted: true } });
+    assert.deepEqual(publishedGroups, ['group-real']);
+  });
 });

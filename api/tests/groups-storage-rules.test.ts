@@ -52,7 +52,7 @@ void test('groups-storage rules module exposes rule entrypoints', () => {
 void test('updateRule only touching the comment does not touch whitelist_groups', async () => {
   const existing = makeRow();
   const updated = makeRow({ comment: 'New comment' });
-  const { executor, fake } = fakeExecutor([[existing], [], [updated]]);
+  const { executor, fake } = fakeExecutor([[existing], [updated]]);
 
   const result = await GroupsStorageRules.updateRule(
     { id: 'rule-1', comment: 'New comment' },
@@ -63,11 +63,15 @@ void test('updateRule only touching the comment does not touch whitelist_groups'
   const updateEntries = fake.trace.filter((entry) => entry.kind === 'update');
   assert.equal(updateEntries.length, 1);
   assert.deepEqual(updateEntries[0]?.set, { comment: 'New comment' });
+  assert.deepEqual(
+    fake.trace.map((entry) => entry.kind),
+    ['select', 'update']
+  );
 });
 
 void test('updateRule with the same normalized value does not update or touch the group', async () => {
   const existing = makeRow({ value: 'example.com' });
-  const { executor, fake } = fakeExecutor([[existing], [existing]]);
+  const { executor, fake } = fakeExecutor([[existing]]);
 
   const result = await GroupsStorageRules.updateRule(
     { id: 'rule-1', value: 'https://EXAMPLE.COM/' },
@@ -76,6 +80,10 @@ void test('updateRule with the same normalized value does not update or touch th
 
   assert.equal(result?.value, 'example.com');
   assert.equal(fake.trace.filter((entry) => entry.kind === 'update').length, 0);
+  assert.deepEqual(
+    fake.trace.map((entry) => entry.kind),
+    ['select']
+  );
 });
 
 void test('updateRule translates unique violations to a null result', async () => {

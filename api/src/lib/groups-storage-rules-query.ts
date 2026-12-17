@@ -13,28 +13,22 @@ import {
   type RuleType,
 } from './groups-storage-shared.js';
 
-function filterRulesByEnabled<T extends { enabled: number }>(rules: T[], enabled?: boolean): T[] {
-  return enabled === undefined ? rules : rules.filter((rule) => (rule.enabled === 1) === enabled);
-}
-
 export async function getRulesByGroup(
   groupId: string,
   type?: RuleType,
   enabled?: boolean
 ): Promise<Rule[]> {
-  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
-  return filterRulesByEnabled(rules, enabled)
-    .map(dbRuleToApi)
-    .sort((left, right) => left.value.localeCompare(right.value));
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type, enabled });
+  return rules.map(dbRuleToApi).sort((left, right) => left.value.localeCompare(right.value));
 }
 
 export async function getRulesByGroupPaginated(
   options: ListRulesOptions
 ): Promise<PaginatedRulesResult> {
   const { groupId, type, enabled, limit = 50, offset = 0, search } = options;
-  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type, enabled });
 
-  let filtered = filterRulesByEnabled(rules, enabled);
+  let filtered = rules;
   if (search?.trim()) {
     const searchLower = search.toLowerCase().trim();
     filtered = filtered.filter((rule) => rule.value.toLowerCase().includes(searchLower));

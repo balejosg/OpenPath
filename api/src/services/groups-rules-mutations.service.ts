@@ -91,7 +91,7 @@ export async function deleteRule(
   > = defaultRulesDependencies
 ): Promise<GroupsResult<{ deleted: boolean }>> {
   let ruleGroupId = groupId;
-  if (!ruleGroupId) {
+  if (!ruleGroupId && !deps.deleteRuleReturningGroup) {
     const rule = await deps.getRuleById(id);
     ruleGroupId = rule?.groupId;
   }
