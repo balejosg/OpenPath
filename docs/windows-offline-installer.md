@@ -249,9 +249,14 @@ classroom Machines tab while a PIN is active. Teachers and students do not see
 the enrollment action, the PIN panel, or PIN controls. Strings and error states
 are localized in English and Spanish.
 
-The NSIS template prompts for the temporary PIN (or reads `/Pin=...` in silent
-installs) and stages the exchange result in an ACL-restricted file inside the
-installer's private temporary directory. Windows NSIS template changes require
+The NSIS template prompts for the temporary PIN on a custom page shown before
+the install progress page (or reads `/Pin=...` in silent installs) and stages
+the exchange result in an ACL-restricted file inside the installer's private
+temporary directory. The page reads the trailer to learn the schema version,
+exchanges the PIN when the user clicks Install, and keeps the user on the page
+with an error for an empty, invalid or unverifiable PIN. Never prompt from a
+section: sections run inside the progress page, whose buttons are disabled, so
+an `nsDialogs` page created there is never shown and never returns. Windows NSIS template changes require
 rebuilding and publishing `OpenPath-Windows-Setup-Template.exe` in CI and
 updating `OPENPATH_WINDOWS_OFFLINE_TEMPLATE_*` for the target environment.
 

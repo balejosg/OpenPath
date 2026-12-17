@@ -484,8 +484,8 @@ test('Windows release evidence prepares the personalized NSIS executable for the
     'NSIS must preserve one bounded stage marker per installer phase'
   );
   const readTrailerSection = nsiSource.slice(
-    nsiSource.indexOf('Section "ReadTrailer"'),
-    nsiSource.indexOf('SectionEnd', nsiSource.indexOf('Section "ReadTrailer"'))
+    nsiSource.indexOf('Function ReadOfflineTrailer'),
+    nsiSource.indexOf('FunctionEnd', nsiSource.indexOf('Function ReadOfflineTrailer'))
   );
   const trailerResultOffset = readTrailerSection.indexOf("' $0");
   const trailerBranchOffset = readTrailerSection.indexOf(
@@ -975,8 +975,8 @@ test('real NSIS failures preserve bounded structured AppControl diagnosis', () =
 test('NSIS stages trailer-reader dependencies before validating the trailer', () => {
   const nsiSource = readText('windows/offline-installer/OpenPath-Windows-Setup.nsi');
   const readTrailerSection = nsiSource.slice(
-    nsiSource.indexOf('Section "ReadTrailer"'),
-    nsiSource.indexOf('SectionEnd', nsiSource.indexOf('Section "ReadTrailer"'))
+    nsiSource.indexOf('Function ReadOfflineTrailer'),
+    nsiSource.indexOf('FunctionEnd', nsiSource.indexOf('Function ReadOfflineTrailer'))
   );
 
   assert.match(
@@ -1304,4 +1304,94 @@ test('Windows personalized EXE lane generates the reusable v2 installer as an ad
     /if \(-not \$GenerateOnly\) \{\s*throw 'physical-exe-v2-unsupported'/,
     'physical mode must fail fast: its canonical EXE lane still expects a v1 classroom trailer'
   );
+});
+
+// NSIS runs sections on a worker thread inside the InstFiles page, whose Back
+// and Next buttons are disabled. An nsDialogs page created from there is never
+// shown and nsDialogs::Show never returns, so the installer freezes with only
+// Cancel/Close visible and disabled. Interactive input must be a registered
+// custom page placed before InstFiles, and no section may reach nsDialogs.
+function parseNsisBlocks(source, opener, closer) {
+  const blocks = new Map();
+  const pattern = new RegExp(`^\\s*${opener}\\s+("?)([^"\\s]+)\\1[^\\n]*$`, 'gmu');
+  for (const match of source.matchAll(pattern)) {
+    const start = match.index + match[0].length;
+    const end = source.indexOf(closer, start);
+    assert.ok(end > start, `NSIS ${opener} ${match[2]} must be closed by ${closer}`);
+    blocks.set(match[2], source.slice(start, end));
+  }
+  return blocks;
+}
+
+function functionsReachableFrom(bodies, functions) {
+  const reached = new Set();
+  const queue = [...bodies];
+  while (queue.length > 0) {
+    const body = queue.shift();
+    for (const call of body.matchAll(/^\s*Call\s+([A-Za-z_][\w.]*)/gmu)) {
+      const name = call[1];
+      if (!reached.has(name) && functions.has(name)) {
+        reached.add(name);
+        queue.push(functions.get(name));
+      }
+    }
+  }
+  return reached;
+}
+
+test('NSIS collects the enrollment PIN on a custom page before InstFiles, never from a section', () => {
+  const nsiSource = readText('windows/offline-installer/OpenPath-Windows-Setup.nsi');
+  const functions = parseNsisBlocks(nsiSource, 'Function', 'FunctionEnd');
+  const sections = parseNsisBlocks(nsiSource, 'Section', 'SectionEnd');
+
+  assert.match(
+    nsiSource,
+    /^!pragma warning error 6010$/mu,
+    'an unreferenced NSIS function (such as an unregistered page callback) must fail the build'
+  );
+  const customPage = nsiSource.match(/^Page custom (\w+) (\w+)\s*$/mu);
+  assert.ok(customPage, 'the PIN prompt must be a registered custom page with a leave callback');
+  const [, createFunction, leaveFunction] = customPage;
+  assert.ok(
+    functions.has(createFunction),
+    `custom page create function ${createFunction} must exist`
+  );
+  assert.ok(functions.has(leaveFunction), `custom page leave function ${leaveFunction} must exist`);
+  assert.ok(
+    nsiSource.indexOf(customPage[0]) < nsiSource.search(/^Page InstFiles\s*$/mu),
+    'the PIN page must come before InstFiles so its Install button can leave it'
+  );
+  assert.match(
+    functions.get(createFunction),
+    /nsDialogs::Create 1018[\s\S]*nsDialogs::Show/u,
+    'the custom page create function must build and show the PIN dialog'
+  );
+  assert.match(
+    functions.get(leaveFunction),
+    /\$\{NSD_GetText\} \$EnrollmentPinInputControl \$EnrollmentPinValue/u,
+    'the leave callback must read the typed PIN'
+  );
+
+  const nsDialogsUsers = [...functions]
+    .filter(([, body]) => /nsDialogs::/u.test(body))
+    .map(([name]) => name);
+  assert.deepEqual(
+    nsDialogsUsers,
+    [createFunction],
+    'only the custom page create function may use nsDialogs'
+  );
+
+  const fromSections = functionsReachableFrom([...sections.values()], functions);
+  for (const [name, body] of sections) {
+    assert.doesNotMatch(body, /nsDialogs::|NSD_/u, `section ${name} must not build dialogs`);
+  }
+  for (const name of fromSections) {
+    assert.doesNotMatch(
+      functions.get(name),
+      /nsDialogs::|NSD_/u,
+      `function ${name} is reachable from a section and must not build dialogs`
+    );
+  }
+  assert.ok(!fromSections.has(createFunction), 'no section may call the PIN page create function');
+  assert.ok(!fromSections.has(leaveFunction), 'no section may call the PIN page leave function');
 });

@@ -12,6 +12,9 @@
 
 Unicode true
 ManifestDPIAware true
+; A function nobody references is dead code: an unregistered page callback was
+; exactly how the PIN prompt shipped broken (only warning 6010 noticed). Fail.
+!pragma warning error 6010
 
 !define PRODUCT_NAME "OpenPath"
 !define PRODUCT_DESCRIPTION "Strict Internet Access Control - offline classroom installer"
@@ -73,6 +76,11 @@ Var EnrollmentPinSchemaVersion
 Var EnrollmentInstallArguments
 Var EnrollmentPinExchangeExitCode
 Var DeferredEnrollmentPinFilePath
+Var EnrollmentPinFileState
+Var EnrollmentPinExchangeOutcome
+Var EnrollmentPinResolved
+Var OfflineTrailerState
+Var OfflineTrailerExitCode
 
 Name "${PRODUCT_NAME}"
 OutFile "${BUILD_DIR}\OpenPath-Windows-Setup.exe"
@@ -103,6 +111,8 @@ Function .onInit
     StrCpy $EnrollmentPinValue ""
     StrCpy $EnrollmentPinErrorMessage ""
     StrCpy $EnrollmentInstallArguments ""
+    StrCpy $EnrollmentPinResolved ""
+    StrCpy $OfflineTrailerState ""
     Call ReadEnrollmentPinOption
     Call ResolveNativeWindowsPowerShell
 FunctionEnd
@@ -118,7 +128,18 @@ Function ReadEnrollmentPinOption
 pin_option_done:
 FunctionEnd
 
-Function ShowEnrollmentPinDialog
+; The PIN prompt is a custom page placed before InstFiles. Sections run on a
+; worker thread inside the InstFiles page, whose Back/Next buttons are disabled:
+; an nsDialogs page created from a section is never shown and never returns, so
+; never prompt from a section. Silent installs never show pages and take the PIN
+; from /Pin= in HandleEnrollmentPinFlow.
+Function EnrollmentPinPageCreate
+    Call ReadOfflineTrailer
+    ; A trailer failure is reported, with its exit code, by the ReadTrailer
+    ; section; skip the page so the install proceeds to that failure.
+    StrCmp $OfflineTrailerState "ok" 0 pin_page_skip
+    Call ReadEnrollmentSchemaVersion
+    StrCmp $EnrollmentPinSchemaVersion "2" 0 pin_page_skip
     nsDialogs::Create 1018
     Pop $EnrollmentPinDialog
     ${If} $EnrollmentPinDialog == error
@@ -126,113 +147,186 @@ Function ShowEnrollmentPinDialog
     ${EndIf}
     ${NSD_CreateLabel} 0 0 100% 24u "Enter the temporary classroom PIN (XXXX-XXXX) shown in the admin panel."
     Pop $0
-    ${If} $EnrollmentPinErrorMessage != ""
-        ${NSD_CreateLabel} 0 26u 100% 18u $EnrollmentPinErrorMessage
-        Pop $EnrollmentPinErrorLabel
-    ${EndIf}
-    ${NSD_CreateText} 0 48u 100% 14u $EnrollmentPinValue
+    ${NSD_CreateText} 0 26u 100% 14u $EnrollmentPinValue
     Pop $EnrollmentPinInputControl
+    ${NSD_CreateLabel} 0 46u 100% 36u $EnrollmentPinErrorMessage
+    Pop $EnrollmentPinErrorLabel
+    ${NSD_SetFocus} $EnrollmentPinInputControl
     nsDialogs::Show
+    Return
+pin_page_skip:
+    Abort
 FunctionEnd
 
-Function EnrollmentPinDialogLeave
+Function EnrollmentPinPageLeave
+    ; Abort in a leave callback keeps the user on the page to correct the PIN;
+    ; Cancel stays enabled on the page.
     ${NSD_GetText} $EnrollmentPinInputControl $EnrollmentPinValue
+    StrCmp $EnrollmentPinValue "" pin_leave_empty
+    ${NSD_SetText} $EnrollmentPinErrorLabel "Verifying the PIN with the server..."
+    GetDlgItem $R4 $HWNDPARENT 1
+    EnableWindow $R4 0
+    EnableWindow $EnrollmentPinInputControl 0
+    Call RunEnrollmentPinExchange
+    EnableWindow $EnrollmentPinInputControl 1
+    EnableWindow $R4 1
+    StrCmp $EnrollmentPinExchangeOutcome "ok" pin_leave_ok
+    StrCmp $EnrollmentPinExchangeOutcome "invalid" pin_leave_invalid
+    StrCmp $EnrollmentPinExchangeOutcome "offline" pin_leave_offline
+    StrCmp $EnrollmentPinExchangeOutcome "exec_error" pin_leave_exec_error
+    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN could not be verified. Please try again."
+    Goto pin_leave_stay
+
+pin_leave_empty:
+    StrCpy $EnrollmentPinErrorMessage "Enter the classroom PIN to continue."
+    Goto pin_leave_stay
+
+pin_leave_invalid:
+    StrCpy $EnrollmentPinErrorMessage "Invalid or expired PIN. Enter a valid, active classroom PIN (XXXX-XXXX)."
+    Goto pin_leave_stay
+
+pin_leave_exec_error:
+    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN verifier could not start. Please try again."
+    Goto pin_leave_stay
+
+pin_leave_offline:
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "No se pudo contactar con el servidor. ¿Instalar ahora y completar el registro automáticamente cuando el equipo tenga internet (mientras el PIN siga vigente)?" IDNO pin_leave_offline_declined
+    Call WriteDeferredEnrollmentPinFile
+    StrCmp $EnrollmentPinFileState "ok" 0 pin_leave_file_error
+    StrCpy $EnrollmentInstallArguments ' -DeferredEnrollmentPinPath "$INSTDIR\deferred-enrollment-pin.txt"'
+    StrCpy $EnrollmentPinResolved "1"
+    Return
+
+pin_leave_offline_declined:
+    StrCpy $EnrollmentPinErrorMessage "The server could not be reached. Check the network connection and try again."
+    Goto pin_leave_stay
+
+pin_leave_file_error:
+    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN could not be stored securely. Please try again."
+    Goto pin_leave_stay
+
+pin_leave_ok:
+    StrCpy $EnrollmentInstallArguments ' -PinExchangeResultPath "$INSTDIR\pin-exchange-result.json"'
+    StrCpy $EnrollmentPinResolved "1"
+    Return
+
+pin_leave_stay:
+    ${NSD_SetText} $EnrollmentPinErrorLabel $EnrollmentPinErrorMessage
+    Abort
 FunctionEnd
 
 Function WriteDeferredEnrollmentPinFile
+    StrCpy $EnrollmentPinFileState "error"
     StrCpy $DeferredEnrollmentPinFilePath "$INSTDIR\deferred-enrollment-pin.txt"
     Delete "$DeferredEnrollmentPinFilePath"
+    ClearErrors
     FileOpen $0 "$DeferredEnrollmentPinFilePath" w
+    IfErrors pin_file_done
     FileWrite $0 "$EnrollmentPinValue"
     FileClose $0
     ; Restrict the transient PIN file to SYSTEM and Administrators (RestrictedRoot).
     ClearErrors
     ExecWait '"$SYSDIR\icacls.exe" "$DeferredEnrollmentPinFilePath" /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"' $3
     StrCmp $3 "0" pin_file_protected
-    SetErrorLevel 24
-    Abort
+    Delete "$DeferredEnrollmentPinFilePath"
+    Goto pin_file_done
 pin_file_protected:
+    StrCpy $EnrollmentPinFileState "ok"
+pin_file_done:
 FunctionEnd
 
-Function HandleEnrollmentPinFlow
-    StrCpy $EnrollmentInstallArguments ""
+Function ReadEnrollmentSchemaVersion
+    StrCpy $EnrollmentPinSchemaVersion ""
+    ClearErrors
     FileOpen $0 "$INSTDIR\offline-config-schema.txt" r
-    IfErrors pin_flow_done
+    IfErrors schema_version_done
     FileRead $0 $EnrollmentPinSchemaVersion
     FileClose $0
-    StrCmp $EnrollmentPinSchemaVersion "2" pin_flow_v2 pin_flow_done
+schema_version_done:
+FunctionEnd
 
-pin_flow_v2:
-    StrCmp $EnrollmentPinValue "" pin_prompt_loop pin_exchange_attempt
-
-pin_prompt_loop:
-    IfSilent pin_missing_silent
-    StrCpy $EnrollmentPinValue ""
-    Call ShowEnrollmentPinDialog
-    StrCmp $EnrollmentPinValue "" pin_prompt_loop
-    Goto pin_exchange_attempt
-
-pin_missing_silent:
-    SetErrorLevel 11
-    Abort
-
-pin_exchange_attempt:
+; Exchanges $EnrollmentPinValue. Sets $EnrollmentPinExchangeOutcome to ok,
+; invalid, offline, local_error or exec_error; never prompts.
+Function RunEnrollmentPinExchange
     Call WriteDeferredEnrollmentPinFile
+    StrCmp $EnrollmentPinFileState "ok" 0 pin_exchange_file_error
+    Delete "$INSTDIR\enrollment-pin-input.txt"
     Rename "$INSTDIR\deferred-enrollment-pin.txt" "$INSTDIR\enrollment-pin-input.txt"
     Delete "$INSTDIR\pin-exchange-result.json"
     ClearErrors
     ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Exchange-EnrollmentPin.ps1" -ConfigPath "$INSTDIR\offline-config.json" -PinPath "$INSTDIR\enrollment-pin-input.txt" -ResultPath "$INSTDIR\pin-exchange-result.json"' $EnrollmentPinExchangeExitCode
-    Delete "$INSTDIR\enrollment-pin-input.txt"
     IfErrors pin_exchange_exec_error
-    IfFileExists "$INSTDIR\pin-exchange-result.json" pin_exchange_ok pin_exchange_not_ok
+    Delete "$INSTDIR\enrollment-pin-input.txt"
+    IfFileExists "$INSTDIR\pin-exchange-result.json" pin_exchange_ok
+    StrCmp $EnrollmentPinExchangeExitCode "20" pin_exchange_invalid
+    StrCmp $EnrollmentPinExchangeExitCode "30" pin_exchange_offline
+    StrCpy $EnrollmentPinExchangeOutcome "local_error"
+    Return
+pin_exchange_ok:
+    StrCpy $EnrollmentPinExchangeOutcome "ok"
+    Return
+pin_exchange_invalid:
+    StrCpy $EnrollmentPinExchangeOutcome "invalid"
+    Return
+pin_exchange_offline:
+    StrCpy $EnrollmentPinExchangeOutcome "offline"
+    Return
+pin_exchange_exec_error:
+    Delete "$INSTDIR\enrollment-pin-input.txt"
+    StrCpy $EnrollmentPinExchangeOutcome "exec_error"
+    Return
+pin_exchange_file_error:
+    StrCpy $EnrollmentPinExchangeOutcome "local_error"
+FunctionEnd
+
+; Section-side PIN flow. Interactive installs resolved the PIN on the custom
+; page already; this path serves silent installs (/S /Pin=XXXX-XXXX) and fails
+; closed, without prompting, when an interactive install arrives without one.
+Function HandleEnrollmentPinFlow
+    StrCmp $EnrollmentPinResolved "1" pin_flow_done
+    StrCpy $EnrollmentInstallArguments ""
+    Call ReadEnrollmentSchemaVersion
+    StrCmp $EnrollmentPinSchemaVersion "2" pin_flow_v2 pin_flow_done
+
+pin_flow_v2:
+    StrCmp $EnrollmentPinValue "" pin_missing pin_exchange_attempt
+
+pin_missing:
+    MessageBox MB_ICONSTOP|MB_OK "No classroom PIN was provided. Run the installer again and enter the PIN shown in the admin panel." /SD IDOK
+    SetErrorLevel 11
+    Abort
+
+pin_exchange_attempt:
+    Call RunEnrollmentPinExchange
+    StrCmp $EnrollmentPinExchangeOutcome "ok" pin_exchange_ok
+    StrCmp $EnrollmentPinExchangeOutcome "invalid" pin_exchange_invalid
+    StrCmp $EnrollmentPinExchangeOutcome "offline" pin_exchange_offline
+    Goto pin_exchange_local_error
 
 pin_exchange_ok:
     StrCpy $EnrollmentInstallArguments ' -PinExchangeResultPath "$INSTDIR\pin-exchange-result.json"'
     Goto pin_flow_done
 
-pin_exchange_not_ok:
-    StrCmp $EnrollmentPinExchangeExitCode "20" pin_exchange_invalid
-    StrCmp $EnrollmentPinExchangeExitCode "30" pin_exchange_offline
-    Goto pin_exchange_local_error
-
 pin_exchange_invalid:
-    IfSilent pin_exchange_invalid_silent
-    StrCpy $EnrollmentPinErrorMessage "Invalid or expired PIN. Enter a valid, active classroom PIN (XXXX-XXXX)."
-    Goto pin_prompt_loop
-
-pin_exchange_invalid_silent:
+    MessageBox MB_ICONSTOP|MB_OK "Invalid or expired PIN. Run the installer again with a valid, active classroom PIN." /SD IDOK
     SetErrorLevel 21
     Abort
 
 pin_exchange_local_error:
-    IfSilent pin_exchange_local_error_silent
-    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN could not be verified. Please try again."
-    Goto pin_prompt_loop
-
-pin_exchange_local_error_silent:
+    MessageBox MB_ICONSTOP|MB_OK "The enrollment PIN could not be verified." /SD IDOK
     SetErrorLevel 23
     Abort
 
 pin_exchange_offline:
-    IfSilent pin_exchange_offline_silent
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "No se pudo contactar con el servidor. ¿Instalar ahora y completar el registro automáticamente cuando el equipo tenga internet (mientras el PIN siga vigente)?" IDNO pin_exchange_offline_declined
+    ; Silent installs defer enrollment until the network returns.
     Call WriteDeferredEnrollmentPinFile
+    StrCmp $EnrollmentPinFileState "ok" 0 pin_deferred_file_error
     StrCpy $EnrollmentInstallArguments ' -DeferredEnrollmentPinPath "$INSTDIR\deferred-enrollment-pin.txt"'
     Goto pin_flow_done
 
-pin_exchange_offline_declined:
-    SetErrorLevel 22
+pin_deferred_file_error:
+    SetErrorLevel 24
     Abort
-
-pin_exchange_offline_silent:
-    Call WriteDeferredEnrollmentPinFile
-    StrCpy $EnrollmentInstallArguments ' -DeferredEnrollmentPinPath "$INSTDIR\deferred-enrollment-pin.txt"'
-    Goto pin_flow_done
-
-pin_exchange_exec_error:
-    IfSilent pin_exchange_local_error_silent
-    StrCpy $EnrollmentPinErrorMessage "The enrollment PIN verifier could not start. Please try again."
-    Goto pin_prompt_loop
 
 pin_flow_done:
 FunctionEnd
@@ -349,10 +443,12 @@ Function WriteOfflineStage
     FileClose $R3
 FunctionEnd
 
-Page InstFiles
-ShowInstDetails show
-
-Section "ReadTrailer" SEC00
+; Reads and validates the trailer once. Interactive installs run it from the
+; PIN page (to learn the schema version before InstFiles); silent installs run
+; it from the ReadTrailer section. Sets $OfflineTrailerState to ok, failed,
+; exec_error or copy_error and never aborts: the section decides the outcome.
+Function ReadOfflineTrailer
+    StrCmp $OfflineTrailerState "" 0 trailer_done
     Push "${OFFLINE_STAGE_READ_TRAILER_START}"
     Push "${OFFLINE_STATUS_SENTINEL}"
     Call WriteOfflineStage
@@ -423,9 +519,9 @@ trailer_failed:
     Push "${OFFLINE_STAGE_READ_TRAILER_EXIT}"
     Push $0
     Call WriteOfflineStage
-        DetailPrint "Trailer validation failed with code $0"
-        SetErrorLevel 10
-        Abort
+    StrCpy $OfflineTrailerExitCode $0
+    StrCpy $OfflineTrailerState "failed"
+    Goto trailer_done
 trailer_ok:
     Push "${OFFLINE_STAGE_READ_TRAILER_EXIT}"
     Push "0"
@@ -435,20 +531,41 @@ trailer_ok:
     Call WriteOfflineStage
     ; The diagnostic is already a bounded two-byte marker in %TEMP%; it is
     ; never used to decide whether installation passes.
-    Call HandleEnrollmentPinFlow
+    StrCpy $OfflineTrailerState "ok"
     Goto trailer_done
 trailer_exec_error:
     StrCpy $0 "${OFFLINE_STATUS_EXEC_ERROR}"
     Push "${OFFLINE_STAGE_READ_TRAILER_EXIT}"
     Push $0
     Call WriteOfflineStage
+    StrCpy $OfflineTrailerState "exec_error"
+    Goto trailer_done
+trailer_copy_error:
+    StrCpy $OfflineTrailerState "copy_error"
+trailer_done:
+FunctionEnd
+
+Page custom EnrollmentPinPageCreate EnrollmentPinPageLeave
+Page InstFiles
+ShowInstDetails show
+
+Section "ReadTrailer" SEC00
+    Call ReadOfflineTrailer
+    StrCmp $OfflineTrailerState "ok" read_trailer_ok
+    StrCmp $OfflineTrailerState "failed" read_trailer_failed
+    StrCmp $OfflineTrailerState "copy_error" read_trailer_copy_error
     SetErrorLevel 10
     Abort
-trailer_copy_error:
+read_trailer_failed:
+    DetailPrint "Trailer validation failed with code $OfflineTrailerExitCode"
+    SetErrorLevel 10
+    Abort
+read_trailer_copy_error:
     DetailPrint "Could not stage a private executable copy for trailer validation"
     SetErrorLevel 10
     Abort
-trailer_done:
+read_trailer_ok:
+    Call HandleEnrollmentPinFlow
 SectionEnd
 
 Section "ExtractAndVerify" SEC01
