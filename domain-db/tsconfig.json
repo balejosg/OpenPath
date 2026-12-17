@@ -9,5 +9,6 @@
     "rootDir": "src"
   },
   "include": ["src/**/*"],
-  "exclude": ["tests"]
+  "exclude": ["tests"],
+  "references": [{ "path": "../shared" }]
 }

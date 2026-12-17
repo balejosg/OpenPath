@@ -133,6 +133,7 @@ export const CI_LANE_CATALOG = {
         rules: [
           { prefix: 'api/' },
           { prefix: 'shared/' },
+          { prefix: 'domain-db/' },
           { prefix: 'linux/' },
           { prefix: 'runtime/' },
           { group: 'firefoxRuntime' },
@@ -166,6 +167,7 @@ export const CI_LANE_CATALOG = {
         rules: [
           { prefix: 'api/' },
           { prefix: 'shared/' },
+          { prefix: 'domain-db/' },
           { prefix: 'windows/' },
           { prefix: 'runtime/' },
           { group: 'firefoxRuntime' },
@@ -332,6 +334,7 @@ export const CI_LANE_CATALOG = {
         output: 'delivery_contracts',
         rules: [
           { prefix: 'api/' },
+          { prefix: 'domain-db/' },
           { prefix: 'firefox-extension/' },
           { prefix: 'windows/' },
           { prefix: 'tests/' },

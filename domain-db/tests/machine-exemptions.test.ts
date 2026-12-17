@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { DbExecutor } from '../src/executor.js';
+import { fakeExecutor } from './helpers/fake-executor.js';
 import {
   MachineExemptionError,
   UNRESTRICTED_GROUP_ID,
@@ -18,105 +18,6 @@ import {
   upsertMachineExemption,
   type MachineExemptionRow,
 } from '../src/machine-exemptions.js';
-
-type Response = unknown[];
-
-class FakeExecutor {
-  public readonly responses: Response[];
-  public readonly operations: Array<{ kind: string; values?: unknown }> = [];
-
-  public constructor(responses: Response[]) {
-    this.responses = responses;
-  }
-
-  public select(_fields?: unknown): FakeQuery {
-    return new FakeQuery(this, 'select');
-  }
-
-  public insert(_table: unknown): FakeQuery {
-    return new FakeQuery(this, 'insert');
-  }
-
-  public update(_table: unknown): FakeQuery {
-    return new FakeQuery(this, 'update');
-  }
-
-  public delete(_table: unknown): FakeQuery {
-    return new FakeQuery(this, 'delete');
-  }
-
-  public execute(): Promise<unknown> {
-    return Promise.resolve([]);
-  }
-
-  public next(kind: string): Response {
-    const response = this.responses.shift();
-    if (response === undefined) {
-      throw new Error(`No fake response queued for ${kind}`);
-    }
-    return response;
-  }
-}
-
-class FakeQuery implements PromiseLike<unknown[]> {
-  private readonly executor: FakeExecutor;
-  private readonly kind: string;
-
-  public constructor(executor: FakeExecutor, kind: string) {
-    this.executor = executor;
-    this.kind = kind;
-  }
-
-  public from(): this {
-    return this;
-  }
-
-  public innerJoin(): this {
-    return this;
-  }
-
-  public where(): this {
-    return this;
-  }
-
-  public orderBy(): this {
-    return this;
-  }
-
-  public limit(): this {
-    return this;
-  }
-
-  public values(values: unknown): this {
-    this.executor.operations.push({ kind: 'insert-values', values });
-    return this;
-  }
-
-  public onConflictDoNothing(): this {
-    return this;
-  }
-
-  public set(values: unknown): this {
-    this.executor.operations.push({ kind: 'update-set', values });
-    return this;
-  }
-
-  public returning(): this {
-    return this;
-  }
-
-  public then<TResult1 = unknown[], TResult2 = never>(
-    onfulfilled?: ((value: unknown[]) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
-  ): Promise<TResult1 | TResult2> {
-    return Promise.resolve(this.executor.next(this.kind)).then(onfulfilled, onrejected);
-  }
-}
-
-function fakeExecutor(responses: Response[]): { executor: DbExecutor; fake: FakeExecutor } {
-  const fake = new FakeExecutor(responses);
-  return { executor: fake as unknown as DbExecutor, fake };
-}
 
 function makeRow(overrides: Partial<MachineExemptionRow> = {}): MachineExemptionRow {
   const now = new Date('2026-12-04T08:42:00Z');

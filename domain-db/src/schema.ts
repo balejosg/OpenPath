@@ -591,7 +591,7 @@ export const whitelistRules = pgTable(
     groupId: varchar('group_id', { length: 50 })
       .notNull()
       .references(() => whitelistGroups.id, { onDelete: 'cascade' }),
-    type: varchar('type', { length: 50 }).notNull(), // 'whitelist' | 'blocked_subdomain' | 'blocked_path'
+    type: varchar('type', { length: 50 }).notNull(), // 'whitelist' | 'blocked_subdomain' | 'blocked_path' | 'allowed_path'
     value: varchar('value', { length: 500 }).notNull(),
     enabled: integer('enabled').default(1).notNull(), // 1=activa (aplica en endpoint), 0=inhabilitada
     comment: text('comment'),

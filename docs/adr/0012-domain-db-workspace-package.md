@@ -28,10 +28,13 @@ configuration, connection pools, transport, or event delivery.
 Create the internal workspace package `@openpath/domain-db` in `domain-db/` with
 the following boundaries:
 
-1. **Pure and injectable package.** Its only runtime dependency is `drizzle-orm`
-   (same version range as the API workspace). Default IDs use `node:crypto`
-   (`randomUUID`). It must not depend on `pg`, Express, tRPC, `winston`,
-   `bcrypt`, `config.ts`, a pool or database singleton, or HTTP concerns.
+1. **Pure and injectable package.** Its runtime dependencies are `drizzle-orm`
+   (same version range as the API workspace) and the pure
+   `@openpath/shared/rules-validation` subpath (no imports; domain primitives must
+   own rule value cleaning and validation so callers cannot forget it). Default
+   IDs use `node:crypto` (`randomUUID`). It must not depend on the
+   `@openpath/shared` barrel, `pg`, Express, tRPC, `winston`, `bcrypt`,
+   `config.ts`, a pool or database singleton, or HTTP concerns.
 2. **Canonical schema.** `domain-db/src/schema.ts` owns the Drizzle table
    definitions and inferred types. `@openpath/api` re-exports it through its
    existing schema module and points Drizzle Kit at the canonical source. The
@@ -50,7 +53,11 @@ the following boundaries:
    validated schedule and operational exemption commands. The primitives own the
    canonical conflict-reuse behavior (including `group_id` updates on reused
    rows) and the `desc(source), expires_at` ordering for active classroom lists.
-   Event publication remains with the caller and is not part of this package.
+   `domain-db/src/whitelist-rules.ts` exports the second consolidated domain
+   (`whitelist_rules` and `whitelist_groups` timestamp touching): normalized and
+   validated rule mutations, conflict-safe inserts, queries, bulk enabled/delete
+   helpers returning affected groups, and group timestamp updates. Event
+   publication remains with the caller and is not part of this package.
 6. **Thin API wrappers.** Existing `@openpath/api` modules keep their exported
    signatures, bind the package primitives to the API `db` instance, and inject
    `config.scheduleTimeZone` where needed. The SPA and extension bundles do not

@@ -1,0 +1,77 @@
+[
+  {
+    "type": "whitelist",
+    "input": "https://www.wikipedia.org/",
+    "expected": "www.wikipedia.org"
+  },
+  {
+    "type": "whitelist",
+    "input": "  Example.COM ",
+    "expected": "example.com"
+  },
+  {
+    "type": "whitelist",
+    "input": "*://foo.com",
+    "expected": "foo.com"
+  },
+  {
+    "type": "whitelist",
+    "input": "localhost",
+    "expected": "localhost"
+  },
+  {
+    "type": "whitelist",
+    "input": "  LOCALHOST  ",
+    "expected": "localhost"
+  },
+  {
+    "type": "whitelist",
+    "input": " file:// ",
+    "expected": "file://"
+  },
+  {
+    "type": "whitelist",
+    "input": "",
+    "error": "BAD_REQUEST"
+  },
+  {
+    "type": "whitelist",
+    "input": "   ",
+    "error": "BAD_REQUEST"
+  },
+  {
+    "type": "whitelist",
+    "input": "not a domain",
+    "error": "BAD_REQUEST"
+  },
+  {
+    "type": "whitelist",
+    "input": "file:///C:/aula/",
+    "error": "BAD_REQUEST"
+  },
+  {
+    "type": "blocked_subdomain",
+    "input": "https://Sub.Example.com/",
+    "expected": "sub.example.com"
+  },
+  {
+    "type": "blocked_path",
+    "input": "HTTPS://Example.com/Ads/",
+    "expected": "example.com/ads/"
+  },
+  {
+    "type": "blocked_path",
+    "input": "example.com/bad path",
+    "error": "BAD_REQUEST"
+  },
+  {
+    "type": "allowed_path",
+    "input": "HTTPS://Example.com/Docs/",
+    "expected": "example.com/docs/"
+  },
+  {
+    "type": "allowed_path",
+    "input": "*/watch",
+    "error": "BAD_REQUEST"
+  }
+]

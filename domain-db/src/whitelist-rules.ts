@@ -1,0 +1,443 @@
+import { randomUUID } from 'node:crypto';
+import { and, eq, inArray } from 'drizzle-orm';
+import {
+  cleanRuleValueForType,
+  validateRuleValue,
+  type RuleType,
+} from '@openpath/shared/rules-validation';
+import type { DbExecutor } from './executor.js';
+import { whitelistGroups, whitelistRules } from './schema.js';
+
+export type WhitelistRuleRow = typeof whitelistRules.$inferSelect;
+export type WhitelistRuleType = RuleType;
+export type WhitelistRuleErrorCode = 'BAD_REQUEST' | 'NOT_FOUND' | 'CONFLICT';
+
+export class WhitelistRuleError extends Error {
+  public readonly code: WhitelistRuleErrorCode;
+
+  public constructor(code: WhitelistRuleErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface InsertWhitelistRuleInput {
+  id?: string | undefined;
+  groupId: string;
+  type: WhitelistRuleType;
+  value: string;
+  comment?: string | null | undefined;
+}
+
+export interface BulkInsertWhitelistRulesInput {
+  groupId: string;
+  type: WhitelistRuleType;
+  values: string[];
+  createId?: (() => string) | undefined;
+}
+
+export interface UpdateWhitelistRuleInput {
+  id: string;
+  groupId?: string | undefined;
+  value?: string | undefined;
+  comment?: string | null | undefined;
+}
+
+export interface SetWhitelistRuleEnabledInput {
+  id: string;
+  groupId?: string | undefined;
+  enabled: boolean;
+}
+
+export interface SetWhitelistRulesEnabledByIdsInput {
+  ids: string[];
+  enabled: boolean;
+}
+
+export interface DeleteWhitelistRuleInput {
+  id: string;
+  groupId?: string | undefined;
+}
+
+export interface WhitelistRuleGroupFilter {
+  type?: WhitelistRuleType | undefined;
+  enabled?: boolean | undefined;
+}
+
+export function normalizeWhitelistRuleValue(type: WhitelistRuleType, raw: string): string {
+  const cleaned = cleanRuleValueForType(raw, type);
+  if (!cleaned) {
+    throw new WhitelistRuleError('BAD_REQUEST', 'Value cannot be empty');
+  }
+
+  const validation = validateRuleValue(cleaned, type);
+  if (!validation.valid) {
+    throw new WhitelistRuleError('BAD_REQUEST', validation.error ?? 'Invalid rule value format');
+  }
+
+  return cleaned;
+}
+
+function isUniqueViolationError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const pgError = error as { code?: unknown; cause?: unknown };
+  if (pgError.code === '23505') {
+    return true;
+  }
+  if (typeof pgError.cause === 'object' && pgError.cause !== null) {
+    return (pgError.cause as { code?: unknown }).code === '23505';
+  }
+  return false;
+}
+
+export async function insertWhitelistRuleIfAbsent(
+  executor: DbExecutor,
+  input: InsertWhitelistRuleInput
+): Promise<{ row: WhitelistRuleRow | undefined; created: boolean }> {
+  const normalizedValue = normalizeWhitelistRuleValue(input.type, input.value);
+  const inserted = await executor
+    .insert(whitelistRules)
+    .values({
+      id: input.id ?? randomUUID(),
+      groupId: input.groupId,
+      type: input.type,
+      value: normalizedValue,
+      comment: input.comment ?? null,
+    })
+    .onConflictDoNothing({
+      target: [whitelistRules.groupId, whitelistRules.type, whitelistRules.value],
+    })
+    .returning();
+
+  if (inserted[0]) {
+    return { row: inserted[0], created: true };
+  }
+
+  const existing = await executor
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, input.groupId),
+        eq(whitelistRules.type, input.type),
+        eq(whitelistRules.value, normalizedValue)
+      )
+    )
+    .limit(1);
+
+  return { row: existing[0], created: false };
+}
+
+export async function bulkInsertWhitelistRules(
+  executor: DbExecutor,
+  input: BulkInsertWhitelistRulesInput
+): Promise<WhitelistRuleRow[]> {
+  if (input.values.length === 0) {
+    return [];
+  }
+
+  const normalizedValues = input.values.map((value) =>
+    normalizeWhitelistRuleValue(input.type, value)
+  );
+  const uniqueValues = [...new Set(normalizedValues)];
+  const createId = input.createId ?? randomUUID;
+
+  return executor
+    .insert(whitelistRules)
+    .values(
+      uniqueValues.map((value) => ({
+        id: createId(),
+        groupId: input.groupId,
+        type: input.type,
+        value,
+        comment: null,
+      }))
+    )
+    .onConflictDoNothing({
+      target: [whitelistRules.groupId, whitelistRules.type, whitelistRules.value],
+    })
+    .returning();
+}
+
+export async function updateWhitelistRule(
+  executor: DbExecutor,
+  input: UpdateWhitelistRuleInput
+): Promise<{ row: WhitelistRuleRow; valueChanged: boolean }> {
+  const existingRows = await executor
+    .select()
+    .from(whitelistRules)
+    .where(eq(whitelistRules.id, input.id))
+    .limit(1);
+  const existing = existingRows[0];
+  if (!existing || (input.groupId !== undefined && existing.groupId !== input.groupId)) {
+    throw new WhitelistRuleError('NOT_FOUND', 'Rule not found');
+  }
+
+  const updates: Partial<{ value: string; comment: string | null }> = {};
+  let valueChanged = false;
+
+  if (input.value !== undefined) {
+    const type = existing.type as WhitelistRuleType;
+    const normalizedValue = normalizeWhitelistRuleValue(type, input.value);
+
+    const duplicate = await executor
+      .select()
+      .from(whitelistRules)
+      .where(
+        and(
+          eq(whitelistRules.groupId, existing.groupId),
+          eq(whitelistRules.type, existing.type),
+          eq(whitelistRules.value, normalizedValue)
+        )
+      )
+      .limit(1);
+
+    if (duplicate[0] && duplicate[0].id !== input.id) {
+      throw new WhitelistRuleError('CONFLICT', 'A rule with this value already exists');
+    }
+
+    if (normalizedValue !== existing.value) {
+      updates.value = normalizedValue;
+      valueChanged = true;
+    }
+  }
+
+  if (input.comment !== undefined) {
+    updates.comment = input.comment;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return { row: existing, valueChanged };
+  }
+
+  try {
+    await executor.update(whitelistRules).set(updates).where(eq(whitelistRules.id, input.id));
+  } catch (error) {
+    if (isUniqueViolationError(error)) {
+      throw new WhitelistRuleError('CONFLICT', 'A rule with this value already exists');
+    }
+    throw error;
+  }
+
+  const updatedRows = await executor
+    .select()
+    .from(whitelistRules)
+    .where(eq(whitelistRules.id, input.id))
+    .limit(1);
+
+  return { row: updatedRows[0] ?? { ...existing, ...updates }, valueChanged };
+}
+
+export async function setWhitelistRuleEnabled(
+  executor: DbExecutor,
+  input: SetWhitelistRuleEnabledInput
+): Promise<{ row: WhitelistRuleRow; changed: boolean }> {
+  const existingRows = await executor
+    .select()
+    .from(whitelistRules)
+    .where(eq(whitelistRules.id, input.id))
+    .limit(1);
+  const existing = existingRows[0];
+  if (!existing || (input.groupId !== undefined && existing.groupId !== input.groupId)) {
+    throw new WhitelistRuleError('NOT_FOUND', 'Rule not found');
+  }
+
+  const nextEnabled = input.enabled ? 1 : 0;
+  if (existing.enabled === nextEnabled) {
+    return { row: existing, changed: false };
+  }
+
+  const updated = await executor
+    .update(whitelistRules)
+    .set({ enabled: nextEnabled })
+    .where(eq(whitelistRules.id, input.id))
+    .returning();
+
+  return { row: updated[0] ?? { ...existing, enabled: nextEnabled }, changed: true };
+}
+
+export async function setWhitelistRulesEnabledByIds(
+  executor: DbExecutor,
+  input: SetWhitelistRulesEnabledByIdsInput
+): Promise<{ updatedCount: number; affectedGroupIds: string[] }> {
+  if (input.ids.length === 0) {
+    return { updatedCount: 0, affectedGroupIds: [] };
+  }
+
+  const uniqueIds = [...new Set(input.ids)];
+  const rows = await executor
+    .update(whitelistRules)
+    .set({ enabled: input.enabled ? 1 : 0 })
+    .where(inArray(whitelistRules.id, uniqueIds))
+    .returning({ groupId: whitelistRules.groupId });
+
+  return {
+    updatedCount: rows.length,
+    affectedGroupIds: [...new Set(rows.map((row) => row.groupId))],
+  };
+}
+
+export async function deleteWhitelistRule(
+  executor: DbExecutor,
+  input: DeleteWhitelistRuleInput
+): Promise<{ deleted: boolean; groupId: string | null }> {
+  const conditions =
+    input.groupId === undefined
+      ? eq(whitelistRules.id, input.id)
+      : and(eq(whitelistRules.id, input.id), eq(whitelistRules.groupId, input.groupId));
+
+  const deleted = await executor
+    .delete(whitelistRules)
+    .where(conditions)
+    .returning({ groupId: whitelistRules.groupId });
+
+  const row = deleted[0];
+  if (!row) {
+    if (input.groupId !== undefined) {
+      throw new WhitelistRuleError('NOT_FOUND', 'Rule not found');
+    }
+    return { deleted: false, groupId: null };
+  }
+
+  return { deleted: true, groupId: row.groupId };
+}
+
+export async function deleteWhitelistRulesByIds(
+  executor: DbExecutor,
+  ids: string[]
+): Promise<{ deletedCount: number; affectedGroupIds: string[] }> {
+  if (ids.length === 0) {
+    return { deletedCount: 0, affectedGroupIds: [] };
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  const deleted = await executor
+    .delete(whitelistRules)
+    .where(inArray(whitelistRules.id, uniqueIds))
+    .returning({ groupId: whitelistRules.groupId });
+
+  return {
+    deletedCount: deleted.length,
+    affectedGroupIds: [...new Set(deleted.map((row) => row.groupId))],
+  };
+}
+
+export async function deleteBlockedRulesByValue(
+  executor: DbExecutor,
+  input: { groupId: string; values: readonly string[] }
+): Promise<number> {
+  if (input.values.length === 0) {
+    return 0;
+  }
+
+  const valueSet = new Set<string>();
+  for (const value of input.values) {
+    if (value.length === 0) continue;
+    valueSet.add(value);
+    const cleaned = cleanRuleValueForType(value, 'blocked_subdomain');
+    if (cleaned.length > 0) {
+      valueSet.add(cleaned);
+    }
+  }
+
+  if (valueSet.size === 0) {
+    return 0;
+  }
+
+  const deleted = await executor
+    .delete(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, input.groupId),
+        eq(whitelistRules.type, 'blocked_subdomain'),
+        inArray(whitelistRules.value, [...valueSet])
+      )
+    )
+    .returning({ id: whitelistRules.id });
+
+  return deleted.length;
+}
+
+export async function enableWhitelistRuleByValue(
+  executor: DbExecutor,
+  input: { groupId: string; type: WhitelistRuleType; value: string }
+): Promise<boolean> {
+  const normalizedValue = normalizeWhitelistRuleValue(input.type, input.value);
+  const enabled = await executor
+    .update(whitelistRules)
+    .set({ enabled: 1 })
+    .where(
+      and(
+        eq(whitelistRules.groupId, input.groupId),
+        eq(whitelistRules.type, input.type),
+        eq(whitelistRules.value, normalizedValue),
+        eq(whitelistRules.enabled, 0)
+      )
+    )
+    .returning({ id: whitelistRules.id });
+
+  return enabled.length > 0;
+}
+
+export async function getWhitelistRuleById(
+  executor: DbExecutor,
+  id: string
+): Promise<WhitelistRuleRow | null> {
+  const rows = await executor
+    .select()
+    .from(whitelistRules)
+    .where(eq(whitelistRules.id, id))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+export async function getWhitelistRulesByIds(
+  executor: DbExecutor,
+  ids: string[]
+): Promise<WhitelistRuleRow[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+
+  return executor
+    .select()
+    .from(whitelistRules)
+    .where(inArray(whitelistRules.id, [...new Set(ids)]));
+}
+
+export async function getWhitelistRulesByGroup(
+  executor: DbExecutor,
+  groupId: string,
+  filter: WhitelistRuleGroupFilter = {}
+): Promise<WhitelistRuleRow[]> {
+  const conditions = [eq(whitelistRules.groupId, groupId)];
+  if (filter.type !== undefined) {
+    conditions.push(eq(whitelistRules.type, filter.type));
+  }
+  if (filter.enabled !== undefined) {
+    conditions.push(eq(whitelistRules.enabled, filter.enabled ? 1 : 0));
+  }
+
+  return executor
+    .select()
+    .from(whitelistRules)
+    .where(and(...conditions));
+}
+
+export async function touchWhitelistGroupsUpdatedAt(
+  executor: DbExecutor,
+  groupIds: string[]
+): Promise<void> {
+  if (groupIds.length === 0) {
+    return;
+  }
+
+  const uniqueGroupIds = [...new Set(groupIds)];
+  await executor
+    .update(whitelistGroups)
+    .set({ updatedAt: new Date() })
+    .where(inArray(whitelistGroups.id, uniqueGroupIds));
+}

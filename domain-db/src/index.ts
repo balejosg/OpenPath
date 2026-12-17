@@ -2,3 +2,4 @@ export * from './executor.js';
 export * from './schema.js';
 export * from './schedule-clock.js';
 export * from './machine-exemptions.js';
+export * from './whitelist-rules.js';

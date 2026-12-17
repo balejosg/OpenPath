@@ -107,6 +107,7 @@ jobs:
               ;;
             domain-db)
               {
+                echo "build_shared=true"
                 echo "build_domain_db=true"
                 echo "test_command=npm run test:coverage --workspace=@openpath/domain-db"
                 echo "coverage_file=domain-db/coverage/lcov.info"

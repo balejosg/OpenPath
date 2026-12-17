@@ -16,10 +16,14 @@
     "./machine-exemptions": {
       "types": "./dist/machine-exemptions.d.ts",
       "import": "./dist/machine-exemptions.js"
+    },
+    "./whitelist-rules": {
+      "types": "./dist/whitelist-rules.d.ts",
+      "import": "./dist/whitelist-rules.js"
     }
   },
   "engines": { "node": ">=20.0.0" },
-  "dependencies": { "drizzle-orm": "^0.45.2" },
+  "dependencies": { "@openpath/shared": "file:../shared", "drizzle-orm": "^0.45.2" },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.29",

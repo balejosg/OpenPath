@@ -25,6 +25,10 @@
     "./machine-exemptions": {
       "types": "./dist/machine-exemptions.d.ts",
       "import": "./dist/machine-exemptions.js"
+    },
+    "./whitelist-rules": {
+      "types": "./dist/whitelist-rules.d.ts",
+      "import": "./dist/whitelist-rules.js"
     }
   },
   "scripts": {
@@ -38,6 +42,7 @@
     "test:coverage": "node ../scripts/run-c8-coverage.js \"node --import tsx --test tests/*.test.ts\""
   },
   "dependencies": {
+    "@openpath/shared": "file:../shared",
     "drizzle-orm": "^0.45.2"
   },
   "devDependencies": {

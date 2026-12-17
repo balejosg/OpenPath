@@ -23,7 +23,9 @@ wait_for_postgres() {
   done
 }
 
-# The seed runs api/src through tsx, which resolves @openpath/domain-db to dist.
+# The seed runs api/src through tsx, which resolves @openpath/domain-db to dist
+# and @openpath/domain-db resolves @openpath/shared to dist.
+npm run build --workspace=@openpath/shared
 npm run build --workspace=@openpath/domain-db
 
 docker compose -f "$COMPOSE_FILE" pull "$SERVICE_NAME" >/dev/null 2>&1 || true
