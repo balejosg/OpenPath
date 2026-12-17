@@ -538,4 +538,99 @@ await describe('groups rules service', async () => {
       error: { code: 'CONFLICT', message: 'A rule with this value already exists' },
     });
   });
+
+  await test('createRule preserves the trailing slash for allowed_path rules', async () => {
+    const createdRules: { type: string; value: string }[] = [];
+
+    const result = await createRule(
+      {
+        groupId: 'group-1',
+        type: 'allowed_path',
+        value: 'HTTPS://Example.com/Docs/',
+      },
+      {
+        bulkDeleteRules: () => Promise.resolve(0),
+        createRule: (_groupId, type, value) => {
+          createdRules.push({ type, value });
+          return Promise.resolve({ success: true, id: 'rule-allowed' });
+        },
+        deleteRule: () => Promise.resolve(false),
+        getGroupById: () => Promise.resolve(createGroup()),
+        getRuleById: () => Promise.resolve(null),
+        getRulesByIds: () => Promise.resolve([]),
+        publishWhitelistChanged: () => undefined,
+        withTransaction: runWithFakeTx,
+      }
+    );
+
+    assert.deepEqual(result, { ok: true, data: { id: 'rule-allowed' } });
+    assert.deepEqual(createdRules, [{ type: 'allowed_path', value: 'example.com/docs/' }]);
+  });
+
+  await test('updateRule preserves the trailing slash for allowed_path rules', async () => {
+    const updates: { id: string; value?: string }[] = [];
+
+    const result = await updateRule(
+      { groupId: 'group-a', id: 'rule-1', value: 'HTTPS://Example.com/Docs/' },
+      {
+        getGroupById: () => Promise.resolve(createGroup({ id: 'group-a' })),
+        getRuleById: () =>
+          Promise.resolve(createRuleRecord({ type: 'allowed_path', value: 'example.com/docs' })),
+        publishWhitelistChanged: () => undefined,
+        updateRule: (input) => {
+          updates.push({
+            id: input.id,
+            ...(input.value !== undefined ? { value: input.value } : {}),
+          });
+          return Promise.resolve(
+            createRuleRecord({ type: 'allowed_path', value: input.value ?? '' })
+          );
+        },
+        withTransaction: runWithFakeTx,
+      }
+    );
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(updates, [{ id: 'rule-1', value: 'example.com/docs/' }]);
+  });
+
+  await test('bulkCreateRules rejects empty or invalid values without touching storage', async () => {
+    for (const values of [
+      ['valid.example.com', ''],
+      ['valid.example.com', 'not a domain'],
+    ]) {
+      const result = await bulkCreateRules(
+        { groupId: 'group-a', type: 'whitelist', values },
+        {
+          bulkCreateRules: () => Promise.reject(new Error('storage should not be called')),
+          getGroupById: () => Promise.resolve(createGroup({ id: 'group-a' })),
+          publishWhitelistChanged: () => undefined,
+          withTransaction: () => Promise.reject(new Error('transaction should not be opened')),
+        }
+      );
+
+      if (result.ok) {
+        assert.fail('expected BAD_REQUEST result');
+      }
+      assert.equal(result.error.code, 'BAD_REQUEST');
+      assert.ok(result.error.message.length > 0);
+    }
+  });
+
+  await test('deleteRule publishes the real deleted group even when a different groupId is passed', async () => {
+    const publishedGroups: string[] = [];
+
+    const result = await deleteRule('rule-1', 'otro-grupo', {
+      deleteRule: () => Promise.reject(new Error('legacy deleteRule should not be used')),
+      deleteRuleReturningGroup: () => Promise.resolve({ deleted: true, groupId: 'group-real' }),
+      getRuleById: () => Promise.resolve(null),
+      publishWhitelistChanged: (groupId: string) => {
+        publishedGroups.push(groupId);
+      },
+      withTransaction: runWithFakeTx,
+    });
+
+    assert.deepEqual(result, { ok: true, data: { deleted: true } });
+    assert.deepEqual(publishedGroups, ['group-real']);
+  });
 });

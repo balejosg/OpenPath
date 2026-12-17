@@ -1,6 +1,10 @@
-import { eq, inArray } from 'drizzle-orm';
 import { normalize } from '@openpath/shared';
-import { db, whitelistRules } from '../db/index.js';
+import {
+  getWhitelistRuleById,
+  getWhitelistRulesByGroup,
+  getWhitelistRulesByIds,
+} from '@openpath/domain-db/whitelist-rules';
+import { db } from '../db/index.js';
 import {
   dbRuleToApi,
   type ListRulesOptions,
@@ -8,7 +12,6 @@ import {
   type Rule,
   type RuleType,
 } from './groups-storage-shared.js';
-import { listRuleRowsByGroup } from './groups-storage-rules-shared.js';
 
 function filterRulesByEnabled<T extends { enabled: number }>(rules: T[], enabled?: boolean): T[] {
   return enabled === undefined ? rules : rules.filter((rule) => (rule.enabled === 1) === enabled);
@@ -19,7 +22,7 @@ export async function getRulesByGroup(
   type?: RuleType,
   enabled?: boolean
 ): Promise<Rule[]> {
-  const rules = await listRuleRowsByGroup(groupId, type);
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
   return filterRulesByEnabled(rules, enabled)
     .map(dbRuleToApi)
     .sort((left, right) => left.value.localeCompare(right.value));
@@ -29,7 +32,7 @@ export async function getRulesByGroupPaginated(
   options: ListRulesOptions
 ): Promise<PaginatedRulesResult> {
   const { groupId, type, enabled, limit = 50, offset = 0, search } = options;
-  const rules = await listRuleRowsByGroup(groupId, type);
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
 
   let filtered = filterRulesByEnabled(rules, enabled);
   if (search?.trim()) {
@@ -50,15 +53,14 @@ export async function getRulesByGroupPaginated(
 }
 
 export async function getRuleById(id: string): Promise<Rule | null> {
-  const [rule] = await db.select().from(whitelistRules).where(eq(whitelistRules.id, id));
+  const rule = await getWhitelistRuleById(db, id);
   return rule ? dbRuleToApi(rule) : null;
 }
 
 export async function getRulesByIds(ids: string[]): Promise<Rule[]> {
   if (ids.length === 0) return [];
 
-  const uniqueIds = Array.from(new Set(ids));
-  const rows = await db.select().from(whitelistRules).where(inArray(whitelistRules.id, uniqueIds));
+  const rows = await getWhitelistRulesByIds(db, ids);
   if (rows.length === 0) return [];
 
   const rulesById = new Map<string, Rule>();

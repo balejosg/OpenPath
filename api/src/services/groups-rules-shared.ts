@@ -1,4 +1,5 @@
 import * as groupsStorage from '../lib/groups-storage.js';
+import { deleteRuleReturningGroup } from '../lib/groups-storage-rules-mutation.js';
 import { withTransaction } from '../db/index.js';
 
 import DomainEventsService from './domain-events.service.js';
@@ -9,6 +10,7 @@ export interface GroupsRulesDependencies {
   bulkCreateRules?: typeof groupsStorage.bulkCreateRules;
   createRule: typeof groupsStorage.createRule;
   deleteRule: typeof groupsStorage.deleteRule;
+  deleteRuleReturningGroup?: typeof deleteRuleReturningGroup;
   getGroupById: typeof groupsStorage.getGroupById;
   getRuleById: typeof groupsStorage.getRuleById;
   getRulesByIds: typeof groupsStorage.getRulesByIds;
@@ -24,6 +26,7 @@ export const defaultRulesDependencies: GroupsRulesDependencies = {
   bulkCreateRules: groupsStorage.bulkCreateRules,
   createRule: groupsStorage.createRule,
   deleteRule: groupsStorage.deleteRule,
+  deleteRuleReturningGroup,
   getGroupById: groupsStorage.getGroupById,
   getRuleById: groupsStorage.getRuleById,
   getRulesByIds: groupsStorage.getRulesByIds,

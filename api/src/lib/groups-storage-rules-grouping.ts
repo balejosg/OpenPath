@@ -1,11 +1,12 @@
 import { getRootDomain } from '@openpath/shared';
+import { getWhitelistRulesByGroup } from '@openpath/domain-db/whitelist-rules';
+import { db } from '../db/index.js';
 import {
   dbRuleToApi,
   type DomainGroup,
   type ListRulesGroupedOptions,
   type PaginatedGroupedRulesResult,
 } from './groups-storage-shared.js';
-import { listRuleRowsByGroup } from './groups-storage-rules-shared.js';
 
 function filterRulesByEnabled<T extends { enabled: number }>(rules: T[], enabled?: boolean): T[] {
   return enabled === undefined ? rules : rules.filter((rule) => (rule.enabled === 1) === enabled);
@@ -15,7 +16,7 @@ export async function getRulesByGroupGrouped(
   options: ListRulesGroupedOptions
 ): Promise<PaginatedGroupedRulesResult> {
   const { groupId, type, enabled, limit = 20, offset = 0, search } = options;
-  const rules = await listRuleRowsByGroup(groupId, type);
+  const rules = await getWhitelistRulesByGroup(db, groupId, { type });
 
   let filtered = filterRulesByEnabled(rules, enabled);
   if (search?.trim()) {

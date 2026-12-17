@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { and, eq, getTableColumns, gt, isNull, or } from 'drizzle-orm';
+import { touchWhitelistGroupsUpdatedAt } from '@openpath/domain-db/whitelist-rules';
 import { classrooms, db, schedules, users, whitelistGroups, whitelistRules } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
 import { getRowCount } from './utils.js';
@@ -76,10 +77,7 @@ export async function getGroupMetaByName(name: string): Promise<GroupMeta | null
 }
 
 export async function touchGroupUpdatedAt(id: string, executor: DbExecutor = db): Promise<void> {
-  await executor
-    .update(whitelistGroups)
-    .set({ updatedAt: new Date() })
-    .where(eq(whitelistGroups.id, id));
+  await touchWhitelistGroupsUpdatedAt(executor, [id]);
 }
 
 export async function getGroupByName(name: string): Promise<GroupWithCounts | null> {

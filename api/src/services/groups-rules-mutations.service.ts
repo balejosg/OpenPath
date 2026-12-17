@@ -1,5 +1,9 @@
 import * as groupsStorage from '../lib/groups-storage.js';
-import { cleanRuleValue, validateRuleValue } from '@openpath/shared/rules-validation';
+import { cleanRuleValueForType, validateRuleValue } from '@openpath/shared/rules-validation';
+import {
+  WhitelistRuleError,
+  normalizeWhitelistRuleValue,
+} from '@openpath/domain-db/whitelist-rules';
 import type { Rule } from '../lib/groups-storage.js';
 
 import DomainEventsService from './domain-events.service.js';
@@ -24,7 +28,7 @@ export async function createRule(
   input: CreateRuleInput,
   deps: GroupsRulesDependencies = defaultRulesDependencies
 ): Promise<GroupsResult<{ id: string }>> {
-  const cleanedValue = cleanRuleValue(input.value, input.type === 'blocked_path');
+  const cleanedValue = cleanRuleValueForType(input.value, input.type);
   if (!cleanedValue) {
     return { ok: false, error: { code: 'BAD_REQUEST', message: 'Value is required' } };
   }
@@ -79,7 +83,11 @@ export async function deleteRule(
   groupId?: string,
   deps: Pick<
     GroupsRulesDependencies,
-    'deleteRule' | 'getRuleById' | 'publishWhitelistChanged' | 'withTransaction'
+    | 'deleteRule'
+    | 'deleteRuleReturningGroup'
+    | 'getRuleById'
+    | 'publishWhitelistChanged'
+    | 'withTransaction'
   > = defaultRulesDependencies
 ): Promise<GroupsResult<{ deleted: boolean }>> {
   let ruleGroupId = groupId;
@@ -92,6 +100,9 @@ export async function deleteRule(
     { groupId: ruleGroupId, id },
     {
       deleteRule: deps.deleteRule,
+      ...(deps.deleteRuleReturningGroup
+        ? { deleteRuleReturningGroup: deps.deleteRuleReturningGroup }
+        : {}),
       publishWhitelistChanged: deps.publishWhitelistChanged,
       writeTransactionalCommand: DomainEventsService.writeTransactionalCommand,
       withTransaction: deps.withTransaction,
@@ -154,10 +165,10 @@ export async function updateRule(
   let cleanedValue = input.value;
   const didChangeExport =
     cleanedValue !== undefined &&
-    cleanRuleValue(cleanedValue, existingRule.type === 'blocked_path') !== existingRule.value;
+    cleanRuleValueForType(cleanedValue, existingRule.type) !== existingRule.value;
 
   if (cleanedValue !== undefined) {
-    cleanedValue = cleanRuleValue(cleanedValue, existingRule.type === 'blocked_path');
+    cleanedValue = cleanRuleValueForType(cleanedValue, existingRule.type);
     if (!cleanedValue) {
       return { ok: false, error: { code: 'BAD_REQUEST', message: 'Value cannot be empty' } };
     }
@@ -295,8 +306,18 @@ export async function bulkCreateRules(
     return group;
   }
 
-  const preservePath = input.type === 'blocked_path';
-  const cleanedValues = input.values.map((value) => cleanRuleValue(value, preservePath));
+  let cleanedValues: string[];
+  try {
+    cleanedValues = input.values.map((value) => normalizeWhitelistRuleValue(input.type, value));
+  } catch (error) {
+    if (error instanceof WhitelistRuleError) {
+      return {
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: error.message },
+      };
+    }
+    throw error;
+  }
 
   const count = await DomainEventsService.writeTransactionalCommand(
     {

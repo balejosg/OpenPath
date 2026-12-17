@@ -1,5 +1,6 @@
 import { withTransaction, type DbExecutor } from '../db/index.js';
 import * as groupsStorage from '../lib/groups-storage.js';
+import { deleteRuleReturningGroup } from '../lib/groups-storage-rules-mutation.js';
 import type { CreateRuleResult, Rule, RuleType } from '../lib/groups-storage.js';
 
 import DomainEventsService from './domain-events.service.js';
@@ -12,6 +13,7 @@ export interface WhitelistRuleCommandDependencies {
   createRule: typeof groupsStorage.createRule;
   deleteBlockedRule: typeof groupsStorage.deleteBlockedRule;
   deleteRule: typeof groupsStorage.deleteRule;
+  deleteRuleReturningGroup?: typeof deleteRuleReturningGroup;
   enableRuleByValue: typeof groupsStorage.enableRuleByValue;
   publishWhitelistChanged: (groupId: string) => void;
   updateRequestStatus: typeof updateStoredRequestStatus;
@@ -71,6 +73,7 @@ type DeleteRuleDeps = Pick<
   WhitelistRuleCommandDependencies,
   | 'createTransactionalWriter'
   | 'deleteRule'
+  | 'deleteRuleReturningGroup'
   | 'publishWhitelistChanged'
   | 'withTransaction'
   | 'writeTransactionalCommand'
@@ -102,6 +105,7 @@ export const defaultWhitelistRuleCommandDependencies: WhitelistRuleCommandDepend
   createRule: groupsStorage.createRule,
   deleteBlockedRule: groupsStorage.deleteBlockedRule,
   deleteRule: groupsStorage.deleteRule,
+  deleteRuleReturningGroup,
   enableRuleByValue: groupsStorage.enableRuleByValue,
   publishWhitelistChanged: DomainEventsService.publishWhitelistChanged.bind(DomainEventsService),
   updateRequestStatus: updateStoredRequestStatus,
@@ -157,9 +161,20 @@ export async function deleteWhitelistRule(
   deps: DeleteRuleDeps = defaultWhitelistRuleCommandDependencies
 ): Promise<{ deleted: boolean }> {
   const deleted = await withWhitelistEvents(deps, async (tx, events) => {
-    const wasDeleted = await deps.deleteRule(input.id, tx);
-    if (wasDeleted && input.groupId) {
-      events.publishWhitelistChanged(input.groupId);
+    let wasDeleted: boolean;
+    let deletedGroupId: string | null = null;
+
+    if (deps.deleteRuleReturningGroup) {
+      const result = await deps.deleteRuleReturningGroup(input.id, tx);
+      wasDeleted = result.deleted;
+      deletedGroupId = result.groupId;
+    } else {
+      wasDeleted = await deps.deleteRule(input.id, tx);
+    }
+
+    const groupIdToPublish = deletedGroupId ?? input.groupId;
+    if (wasDeleted && groupIdToPublish) {
+      events.publishWhitelistChanged(groupIdToPublish);
     }
     return wasDeleted;
   });

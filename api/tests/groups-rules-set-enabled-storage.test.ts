@@ -3,16 +3,23 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq, inArray } from 'drizzle-orm';
 import { db, whitelistGroups, whitelistRules } from '../src/db/index.js';
-import { setRuleEnabled, bulkSetRulesEnabled } from '../src/lib/groups-storage-rules-mutation.js';
+import {
+  createRule,
+  updateRule,
+  setRuleEnabled,
+  bulkSetRulesEnabled,
+} from '../src/lib/groups-storage-rules-mutation.js';
 
 const GID = 'g-set-enabled';
 const GID2 = 'g-bulk-reenable';
+const GID3 = 'g-rules-race-and-path';
 before(async () => {
   await db
     .insert(whitelistGroups)
     .values([
       { id: GID, name: GID, displayName: GID },
       { id: GID2, name: GID2, displayName: GID2 },
+      { id: GID3, name: GID3, displayName: GID3 },
     ])
     .onConflictDoNothing();
   await db
@@ -84,4 +91,43 @@ void test('bulkSetRulesEnabled re-enables previously disabled rules', async () =
 void test('bulkSetRulesEnabled with empty ids returns 0', async () => {
   const n = await bulkSetRulesEnabled([], true);
   assert.equal(n, 0);
+});
+
+void test('concurrent createRule calls create once and report the other as duplicate', async () => {
+  const value = `race-${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}.example.com`;
+  const results = await Promise.all([
+    createRule(GID3, 'whitelist', value),
+    createRule(GID3, 'whitelist', value),
+  ]);
+
+  assert.equal(results.filter((result) => result.success).length, 1);
+  const duplicate = results.find((result) => !result.success);
+  assert.ok(duplicate);
+  assert.equal(duplicate.error, 'Rule already exists');
+
+  const rows = await db.select().from(whitelistRules).where(eq(whitelistRules.groupId, GID3));
+  assert.equal(rows.filter((row) => row.value === value).length, 1);
+});
+
+void test('createRule and updateRule preserve the trailing slash for allowed_path', async () => {
+  const token = `${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`;
+  const created = await createRule(
+    GID3,
+    'allowed_path',
+    `HTTPS://Docs-${token}.Example.com/Guide/`
+  );
+  assert.equal(created.success, true);
+  assert.ok(created.id);
+
+  const [createdRow] = await db
+    .select()
+    .from(whitelistRules)
+    .where(eq(whitelistRules.id, created.id ?? ''));
+  assert.equal(createdRow?.value, `docs-${token}.example.com/guide/`);
+
+  const updated = await updateRule({
+    id: created.id ?? '',
+    value: `HTTPS://Docs-${token}.Example.com/Next/`,
+  });
+  assert.equal(updated?.value, `docs-${token}.example.com/next/`);
 });
