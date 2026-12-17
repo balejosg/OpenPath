@@ -32,7 +32,7 @@ export interface InsertWhitelistRuleInput {
 export interface BulkInsertWhitelistRulesInput {
   groupId: string;
   type: WhitelistRuleType;
-  values: string[];
+  values: readonly string[];
   createId?: (() => string) | undefined;
 }
 
@@ -50,7 +50,7 @@ export interface SetWhitelistRuleEnabledInput {
 }
 
 export interface SetWhitelistRulesEnabledByIdsInput {
-  ids: string[];
+  ids: readonly string[];
   enabled: boolean;
 }
 
@@ -182,23 +182,23 @@ export async function updateWhitelistRule(
     const type = existing.type as WhitelistRuleType;
     const normalizedValue = normalizeWhitelistRuleValue(type, input.value);
 
-    const duplicate = await executor
-      .select()
-      .from(whitelistRules)
-      .where(
-        and(
-          eq(whitelistRules.groupId, existing.groupId),
-          eq(whitelistRules.type, existing.type),
-          eq(whitelistRules.value, normalizedValue)
-        )
-      )
-      .limit(1);
-
-    if (duplicate[0] && duplicate[0].id !== input.id) {
-      throw new WhitelistRuleError('CONFLICT', 'A rule with this value already exists');
-    }
-
     if (normalizedValue !== existing.value) {
+      const duplicate = await executor
+        .select()
+        .from(whitelistRules)
+        .where(
+          and(
+            eq(whitelistRules.groupId, existing.groupId),
+            eq(whitelistRules.type, existing.type),
+            eq(whitelistRules.value, normalizedValue)
+          )
+        )
+        .limit(1);
+
+      if (duplicate[0] && duplicate[0].id !== input.id) {
+        throw new WhitelistRuleError('CONFLICT', 'A rule with this value already exists');
+      }
+
       updates.value = normalizedValue;
       valueChanged = true;
     }
@@ -213,21 +213,18 @@ export async function updateWhitelistRule(
   }
 
   try {
-    await executor.update(whitelistRules).set(updates).where(eq(whitelistRules.id, input.id));
+    const updatedRows = await executor
+      .update(whitelistRules)
+      .set(updates)
+      .where(eq(whitelistRules.id, input.id))
+      .returning();
+    return { row: updatedRows[0] ?? { ...existing, ...updates }, valueChanged };
   } catch (error) {
     if (isUniqueViolationError(error)) {
       throw new WhitelistRuleError('CONFLICT', 'A rule with this value already exists');
     }
     throw error;
   }
-
-  const updatedRows = await executor
-    .select()
-    .from(whitelistRules)
-    .where(eq(whitelistRules.id, input.id))
-    .limit(1);
-
-  return { row: updatedRows[0] ?? { ...existing, ...updates }, valueChanged };
 }
 
 export async function setWhitelistRuleEnabled(
@@ -306,7 +303,7 @@ export async function deleteWhitelistRule(
 
 export async function deleteWhitelistRulesByIds(
   executor: DbExecutor,
-  ids: string[]
+  ids: readonly string[]
 ): Promise<{ deletedCount: number; affectedGroupIds: string[] }> {
   if (ids.length === 0) {
     return { deletedCount: 0, affectedGroupIds: [] };
@@ -334,7 +331,7 @@ export async function deleteBlockedRulesByValue(
 
   const valueSet = new Set<string>();
   for (const value of input.values) {
-    if (value.length === 0) continue;
+    if (value.trim().length === 0) continue;
     valueSet.add(value);
     const cleaned = cleanRuleValueForType(value, 'blocked_subdomain');
     if (cleaned.length > 0) {
@@ -396,7 +393,7 @@ export async function getWhitelistRuleById(
 
 export async function getWhitelistRulesByIds(
   executor: DbExecutor,
-  ids: string[]
+  ids: readonly string[]
 ): Promise<WhitelistRuleRow[]> {
   if (ids.length === 0) {
     return [];
@@ -429,7 +426,7 @@ export async function getWhitelistRulesByGroup(
 
 export async function touchWhitelistGroupsUpdatedAt(
   executor: DbExecutor,
-  groupIds: string[]
+  groupIds: readonly string[]
 ): Promise<void> {
   if (groupIds.length === 0) {
     return;

@@ -275,7 +275,7 @@ void describe('whitelist rules domain primitives', () => {
   void test('update works by id without groupId and updates comment', async () => {
     const existing = makeRow();
     const updated = makeRow({ comment: 'New comment' });
-    const { executor, fake } = fakeExecutor([[existing], [], [updated]]);
+    const { executor, fake } = fakeExecutor([[existing], [updated]]);
 
     const result = await updateWhitelistRule(executor, {
       id: 'rule-1',
@@ -285,9 +285,10 @@ void describe('whitelist rules domain primitives', () => {
     assert.deepEqual(result, { row: updated, valueChanged: false });
     assert.deepEqual(
       fake.trace.map((entry) => entry.kind),
-      ['select', 'update', 'select']
+      ['select', 'update']
     );
     assert.deepEqual(fake.trace[1]?.set, { comment: 'New comment' });
+    assert.equal(fake.trace[1]?.returning, true);
   });
 
   void test('update with a foreign groupId throws NOT_FOUND', async () => {
@@ -352,7 +353,7 @@ void describe('whitelist rules domain primitives', () => {
   void test('update with a changed value sets valueChanged and normalizes for path types', async () => {
     const existing = makeRow({ type: 'allowed_path', value: 'example.com/docs' });
     const updated = makeRow({ type: 'allowed_path', value: 'example.com/docs/' });
-    const { executor, fake } = fakeExecutor([[existing], [], [], [updated]]);
+    const { executor, fake } = fakeExecutor([[existing], [], [updated]]);
 
     const result = await updateWhitelistRule(executor, {
       id: 'rule-1',
@@ -362,11 +363,12 @@ void describe('whitelist rules domain primitives', () => {
     assert.deepEqual(result, { row: updated, valueChanged: true });
     const updateEntry = fake.trace.find((entry) => entry.kind === 'update');
     assert.deepEqual(updateEntry?.set, { value: 'example.com/docs/' });
+    assert.equal(updateEntry?.returning, true);
   });
 
-  void test('update with the same normalized value reports valueChanged false without updating', async () => {
+  void test('update with the same normalized value reports valueChanged false without extra queries', async () => {
     const existing = makeRow({ value: 'example.com' });
-    const { executor, fake } = fakeExecutor([[existing], [existing]]);
+    const { executor, fake } = fakeExecutor([[existing]]);
 
     const result = await updateWhitelistRule(executor, {
       id: 'rule-1',
@@ -376,8 +378,23 @@ void describe('whitelist rules domain primitives', () => {
     assert.deepEqual(result, { row: existing, valueChanged: false });
     assert.deepEqual(
       fake.trace.map((entry) => entry.kind),
-      ['select', 'select']
+      ['select']
     );
+  });
+
+  void test('update falls back to the merged row when update returning is empty', async () => {
+    const existing = makeRow();
+    const { executor } = fakeExecutor([[existing], []]);
+
+    const result = await updateWhitelistRule(executor, {
+      id: 'rule-1',
+      comment: 'New comment',
+    });
+
+    assert.deepEqual(result, {
+      row: { ...existing, comment: 'New comment' },
+      valueChanged: false,
+    });
   });
 
   void test('update rejects an invalid value', async () => {
@@ -543,6 +560,18 @@ void describe('whitelist rules domain primitives', () => {
     const { executor, fake } = fakeExecutor([]);
 
     const deleted = await deleteBlockedRulesByValue(executor, { groupId: 'group-1', values: [] });
+
+    assert.equal(deleted, 0);
+    assert.equal(fake.trace.length, 0);
+  });
+
+  void test('delete blocked rules by value ignores whitespace-only values without querying', async () => {
+    const { executor, fake } = fakeExecutor([]);
+
+    const deleted = await deleteBlockedRulesByValue(executor, {
+      groupId: 'group-1',
+      values: ['', '   ', '\t'],
+    });
 
     assert.equal(deleted, 0);
     assert.equal(fake.trace.length, 0);
