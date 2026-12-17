@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { validateRuleValue, cleanRuleValue } from '../src/rules-validation.js';
+import {
+  validateRuleValue,
+  cleanRuleValue,
+  cleanRuleValueForType,
+  isPathRuleType,
+} from '../src/rules-validation.js';
 import type { RuleType } from '../src/rules-validation.js';
 
 // =============================================================================
@@ -331,6 +336,43 @@ describe('validateRuleValue - edge cases', () => {
     assert.strictEqual(cleanRuleValue('http://Example.COM/'), 'example.com');
     assert.strictEqual(cleanRuleValue('https://example.com/path', true), 'example.com/path');
     assert.strictEqual(cleanRuleValue('*://example.com/'), 'example.com');
+  });
+});
+
+// =============================================================================
+// isPathRuleType / cleanRuleValueForType
+// =============================================================================
+
+describe('isPathRuleType', () => {
+  it('identifies path rule types', () => {
+    assert.strictEqual(isPathRuleType('allowed_path'), true);
+    assert.strictEqual(isPathRuleType('blocked_path'), true);
+    assert.strictEqual(isPathRuleType('whitelist'), false);
+    assert.strictEqual(isPathRuleType('blocked_subdomain'), false);
+  });
+});
+
+describe('cleanRuleValueForType', () => {
+  it('preserves trailing slash and lowercases path rule types', () => {
+    assert.strictEqual(
+      cleanRuleValueForType('HTTPS://Example.com/Docs/', 'allowed_path'),
+      'example.com/docs/'
+    );
+    assert.strictEqual(
+      cleanRuleValueForType('HTTPS://Example.com/Docs/', 'blocked_path'),
+      'example.com/docs/'
+    );
+  });
+
+  it('strips protocol and trailing slash for non-path rule types', () => {
+    assert.strictEqual(
+      cleanRuleValueForType('https://www.wikipedia.org/', 'whitelist'),
+      'www.wikipedia.org'
+    );
+    assert.strictEqual(
+      cleanRuleValueForType('https://www.wikipedia.org/', 'blocked_subdomain'),
+      'www.wikipedia.org'
+    );
   });
 });
 

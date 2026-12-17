@@ -352,3 +352,11 @@ export function validateRuleValue(value: string, type: RuleType): RuleValidation
       return validateAllowedPath(cleaned);
   }
 }
+
+export function isPathRuleType(type: RuleType): boolean {
+  return type === 'blocked_path' || type === 'allowed_path';
+}
+
+export function cleanRuleValueForType(value: string, type: RuleType): string {
+  return cleanRuleValue(value, isPathRuleType(type));
+}
