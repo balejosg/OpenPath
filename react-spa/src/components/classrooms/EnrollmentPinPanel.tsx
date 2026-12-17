@@ -35,6 +35,27 @@ const defaultClient: EnrollmentPinClient = {
   },
 };
 
+// The classroom view mounts the machines-card bar and the enrollment modal as
+// two panels for the same classroom. Generating a PIN revokes the previous one,
+// so a change made in one panel must reach every other panel of that classroom:
+// a panel that kept the revoked PIN would hand out a code the installer rejects.
+type PinStateListener = (state: ClassroomEnrollmentPinState) => void;
+const pinStateListeners = new Map<string, Set<PinStateListener>>();
+
+function subscribePinState(classroomId: string, listener: PinStateListener): () => void {
+  const listeners = pinStateListeners.get(classroomId) ?? new Set<PinStateListener>();
+  listeners.add(listener);
+  pinStateListeners.set(classroomId, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) pinStateListeners.delete(classroomId);
+  };
+}
+
+function publishPinState(classroomId: string, state: ClassroomEnrollmentPinState): void {
+  for (const listener of pinStateListeners.get(classroomId) ?? []) listener(state);
+}
+
 function formatRemaining(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -85,6 +106,16 @@ export default function EnrollmentPinPanel({
     };
   }, [classroomId, client]);
 
+  useEffect(
+    () =>
+      subscribePinState(classroomId, (nextState) => {
+        setState(nextState);
+        setLoading(false);
+        setCopied(false);
+      }),
+    [classroomId]
+  );
+
   useEffect(() => {
     const ticker = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(ticker);
@@ -100,9 +131,8 @@ export default function EnrollmentPinPanel({
           action === 'generate'
             ? await client.generatePin(classroomId)
             : await client.revokePin(classroomId);
-        setState(nextState);
+        publishPinState(classroomId, nextState);
         setNowMs(Date.now());
-        setCopied(false);
       } catch {
         setError(tRef.current('enroll.pin.error'));
       } finally {

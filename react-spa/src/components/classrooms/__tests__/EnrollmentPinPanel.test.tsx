@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -86,5 +86,30 @@ describe('EnrollmentPinPanel', () => {
     await waitFor(() =>
       expect(screen.getByTestId('enrollment-pin-code')).toHaveTextContent('BBBB-BBBB')
     );
+  });
+
+  it('keeps every panel of a classroom in sync when one regenerates or revokes the PIN', async () => {
+    const user = userEvent.setup();
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const { client } = buildClient({ active: true, pin: 'A7K9-3M2P', expiresAt, useCount: 0 });
+    const other = buildClient({ active: true, pin: 'CCCC-CCCC', expiresAt, useCount: 0 });
+    render(
+      <OpenPathI18nProvider locale="en">
+        <EnrollmentPinPanel classroomId="classroom-1" variant="bar" client={client} />
+        <EnrollmentPinPanel classroomId="classroom-1" variant="modal" client={client} />
+        <EnrollmentPinPanel classroomId="classroom-2" variant="bar" client={other.client} />
+      </OpenPathI18nProvider>
+    );
+    const codes = () => screen.getAllByTestId('enrollment-pin-code').map((n) => n.textContent);
+    await waitFor(() => expect(codes()).toEqual(['A7K9-3M2P', 'A7K9-3M2P', 'CCCC-CCCC']));
+
+    // A regenerated PIN revokes the previous one: no panel of this classroom may
+    // keep showing the revoked PIN, and other classrooms are untouched.
+    const modal = screen.getByTestId('enrollment-pin-panel');
+    await user.click(within(modal).getByRole('button', { name: 'Regenerate' }));
+    await waitFor(() => expect(codes()).toEqual(['BBBB-BBBB', 'BBBB-BBBB', 'CCCC-CCCC']));
+
+    await user.click(within(modal).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(codes()).toEqual(['CCCC-CCCC']));
   });
 });
