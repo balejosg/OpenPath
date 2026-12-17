@@ -256,7 +256,13 @@ temporary directory. The page reads the trailer to learn the schema version,
 exchanges the PIN when the user clicks Install, and keeps the user on the page
 with an error for an empty, invalid or unverifiable PIN. Never prompt from a
 section: sections run inside the progress page, whose buttons are disabled, so
-an `nsDialogs` page created there is never shown and never returns. Windows NSIS template changes require
+an `nsDialogs` page created there is never shown and never returns. The
+PowerShell helpers run with `-WindowStyle Hidden`, and a banner covers the
+trailer read before the page exists, so no bare console stands in for the
+installer window. If the user chooses to install without connectivity,
+`Install-OpenPath.ps1` exits `60` (installed, enrollment pending): the GUI shows
+an informational notice instead of a failure, and the process still exits `60`
+for silent callers. Windows NSIS template changes require
 rebuilding and publishing `OpenPath-Windows-Setup-Template.exe` in CI and
 updating `OPENPATH_WINDOWS_OFFLINE_TEMPLATE_*` for the target environment.
 

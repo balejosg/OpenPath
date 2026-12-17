@@ -550,8 +550,14 @@ test('Windows release evidence prepares the personalized NSIS executable for the
   );
   assert.match(
     runInstallerSection,
-    /StrCmp \$1 0 installer_done installer_child_failed[\s\S]*installer_child_failed:[\s\S]*SetErrorLevel \$1[\s\S]*Abort[\s\S]*installer_exec_error:[\s\S]*SetErrorLevel 1[\s\S]*Abort/,
+    /StrCmp \$1 0 installer_done installer_check_pending[\s\S]*installer_check_pending:\s+StrCmp \$1 60 installer_pending installer_child_failed[\s\S]*installer_child_failed:[\s\S]*SetErrorLevel \$1[\s\S]*Abort[\s\S]*installer_exec_error:[\s\S]*SetErrorLevel 1[\s\S]*Abort/,
     'NSIS must abort visibly and preserve a non-zero exit when the PowerShell child fails or cannot launch'
+  );
+  const pendingBlock = runInstallerSection.slice(runInstallerSection.indexOf('installer_pending:'));
+  assert.match(
+    pendingBlock,
+    /^installer_pending:\s+(?:;[^\n]*\n\s*)*MessageBox MB_ICONINFORMATION\|MB_OK "OpenPath is installed[^"]*" \/SD IDOK\s+SetErrorLevel 60\s+Goto installer_done/u,
+    'exit 60 (installed, enrollment pending) is a success notice, not a failure, and keeps exit code 60 for silent callers'
   );
   const normalizeStatusSource = nsiSource.slice(
     nsiSource.indexOf('Function NormalizeOfflineStatusByte'),
@@ -734,7 +740,7 @@ test('NSIS resolves one native Windows PowerShell path from the launcher process
   const invocations = [...nsiSource.matchAll(/ExecWait '"\$NativePowerShellPath"([^']*)' \$[01]/g)];
   assert.equal(invocations.length, 2, 'trailer validation and installation must share one shell');
   for (const [, argumentsText] of invocations) {
-    assert.match(argumentsText, / -NoProfile -ExecutionPolicy Bypass -File "/);
+    assert.match(argumentsText, / -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "/);
   }
   assert.match(invocations[0][1], /-File "\$INSTDIR\\scripts\\Read-Trailer\.ps1"/);
   assert.match(invocations[1][1], /-File "\$INSTDIR\\Install-OpenPath\.ps1"/);
@@ -1252,11 +1258,11 @@ test('NSIS warns when this Windows loads AppLocker without enforcing it', () => 
     /ExecWait '"\$NativePowerShellPath"[^']*-File "\$INSTDIR\\Install-OpenPath\.ps1"[^']*-WarningStatusPath "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-warning\.txt"[^']*' \$1/,
     'the installer must receive a warning status path from the launcher'
   );
-  // The warning dialog only runs on a successful child exit, compares a bounded
+  // The warning dialog only runs on a successful (or enrollment-pending) child exit, compares a bounded
   // code (never free text from the child) and never blocks silent installs.
   assert.match(
     nsiSource,
-    /StrCmp \$1 0 installer_done installer_child_failed[\s\S]*installer_done:[\s\S]*?StrCmp \$R3 "appcontrol_edition_not_enforced" 0 installer_warning_done\s+MessageBox MB_ICONEXCLAMATION\|MB_OK "[^"]*does not enforce AppLocker[^"]*" \/SD IDOK\s+installer_warning_done:\s+SectionEnd/
+    /StrCmp \$1 0 installer_done installer_check_pending[\s\S]*installer_done:[\s\S]*?StrCmp \$R3 "appcontrol_edition_not_enforced" 0 installer_warning_done\s+MessageBox MB_ICONEXCLAMATION\|MB_OK "[^"]*does not enforce AppLocker[^"]*" \/SD IDOK\s+installer_warning_done:\s+SectionEnd/
   );
   assert.match(
     nsiSource,
@@ -1390,6 +1396,24 @@ test('NSIS collects the enrollment PIN on a custom page before InstFiles, never 
       functions.get(name),
       /nsDialogs::|NSD_/u,
       `function ${name} is reachable from a section and must not build dialogs`
+    );
+  }
+  assert.match(
+    functions.get(createFunction),
+    /Banner::show[^\n]*\n\s*Call ReadOfflineTrailer\n\s*Banner::destroy/u,
+    'the PIN page must show a banner while it reads the trailer, before the window exists'
+  );
+  const shellInvocations = [...nsiSource.matchAll(/ExecWait '"\$NativePowerShellPath"([^']*)'/gu)];
+  assert.equal(
+    shellInvocations.length,
+    3,
+    'trailer, PIN exchange and installation use the native shell'
+  );
+  for (const [, argumentsText] of shellInvocations) {
+    assert.match(
+      argumentsText,
+      /^ -NoProfile -WindowStyle Hidden /u,
+      'PowerShell helpers must not leave a console window over the installer UI'
     );
   }
   assert.ok(!fromSections.has(createFunction), 'no section may call the PIN page create function');

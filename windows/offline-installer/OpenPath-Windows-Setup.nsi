@@ -134,7 +134,11 @@ FunctionEnd
 ; never prompt from a section. Silent installs never show pages and take the PIN
 ; from /Pin= in HandleEnrollmentPinFlow.
 Function EnrollmentPinPageCreate
+    ; The installer window appears only with this page, and reading the trailer
+    ; can take a minute on a slow machine: show a banner meanwhile.
+    Banner::show /set 76 "Preparing the OpenPath installer..." "This can take a minute."
     Call ReadOfflineTrailer
+    Banner::destroy
     ; A trailer failure is reported, with its exit code, by the ReadTrailer
     ; section; skip the page so the install proceeds to that failure.
     StrCmp $OfflineTrailerState "ok" 0 pin_page_skip
@@ -254,7 +258,7 @@ Function RunEnrollmentPinExchange
     Rename "$INSTDIR\deferred-enrollment-pin.txt" "$INSTDIR\enrollment-pin-input.txt"
     Delete "$INSTDIR\pin-exchange-result.json"
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Exchange-EnrollmentPin.ps1" -ConfigPath "$INSTDIR\offline-config.json" -PinPath "$INSTDIR\enrollment-pin-input.txt" -ResultPath "$INSTDIR\pin-exchange-result.json"' $EnrollmentPinExchangeExitCode
+    ExecWait '"$NativePowerShellPath" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Exchange-EnrollmentPin.ps1" -ConfigPath "$INSTDIR\offline-config.json" -PinPath "$INSTDIR\enrollment-pin-input.txt" -ResultPath "$INSTDIR\pin-exchange-result.json"' $EnrollmentPinExchangeExitCode
     IfErrors pin_exchange_exec_error
     Delete "$INSTDIR\enrollment-pin-input.txt"
     IfFileExists "$INSTDIR\pin-exchange-result.json" pin_exchange_ok
@@ -477,7 +481,7 @@ Function ReadOfflineTrailer
     Delete "$INSTDIR\offline-config.json"
     Delete "$INSTDIR\offline-config-schema.txt"
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Read-Trailer.ps1" -ExecutablePath "$INSTDIR\$EXEFILE" -OutputConfigPath "$INSTDIR\offline-config.json" -StatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt" -SchemaVersionPath "$INSTDIR\offline-config-schema.txt"' $0
+    ExecWait '"$NativePowerShellPath" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\scripts\Read-Trailer.ps1" -ExecutablePath "$INSTDIR\$EXEFILE" -OutputConfigPath "$INSTDIR\offline-config.json" -StatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt" -SchemaVersionPath "$INSTDIR\offline-config-schema.txt"' $0
     IfErrors trailer_exec_error
     IfFileExists "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt" trailer_marker_present trailer_marker_missing
 trailer_marker_missing:
@@ -605,8 +609,9 @@ Section "RunInstaller" SEC02
     ; an explicit yes (or /DisableSmartAppControl on the command line) passes
     ; the flag to the child installer; silent installs never prompt.
     Call ResolveSmartAppControlDecision
+    DetailPrint "Installing OpenPath. This can take a few minutes; do not turn off the computer."
     ClearErrors
-    ExecWait '"$NativePowerShellPath" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -WarningStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt"$EnrollmentInstallArguments -Unattended$SmartAppControlArgument' $1
+    ExecWait '"$NativePowerShellPath" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Install-OpenPath.ps1" -OfflineConfigPath "$INSTDIR\offline-config.json" -FailureStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" -RuntimeStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" -WarningStatusPath "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt"$EnrollmentInstallArguments -Unattended$SmartAppControlArgument' $1
     IfErrors installer_exec_error
     Push "${OFFLINE_STAGE_RUN_INSTALLER_EXIT}"
     Push $1
@@ -619,7 +624,9 @@ Section "RunInstaller" SEC02
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" "$TEMP"
     ClearErrors
-    StrCmp $1 0 installer_done installer_child_failed
+    StrCmp $1 0 installer_done installer_check_pending
+installer_check_pending:
+    StrCmp $1 60 installer_pending installer_child_failed
 installer_child_failed:
     MessageBox MB_ICONSTOP|MB_OK "OpenPath installation failed (exit code $1). Bounded diagnostics were preserved in the temporary diagnostics directory." /SD IDOK
     SetErrorLevel $1
@@ -631,8 +638,15 @@ installer_exec_error:
     SetErrorLevel 1
     MessageBox MB_ICONSTOP|MB_OK "OpenPath installation could not start. Bounded diagnostics were preserved in the temporary diagnostics directory." /SD IDOK
     Abort
+installer_pending:
+    ; Install-OpenPath.ps1 exits 60 when OpenPath is installed but enrollment was
+    ; deferred (no connectivity): a success for the user. Silent callers still
+    ; see 60 as the process exit code.
+    MessageBox MB_ICONINFORMATION|MB_OK "OpenPath is installed. Classroom enrollment is pending: it completes automatically when this computer has internet access (while the PIN is still valid)." /SD IDOK
+    SetErrorLevel 60
+    Goto installer_done
 installer_done:
-    ; Success only. The child writes a bounded warning code, never free text. A
+    ; Success (or pending enrollment) only. The child writes a bounded warning code, never free text. A
     ; Windows edition/build that ignores AppLocker installs fine but leaves
     ; students unrestricted, so say so instead of a silent "Completed".
     IfFileExists "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" 0 installer_warning_done
