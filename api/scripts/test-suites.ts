@@ -67,6 +67,7 @@ export const NAMED_TEST_SUITES: Readonly<Record<string, readonly string[]>> = {
     'tests/machine-events.service.test.ts',
     'tests/machine-registration.service.test.ts',
     'tests/machine-request-admission.service.test.ts',
+    'tests/machines-app-requests-routes.test.ts',
     'tests/machines-delivery-routes.test.ts',
     'tests/machines-enrollment-routes.test.ts',
     'tests/machines-events-routes.test.ts',

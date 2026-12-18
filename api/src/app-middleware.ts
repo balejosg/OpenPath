@@ -8,6 +8,8 @@ import type { Config } from './config.js';
 import { isAgentReleaseTokenAuthorized } from './lib/agent-release-auth.js';
 import { requestIdMiddleware } from './lib/error-tracking.js';
 import { logger } from './lib/logger.js';
+import { hashMachineToken } from './lib/machine-download-token.js';
+import { getBearerTokenValue } from './lib/server-request-auth.js';
 import { isCookieAuthenticatedMutation, isTrustedCsrfOrigin } from './lib/server-request-auth.js';
 import { shouldBypassCompression, shouldForceCompression } from './app-bootstrap-helpers.js';
 
@@ -250,6 +252,54 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
 
   app.use('/trpc/requests.create', publicRequestLimiter);
   app.use('/api/requests/submit', publicRequestLimiter);
+
+  const machineAppRequestKey = (req: express.Request): string => {
+    const token = getBearerTokenValue(req.headers.authorization);
+    if (token) {
+      return `token:${hashMachineToken(token)}`;
+    }
+    return `ip:${req.ip ?? 'unknown'}`;
+  };
+
+  const machineAppRequestLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 5,
+    message: {
+      success: false,
+      error: 'Too many app unlock requests, please try again later',
+      code: 'APP_REQUEST_RATE_LIMITED',
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: machineAppRequestKey,
+    skip: () => rateLimitDisabled,
+  });
+
+  const machineAppRequestStatusLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    message: {
+      success: false,
+      error: 'Too many app request status checks, please try again later',
+      code: 'APP_REQUEST_STATUS_RATE_LIMITED',
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: machineAppRequestKey,
+    skip: () => rateLimitDisabled,
+  });
+
+  app.use('/api/machines/app-requests', (req, res, next) => {
+    if (req.method === 'POST') {
+      machineAppRequestLimiter(req, res, next);
+      return;
+    }
+    if (req.method === 'GET') {
+      machineAppRequestStatusLimiter(req, res, next);
+      return;
+    }
+    next();
+  });
 }
 
 function registerCsrfProtection(app: express.Express, trustedBrowserOrigins: string[]): void {

@@ -503,6 +503,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
           MachineClientConfigResponseSchema.parse({
             success: true,
             captivePortalDomains: result.data.captivePortalDomains,
+            appControl: result.data.appControl,
             ...(result.data.decommission && { decommission: result.data.decommission }),
           })
         );

@@ -12,8 +12,12 @@ const { hashMachineToken } = await import('../src/lib/machine-download-token.js'
 const classroomStorage = await import('../src/lib/classroom-storage.js');
 const { getGroupWhitelistCacheStats, resetGroupWhitelistCacheForTests } =
   await import('../src/lib/group-whitelist-snapshot.js');
-const { FAIL_OPEN_RESPONSE, resolveMachineEventsAccess, resolveMachineWhitelist } =
-  await import('../src/services/machine-policy.service.js');
+const {
+  FAIL_OPEN_RESPONSE,
+  resolveMachineClientConfig,
+  resolveMachineEventsAccess,
+  resolveMachineWhitelist,
+} = await import('../src/services/machine-policy.service.js');
 
 async function createMachineToken(params: {
   groupId: string;
@@ -171,6 +175,21 @@ await describe('machine policy service', async () => {
     assert.strictEqual(notModified.etag, first.etag);
     assert.strictEqual(getGroupWhitelistCacheStats().fills, fillsAfterFirst);
     assert.strictEqual(getGroupWhitelistCacheStats().hits, 1);
+  });
+
+  await test('resolveMachineClientConfig includes appControl with an empty approved list', async () => {
+    const { token } = await createMachineToken({
+      groupId: 'policy-app-control-group',
+      hostname: 'policy-app-control-pc',
+      classroomName: 'Policy App Control Classroom',
+    });
+    const machine = await classroomStorage.getMachineByDownloadTokenHash(hashMachineToken(token));
+    assert.ok(machine);
+
+    const result = await resolveMachineClientConfig(machine);
+
+    assert.ok(result.ok);
+    assert.deepEqual(result.data.appControl, { approvedApplications: [] });
   });
 
   await test('requires a machine token to open an events stream', async () => {

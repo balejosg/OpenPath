@@ -111,7 +111,7 @@ export type MachineAppRequestSubmit = z.infer<typeof MachineAppRequestSubmitSche
 
 export const MachineAppRequestSubmitResponseSchema = z.object({
   success: z.literal(true),
-  requestId: z.string(),
+  requestId: z.string().nullable(),
   status: z.enum(['pending', 'already_approved']),
   aggregated: z.boolean(),
 });

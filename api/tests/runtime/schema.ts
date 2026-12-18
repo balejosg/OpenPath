@@ -320,8 +320,26 @@ async function ensureClassroomAppsSchema(): Promise<void> {
     new URL('../../drizzle/0035_third_vargas.sql', import.meta.url),
     'utf-8'
   );
-  for (const stmt of migration.split('--> statement-breakpoint')) {
-    if (stmt.trim()) {
+  for (const rawStatement of migration.split('--> statement-breakpoint')) {
+    const stmt = rawStatement.trim();
+    if (!stmt) {
+      continue;
+    }
+    if (stmt.startsWith('CREATE TABLE ')) {
+      await db.execute(sql.raw(stmt.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ')));
+    } else if (stmt.startsWith('CREATE UNIQUE INDEX ')) {
+      await db.execute(
+        sql.raw(stmt.replace('CREATE UNIQUE INDEX ', 'CREATE UNIQUE INDEX IF NOT EXISTS '))
+      );
+    } else if (stmt.startsWith('CREATE INDEX ')) {
+      await db.execute(sql.raw(stmt.replace('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS ')));
+    } else if (stmt.startsWith('ALTER TABLE ')) {
+      await db.execute(
+        sql.raw(
+          `DO $$ BEGIN ${stmt.replace(/;?$/, ';')} EXCEPTION WHEN duplicate_object THEN NULL; END $$;`
+        )
+      );
+    } else {
       await db.execute(sql.raw(stmt));
     }
   }
