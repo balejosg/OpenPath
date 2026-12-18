@@ -8,8 +8,10 @@ export interface FakeTraceEntry {
   fields?: unknown;
   values?: unknown;
   where?: unknown[];
+  orderBy?: unknown[];
   set?: unknown;
   onConflictDoNothing?: boolean;
+  onConflictDoUpdate?: unknown;
   returning?: boolean;
 }
 
@@ -40,6 +42,10 @@ export class FakeExecutor {
 
   public execute(): Promise<unknown> {
     return Promise.resolve([]);
+  }
+
+  public transaction<T>(operation: (executor: FakeExecutor) => Promise<T>): Promise<T> {
+    return operation(this);
   }
 
   public next(kind: string): unknown[] {
@@ -79,11 +85,16 @@ export class FakeQuery implements PromiseLike<unknown[]> {
     return this;
   }
 
-  public orderBy(): this {
+  public orderBy(...args: unknown[]): this {
+    this.entry.orderBy = args;
     return this;
   }
 
   public limit(): this {
+    return this;
+  }
+
+  public for(): this {
     return this;
   }
 
@@ -98,10 +109,19 @@ export class FakeQuery implements PromiseLike<unknown[]> {
     return this;
   }
 
+  public onConflictDoUpdate(config: unknown): this {
+    this.entry.onConflictDoUpdate = config;
+    return this;
+  }
+
   public set(values: unknown): this {
     this.entry.set = values;
     this.executor.operations.push({ kind: 'update-set', values });
     return this;
+  }
+
+  public transaction<T>(operation: (executor: FakeExecutor) => Promise<T>): Promise<T> {
+    return operation(this.executor);
   }
 
   public returning(): this {

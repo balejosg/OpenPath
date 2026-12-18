@@ -297,6 +297,72 @@ export const machineExemptions = pgTable(
   ]
 );
 // =============================================================================
+// Classroom App Requests and Approved Apps Tables
+// =============================================================================
+
+export const classroomAppRequests = pgTable(
+  'classroom_app_requests',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    classroomId: varchar('classroom_id', { length: 50 })
+      .notNull()
+      .references(() => classrooms.id, { onDelete: 'cascade' }),
+    publisherName: text('publisher_name').notNull(),
+    productName: text('product_name').notNull(),
+    displayName: varchar('display_name', { length: 255 }).notNull(),
+    sampleBinary: varchar('sample_binary', { length: 255 }).notNull(),
+    reason: text('reason'),
+    clientVersion: varchar('client_version', { length: 50 }),
+    status: varchar('status', { length: 20 }).default('pending').notNull(),
+    requestCount: integer('request_count').default(1).notNull(),
+    machineHostnames: text('machine_hostnames')
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: varchar('resolved_by', { length: 255 }),
+    resolutionNote: text('resolution_note'),
+  },
+  (table) => [
+    uniqueIndex('classroom_app_requests_pending_unique')
+      .on(table.classroomId, table.publisherName, table.productName)
+      .where(sql`${table.status} = 'pending'`),
+    index('classroom_app_requests_classroom_status_created_idx').on(
+      table.classroomId,
+      table.status,
+      table.createdAt
+    ),
+  ]
+);
+
+export const classroomApprovedApps = pgTable(
+  'classroom_approved_apps',
+  {
+    id: varchar('id', { length: 50 }).primaryKey(),
+    classroomId: varchar('classroom_id', { length: 50 })
+      .notNull()
+      .references(() => classrooms.id, { onDelete: 'cascade' }),
+    publisherName: text('publisher_name').notNull(),
+    productName: text('product_name').notNull(),
+    approvedBy: varchar('approved_by', { length: 255 }).notNull(),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).defaultNow(),
+    sourceRequestId: varchar('source_request_id', { length: 50 }).references(
+      () => classroomAppRequests.id,
+      { onDelete: 'set null' }
+    ),
+  },
+  (table) => [
+    unique('classroom_approved_apps_classroom_publisher_product_key').on(
+      table.classroomId,
+      table.publisherName,
+      table.productName
+    ),
+  ]
+);
+
+// =============================================================================
 // User Favorite Classrooms Table
 // =============================================================================
 
@@ -660,6 +726,11 @@ export type NewSchedule = typeof schedules.$inferInsert;
 
 export type MachineExemption = typeof machineExemptions.$inferSelect;
 export type NewMachineExemption = typeof machineExemptions.$inferInsert;
+
+export type ClassroomAppRequest = typeof classroomAppRequests.$inferSelect;
+export type NewClassroomAppRequest = typeof classroomAppRequests.$inferInsert;
+export type ClassroomApprovedApp = typeof classroomApprovedApps.$inferSelect;
+export type NewClassroomApprovedApp = typeof classroomApprovedApps.$inferInsert;
 
 export type Token = typeof tokens.$inferSelect;
 export type NewToken = typeof tokens.$inferInsert;

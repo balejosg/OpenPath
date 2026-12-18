@@ -12,6 +12,8 @@ export async function resetDb(): Promise<void> {
     'roles',
     'role_groups',
     'tokens',
+    'classroom_approved_apps',
+    'classroom_app_requests',
     'classrooms',
     'schedules',
     'machine_exemptions',

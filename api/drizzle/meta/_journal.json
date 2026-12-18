@@ -246,6 +246,13 @@
       "when": 1797324394069,
       "tag": "0034_push_subscription_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797610503328,
+      "tag": "0035_third_vargas",
+      "breakpoints": true
     }
   ]
 }

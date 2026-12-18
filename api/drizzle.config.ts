@@ -22,6 +22,8 @@ export default defineConfig({
     'machines',
     'schedules',
     'machine_exemptions',
+    'classroom_app_requests',
+    'classroom_approved_apps',
     'user_favorite_classrooms',
     'tokens',
     'windows_offline_download_refs',

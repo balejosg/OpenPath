@@ -315,6 +315,18 @@ async function ensurePushSubscriptionScopeSchema(): Promise<void> {
   }
 }
 
+async function ensureClassroomAppsSchema(): Promise<void> {
+  const migration = readFileSync(
+    new URL('../../drizzle/0035_third_vargas.sql', import.meta.url),
+    'utf-8'
+  );
+  for (const stmt of migration.split('--> statement-breakpoint')) {
+    if (stmt.trim()) {
+      await db.execute(sql.raw(stmt));
+    }
+  }
+}
+
 export async function ensureTestSchema(): Promise<void> {
   await ensureClassroomsSchema();
   await ensureSchedulesOneOffSchema();
@@ -328,6 +340,7 @@ export async function ensureTestSchema(): Promise<void> {
   await ensureRoleGroupsSchema();
   await ensureClassroomEnrollmentPinsSchema();
   await ensurePushSubscriptionScopeSchema();
+  await ensureClassroomAppsSchema();
   await ensureGroupForeignKeyConstraints();
   await seedBaselineWhitelistGroups();
 }
