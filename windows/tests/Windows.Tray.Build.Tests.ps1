@@ -152,14 +152,44 @@ Describe "Classroom tray build and self-test" {
         $source | Should -Not -Match 'Stop-Process|taskkill'
     }
 
+    It "keeps the tray self-test fixture cases aligned with the shared contract" {
+        $contractPath = Join-Path (Join-Path (Join-Path $script:RepoRoot "shared") "contracts") "app-control-catalog.contract.json"
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+
+        $contractVectors = @($contract.normalizationVectors)
+        $fixtureVectors = @($fixture.normalizationVectors)
+        $fixtureVectors.Count | Should -Be $contractVectors.Count
+        for ($index = 0; $index -lt $contractVectors.Count; $index++) {
+            $fixtureVectors[$index].input | Should -Be $contractVectors[$index].input
+            $fixtureVectors[$index].key | Should -Be $contractVectors[$index].key
+        }
+        @($fixture.fqbn | Where-Object { $_.fqbn -eq '-' -and $_.classification -eq 'unsigned' }).Count | Should -Be 1
+        @($fixture.fqbn | Where-Object { $_.productName -eq 'VISUAL STUDIO CODE' -and $_.binaryName -eq 'ELECTRON.EXE' }).Count | Should -Be 1
+        @($fixture.classifications | Where-Object { $_.productName -eq 'GOOGLE CHROME' -and $_.expected -eq 'never-approvable' }).Count | Should -Be 1
+        @($fixture.classifications | Where-Object { $_.productName -eq 'VISUAL STUDIO CODE' -and $_.approved -eq $true -and $_.expected -eq 'approved-but-path-denied' -and $_.path -like '%OSDRIVE%*' }).Count | Should -Be 1
+        @($fixture.pathExpansion | Where-Object { $_.input -like '%OSDRIVE%*' -and $_.expected -eq 'C:\Users\Alumno\Downloads\Code.exe' }).Count | Should -Be 1
+        @($fixture.requestBody.allowedKeys) | Should -Contain 'publisherName'
+        @($fixture.requestBody.allowedKeys) | Should -Contain 'productName'
+        @($fixture.requestBody.allowedKeys) | Should -Contain 'displayName'
+        @($fixture.requestBody.allowedKeys) | Should -Contain 'sampleBinary'
+    }
+
     It "runs the tray self-test fixture on Windows" -Skip:(-not $IsWindows) {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''
         $root = Join-Path $TestDrive ("tray-selftest-" + [guid]::NewGuid().ToString("N"))
         $build = Build-OpenPathTrayExecutable -OpenPathRoot $root -SourcePath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -CompilerPath $compiler
         $build.Success | Should -BeTrue -Because $build.Error
-        $fixture = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
-        $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $fixture) -Wait -PassThru -NoNewWindow
+        $contractPath = Join-Path (Join-Path (Join-Path $script:RepoRoot "shared") "contracts") "app-control-catalog.contract.json"
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture.normalizationVectors = @($contract.normalizationVectors)
+        $runtimeFixture = Join-Path $TestDrive ("tray-self-test-runtime-" + [guid]::NewGuid().ToString("N") + ".json")
+        [System.IO.File]::WriteAllText($runtimeFixture, ($fixture | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $runtimeFixture) -Wait -PassThru -NoNewWindow
         $process.ExitCode | Should -Be 0
     }
 }
