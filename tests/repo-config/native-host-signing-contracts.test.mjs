@@ -1,6 +1,6 @@
 // Phase 8: contract for the native host signing channel.
 //
-// The workflow source is read as text (docs/contract-tests.md): the signing
+// The workflow source is read as text (see docs/contract-tests.md for the guide): the signing
 // channel is user-gated (code-signing environment secret + variables) and this
 // suite proves the workflow can only run on main, only on GitHub-hosted
 // runners, never on pull requests, only through the commit-pinned SignPath

@@ -145,7 +145,7 @@ Script names here do NOT mean the same thing as in downstream wrapper repositori
 
 ## Testing Guide
 
-Before renaming files or functions, check [`docs/contract-tests.md`](docs/contract-tests.md) to see which tests read those sources as raw text and will break on a rename.
+Before renaming files or functions, find literal source-text needles with `rg -n '<file-or-symbol>' tests/ windows/tests/` (see [`docs/contract-tests.md`](docs/contract-tests.md) for the guide and deliberate raw-text pins).
 
 Use the smallest relevant test surface first.
 

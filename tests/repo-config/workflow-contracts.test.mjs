@@ -1,6 +1,6 @@
 // Compatibility barrel for workflow contract tests.
 // Structured YAML assertions live in the thematic suites below, backed by
-// tests/repo-config/helpers/workflow-yaml.mjs (see docs/contract-tests.md).
+// tests/repo-config/helpers/workflow-yaml.mjs.
 import './workflow-yaml-helper.test.mjs';
 import './workflow-actions-security-contracts.test.mjs';
 import './workflow-ci-contracts.test.mjs';

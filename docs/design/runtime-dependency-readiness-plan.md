@@ -60,7 +60,8 @@ Root causes verified in code (commit `2342794d`):
   no request bodies, cookies, headers, or page content are added.
 - Blocking waits remain bounded; the extension must not stall Firefox.
 - OpenPath stays agnostic of downstream wrappers.
-- Contract tests read some sources as raw text: check
+- Contract tests read some sources as raw text: search with
+  `rg -n '<file-or-symbol>' tests/ windows/tests/` and see
   `docs/contract-tests.md` before renaming files or exported functions.
 
 ## Design

@@ -2,7 +2,7 @@
 // registration chain: firefox-extension/native/whitelist_native_host.json,
 // linux/lib/browser.sh, windows/lib/Browser.FirefoxNativeHost.psm1, and the
 // extension sources that declare NATIVE_HOST_NAME. Shared fixture:
-// tests/contracts/browser-firefox-native-host.json. Registry: docs/contract-tests.md.
+// tests/contracts/browser-firefox-native-host.json.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { readJson, readText } from './support.mjs';

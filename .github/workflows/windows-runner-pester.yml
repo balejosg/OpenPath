@@ -1,6 +1,6 @@
 # This workflow's text is read by tests/repo-config/workflow-contracts.test.mjs.
 # If you rename jobs, steps, script paths, or env keys here, update that test in the same change.
-# See docs/contract-tests.md for the full inventory of guarded files and needle kinds.
+# See docs/contract-tests.md for the source-text contract guide and search rg.
 #
 # Runs the Windows Pester shards on the pinned self-hosted runner (a Windows 11
 # client) for every main push that touches Windows. CI Success does not wait for

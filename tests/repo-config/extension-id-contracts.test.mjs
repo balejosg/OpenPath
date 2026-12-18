@@ -2,7 +2,7 @@
 // hard-codes the Firefox extension id. Canonical source:
 // firefox-extension/manifest.json (browser_specific_settings.gecko.id).
 // Before renaming the id or adding a new hard-coded occurrence, update
-// EXTENSION_ID_SITES here and the registry entry in docs/contract-tests.md.
+// EXTENSION_ID_SITES here; this extension-id pin is a deliberate source-text contract.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
@@ -148,7 +148,7 @@ describe('extension id contract: one canonical source', () => {
       `New hard-coded extension-id occurrence(s): ${unexpected.join(', ')}. ` +
         'Derive the id from firefox-extension/manifest.json (or the owning platform env-default ' +
         'seam) instead of adding another literal. If a new literal is genuinely required, add it ' +
-        'to EXTENSION_ID_SITES here and to docs/contract-tests.md.'
+        'to EXTENSION_ID_SITES here (deliberate source-text pin).'
     );
   });
 });
