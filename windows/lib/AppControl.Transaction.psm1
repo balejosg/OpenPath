@@ -461,6 +461,49 @@ function Get-OpenPathTransactionStateObject {
     $state
 }
 
+function Test-OpenPathTransactionCommitUnverified {
+    param([Parameter(Mandatory = $true)][object]$State)
+    return ($State.State -eq 'committed' -and $State.ConfigurationMetadata.RequireConfigCommit -eq $true -and
+        ($State.ConfigurationMetadata.CommitVerified -ne $true -or
+            [string]::IsNullOrWhiteSpace([string]$State.ConfigurationMetadata.profile) -or
+            [string]::IsNullOrWhiteSpace([string]$State.ConfigurationMetadata.mode)))
+}
+
+function Remove-OpenPathAppControlTransactionHistory {
+    <#
+    .SYNOPSIS
+    Keeps the newest finished journals and removes older ones; callers hold the transaction lock.
+    .DESCRIPTION
+    Only journals that Get-OpenPathAppControlPendingRecovery would not report are candidates:
+    a readable state in a terminal state, with a verified commit when one is required. Classroom
+    free/class transitions open one journal each, so without this the directory grows for the
+    life of the PC. Never throws: history cleanup must not block an apply.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [int]$Keep = 10
+    )
+    try {
+        $root = Get-OpenPathTransactionRoot -OpenPathRoot $OpenPathRoot
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { return }
+        $finished = New-Object System.Collections.Generic.List[object]
+        foreach ($directory in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+            $stateFile = Get-Item -LiteralPath (Join-Path $directory.FullName 'state.json') -ErrorAction SilentlyContinue
+            if ($null -eq $stateFile) { continue }
+            try { $state = Get-OpenPathTransactionStateObject -Path $stateFile.FullName }
+            catch { continue }
+            if ($state.State -notin $script:TerminalStates) { continue }
+            if (Test-OpenPathTransactionCommitUnverified -State $state) { continue }
+            [void]$finished.Add([PSCustomObject]@{ Path = $directory.FullName; WrittenUtc = $stateFile.LastWriteTimeUtc })
+        }
+        foreach ($old in @($finished.ToArray() | Sort-Object WrittenUtc -Descending | Select-Object -Skip ([Math]::Max(0, $Keep)))) {
+            Remove-Item -LiteralPath $old.Path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    catch { }
+}
+
 function New-OpenPathAppControlTransaction {
     [CmdletBinding()]
     param(
@@ -473,6 +516,7 @@ function New-OpenPathAppControlTransaction {
     $root = Get-OpenPathTransactionRoot -OpenPathRoot $OpenPathRoot
     [IO.Directory]::CreateDirectory($root) | Out-Null
     Set-OpenPathTransactionAcl -Path $root -Directory
+    Remove-OpenPathAppControlTransactionHistory -OpenPathRoot $OpenPathRoot
     $id = [guid]::NewGuid().ToString()
     $directory = Join-Path $root $id
     [IO.Directory]::CreateDirectory($directory) | Out-Null
@@ -622,18 +666,14 @@ function Get-OpenPathAppControlPendingRecovery {
     foreach ($stateFile in @(Get-ChildItem -LiteralPath $root -Filter 'state.json' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName)) {
         try {
             $state = Get-OpenPathTransactionStateObject -Path $stateFile.FullName
-            if ($state.State -eq 'committed' -and $state.ConfigurationMetadata.RequireConfigCommit -eq $true) {
-                if ($state.ConfigurationMetadata.CommitVerified -ne $true -or
-                    [string]::IsNullOrWhiteSpace([string]$state.ConfigurationMetadata.profile) -or
-                    [string]::IsNullOrWhiteSpace([string]$state.ConfigurationMetadata.mode)) {
-                    [void]$items.Add([PSCustomObject][ordered]@{
-                            TransactionId = [string]$state.TransactionId
-                            State = 'recovery-required'
-                            StateFile = [string]$state.StateFile
-                            ReasonCodes = @('appcontrol_commit_metadata_invalid')
-                        })
-                    continue
-                }
+            if (Test-OpenPathTransactionCommitUnverified -State $state) {
+                [void]$items.Add([PSCustomObject][ordered]@{
+                        TransactionId = [string]$state.TransactionId
+                        State = 'recovery-required'
+                        StateFile = [string]$state.StateFile
+                        ReasonCodes = @('appcontrol_commit_metadata_invalid')
+                    })
+                continue
             }
             if ($state.State -notin $script:TerminalStates) { [void]$items.Add($state) }
         }

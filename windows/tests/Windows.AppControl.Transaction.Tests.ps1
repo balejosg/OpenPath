@@ -75,6 +75,53 @@ Describe 'AppControl transaction journal' {
         (Get-OpenPathAppControlTransaction -StateFile $tx.StateFile).State | Should -Be 'recovery-required'
     }
 
+    It 'keeps the newest finished journals and never prunes one recovery still needs' {
+        # Classroom free/class transitions open one journal each; without pruning the
+        # directory grows by about 200 KB per transition for the life of the PC.
+        $root = Join-Path $TestDrive 'history'
+        $metadata = @{ profile = 'ManagedBrowserCompatibility'; mode = 'Enforced'; RequireConfigCommit = $true }
+        $base = [DateTime]::UtcNow.AddHours(-2)
+        $finish = {
+            param($Transaction, [string]$Final, [int]$Minute, [bool]$Verify)
+            Write-OpenPathAppControlTransactionCandidate -Transaction $Transaction -CandidateXml 'candidate' | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $Transaction -State 'apply-attempted' | Out-Null
+            if ($Final -eq 'committed') {
+                foreach ($step in @('applied', 'validated', 'committed')) {
+                    Set-OpenPathAppControlTransactionState -Transaction $Transaction -State $step | Out-Null
+                }
+                if ($Verify) { Confirm-OpenPathAppControlTransactionConfigurationCommit -Transaction $Transaction | Out-Null }
+            }
+            elseif ($Final -ne 'apply-attempted') {
+                Set-OpenPathAppControlTransactionState -Transaction $Transaction -State $Final | Out-Null
+            }
+            (Get-Item -LiteralPath $Transaction.StateFile).LastWriteTimeUtc = $base.AddMinutes($Minute)
+        }
+        $keepForRecovery = @()
+        foreach ($case in @(@('recovery-required', $true), @('apply-attempted', $true), @('committed', $false))) {
+            $tx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata $metadata
+            & $finish $tx $case[0] 0 $case[1]
+            $keepForRecovery += Split-Path -Path $tx.StateFile -Parent
+        }
+        $stateless = Join-Path (Join-Path $root 'data\appcontrol-transactions') 'no-state'
+        New-Item -ItemType Directory -Path $stateless -Force | Out-Null
+        $keepForRecovery += $stateless
+        $finished = @()
+        for ($i = 1; $i -le 13; $i++) {
+            $tx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata $metadata
+            & $finish $tx 'committed' $i $true
+            $finished += Split-Path -Path $tx.StateFile -Parent
+        }
+        $pendingBefore = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $root).Count
+
+        $next = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata $metadata
+
+        @($finished | Where-Object { Test-Path -LiteralPath $_ }) | Should -Be @($finished | Select-Object -Last 10)
+        @($keepForRecovery | Where-Object { -not (Test-Path -LiteralPath $_) }).Count | Should -Be 0
+        Test-Path -LiteralPath $next.StateFile -PathType Leaf | Should -BeTrue
+        $pendingBefore | Should -Be 4
+        @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $root).Count | Should -Be ($pendingBefore + 1)
+    }
+
     It 'returns busy without applying when the same machine lock is held' {
         $root = Join-Path $TestDrive 'openpath'
         $first = Enter-OpenPathAppControlTransaction -OpenPathRoot $root -TimeoutMilliseconds 100
