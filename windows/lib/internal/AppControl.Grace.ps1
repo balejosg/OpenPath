@@ -385,6 +385,26 @@ function Read-OpenPathAppGraceLedger {
     }
 }
 
+function Get-OpenPathAppGraceDisplayName {
+    <#
+    .SYNOPSIS
+    Returns the executable's file description ("Visual Studio Code"), or '' when unreadable.
+    #>
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Path = '')
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+        $description = [string][System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileDescription
+        if ([string]::IsNullOrWhiteSpace($description)) { return '' }
+        return $description.Trim()
+    }
+    catch {
+        return ''
+    }
+}
+
 function Write-OpenPathAppGraceUserFiles {
     [CmdletBinding()]
     param(
@@ -398,42 +418,62 @@ function Write-OpenPathAppGraceUserFiles {
     }
     Set-OpenPathAppGraceDirectoryAcl -Path $graceRoot
 
+    # The student sees programs, not processes: VS Code alone runs ~9 Code.exe. One entry per
+    # signed product (or per file name when unsigned), with the earliest deadline.
     $sids = @()
     $bySid = @{}
+    $descriptions = @{}
     foreach ($entry in @($Entries)) {
         if ($null -eq $entry) { continue }
         $sid = [string]$entry.userSid
         if ([string]::IsNullOrWhiteSpace($sid)) { continue }
         if (-not $bySid.ContainsKey($sid)) {
-            $bySid[$sid] = [System.Collections.Generic.List[object]]::new()
+            $bySid[$sid] = [ordered]@{}
             $sids += $sid
         }
         $imagePath = [string]$entry.imagePath
         $imageName = Get-OpenPathAppGraceFileName -Path $imagePath
-        $displayName = if ($entry.PSObject.Properties['displayName'] -and [string]$entry.displayName) {
-            [string]$entry.displayName
-        }
-        elseif ([string]$entry.productName) {
-            [string]$entry.productName
+        $programKey = if ([string]$entry.productName) {
+            ('product|' + [string]$entry.publisherName + '|' + [string]$entry.productName).ToUpperInvariant()
         }
         else {
-            $imageName
+            ('image|' + $imageName).ToUpperInvariant()
         }
-        $bySid[$sid].Add([pscustomobject][ordered]@{
-                displayName   = [string]$displayName
-                imageName     = [string]$imageName
-                productName   = [string]$entry.productName
-                publisherName = [string]$entry.publisherName
-                requestable   = [bool]$entry.requestable
-                deadlineUtc   = [string]$entry.deadlineUtc
-            })
+        $programs = $bySid[$sid]
+        if ($programs.Contains($programKey)) {
+            $current = $programs[$programKey]
+            $currentDeadline = ConvertTo-OpenPathAppGraceUtc -Value $current.deadlineUtc
+            $entryDeadline = ConvertTo-OpenPathAppGraceUtc -Value $entry.deadlineUtc -Default $currentDeadline
+            if ($entryDeadline -lt $currentDeadline) { $current.deadlineUtc = [string]$entry.deadlineUtc }
+            if ([bool]$entry.requestable) { $current.requestable = $true }
+            continue
+        }
+        $displayName = ''
+        if ($entry.PSObject.Properties['displayName'] -and [string]$entry.displayName) {
+            $displayName = [string]$entry.displayName
+        }
+        else {
+            if (-not $descriptions.ContainsKey($imagePath)) {
+                $descriptions[$imagePath] = [string](Get-OpenPathAppGraceDisplayName -Path $imagePath)
+            }
+            $displayName = [string]$descriptions[$imagePath]
+        }
+        if (-not $displayName) { $displayName = if ([string]$entry.productName) { [string]$entry.productName } else { $imageName } }
+        $programs[$programKey] = [pscustomobject][ordered]@{
+            displayName   = [string]$displayName
+            imageName     = [string]$imageName
+            productName   = [string]$entry.productName
+            publisherName = [string]$entry.publisherName
+            requestable   = [bool]$entry.requestable
+            deadlineUtc   = [string]$entry.deadlineUtc
+        }
     }
 
     foreach ($sid in @($sids)) {
         $sidPath = Join-Path $graceRoot ($sid + '.json')
         $state = [pscustomobject][ordered]@{
             schemaVersion = 1
-            entries       = @($bySid[$sid].ToArray())
+            entries       = @($bySid[$sid].Values)
         }
         $json = $state | ConvertTo-Json -Depth 10
         $temporary = $sidPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'

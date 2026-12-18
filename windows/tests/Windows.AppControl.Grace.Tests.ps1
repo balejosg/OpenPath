@@ -285,6 +285,33 @@ Describe "AppControl classroom app grace" {
         @($script:AclCalls | Where-Object { $_.UserSid -eq $script:Student1 }).Count | Should -BeGreaterThan 0
     }
 
+    It "lists each program once per student with its earliest deadline and readable name" {
+        # VS Code runs ~9 Code.exe processes; the student must see one row and one request button.
+        Mock Get-OpenPathAppGraceDisplayName { param($Path) if ([string]$Path -like '*\Code.exe') { 'Visual Studio Code' } else { '' } }
+        $code = "C:\Users\alumno\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+        $tool = "C:\Users\alumno\Downloads\portable-tool.exe"
+        $msPublisher = "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US"
+        $entries = @(
+            [pscustomobject]@{ userSid = $script:Student1; imagePath = $code; publisherName = $msPublisher; productName = "VISUAL STUDIO CODE"; requestable = $true; deadlineUtc = "2026-12-18T10:02:30.0000000+00:00" },
+            [pscustomobject]@{ userSid = $script:Student1; imagePath = $code; publisherName = $msPublisher; productName = "VISUAL STUDIO CODE"; requestable = $true; deadlineUtc = "2026-12-18T10:02:00.0000000+00:00" },
+            [pscustomobject]@{ userSid = $script:Student1; imagePath = $tool; publisherName = ""; productName = ""; requestable = $false; deadlineUtc = "2026-12-18T10:02:10.0000000+00:00" },
+            [pscustomobject]@{ userSid = $script:Student1; imagePath = $tool; publisherName = ""; productName = ""; requestable = $false; deadlineUtc = "2026-12-18T10:02:10.0000000+00:00" },
+            [pscustomobject]@{ userSid = $script:Student2; imagePath = $code; publisherName = $msPublisher; productName = "VISUAL STUDIO CODE"; requestable = $true; deadlineUtc = "2026-12-18T10:03:00.0000000+00:00" }
+        )
+
+        Write-OpenPathAppGraceUserFiles -OpenPathRoot $script:Root -Entries $entries
+
+        $graceDir = Get-OpenPathCapabilityStoragePath -Name StudentAppGraceRoot -OpenPathRoot $script:Root
+        $first = @((Get-Content -LiteralPath (Join-Path $graceDir ($script:Student1 + ".json")) -Raw -Encoding UTF8 | ConvertFrom-Json).entries)
+        $first.Count | Should -Be 2
+        $vsCode = @($first | Where-Object { $_.productName -eq "VISUAL STUDIO CODE" })[0]
+        $vsCode.displayName | Should -Be "Visual Studio Code"
+        (ConvertTo-OpenPathAppGraceUtc -Value $vsCode.deadlineUtc) | Should -Be (ConvertTo-OpenPathAppGraceUtc -Value "2026-12-18T10:02:00Z")
+        @($first | Where-Object { $_.imageName -eq "portable-tool.exe" }).Count | Should -Be 1
+        @($first | Where-Object { $_.imageName -eq "portable-tool.exe" })[0].displayName | Should -Be "portable-tool.exe"
+        @((Get-Content -LiteralPath (Join-Path $graceDir ($script:Student2 + ".json")) -Raw -Encoding UTF8 | ConvertFrom-Json).entries).Count | Should -Be 1
+    }
+
     It "keeps each process deadline when another process appears in a later scan" {
         $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $a = New-TestProcess -ProcessId 101 -Path "C:\Program Files\A\a.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime
