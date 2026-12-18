@@ -190,3 +190,30 @@ Describe 'Windows Pester shard plan' {
             Should -Throw '*selected no test files*'
     }
 }
+
+Describe 'Windows AppControl partition coverage' {
+    It 'puts every Windows.AppControl.Tests.ps1 test in one of the four CI partitions' {
+        # CI runs this suite only through the partition tag filters, so a test
+        # without a partition tag never runs in hosted or self-hosted CI.
+        $partitionTags = @('AppControlShardA1', 'AppControlShardA2', 'AppControlShardB1', 'AppControlShardB2')
+        $configuration = New-PesterConfiguration
+        $configuration.Run.Path = Join-Path $PSScriptRoot 'Windows.AppControl.Tests.ps1'
+        $configuration.Run.SkipRun = $true
+        $configuration.Run.PassThru = $true
+        $configuration.Output.Verbosity = 'None'
+        $discovery = Invoke-Pester -Configuration $configuration
+
+        $tests = @($discovery.Tests)
+        $tests.Count | Should -BeGreaterThan 100
+        $untagged = @($tests | Where-Object {
+                $testTags = @($_.Tag)
+                $block = $_.Block
+                while ($null -ne $block) {
+                    $testTags += @($block.Tag)
+                    $block = $block.Parent
+                }
+                -not @($testTags | Where-Object { $partitionTags -contains $_ })
+            } | ForEach-Object { $_.ExpandedPath })
+        $untagged | Should -BeNullOrEmpty -Because ('these tests would never run in CI: ' + ($untagged -join '; '))
+    }
+}

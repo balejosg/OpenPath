@@ -3284,7 +3284,7 @@ Describe "AppControl Module" {
     }
 }
 
-Describe "Classroom application publisher rules" {
+Describe "Classroom application publisher rules" -Tag 'AppControlShardB1' {
     BeforeAll {
         Mock Get-OpenPathAdministratorUserSids { @('S-1-5-21-0-0-0-1500') } -ModuleName AppControl
         Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-32-545' } -ModuleName AppControl
@@ -3393,7 +3393,7 @@ Describe "Classroom application publisher rules" {
     }
 }
 
-Describe "Effective classroom mode in apply" {
+Describe "Effective classroom mode in apply" -Tag 'AppControlShardB1' {
     BeforeAll {
         if (-not (Get-Command Set-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Set-AppLockerPolicy { param($XMLPolicy, $ErrorAction) } }
         if (-not (Get-Command Get-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Get-AppLockerPolicy { param([switch]$Local, [switch]$Effective, [switch]$Xml) } }
