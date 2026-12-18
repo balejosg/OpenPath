@@ -221,6 +221,26 @@ Describe "AppControl classroom app grace" {
         @($script:AclCalls | Where-Object { $_.UserSid -eq $script:Student1 }).Count | Should -BeGreaterThan 0
     }
 
+    It "skips a student process whose path cannot be read and still graces the others" {
+        # Windows starts the protected DefenderSessionHelper.exe in every student session;
+        # even SYSTEM gets no ExecutablePath for it.
+        $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 9068 -Path "" -UserSid $script:Student1 -CreationDate $now.UtcDateTime),
+            (New-TestProcess -ProcessId 3340 -Path "C:\Users\alumno\Downloads\portable-tool.exe" -UserSid $script:Student1 -CreationDate $now.UtcDateTime)
+        )
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $now -GraceSeconds 120
+
+        @($ledger.entries | ForEach-Object { [int]$_.processId }) | Should -Be @(3340)
+        @($script:PolicyCalls | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count | Should -Be 0
+    }
+
+    It "answers not allowed for an empty path instead of failing parameter binding" {
+        Test-OpenPathProcessAllowedByEffectivePolicy -ExecutablePath "" -UserSid $script:Student1 -PolicyXml $script:EffectivePolicyXml | Should -BeFalse
+        Test-OpenPathProcessAllowedByEffectivePolicy -ExecutablePath "C:\Apps\Tool.exe" -UserSid "" -PolicyXml $script:EffectivePolicyXml | Should -BeFalse
+    }
+
     It "records a disallowed student process with a 120 second deadline and a path-free per-user file" {
         $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $script:CimProcesses = @(

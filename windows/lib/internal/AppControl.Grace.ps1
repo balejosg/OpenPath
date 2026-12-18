@@ -898,8 +898,8 @@ function Test-OpenPathProcessAllowedByEffectivePolicy {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ExecutablePath,
-        [Parameter(Mandatory = $true)][string]$UserSid,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$ExecutablePath,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$UserSid,
         [Parameter(Mandatory = $true)][string]$PolicyXml
     )
 
@@ -1000,6 +1000,10 @@ function Update-OpenPathAppGraceLedger {
             $entries.Add($existingByKey[$key])
             continue
         }
+        # Protected processes (for example DefenderSessionHelper.exe, started by Windows
+        # in every session) expose no path even to SYSTEM: they cannot be identified
+        # against the policy nor closed, and the student cannot start them.
+        if ([string]::IsNullOrWhiteSpace([string]$process.ExecutablePath)) { continue }
         $allowed = Test-OpenPathProcessAllowedByEffectivePolicy `
             -ExecutablePath ([string]$process.ExecutablePath) `
             -UserSid ([string]$process.UserSid) `
