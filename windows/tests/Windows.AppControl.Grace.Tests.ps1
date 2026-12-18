@@ -349,6 +349,13 @@ Describe "AppControl classroom app grace" {
         Stop-OpenPathRestrictedProcessTree -ProcessId 555 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1 |
             Should -Be "mismatch"
         $script:TaskkillCalls.Count | Should -Be 0
+
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 555 -Path "C:\Users\alumno\Code.exe" -UserSid "S-1-5-21-9999-1" -CreationDate $t0.UtcDateTime)
+        )
+        Stop-OpenPathRestrictedProcessTree -ProcessId 555 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1 |
+            Should -Be "mismatch"
+        $script:TaskkillCalls.Count | Should -Be 0
     }
 
     It "regraces an entry overdue by more than 300 seconds without closing it" {

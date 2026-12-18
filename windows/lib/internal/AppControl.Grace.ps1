@@ -677,26 +677,10 @@ function Get-OpenPathAppGraceProcessOwnerSid {
     return [string]$ownerSid
 }
 
-function Get-OpenPathRestrictedProcessSnapshot {
-    <#
-    .SYNOPSIS
-    Returns student processes owned by members of OpenPath-Restricted but not Administrators.
-    #>
+function Get-OpenPathProcessOwnershipSnapshot {
     [CmdletBinding()]
     param()
 
-    $restrictedGroupSid = ''
-    if (Get-Command -Name 'Get-OpenPathRestrictedGroupSid' -ErrorAction SilentlyContinue) {
-        try { $restrictedGroupSid = [string](Get-OpenPathRestrictedGroupSid) } catch { $restrictedGroupSid = '' }
-    }
-    if ([string]::IsNullOrWhiteSpace($restrictedGroupSid)) {
-        return @()
-    }
-    $restrictedMembers = @(Get-OpenPathAppGraceMemberSids -GroupSid $restrictedGroupSid -FallbackName 'OpenPath-Restricted')
-    $adminMembers = @(Get-OpenPathAppGraceMemberSids -GroupSid 'S-1-5-32-544' -FallbackName 'Administrators')
-    if ($restrictedMembers.Count -eq 0) {
-        return @()
-    }
     $processes = @()
     if (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue) {
         try { $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop) } catch { $processes = @() }
@@ -708,10 +692,6 @@ function Get-OpenPathRestrictedProcessSnapshot {
         if ($processId -le 0) { continue }
         $ownerSid = Get-OpenPathAppGraceProcessOwnerSid -Process $process
         if ([string]::IsNullOrWhiteSpace($ownerSid)) { continue }
-        $isRestricted = @($restrictedMembers | Where-Object { $_ -ieq $ownerSid }).Count -gt 0
-        if (-not $isRestricted) { continue }
-        $isAdmin = @($adminMembers | Where-Object { $_ -ieq $ownerSid }).Count -gt 0
-        if ($isAdmin) { continue }
         $creationValue = $null
         if ($process.PSObject.Properties['CreationDateUtcTicks']) {
             $creationValue = $process.CreationDateUtcTicks
@@ -734,6 +714,39 @@ function Get-OpenPathRestrictedProcessSnapshot {
                 ExecutablePath       = $executablePath
                 SessionId            = $sessionId
             })
+    }
+    return @($snapshot.ToArray() | Sort-Object ProcessId)
+}
+
+function Get-OpenPathRestrictedProcessSnapshot {
+    <#
+    .SYNOPSIS
+    Returns student processes owned by members of OpenPath-Restricted but not Administrators.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $restrictedGroupSid = ''
+    if (Get-Command -Name 'Get-OpenPathRestrictedGroupSid' -ErrorAction SilentlyContinue) {
+        try { $restrictedGroupSid = [string](Get-OpenPathRestrictedGroupSid) } catch { $restrictedGroupSid = '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($restrictedGroupSid)) {
+        return @()
+    }
+    $restrictedMembers = @(Get-OpenPathAppGraceMemberSids -GroupSid $restrictedGroupSid -FallbackName 'OpenPath-Restricted')
+    $adminMembers = @(Get-OpenPathAppGraceMemberSids -GroupSid 'S-1-5-32-544' -FallbackName 'Administrators')
+    if ($restrictedMembers.Count -eq 0) {
+        return @()
+    }
+    $snapshot = [System.Collections.Generic.List[object]]::new()
+    foreach ($process in @(Get-OpenPathProcessOwnershipSnapshot)) {
+        if ($null -eq $process) { continue }
+        $ownerSid = [string]$process.UserSid
+        $isRestricted = @($restrictedMembers | Where-Object { $_ -ieq $ownerSid }).Count -gt 0
+        if (-not $isRestricted) { continue }
+        $isAdmin = @($adminMembers | Where-Object { $_ -ieq $ownerSid }).Count -gt 0
+        if ($isAdmin) { continue }
+        $snapshot.Add($process)
     }
     return @($snapshot.ToArray() | Sort-Object ProcessId)
 }
@@ -1026,7 +1039,14 @@ function Stop-OpenPathRestrictedProcessTree {
     $snapshot = @(Get-OpenPathRestrictedProcessSnapshot)
     $current = @($snapshot | Where-Object { [int]$_.ProcessId -eq $ProcessId } | Select-Object -First 1)
     if ($current.Count -eq 0) {
-        return 'gone'
+        $allProcesses = @(Get-OpenPathProcessOwnershipSnapshot)
+        $samePid = @($allProcesses | Where-Object { [int]$_.ProcessId -eq $ProcessId } | Select-Object -First 1)
+        if ($samePid.Count -eq 0) {
+            return 'gone'
+        }
+        # The PID exists but is no longer a non-administrator student process
+        # (for example it was reused by an administrator or another SID).
+        return 'mismatch'
     }
     $process = $current[0]
     if ([long]$process.CreationDateUtcTicks -ne [long]$ExpectedCreationTicks) {
