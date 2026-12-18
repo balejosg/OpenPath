@@ -886,7 +886,7 @@ Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
     try {
         Start-OpenPathInstallTimedStep -Name 'app-control'
-        $appControlIntent = Get-OpenPathAppControlIntent -Config $config -OpenPathRoot $OpenPathRoot
+        $appControlIntent = Get-OpenPathInstallerAppControlIntent -OpenPathRoot $OpenPathRoot -FallbackConfig $config
         $enableNonAdminAppControl = [bool]$appControlIntent.Required
         $nonAdminAppControlMode = [string]$appControlIntent.Mode
         $classroomApplications = @($appControlIntent.ClassroomApplications)

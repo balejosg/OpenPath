@@ -613,6 +613,83 @@ Describe "Installer" {
         }
     }
 
+    Context "Installer AppControl intent after the first update" {
+        BeforeAll {
+            # Same loading as Install-OpenPath.ps1: the AppControl module plus the
+            # dot-sourced posture leaf that provides Get-OpenPathAppControlIntent.
+            Import-Module (Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1") -Force -Global -ErrorAction Stop
+            . (Join-Path $PSScriptRoot ".." "lib" "internal" "AppControl.Posture.ps1")
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+
+            function script:New-InstallerIntentRoot {
+                param([string]$Name, [AllowNull()][object]$InstalledConfig, [string]$DesiredState = '')
+                $root = Join-Path $TestDrive $Name
+                $dataDir = Join-Path $root 'data'
+                New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+                $utf8 = [System.Text.UTF8Encoding]::new($false)
+                if ($null -ne $InstalledConfig) {
+                    [System.IO.File]::WriteAllText((Join-Path $dataDir 'config.json'), ($InstalledConfig | ConvertTo-Json -Depth 8), $utf8)
+                }
+                if ($DesiredState) {
+                    $state = [ordered]@{ DesiredState = $DesiredState; ListHash = ''; UpdatedAt = '2026-12-18T22:00:00.0000000Z' }
+                    [System.IO.File]::WriteAllText((Join-Path $dataDir 'appcontrol-classroom-state.json'), ($state | ConvertTo-Json), $utf8)
+                }
+                return $root
+            }
+
+            $script:InstallerInMemoryConfig = [pscustomobject][ordered]@{
+                enableNonAdminAppControl = $true
+                nonAdminAppControlMode = 'Enforced'
+                appControlProfile = 'ManagedBrowserCompatibility'
+            }
+        }
+
+        It "uses the classroom list and free state that the first update wrote to config.json" {
+            $installed = [pscustomobject][ordered]@{
+                enableNonAdminAppControl = $true
+                nonAdminAppControlMode = 'Enforced'
+                appControlProfile = 'ManagedBrowserCompatibility'
+                classroomAppControl = [pscustomobject][ordered]@{
+                    available = $true
+                    approvedApplications = @(
+                        [pscustomobject][ordered]@{
+                            publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                            productName = 'VISUAL STUDIO CODE'
+                        }
+                    )
+                }
+            }
+            $root = New-InstallerIntentRoot -Name 'intent-free-with-app' -InstalledConfig $installed -DesiredState 'free'
+
+            $intent = Get-OpenPathInstallerAppControlIntent -OpenPathRoot $root -FallbackConfig $script:InstallerInMemoryConfig
+
+            $intent.Required | Should -BeTrue
+            $intent.ClassroomFeatureActive | Should -BeTrue
+            $intent.Mode | Should -Be 'AuditOnly'
+            @($intent.ClassroomApplications | ForEach-Object { [string]$_.productName }) | Should -Be @('VISUAL STUDIO CODE')
+            $intent.ClassroomListHash | Should -Be (Get-OpenPathAppControlIntent -Config $installed -OpenPathRoot $root).ClassroomListHash
+        }
+
+        It "falls back to the in-memory installer config when config.json is missing" {
+            $root = New-InstallerIntentRoot -Name 'intent-no-config' -InstalledConfig $null
+
+            $intent = Get-OpenPathInstallerAppControlIntent -OpenPathRoot $root -FallbackConfig $script:InstallerInMemoryConfig
+
+            $intent.Required | Should -BeTrue
+            $intent.ClassroomFeatureActive | Should -BeFalse
+            $intent.Mode | Should -Be 'Enforced'
+        }
+
+        It "falls back to the in-memory installer config when config.json is unreadable" {
+            $root = New-InstallerIntentRoot -Name 'intent-bad-config' -InstalledConfig $null
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $root 'data') 'config.json'), '{ not json', [System.Text.UTF8Encoding]::new($false))
+
+            $intent = Get-OpenPathInstallerAppControlIntent -OpenPathRoot $root -FallbackConfig $script:InstallerInMemoryConfig
+
+            $intent.Mode | Should -Be 'Enforced'
+        }
+    }
+
     Context "Installer lifecycle failure injection and rollback" {
         BeforeAll {
             . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1")
@@ -2775,7 +2852,7 @@ exit `$installerExitCode
                 'function Get-OpenPathInstallerConfigValue',
                 '$Config -is [System.Collections.IDictionary]',
                 '$Config.Contains($PropertyName)',
-                '$appControlIntent = Get-OpenPathAppControlIntent -Config $config -OpenPathRoot $OpenPathRoot',
+                '$appControlIntent = Get-OpenPathInstallerAppControlIntent -OpenPathRoot $OpenPathRoot -FallbackConfig $config',
                 '$enableNonAdminAppControl = [bool]$appControlIntent.Required',
                 '$nonAdminAppControlMode = [string]$appControlIntent.Mode',
                 '$classroomApplications = @($appControlIntent.ClassroomApplications)',

@@ -37,6 +37,35 @@ function Invoke-OpenPathInstallerFirstUpdate {
     }
 }
 
+function Get-OpenPathInstallerAppControlIntent {
+    # The first update can add the classroom app list to config.json and write the classroom
+    # free/class state. Set-OpenPathNonAdminAppControl validates the requested mode and list
+    # against that installed config, so the installer asks for the same intent; the in-memory
+    # installer config is only the fallback when config.json is missing or unreadable.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [object]$FallbackConfig
+    )
+
+    $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
+    $installedConfig = $null
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            $installedConfig = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 -ErrorAction Stop |
+                ConvertFrom-Json -ErrorAction Stop
+        }
+        catch {
+            $installedConfig = $null
+        }
+    }
+
+    $intentConfig = if ($null -ne $installedConfig) { $installedConfig } else { $FallbackConfig }
+    return Get-OpenPathAppControlIntent -Config $intentConfig -OpenPathRoot $OpenPathRoot
+}
+
 function Restore-OpenPathInstallerConfigIfMissing {
     # rewrites config.json from the in-memory config object when the file is absent after
     # a failed first update; no-op if the file already exists.
