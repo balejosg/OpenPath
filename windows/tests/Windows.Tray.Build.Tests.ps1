@@ -218,6 +218,16 @@ Describe "Classroom tray build and self-test" {
         @($fixture.classifications | Where-Object { $_.neverApprovableKeys -and $_.expected -eq 'never-approvable' }).Count | Should -Be 1
     }
 
+    It "tells the student that a requestable app was blocked and how to request it" {
+        # Lab: the notice only showed "Sysinternals Process Explorer", with no verb.
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $notice = [regex]::Match($source, 'if \(showBalloon\)[\s\S]*?ShowBalloonTip\(5000, "OpenPath", message, ToolTipIcon\.Warning\);')
+        $notice.Success | Should -BeTrue
+        $notice.Value | Should -Match 'T\("blocked-requestable"\)'
+        $source.Contains('Bloqueada. Haz doble clic en el icono de OpenPath para pedir el desbloqueo') | Should -BeTrue
+        $source.Contains('Blocked. Double-click the OpenPath icon to request it') | Should -BeTrue
+    }
+
     It "hands AppLocker block events to the UI thread instead of touching the menu from the watcher" {
         $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
         $handler = [regex]::Match($source, 'EventRecordWritten \+= delegate[\s\S]*?watcher\.Enabled = true;')
