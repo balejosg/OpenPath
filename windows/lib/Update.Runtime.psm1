@@ -189,6 +189,21 @@ function Initialize-OpenPathUpdateRuntimeSession {
         -FunctionNames @(
         'Test-OpenPathAgentReleaseSignature'
     )
+    Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\NativeHost.Build.ps1') `
+        -FunctionNames @(
+        'Invoke-OpenPathNativeHostCompilation',
+        'Get-OpenPathNativeHostCompilerPath',
+        'Get-OpenPathNativeHostFileSha256'
+    )
+    $trayBuildLeafPath = Join-Path $OpenPathRoot 'lib\internal\Tray.Build.ps1'
+    if (Test-Path -LiteralPath $trayBuildLeafPath -PathType Leaf) {
+        Import-OpenPathUpdateRuntimeHelper `
+            -Path $trayBuildLeafPath `
+            -FunctionNames @(
+            'Invoke-OpenPathTrayEnsure'
+        )
+    }
 
     $script:OpenPathUpdateRuntimeSessionInitialized = $true
     $script:OpenPathUpdateRuntimeRoot = $OpenPathRoot
@@ -995,6 +1010,37 @@ function Invoke-OpenPathUpdateAppGraceTrigger {
     }
 }
 
+function Invoke-OpenPathTrayPostCycleEnsure {
+    <#
+    .SYNOPSIS
+    Compiles/refreshes the classroom tray after the native host ensure and
+    outside the update cycle lock. A tray failure never blocks the cycle.
+    #>
+    [CmdletBinding()]
+    param(
+        [ValidateSet('Update', 'SSE')][string]$TriggerSource = 'Update',
+        [AllowNull()][object]$Config = $null,
+        # Test seam: replaces the real tray ensure call.
+        [scriptblock]$EnsureInvoker = $null
+    )
+
+    if ($TriggerSource -ne 'Update') { return $false }
+    $ensureCommand = Get-Command -Name 'Invoke-OpenPathTrayEnsure' -ErrorAction SilentlyContinue
+    if (-not $ensureCommand -and -not $EnsureInvoker) { return $false }
+
+    $ensureStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($EnsureInvoker) { & $EnsureInvoker | Out-Null }
+        else { Invoke-OpenPathTrayEnsure -OpenPathRoot (Resolve-OpenPathWindowsRoot) -CompilerPath '' | Out-Null }
+    }
+    catch {
+        Write-OpenPathLog "OpenPath tray ensure after the update cycle failed: $_" -Level WARN
+    }
+    $ensureStopwatch.Stop()
+    Write-OpenPathLog "OpenPath update stage=tray ms=$($ensureStopwatch.ElapsedMilliseconds) lock=released"
+    return $true
+}
+
 function Invoke-OpenPathUpdateCycle {
     <#
     .SYNOPSIS
@@ -1252,6 +1298,7 @@ function Invoke-OpenPathUpdateCycle {
     # and after Global\OpenPathUpdateLock was released; SSE cycles skip it.
     if ($shouldRunUpdate) {
         Invoke-OpenPathNativeHostPostCycleEnsure -TriggerSource $TriggerSource -Config $config | Out-Null
+        Invoke-OpenPathTrayPostCycleEnsure -TriggerSource $TriggerSource -Config $config | Out-Null
     }
 
     return [int]$exitCode
@@ -1616,6 +1663,7 @@ Export-ModuleMember -Function @(
     'Initialize-OpenPathUpdateRuntimeSession',
     'Invoke-OpenPathUpdateCycle',
     'Invoke-OpenPathUpdateAppGraceTrigger',
+    'Invoke-OpenPathTrayPostCycleEnsure',
     'Clear-StaleFailsafeState',
     'Enter-StaleWhitelistFailsafe',
     'Restore-OpenPathCheckpoint',

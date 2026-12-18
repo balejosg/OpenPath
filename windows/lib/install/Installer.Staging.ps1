@@ -294,6 +294,16 @@ function Copy-OpenPathInstallerRuntime {
         throw 'Offline installs require the compiled native host source (native-host\OpenPathNativeHost.cs missing)'
     }
 
+    # Classroom tray source: staged in its canonical install-root directory
+    # after the native host; the build step compiles it from here.
+    $traySourceDir = Join-Path $ScriptDir 'tray'
+    $installedTrayDir = Join-Path $OpenPathRoot 'tray'
+    if (Test-Path -LiteralPath $traySourceDir -PathType Container) {
+        New-Item -ItemType Directory -Path $installedTrayDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $traySourceDir '*') -Destination $installedTrayDir -Recurse -Force -ErrorAction Stop
+        Write-InstallerVerbose "  OpenPath tray source staged in $installedTrayDir"
+    }
+
     # Phase 8: keep the payload manifest in the install root so the signed
     # native host verification can anchor on its sha256 entry (the primary
     # anchor). Offline installs already verify this manifest before

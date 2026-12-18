@@ -400,7 +400,11 @@ function Test-OpenPathNativeHostSignedExecutable {
 function Invoke-OpenPathNativeHostCompilation {
     <#
     .SYNOPSIS
-        Compiles the host source to the requested output with csc.exe.
+        Compiles a C# source to the requested output with csc.exe.
+    .DESCRIPTION
+        Target and References default to the original native host values
+        (/target:exe and /r:System.dll) so existing callers are unchanged.
+        The tray build overrides them for a WinForms executable.
     #>
     [CmdletBinding()]
     param(
@@ -408,18 +412,28 @@ function Invoke-OpenPathNativeHostCompilation {
         [Parameter(Mandatory = $true)][string]$OutputPath,
         # Empty when a CompilerInvoker seam replaces the real csc call.
         [AllowEmptyString()][string]$CompilerPath = '',
-        # Test seam: replaces the real csc invocation.
-        [scriptblock]$CompilerInvoker = $null
+        # Test seam: replaces the real csc invocation. Receives SourcePath,
+        # OutputPath, Target and References positionally.
+        [scriptblock]$CompilerInvoker = $null,
+        [string]$Target = 'exe',
+        [string[]]$References = @('System.dll')
     )
 
+    if ([string]::IsNullOrWhiteSpace($Target)) { $Target = 'exe' }
+    if ($null -eq $References -or @($References).Count -eq 0) { $References = @('System.dll') }
+    $referenceList = @($References | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($referenceList.Count -eq 0) { $referenceList = @('System.dll') }
+
     $result = [ordered]@{
-        Success  = $false
-        ExitCode = -1
-        Output   = ''
+        Success    = $false
+        ExitCode   = -1
+        Output     = ''
+        Target     = $Target
+        References = @($referenceList)
     }
     if ($CompilerInvoker) {
         try {
-            $invoked = & $CompilerInvoker $SourcePath $OutputPath
+            $invoked = & $CompilerInvoker $SourcePath $OutputPath $Target $referenceList
             $result.ExitCode = if ($null -ne $invoked -and $invoked.PSObject.Properties['ExitCode']) { [int]$invoked.ExitCode } else { 0 }
             $result.Output = if ($null -ne $invoked -and $invoked.PSObject.Properties['Output']) { [string]$invoked.Output } else { '' }
             $result.Success = ($result.ExitCode -eq 0 -and (Test-Path -LiteralPath $OutputPath -PathType Leaf))
@@ -436,15 +450,17 @@ function Invoke-OpenPathNativeHostCompilation {
             $result.Output = 'compiler-missing'
             return [pscustomobject]$result
         }
-        $arguments = @(
-            '/nologo',
-            '/target:exe',
-            '/optimize+',
-            '/r:System.dll',
-            ('/out:' + $OutputPath),
-            $SourcePath
-        )
-        $compileOutput = & $CompilerPath @arguments 2>&1 | Out-String
+        $arguments = [System.Collections.Generic.List[string]]::new()
+        $arguments.Add('/nologo')
+        $arguments.Add(('/target:' + $Target))
+        $arguments.Add('/optimize+')
+        foreach ($reference in $referenceList) {
+            if ($reference -match '^[/-]') { $arguments.Add($reference) }
+            else { $arguments.Add('/r:' + $reference) }
+        }
+        $arguments.Add(('/out:' + $OutputPath))
+        $arguments.Add($SourcePath)
+        $compileOutput = & $CompilerPath @($arguments.ToArray()) 2>&1 | Out-String
         $result.ExitCode = [int]$LASTEXITCODE
         $result.Output = [string]$compileOutput
         $result.Success = ($result.ExitCode -eq 0 -and (Test-Path -LiteralPath $OutputPath -PathType Leaf))

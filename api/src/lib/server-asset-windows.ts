@@ -14,6 +14,10 @@ const WINDOWS_AGENT_DIRECTORIES = ['lib', 'scripts'] as const;
 // through the self-update manifest; only .cs files ship from native-host/.
 const WINDOWS_AGENT_NATIVE_HOST_DIRECTORY = 'native-host';
 const WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS = /\.cs$/i;
+// The classroom tray source compiles on the endpoint like the native host;
+// publish only .cs files from tray/.
+const WINDOWS_AGENT_TRAY_DIRECTORY = 'tray';
+const WINDOWS_AGENT_TRAY_EXTENSIONS = /\.cs$/i;
 // Uninstall-OpenPath.ps1 ships with runtime updates too: remote decommission needs the
 // -Decommission uninstaller on machines that were installed before it existed.
 const WINDOWS_AGENT_RUNTIME_ROOT_FILES = [
@@ -132,6 +136,11 @@ export function buildWindowsAgentFileManifest(options?: {
     path.join(roots.windowsAgentRoot, WINDOWS_AGENT_NATIVE_HOST_DIRECTORY),
     WINDOWS_AGENT_NATIVE_HOST_DIRECTORY,
     WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS
+  );
+  addManifestDirectory(
+    path.join(roots.windowsAgentRoot, WINDOWS_AGENT_TRAY_DIRECTORY),
+    WINDOWS_AGENT_TRAY_DIRECTORY,
+    WINDOWS_AGENT_TRAY_EXTENSIONS
   );
 
   // The unpacked extension (firefox-extension/) is not shipped: Firefox installs

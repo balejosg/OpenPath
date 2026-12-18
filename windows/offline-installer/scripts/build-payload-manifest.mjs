@@ -14,6 +14,7 @@ const REQUIRED_PAYLOAD_FILES = [
   'payloads/firefox-esr/Firefox-Setup-esr.exe',
 ];
 const NATIVE_HOST_SOURCE_RELATIVE_PATH = ['windows', 'native-host', 'OpenPathNativeHost.cs'];
+const TRAY_SOURCE_RELATIVE_PATH = ['windows', 'tray', 'OpenPathTray.cs'];
 const NATIVE_HOST_SIGNED_DIRECTORY = ['windows', 'native-host', 'signed'];
 const NATIVE_HOST_SIGNED_EXECUTABLE = 'OpenPath-NativeHost.exe';
 const NATIVE_HOST_SIGNED_METADATA = 'OpenPath-NativeHost.signing.json';
@@ -249,9 +250,13 @@ function main() {
     process.exit(1);
   }
 
+  const traySourcePath = join(repoRoot, ...TRAY_SOURCE_RELATIVE_PATH);
+  const traySourceSha256 = existsSync(traySourcePath) ? sha256File(traySourcePath) : '';
+
   const manifest = {
     schemaVersion: 1,
     generatedFor: 'OpenPath-Windows-Setup-Template',
+    traySourceSha256,
     // Phase 8: whether the prebuilt signed native host for the current source
     // travels in the payload, and the anchor metadata for it.
     nativeHostSigned: nativeHostSigning.nativeHostSigned,

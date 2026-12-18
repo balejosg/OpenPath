@@ -841,6 +841,21 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'native-host' -Action {
 }
 Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 
+if ($PSCmdlet.ShouldProcess('OpenPath tray', 'Compile and register the tray icon')) {
+    try {
+        $trayBuildPath = Join-Path $OpenPathRoot 'lib\internal\Tray.Build.ps1'
+        if (Test-Path -LiteralPath $trayBuildPath -PathType Leaf) {
+            . $trayBuildPath
+        }
+        if (Get-Command -Name 'Invoke-OpenPathTrayEnsure' -ErrorAction SilentlyContinue) {
+            $null = Invoke-OpenPathTrayEnsure -OpenPathRoot $OpenPathRoot
+        }
+    }
+    catch {
+        Write-InstallerWarning "  WARNING: OpenPath tray build failed (non-blocking): $_"
+    }
+}
+
 $pendingEnrollment = ($machineRegistered -eq 'PENDING')
 if ($classroomModeRequested -and $Unattended -and -not $pendingEnrollment -and (-not $nativeHostRegistered -or -not $nativeHostRequestSetup -or -not $nativeHostRequestSetup.Ready)) {
     Write-InstallerError 'ERROR: Firefox native host registration incomplete; domain requests will not be configured.'

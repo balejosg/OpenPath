@@ -98,6 +98,17 @@ function Remove-OpenPathDnsFailureCleanupArtifacts {
         Remove-Item -LiteralPath $studentGraceRoot -Recurse -Force -ErrorAction SilentlyContinue
         $removedPaths.Add($studentGraceRoot)
     }
+    $trayRoot = Join-Path $OpenPathRoot 'tray'
+    if (Test-Path -LiteralPath $trayRoot) {
+        Remove-Item -LiteralPath $trayRoot -Recurse -Force -ErrorAction SilentlyContinue
+        $removedPaths.Add($trayRoot)
+    }
+    try {
+        if (Get-Command -Name 'Remove-ItemProperty' -ErrorAction SilentlyContinue) {
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OpenPathTray' -Force -ErrorAction SilentlyContinue
+        }
+    }
+    catch { }
 
     return [PSCustomObject]@{
         HostsPath = [string]$hostsResult.HostsPath

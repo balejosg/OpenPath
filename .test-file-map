@@ -293,6 +293,8 @@ windows/lib/internal/NativeHost.Actions.Shared.ps1|windows/tests/Windows.Browser
 windows/lib/internal/NativeHost.ArtifactCatalog.ps1|windows/tests/Windows.Browser.NativeHost.Tests.ps1,windows/tests/Windows.Installer.Tests.ps1
 windows/lib/internal/NativeHost.CaptivePortalRecoveryQueue.ps1|windows/tests/Windows.Browser.NativeHost.Tests.ps1,tests/windows-runner-direct.test.mjs
 windows/lib/internal/NativeHost.Build.ps1|windows/tests/Windows.NativeHostBuild.Tests.ps1
+windows/lib/internal/Tray.Build.ps1|windows/tests/Windows.Tray.Build.Tests.ps1
+windows/tray/OpenPathTray.cs|windows/tests/Windows.Tray.Build.Tests.ps1
 windows/lib/internal/CaptivePortal.AcrylicPolicyTransaction.ps1|windows/tests/Windows.Watchdog.Tests.ps1
 windows/lib/internal/CaptivePortal.DiagnosticsDiscovery.ps1|windows/tests/Windows.Watchdog.Tests.ps1,tests/wedu-captive-portal-harness-contract.test.mjs
 windows/lib/internal/CaptivePortal.RecoveryTransition.ps1|windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.Browser.NativeHost.Tests.ps1

@@ -1,0 +1,110 @@
+{
+  "normalizationVectors": [
+    {
+      "input": "MICROSOFT® WINDOWS® OPERATING SYSTEM",
+      "key": "MICROSOFTWINDOWSOPERATINGSYSTEM"
+    },
+    {
+      "input": "Visual Studio Code",
+      "key": "VISUALSTUDIOCODE"
+    },
+    {
+      "input": "Ｇｏｏｇｌｅ Ｃｈｒｏｍｅ",
+      "key": "GOOGLECHROME"
+    },
+    {
+      "input": "Microsoft™ Edge",
+      "key": "MICROSOFTTMEDGE"
+    },
+    {
+      "input": "Straße",
+      "key": "STRAßE"
+    },
+    {
+      "input": "Café",
+      "key": "CAFÉ"
+    },
+    {
+      "input": "Café",
+      "key": "CAFÉ"
+    },
+    {
+      "input": "GitHub Copilot",
+      "key": "GITHUBCOPILOT"
+    }
+  ],
+  "fqbn": [
+    {
+      "fqbn": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US\\VISUAL STUDIO CODE\\ELECTRON.EXE\\1.151.0.00",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "ELECTRON.EXE",
+      "version": "1.151.0.00"
+    },
+    {
+      "fqbn": "-",
+      "unsigned": true,
+      "classification": "unsigned"
+    }
+  ],
+  "classifications": [
+    {
+      "name": "Chrome never-approvable",
+      "publisherName": "O=GOOGLE LLC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US",
+      "productName": "GOOGLE CHROME",
+      "fqbn": "O=GOOGLE LLC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US\\GOOGLE CHROME\\CHROME.EXE\\1.0.0.0",
+      "state": "class",
+      "approved": false,
+      "expected": "never-approvable"
+    },
+    {
+      "name": "VS Code approved but blocked from Downloads",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "fqbn": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US\\VISUAL STUDIO CODE\\ELECTRON.EXE\\1.151.0.00",
+      "state": "class",
+      "approved": true,
+      "path": "%OSDRIVE%\\USERS\\ALUMNO\\DOWNLOADS\\Code.exe",
+      "expected": "approved-but-path-denied"
+    },
+    {
+      "name": "Unapproved signed app requestable",
+      "publisherName": "O=EXAMPLE, L=EXAMPLE, S=EXAMPLE, C=US",
+      "productName": "WINDOWS NOTEPAD",
+      "fqbn": "O=EXAMPLE, L=EXAMPLE, S=EXAMPLE, C=US\\WINDOWS NOTEPAD\\NOTEPAD.EXE\\1.0.0.0",
+      "state": "class",
+      "approved": false,
+      "expected": "requestable"
+    },
+    {
+      "name": "Free state ignored",
+      "publisherName": "O=EXAMPLE, L=EXAMPLE, S=EXAMPLE, C=US",
+      "productName": "WINDOWS NOTEPAD",
+      "state": "free",
+      "approved": false,
+      "expected": "free-state"
+    }
+  ],
+  "pathExpansion": [
+    {
+      "input": "%OSDRIVE%\\Users\\Alumno\\Downloads\\Code.exe",
+      "expected": "C:\\Users\\Alumno\\Downloads\\Code.exe"
+    }
+  ],
+  "requestBody": {
+    "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+    "productName": "VISUAL STUDIO CODE",
+    "displayName": "Visual Studio Code",
+    "sampleBinary": "Code.exe",
+    "reason": "Needed for class",
+    "clientVersion": "4.2.1",
+    "allowedKeys": [
+      "publisherName",
+      "productName",
+      "displayName",
+      "sampleBinary",
+      "reason",
+      "clientVersion"
+    ]
+  }
+}
