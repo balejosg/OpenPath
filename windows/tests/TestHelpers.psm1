@@ -281,6 +281,32 @@ function New-OpenPathUpdateRollbackFixture {
     }
 }
 
+function New-OpenPathTestXpiArchive {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][hashtable]$Entries
+    )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $Entries.Keys) {
+            $entry = $archive.CreateEntry([string]$name)
+            $stream = $entry.Open()
+            try {
+                $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$Entries[$name])
+                $stream.Write($bytes, 0, $bytes.Length)
+            }
+            finally {
+                $stream.Dispose()
+            }
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
+}
+
 Export-ModuleMember -Function @(
     'Test-FunctionExists',
     'Test-IsAdmin',
@@ -293,5 +319,6 @@ Export-ModuleMember -Function @(
     'Get-ContractFixturePath',
     'Get-ContractFixtureLines',
     'Get-ContractFixtureJson',
-    'New-OpenPathUpdateRollbackFixture'
+    'New-OpenPathUpdateRollbackFixture',
+    'New-OpenPathTestXpiArchive'
 )

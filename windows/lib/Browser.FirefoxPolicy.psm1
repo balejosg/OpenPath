@@ -545,19 +545,43 @@ function Resolve-OpenPathFirefoxReleaseInstallSpec {
     }
 
     $signedXpiPath = Get-OpenPathFirefoxReleaseXpiPath
-    if ($apiBaseUrl -and (Test-Path $signedXpiPath)) {
+    $xpiExists = Test-Path $signedXpiPath
+    if ($xpiExists) {
+        $expectedExtensionId = Get-OpenPathFirefoxReleaseExtensionId -Metadata $Metadata
+        if (-not $expectedExtensionId) {
+            $expectedExtensionId = Get-OpenPathDefaultFirefoxExtensionId
+        }
+
+        $stagedRelease = Get-OpenPathFirefoxStagedXpiVersion `
+            -XpiPath $signedXpiPath `
+            -ExpectedExtensionId $expectedExtensionId
+        if ($stagedRelease) {
+            $fileUrl = ConvertTo-OpenPathFileUrl -Path $signedXpiPath
+            $encodedVersion = [uri]::EscapeDataString([string]$stagedRelease.Version)
+            $separator = if ($fileUrl.Contains('?')) { '&' } else { '?' }
+            return [PSCustomObject]@{
+                InstallUrl = "$fileUrl${separator}openpath_version=$encodedVersion"
+                Source = 'staged-release'
+            }
+        }
+
+        $failureReason = [string]$script:OpenPathFirefoxStagedXpiLastFailureReason
+        if (-not $failureReason) {
+            $failureReason = 'invalid-staged-xpi'
+        }
+        $warningKey = "$signedXpiPath|$failureReason"
+        if (-not $script:OpenPathFirefoxStagedXpiWarnedReasons.ContainsKey($warningKey)) {
+            $script:OpenPathFirefoxStagedXpiWarnedReasons[$warningKey] = $true
+            Write-OpenPathLog "Staged Firefox release XPI at $signedXpiPath is unusable ($failureReason); falling back to the managed API install URL" -Level WARN
+        }
+    }
+
+    if ($apiBaseUrl -and $xpiExists) {
         return [PSCustomObject]@{
             InstallUrl = Add-OpenPathFirefoxManagedApiInstallUrlVersion `
                 -InstallUrl "$apiBaseUrl/api/extensions/firefox/openpath.xpi" `
                 -Metadata $Metadata
             Source = 'managed-api'
-        }
-    }
-
-    if (Test-Path $signedXpiPath) {
-        return [PSCustomObject]@{
-            InstallUrl = (ConvertTo-OpenPathFileUrl -Path $signedXpiPath)
-            Source = 'staged-release'
         }
     }
 

@@ -601,6 +601,160 @@ Describe "Browser Module - Firefox Policy" {
         }
     }
 
+    Context "Firefox release install source precedence" {
+        It "Uses the staged XPI file URL with the manifest version over the managed API" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'staged-version.xpi'
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
+                'manifest.json' = "{`"version`":`"2.0.0.779021904`",`"browser_specific_settings`":{`"gecko`":{`"id`":`"$($contract.extensionId)`"}}}"
+            }
+            $baseUrl = 'file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension.xpi'
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock ConvertTo-OpenPathFileUrl { $baseUrl } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{ extensionId = $contract.extensionId; version = '9.9.9' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{ apiUrl = 'https://school.example/' })
+
+            $policy.Source | Should -Be 'staged-release'
+            $policy.InstallUrl | Should -Be $contract.stagedReleaseInstallUrl
+        }
+
+        It "Escapes the staged XPI manifest version as a query component" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'staged-escaping.xpi'
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
+                'manifest.json' = "{`"version`":`"2.1.7+build1`",`"browser_specific_settings`":{`"gecko`":{`"id`":`"$($contract.extensionId)`"}}}"
+            }
+            $baseUrl = 'file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension.xpi'
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock ConvertTo-OpenPathFileUrl { $baseUrl } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{ extensionId = $contract.extensionId; version = '2.0.0' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{})
+
+            $policy.Source | Should -Be 'staged-release'
+            $policy.InstallUrl | Should -Be "${baseUrl}?openpath_version=2.1.7%2Bbuild1"
+        }
+
+        It "Keeps the config override ahead of a valid staged XPI" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'staged-override.xpi'
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
+                'manifest.json' = "{`"version`":`"2.0.0.779021904`",`"browser_specific_settings`":{`"gecko`":{`"id`":`"$($contract.extensionId)`"}}}"
+            }
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock ConvertTo-OpenPathFileUrl { 'file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension.xpi' } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{ extensionId = $contract.extensionId; version = '2.0.0.779021904' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{
+                    apiUrl = 'https://school.example/'
+                    firefoxExtensionId = $contract.extensionId
+                    firefoxExtensionInstallUrl = $contract.configuredInstallUrl
+                })
+
+            $policy.Source | Should -Be 'configured-install-url'
+            $policy.InstallUrl | Should -Be $contract.configuredInstallUrl
+        }
+
+        It "Falls back to the managed API URL and warns once when the staged XPI is unreadable" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'corrupt-staged.xpi'
+            Set-Content -Path $xpiPath -Value 'not a zip archive' -Encoding ASCII
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{ extensionId = $contract.extensionId; version = '2.0.0.779021904' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $config = [PSCustomObject]@{ apiUrl = 'https://school.example/' }
+            $first = Get-OpenPathFirefoxManagedExtensionPolicy -Config $config
+            $second = Get-OpenPathFirefoxManagedExtensionPolicy -Config $config
+
+            $first.Source | Should -Be 'managed-api'
+            $first.InstallUrl | Should -Be $contract.managedApiVersionedInstallUrl
+            $second.Source | Should -Be 'managed-api'
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxPolicy -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -match 'Staged Firefox release XPI'
+            }
+        }
+
+        It "Falls back to the managed API URL when the staged XPI extension id differs" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'wrong-id-staged.xpi'
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.0.0.779021904","browser_specific_settings":{"gecko":{"id":"other@example.com"}}}'
+            }
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{ extensionId = $contract.extensionId; version = '2.0.0.779021904' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{ apiUrl = 'https://school.example/' })
+
+            $policy.Source | Should -Be 'managed-api'
+            $policy.InstallUrl | Should -Be $contract.managedApiVersionedInstallUrl
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxPolicy -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -match 'Staged Firefox release XPI'
+            }
+        }
+
+        It "Never emits an unversioned file URL when the staged XPI is unreadable" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $xpiPath = Join-Path $TestDrive 'corrupt-no-api.xpi'
+            Set-Content -Path $xpiPath -Value 'not a zip archive' -Encoding ASCII
+
+            Mock Get-OpenPathFirefoxReleaseXpiPath { $xpiPath } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxReleaseMetadata {
+                [PSCustomObject]@{
+                    extensionId = $contract.extensionId
+                    version = '2.0.0'
+                    installUrl = $contract.metadataInstallUrl
+                }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{})
+
+            $policy.Source | Should -Be 'metadata-install-url'
+            $policy.InstallUrl | Should -Be $contract.metadataInstallUrl
+        }
+
+        It "Accepts a versioned staged file URL as the applied machine policy" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $managedPolicy = [PSCustomObject]@{
+                ExtensionId = $contract.extensionId
+                InstallUrl = $contract.stagedReleaseInstallUrl
+            }
+            $script:machineEntryJson = (@{
+                    $contract.extensionId = @{
+                        installation_mode = 'force_installed'
+                        install_url = $contract.stagedReleaseInstallUrl
+                        private_browsing = $true
+                    }
+                } | ConvertTo-Json -Compress)
+            Mock Get-ItemProperty {
+                [PSCustomObject]@{ ExtensionSettings = @($script:machineEntryJson) }
+            } -ModuleName Browser.FirefoxPolicy
+
+            Test-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $managedPolicy | Should -BeTrue
+        }
+    }
+
     Context "Sync-OpenPathFirefoxManagedExtensionPolicy" {
         It "Returns a boolean value" {
             Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
@@ -1082,7 +1236,7 @@ Describe "Browser Module - Firefox Policy" {
             $result = InModuleScope Browser.Common {
                 ConvertTo-OpenPathFileUrl -Path 'C:\OpenPath\browser-extension\firefox-release\openpath-firefox-extension.xpi'
             }
-            $result | Should -Be $contract.stagedReleaseInstallUrl
+            $result | Should -Be ($contract.stagedReleaseInstallUrl -replace '\?.*$', '')
         }
 
         It "Writes UTF-8 text files without a BOM" {
@@ -1929,38 +2083,9 @@ Describe "Browser Module - Firefox Policy" {
     }
 
     Context "Staged Firefox XPI manifest inspection" {
-        BeforeAll {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-            function New-LocalTestXpi {
-                param(
-                    [Parameter(Mandatory = $true)][string]$Path,
-                    [Parameter(Mandatory = $true)][hashtable]$Entries
-                )
-
-                $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
-                try {
-                    foreach ($name in $Entries.Keys) {
-                        $entry = $archive.CreateEntry([string]$name)
-                        $stream = $entry.Open()
-                        try {
-                            $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$Entries[$name])
-                            $stream.Write($bytes, 0, $bytes.Length)
-                        }
-                        finally {
-                            $stream.Dispose()
-                        }
-                    }
-                }
-                finally {
-                    $archive.Dispose()
-                }
-            }
-        }
-
         It "Reads version and browser_specific_settings gecko id from a valid XPI" {
             $xpiPath = Join-Path $TestDrive 'valid.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
             }
 
@@ -1974,7 +2099,7 @@ Describe "Browser Module - Firefox Policy" {
 
         It "Falls back to applications gecko id when browser_specific_settings is absent" {
             $xpiPath = Join-Path $TestDrive 'applications.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'manifest.json' = '{"version":"2.1.8","applications":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
             }
 
@@ -1988,7 +2113,7 @@ Describe "Browser Module - Firefox Policy" {
 
         It "Returns null when the XPI extension id does not match the expected id" {
             $xpiPath = Join-Path $TestDrive 'wrong-id.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"other@example.com"}}}'
             }
 
@@ -2001,7 +2126,7 @@ Describe "Browser Module - Firefox Policy" {
 
         It "Returns null for a truncated zip" {
             $xpiPath = Join-Path $TestDrive 'truncated.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
             }
             $bytes = [System.IO.File]::ReadAllBytes($xpiPath)
@@ -2016,7 +2141,7 @@ Describe "Browser Module - Firefox Policy" {
 
         It "Returns null when manifest.json is missing from the zip" {
             $xpiPath = Join-Path $TestDrive 'no-manifest.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'other.txt' = 'not a manifest'
             }
 
@@ -2039,7 +2164,7 @@ Describe "Browser Module - Firefox Policy" {
 
         It "Releases the XPI file handle after reading" {
             $xpiPath = Join-Path $TestDrive 'unlocked.xpi'
-            New-LocalTestXpi -Path $xpiPath -Entries @{
+            New-OpenPathTestXpiArchive -Path $xpiPath -Entries @{
                 'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
             }
 
