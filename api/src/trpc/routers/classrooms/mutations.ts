@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
 
 import ClassroomService from '../../../services/classroom.service.js';
+import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
 import type { Context } from '../../context.js';
 import {
   adminProcedure,
@@ -9,6 +10,7 @@ import {
   teacherProcedure,
 } from '../../trpc.js';
 import {
+  approveAppRequestInputSchema,
   classroomBulkRemovalInputSchema,
   classroomIdSchema,
   createClassroomExemptionInputSchema,
@@ -18,6 +20,8 @@ import {
   deleteMachineInputSchema,
   machineDecommissionInputSchema,
   registerMachineInputSchema,
+  rejectAppRequestInputSchema,
+  removeApprovedAppInputSchema,
   rotateMachineTokenInputSchema,
   setActiveGroupInputSchema,
   setFavoriteClassroomInputSchema,
@@ -226,6 +230,42 @@ export const classroomMutationProcedures = {
     .input(classroomBulkRemovalInputSchema)
     .mutation(async ({ input }) => {
       const result = await ClassroomService.forgetClassroomMachines(input.classroomId);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  approveAppRequest: teacherProcedure
+    .input(approveAppRequestInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomAppsService.approveClassroomAppRequestForUser(
+        ctx.user,
+        input.requestId
+      );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  rejectAppRequest: teacherProcedure
+    .input(rejectAppRequestInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomAppsService.rejectClassroomAppRequestForUser(ctx.user, input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  removeApprovedApp: teacherProcedure
+    .input(removeApprovedAppInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await ClassroomAppsService.removeClassroomApprovedAppForUser(
+        ctx.user,
+        input.approvedAppId
+      );
       if (!result.ok) {
         throwClassroomServiceError(result.error);
       }

@@ -21,7 +21,12 @@ import {
   getAvailablePort,
   resetDb,
 } from './test-utils.js';
-import { closeConnection } from '../src/db/index.js';
+import {
+  closeConnection,
+  db,
+  classroomAppRequests,
+  classroomApprovedApps,
+} from '../src/db/index.js';
 
 let ADMIN_TOKEN = '';
 let PORT: number;
@@ -313,6 +318,62 @@ await describe('Classroom authorization regressions', async () => {
       bearerAuth(teacherToken)
     );
     assert.strictEqual(response.status, 403);
+  });
+
+  await test('teacher without classroom access gets FORBIDDEN from all five app procedures', async () => {
+    const requestId = `authz-appreq-${TEST_RUN_ID}`;
+    const approvedAppId = `authz-app-${TEST_RUN_ID}`;
+    await db.insert(classroomAppRequests).values({
+      id: requestId,
+      classroomId: deniedClassroomId,
+      publisherName: 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US',
+      productName: 'VISUAL STUDIO CODE',
+      displayName: 'Visual Studio Code',
+      sampleBinary: 'Code.exe',
+      machineHostnames: ['authz-pc'],
+    });
+    await db.insert(classroomApprovedApps).values({
+      id: approvedAppId,
+      classroomId: deniedClassroomId,
+      publisherName: 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US',
+      productName: 'WINDOWS TERMINAL',
+      approvedBy: 'admin@example.com',
+    });
+
+    const listApproved = await trpcQuery(
+      'classrooms.listApprovedApps',
+      { classroomId: deniedClassroomId },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(listApproved.status, 403);
+
+    const listRequests = await trpcQuery(
+      'classrooms.listAppRequests',
+      { classroomId: deniedClassroomId },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(listRequests.status, 403);
+
+    const approve = await trpcMutate(
+      'classrooms.approveAppRequest',
+      { requestId },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(approve.status, 403);
+
+    const reject = await trpcMutate(
+      'classrooms.rejectAppRequest',
+      { requestId, note: 'nope' },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(reject.status, 403);
+
+    const remove = await trpcMutate(
+      'classrooms.removeApprovedApp',
+      { approvedAppId },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(remove.status, 403);
   });
 
   await test('authenticated member should not read schedules by classroom id', async () => {

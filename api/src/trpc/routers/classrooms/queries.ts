@@ -1,8 +1,11 @@
 import ClassroomService from '../../../services/classroom.service.js';
+import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
 import { adminProcedure, teacherProcedure } from '../../trpc.js';
 import {
   classroomIdSchema,
   classroomListExemptionsSchema,
+  listAppRequestsInputSchema,
+  listApprovedAppsInputSchema,
   listMachinesInputSchema,
 } from './schemas.js';
 import { throwClassroomServiceError } from './shared.js';
@@ -41,4 +44,27 @@ export const classroomQueryProcedures = {
   listMachines: adminProcedure.input(listMachinesInputSchema).query(async ({ input }) => {
     return await ClassroomService.listMachines(input.classroomId);
   }),
+
+  listApprovedApps: teacherProcedure
+    .input(listApprovedAppsInputSchema)
+    .query(async ({ input, ctx }) => {
+      const result = await ClassroomAppsService.listClassroomApprovedAppsForUser(
+        ctx.user,
+        input.classroomId
+      );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  listAppRequests: teacherProcedure
+    .input(listAppRequestsInputSchema)
+    .query(async ({ input, ctx }) => {
+      const result = await ClassroomAppsService.listClassroomAppRequestsForUser(ctx.user, input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
 };

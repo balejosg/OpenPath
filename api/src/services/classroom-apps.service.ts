@@ -1,14 +1,38 @@
 import {
   ClassroomAppError,
+  approveClassroomAppRequest as approveClassroomAppRequestPrimitive,
+  getClassroomAppRequestClassroomId,
   getClassroomAppRequestStatus as getClassroomAppRequestStatusPrimitive,
-  listClassroomApprovedApps,
-  submitClassroomAppRequest,
+  getClassroomApprovedAppClassroomId,
+  listClassroomAppRequests as listClassroomAppRequestsPrimitive,
+  listClassroomApprovedApps as listClassroomApprovedAppsPrimitive,
+  rejectClassroomAppRequest as rejectClassroomAppRequestPrimitive,
+  removeClassroomApprovedApp as removeClassroomApprovedAppPrimitive,
+  submitClassroomAppRequest as submitClassroomAppRequestPrimitive,
   type ClassroomAppRequestStatus,
 } from '@openpath/domain-db/classroom-apps';
-import type { ClassroomAppControlConfig, MachineAppRequestSubmit } from '@openpath/shared';
+import {
+  getPublisherOrganization,
+  hasInterpreterWarning,
+  type ClassroomAppControlConfig,
+  type ClassroomAppRequest,
+  type ClassroomApprovedApp,
+  type MachineAppRequestSubmit,
+} from '@openpath/shared';
 
 import { db } from '../db/index.js';
+import * as classroomStorage from '../lib/classroom-storage.js';
+import { logger } from '../lib/logger.js';
+import { notifyMachinesRefresh } from '../lib/rule-events.js';
 import type { AuthenticatedMachine } from '../lib/server-request-auth.js';
+import { ensureUserCanAccessClassroom } from './classroom-access.service.js';
+import { listClassrooms } from './classroom-query.service.js';
+import type {
+  ClassroomResult,
+  ClassroomServiceError,
+  ClassroomUser,
+} from './classroom-service-shared.js';
+import { formatErrorMessage } from './classroom-service-shared.js';
 
 export type MachineClassroomAppErrorCode =
   | 'NOT_FOUND'
@@ -35,7 +59,7 @@ function mapDomainError(error: unknown): MachineClassroomAppError {
 export async function getMachineAppControlConfig(
   classroomId: string
 ): Promise<ClassroomAppControlConfig> {
-  const rows = await listClassroomApprovedApps(db, classroomId);
+  const rows = await listClassroomApprovedAppsPrimitive(db, classroomId);
   return {
     approvedApplications: rows.map((row) => ({
       publisherName: row.publisherName,
@@ -59,7 +83,7 @@ export async function submitMachineAppRequest(
   }
 
   try {
-    const result = await submitClassroomAppRequest(db, {
+    const result = await submitClassroomAppRequestPrimitive(db, {
       classroomId: machine.classroomId,
       machineHostname: machine.hostname,
       publisherName: input.publisherName,
@@ -99,4 +123,209 @@ export async function getMachineAppRequestStatus(
     return { ok: false, error: { code: 'NOT_FOUND', message: 'Application request not found' } };
   }
   return { ok: true, data: status };
+}
+
+export const classroomAppEvents = {
+  notifyMachinesRefresh: (hostnames: string[]): Promise<void> => notifyMachinesRefresh(hostnames),
+};
+
+export async function notifyClassroomMachinesRefresh(classroomId: string): Promise<void> {
+  try {
+    const machines = await classroomStorage.getMachinesByClassroom(classroomId);
+    const hostnames = machines
+      .map((machine) => machine.hostname)
+      .filter((hostname) => hostname.trim().length > 0);
+    if (hostnames.length === 0) {
+      return;
+    }
+    await classroomAppEvents.notifyMachinesRefresh(hostnames);
+  } catch (error: unknown) {
+    logger.warn('Failed to notify classroom machines refresh for app change', {
+      classroomId,
+      error: formatErrorMessage(error),
+    });
+  }
+}
+
+function toApprovedAppDto(
+  row: Awaited<ReturnType<typeof listClassroomApprovedAppsPrimitive>>[number]
+): ClassroomApprovedApp {
+  return {
+    id: row.id,
+    classroomId: row.classroomId,
+    publisherName: row.publisherName,
+    productName: row.productName,
+    approvedBy: row.approvedBy,
+    approvedAt: (row.approvedAt ?? new Date(0)).toISOString(),
+    sourceRequestId: row.sourceRequestId ?? null,
+    publisherOrganization: getPublisherOrganization(row.publisherName),
+    interpreterWarning: hasInterpreterWarning(row.productName),
+  };
+}
+
+function toAppRequestDto(
+  row: Awaited<ReturnType<typeof listClassroomAppRequestsPrimitive>>[number]
+): ClassroomAppRequest {
+  return {
+    id: row.id,
+    classroomId: row.classroomId,
+    publisherName: row.publisherName,
+    productName: row.productName,
+    displayName: row.displayName,
+    sampleBinary: row.sampleBinary,
+    reason: row.reason ?? null,
+    clientVersion: row.clientVersion ?? null,
+    status: row.status as ClassroomAppRequestStatus,
+    requestCount: row.requestCount,
+    machineHostnames: [...row.machineHostnames],
+    createdAt: (row.createdAt ?? new Date(0)).toISOString(),
+    updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
+    resolvedAt: row.resolvedAt?.toISOString() ?? null,
+    resolvedBy: row.resolvedBy ?? null,
+    resolutionNote: row.resolutionNote ?? null,
+    publisherOrganization: getPublisherOrganization(row.publisherName),
+    interpreterWarning: hasInterpreterWarning(row.productName),
+  };
+}
+
+function mapClassroomAppError(error: unknown): ClassroomServiceError {
+  if (error instanceof ClassroomAppError) {
+    if (error.code === 'NEVER_APPROVABLE') {
+      return { code: 'BAD_REQUEST', message: error.message };
+    }
+    return { code: error.code, message: error.message };
+  }
+  return { code: 'INTERNAL_SERVER_ERROR', message: formatErrorMessage(error) };
+}
+
+function resolveApprovedBy(user: ClassroomUser): string {
+  const email = user.email.trim();
+  return email.length > 0 ? email : user.sub;
+}
+
+export async function listClassroomApprovedAppsForUser(
+  user: ClassroomUser,
+  classroomId: string
+): Promise<ClassroomResult<ClassroomApprovedApp[]>> {
+  const access = await ensureUserCanAccessClassroom(user, classroomId);
+  if (!access.ok) {
+    return access;
+  }
+  try {
+    const rows = await listClassroomApprovedAppsPrimitive(db, classroomId);
+    return { ok: true, data: rows.map(toApprovedAppDto) };
+  } catch (error: unknown) {
+    return { ok: false, error: mapClassroomAppError(error) };
+  }
+}
+
+export interface ListClassroomAppRequestsInput {
+  classroomId?: string | undefined;
+  status?: ClassroomAppRequestStatus | undefined;
+}
+
+export async function listClassroomAppRequestsForUser(
+  user: ClassroomUser,
+  input: ListClassroomAppRequestsInput
+): Promise<ClassroomResult<ClassroomAppRequest[]>> {
+  let classroomIds: string[];
+  if (input.classroomId !== undefined) {
+    const access = await ensureUserCanAccessClassroom(user, input.classroomId);
+    if (!access.ok) {
+      return access;
+    }
+    classroomIds = [input.classroomId];
+  } else {
+    const accessible = await listClassrooms(user);
+    classroomIds = accessible.map((classroom) => classroom.id);
+  }
+  if (classroomIds.length === 0) {
+    return { ok: true, data: [] };
+  }
+  try {
+    const rows = await listClassroomAppRequestsPrimitive(db, {
+      classroomIds,
+      status: input.status,
+    });
+    return { ok: true, data: rows.map(toAppRequestDto) };
+  } catch (error: unknown) {
+    return { ok: false, error: mapClassroomAppError(error) };
+  }
+}
+
+export async function approveClassroomAppRequestForUser(
+  user: ClassroomUser,
+  requestId: string
+): Promise<ClassroomResult<ClassroomApprovedApp>> {
+  const classroomId = await getClassroomAppRequestClassroomId(db, requestId);
+  if (classroomId === null) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Application request not found' } };
+  }
+  const access = await ensureUserCanAccessClassroom(user, classroomId);
+  if (!access.ok) {
+    return access;
+  }
+  try {
+    const approved = await approveClassroomAppRequestPrimitive(db, {
+      requestId,
+      approvedBy: resolveApprovedBy(user),
+    });
+    await notifyClassroomMachinesRefresh(approved.classroomId);
+    const rows = await listClassroomApprovedAppsPrimitive(db, approved.classroomId);
+    const row = rows.find((entry) => entry.id === approved.approvedAppId);
+    if (!row) {
+      return {
+        ok: false,
+        error: { code: 'INTERNAL_SERVER_ERROR', message: 'Approved application not found' },
+      };
+    }
+    return { ok: true, data: toApprovedAppDto(row) };
+  } catch (error: unknown) {
+    return { ok: false, error: mapClassroomAppError(error) };
+  }
+}
+
+export async function rejectClassroomAppRequestForUser(
+  user: ClassroomUser,
+  input: { requestId: string; note?: string | undefined }
+): Promise<ClassroomResult<{ ok: true }>> {
+  const classroomId = await getClassroomAppRequestClassroomId(db, input.requestId);
+  if (classroomId === null) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Application request not found' } };
+  }
+  const access = await ensureUserCanAccessClassroom(user, classroomId);
+  if (!access.ok) {
+    return access;
+  }
+  try {
+    await rejectClassroomAppRequestPrimitive(db, {
+      requestId: input.requestId,
+      resolvedBy: resolveApprovedBy(user),
+      note: input.note,
+    });
+    return { ok: true, data: { ok: true } };
+  } catch (error: unknown) {
+    return { ok: false, error: mapClassroomAppError(error) };
+  }
+}
+
+export async function removeClassroomApprovedAppForUser(
+  user: ClassroomUser,
+  approvedAppId: string
+): Promise<ClassroomResult<{ ok: true }>> {
+  const classroomId = await getClassroomApprovedAppClassroomId(db, approvedAppId);
+  if (classroomId === null) {
+    return { ok: false, error: { code: 'NOT_FOUND', message: 'Approved application not found' } };
+  }
+  const access = await ensureUserCanAccessClassroom(user, classroomId);
+  if (!access.ok) {
+    return access;
+  }
+  try {
+    const removed = await removeClassroomApprovedAppPrimitive(db, { approvedAppId });
+    await notifyClassroomMachinesRefresh(removed.classroomId);
+    return { ok: true, data: { ok: true } };
+  } catch (error: unknown) {
+    return { ok: false, error: mapClassroomAppError(error) };
+  }
 }

@@ -82,3 +82,25 @@ export const classroomBulkRemovalInputSchema = z.object({
 export const rotateMachineTokenInputSchema = z.object({
   machineId: z.string(),
 });
+
+export const listApprovedAppsInputSchema = z.object({
+  classroomId: z.string().min(1),
+});
+
+export const listAppRequestsInputSchema = z.object({
+  classroomId: z.string().min(1).optional(),
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+});
+
+export const approveAppRequestInputSchema = z.object({
+  requestId: z.string().min(1),
+});
+
+export const rejectAppRequestInputSchema = z.object({
+  requestId: z.string().min(1),
+  note: z.string().max(500).optional(),
+});
+
+export const removeApprovedAppInputSchema = z.object({
+  approvedAppId: z.string().min(1),
+});
