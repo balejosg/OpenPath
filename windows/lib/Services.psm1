@@ -208,6 +208,12 @@ function Register-OpenPathTask {
     Register-OpenPathTaskDefinition -Definition $agentUpdateDefinition
     Write-OpenPathLog "Registered: $($agentUpdateDefinition.TaskName) (daily silent software update)"
 
+    $appGraceDefinition = New-OpenPathAppGraceTaskDefinition `
+        -OpenPathRoot $OpenPathRoot `
+        -Principal $updatePrincipal
+    Register-OpenPathTaskDefinition -Definition $appGraceDefinition
+    Write-OpenPathLog "Registered: $($appGraceDefinition.TaskName) (on demand classroom app grace)"
+
     return $true
 }
 
@@ -269,7 +275,7 @@ function Start-OpenPathTask {
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
-        [ValidateSet("Update", "RuntimeDependencyApply", "RuntimeDependencyWorker", "CaptivePortalRecovery", "Watchdog", "Startup", "SSE", "AgentUpdate")]
+        [ValidateSet("Update", "RuntimeDependencyApply", "RuntimeDependencyWorker", "CaptivePortalRecovery", "Watchdog", "Startup", "SSE", "AgentUpdate", "AppGrace")]
         [string]$TaskType = "Update"
     )
 

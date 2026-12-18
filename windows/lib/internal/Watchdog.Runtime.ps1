@@ -88,6 +88,11 @@ function Restore-CheckpointFromWatchdog {
 . (Join-Path $PSScriptRoot 'EndpointStateReconciler.ps1')
 . (Join-Path $PSScriptRoot 'EndpointPosture.ps1')
 . (Join-Path $PSScriptRoot 'AppControl.Posture.ps1')
+$watchdogGraceLeafPath = Join-Path $PSScriptRoot 'AppControl.Grace.ps1'
+if ((Test-Path -LiteralPath $watchdogGraceLeafPath -PathType Leaf) -and
+    -not (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue)) {
+    . $watchdogGraceLeafPath
+}
 . (Join-Path $PSScriptRoot 'Watchdog.CaptivePortalPolicy.ps1')
 
 if (-not (Get-Command -Name 'Get-OpenPathScheduledTaskCatalog' -ErrorAction SilentlyContinue)) {
@@ -2346,6 +2351,51 @@ function Invoke-OpenPathWatchdogAppControlStage {
         -RecoveryEligibleIssues $recoveryEligibleIssues
 }
 
+function Invoke-OpenPathWatchdogAppGraceStage {
+    # Backup path for the OpenPath-AppGrace scheduled task. When an entry has
+    # been overdue by more than 60 seconds, run the same PID-verified
+    # enforcement pass under the AppControl lock.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [AllowNull()][object]$NowUtc = $null
+    )
+
+    $issues = @()
+    try {
+        if (-not (Get-Command -Name 'Read-OpenPathAppGraceLedger' -ErrorAction SilentlyContinue)) {
+            return New-OpenPathWatchdogStageResult
+        }
+        $now = if ($null -eq $NowUtc) { [DateTimeOffset]::UtcNow } else { ConvertTo-OpenPathAppGraceUtc -Value $NowUtc }
+        $ledger = Read-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot
+        if ($null -eq $ledger -or @($ledger.entries).Count -eq 0) {
+            return New-OpenPathWatchdogStageResult
+        }
+        $overdue = $false
+        foreach ($entry in @($ledger.entries)) {
+            if ($null -eq $entry) { continue }
+            $deadline = ConvertTo-OpenPathAppGraceUtc -Value ([string]$entry.deadlineUtc)
+            if (($now - $deadline).TotalSeconds -gt 60) {
+                $overdue = $true
+                break
+            }
+        }
+        if (-not $overdue) {
+            return New-OpenPathWatchdogStageResult
+        }
+        if (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue) {
+            $null = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $OpenPathRoot -NowUtc $now)
+            if (Get-Command -Name 'Update-OpenPathAppGraceTriggerFromLedger' -ErrorAction SilentlyContinue) {
+                try { Update-OpenPathAppGraceTriggerFromLedger -OpenPathRoot $OpenPathRoot | Out-Null } catch { }
+            }
+        }
+    }
+    catch {
+        Write-OpenPathLog "Watchdog: classroom app grace backup failed: $_" -Level WARN
+    }
+    return New-OpenPathWatchdogStageResult -Issues $issues
+}
+
 function Invoke-OpenPathWatchdogNativeHostStage {
     # reports a boundary-active native host that is not the compiled executable
     [CmdletBinding()]
@@ -2502,6 +2552,9 @@ function Invoke-OpenPathWatchdogChecks {
     Invoke-OpenPathWatchdogFirefoxPolicySync
 
     $stage = Invoke-OpenPathWatchdogAppControlStage -Config $Config -OpenPathRoot $OpenPathRoot -GroupSyncFailed:$GroupSyncFailed
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogAppGraceStage -OpenPathRoot $OpenPathRoot
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
     $stage = Invoke-OpenPathWatchdogNativeHostStage -Config $Config

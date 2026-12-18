@@ -35,7 +35,10 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\EndpointPolicyState.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointHealth.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointPosture.ps1",
+        "$script:OpenPathRoot\lib\internal\AppControl.Catalog.ps1",
+        "$script:OpenPathRoot\lib\internal\AppControl.ClassroomState.ps1",
         "$script:OpenPathRoot\lib\internal\AppControl.Posture.ps1",
+        "$script:OpenPathRoot\lib\internal\AppControl.Grace.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointStateReconciler.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.Bootstrap.ps1",
@@ -75,6 +78,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\scripts\Start-SSEListener.ps1",
         "$script:OpenPathRoot\scripts\Apply-RuntimeDependencyQueue.ps1",
         "$script:OpenPathRoot\scripts\Start-RuntimeDependencyWorker.ps1",
+        "$script:OpenPathRoot\scripts\Invoke-OpenPathAppGrace.ps1",
         "$script:OpenPathRoot\scripts\Recover-CaptivePortal.ps1",
         "$script:OpenPathRoot\scripts\Recover-OpenPathAgentUpdate.ps1",
         "$script:OpenPathRoot\scripts\Test-OpenPathAgentUpdateHealth.ps1"

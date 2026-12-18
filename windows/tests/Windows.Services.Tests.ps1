@@ -87,6 +87,9 @@ Describe "Services Module" {
             $catalog.Tasks.CaptivePortalRecovery.Script | Should -Be "scripts\Recover-CaptivePortal.ps1"
             $catalog.Tasks.CaptivePortalRecovery.GrantUsersRunAccess | Should -BeTrue
             $catalog.Tasks.SSE.Name | Should -Be "OpenPath-SSE"
+            $catalog.Tasks.AppGrace.Name | Should -Be "OpenPath-AppGrace"
+            $catalog.Tasks.AppGrace.Script | Should -Be "scripts\Invoke-OpenPathAppGrace.ps1"
+            $catalog.Tasks.AppGrace.GrantUsersRunAccess | Should -BeFalse
             @($catalog.ValidTaskTypes) | Should -Contain "RuntimeDependencyApply"
             @($catalog.ValidTaskTypes) | Should -Contain "CaptivePortalRecovery"
         }
@@ -203,7 +206,7 @@ Describe "Services Module" {
             $content = Get-Content $servicesPath -Raw
 
             $content | Should -Match '\[string\]\$OpenPathRoot\s*=\s*''C:\\OpenPath'''
-            ([regex]::Matches($content, '-OpenPathRoot \$OpenPathRoot')).Count | Should -Be 8
+            ([regex]::Matches($content, '-OpenPathRoot \$OpenPathRoot')).Count | Should -Be 9
         }
 
         It "Includes daily silent agent update task" {

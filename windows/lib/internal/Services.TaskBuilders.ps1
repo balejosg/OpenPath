@@ -355,3 +355,39 @@ function New-OpenPathAgentUpdateTaskDefinition {
         -Principal $Principal `
         -Settings $agentUpdateSettings
 }
+
+function New-OpenPathAppGraceTaskDefinition {
+    <#
+    .SYNOPSIS
+    Builds the SYSTEM-only on-demand classroom app grace task definition.
+    .DESCRIPTION
+    The task has a single far-future one-time trigger. The grace runner arms or
+    disables that trigger with Set-OpenPathAppGraceTrigger.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [string]$TaskPrefix = '',
+
+        [Parameter(Mandatory = $true)]
+        [object]$Principal
+    )
+
+    $taskSpec = Get-OpenPathScheduledTaskSpec -TaskType AppGrace
+    $graceAction = New-OpenPathTaskAction -Target (Join-OpenPathTaskScriptPath -OpenPathRoot $OpenPathRoot -RelativePath $taskSpec.Script)
+    $graceTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(10)
+    $graceSettings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+
+    New-OpenPathTaskDefinition `
+        -TaskName $taskSpec.Name `
+        -Action $graceAction `
+        -Trigger $graceTrigger `
+        -Principal $Principal `
+        -Settings $graceSettings
+}

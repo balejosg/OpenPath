@@ -51,6 +51,12 @@ function Get-OpenPathScheduledTaskCatalog {
             Arguments = 'self-update --silent'
             GrantUsersRunAccess = $false
         }
+        AppGrace = [PSCustomObject]@{
+            Type = 'AppGrace'
+            Name = "$prefix-AppGrace"
+            Script = 'scripts\Invoke-OpenPathAppGrace.ps1'
+            GrantUsersRunAccess = $false
+        }
     }
 
     [PSCustomObject]@{
@@ -65,7 +71,7 @@ function Get-OpenPathScheduledTaskSpec {
     # returns the descriptor for a single task type by looking up $TaskType in the catalog
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('Update', 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'CaptivePortalRecovery', 'Watchdog', 'Startup', 'SSE', 'AgentUpdate')]
+        [ValidateSet('Update', 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'CaptivePortalRecovery', 'Watchdog', 'Startup', 'SSE', 'AgentUpdate', 'AppGrace')]
         [string]$TaskType
     )
 

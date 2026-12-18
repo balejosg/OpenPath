@@ -128,7 +128,21 @@ function Remove-OpenPathAgentScheduledTasks {
     }
 
     $tasks = @(Get-ScheduledTask -TaskName $TaskNamePattern -ErrorAction SilentlyContinue)
+    # OpenPath-AppGrace is the SYSTEM-only on-demand grace task. Include it
+    # explicitly so cleanup never misses it even if a custom pattern is used.
+    if ($TaskNamePattern -like 'OpenPath-*') {
+        $tasks += @(Get-ScheduledTask -TaskName 'OpenPath-AppGrace' -ErrorAction SilentlyContinue)
+    }
+    $seenTaskKeys = @{}
+    $uniqueTasks = [System.Collections.Generic.List[object]]::new()
     foreach ($task in $tasks) {
+        if ($null -eq $task) { continue }
+        $taskKey = [string]$task.TaskPath + '|' + [string]$task.TaskName
+        if ($seenTaskKeys.ContainsKey($taskKey)) { continue }
+        $seenTaskKeys[$taskKey] = $true
+        $uniqueTasks.Add($task)
+    }
+    foreach ($task in $uniqueTasks) {
         if ($null -eq $task) { continue }
         $taskName = [string]$task.TaskName
         if (-not $taskName -or $taskName -notlike $TaskNamePattern) { continue }

@@ -18,7 +18,8 @@ Import-Module $transactionModulePath -ErrorAction Stop
 $catalogLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Catalog.ps1'
 $classroomStateLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.ClassroomState.ps1'
 $postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath)) {
+$graceLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Grace.ps1'
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $graceLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
@@ -26,6 +27,7 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $catalogLeafPath
 . $classroomStateLeafPath
 . $postureLeafPath
+. $graceLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathAppLockerBackupPath = "$script:OpenPathRoot\data\applocker-backup.xml"

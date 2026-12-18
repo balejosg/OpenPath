@@ -157,6 +157,13 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Get-OpenPathAppControlPosture'
     )
     Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.Grace.ps1') `
+        -FunctionNames @(
+        'Read-OpenPathAppGraceLedger',
+        'Test-OpenPathAppGraceLedgerNonEmpty',
+        'Get-OpenPathAppGraceNextDeadlineUtc'
+    )
+    Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPolicyState.ps1') `
         -FunctionNames @(
         'Get-OpenPathEndpointPolicyState',
@@ -951,6 +958,43 @@ function Invoke-OpenPathNativeHostPostCycleEnsure {
     return $true
 }
 
+function Invoke-OpenPathUpdateAppGraceTrigger {
+    <#
+    .SYNOPSIS
+    Starts OpenPath-AppGrace after a classroom reconcile that hardened the
+    AppControl state or returned to free with a non-empty grace ledger.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$ReconcileResult = $null,
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot
+    )
+
+    if ($null -eq $ReconcileResult) { return $false }
+    $hardened = [bool]($ReconcileResult.PSObject.Properties['Hardened'] -and [bool]$ReconcileResult.Hardened)
+    $desiredState = if ($ReconcileResult.PSObject.Properties['DesiredState']) { [string]$ReconcileResult.DesiredState } else { '' }
+    $hasLedger = $false
+    if (Get-Command -Name 'Test-OpenPathAppGraceLedgerNonEmpty' -ErrorAction SilentlyContinue) {
+        try { $hasLedger = [bool](Test-OpenPathAppGraceLedgerNonEmpty -OpenPathRoot $OpenPathRoot) } catch { $hasLedger = $false }
+    }
+    if (-not ($hardened -or ($desiredState -eq 'free' -and $hasLedger))) {
+        return $false
+    }
+    $taskName = 'OpenPath-AppGrace'
+    if (-not (Get-Command -Name 'Start-ScheduledTask' -ErrorAction SilentlyContinue)) {
+        Write-OpenPathLog 'Classroom app grace task could not be started: Start-ScheduledTask is unavailable' -Level WARN
+        return $false
+    }
+    try {
+        Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-OpenPathLog "Classroom app grace task could not be started: $_" -Level WARN
+        return $false
+    }
+}
+
 function Invoke-OpenPathUpdateCycle {
     <#
     .SYNOPSIS
@@ -1140,9 +1184,10 @@ function Invoke-OpenPathUpdateCycle {
                     -HealthActionSuffix $portalActiveState.HealthAction
             }
             & $writeUpdateStage 'apply'
+            $reconcileResult = $null
             if (Get-Command -Name Invoke-OpenPathClassroomAppControlReconcile -ErrorAction SilentlyContinue) {
                 try {
-                    $null = Invoke-OpenPathClassroomAppControlReconcile `
+                    $reconcileResult = Invoke-OpenPathClassroomAppControlReconcile `
                         -Config $config `
                         -WhitelistPath $whitelistPath `
                         -StaleFailsafeStatePath $staleFailsafeStatePath `
@@ -1150,6 +1195,14 @@ function Invoke-OpenPathUpdateCycle {
                 }
                 catch {
                     Write-OpenPathLog "Classroom AppControl reconcile failed during update cycle: $_" -Level WARN
+                }
+            }
+            if ($null -ne $reconcileResult -and (Get-Command -Name Invoke-OpenPathUpdateAppGraceTrigger -ErrorAction SilentlyContinue)) {
+                try {
+                    $null = Invoke-OpenPathUpdateAppGraceTrigger -ReconcileResult $reconcileResult -OpenPathRoot $OpenPathRoot
+                }
+                catch {
+                    Write-OpenPathLog "Classroom app grace trigger failed during update cycle: $_" -Level WARN
                 }
             }
             & $writeUpdateStage 'appcontrol'
@@ -1562,6 +1615,7 @@ function Sync-FirefoxNativeHostMirror {
 Export-ModuleMember -Function @(
     'Initialize-OpenPathUpdateRuntimeSession',
     'Invoke-OpenPathUpdateCycle',
+    'Invoke-OpenPathUpdateAppGraceTrigger',
     'Clear-StaleFailsafeState',
     'Enter-StaleWhitelistFailsafe',
     'Restore-OpenPathCheckpoint',
