@@ -1,0 +1,127 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
+
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
+import AppRequestsPanel from '../AppRequestsPanel';
+import type { ClassroomAppsClient } from '../../classrooms/ClassroomAppsCard';
+
+const PUBLISHER = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US';
+
+function buildRequest(overrides: Partial<ClassroomAppRequest> = {}): ClassroomAppRequest {
+  return {
+    id: 'req-1',
+    classroomId: 'classroom-1',
+    publisherName: PUBLISHER,
+    productName: 'VISUAL STUDIO CODE',
+    displayName: 'Visual Studio Code',
+    sampleBinary: 'Code.exe',
+    reason: null,
+    clientVersion: '1.0.0',
+    status: 'pending',
+    requestCount: 1,
+    machineHostnames: ['pc01'],
+    createdAt: '2026-12-18T09:00:00.000Z',
+    updatedAt: '2026-12-18T09:00:00.000Z',
+    resolvedAt: null,
+    resolvedBy: null,
+    resolutionNote: null,
+    publisherOrganization: 'MICROSOFT CORPORATION',
+    interpreterWarning: true,
+    ...overrides,
+  };
+}
+
+function buildApproved(): ClassroomApprovedApp {
+  return {
+    id: 'app-1',
+    classroomId: 'classroom-1',
+    publisherName: PUBLISHER,
+    productName: 'VISUAL STUDIO CODE',
+    approvedBy: 'teacher@example.com',
+    approvedAt: '2026-12-18T10:00:00.000Z',
+    sourceRequestId: 'req-1',
+    publisherOrganization: 'MICROSOFT CORPORATION',
+    interpreterWarning: true,
+  };
+}
+
+function buildClient(): {
+  client: ClassroomAppsClient;
+  spies: Record<string, ReturnType<typeof vi.fn>>;
+} {
+  const listApprovedApps = vi.fn(() => Promise.resolve([]));
+  const listAppRequests = vi.fn(() => Promise.resolve([buildRequest()]));
+  const approveAppRequest = vi.fn(() => Promise.resolve(buildApproved()));
+  const rejectAppRequest = vi.fn(() => Promise.resolve({ ok: true as const }));
+  const removeApprovedApp = vi.fn(() => Promise.resolve({ ok: true as const }));
+  return {
+    client: {
+      listApprovedApps,
+      listAppRequests,
+      approveAppRequest,
+      rejectAppRequest,
+      removeApprovedApp,
+    },
+    spies: {
+      listApprovedApps,
+      listAppRequests,
+      approveAppRequest,
+      rejectAppRequest,
+      removeApprovedApp,
+    },
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('AppRequestsPanel', () => {
+  it('lists pending requests across classrooms and approves them', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    render(
+      <OpenPathI18nProvider locale="en">
+        <AppRequestsPanel client={client} />
+      </OpenPathI18nProvider>
+    );
+
+    expect(
+      await screen.findByText('VISUAL STUDIO CODE · MICROSOFT CORPORATION')
+    ).toBeInTheDocument();
+    expect(spies.listAppRequests).toHaveBeenCalledWith({ status: 'pending' });
+    await user.click(screen.getByRole('button', { name: /Approve/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      'This application can connect to addresses without going through the domain list.'
+    );
+    await user.click(within(dialog).getByRole('button', { name: /^Approve$/i }));
+    await waitFor(() =>
+      expect(spies.approveAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' })
+    );
+  });
+
+  it('rejects a request with a note from the global panel', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    render(
+      <OpenPathI18nProvider locale="en">
+        <AppRequestsPanel client={client} />
+      </OpenPathI18nProvider>
+    );
+
+    await screen.findByText('VISUAL STUDIO CODE · MICROSOFT CORPORATION');
+    await user.click(screen.getByRole('button', { name: /Reject/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Rejection note (optional)'), 'No procede');
+    await user.click(within(dialog).getByRole('button', { name: /Reject application/i }));
+    await waitFor(() =>
+      expect(spies.rejectAppRequest).toHaveBeenCalledWith({
+        requestId: 'req-1',
+        note: 'No procede',
+      })
+    );
+  });
+});

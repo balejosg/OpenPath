@@ -22,6 +22,7 @@ interface CalendarGroupDisplay {
 interface ClassroomDetailPaneProps {
   admin: boolean;
   canDeleteClassroom?: boolean;
+  classroomAppsCard?: React.ReactNode;
   enrollmentPinPanel?: React.ReactNode;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
@@ -72,6 +73,7 @@ type ClassroomDetailTab = 'settings' | 'machines' | 'schedule';
 export default function ClassroomDetailPane({
   admin,
   canDeleteClassroom,
+  classroomAppsCard,
   enrollmentPinPanel,
   allowedGroups,
   calendarGroupsForDisplay,
@@ -191,6 +193,7 @@ export default function ClassroomDetailPane({
             onDefaultGroupChange={onDefaultGroupChange}
             onCaptivePortalDomainsChange={onCaptivePortalDomainsChange}
           />
+          {classroomAppsCard}
         </section>
 
         <section

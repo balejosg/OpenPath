@@ -76,6 +76,47 @@ vi.mock('../../lib/trpc', () => ({
   },
 }));
 
+describe('DomainRequests - Applications tab', () => {
+  it('shows pending application requests in the Applications tab', async () => {
+    const appsClient = {
+      listApprovedApps: vi.fn().mockResolvedValue([]),
+      listAppRequests: vi.fn().mockResolvedValue([
+        {
+          id: 'app-req-1',
+          classroomId: 'classroom-1',
+          publisherName: 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US',
+          productName: 'VISUAL STUDIO CODE',
+          displayName: 'Visual Studio Code',
+          sampleBinary: 'Code.exe',
+          reason: null,
+          clientVersion: '1.0.0',
+          status: 'pending' as const,
+          requestCount: 1,
+          machineHostnames: ['pc01'],
+          createdAt: '2026-12-18T09:00:00.000Z',
+          updatedAt: '2026-12-18T09:00:00.000Z',
+          resolvedAt: null,
+          resolvedBy: null,
+          resolutionNote: null,
+          publisherOrganization: 'MICROSOFT CORPORATION',
+          interpreterWarning: true,
+        },
+      ]),
+      approveAppRequest: vi.fn().mockResolvedValue({}),
+      rejectAppRequest: vi.fn().mockResolvedValue({ ok: true as const }),
+      removeApprovedApp: vi.fn().mockResolvedValue({ ok: true as const }),
+    };
+
+    renderWithQueryClient(<DomainRequests appsClient={appsClient} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Applications/i }));
+
+    expect(
+      await screen.findByText('VISUAL STUDIO CODE · MICROSOFT CORPORATION')
+    ).toBeInTheDocument();
+    expect(appsClient.listAppRequests).toHaveBeenCalledWith({ status: 'pending' });
+  });
+});
+
 describe('DomainRequests - Original group approval', () => {
   beforeEach(() => {
     vi.clearAllMocks();

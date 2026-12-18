@@ -5,6 +5,7 @@ import { useClassroomGroupControls } from '../hooks/useClassroomGroupControls';
 import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
+import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
 import ClassroomDetailPane from '../components/classrooms/ClassroomDetailPane';
 import ClassroomListPane from '../components/classrooms/ClassroomListPane';
 import DeleteClassroomDialog from '../components/classrooms/DeleteClassroomDialog';
@@ -179,6 +180,9 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         <ClassroomDetailPane
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
+          classroomAppsCard={
+            selectedClassroom ? <ClassroomAppsCard classroomId={selectedClassroom.id} /> : undefined
+          }
           enrollmentPinPanel={machinesPinPanel}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}

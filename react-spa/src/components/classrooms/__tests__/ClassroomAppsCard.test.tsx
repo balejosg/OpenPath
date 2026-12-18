@@ -1,0 +1,210 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
+
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
+import ClassroomAppsCard, { type ClassroomAppsClient } from '../ClassroomAppsCard';
+
+const PUBLISHER = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US';
+
+function buildRequest(overrides: Partial<ClassroomAppRequest> = {}): ClassroomAppRequest {
+  return {
+    id: 'req-1',
+    classroomId: 'classroom-1',
+    publisherName: PUBLISHER,
+    productName: 'VISUAL STUDIO CODE',
+    displayName: 'Visual Studio Code',
+    sampleBinary: 'Code.exe',
+    reason: 'Clase de programación',
+    clientVersion: '1.0.0',
+    status: 'pending',
+    requestCount: 2,
+    machineHostnames: ['pc01', 'pc02'],
+    createdAt: '2026-12-18T09:00:00.000Z',
+    updatedAt: '2026-12-18T09:00:00.000Z',
+    resolvedAt: null,
+    resolvedBy: null,
+    resolutionNote: null,
+    publisherOrganization: 'MICROSOFT CORPORATION',
+    interpreterWarning: true,
+    ...overrides,
+  };
+}
+
+function buildApproved(overrides: Partial<ClassroomApprovedApp> = {}): ClassroomApprovedApp {
+  return {
+    id: 'app-1',
+    classroomId: 'classroom-1',
+    publisherName: PUBLISHER,
+    productName: 'VISUAL STUDIO CODE',
+    approvedBy: 'teacher@example.com',
+    approvedAt: '2026-12-18T10:00:00.000Z',
+    sourceRequestId: 'req-1',
+    publisherOrganization: 'MICROSOFT CORPORATION',
+    interpreterWarning: true,
+    ...overrides,
+  };
+}
+
+function buildClient(
+  approved: ClassroomApprovedApp[] = [buildApproved()],
+  pending: ClassroomAppRequest[] = [buildRequest()]
+) {
+  const listApprovedApps = vi.fn(() => Promise.resolve(approved));
+  const listAppRequests = vi.fn(() => Promise.resolve(pending));
+  const approveAppRequest = vi.fn(() => Promise.resolve(buildApproved()));
+  const rejectAppRequest = vi.fn(() => Promise.resolve({ ok: true as const }));
+  const removeApprovedApp = vi.fn(() => Promise.resolve({ ok: true as const }));
+  const client: ClassroomAppsClient = {
+    listApprovedApps,
+    listAppRequests,
+    approveAppRequest,
+    rejectAppRequest,
+    removeApprovedApp,
+  };
+  return {
+    client,
+    spies: {
+      listApprovedApps,
+      listAppRequests,
+      approveAppRequest,
+      rejectAppRequest,
+      removeApprovedApp,
+    },
+  };
+}
+
+function renderCard(client: ClassroomAppsClient, locale: 'en' | 'es' = 'en') {
+  return render(
+    <OpenPathI18nProvider locale={locale}>
+      <ClassroomAppsCard classroomId="classroom-1" client={client} />
+    </OpenPathI18nProvider>
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('ClassroomAppsCard', () => {
+  it('shows product and publisher organization as the primary identity', async () => {
+    const { client } = buildClient();
+    renderCard(client);
+
+    const identity = await screen.findByTestId('app-request-identity');
+    expect(identity).toHaveTextContent('VISUAL STUDIO CODE · MICROSOFT CORPORATION');
+    const secondary = screen.getByTestId('app-request-secondary');
+    expect(secondary).toHaveTextContent('Visual Studio Code');
+    expect(secondary).toHaveTextContent('Code.exe');
+  });
+
+  it('does not let a misleading display name replace the signed product identity', async () => {
+    const { client } = buildClient(
+      [],
+      [
+        buildRequest({
+          productName: 'SUPER GAME',
+          displayName: 'Calculadora',
+          publisherOrganization: 'GAME CORP',
+          interpreterWarning: false,
+        }),
+      ]
+    );
+    renderCard(client);
+
+    const identity = await screen.findByTestId('app-request-identity');
+    expect(identity).toHaveTextContent('SUPER GAME · GAME CORP');
+    expect(identity).not.toHaveTextContent('Calculadora');
+    expect(screen.getByTestId('app-request-secondary')).toHaveTextContent('Calculadora');
+  });
+
+  it('warns about interpreter apps when approving and sends the approval', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    renderCard(client);
+
+    const pending = await screen.findByTestId('pending-app-request');
+    expect(
+      within(pending).getByText('VISUAL STUDIO CODE · MICROSOFT CORPORATION')
+    ).toBeInTheDocument();
+    await user.click(within(pending).getByRole('button', { name: /Approve/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      'This application can connect to addresses without going through the domain list.'
+    );
+    await user.click(within(dialog).getByRole('button', { name: /^Approve$/i }));
+
+    await waitFor(() =>
+      expect(spies.approveAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' })
+    );
+  });
+
+  it('adds the portable terminal warning for Windows Terminal', async () => {
+    const user = userEvent.setup();
+    const { client } = buildClient(
+      [],
+      [
+        buildRequest({
+          productName: 'WINDOWS TERMINAL',
+          publisherOrganization: 'MICROSOFT CORPORATION',
+          displayName: 'Windows Terminal',
+          sampleBinary: 'OpenConsole.exe',
+        }),
+      ]
+    );
+    renderCard(client);
+
+    await screen.findByText('WINDOWS TERMINAL · MICROSOFT CORPORATION');
+    await user.click(screen.getByRole('button', { name: /Approve/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('It would also allow launching a portable Windows Terminal.');
+  });
+
+  it('shows the empty allowed list message in Spanish', async () => {
+    const { client } = buildClient([], []);
+    renderCard(client, 'es');
+
+    expect(await screen.findByText('Ninguna app permitida')).toBeInTheDocument();
+  });
+
+  it('asks confirmation before rejecting and sends the note', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    renderCard(client);
+
+    const pending = await screen.findByTestId('pending-app-request');
+    await user.click(within(pending).getByRole('button', { name: /Reject/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.type(
+      within(dialog).getByLabelText('Rejection note (optional)'),
+      'No hace falta en esta asignatura'
+    );
+    await user.click(within(dialog).getByRole('button', { name: /Reject application/i }));
+
+    await waitFor(() =>
+      expect(spies.rejectAppRequest).toHaveBeenCalledWith({
+        requestId: 'req-1',
+        note: 'No hace falta en esta asignatura',
+      })
+    );
+  });
+
+  it('shows approver and date for allowed apps and removes with confirmation', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    renderCard(client);
+
+    expect(await screen.findByText(/teacher@example.com/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Remove/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Remove application/i }));
+
+    await waitFor(() =>
+      expect(spies.removeApprovedApp).toHaveBeenCalledWith({ approvedAppId: 'app-1' })
+    );
+  });
+});
