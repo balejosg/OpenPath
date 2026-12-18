@@ -6,6 +6,9 @@ Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\PolicyStore.psm1" -ErrorAction Stop
 
+$script:OpenPathFirefoxStagedXpiLastFailureReason = ''
+$script:OpenPathFirefoxStagedXpiWarnedReasons = @{}
+
 function Get-OpenPathFirefoxReleaseMetadataPath {
     <#
     .SYNOPSIS
@@ -368,14 +371,165 @@ function Add-OpenPathFirefoxManagedApiInstallUrlVersion {
     return "$urlWithoutFragment${separator}openpath_version=$encodedVersion$fragment"
 }
 
+function Get-OpenPathFirefoxStagedXpiDetails {
+    <#
+    .SYNOPSIS
+    Reads the manifest inside a staged Firefox XPI and reports its version, id, and failure reason.
+    #>
+    param(
+        [AllowNull()]
+        [string]$XpiPath = '',
+
+        [AllowNull()]
+        [string]$ExpectedExtensionId = ''
+    )
+
+    $path = ([string]$XpiPath).Trim()
+    if (-not $path) {
+        $path = Get-OpenPathFirefoxReleaseXpiPath
+    }
+
+    $expectedId = ([string]$ExpectedExtensionId).Trim()
+    if (-not $expectedId) {
+        $expectedId = Get-OpenPathDefaultFirefoxExtensionId
+    }
+
+    $result = [PSCustomObject]@{
+        Version = ''
+        ExtensionId = ''
+        FailureReason = ''
+    }
+
+    if (-not (Test-Path $path)) {
+        $result.FailureReason = 'missing-file'
+        return $result
+    }
+
+    $archive = $null
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($path)
+        $manifestEntry = $null
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -eq 'manifest.json') {
+                $manifestEntry = $entry
+                break
+            }
+        }
+
+        if (-not $manifestEntry) {
+            $result.FailureReason = 'missing-manifest'
+            return $result
+        }
+
+        $entryStream = $manifestEntry.Open()
+        try {
+            $reader = New-Object System.IO.StreamReader($entryStream)
+            try {
+                $manifestText = $reader.ReadToEnd()
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+        finally {
+            $entryStream.Dispose()
+        }
+    }
+    catch {
+        $result.FailureReason = 'unreadable-archive'
+        return $result
+    }
+    finally {
+        if ($archive) {
+            $archive.Dispose()
+        }
+    }
+
+    try {
+        $manifest = $manifestText | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        $result.FailureReason = 'invalid-manifest'
+        return $result
+    }
+
+    if ($null -eq $manifest -or $manifest -isnot [PSCustomObject]) {
+        $result.FailureReason = 'invalid-manifest'
+        return $result
+    }
+
+    $version = ''
+    if ($manifest.PSObject.Properties['version'] -and $null -ne $manifest.version) {
+        $version = ([string]$manifest.version).Trim()
+    }
+    if (-not $version) {
+        $result.FailureReason = 'empty-version'
+        return $result
+    }
+
+    $extensionId = ''
+    foreach ($rootName in @('browser_specific_settings', 'applications')) {
+        if ($extensionId) { break }
+        if (-not $manifest.PSObject.Properties[$rootName]) { continue }
+        $root = $manifest.$rootName
+        if ($null -eq $root -or -not $root.PSObject.Properties['gecko']) { continue }
+        $gecko = $root.gecko
+        if ($null -eq $gecko -or -not $gecko.PSObject.Properties['id'] -or $null -eq $gecko.id) { continue }
+        $extensionId = ([string]$gecko.id).Trim()
+    }
+
+    if (-not $extensionId) {
+        $result.FailureReason = 'missing-id'
+        return $result
+    }
+    if ($extensionId -ne $expectedId) {
+        $result.FailureReason = 'id-mismatch'
+        return $result
+    }
+
+    $result.Version = $version
+    $result.ExtensionId = $extensionId
+    return $result
+}
+
+function Get-OpenPathFirefoxStagedXpiVersion {
+    <#
+    .SYNOPSIS
+    Returns the manifest version and extension id of a staged signed Firefox XPI, or null when unusable.
+    .DESCRIPTION
+    Opens the XPI read-only and reads manifest.json so the version corresponds to the file on disk.
+    Returns null when the file is missing or unreadable, manifest.json is absent or invalid, the version
+    is empty, or the extension id does not match the expected id (defaulting to the well-known id).
+    #>
+    param(
+        [AllowNull()]
+        [string]$XpiPath = '',
+
+        [AllowNull()]
+        [string]$ExpectedExtensionId = ''
+    )
+
+    $details = Get-OpenPathFirefoxStagedXpiDetails -XpiPath $XpiPath -ExpectedExtensionId $ExpectedExtensionId
+    $script:OpenPathFirefoxStagedXpiLastFailureReason = [string]$details.FailureReason
+    if (-not $details.Version -or -not $details.ExtensionId) {
+        return $null
+    }
+
+    return [PSCustomObject]@{
+        Version = $details.Version
+        ExtensionId = $details.ExtensionId
+    }
+}
+
 function Resolve-OpenPathFirefoxReleaseInstallSpec {
     <#
     .SYNOPSIS
     Resolves the best available Firefox extension install source from config and local staged artifacts.
     .DESCRIPTION
-    Prefers the managed API URL when both an API base URL and a local signed XPI are present.
-    Falls back to a local file URL if the XPI exists without an API base URL, then to the metadata
-    install URL. Returns null when no valid source can be resolved.
+    Prefers a readable staged signed XPI with the expected extension id as a versioned local file URL.
+    Falls back to the managed API URL when an API base URL and local signed XPI are present, then to the
+    metadata install URL. Returns null when no valid source can be resolved.
     #>
     param(
         [AllowNull()]

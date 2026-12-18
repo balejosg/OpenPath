@@ -1927,4 +1927,127 @@ Describe "Browser Module - Firefox Policy" {
             $result.InstallUrl | Should -Be $contract.managedApiInstallUrl
         }
     }
+
+    Context "Staged Firefox XPI manifest inspection" {
+        BeforeAll {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+            function New-LocalTestXpi {
+                param(
+                    [Parameter(Mandatory = $true)][string]$Path,
+                    [Parameter(Mandatory = $true)][hashtable]$Entries
+                )
+
+                $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
+                try {
+                    foreach ($name in $Entries.Keys) {
+                        $entry = $archive.CreateEntry([string]$name)
+                        $stream = $entry.Open()
+                        try {
+                            $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$Entries[$name])
+                            $stream.Write($bytes, 0, $bytes.Length)
+                        }
+                        finally {
+                            $stream.Dispose()
+                        }
+                    }
+                }
+                finally {
+                    $archive.Dispose()
+                }
+            }
+        }
+
+        It "Reads version and browser_specific_settings gecko id from a valid XPI" {
+            $xpiPath = Join-Path $TestDrive 'valid.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
+            }
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath
+            }
+
+            $info.Version | Should -Be '2.1.7'
+            $info.ExtensionId | Should -Be 'openpath-block-monitor@openpath'
+        }
+
+        It "Falls back to applications gecko id when browser_specific_settings is absent" {
+            $xpiPath = Join-Path $TestDrive 'applications.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.1.8","applications":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
+            }
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath
+            }
+
+            $info.Version | Should -Be '2.1.8'
+            $info.ExtensionId | Should -Be 'openpath-block-monitor@openpath'
+        }
+
+        It "Returns null when the XPI extension id does not match the expected id" {
+            $xpiPath = Join-Path $TestDrive 'wrong-id.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"other@example.com"}}}'
+            }
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath -ExpectedExtensionId 'openpath-block-monitor@openpath'
+            }
+
+            $info | Should -BeNullOrEmpty
+        }
+
+        It "Returns null for a truncated zip" {
+            $xpiPath = Join-Path $TestDrive 'truncated.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
+            }
+            $bytes = [System.IO.File]::ReadAllBytes($xpiPath)
+            [System.IO.File]::WriteAllBytes($xpiPath, $bytes[0..([Math]::Floor($bytes.Length / 2))])
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath
+            }
+
+            $info | Should -BeNullOrEmpty
+        }
+
+        It "Returns null when manifest.json is missing from the zip" {
+            $xpiPath = Join-Path $TestDrive 'no-manifest.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'other.txt' = 'not a manifest'
+            }
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath
+            }
+
+            $info | Should -BeNullOrEmpty
+        }
+
+        It "Returns null when the XPI file does not exist" {
+            $xpiPath = Join-Path $TestDrive 'missing.xpi'
+
+            $info = InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath
+            }
+
+            $info | Should -BeNullOrEmpty
+        }
+
+        It "Releases the XPI file handle after reading" {
+            $xpiPath = Join-Path $TestDrive 'unlocked.xpi'
+            New-LocalTestXpi -Path $xpiPath -Entries @{
+                'manifest.json' = '{"version":"2.1.7","browser_specific_settings":{"gecko":{"id":"openpath-block-monitor@openpath"}}}'
+            }
+
+            InModuleScope Browser.FirefoxPolicy -Parameters @{ XpiPath = $xpiPath } {
+                Get-OpenPathFirefoxStagedXpiVersion -XpiPath $XpiPath | Out-Null
+            }
+
+            { [System.IO.File]::Open($xpiPath, 'Open', 'ReadWrite', 'None').Dispose() } | Should -Not -Throw
+        }
+    }
 }
