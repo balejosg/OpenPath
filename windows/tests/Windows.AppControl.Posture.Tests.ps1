@@ -634,3 +634,144 @@ Describe 'AppControl commit writer' {
         Get-Command Set-OpenPathAppControlCommittedConfig -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
     }
 }
+
+Describe 'AppControl classroom state and effective intent' {
+    BeforeAll {
+        $script:InternalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+        . (Join-Path $script:InternalPath 'AppControl.Catalog.ps1')
+        . (Join-Path $script:InternalPath 'AppControl.ClassroomState.ps1')
+        . (Join-Path $script:InternalPath 'AppControl.Posture.ps1')
+        if (-not (Get-Command Write-OpenPathLog -ErrorAction SilentlyContinue)) {
+            function global:Write-OpenPathLog { param($Message, $Level) }
+        }
+    }
+
+    function script:New-ClassroomIntentConfig {
+        param(
+            [string]$Mode = 'Enforced',
+            [string]$Profile = 'ManagedBrowserCompatibility',
+            [object]$ClassroomAppControl = $null
+        )
+        $config = [pscustomobject]@{
+            nonAdminAppControlMode = $Mode
+            appControlProfile      = $Profile
+        }
+        if ($null -ne $ClassroomAppControl) {
+            $config | Add-Member -MemberType NoteProperty -Name classroomAppControl -Value $ClassroomAppControl
+        }
+        return $config
+    }
+
+    function script:New-ApprovedApp {
+        param([string]$ProductName = 'VISUAL STUDIO CODE')
+        return [pscustomobject]@{
+            publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+            productName   = $ProductName
+        }
+    }
+
+    It 'resolves the desired classroom state only from IsDisabled and stale-failsafe' {
+        Resolve-OpenPathClassroomDesiredState -WhitelistSections ([pscustomobject]@{ IsDisabled = $true }) -StaleFailsafeActive $false | Should -Be 'free'
+        Resolve-OpenPathClassroomDesiredState -WhitelistSections ([pscustomobject]@{ IsDisabled = $true }) -StaleFailsafeActive $true | Should -Be 'class'
+        Resolve-OpenPathClassroomDesiredState -WhitelistSections ([pscustomobject]@{ IsDisabled = $false }) -StaleFailsafeActive $false | Should -Be 'class'
+        Resolve-OpenPathClassroomDesiredState -WhitelistSections ([pscustomobject]@{ IsDisabled = $false }) -StaleFailsafeActive $false | Should -Be 'class'
+    }
+
+    It 'writes and reads classroom state atomically' {
+        $root = Join-Path $TestDrive ('classroom-state-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $root -DesiredState 'free' -ListHash 'abc123'
+        $state = Read-OpenPathAppControlClassroomState -OpenPathRoot $root
+        $state.DesiredState | Should -Be 'free'
+        $state.ListHash | Should -Be 'abc123'
+        $state.UpdatedAt | Should -Not -BeNullOrEmpty
+    }
+
+    It 'returns null for missing or corrupt state' {
+        $root = Join-Path $TestDrive ('classroom-state-bad-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+        Read-OpenPathAppControlClassroomState -OpenPathRoot $root | Should -BeNullOrEmpty
+        Set-Content -LiteralPath (Get-OpenPathAppControlClassroomStatePath -OpenPathRoot $root) -Value '{not-json' -Encoding UTF8
+        Read-OpenPathAppControlClassroomState -OpenPathRoot $root | Should -BeNullOrEmpty
+    }
+
+    It 'uses AuditOnly when the operator is Enforced and the classroom is free' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @((New-ApprovedApp))
+                })) -ClassroomState ([pscustomobject]@{ DesiredState = 'free'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        $intent.OperatorMode | Should -Be 'Enforced'
+        $intent.Mode | Should -Be 'AuditOnly'
+        $intent.ClassroomFeatureActive | Should -BeTrue
+        $intent.ClassroomState | Should -Be 'free'
+        @($intent.ClassroomApplications).Count | Should -Be 1
+        $intent.ClassroomListHash | Should -Be (Get-OpenPathClassroomApplicationListHash -Applications @((New-ApprovedApp)))
+    }
+
+    It 'keeps Enforced in class when the operator is Enforced' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @((New-ApprovedApp))
+                })) -ClassroomState ([pscustomobject]@{ DesiredState = 'class'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        $intent.OperatorMode | Should -Be 'Enforced'
+        $intent.Mode | Should -Be 'Enforced'
+        $intent.ClassroomState | Should -Be 'class'
+    }
+
+    It 'keeps AuditOnly in class when the operator chose AuditOnly' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'AuditOnly' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @((New-ApprovedApp))
+                })) -ClassroomState ([pscustomobject]@{ DesiredState = 'class'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        $intent.OperatorMode | Should -Be 'AuditOnly'
+        $intent.Mode | Should -Be 'AuditOnly'
+    }
+
+    It 'stays inactive and keeps the operator mode without classroomAppControl' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'AuditOnly')
+
+        $intent.Mode | Should -Be 'AuditOnly'
+        $intent.OperatorMode | Should -Be 'AuditOnly'
+        $intent.ClassroomFeatureActive | Should -BeFalse
+        $intent.ClassroomState | Should -Be 'none'
+        @($intent.ClassroomApplications).Count | Should -Be 0
+    }
+
+    It 'stays inactive in the strict profile even with a classroom list' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -Profile 'StrictApplicationAllowlist' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @((New-ApprovedApp))
+                })) -ClassroomState ([pscustomobject]@{ DesiredState = 'free'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        $intent.Mode | Should -Be 'Enforced'
+        $intent.ClassroomFeatureActive | Should -BeFalse
+        $intent.ClassroomState | Should -Be 'none'
+        @($intent.ClassroomApplications).Count | Should -Be 0
+    }
+
+    It 'fails closed to class when the classroom state file is missing' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @((New-ApprovedApp))
+                })) -ClassroomState $null
+
+        $intent.ClassroomState | Should -Be 'class'
+        $intent.Mode | Should -Be 'Enforced'
+    }
+
+    It 'filters never-approvable applications out of the effective intent' {
+        $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -ClassroomAppControl ([pscustomobject]@{
+                    available = $true
+                    approvedApplications = @(
+                        (New-ApprovedApp -ProductName 'MICROSOFT® WINDOWS® OPERATING SYSTEM'),
+                        (New-ApprovedApp)
+                    )
+                })) -ClassroomState ([pscustomobject]@{ DesiredState = 'class'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        @($intent.ClassroomApplications).Count | Should -Be 1
+        $intent.ClassroomApplications[0].productName | Should -Be 'VISUAL STUDIO CODE'
+    }
+}

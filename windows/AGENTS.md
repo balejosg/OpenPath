@@ -51,6 +51,8 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AcrylicHostsRenderer.ps1`
 - `internal/AgentReleaseSignature.ps1`: signed canary agent release verification (leaf helper, no module state).
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
+- `internal/AppControl.Catalog.ps1`: AppControl catalog normalization, never-approvable filtering, and classroom list hash.
+- `internal/AppControl.ClassroomState.ps1`: classroom free/class state file and desired-state resolution.
 - `internal/AppControl.Posture.ps1`: AppControl posture: intent, observation, verdict, and profile match; leaf helper, never writes.
 - `internal/CapabilityStorage.ps1`
 - `internal/CaptivePortal.AcrylicPolicyTransaction.ps1`

@@ -27,7 +27,7 @@ function Get-OpenPathConfig {
         throw "Configuration file not found"
     }
 
-    return Get-Content $script:ConfigPath -Raw | ConvertFrom-Json
+    return Get-Content -LiteralPath $script:ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 function Write-OpenPathAtomicTextFile {

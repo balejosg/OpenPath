@@ -134,6 +134,12 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Set-OpenPathRuntimeDependencyReadAccess'
     )
     Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.Catalog.ps1') `
+        -FunctionNames @(
+        'Select-OpenPathApprovableClassroomApplications',
+        'Get-OpenPathClassroomApplicationListHash'
+    )
+    Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPolicyState.ps1') `
         -FunctionNames @(
         'Get-OpenPathEndpointPolicyState',
@@ -180,14 +186,48 @@ function Normalize-OpenPathMachineClientConfigDomains {
     )
 }
 
+function ConvertTo-OpenPathMachineClientConfigAppControlSignature {
+    param([AllowNull()][object]$AppControl = $null)
+
+    if ($null -eq $AppControl) {
+        return '<absent>'
+    }
+    $available = $false
+    if ($AppControl -is [System.Collections.IDictionary]) {
+        if ($AppControl.Contains('available')) { $available = [bool]$AppControl['available'] }
+    }
+    elseif ($AppControl.PSObject.Properties['available']) {
+        $available = [bool]$AppControl.available
+    }
+    $applications = @()
+    if ($AppControl -is [System.Collections.IDictionary]) {
+        if ($AppControl.Contains('approvedApplications')) {
+            $applications = @($AppControl['approvedApplications'])
+        }
+    }
+    elseif ($AppControl.PSObject.Properties['approvedApplications']) {
+        $applications = @($AppControl.approvedApplications)
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($application in $applications) {
+        if ($null -eq $application) { continue }
+        $publisher = if ($application.PSObject.Properties['publisherName']) { [string]$application.publisherName } else { '' }
+        $product = if ($application.PSObject.Properties['productName']) { [string]$application.productName } else { '' }
+        $lines.Add($publisher + "`n" + $product)
+    }
+    $lines.Sort([System.StringComparer]::Ordinal)
+    return [string]$available + "`n" + ($lines.ToArray() -join "`n")
+}
+
 function Sync-OpenPathMachineClientConfig {
     <#
     .SYNOPSIS
-    Fetches machine client config from the API and updates the local config when captive portal domains have changed.
+    Fetches machine client config from the API and updates the local config when captive portal domains or classroom apps have changed.
     .DESCRIPTION
     Requires both apiUrl and a machine token in the whitelist URL. When the remote captivePortalDomains list
-    differs from the locally persisted list, the local config is updated on disk. Silently skips on network
-    or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
+    or classroom appControl differs from the locally persisted value, the local config is updated on disk.
+    classroomAppControl is filtered locally; a missing appControl removes the property. Silently skips on
+    network or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
     DecommissionCommandId (the server's decommission directive, or $null; only a positive 200 response
     carries one, so a 401/403, a timeout or a portal page never yields it).
     #>
@@ -240,20 +280,89 @@ function Sync-OpenPathMachineClientConfig {
 
         $incomingDomains = Normalize-OpenPathMachineClientConfigDomains -Domains $responseDomains
         $currentDomains = Normalize-OpenPathMachineClientConfigDomains -Domains $configDomains
+        $domainsChanged = ($incomingDomains -join "`n") -ne ($currentDomains -join "`n")
 
-        if (($incomingDomains -join "`n") -eq ($currentDomains -join "`n")) {
+        $responseHasAppControl = $null -ne $response.PSObject.Properties['appControl'] -and $null -ne $response.appControl
+        $incomingAppControl = $null
+        if ($responseHasAppControl) {
+            if (-not (Get-Command -Name Select-OpenPathApprovableClassroomApplications -ErrorAction SilentlyContinue)) {
+                $catalogPath = Join-Path $PSScriptRoot 'internal\AppControl.Catalog.ps1'
+                if (Test-Path -LiteralPath $catalogPath -PathType Leaf) {
+                    . $catalogPath
+                }
+            }
+            $rawApplications = @()
+            if ($response.appControl.PSObject.Properties['approvedApplications'] -and
+                $null -ne $response.appControl.approvedApplications) {
+                $rawApplications = @($response.appControl.approvedApplications)
+            }
+            $filteredApplications = @()
+            if (Get-Command -Name Select-OpenPathApprovableClassroomApplications -ErrorAction SilentlyContinue) {
+                $filteredApplications = @(Select-OpenPathApprovableClassroomApplications -Applications $rawApplications)
+            }
+            else {
+                $filteredApplications = @($rawApplications)
+            }
+            $normalizedApplications = @(
+                $filteredApplications | ForEach-Object {
+                    [pscustomobject][ordered]@{
+                        publisherName = [string]$_.publisherName
+                        productName = [string]$_.productName
+                    }
+                }
+            )
+            $incomingAppControl = [pscustomobject][ordered]@{
+                available = $true
+                approvedApplications = @($normalizedApplications)
+            }
+        }
+
+        $currentAppControl = if ($Config.PSObject.Properties['classroomAppControl']) { $Config.classroomAppControl } else { $null }
+        $currentAppControlSignature = ConvertTo-OpenPathMachineClientConfigAppControlSignature -AppControl $currentAppControl
+        $incomingAppControlSignature = ConvertTo-OpenPathMachineClientConfigAppControlSignature -AppControl $incomingAppControl
+        $appControlChanged = if ($responseHasAppControl) {
+            -not $Config.PSObject.Properties['classroomAppControl'] -or
+                $currentAppControlSignature -ne $incomingAppControlSignature
+        }
+        else {
+            [bool]$Config.PSObject.Properties['classroomAppControl']
+        }
+
+        if (-not $domainsChanged -and -not $appControlChanged) {
             return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
-        if ($Config.PSObject.Properties['captivePortalDomains']) {
-            $Config.captivePortalDomains = @($incomingDomains)
+        if ($domainsChanged) {
+            if ($Config.PSObject.Properties['captivePortalDomains']) {
+                $Config.captivePortalDomains = @($incomingDomains)
+            }
+            else {
+                $Config | Add-Member -MemberType NoteProperty -Name 'captivePortalDomains' -Value @($incomingDomains) -Force
+            }
         }
-        else {
-            $Config | Add-Member -MemberType NoteProperty -Name 'captivePortalDomains' -Value @($incomingDomains) -Force
+
+        if ($appControlChanged) {
+            if ($responseHasAppControl) {
+                if ($Config.PSObject.Properties['classroomAppControl']) {
+                    $Config.classroomAppControl = $incomingAppControl
+                }
+                else {
+                    $Config | Add-Member -MemberType NoteProperty -Name 'classroomAppControl' -Value $incomingAppControl -Force
+                }
+            }
+            elseif ($Config.PSObject.Properties['classroomAppControl']) {
+                $Config.PSObject.Properties.Remove('classroomAppControl')
+            }
         }
 
         Set-OpenPathConfig -Config $Config | Out-Null
-        Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
+        if ($domainsChanged) {
+            Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
+        }
+        if ($appControlChanged) {
+            $count = if ($incomingAppControl) { @($incomingAppControl.approvedApplications).Count } else { 0 }
+            Write-OpenPathLog "Machine client config synchronized: classroomAppControl approvedApplications=$count"
+        }
     }
     catch {
         Write-OpenPathLog "Machine client config sync skipped: $_" -Level WARN

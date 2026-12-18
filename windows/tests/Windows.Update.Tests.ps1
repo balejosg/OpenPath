@@ -7179,3 +7179,101 @@ Describe "Self-update zip bundle" {
         }
     }
 }
+
+Describe "Machine client config classroom appControl" {
+    BeforeAll {
+        $script:RuntimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1'
+        $script:CatalogPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'AppControl.Catalog.ps1'
+        Import-Module $script:RuntimePath -Force
+    }
+
+    It "stores filtered classroom appControl and writes only when it changes" {
+        InModuleScope Update.Runtime -Parameters @{ CatalogPath = $script:CatalogPath } {
+            param($CatalogPath)
+            . $CatalogPath
+            $script:writes = 0
+            function Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            Mock Set-OpenPathConfig { $script:writes++ }
+            $script:appReply = [pscustomobject]@{
+                success = $true
+                captivePortalDomains = @()
+                appControl = [pscustomobject]@{
+                    approvedApplications = @(
+                        [pscustomobject]@{ publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'; productName = 'MICROSOFT® WINDOWS® OPERATING SYSTEM' },
+                        [pscustomobject]@{ publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'; productName = 'VISUAL STUDIO CODE' }
+                    )
+                }
+            }
+            Mock Invoke-RestMethod { $script:appReply }
+
+            $config = [pscustomobject]@{
+                apiUrl = 'https://api.example.test'
+                whitelistUrl = 'https://api.example.test/w/token/whitelist.txt'
+                captivePortalDomains = @()
+            }
+            $first = Sync-OpenPathMachineClientConfig -Config $config
+            $first.Config.classroomAppControl.available | Should -BeTrue
+            @($first.Config.classroomAppControl.approvedApplications).Count | Should -Be 1
+            $first.Config.classroomAppControl.approvedApplications[0].productName | Should -Be 'VISUAL STUDIO CODE'
+            $script:writes | Should -Be 1
+
+            $second = Sync-OpenPathMachineClientConfig -Config $first.Config
+            $script:writes | Should -Be 1
+            $second.Config.classroomAppControl.available | Should -BeTrue
+        }
+    }
+
+    It "removes classroom appControl when the response does not carry it" {
+        InModuleScope Update.Runtime -Parameters @{ CatalogPath = $script:CatalogPath } {
+            param($CatalogPath)
+            . $CatalogPath
+            $script:writes = 0
+            function Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            Mock Set-OpenPathConfig { $script:writes++ }
+            Mock Invoke-RestMethod { [pscustomobject]@{ success = $true; captivePortalDomains = @() } }
+            $config = [pscustomobject]@{
+                apiUrl = 'https://api.example.test'
+                whitelistUrl = 'https://api.example.test/w/token/whitelist.txt'
+                captivePortalDomains = @()
+                classroomAppControl = [pscustomobject]@{ available = $true; approvedApplications = @() }
+            }
+            $result = Sync-OpenPathMachineClientConfig -Config $config
+            $result.Config.PSObject.Properties['classroomAppControl'] | Should -BeNullOrEmpty
+            $script:writes | Should -Be 1
+        }
+    }
+
+    It "preserves registered characters when the config is written and read as UTF-8" {
+        InModuleScope Update.Runtime -Parameters @{ CatalogPath = $script:CatalogPath; Root = $TestDrive } {
+            param($CatalogPath, $Root)
+            . $CatalogPath
+            function Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            $configPath = Join-Path $Root ('config-' + [guid]::NewGuid().ToString('N') + '.json')
+            Mock Invoke-RestMethod {
+                [pscustomobject]@{
+                    success = $true
+                    captivePortalDomains = @()
+                    appControl = [pscustomobject]@{
+                        approvedApplications = @([pscustomobject]@{
+                                publisherName = 'O=EXAMPLE® CORPORACIÓN, C=ES'
+                                productName   = 'APLICACIÓN ÑANDÚ®'
+                            })
+                    }
+                }
+            }
+            Mock Set-OpenPathConfig {
+                $json = $Config | ConvertTo-Json -Depth 20
+                [System.IO.File]::WriteAllText($configPath, $json, [System.Text.UTF8Encoding]::new($false))
+            }
+            $config = [pscustomobject]@{
+                apiUrl = 'https://api.example.test'
+                whitelistUrl = 'https://api.example.test/w/token/whitelist.txt'
+                captivePortalDomains = @()
+            }
+            Sync-OpenPathMachineClientConfig -Config $config | Out-Null
+            $reloaded = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $reloaded.classroomAppControl.approvedApplications[0].publisherName | Should -Be 'O=EXAMPLE® CORPORACIÓN, C=ES'
+            $reloaded.classroomAppControl.approvedApplications[0].productName | Should -Be 'APLICACIÓN ÑANDÚ®'
+        }
+    }
+}

@@ -11,6 +11,20 @@
 # The observation is Get-OpenPathNonAdminAppControlHealth's object. Production
 # callers let the posture resolve it by name; tests pass the object they built.
 
+# Load the sibling leaf helpers when this file is dot-sourced directly (tests
+# and standalone readers do that). In production AppControl.psm1 loads them in
+# the same order; the command checks keep the load idempotent.
+$catalogLeafPath = Join-Path $PSScriptRoot 'AppControl.Catalog.ps1'
+if ((Test-Path $catalogLeafPath -PathType Leaf) -and
+    -not (Get-Command -Name Select-OpenPathApprovableClassroomApplications -ErrorAction SilentlyContinue)) {
+    . $catalogLeafPath
+}
+$classroomStateLeafPath = Join-Path $PSScriptRoot 'AppControl.ClassroomState.ps1'
+if ((Test-Path $classroomStateLeafPath -PathType Leaf) -and
+    -not (Get-Command -Name Read-OpenPathAppControlClassroomState -ErrorAction SilentlyContinue)) {
+    . $classroomStateLeafPath
+}
+
 function Get-OpenPathAppControlIntent {
     <#
     .SYNOPSIS
@@ -28,7 +42,13 @@ function Get-OpenPathAppControlIntent {
     [CmdletBinding()]
     param(
         [AllowNull()]
-        [object]$Config = $null
+        [object]$Config = $null,
+
+        [AllowNull()]
+        [object]$ClassroomState = $null,
+
+        [AllowNull()]
+        [string]$OpenPathRoot = ''
     )
 
     $names = @(
@@ -37,6 +57,7 @@ function Get-OpenPathAppControlIntent {
         'appControlProfile',
         'approvedStudentBrowsers',
         'approvedApplicationCatalog',
+        'classroomAppControl',
         'appControlCommitState',
         'activeAppControlProfile',
         'installState'
@@ -116,10 +137,99 @@ function Get-OpenPathAppControlIntent {
         $installState = [string]$raw['installState'].Value
     }
 
+    $operatorMode = [string]$mode
+    $classroomAppControl = $raw['classroomAppControl'].Value
+    $classroomAvailable = $false
+    if ($null -ne $classroomAppControl) {
+        if ($classroomAppControl -is [System.Collections.IDictionary]) {
+            if ($classroomAppControl.Contains('available')) {
+                $classroomAvailable = [bool]$classroomAppControl['available']
+            }
+        }
+        elseif ($classroomAppControl.PSObject.Properties['available']) {
+            $classroomAvailable = [bool]$classroomAppControl.available
+        }
+    }
+
+    $classroomFeatureActive = [bool]($profile -eq 'ManagedBrowserCompatibility' -and $classroomAvailable)
+    $classroomStateValue = 'none'
+    $classroomApplications = @()
+    $classroomListHash = ''
+    $effectiveMode = $operatorMode
+
+    if ($classroomFeatureActive) {
+        $rawApplications = @()
+        if ($null -ne $classroomAppControl) {
+            if ($classroomAppControl -is [System.Collections.IDictionary]) {
+                if ($classroomAppControl.Contains('approvedApplications')) {
+                    $rawApplications = @($classroomAppControl['approvedApplications'])
+                }
+            }
+            elseif ($classroomAppControl.PSObject.Properties['approvedApplications']) {
+                $rawApplications = @($classroomAppControl.approvedApplications)
+            }
+        }
+        if (Get-Command -Name Select-OpenPathApprovableClassroomApplications -ErrorAction SilentlyContinue) {
+            $classroomApplications = @(Select-OpenPathApprovableClassroomApplications -Applications $rawApplications)
+        }
+        else {
+            $classroomApplications = @($rawApplications)
+        }
+
+        $stateRecord = $null
+        if ($PSBoundParameters.ContainsKey('ClassroomState')) {
+            $stateRecord = $ClassroomState
+        }
+        elseif (Get-Command -Name Read-OpenPathAppControlClassroomState -ErrorAction SilentlyContinue) {
+            try {
+                $stateRoot = $OpenPathRoot
+                if ([string]::IsNullOrWhiteSpace($stateRoot)) {
+                    if ($script:OpenPathRoot) {
+                        $stateRoot = [string]$script:OpenPathRoot
+                    }
+                    elseif (Get-Command -Name Resolve-OpenPathWindowsRoot -ErrorAction SilentlyContinue) {
+                        $stateRoot = Resolve-OpenPathWindowsRoot
+                    }
+                    else {
+                        $stateRoot = 'C:\OpenPath'
+                    }
+                }
+                $stateRecord = Read-OpenPathAppControlClassroomState -OpenPathRoot $stateRoot
+            }
+            catch {
+                $stateRecord = $null
+            }
+        }
+
+        $desiredState = 'class'
+        if ($stateRecord -is [string]) {
+            if ($stateRecord -in @('free', 'class')) {
+                $desiredState = $stateRecord
+            }
+        }
+        elseif ($null -ne $stateRecord) {
+            if ($stateRecord -is [System.Collections.IDictionary]) {
+                if ($stateRecord.Contains('DesiredState') -and [string]$stateRecord['DesiredState'] -in @('free', 'class')) {
+                    $desiredState = [string]$stateRecord['DesiredState']
+                }
+            }
+            elseif ($stateRecord.PSObject.Properties['DesiredState'] -and
+                [string]$stateRecord.DesiredState -in @('free', 'class')) {
+                $desiredState = [string]$stateRecord.DesiredState
+            }
+        }
+        $classroomStateValue = $desiredState
+        $effectiveMode = if ($operatorMode -eq 'AuditOnly' -or $desiredState -eq 'free') { 'AuditOnly' } else { 'Enforced' }
+        if (Get-Command -Name Get-OpenPathClassroomApplicationListHash -ErrorAction SilentlyContinue) {
+            $classroomListHash = Get-OpenPathClassroomApplicationListHash -Applications $classroomApplications
+        }
+    }
+
     return [pscustomobject][ordered]@{
         ConfigAvailable        = [bool]($null -ne $Config)
         Required               = [bool]$required
-        Mode                   = [string]$mode
+        Mode                   = [string]$effectiveMode
+        OperatorMode           = [string]$operatorMode
         Profile                = [string]$profile
         ApprovedBrowsers       = @($approvedBrowsers)
         ApplicationCatalog     = $applicationCatalog
@@ -127,6 +237,10 @@ function Get-OpenPathAppControlIntent {
         ActiveProfile          = [string]$activeProfile
         ActiveProfileRecorded  = [bool]$activeProfileRecorded
         InstallState           = [string]$installState
+        ClassroomFeatureActive = [bool]$classroomFeatureActive
+        ClassroomState         = [string]$classroomStateValue
+        ClassroomApplications  = @($classroomApplications)
+        ClassroomListHash      = [string]$classroomListHash
     }
 }
 
@@ -158,7 +272,7 @@ function Get-OpenPathAppControlPosture {
         [object]$Observation
     )
 
-    $intent = Get-OpenPathAppControlIntent -Config $Config
+    $intent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
     $observationPassed = $PSBoundParameters.ContainsKey('Observation')
     $observed = $null
     $observationError = ''
@@ -175,6 +289,9 @@ function Get-OpenPathAppControlPosture {
                     ApprovedBrowsers   = $intent.ApprovedBrowsers
                     Profile            = $intent.Profile
                     ApplicationCatalog = $intent.ApplicationCatalog
+                }
+                if (@($intent.ClassroomApplications).Count -gt 0) {
+                    $healthParameters['ClassroomApplications'] = @($intent.ClassroomApplications)
                 }
                 if (-not [string]::IsNullOrWhiteSpace($OpenPathRoot)) {
                     $healthParameters['OpenPathRoot'] = $OpenPathRoot

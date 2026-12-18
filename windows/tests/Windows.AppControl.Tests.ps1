@@ -3283,3 +3283,112 @@ Describe "AppControl Module" {
         }
     }
 }
+
+Describe "Classroom application publisher rules" {
+    BeforeAll {
+        Mock Get-OpenPathAdministratorUserSids { @('S-1-5-21-0-0-0-1500') } -ModuleName AppControl
+        Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-32-545' } -ModuleName AppControl
+        $script:VSCodeApp = [pscustomobject]@{
+            publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+            productName   = 'VISUAL STUDIO CODE'
+        }
+        $script:EmptyInventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
+    }
+
+    It 'emits the exact compatible FilePublisherRule for a classroom app' {
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+            -Profile ManagedBrowserCompatibility -ApprovedBrowsers @('Firefox') `
+            -BrowserInventory $script:EmptyInventory -ClassroomApplications @($script:VSCodeApp)
+        $xml = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+        $exe = @($xml.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe')[0]
+        $rule = @($exe.FilePublisherRule | Where-Object {
+                $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq 'VISUAL STUDIO CODE'
+            })
+        $rule.Count | Should -Be 1
+        $rule[0].GetAttribute('Action') | Should -Be 'Allow'
+        $rule[0].GetAttribute('UserOrGroupSid') | Should -Be 'S-1-5-32-545'
+        $condition = $rule[0].Conditions.FilePublisherCondition
+        $condition.GetAttribute('PublisherName') | Should -Be 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+        $condition.GetAttribute('BinaryName') | Should -Be '*'
+        $condition.BinaryVersionRange.GetAttribute('LowSection') | Should -Be '*'
+        $condition.BinaryVersionRange.GetAttribute('HighSection') | Should -Be '*'
+    }
+
+    It 'preserves registered and accented characters in the rule XML' {
+        $app = [pscustomobject]@{
+            publisherName = 'O=EXAMPLE® CORPORACIÓN, C=ES'
+            productName   = 'APLICACIÓN ÑANDÚ®'
+        }
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+            -Profile ManagedBrowserCompatibility -BrowserInventory $script:EmptyInventory -ClassroomApplications @($app)
+        $xml = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+        $exe = @($xml.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe')[0]
+        $rule = @($exe.FilePublisherRule | Where-Object {
+                $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq 'APLICACIÓN ÑANDÚ®'
+            })[0]
+        $rule | Should -Not -BeNullOrEmpty
+        $text = $rule.Conditions.FilePublisherCondition.GetAttribute('ProductName')
+        [int[]][char[]]$text | Should -Be ([int[]][char[]]'APLICACIÓN ÑANDÚ®')
+        $rule.Conditions.FilePublisherCondition.GetAttribute('PublisherName') | Should -Be 'O=EXAMPLE® CORPORACIÓN, C=ES'
+    }
+
+    It 'refuses to build a policy with a never-approvable classroom product' {
+        $bad = [pscustomobject]@{
+            publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+            productName   = 'MICROSOFT® WINDOWS® OPERATING SYSTEM'
+        }
+        { New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -BrowserInventory $script:EmptyInventory -ClassroomApplications @($bad) } |
+            Should -Throw '*classroom_app_never_approvable*'
+    }
+
+    It 'refuses to build a policy with an invalid or unsigned classroom identity' {
+        foreach ($bad in @(
+                [pscustomobject]@{ publisherName = '-'; productName = 'VISUAL STUDIO CODE' },
+                [pscustomobject]@{ publisherName = 'O=MICROSOFT CORPORATION'; productName = '-' },
+                [pscustomobject]@{ publisherName = 'CN=NoOrg'; productName = 'VISUAL STUDIO CODE' }
+            )) {
+            { New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -BrowserInventory $script:EmptyInventory -ClassroomApplications @($bad) } |
+                Should -Throw '*classroom_app_identity_invalid*'
+        }
+    }
+
+    It 'fails validation when the rule for a classroom app is missing' {
+        InModuleScope AppControl -Parameters @{ App = $script:VSCodeApp; Inventory = $script:EmptyInventory } {
+            param($App, $Inventory)
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+                -BrowserInventory $Inventory -ClassroomApplications @($App)
+            $policy = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+            Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $policy -BrowserInventory $Inventory `
+                -ClassroomApplications @($App) | Should -BeTrue
+            $exe = @($policy.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe')[0]
+            foreach ($rule in @($exe.FilePublisherRule | Where-Object {
+                        $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq 'VISUAL STUDIO CODE'
+                    })) {
+                [void]$exe.RemoveChild($rule)
+            }
+            Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $policy -BrowserInventory $Inventory `
+                -ClassroomApplications @($App) | Should -BeFalse
+        }
+    }
+
+    It 'keeps the user-writable path denials when a classroom app is approved' {
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+            -BrowserInventory $script:EmptyInventory -ClassroomApplications @($script:VSCodeApp)
+        $xml = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+        $exe = @($xml.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe')[0]
+        $downloadsDeny = @($exe.FilePathRule | Where-Object {
+                $_.GetAttribute('Action') -eq 'Deny' -and
+                $_.GetAttribute('UserOrGroupSid') -eq 'S-1-5-32-545' -and
+                $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%OSDRIVE%\Users\*\Downloads\*'
+            })
+        $downloadsDeny.Count | Should -Be 1
+    }
+
+    It 'ignores classroom applications in the strict profile' {
+        $bad = [pscustomobject]@{ publisherName = '-'; productName = 'MICROSOFT® WINDOWS® OPERATING SYSTEM' }
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+            -Profile StrictApplicationAllowlist -ApplicationCatalog ([pscustomobject]@{ schemaVersion = 1; applications = @() }) `
+            -BrowserInventory $script:EmptyInventory -ClassroomApplications @($bad)
+        @($spec.ClassroomApplicationPublishers).Count | Should -Be 0
+    }
+}

@@ -388,3 +388,8 @@ windows/lib/internal/PolicyStore.Owner.ps1|windows/tests/Windows.PolicyStore.Tes
 windows/lib/PolicyStore.psm1|windows/tests/Windows.PolicyStore.Tests.ps1
 api/src/lib/classroom-favorites-storage.ts|api/tests/classrooms-favorites.test.ts
 api/src/services/classroom-favorites.service.ts|api/tests/classrooms-favorites.test.ts
+api/src/routes/machines/app-requests.ts|api/tests/machines-app-requests-routes.test.ts,api/tests/machine-policy.service.test.ts
+shared/src/app-control-catalog.generated.ts|shared/tests/app-control.test.ts
+windows/lib/internal/AppControl.Catalog.Generated.ps1|windows/tests/Windows.AppControl.Catalog.Tests.ps1
+windows/lib/internal/AppControl.Catalog.ps1|windows/tests/Windows.AppControl.Catalog.Tests.ps1
+windows/lib/internal/AppControl.ClassroomState.ps1|windows/tests/Windows.AppControl.Posture.Tests.ps1
