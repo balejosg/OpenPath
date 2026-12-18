@@ -1499,6 +1499,8 @@ namespace OpenPathTray
             form.Width = 380;
             form.Height = 170;
             form.StartPosition = FormStartPosition.CenterScreen;
+            // Opened from the TopMost grace window too: stay above it.
+            form.TopMost = true;
             Label title = new Label();
             title.Left = 12; title.Top = 12; title.Width = 340;
             title.Text = string.IsNullOrEmpty(block.DisplayName) ? block.ProductName : block.DisplayName;
@@ -1641,6 +1643,9 @@ namespace OpenPathTray
                 _graceForm.StartPosition = FormStartPosition.CenterScreen;
                 _graceForm.FormBorderStyle = FormBorderStyle.FixedDialog;
                 _graceForm.MaximizeBox = false;
+                // Windows does not bring a background process's window to the front; without
+                // TopMost the countdown opens behind the app that is about to close.
+                _graceForm.TopMost = true;
                 _graceHeader = new Label();
                 _graceHeader.Left = 12; _graceHeader.Top = 12; _graceHeader.Width = 420; _graceHeader.Height = 36;
                 _graceRows = new TableLayoutPanel();

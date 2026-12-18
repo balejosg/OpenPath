@@ -228,6 +228,18 @@ Describe "Classroom tray build and self-test" {
         $source.Contains('Blocked. Double-click the OpenPath icon to request it') | Should -BeTrue
     }
 
+    It "keeps the grace countdown and the request form above the student's apps" {
+        # Lab: a tray that had no recent input showed the countdown behind VS Code (Windows
+        # refuses foreground to background processes), so the student never saw it.
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $grace = [regex]::Match($source, '_graceForm = new Form\(\);[\s\S]*?_graceForm\.Show\(\);')
+        $grace.Success | Should -BeTrue
+        $grace.Value | Should -Match '_graceForm\.TopMost = true;'
+        $request = [regex]::Match($source, 'private void ShowRequestForm\(BlockInfo block\)[\s\S]*?form\.Show\(\);')
+        $request.Success | Should -BeTrue
+        $request.Value | Should -Match 'form\.TopMost = true;'
+    }
+
     It "hands AppLocker block events to the UI thread instead of touching the menu from the watcher" {
         $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
         $handler = [regex]::Match($source, 'EventRecordWritten \+= delegate[\s\S]*?watcher\.Enabled = true;')
