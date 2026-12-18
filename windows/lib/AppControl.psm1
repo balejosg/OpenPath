@@ -4087,5 +4087,9 @@ Export-ModuleMember -Function @(
     'Get-OpenPathRestrictedGroupSid',
     'Sync-OpenPathRestrictedGroup',
     'Remove-OpenPathRestrictedGroup',
-    'Get-OpenPathAppControlPendingRecovery'
+    'Get-OpenPathAppControlPendingRecovery',
+    # Re-exported from the nested AppControl.Transaction module so script
+    # sessions (watchdog grace backup) share the instance Set uses.
+    'Enter-OpenPathAppControlTransaction',
+    'Exit-OpenPathAppControlTransaction'
 )

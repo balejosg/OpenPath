@@ -2386,16 +2386,9 @@ function Invoke-OpenPathWatchdogAppGraceStage {
         if (-not (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue)) {
             return New-OpenPathWatchdogStageResult
         }
-        # AppControl.psm1 keeps the transaction module nested, so the watchdog
-        # script scope only sees the lock after importing it, as the AppGrace
-        # task script does. Without the lock the pass could race an approval
-        # being applied and close a program that was just allowed.
-        if (-not (Get-Command -Name 'Enter-OpenPathAppControlTransaction' -ErrorAction SilentlyContinue)) {
-            $transactionModule = Join-Path (Join-Path $OpenPathRoot 'lib') 'AppControl.Transaction.psm1'
-            if (Test-Path -LiteralPath $transactionModule -PathType Leaf) {
-                try { Import-Module $transactionModule -Global -ErrorAction Stop } catch { }
-            }
-        }
+        # AppControl.psm1 re-exports the lock of its nested transaction module.
+        # Without it the pass could race an approval being applied and close a
+        # program that was just allowed, so the backup waits for a later run.
         if (-not (Get-Command -Name 'Enter-OpenPathAppControlTransaction' -ErrorAction SilentlyContinue)) {
             Write-OpenPathLog 'Watchdog: classroom app grace backup skipped: AppControl lock helper unavailable' -Level WARN
             return New-OpenPathWatchdogStageResult
