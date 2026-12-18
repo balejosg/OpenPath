@@ -1272,6 +1272,173 @@ function Format-OpenPathFirefoxReleaseDiscoveryMessage {
     return "Firefox Release executable could not be discovered. Consulted candidates: $($details -join '; ')."
 }
 
+function Get-OpenPathFirefoxLocalUserProfileRoots {
+    <#
+    .SYNOPSIS
+    Returns each local user's Firefox profiles root directory when it exists.
+    #>
+    $roots = New-Object System.Collections.Generic.List[string]
+    $profileListKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+    try {
+        $profileKeys = @(Get-ChildItem -Path $profileListKey -ErrorAction Stop)
+    }
+    catch {
+        $profileKeys = @()
+    }
+
+    foreach ($profileKey in $profileKeys) {
+        try {
+            $profileImagePath = [string](Get-ItemProperty -Path $profileKey.PSPath -Name 'ProfileImagePath' -ErrorAction Stop).ProfileImagePath
+        }
+        catch {
+            continue
+        }
+        if (-not $profileImagePath) {
+            continue
+        }
+        $profilesRoot = Join-Path $profileImagePath 'AppData\Roaming\Mozilla\Firefox\Profiles'
+        if (Test-Path $profilesRoot) {
+            [void]$roots.Add($profilesRoot)
+        }
+    }
+
+    return @($roots.ToArray())
+}
+
+function Get-OpenPathFirefoxProfileLastUsedUtc {
+    <#
+    .SYNOPSIS
+    Returns the newest write time of a profile's usage markers, or null when neither exists.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ProfilePath
+    )
+
+    $latest = $null
+    foreach ($name in @('times.json', 'prefs.js')) {
+        $candidate = Join-Path $ProfilePath $name
+        if (-not (Test-Path $candidate)) {
+            continue
+        }
+        try {
+            $stamp = (Get-Item -LiteralPath $candidate -ErrorAction Stop).LastWriteTimeUtc
+        }
+        catch {
+            continue
+        }
+        if ($null -eq $latest -or $stamp -gt $latest) {
+            $latest = $stamp
+        }
+    }
+
+    return $latest
+}
+
+function Get-OpenPathFirefoxProfileExtensionWarning {
+    <#
+    .SYNOPSIS
+    Reports recently used local Firefox profiles that lack the managed extension.
+    .DESCRIPTION
+    Inspects each local user's Firefox profiles whose times.json or prefs.js was
+    modified within RecentDays. Emits the firefox_extension_missing_in_profile
+    reason code as a warning when any recently used profile lacks the extension.
+    Never changes the endpoint health status.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$ExtensionId = '',
+
+        [ValidateRange(1, 3650)]
+        [int]$RecentDays = 7,
+
+        [AllowNull()]
+        [object]$NowUtc = $null,
+
+        [AllowNull()]
+        [string[]]$ProfileRoots = $null
+    )
+
+    $resolvedExtensionId = ([string]$ExtensionId).Trim()
+    if (-not $resolvedExtensionId) {
+        try {
+            $policy = Get-OpenPathFirefoxManagedExtensionPolicy
+            if ($policy -and $policy.ExtensionId) {
+                $resolvedExtensionId = [string]$policy.ExtensionId
+            }
+        }
+        catch {
+            $resolvedExtensionId = ''
+        }
+    }
+    if (-not $resolvedExtensionId) {
+        $resolvedExtensionId = Get-OpenPathDefaultFirefoxExtensionId
+    }
+
+    $now = [DateTime]::UtcNow
+    if ($null -ne $NowUtc) {
+        try {
+            $now = ([datetime]$NowUtc).ToUniversalTime()
+        }
+        catch {
+            $now = [DateTime]::UtcNow
+        }
+    }
+    $threshold = $now.AddDays(-1 * $RecentDays)
+
+    $roots = @()
+    if ($PSBoundParameters.ContainsKey('ProfileRoots')) {
+        $roots = @($ProfileRoots | Where-Object { $_ })
+    }
+    else {
+        $roots = @(Get-OpenPathFirefoxLocalUserProfileRoots)
+    }
+
+    $recentProfiles = New-Object System.Collections.Generic.List[string]
+    $missingProfiles = New-Object System.Collections.Generic.List[string]
+    foreach ($root in $roots) {
+        if (-not (Test-Path $root)) {
+            continue
+        }
+        try {
+            $profileDirs = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction Stop)
+        }
+        catch {
+            continue
+        }
+        foreach ($profileDir in $profileDirs) {
+            $lastUsed = Get-OpenPathFirefoxProfileLastUsedUtc -ProfilePath $profileDir.FullName
+            if ($null -eq $lastUsed -or $lastUsed -lt $threshold) {
+                continue
+            }
+            [void]$recentProfiles.Add($profileDir.FullName)
+            $evidence = Get-OpenPathFirefoxProfileExtensionEvidence `
+                -ProfilePath $profileDir.FullName `
+                -ExtensionId $resolvedExtensionId
+            if (-not $evidence.ExtensionInstalled) {
+                [void]$missingProfiles.Add($profileDir.FullName)
+            }
+        }
+    }
+
+    $reasonCode = ''
+    $message = ''
+    if ($missingProfiles.Count -gt 0) {
+        $reasonCode = 'firefox_extension_missing_in_profile'
+        $missingSummary = @($missingProfiles.ToArray()) -join '; '
+        $message = "Firefox extension $resolvedExtensionId is missing from recently used profile(s): $missingSummary"
+    }
+
+    return [PSCustomObject]@{
+        ReasonCode = $reasonCode
+        ExtensionId = $resolvedExtensionId
+        RecentProfiles = @($recentProfiles.ToArray())
+        MissingProfiles = @($missingProfiles.ToArray())
+        Message = $message
+    }
+}
+
 function Get-OpenPathFirefoxProfileExtensionEvidence {
     <#
     .SYNOPSIS
@@ -1773,6 +1940,7 @@ Export-ModuleMember -Function @(
     'Get-OpenPathFirefoxReleaseMetadataPath',
     'Get-OpenPathFirefoxReleaseXpiPath',
     'Get-OpenPathFirefoxManagedExtensionPolicy',
+    'Get-OpenPathFirefoxProfileExtensionWarning',
     'Get-OpenPathFirefoxMachineExtensionSettings',
     'Set-OpenPathFirefoxMachineExtensionPolicy',
     'Test-OpenPathFirefoxMachineExtensionPolicy',

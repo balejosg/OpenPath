@@ -66,6 +66,7 @@ Initialize-OpenPathScriptSession `
     'Set-OpenPathStudentEgressFloor',
     'Get-OpenPathEgressFloorStudentProgramsFromConfig',
     'Sync-OpenPathFirefoxManagedExtensionPolicy',
+    'Get-OpenPathFirefoxProfileExtensionWarning',
     'Set-LocalDNS',
     'Start-AcrylicService',
     'Restart-AcrylicService',
@@ -185,6 +186,20 @@ $outcome = Invoke-OpenPathWatchdogDnsFailureModeEntry `
 # status above is left as computed.
 $appControlEnabled = [bool](Get-OpenPathAppControlIntent -Config $config).Required
 $outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome -AppControlEnabled $appControlEnabled)
+
+# A recently used Firefox profile without the managed extension is a warning
+# only: keep the computed status and actions untouched, add the reason code
+# for the health report and log it.
+try {
+    $firefoxProfileWarning = Get-OpenPathFirefoxProfileExtensionWarning
+    if ($firefoxProfileWarning -and $firefoxProfileWarning.ReasonCode -eq 'firefox_extension_missing_in_profile') {
+        $outcome.ReasonCodes = @(@($outcome.ReasonCodes) + $firefoxProfileWarning.ReasonCode | Select-Object -Unique)
+        Write-OpenPathLog "Watchdog: Firefox profile extension warning: $($firefoxProfileWarning.ReasonCode): $($firefoxProfileWarning.Message)" -Level WARN
+    }
+}
+catch {
+    Write-OpenPathLog "Watchdog: Firefox profile extension warning check failed: $_" -Level WARN
+}
 
 $runtimeHealth = Get-OpenPathRuntimeHealth
 try { Send-OpenPathAgentUpdateRecoveryReport -OpenPathRoot $OpenPathRoot | Out-Null } catch { }

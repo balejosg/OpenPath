@@ -101,6 +101,16 @@ Describe "Browser Module - Diagnostics" {
                     FailureReasons = @()
                 }
             } -ModuleName Browser.Diagnostics
+            Mock Get-OpenPathFirefoxProfileExtensionWarning {
+                [PSCustomObject]@{
+                    ReasonCode = 'firefox_extension_missing_in_profile'
+                    ExtensionId = 'openpath-block-monitor@openpath'
+                    RecentProfiles = @('C:\Users\alumno\AppData\Roaming\Mozilla\Firefox\Profiles\recent.default-release')
+                    MissingProfiles = @('C:\Users\alumno\AppData\Roaming\Mozilla\Firefox\Profiles\recent.default-release')
+                    Message = 'Firefox extension openpath-block-monitor@openpath is missing from recently used profiles.'
+                }
+            } -ModuleName Browser.Diagnostics
+            Mock Write-OpenPathLog { } -ModuleName Browser.Diagnostics
             Mock Test-Path { $global:OpenPathDoctorExistingPaths -contains [string]$Path } -ModuleName Browser.Diagnostics
 
             try {
@@ -119,6 +129,11 @@ Describe "Browser Module - Diagnostics" {
             $evidence.BrowserRequestReadiness.FactSummary | Should -Be "request_setup=ready; firefox_managed_extension=ready; firefox_machine_policy=ready; firefox_native_host=missing"
             $evidence.BrowserInventory.ApprovedBrowserSummary | Should -Be "Mozilla Firefox"
             $evidence.BrowserInventory.WebRenderingSurfaceSummary | Should -Be "Microsoft Edge WebView2"
+            $evidence.Firefox.ProfileExtensionWarningReasonCode | Should -Be "firefox_extension_missing_in_profile"
+            $evidence.Firefox.ProfileExtensionWarningSummary | Should -Match "missing from recently used profiles"
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.Diagnostics -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -match 'firefox_extension_missing_in_profile'
+            }
         }
 
         It "Renders structured evidence with existing operator-facing labels" {
@@ -142,7 +157,9 @@ Describe "Browser Module - Diagnostics" {
                         XpiBytes = 12345
                         XpiSha256 = "xpi-sha"
                         XpiAclSummary = "BUILTIN\Users:Read:Allow"
-                        ResolvedInstallUrl = "https://school.example/api/extensions/firefox/openpath.xpi"
+                        ResolvedInstallUrl = "file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension.xpi?openpath_version=2.0.0.779021904"
+                        ProfileExtensionWarningReasonCode = "firefox_extension_missing_in_profile"
+                        ProfileExtensionWarningSummary = "Firefox extension missing from recently used profiles."
                     }
                     NativeHost = [PSCustomObject]@{
                         ManifestPath = "C:\OpenPath\native-host\manifest.json"
@@ -200,9 +217,11 @@ Describe "Browser Module - Diagnostics" {
             $report | Should -Match "Browser request readiness facts: request_setup=ready; firefox_managed_extension=ready; firefox_machine_policy=ready; firefox_native_host=ready"
             $report | Should -Match "Approved managed browsers: Mozilla Firefox"
             $report | Should -Match "Unmanaged browsers detected: Brave"
-            $report | Should -Match "Resolved install_url: https://school.example/api/extensions/firefox/openpath.xpi"
+            $report | Should -Match "Resolved install_url: file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension\.xpi\?openpath_version=2\.0\.0\.779021904"
             $report | Should -Match "Machine Firefox policy: ready"
             $report | Should -Match "Policy JSON parse: ok"
+            $report | Should -Match "Firefox recent profile extension warning: firefox_extension_missing_in_profile"
+            $report | Should -Match "Firefox recent profile extension warning detail: Firefox extension missing from recently used profiles\."
         }
 
         It "Bounds scheduled task diagnostics so browser doctor cannot hang indefinitely" {

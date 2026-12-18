@@ -81,6 +81,27 @@ function Get-OpenPathBrowserDoctorReport {
     Browser.Diagnostics\Get-OpenPathBrowserDoctorReport
 }
 
+function Get-OpenPathFirefoxProfileExtensionWarning {
+    # delegates to the Firefox policy module; watchdog-visible warning for
+    # recently used profiles that lack the managed extension.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$ExtensionId = '',
+
+        [ValidateRange(1, 3650)]
+        [int]$RecentDays = 7,
+
+        [AllowNull()]
+        [object]$NowUtc = $null,
+
+        [AllowNull()]
+        [string[]]$ProfileRoots = $null
+    )
+
+    Browser.FirefoxPolicy\Get-OpenPathFirefoxProfileExtensionWarning @PSBoundParameters
+}
+
 function Get-OpenPathBrowserRequestReadiness {
     # delegates to the request readiness module to assess whether a browser request can proceed
     [CmdletBinding()]
@@ -613,6 +634,7 @@ function Set-AllBrowserPolicy {
 
 Export-ModuleMember -Function @(
     'Get-OpenPathBrowserDoctorReport',
+    'Get-OpenPathFirefoxProfileExtensionWarning',
     'Get-OpenPathBrowserRequestReadiness',
     'Get-OpenPathFirefoxReadinessFacts',
     'Get-OpenPathChromiumReadinessFacts',

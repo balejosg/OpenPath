@@ -2175,4 +2175,101 @@ Describe "Browser Module - Firefox Policy" {
             { [System.IO.File]::Open($xpiPath, 'Open', 'ReadWrite', 'None').Dispose() } | Should -Not -Throw
         }
     }
+
+    Context "Firefox recent profile extension warning" {
+        It "Warns when a recently used profile lacks the extension and skips abandoned ones" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $profilesRoot = Join-Path $TestDrive ('profiles-' + [Guid]::NewGuid().ToString('N'))
+            $recentMissing = Join-Path $profilesRoot 'recent-missing.default-release'
+            $recentInstalled = Join-Path $profilesRoot 'recent-installed.default-release'
+            $abandoned = Join-Path $profilesRoot 'abandoned.default-release'
+            foreach ($dir in @($profilesRoot, $recentMissing, $recentInstalled, $abandoned)) {
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            }
+            $recentTime = [DateTime]::UtcNow.AddDays(-1)
+            $abandonedTime = [DateTime]::UtcNow.AddDays(-10)
+            foreach ($entry in @(
+                    @{ Path = (Join-Path $recentMissing 'times.json'); Time = $recentTime },
+                    @{ Path = (Join-Path $recentInstalled 'prefs.js'); Time = $recentTime },
+                    @{ Path = (Join-Path $abandoned 'times.json'); Time = $abandonedTime }
+                )) {
+                Set-Content -Path $entry.Path -Value '{}' -Encoding ASCII
+                [System.IO.File]::SetLastWriteTimeUtc($entry.Path, $entry.Time)
+            }
+            Set-Content -Path (Join-Path $recentInstalled 'extensions.json') -Value (@{
+                    addons = @([ordered]@{
+                            id = $contract.extensionId
+                            active = $true
+                            userDisabled = $false
+                        })
+                } | ConvertTo-Json -Depth 5 -Compress) -Encoding ASCII
+
+            $warning = Get-OpenPathFirefoxProfileExtensionWarning `
+                -ProfileRoots @($profilesRoot) `
+                -ExtensionId $contract.extensionId `
+                -NowUtc ([DateTime]::UtcNow)
+
+            $warning.ReasonCode | Should -Be 'firefox_extension_missing_in_profile'
+            @($warning.MissingProfiles) | Should -Contain $recentMissing
+            @($warning.MissingProfiles) | Should -Not -Contain $recentInstalled
+            @($warning.MissingProfiles) | Should -Not -Contain $abandoned
+            @($warning.RecentProfiles) | Should -Contain $recentMissing
+            @($warning.RecentProfiles) | Should -Contain $recentInstalled
+            @($warning.RecentProfiles) | Should -Not -Contain $abandoned
+        }
+
+        It "Returns no warning when every recently used profile has the extension" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $profilesRoot = Join-Path $TestDrive ('profiles-installed-' + [Guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $profilesRoot 'installed.default-release'
+            New-Item -ItemType Directory -Path $profile -Force | Out-Null
+            $prefsPath = Join-Path $profile 'prefs.js'
+            Set-Content -Path $prefsPath -Value '{}' -Encoding ASCII
+            [System.IO.File]::SetLastWriteTimeUtc($prefsPath, [DateTime]::UtcNow.AddDays(-1))
+            Set-Content -Path (Join-Path $profile 'extensions.json') -Value (@{
+                    addons = @([ordered]@{
+                            id = $contract.extensionId
+                            active = $true
+                            userDisabled = $false
+                        })
+                } | ConvertTo-Json -Depth 5 -Compress) -Encoding ASCII
+
+            $warning = Get-OpenPathFirefoxProfileExtensionWarning `
+                -ProfileRoots @($profilesRoot) `
+                -ExtensionId $contract.extensionId `
+                -NowUtc ([DateTime]::UtcNow)
+
+            $warning.ReasonCode | Should -Be ''
+            @($warning.MissingProfiles).Count | Should -Be 0
+        }
+
+        It "Ignores profile directories without recent usage markers" {
+            $contract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+            $profilesRoot = Join-Path $TestDrive ('profiles-unused-' + [Guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $profilesRoot 'unused.default-release'
+            New-Item -ItemType Directory -Path $profile -Force | Out-Null
+
+            $warning = Get-OpenPathFirefoxProfileExtensionWarning `
+                -ProfileRoots @($profilesRoot) `
+                -ExtensionId $contract.extensionId `
+                -NowUtc ([DateTime]::UtcNow)
+
+            $warning.ReasonCode | Should -Be ''
+            @($warning.RecentProfiles).Count | Should -Be 0
+        }
+
+        It "Adds the profile warning reason code after the watchdog status is computed" {
+            $scriptPath = Join-Path $PSScriptRoot '..\scripts\Test-DNSHealth.ps1'
+            $content = Get-Content -LiteralPath $scriptPath -Raw
+
+            $mergeIndex = $content.IndexOf('$outcome.ReasonCodes = @(Get-OpenPathOutcomeReasonCodesWithPosture')
+            $warningIndex = $content.IndexOf('$firefoxProfileWarning = Get-OpenPathFirefoxProfileExtensionWarning')
+            $sendIndex = $content.IndexOf('Send-OpenPathHealthReport -Status $outcome.Status')
+
+            $warningIndex | Should -BeGreaterThan $mergeIndex
+            $sendIndex | Should -BeGreaterThan $warningIndex
+            $content | Should -Match 'firefox_extension_missing_in_profile'
+            $content | Should -Match 'Write-OpenPathLog .*Firefox profile extension warning'
+        }
+    }
 }

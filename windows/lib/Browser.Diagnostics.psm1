@@ -376,6 +376,38 @@ function Get-OpenPathBrowserDoctorEvidence {
     else {
         '(unresolved)'
     }
+    $firefoxProfileWarning = $null
+    try {
+        $warningExtensionId = if ($managedExtensionPolicy -and $managedExtensionPolicy.ExtensionId) {
+            [string]$managedExtensionPolicy.ExtensionId
+        }
+        else {
+            ''
+        }
+        $firefoxProfileWarning = Get-OpenPathFirefoxProfileExtensionWarning -ExtensionId $warningExtensionId
+        if ($firefoxProfileWarning -and $firefoxProfileWarning.ReasonCode) {
+            Write-OpenPathLog "Firefox profile extension warning: $($firefoxProfileWarning.ReasonCode): $($firefoxProfileWarning.Message)" -Level WARN
+        }
+    }
+    catch {
+        $firefoxProfileWarning = [PSCustomObject]@{
+            ReasonCode = ''
+            MissingProfiles = @()
+            Message = "error: $($_.Exception.Message)"
+        }
+    }
+    $firefoxProfileWarningReasonCode = if ($firefoxProfileWarning -and $firefoxProfileWarning.ReasonCode) {
+        [string]$firefoxProfileWarning.ReasonCode
+    }
+    else {
+        '(none)'
+    }
+    $firefoxProfileWarningSummary = if ($firefoxProfileWarning -and $firefoxProfileWarning.Message) {
+        [string]$firefoxProfileWarning.Message
+    }
+    else {
+        '(none)'
+    }
     $machineFirefoxPolicyApplied = Test-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $managedExtensionPolicy
     $machineFirefoxPolicy = if ($machineFirefoxPolicyApplied) { 'ready' } else { 'missing' }
     if ($managedExtensionPolicy -and $managedExtensionPolicy.ExtensionId) {
@@ -466,6 +498,8 @@ function Get-OpenPathBrowserDoctorEvidence {
             XpiSha256 = $xpiSha256
             XpiAclSummary = $aclSummary
             ResolvedInstallUrl = $resolvedInstallUrl
+            ProfileExtensionWarningReasonCode = $firefoxProfileWarningReasonCode
+            ProfileExtensionWarningSummary = $firefoxProfileWarningSummary
         }
         NativeHost = [PSCustomObject]@{
             ManifestPath = $nativeHostManifestPath
@@ -572,6 +606,8 @@ function ConvertTo-OpenPathBrowserDoctorReport {
         "Portable browser risk: $($Evidence.BrowserInventory.PortableBrowserRiskSummary)"
         "Web rendering surfaces: $($Evidence.BrowserInventory.WebRenderingSurfaceSummary)"
         "Resolved install_url: $($Evidence.Firefox.ResolvedInstallUrl)"
+        "Firefox recent profile extension warning: $($Evidence.Firefox.ProfileExtensionWarningReasonCode)"
+        "Firefox recent profile extension warning detail: $($Evidence.Firefox.ProfileExtensionWarningSummary)"
         "Machine Firefox policy: $($Evidence.MachineFirefoxPolicy.Status)"
         "Machine Firefox policy install_url: $($Evidence.MachineFirefoxPolicy.InstallUrl)"
         "Policy file path: $($Evidence.Policy.Path)"
