@@ -134,6 +134,13 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Get-OpenPathCapabilityStoragePath',
         'Set-OpenPathRuntimeDependencyReadAccess'
     )
+    # AppControl.Catalog.ps1 dot-sources the generated catalog data; promotion only
+    # covers a leaf's own functions, so the generated leaf is promoted explicitly.
+    Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.Catalog.Generated.ps1') `
+        -FunctionNames @(
+        'Get-OpenPathAppControlCatalogData'
+    )
     Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.Catalog.ps1') `
         -FunctionNames @(

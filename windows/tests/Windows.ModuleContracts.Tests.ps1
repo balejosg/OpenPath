@@ -822,6 +822,8 @@ $result = [ordered]@{
     V2Called = $false
     V1Result = $true
     V2Result = $true
+    ClassroomSelect = @()
+    ClassroomSelectError = ''
 }
 try {
     $lib = Join-Path $WindowsRoot 'lib'
@@ -893,12 +895,30 @@ try {
         $v2Result = [bool](Test-OpenPathAgentReleaseSignature -Manifest $v2Manifest)
         $v2Called = [bool]$script:ContractV2Called
 
+        # The client-config sync filters the classroom app list in this scope; the
+        # filter needs the generated catalog data that AppControl.Catalog.ps1 dot-sources.
+        $classroomSelect = @()
+        $classroomSelectError = ''
+        # Dropping a browser logs a warning; keep the log off the real machine paths.
+        Set-Item -Path 'Function:script:Write-OpenPathLog' -Value { param($Message, $Level) } -Force
+        try {
+            $classroomSelect = @(Select-OpenPathApprovableClassroomApplications -Applications @(
+                    [pscustomobject]@{ publisherName = 'O=EXAMPLE EDITOR LTD, L=CITY, C=US'; productName = 'EXAMPLE EDITOR' },
+                    [pscustomobject]@{ publisherName = 'O=GOOGLE LLC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US'; productName = 'GOOGLE CHROME' }
+                ) | ForEach-Object { [string]$_.productName })
+        }
+        catch {
+            $classroomSelectError = [string]$_
+        }
+
         return [pscustomobject]@{
             Missing  = @($missing)
             V1Called = $v1Called
             V2Called = $v2Called
             V1Result = $v1Result
             V2Result = $v2Result
+            ClassroomSelect = @($classroomSelect)
+            ClassroomSelectError = $classroomSelectError
         }
     } $leafSpec
 
@@ -907,6 +927,8 @@ try {
     $result.V2Called = [bool]$observed.V2Called
     $result.V1Result = [bool]$observed.V1Result
     $result.V2Result = [bool]$observed.V2Result
+    $result.ClassroomSelect = @($observed.ClassroomSelect | ForEach-Object { [string]$_ })
+    $result.ClassroomSelectError = [string]$observed.ClassroomSelectError
     $result.Ok = $true
 }
 catch {
@@ -1197,6 +1219,15 @@ Describe "Windows module contracts" {
                 Test-Path -LiteralPath $leafPath -PathType Leaf | Should -BeTrue
                 $functions = @(Get-OpenPathContractTopLevelFunctionNames -Path $leafPath)
                 $functions.Count | Should -BeGreaterThan 0 -Because "$leafName must define top-level functions"
+                # The promotion only sees the leaf's own functions; a file the leaf
+                # dot-sources at top level must reach module scope as well.
+                $leafContent = Get-Content -LiteralPath $leafPath -Raw
+                $nestedPattern = "(?m)^\.\s+\(Join-Path\s+\`$PSScriptRoot\s+'([^']+\.ps1)'\)"
+                foreach ($nestedMatch in @([regex]::Matches($leafContent, $nestedPattern))) {
+                    $nestedPath = Join-Path $script:InternalRoot $nestedMatch.Groups[1].Value
+                    Test-Path -LiteralPath $nestedPath -PathType Leaf | Should -BeTrue -Because "$leafName dot-sources $($nestedMatch.Groups[1].Value)"
+                    $functions += @(Get-OpenPathContractTopLevelFunctionNames -Path $nestedPath)
+                }
                 $leaves += [pscustomobject]@{
                     Name      = $leafName
                     Functions = @($functions)
@@ -1222,6 +1253,8 @@ Describe "Windows module contracts" {
             $result.V2Called | Should -BeTrue -Because 'the canary v2 bundle path must execute Get-OpenPathAgentReleaseBundleCanonicalText'
             $result.V1Result | Should -BeFalse -Because 'an invalid canary signature must be rejected'
             $result.V2Result | Should -BeFalse -Because 'an invalid canary bundle signature must be rejected'
+            $result.ClassroomSelectError | Should -BeNullOrEmpty -Because 'the classroom app filter must run in the update session'
+            @($result.ClassroomSelect) | Should -Be @('EXAMPLE EDITOR') -Because 'the update session keeps approvable apps and drops never-approvable browsers'
         }
     }
 
