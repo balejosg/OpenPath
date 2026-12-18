@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { buildLoadTestMessage, runLoadTestReport } from '../../scripts/report-load-test.mjs';
-import { readText } from './support.mjs';
+import {
+  assertNoYamlValueMatches,
+  getJob,
+  readWorkflow,
+  requireStep,
+} from './helpers/workflow-yaml.mjs';
 
 const RUN_URL = 'https://github.com/example/repo/actions/runs/1';
 
@@ -154,25 +159,28 @@ describe('load test Telegram report', () => {
 });
 
 describe('load test workflow', () => {
-  const workflow = readText('.github/workflows/perf-test.yml');
+  const workflow = readWorkflow('.github/workflows/perf-test.yml');
+  const loadTestJob = getJob(workflow, 'load-test', 'perf-test.yml');
 
   test('installs a pinned k6 verified by digest', () => {
-    assert.match(workflow, /K6_VERSION: v\d+\.\d+\.\d+/u);
-    assert.match(workflow, /K6_SHA256: [0-9a-f]{64}/u);
-    assert.match(workflow, /sha256sum --check/u);
-    assert.ok(!workflow.includes('dl.k6.io'), 'the k6 apt signing key rotates without notice');
+    const installStep = requireStep(loadTestJob, 'Install k6');
+    assert.match(String(installStep.env?.K6_VERSION ?? ''), /^v\d+\.\d+\.\d+$/u);
+    assert.match(String(installStep.env?.K6_SHA256 ?? ''), /^[0-9a-f]{64}$/u);
+    assert.ok(installStep.run.includes('sha256sum --check'));
+    assertNoYamlValueMatches(workflow, 'dl.k6.io', 'the k6 apt signing key rotates without notice');
   });
 
   test('a breached k6 threshold fails the step despite the tee pipe', () => {
-    assert.match(workflow, /set -o pipefail\n\s+mkdir -p perf-results\n\s+k6 run/u);
+    const runStep = requireStep(loadTestJob, 'Run k6 load test');
+    assert.match(runStep.run, /set -o pipefail\nmkdir -p perf-results\nk6 run /u);
   });
 
   test('reports after every run, including failed ones', () => {
-    const report = workflow.slice(workflow.indexOf('name: Report results to Telegram'));
+    const report = requireStep(loadTestJob, 'Report results to Telegram');
 
-    assert.match(report, /if: always\(\)/u);
-    assert.match(report, /LOAD_TEST_OUTCOME: \$\{\{ job\.status \}\}/u);
-    assert.match(report, /node scripts\/report-load-test\.mjs/u);
+    assert.equal(report.if, 'always()');
+    assert.equal(report.env?.LOAD_TEST_OUTCOME, '${{ job.status }}');
+    assert.equal(report.run, 'node scripts/report-load-test.mjs');
   });
 
   test('k6 exports the percentile the health threshold and report use', () => {

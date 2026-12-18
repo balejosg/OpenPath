@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
+import { getStepRuns, readWorkflow } from './helpers/workflow-yaml.mjs';
 import {
   DOCKER_MANIFEST_CASES,
   compareSemver,
@@ -377,11 +378,11 @@ describe('repository verification contract', () => {
     const aptSetup = readText('linux/scripts/build/apt-setup.sh');
     const aptBootstrap = readText('linux/scripts/build/apt-bootstrap.sh');
     const workflowContents = [
-      ['.github/workflows/ci.yml', readText('.github/workflows/ci.yml')],
-      ['.github/workflows/build-deb.yml', readText('.github/workflows/build-deb.yml')],
+      ['.github/workflows/ci.yml', readWorkflow('.github/workflows/ci.yml')],
+      ['.github/workflows/build-deb.yml', readWorkflow('.github/workflows/build-deb.yml')],
       [
         '.github/workflows/reusable-deb-publish.yml',
-        readText('.github/workflows/reusable-deb-publish.yml'),
+        readWorkflow('.github/workflows/reusable-deb-publish.yml'),
       ],
     ];
 
@@ -508,13 +509,16 @@ describe('repository verification contract', () => {
       );
     }
 
-    for (const [name, content] of workflowContents) {
+    for (const [name, workflow] of workflowContents) {
+      const runs = getStepRuns(workflow);
       assert.ok(
-        content.includes('. ./linux/lib/apt.sh && apt_install_with_retry'),
+        runs.some((run) => run.includes('. ./linux/lib/apt.sh && apt_install_with_retry')),
         `${name} should install Ubuntu packages through the shared APT helper`
       );
       assert.ok(
-        !content.includes('sudo apt-get update') && !content.includes('sudo apt-get install'),
+        !runs.some(
+          (run) => run.includes('sudo apt-get update') || run.includes('sudo apt-get install')
+        ),
         `${name} should not use raw sudo apt-get in CI`
       );
     }

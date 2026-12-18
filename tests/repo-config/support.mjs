@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -20,17 +19,6 @@ export function readJson(relativePath) {
 
 export function readText(relativePath) {
   return readFileSync(resolve(projectRoot, relativePath), 'utf8');
-}
-
-export function extractWorkflowJobBlock(workflowText, jobId) {
-  const jobPattern = new RegExp(
-    `(^  ${jobId}:\\n[\\s\\S]*?)(?=^  [a-z0-9-]+:\\n|(?![\\s\\S]))`,
-    'm'
-  );
-  const match = workflowText.match(jobPattern);
-
-  assert.ok(match, `workflow should define a ${jobId} job block`);
-  return match[1];
 }
 
 export function listStableReleaseTags() {

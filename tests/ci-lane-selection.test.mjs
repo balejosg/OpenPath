@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 
 import { CI_LANE_CATALOG, CI_PATH_GROUPS } from '../scripts/lib/ci-lane-catalog.mjs';
 import { selectCiLanes } from '../scripts/select-ci-lanes.mjs';
-import { extractWorkflowJobBlock, readText } from './repo-config/support.mjs';
+import { getJob, readWorkflow } from './repo-config/helpers/workflow-yaml.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const E2E_LANES = [
@@ -61,10 +61,13 @@ function ruleShapeErrors(rule) {
 }
 
 function declaredOutputs(workflow) {
-  const job = extractWorkflowJobBlock(readText(workflow.file), 'detect-relevant-changes');
-  const outputsMatch = job.match(/\n {4}outputs:\n([\s\S]*?)\n\n {4}steps:/);
-  assert.ok(outputsMatch, `${workflow.file} should declare job outputs before steps`);
-  return [...outputsMatch[1].matchAll(/^ {6}([a-z0-9_]+):/gm)].map((match) => match[1]);
+  const parsed = readWorkflow(workflow.file);
+  const job = getJob(parsed, 'detect-relevant-changes', workflow.file);
+  assert.ok(
+    job.outputs && typeof job.outputs === 'object' && Object.keys(job.outputs).length > 0,
+    `${workflow.file} should declare job outputs`
+  );
+  return Object.keys(job.outputs);
 }
 
 function workflowEntries() {

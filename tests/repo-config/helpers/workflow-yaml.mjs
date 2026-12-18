@@ -44,6 +44,16 @@ export function readAction(relativePath) {
 }
 
 /**
+ * Read and parse any non-workflow YAML file (for example docker-compose.yml)
+ * relative to the repository root.
+ * @param {string} relativePath
+ * @returns {Record<string, any>}
+ */
+export function readYamlFile(relativePath) {
+  return parseWorkflowYaml(readText(relativePath), relativePath);
+}
+
+/**
  * Normalize a workflow `on` trigger declaration into a plain object keyed by
  * event name.
  * @param {Record<string, any>} workflow

@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
+import {
+  assertNoYamlValueMatches,
+  assertStepOrder,
+  getJob,
+  getUsedActions,
+  readWorkflow,
+  requireStep,
+} from './helpers/workflow-yaml.mjs';
 import { projectRoot, readJson, readPackageJson, readText } from './support.mjs';
 import { selectWindowsStudentPolicySseGroupWithReason } from '../../scripts/select-windows-student-policy-sse-group.mjs';
 
@@ -827,7 +835,8 @@ describe('repository verification contract', () => {
     const browserProbe = readText('tests/e2e/ci/windows-browser-enforcement.ps1');
     const browserBoundaryCi = readText('tests/e2e/ci/run-windows-browser-boundary-ci.ps1');
     const browserBoundaryProbe = readText('tests/e2e/ci/BrowserBoundaryProbe.psm1');
-    const e2eWorkflow = readText('.github/workflows/e2e-tests.yml');
+    const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
+    const windowsStudentJob = getJob(e2eWorkflow, 'windows-student-policy', 'e2e-tests.yml');
     const contractMatrix = readText('docs/testing/student-policy-contract-matrix.md');
     const windowsReadme = readText('windows/README.md');
 
@@ -872,14 +881,39 @@ describe('repository verification contract', () => {
       'Windows student-policy pg_ctl arguments should preserve grouped values for Start-Process'
     );
 
-    assert.match(
-      e2eWorkflow,
-      /OPENPATH_KEEP_CLIENT_FOR_BROWSER_BOUNDARY: '1'[\s\S]*Run Windows browser boundary probes[\s\S]*run-windows-browser-boundary-ci\.ps1[\s\S]*Restore self-hosted Windows runner state/s,
-      'Windows student-policy CI should run browser-boundary probes after the student-policy flow and before runner restore'
+    const studentFlowStep = requireStep(windowsStudentJob, 'Run Windows student-policy flow');
+    const browserBoundaryStep = requireStep(
+      windowsStudentJob,
+      'Run Windows browser boundary probes'
     );
-    assert.match(
-      e2eWorkflow,
-      /path: tests\/e2e\/artifacts\/windows-student-policy/,
+    assert.equal(
+      studentFlowStep.env?.OPENPATH_KEEP_CLIENT_FOR_BROWSER_BOUNDARY,
+      '1',
+      'Windows student-policy flow should keep the installed client until browser-boundary CI runs'
+    );
+    assert.ok(
+      browserBoundaryStep.run.includes('run-windows-browser-boundary-ci.ps1'),
+      'Windows student-policy CI should run the browser-boundary probes script'
+    );
+    assertStepOrder(
+      windowsStudentJob,
+      'Run Windows student-policy flow',
+      'Run Windows browser boundary probes',
+      'Windows student-policy CI should run browser-boundary probes after the student-policy flow'
+    );
+    assertStepOrder(
+      windowsStudentJob,
+      'Run Windows browser boundary probes',
+      'Restore self-hosted Windows runner state',
+      'Windows student-policy CI should run browser-boundary probes before runner restore'
+    );
+    const diagnosticsUploadStep = requireStep(
+      windowsStudentJob,
+      'Upload Windows student-policy diagnostics'
+    );
+    assert.equal(
+      diagnosticsUploadStep.with?.path,
+      'tests/e2e/artifacts/windows-student-policy',
       'Windows student-policy artifacts should include browser-boundary diagnostics'
     );
 
@@ -1201,16 +1235,16 @@ describe('repository verification contract', () => {
   });
 
   test('Firefox approval-max removes the Google game student-policy SSE gate', () => {
-    const workflow = readText('.github/workflows/e2e-tests.yml');
+    const workflow = readWorkflow('.github/workflows/e2e-tests.yml');
     const selector = readText('scripts/select-windows-student-policy-sse-group.mjs');
     const seleniumEnv = readText('tests/selenium/student-policy-env.ts');
     const seleniumHarness = readText('tests/selenium/student-policy-harness.ts');
     const seleniumScenarios = readText('tests/selenium/student-policy-scenarios.ts');
     const windowsRunner = readText('tests/e2e/ci/run-windows-student-flow.ps1');
 
-    assert.doesNotMatch(
+    assertNoYamlValueMatches(
       workflow,
-      /student_policy_sse_group:[\s\S]*- google-game-blocking/,
+      'google-game-blocking',
       'manual Windows student-policy diagnostics should not expose the removed Firefox Google-game suite'
     );
     assert.doesNotMatch(
@@ -1333,7 +1367,7 @@ describe('repository verification contract', () => {
 
   test('Linux student policy image build uses buildx cache with a docker build fallback', () => {
     const linuxRunner = readText('tests/e2e/ci/run-linux-student-flow.sh');
-    const e2eWorkflow = readText('.github/workflows/e2e-tests.yml');
+    const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
 
     assert.match(
       linuxRunner,
@@ -1345,9 +1379,10 @@ describe('repository verification contract', () => {
       /docker build -f "\$_context_dir\/Dockerfile\.student" -t "\$IMAGE_TAG" "\$_context_dir"/,
       'Linux student-policy image build should keep a plain docker build fallback'
     );
-    assert.match(
-      e2eWorkflow,
-      /docker\/setup-buildx-action@v[0-9]+/,
+    assert.ok(
+      getUsedActions(e2eWorkflow).some((action) =>
+        /^docker\/setup-buildx-action@v[0-9]+$/u.test(action)
+      ),
       'E2E workflow should provision buildx before Linux student-policy Docker cache is used'
     );
   });
@@ -1476,7 +1511,8 @@ describe('repository verification contract', () => {
 
   test('Linux student policy runner surfaces the auto-allow boundary artifact', () => {
     const linuxRunner = readText('tests/e2e/ci/run-linux-student-flow.sh');
-    const e2eWorkflow = readText('.github/workflows/e2e-tests.yml');
+    const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
+    const linuxStudentJob = getJob(e2eWorkflow, 'linux-student-policy', 'e2e-tests.yml');
 
     assert.match(
       linuxRunner,
@@ -1488,9 +1524,10 @@ describe('repository verification contract', () => {
       /OPENPATH_STUDENT_ARTIFACTS_DIR/,
       'Linux student-policy runner should keep honoring an external artifact directory'
     );
-    assert.match(
-      e2eWorkflow,
-      /Upload Linux student-policy diagnostics[\s\S]*tests\/e2e\/artifacts\/linux-student-policy/,
+    const uploadStep = requireStep(linuxStudentJob, 'Upload Linux student-policy diagnostics');
+    assert.equal(
+      uploadStep.with?.path,
+      'tests/e2e/artifacts/linux-student-policy',
       'E2E workflow should upload the Linux student-policy artifact directory'
     );
   });

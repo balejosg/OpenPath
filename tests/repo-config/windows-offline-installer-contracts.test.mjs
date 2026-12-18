@@ -1,7 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getJob, getJobNeeds, readWorkflow } from './helpers/workflow-yaml.mjs';
+import {
+  assertNoYamlValueMatches,
+  assertStepOrder,
+  collectYamlScalars,
+  findStep,
+  getAllSteps,
+  getJob,
+  getJobNeeds,
+  getRunsOn,
+  getUsedActions,
+  readWorkflow,
+  readYamlFile,
+  requireStep,
+} from './helpers/workflow-yaml.mjs';
 import { readText } from './support.mjs';
+
+function serviceEnv(service, key) {
+  const environment = service?.environment;
+  if (Array.isArray(environment)) {
+    const prefix = `${key}=`;
+    const entry = environment.find(
+      (value) => typeof value === 'string' && value.startsWith(prefix)
+    );
+    return entry === undefined ? undefined : entry.slice(prefix.length);
+  }
+  if (environment && typeof environment === 'object') {
+    return environment[key];
+  }
+  return undefined;
+}
 
 function extractFunctionBody(text, functionName) {
   const pattern = new RegExp(`function ${functionName}\\s*\\{[\\s\\S]*?\\n\\}`, 'm');
@@ -351,8 +379,10 @@ test('Windows release evidence prepares the personalized NSIS executable for the
     'Windows executable evidence must not contain auth material'
   );
 
-  const workflow = readText('.github/workflows/release-scripts.yml');
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const templateJob = getJob(workflow, 'windows-offline-template', 'release-scripts.yml');
   const nsiSource = readText('windows/offline-installer/OpenPath-Windows-Setup.nsi');
+  const workflowScalars = collectYamlScalars(workflow).map((scalar) => scalar.value);
   for (const marker of [
     'Create personalized NSIS executable',
     'Validate personalized trailer with PowerShell',
@@ -360,59 +390,67 @@ test('Windows release evidence prepares the personalized NSIS executable for the
     'Upload exact HTTP-generated candidate',
     'run-windows-desktop-survival-suite.ps1',
   ]) {
-    assert.ok(workflow.includes(marker), `release workflow should include ${marker}`);
+    assert.ok(
+      workflowScalars.some((value) => value.includes(marker)),
+      `release workflow should include ${marker}`
+    );
   }
-  assert.doesNotMatch(
+  assertNoYamlValueMatches(
     workflow,
     /Execute the personalized NSIS executable E2E|Upload personalized NSIS E2E evidence/,
     'the hosted workflow must not execute the destructive installer lane or claim its evidence'
   );
-  assert.match(
-    workflow,
-    /name: Validate personalized trailer with PowerShell[\s\S]*Read-Trailer\.ps1/,
+  const trailerValidationStep = requireStep(
+    templateJob,
+    'Validate personalized trailer with PowerShell'
+  );
+  const personalizedBuildStep = requireStep(templateJob, 'Create personalized NSIS executable');
+  const prepareContrastStep = requireStep(templateJob, 'Prepare PolicyConverter contrast inputs');
+  assert.ok(
+    trailerValidationStep.run.includes('Read-Trailer.ps1'),
     'release workflow must validate the customized trailer with the canonical PowerShell reader before launching NSIS'
   );
-  const trailerValidationStart = workflow.indexOf(
-    'name: Validate personalized trailer with PowerShell'
-  );
-  const trailerValidationEnd = workflow.indexOf('name: Prepare PolicyConverter contrast inputs');
-  const trailerValidationBlock = workflow.slice(trailerValidationStart, trailerValidationEnd);
-  const personalizedBuildStart = workflow.indexOf('name: Create personalized NSIS executable');
-  assert.ok(
-    personalizedBuildStart >= 0 && personalizedBuildStart < trailerValidationStart,
+  assertStepOrder(
+    templateJob,
+    'Create personalized NSIS executable',
+    'Validate personalized trailer with PowerShell',
     'the personalized executable must be created before its PowerShell trailer validation'
   );
-  assert.match(
-    workflow.slice(personalizedBuildStart, trailerValidationStart),
-    /create-personalized-test-installer\.mjs/,
+  assert.ok(
+    templateJob.steps.indexOf(personalizedBuildStep) <
+      templateJob.steps.indexOf(prepareContrastStep)
+  );
+  assert.ok(
+    personalizedBuildStep.run.includes('create-personalized-test-installer.mjs'),
     'the release workflow must create the personalized executable in its own step'
   );
-  assert.match(
-    trailerValidationBlock,
-    /Test-Path -LiteralPath \$validationPath -PathType Leaf/,
+  assert.ok(
+    trailerValidationStep.run.includes('Test-Path -LiteralPath $validationPath -PathType Leaf'),
     'PowerShell trailer validation must use the output file because a script exit code is not a native process exit code'
   );
   assert.match(
-    trailerValidationBlock,
+    trailerValidationStep.run,
     /powershell\.exe[\s\S]*-File \$readerPath/,
     'preflight must exercise the same Windows PowerShell executable that NSIS launches'
   );
-  assert.doesNotMatch(
-    trailerValidationBlock,
-    /\$readerExitCode\s*=\s*\$LASTEXITCODE/,
+  assert.ok(
+    !/\$readerExitCode\s*=\s*\$LASTEXITCODE/u.test(trailerValidationStep.run),
     'PowerShell trailer validation must not treat the native-process exit code as the script result'
   );
 
-  assert.match(
-    workflow,
-    /script-file:\s*windows\/offline-installer\/OpenPath-Windows-Setup\.nsi/,
+  const compileNsisStep = requireStep(templateJob, 'Compile NSIS template');
+  assert.equal(
+    compileNsisStep.with?.['script-file'],
+    'windows/offline-installer/OpenPath-Windows-Setup.nsi',
     'the NSIS action must compile the repository offline-installer script explicitly'
   );
-  assert.doesNotMatch(
-    workflow,
-    /^\s+nsis-version:/m,
-    'the NSIS action must not use the unsupported nsis-version input'
-  );
+  for (const step of getAllSteps(workflow)) {
+    assert.equal(
+      Object.hasOwn(step?.with ?? {}, 'nsis-version'),
+      false,
+      'the NSIS action must not use the unsupported nsis-version input'
+    );
+  }
 
   assert.match(
     executableLane,
@@ -657,30 +695,42 @@ test('Windows personalized EXE evidence must traverse the real HTTP download con
     'API readiness failures must use bounded diagnostics from the private child logs'
   );
 
-  const workflow = readText('.github/workflows/release-scripts.yml');
-  const templateJobStart = workflow.indexOf('  windows-offline-template:');
-  const personalizedJobStart = workflow.indexOf('  windows-personalized-http-e2e:');
-  const releaseJobStart = workflow.indexOf('\n  release:', personalizedJobStart);
-  assert.ok(templateJobStart >= 0);
-  assert.ok(personalizedJobStart > templateJobStart);
-  assert.ok(releaseJobStart > personalizedJobStart);
-  const templateJob = workflow.slice(templateJobStart, personalizedJobStart);
-  const personalizedJob = workflow.slice(personalizedJobStart, releaseJobStart);
-  assert.doesNotMatch(
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const jobNames = Object.keys(workflow.jobs ?? {});
+  const templateJob = getJob(workflow, 'windows-offline-template', 'release-scripts.yml');
+  const personalizedJob = getJob(workflow, 'windows-personalized-http-e2e', 'release-scripts.yml');
+  const templateJobIndex = jobNames.indexOf('windows-offline-template');
+  const personalizedJobIndex = jobNames.indexOf('windows-personalized-http-e2e');
+  const releaseJobIndex = jobNames.indexOf('release');
+  assert.ok(templateJobIndex >= 0);
+  assert.ok(personalizedJobIndex > templateJobIndex);
+  assert.ok(releaseJobIndex > personalizedJobIndex);
+  assertNoYamlValueMatches(
     templateJob,
-    /Execute personalized HTTP download-to-EXE E2E/,
+    'Execute personalized HTTP download-to-EXE E2E',
     'the HTTP-to-EXE lane must not run after the policy-changing physical lane'
   );
-  assert.match(
-    personalizedJob,
-    /runs-on: windows-2025[\s\S]*needs: \[[^\]]*windows-offline-template[^\]]*\][\s\S]*actions\/download-artifact@v7[\s\S]*name: windows-offline-template/,
+  assert.deepEqual(getRunsOn(personalizedJob), ['windows-2025']);
+  assert.ok(getJobNeeds(personalizedJob).includes('windows-offline-template'));
+  assert.ok(getUsedActions(personalizedJob).includes('actions/download-artifact@v7'));
+  assert.ok(
+    findStep(
+      personalizedJob,
+      (step) =>
+        step?.uses === 'actions/download-artifact@v7' &&
+        step?.with?.name === 'windows-offline-template'
+    ),
     'the HTTP-to-EXE lane must use a fresh Windows runner and the pinned template artifact'
   );
+  const workflowScalars = collectYamlScalars(workflow).map((scalar) => scalar.value);
   for (const marker of [
     'Execute personalized HTTP download-to-EXE E2E',
     'Upload personalized HTTP-to-EXE E2E evidence',
   ]) {
-    assert.ok(workflow.includes(marker), `release workflow should include ${marker}`);
+    assert.ok(
+      workflowScalars.some((value) => value.includes(marker)),
+      `release workflow should include ${marker}`
+    );
   }
 });
 
@@ -1034,24 +1084,30 @@ test('NSIS stages trailer-reader dependencies before validating the trailer', ()
 });
 
 test('standalone Docker provisions the pinned template before exposing the API', () => {
-  const compose = readText('api/docker-compose.yml');
+  const compose = readYamlFile('api/docker-compose.yml');
+  const provision = compose.services?.['windows-offline-installer-provision'];
+  const api = compose.services?.api;
   const runtimeTemplateDir = '/app/var/windows-offline-installer/templates';
   const runtimeArtifactsDir = '/app/var/windows-offline-installer/artifacts';
 
-  assert.match(compose, /windows-offline-installer-provision:/);
-  assert.match(compose, /node dist\/scripts\/provision-windows-offline-installer\.js/);
-  assert.match(compose, /--verify-only/);
-  assert.match(compose, /service_completed_successfully/);
-  assert.match(
-    compose,
-    new RegExp(`OPENPATH_WINDOWS_OFFLINE_TEMPLATE_DIR=${runtimeTemplateDir.replaceAll('/', '\\/')}`)
+  assert.ok(provision && typeof provision === 'object', 'compose should define the provisioner');
+  assert.ok(api && typeof api === 'object', 'compose should define the api service');
+  const provisionCommand = Array.isArray(provision.command)
+    ? provision.command.join('\n')
+    : String(provision.command ?? '');
+  assert.ok(provisionCommand.includes('node dist/scripts/provision-windows-offline-installer.js'));
+  assert.ok(provisionCommand.includes('--verify-only'));
+  assert.equal(
+    api.depends_on?.['windows-offline-installer-provision']?.condition,
+    'service_completed_successfully'
   );
-  assert.match(
-    compose,
-    new RegExp(
-      `OPENPATH_WINDOWS_OFFLINE_ARTIFACTS_DIR=${runtimeArtifactsDir.replaceAll('/', '\\/')}`
-    )
-  );
+  for (const service of [provision, api]) {
+    assert.equal(serviceEnv(service, 'OPENPATH_WINDOWS_OFFLINE_TEMPLATE_DIR'), runtimeTemplateDir);
+    assert.equal(
+      serviceEnv(service, 'OPENPATH_WINDOWS_OFFLINE_ARTIFACTS_DIR'),
+      runtimeArtifactsDir
+    );
+  }
 
   for (const pin of [
     'OPENPATH_WINDOWS_OFFLINE_TEMPLATE_VERSION',
@@ -1059,18 +1115,40 @@ test('standalone Docker provisions the pinned template before exposing the API',
     'OPENPATH_WINDOWS_OFFLINE_TEMPLATE_SHA256',
     'OPENPATH_WINDOWS_OFFLINE_TEMPLATE_RELEASE_TAG',
   ]) {
-    assert.match(compose, new RegExp(`${pin}=\\$\\{${pin}:\\?`));
+    for (const service of [provision, api]) {
+      assert.ok(
+        String(serviceEnv(service, pin) ?? '').includes(`\${${pin}:?`),
+        `${pin} must be required for both provisioner and API`
+      );
+    }
   }
+  const retentionEntries = Object.values(compose.services ?? {}).flatMap((service) =>
+    Array.isArray(service?.environment)
+      ? service.environment.filter(
+          (entry) =>
+            entry ===
+            'OPENPATH_WINDOWS_OFFLINE_ARTIFACT_RETENTION_HOURS=${OPENPATH_WINDOWS_OFFLINE_ARTIFACT_RETENTION_HOURS:-24}'
+        )
+      : []
+  );
   assert.equal(
-    compose.match(
-      /OPENPATH_WINDOWS_OFFLINE_ARTIFACT_RETENTION_HOURS=\$\{OPENPATH_WINDOWS_OFFLINE_ARTIFACT_RETENTION_HOURS:-24\}/g
-    )?.length,
+    retentionEntries.length,
     2,
     'provisioner and API must receive the same bounded artifact retention setting'
   );
 
-  assert.match(compose, new RegExp(`windows_offline_installer_templates:${runtimeTemplateDir}:ro`));
-  assert.match(compose, new RegExp(`windows_offline_installer_artifacts:${runtimeArtifactsDir}`));
+  assert.ok(
+    provision.volumes?.includes(`windows_offline_installer_templates:${runtimeTemplateDir}`),
+    'the provisioner must mount the template volume read-write'
+  );
+  assert.ok(
+    api.volumes?.includes(`windows_offline_installer_templates:${runtimeTemplateDir}:ro`),
+    'the API must mount the template volume read-only'
+  );
+  assert.ok(
+    api.volumes?.includes(`windows_offline_installer_artifacts:${runtimeArtifactsDir}`),
+    'the API must mount the persistent artifact volume'
+  );
   const dockerfile = readText('api/Dockerfile');
   assert.match(
     dockerfile,
@@ -1082,18 +1160,19 @@ test('standalone Docker provisions the pinned template before exposing the API',
     /chmod 0700 \/app\/var\/windows-offline-installer\/artifacts/,
     'the artifact volume must be private to the runtime user'
   );
-  assert.match(
-    compose,
-    /PUBLIC_URL=\$\{PUBLIC_URL:\?PUBLIC_URL is required for public installer links\}/
+  assert.equal(
+    serviceEnv(api, 'PUBLIC_URL'),
+    '${PUBLIC_URL:?PUBLIC_URL is required for public installer links}'
   );
-  assert.match(
-    compose,
-    /127\.0\.0\.1:3000\/ready/,
+  const healthcheck = Array.isArray(api.healthcheck?.test)
+    ? api.healthcheck.test.join(' ')
+    : String(api.healthcheck?.test ?? '');
+  assert.ok(
+    healthcheck.includes('127.0.0.1:3000/ready'),
     'Docker must use the readiness endpoint rather than liveness'
   );
-  assert.doesNotMatch(
-    compose,
-    /healthcheck:[\s\S]*127\.0\.0\.1:3000\/health/,
+  assert.ok(
+    !healthcheck.includes('127.0.0.1:3000/health'),
     'Docker healthcheck must not classify liveness as readiness'
   );
 
@@ -1105,33 +1184,30 @@ test('standalone Docker provisions the pinned template before exposing the API',
 });
 
 test('release template workflow prepares signed Firefox artifacts through the canonical action', () => {
-  const workflow = readText('.github/workflows/release-scripts.yml');
-  const buildStep = workflow.indexOf('npm run build --workspace=@openpath/firefox-extension');
-  const prepareAction = workflow.indexOf(
-    'uses: ./.github/actions/prepare-firefox-release-artifacts'
-  );
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const templateJob = getJob(workflow, 'windows-offline-template', 'release-scripts.yml');
+  const buildStep = requireStep(templateJob, 'Build Firefox extension artifacts');
+  const prepareStep = requireStep(templateJob, 'Prepare AMO-signed Firefox release artifacts');
 
-  assert.ok(buildStep >= 0, 'template workflow must build the Firefox extension first');
   assert.ok(
-    prepareAction > buildStep,
+    buildStep.run.includes('npm run build --workspace=@openpath/firefox-extension'),
+    'template workflow must build the Firefox extension first'
+  );
+  assertStepOrder(
+    templateJob,
+    'Build Firefox extension artifacts',
+    'Prepare AMO-signed Firefox release artifacts',
     'template workflow must prepare signed artifacts after building the extension'
   );
-  assert.doesNotMatch(
+  assertNoYamlValueMatches(
     workflow,
-    /npm run build:firefox-release --workspace=@openpath\/firefox-extension/,
+    'npm run build:firefox-release --workspace=@openpath/firefox-extension',
     'template workflow must not run the signed-artifact bundler before AMO signing'
   );
-  assert.match(
-    workflow,
-    /web-ext-api-key:\s*\$\{\{ secrets\.WEB_EXT_API_KEY \}\}/,
-    'template workflow must pass the AMO API key through the canonical action'
-  );
-  assert.match(
-    workflow,
-    /web-ext-api-secret:\s*\$\{\{ secrets\.WEB_EXT_API_SECRET \}\}/,
-    'template workflow must pass the AMO API secret through the canonical action'
-  );
-  assert.doesNotMatch(
+  assert.equal(prepareStep.uses, './.github/actions/prepare-firefox-release-artifacts');
+  assert.equal(prepareStep.with?.['web-ext-api-key'], '${{ secrets.WEB_EXT_API_KEY }}');
+  assert.equal(prepareStep.with?.['web-ext-api-secret'], '${{ secrets.WEB_EXT_API_SECRET }}');
+  assertNoYamlValueMatches(
     workflow,
     /OPENPATH_CHROMIUM|build:chromium-managed/,
     'template workflow must not build a Chromium extension: OpenPath ships none'
@@ -1139,20 +1215,30 @@ test('release template workflow prepares signed Firefox artifacts through the ca
 });
 
 test('release workflow gates on a PolicyConverter contrast over identical payload bytes', () => {
-  const workflow = readText('.github/workflows/release-scripts.yml');
-  const parsedWorkflow = readWorkflow('.github/workflows/release-scripts.yml');
-  const contrastJob = getJob(parsedWorkflow, 'policy-converter-contrast', 'release-scripts.yml');
-  const validate = workflow.indexOf('Validate personalized trailer with PowerShell');
-  const diagnosticUpload = workflow.indexOf('Upload PolicyConverter contrast inputs');
-
-  assert.ok(validate >= 0 && diagnosticUpload > validate);
-  assert.match(workflow, /name: windows-policy-converter-contrast-inputs/);
-  assert.match(
-    workflow,
-    /contrast-artifact-id:.*steps\.contrast-input-upload\.outputs\.artifact-id/
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const templateJob = getJob(workflow, 'windows-offline-template', 'release-scripts.yml');
+  const contrastJob = getJob(workflow, 'policy-converter-contrast', 'release-scripts.yml');
+  const prepareStep = requireStep(templateJob, 'Prepare PolicyConverter contrast inputs');
+  const uploadStep = requireStep(templateJob, 'Upload PolicyConverter contrast inputs');
+  const contrastRunStep = requireStep(
+    contrastJob,
+    'Run PolicyConverter contrast in an independent guest'
   );
-  assert.match(workflow, /probePayloadSha256/);
-  assert.match(workflow, /executableSha256/);
+  const uploadEvidenceStep = requireStep(contrastJob, 'Upload PolicyConverter contrast evidence');
+
+  assertStepOrder(
+    templateJob,
+    'Validate personalized trailer with PowerShell',
+    'Upload PolicyConverter contrast inputs',
+    'contrast input upload must follow personalized trailer validation'
+  );
+  assert.equal(uploadStep.with?.name, 'windows-policy-converter-contrast-inputs');
+  assert.equal(
+    templateJob.outputs?.['contrast-artifact-id'],
+    '${{ steps.contrast-input-upload.outputs.artifact-id }}'
+  );
+  assert.ok(prepareStep.run.includes('probePayloadSha256'));
+  assert.ok(prepareStep.run.includes('executableSha256'));
   assert.deepEqual(
     getJobNeeds(contrastJob),
     ['resolve-release-reuse', 'windows-offline-template', 'windows-personalized-http-e2e'],
@@ -1162,16 +1248,17 @@ test('release workflow gates on a PolicyConverter contrast over identical payloa
     String(contrastJob.if ?? ''),
     /needs\.windows-offline-template\.result == 'success'[\s\S]*needs\.windows-personalized-http-e2e\.result == 'success'/
   );
-  assert.doesNotMatch(
-    String(contrastJob.if ?? ''),
-    /windows-desktop-survival/,
+  assert.ok(
+    !String(contrastJob.if ?? '').includes('windows-desktop-survival'),
     'contrast must run alongside desktop survival, not after it'
   );
-  assert.match(workflow, /matrix:[\s\S]*mode: \[Untouched, Started\]/);
-  assert.match(
-    workflow,
-    /-SuiteKind PolicyConverterContrast[\s\S]*-PolicyConverterMode '\$\{\{ matrix\.mode \}\}'/
+  assert.deepEqual(
+    contrastJob.strategy?.matrix?.mode,
+    ['Untouched', 'Started'],
+    'both contrast modes must run in the matrix'
   );
+  assert.ok(contrastRunStep.run.includes('-SuiteKind PolicyConverterContrast'));
+  assert.ok(contrastRunStep.run.includes("-PolicyConverterMode '${{ matrix.mode }}'"));
   assert.equal(
     contrastJob.strategy?.['fail-fast'],
     false,
@@ -1182,39 +1269,44 @@ test('release workflow gates on a PolicyConverter contrast over identical payloa
     false,
     'both contrast modes must run in parallel on independent hosted Windows VMs'
   );
-  assert.doesNotMatch(
-    workflow,
-    /continue-on-error:\s*true/,
-    'contrast failures must fail the matrix rather than being converted into diagnostic-only success'
-  );
-  assert.match(workflow, /run-windows-policy-converter-contrast\.ps1/);
-  assert.match(workflow, /Upload PolicyConverter contrast evidence[\s\S]*if: always\(\)/);
-  assert.match(workflow, /policy-converter-contrast-bundle:/);
+  for (const step of getAllSteps(workflow)) {
+    assert.notEqual(
+      step?.['continue-on-error'],
+      true,
+      'contrast failures must fail the matrix rather than being converted into diagnostic-only success'
+    );
+  }
+  for (const job of Object.values(workflow.jobs ?? {})) {
+    assert.notEqual(
+      job?.['continue-on-error'],
+      true,
+      'contrast failures must fail the matrix rather than being converted into diagnostic-only success'
+    );
+  }
+  assert.ok(contrastRunStep.run.includes('run-windows-policy-converter-contrast.ps1'));
+  assert.equal(uploadEvidenceStep.if, 'always()');
+  assert.ok(Object.hasOwn(workflow.jobs ?? {}, 'policy-converter-contrast-bundle'));
   assert.match(
+    String(uploadEvidenceStep.with?.name ?? ''),
+    /^windows-policy-converter-contrast-.+-evidence-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/
+  );
+  assert.notEqual(prepareStep['continue-on-error'], true);
+  assert.equal(uploadStep.if, "steps.contrast-inputs.outcome == 'success'");
+  assert.notEqual(uploadStep['continue-on-error'], true);
+  assert.equal(uploadStep.with?.['if-no-files-found'], 'error');
+  assertNoYamlValueMatches(
     workflow,
-    /windows-policy-converter-contrast-\*-evidence-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/
+    'Upload personalized NSIS E2E evidence',
+    'the release workflow must not claim personalized NSIS E2E evidence'
   );
-
-  const prepareBlock = workflow.slice(
-    workflow.indexOf('- name: Prepare PolicyConverter contrast inputs'),
-    workflow.indexOf('- name: Upload PolicyConverter contrast inputs')
-  );
-  const uploadBlock = workflow.slice(
-    workflow.indexOf('- name: Upload PolicyConverter contrast inputs'),
-    workflow.indexOf('- name: Upload template artifacts')
-  );
-  assert.doesNotMatch(prepareBlock, /continue-on-error: true/);
-  assert.match(uploadBlock, /if: steps\.contrast-inputs\.outcome == 'success'/);
-  assert.doesNotMatch(uploadBlock, /continue-on-error: true/);
-  assert.match(uploadBlock, /if-no-files-found: error/);
-  assert.doesNotMatch(workflow, /Upload personalized NSIS E2E evidence/);
 });
 
 test('canonical Windows release gate runs fail-closed for skipped jobs and missing EXE evidence', () => {
-  const workflow = readText('.github/workflows/release-scripts.yml');
-  const gate = workflow.slice(workflow.indexOf('  release-scripts-success:'));
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const gate = getJob(workflow, 'release-scripts-success', 'release-scripts.yml');
+  const gateRun = requireStep(gate, 'Require the complete canonical release chain').run;
 
-  assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
+  assert.equal(gate.if, '${{ always() }}');
   for (const job of [
     'windows-offline-template',
     'policy-converter-contrast',
@@ -1223,22 +1315,22 @@ test('canonical Windows release gate runs fail-closed for skipped jobs and missi
     'windows-desktop-survival',
     'release',
   ]) {
-    assert.match(gate, new RegExp(`needs\\.${job}\\.result \\}\\}" != "success"`));
+    assert.ok(
+      gateRun.includes(`needs.${job}.result }}" != "success"`),
+      `release gate must fail closed when ${job} is not successful`
+    );
   }
-  const evidenceUpload = workflow.slice(
-    workflow.indexOf('- name: Upload Windows Desktop Survival evidence'),
-    workflow.indexOf('  release:\n')
+  const desktopJob = getJob(workflow, 'windows-desktop-survival', 'release-scripts.yml');
+  const evidenceUpload = requireStep(desktopJob, 'Upload Windows Desktop Survival evidence');
+  assert.equal(evidenceUpload.with?.['if-no-files-found'], 'error');
+  const personalizedJob = getJob(workflow, 'windows-personalized-http-e2e', 'release-scripts.yml');
+  const candidateUpload = requireStep(personalizedJob, 'Upload exact HTTP-generated candidate');
+  assert.equal(candidateUpload.with?.['if-no-files-found'], 'error');
+  assertNoYamlValueMatches(
+    workflow,
+    'Upload personalized NSIS E2E evidence',
+    'the release workflow must not claim personalized NSIS E2E evidence'
   );
-  assert.match(evidenceUpload, /if-no-files-found: error/);
-  const candidateUpload = workflow.slice(
-    workflow.indexOf('- name: Upload exact HTTP-generated candidate'),
-    workflow.indexOf(
-      '  # ============================================',
-      workflow.indexOf('- name: Upload exact HTTP-generated candidate')
-    )
-  );
-  assert.match(candidateUpload, /if-no-files-found: error/);
-  assert.doesNotMatch(workflow, /Upload personalized NSIS E2E evidence/);
 });
 
 test('PolicyConverter contrast transports child paths through an encoded environment-bound command', () => {

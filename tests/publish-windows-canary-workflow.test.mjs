@@ -19,7 +19,19 @@ import {
   verifyPublicationBundleSignature,
   verifyPublicationSignature,
 } from '../scripts/build-windows-agent-release.mjs';
-import { extractWorkflowJobBlock, projectRoot, readText } from './repo-config/support.mjs';
+import {
+  collectYamlScalars,
+  assertNoYamlValueMatches,
+  getAllSteps,
+  getJob,
+  getJobNeeds,
+  getStepRuns,
+  getTriggers,
+  hasTrigger,
+  readWorkflow,
+  requireStep,
+} from './repo-config/helpers/workflow-yaml.mjs';
+import { projectRoot, readText } from './repo-config/support.mjs';
 
 function hasOpenssl() {
   try {
@@ -30,30 +42,11 @@ function hasOpenssl() {
   }
 }
 
-/** The literal `run: |` body of one named step inside a workflow job block. */
-function extractStepRunScript(jobBlock, stepName) {
-  const lines = jobBlock.split('\n');
-  const stepIndex = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
-  assert.ok(stepIndex >= 0, `step not found: ${stepName}`);
-  let runIndex = -1;
-  for (let index = stepIndex + 1; index < lines.length; index += 1) {
-    if (lines[index].trim().startsWith('- name:')) break;
-    if (/^\s+run: \|\s*$/.test(lines[index])) {
-      runIndex = index;
-      break;
-    }
-  }
-  assert.ok(runIndex > stepIndex, `run block not found for step: ${stepName}`);
-  const runIndent = lines[runIndex].search(/\S/);
-  const body = [];
-  for (const line of lines.slice(runIndex + 1)) {
-    if (line.trim() !== '' && line.search(/\S/) <= runIndent) break;
-    body.push(line);
-  }
-  const bodyIndent = Math.min(
-    ...body.filter((line) => line.trim() !== '').map((line) => line.search(/\S/))
-  );
-  return body.map((line) => line.slice(bodyIndent)).join('\n');
+/** The structured `run` script of one named step inside a parsed workflow job. */
+function extractStepRunScript(job, stepName) {
+  const step = requireStep(job, stepName);
+  assert.equal(typeof step.run, 'string', `run block not found for step: ${stepName}`);
+  return step.run;
 }
 
 function publicKeyXml(publicKey) {
@@ -90,30 +83,44 @@ const SCRIPT_PATH = 'scripts/build-windows-agent-release.mjs';
 
 describe('publish Windows canary workflow contract', () => {
   test('is manual dispatch only and requires an exact SHA', () => {
-    const workflow = readText(WORKFLOW_PATH);
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const triggers = getTriggers(workflow);
+    const shaInput = triggers.workflow_dispatch?.inputs?.sha ?? {};
 
-    assert.match(workflow, /^on:\n {2}workflow_dispatch:/m);
-    assert.doesNotMatch(workflow, /^ {2}push:/m);
-    assert.match(workflow, /inputs:\n {6}sha:\n/);
-    assert.match(workflow, /required: true/);
-    assert.match(workflow, /ref: \$\{\{ inputs\.sha \}\}/);
+    assert.equal(hasTrigger(workflow, 'workflow_dispatch'), true);
+    assert.equal(hasTrigger(workflow, 'push'), false);
+    assert.equal(shaInput.required, true);
+    assert.equal(shaInput.type, 'string');
+    const checkoutSteps = getAllSteps(workflow).filter((step) =>
+      step?.uses?.startsWith('actions/checkout@')
+    );
+    assert.ok(
+      checkoutSteps.length > 0 &&
+        checkoutSteps.every((step) => step.with?.ref === '${{ inputs.sha }}'),
+      'every checkout step must use the exact dispatched SHA'
+    );
   });
 
   test('publication depends on a successful Windows Pester run for that SHA', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const gate = extractWorkflowJobBlock(workflow, 'require-windows-pester');
-    const build = extractWorkflowJobBlock(workflow, 'build');
-    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const gate = getJob(workflow, 'require-windows-pester', WORKFLOW_PATH);
+    const build = getJob(workflow, 'build', WORKFLOW_PATH);
+    const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
+    const gateScript = extractStepRunScript(
+      gate,
+      'Require a successful Windows Pester run for the exact SHA'
+    );
 
-    assert.match(gate, /head_sha=\$\{TARGET_SHA\}/);
-    assert.match(gate, /conclusion == "success"/);
-    assert.match(gate, /Windows Agent Tests/);
-    assert.match(build, /needs: require-windows-pester/);
-    assert.match(publish, /needs: build/);
+    assert.ok(gateScript.includes('head_sha=${TARGET_SHA}'));
+    assert.ok(gateScript.includes('conclusion == "success"'));
+    assert.ok(gateScript.includes('Windows Agent Tests'));
+    assert.deepEqual(getJobNeeds(build), ['require-windows-pester']);
+    assert.deepEqual(getJobNeeds(publish), ['build']);
   });
 
   test('the Pester gate needs green CI and green runner shards for the exact SHA', () => {
-    const gate = extractWorkflowJobBlock(readText(WORKFLOW_PATH), 'require-windows-pester');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const gate = getJob(workflow, 'require-windows-pester', WORKFLOW_PATH);
     const script = extractStepRunScript(
       gate,
       'Require a successful Windows Pester run for the exact SHA'
@@ -210,27 +217,43 @@ describe('publish Windows canary workflow contract', () => {
   });
 
   test('the signing key is available only in the protected environment job', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const build = extractWorkflowJobBlock(workflow, 'build');
-    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const build = getJob(workflow, 'build', WORKFLOW_PATH);
+    const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
+    const publishScalars = collectYamlScalars(publish).map((scalar) => scalar.value);
+    const buildScalars = collectYamlScalars(build).map((scalar) => scalar.value);
+    const signStep = requireStep(publish, 'Sign the canonical release texts');
+    const publishStep = requireStep(publish, 'Publish the signed canary release');
 
-    assert.match(publish, /environment: windows-canary-release/);
-    assert.match(publish, /secrets\.OPENPATH_AGENT_RELEASE_SIGNING_KEY/);
-    assert.match(publish, /openssl dgst -sha256 -sign/);
-    assert.match(publish, /--publish-only/);
-    assert.match(publish, /secrets\.OPENPATH_AGENT_RELEASE_TOKEN/);
-    assert.doesNotMatch(build, /OPENPATH_AGENT_RELEASE_SIGNING_KEY/);
-    assert.doesNotMatch(build, /OPENPATH_AGENT_RELEASE_TOKEN/);
-    assert.equal((workflow.match(/secrets\.OPENPATH_AGENT_RELEASE_SIGNING_KEY/g) ?? []).length, 1);
+    assert.equal(publish.environment, 'windows-canary-release');
+    assert.equal(
+      signStep.env?.OPENPATH_AGENT_RELEASE_SIGNING_KEY,
+      '${{ secrets.OPENPATH_AGENT_RELEASE_SIGNING_KEY }}'
+    );
+    assert.ok(signStep.run.includes('openssl dgst -sha256 -sign'));
+    assert.equal(publishStep.run.includes('--publish-only'), true);
+    assert.equal(
+      publishStep.env?.OPENPATH_AGENT_RELEASE_TOKEN,
+      '${{ secrets.OPENPATH_AGENT_RELEASE_TOKEN }}'
+    );
+    assert.ok(!buildScalars.some((value) => value.includes('OPENPATH_AGENT_RELEASE_SIGNING_KEY')));
+    assert.ok(!buildScalars.some((value) => value.includes('OPENPATH_AGENT_RELEASE_TOKEN')));
+    assert.equal(
+      publishScalars.filter((value) => value.includes('secrets.OPENPATH_AGENT_RELEASE_SIGNING_KEY'))
+        .length,
+      1
+    );
   });
 
   test('builds the same file set the API serves and prints the build', () => {
-    const workflow = readText(WORKFLOW_PATH);
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const build = getJob(workflow, 'build', WORKFLOW_PATH);
+    const buildRuns = getStepRuns(build);
     const script = readText(SCRIPT_PATH);
 
     assert.ok(existsSync(`${projectRoot}/${SCRIPT_PATH}`));
-    assert.match(workflow, /build-windows-agent-release\.mjs/);
-    assert.match(workflow, /--out "\$RUNNER_TEMP\/canary-release"/);
+    assert.ok(buildRuns.some((run) => run.includes('build-windows-agent-release.mjs')));
+    assert.ok(buildRuns.some((run) => run.includes('--out "$RUNNER_TEMP/canary-release"')));
     assert.match(script, /buildWindowsAgentFileManifest/);
     assert.match(script, /openpath-agent-release-v1/);
     assert.match(script, /openpath-agent-release-v2/);
@@ -244,12 +267,16 @@ describe('publish Windows canary workflow contract', () => {
   });
 
   test('the workflow signs both the v1 and bundle canonical texts', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
+    const signStep = requireStep(publish, 'Sign the canonical release texts');
+    const publishStep = requireStep(publish, 'Publish the signed canary release');
 
-    assert.match(publish, /canonical-bundle\.txt/);
-    assert.match(publish, /canary-bundle-signature\.bin/);
-    assert.match(publish, /--bundle-signature-file "\$RUNNER_TEMP\/canary-bundle-signature\.bin"/);
+    assert.ok(signStep.run.includes('canonical-bundle.txt'));
+    assert.ok(signStep.run.includes('canary-bundle-signature.bin'));
+    assert.ok(
+      publishStep.run.includes('--bundle-signature-file "$RUNNER_TEMP/canary-bundle-signature.bin"')
+    );
   });
 
   // The workflow comes from the dispatch ref but the build script comes from
@@ -260,8 +287,8 @@ describe('publish Windows canary workflow contract', () => {
     'signs and passes the bundle signature only when the target SHA built a bundle',
     { skip: !hasOpenssl() },
     () => {
-      const workflow = readText(WORKFLOW_PATH);
-      const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+      const workflow = readWorkflow(WORKFLOW_PATH);
+      const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
       const signScript = extractStepRunScript(publish, 'Sign the canonical release texts');
       const publishScript = extractStepRunScript(
         publish,
@@ -335,8 +362,8 @@ describe('publish Windows canary workflow contract', () => {
   // canary slot latch rejects --if-none-active ("unknown argument"), which made
   // the 2026-12-10 canary publication of 7f4027b5 fail.
   test('passes --if-none-active only to a target script that knows it', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
     const template = extractStepRunScript(publish, 'Publish the signed canary release');
 
     const cases = [
@@ -395,15 +422,12 @@ describe('publish Windows canary workflow contract', () => {
   });
 
   test('the published signature is the raw openssl output, never base64 text', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const publish = extractWorkflowJobBlock(workflow, 'sign-and-publish');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const publish = getJob(workflow, 'sign-and-publish', WORKFLOW_PATH);
+    const commands = getStepRuns(publish).join('\n');
 
-    assert.match(publish, /-out "\$RUNNER_TEMP\/canary-signature\.bin"/);
-    assert.match(publish, /--signature-file "\$RUNNER_TEMP\/canary-signature\.bin"/);
-    const commands = publish
-      .split('\n')
-      .filter((line) => !line.trimStart().startsWith('#'))
-      .join('\n');
+    assert.ok(commands.includes('-out "$RUNNER_TEMP/canary-signature.bin"'));
+    assert.ok(commands.includes('--signature-file "$RUNNER_TEMP/canary-signature.bin"'));
     assert.doesNotMatch(commands, /\bbase64\b/);
     assert.doesNotMatch(commands, /\.b64\b/);
   });
@@ -498,14 +522,23 @@ describe('publish Windows canary workflow contract', () => {
   });
 
   test('the canary carries the signed Firefox release that stable ships', () => {
-    const workflow = readText(WORKFLOW_PATH);
-    const build = extractWorkflowJobBlock(workflow, 'build');
+    const workflow = readWorkflow(WORKFLOW_PATH);
+    const build = getJob(workflow, 'build', WORKFLOW_PATH);
+    const firefoxStep = requireStep(build, 'Restore the signed Firefox release for this SHA');
 
-    assert.match(build, /uses: \.\/\.github\/actions\/prepare-firefox-release-artifacts/);
-    assert.match(build, /sign-on-cache-miss: 'false'/);
-    assert.match(build, /require-signed-artifacts: 'true'/);
-    assert.doesNotMatch(build, /secrets\.WEB_EXT/);
-    assert.doesNotMatch(build, /chromium/i);
+    assert.equal(firefoxStep.uses, './.github/actions/prepare-firefox-release-artifacts');
+    assert.equal(firefoxStep.with?.['sign-on-cache-miss'], 'false');
+    assert.equal(firefoxStep.with?.['require-signed-artifacts'], 'true');
+    assertNoYamlValueMatches(
+      build,
+      'secrets.WEB_EXT',
+      'the build job must not reference the AMO signing secrets'
+    );
+    assertNoYamlValueMatches(
+      build,
+      /chromium/i,
+      'the build job must not build a Chromium extension'
+    );
 
     const complete = [
       { path: 'browser-extension/firefox-release/metadata.json' },

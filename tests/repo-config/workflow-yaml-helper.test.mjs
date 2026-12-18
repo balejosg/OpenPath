@@ -23,6 +23,7 @@ import {
   hasEnvKey,
   hasTrigger,
   parseWorkflowYaml,
+  readYamlFile,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
 
@@ -253,6 +254,18 @@ jobs:
     assert.throws(() =>
       assertStepOrder(reversedJob, 'Missing step', 'Second step', 'Missing step must fail')
     );
+  });
+
+  test('reads non-workflow YAML files through readYamlFile', () => {
+    const compose = readYamlFile('api/docker-compose.yml');
+
+    assert.equal(typeof compose.services, 'object');
+    assert.ok(compose.services.api, 'docker-compose.yml should expose the api service');
+    assert.ok(
+      compose.services['windows-offline-installer-provision'],
+      'docker-compose.yml should expose the provisioner service'
+    );
+    assert.equal(typeof compose.services, 'object');
   });
 
   test('supports composite actions via runs.steps', () => {

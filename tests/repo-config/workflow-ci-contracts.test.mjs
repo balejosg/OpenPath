@@ -664,6 +664,7 @@ test('required Windows CI runs Pester in an untracked child host without success
     '[[ "${{ needs.test-windows-hosted.result }}" == "cancelled" ]]',
     'ci.yml should not treat a cancelled Windows lane as a successful CI outcome'
   );
+  // @source-text-contract: deliberate(yaml-comment-doc)
   assert.ok(
     readText('.github/workflows/ci.yml').includes(
       'CI Success is the canonical required signal for this workflow. Each lane'
