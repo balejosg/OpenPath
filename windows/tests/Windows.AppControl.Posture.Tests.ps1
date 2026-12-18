@@ -740,6 +740,22 @@ Describe 'AppControl classroom state and effective intent' {
         @($intent.ClassroomApplications).Count | Should -Be 0
     }
 
+    It 'stays inactive when the operator disabled non-admin AppControl, even with a classroom list' {
+        $config = New-ClassroomIntentConfig -Mode 'Enforced' -ClassroomAppControl ([pscustomobject]@{
+                available = $true
+                approvedApplications = @((New-ApprovedApp))
+            })
+        $config | Add-Member -MemberType NoteProperty -Name enableNonAdminAppControl -Value $false
+
+        $intent = Get-OpenPathAppControlIntent -Config $config -ClassroomState ([pscustomobject]@{ DesiredState = 'free'; ListHash = 'h'; UpdatedAt = 'now' })
+
+        $intent.Required | Should -BeFalse
+        $intent.ClassroomFeatureActive | Should -BeFalse
+        $intent.ClassroomState | Should -Be 'none'
+        $intent.Mode | Should -Be 'Enforced'
+        @($intent.ClassroomApplications).Count | Should -Be 0
+    }
+
     It 'stays inactive in the strict profile even with a classroom list' {
         $intent = Get-OpenPathAppControlIntent -Config (New-ClassroomIntentConfig -Mode 'Enforced' -Profile 'StrictApplicationAllowlist' -ClassroomAppControl ([pscustomobject]@{
                     available = $true

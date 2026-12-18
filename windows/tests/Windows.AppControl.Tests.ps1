@@ -3471,6 +3471,68 @@ Describe "Effective classroom mode in apply" {
         }
     }
 
+    It 'applies and commits a classroom app with non-ASCII identity when Get-Content defaults to an ANSI code page' {
+        # Windows PowerShell 5.1 decodes a BOM-less file with the ANSI code page
+        # unless -Encoding is given. Forcing a single-byte default inside the
+        # module reproduces that on any host: an implicit read would turn the (R)
+        # sign into two characters and the intent hash would never match.
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $ansiLikeEncoding = if ($PSVersionTable.PSVersion.Major -ge 6) { 'Latin1' } else { 'Default' }
+            $previousDefaults = $script:PSDefaultParameterValues
+            $script:PSDefaultParameterValues = @{ 'Get-Content:Encoding' = $ansiLikeEncoding }
+            try {
+                $root = Join-Path $Root ('appcontrol-unicode-' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                $product = 'MICROSOFT' + [char]0x00AE + ' VISUAL STUDIO' + [char]0x00AE + ' CAF' + [char]0x00C9
+                $app = [pscustomobject]@{
+                    publisherName = 'O=CONSEJER' + [char]0x00CD + 'A DE EDUCACI' + [char]0x00D3 + 'N, C=ES'
+                    productName   = $product
+                }
+                $config = [pscustomobject][ordered]@{
+                    appControlProfile       = 'ManagedBrowserCompatibility'
+                    nonAdminAppControlMode  = 'Enforced'
+                    appControlCommitState   = 'pending'
+                    activeAppControlProfile = 'none'
+                    classroomAppControl     = [pscustomobject]@{
+                        available            = $true
+                        approvedApplications = @($app)
+                    }
+                }
+                [IO.File]::WriteAllText((Join-Path $root 'data/config.json'), ($config | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+                Write-OpenPathAppControlClassroomState -OpenPathRoot $root -DesiredState 'class' -ListHash (Get-OpenPathClassroomApplicationListHash -Applications @($app))
+
+                Mock Test-AdminPrivileges { $true }
+                Mock Test-OpenPathAppControlAvailable { $true }
+                Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+                Mock Get-AppLockerPolicy { '<AppLockerPolicy Version="1" />' }
+                Mock Set-AppLockerPolicy {}
+                Mock Set-OpenPathAppIdentityServiceAutomatic {}
+                Mock Start-Service {}
+                Mock Test-OpenPathAppIdentityServiceRunning { $true }
+                Mock Start-OpenPathAppLockerFilterDriver {}
+                Mock Invoke-OpenPathAppControlPolicyConverterActivation { [pscustomobject]@{ status='observed'; code='task-run-observed' } }
+                Mock Test-OpenPathNonAdminAppControlActive { $true }
+                Mock Write-OpenPathLog {}
+                Mock Sync-OpenPathRestrictedGroup { $true }
+
+                $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced `
+                    -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility `
+                    -ClassroomApplications @($app) -Confirm:$false
+
+                $result | Should -BeTrue
+                Should -Invoke Set-AppLockerPolicy -Times 1 -Exactly
+                $saved = [IO.File]::ReadAllText((Join-Path $root 'data/config.json'), [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+                $saved.appControlCommitState | Should -Be 'committed'
+                $saved.classroomAppControl.approvedApplications[0].productName | Should -BeExactly $product
+                $saved.classroomAppControl.approvedApplications[0].publisherName | Should -BeExactly $app.publisherName
+            }
+            finally {
+                $script:PSDefaultParameterValues = $previousDefaults
+            }
+        }
+    }
+
     It 'rejects requesting Enforced while the classroom state is free' {
         InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
             param($Root)

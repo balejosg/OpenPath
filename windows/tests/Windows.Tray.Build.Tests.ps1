@@ -176,6 +176,30 @@ Describe "Classroom tray build and self-test" {
         @($fixture.requestBody.allowedKeys) | Should -Contain 'sampleBinary'
     }
 
+    It "keeps the tray built-in never-approvable keys equal to the shared contract" {
+        . (Join-Path $script:InternalPath "AppControl.Catalog.ps1")
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $match = [regex]::Match($source, 'NeverApprovableKeys\s*=\s*new\s+string\[\]\s*\{(?<body>[^}]*)\}')
+        $match.Success | Should -BeTrue
+        $trayKeys = @([regex]::Matches($match.Groups['body'].Value, '"(?<key>[^"]*)"') | ForEach-Object { $_.Groups['key'].Value })
+        $contractKeys = @(Get-OpenPathNeverApprovableProductKeys)
+        $contractKeys.Count | Should -BeGreaterThan 3
+        ($trayKeys -join "`n") | Should -BeExactly ($contractKeys -join "`n")
+        $source.Contains('obj.GetArray("neverApprovableKeys")') | Should -BeTrue -Because 'the tray must also honour the keys the agent writes'
+        $fixture = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        @($fixture.classifications | Where-Object { $_.neverApprovableKeys -and $_.expected -eq 'never-approvable' }).Count | Should -Be 1
+    }
+
+    It "hands AppLocker block events to the UI thread instead of touching the menu from the watcher" {
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $handler = [regex]::Match($source, 'EventRecordWritten \+= delegate[\s\S]*?watcher\.Enabled = true;')
+        $handler.Success | Should -BeTrue
+        $handler.Value | Should -Match 'EnqueueBlockEvent\('
+        $handler.Value | Should -Not -Match 'HandleBlockEvent|RebuildMenu|ShowBalloonTip'
+        $tick = [regex]::Match($source, 'private void OnTimerTick\([\s\S]*?\n        \}')
+        $tick.Value | Should -Match 'DrainBlockEvents\(\)'
+    }
+
     It "runs the tray self-test fixture on Windows" -Skip:(-not $IsWindows) {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''

@@ -40,6 +40,19 @@ Describe 'AppControl catalog contract' {
         Test-OpenPathNeverApprovableProduct -ProductName 'MICROSOFT® WINDOWS® OPERATING SYSTEM' | Should -BeTrue
     }
 
+    It 'vetoes other browsers and remote or transfer tools, not their unrelated neighbours' {
+        foreach ($product in @('BRAVE BROWSER', 'Opera Internet Browser', 'OPERA GX', 'VIVALDI', 'TOR BROWSER',
+                'CHROMIUM', 'FIREFOX', 'MOZILLA FIREFOX', 'LIBREWOLF', 'WATERFOX', 'INTERNET EXPLORER',
+                'POWERSHELL', 'THE CURL EXECUTABLE', 'OPENSSH FOR WINDOWS', 'WINDOWS PACKAGE MANAGER',
+                'FILEZILLA', 'WINSCP', 'PUTTY SUITE')) {
+            Test-OpenPathNeverApprovableProduct -ProductName $product | Should -BeTrue -Because $product
+        }
+        foreach ($product in @('MICROSOFT EDGE WEBVIEW2', 'WINDOWS TERMINAL', 'VISUAL STUDIO CODE',
+                'POWERSHELL EXTENSION', 'GIT', 'PYTHON')) {
+            Test-OpenPathNeverApprovableProduct -ProductName $product | Should -BeFalse -Because $product
+        }
+    }
+
     It 'keeps Windows Terminal approvable with an interpreter warning' {
         Test-OpenPathNeverApprovableProduct -ProductName 'WINDOWS TERMINAL' | Should -BeFalse
         Test-OpenPathInterpreterWarningProduct -ProductName 'WINDOWS TERMINAL' | Should -BeTrue
@@ -56,6 +69,23 @@ Describe 'AppControl catalog contract' {
                 publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
                 productName   = 'VISUAL STUDIO CODE'
             }
+        )
+        $selected = @(Select-OpenPathApprovableClassroomApplications -Applications $applications)
+        $selected.Count | Should -Be 1
+        $selected[0].productName | Should -BeExactly 'VISUAL STUDIO CODE'
+    }
+
+    It 'drops entries the policy builder would refuse, keeping the valid ones' {
+        $publisher = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+        $applications = @(
+            [pscustomobject]@{ publisherName = $publisher; productName = 'VISUAL*STUDIO' },
+            [pscustomobject]@{ publisherName = $publisher; productName = 'CODE?' },
+            [pscustomobject]@{ publisherName = $publisher; productName = 'C:\\TOOLS\\CODE' },
+            [pscustomobject]@{ publisherName = $publisher; productName = 'TOOLS/CODE' },
+            [pscustomobject]@{ publisherName = $publisher; productName = "CODE$([char]0x0007)" },
+            [pscustomobject]@{ publisherName = "O=EVIL$([char]0x000A)CORP"; productName = 'EDITOR' },
+            [pscustomobject]@{ publisherName = 'CN=NO ORGANIZATION'; productName = 'EDITOR' },
+            [pscustomobject]@{ publisherName = $publisher; productName = 'VISUAL STUDIO CODE' }
         )
         $selected = @(Select-OpenPathApprovableClassroomApplications -Applications $applications)
         $selected.Count | Should -Be 1

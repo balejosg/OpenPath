@@ -68,6 +68,41 @@ describe('app-control catalog', () => {
     assert.equal(hasInterpreterWarning('WINDOWS TERMINAL'), true);
   });
 
+  it('vetoes other browsers and remote or transfer tools, not their unrelated neighbours', () => {
+    for (const product of [
+      'BRAVE BROWSER',
+      'Opera Internet Browser',
+      'OPERA GX',
+      'VIVALDI',
+      'TOR BROWSER',
+      'CHROMIUM',
+      'FIREFOX',
+      'MOZILLA FIREFOX',
+      'LIBREWOLF',
+      'WATERFOX',
+      'INTERNET EXPLORER',
+      'POWERSHELL',
+      'THE CURL EXECUTABLE',
+      'OPENSSH FOR WINDOWS',
+      'WINDOWS PACKAGE MANAGER',
+      'FILEZILLA',
+      'WINSCP',
+      'PUTTY SUITE',
+    ]) {
+      assert.equal(isNeverApprovableProduct(product), true, product);
+    }
+    for (const product of [
+      'MICROSOFT EDGE WEBVIEW2',
+      'WINDOWS TERMINAL',
+      'VISUAL STUDIO CODE',
+      'POWERSHELL EXTENSION',
+      'GIT',
+      'PYTHON',
+    ]) {
+      assert.equal(isNeverApprovableProduct(product), false, product);
+    }
+  });
+
   it('rejects the Windows operating-system product', () => {
     assert.equal(isNeverApprovableProduct('MICROSOFT® WINDOWS® OPERATING SYSTEM'), true);
   });

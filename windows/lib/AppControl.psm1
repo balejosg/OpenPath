@@ -3102,7 +3102,10 @@ function Get-OpenPathAppControlInstalledConfig {
     param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
     $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return $null }
-    try { return Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+    # config.json is UTF-8 without BOM and carries exact classroom app identities
+    # (for example the (R) sign); Windows PowerShell 5.1 would otherwise decode it
+    # with the ANSI code page and the intent hash would never match.
+    try { return Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
     catch { return $null }
 }
 

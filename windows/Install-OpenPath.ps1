@@ -1033,7 +1033,7 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'summary' -Action {
     if ($PSCmdlet.ShouldProcess("$OpenPathRoot\data\config.json", 'Finalize install state')) {
         $configPath = Join-Path $OpenPathRoot 'data\config.json'
         if (Test-Path -LiteralPath $configPath) {
-            $finalConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+            $finalConfig = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $finalConfig.installState = 'complete'
             Write-OpenPathAtomicJsonFile -Path $configPath -Data $finalConfig -Depth 10
         }

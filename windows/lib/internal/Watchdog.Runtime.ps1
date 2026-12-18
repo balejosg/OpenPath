@@ -2383,11 +2383,36 @@ function Invoke-OpenPathWatchdogAppGraceStage {
         if (-not $overdue) {
             return New-OpenPathWatchdogStageResult
         }
-        if (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue) {
+        if (-not (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue)) {
+            return New-OpenPathWatchdogStageResult
+        }
+        # AppControl.psm1 keeps the transaction module nested, so the watchdog
+        # script scope only sees the lock after importing it, as the AppGrace
+        # task script does. Without the lock the pass could race an approval
+        # being applied and close a program that was just allowed.
+        if (-not (Get-Command -Name 'Enter-OpenPathAppControlTransaction' -ErrorAction SilentlyContinue)) {
+            $transactionModule = Join-Path (Join-Path $OpenPathRoot 'lib') 'AppControl.Transaction.psm1'
+            if (Test-Path -LiteralPath $transactionModule -PathType Leaf) {
+                try { Import-Module $transactionModule -Global -ErrorAction Stop } catch { }
+            }
+        }
+        if (-not (Get-Command -Name 'Enter-OpenPathAppControlTransaction' -ErrorAction SilentlyContinue)) {
+            Write-OpenPathLog 'Watchdog: classroom app grace backup skipped: AppControl lock helper unavailable' -Level WARN
+            return New-OpenPathWatchdogStageResult
+        }
+        $graceLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -TimeoutMilliseconds 2000
+        if (-not $graceLock.Acquired) {
+            Write-OpenPathLog "Watchdog: classroom app grace backup deferred: AppControl lock busy ($($graceLock.ReasonCode))" -Level INFO
+            return New-OpenPathWatchdogStageResult
+        }
+        try {
             $null = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $OpenPathRoot -NowUtc $now)
             if (Get-Command -Name 'Update-OpenPathAppGraceTriggerFromLedger' -ErrorAction SilentlyContinue) {
                 try { Update-OpenPathAppGraceTriggerFromLedger -OpenPathRoot $OpenPathRoot | Out-Null } catch { }
             }
+        }
+        finally {
+            Exit-OpenPathAppControlTransaction -Lock $graceLock
         }
     }
     catch {

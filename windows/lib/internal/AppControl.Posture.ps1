@@ -151,7 +151,10 @@ function Get-OpenPathAppControlIntent {
         }
     }
 
-    $classroomFeatureActive = [bool]($profile -eq 'ManagedBrowserCompatibility' -and $classroomAvailable)
+    # The classroom list only refines a boundary the operator enabled: with
+    # enableNonAdminAppControl = false the PC stays without AppLocker even when
+    # the server sends appControl, and the strict profile ignores it entirely.
+    $classroomFeatureActive = [bool]($required -and $profile -eq 'ManagedBrowserCompatibility' -and $classroomAvailable)
     $classroomStateValue = 'none'
     $classroomApplications = @()
     $effectiveMode = $operatorMode

@@ -77,6 +77,23 @@
       "expected": "requestable"
     },
     {
+      "name": "Built-in veto covers other browsers",
+      "publisherName": "O=BRAVE SOFTWARE, INC., L=SAN FRANCISCO, S=CALIFORNIA, C=US",
+      "productName": "BRAVE BROWSER",
+      "state": "class",
+      "approved": false,
+      "expected": "never-approvable"
+    },
+    {
+      "name": "Agent-provided veto key applies",
+      "publisherName": "O=EXAMPLE, L=EXAMPLE, S=EXAMPLE, C=US",
+      "productName": "Example Remote Desktop",
+      "state": "class",
+      "approved": false,
+      "neverApprovableKeys": ["EXAMPLEREMOTEDESKTOP"],
+      "expected": "never-approvable"
+    },
+    {
       "name": "Free state ignored",
       "publisherName": "O=EXAMPLE, L=EXAMPLE, S=EXAMPLE, C=US",
       "productName": "WINDOWS NOTEPAD",

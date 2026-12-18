@@ -155,6 +155,14 @@ function Set-OpenPathAppGraceLedgerAcl {
     }
 }
 
+function Get-OpenPathAppGraceDirectorySddl {
+    # SYSTEM and Administrators only. Users get a non-inherited traverse right
+    # (FILE_TRAVERSE | SYNCHRONIZE) so a student can open the own <SID>.json by
+    # full path, but cannot list which SIDs have a file, and new files never
+    # inherit Users read before Set-OpenPathStudentGraceFileAcl narrows them.
+    return 'O:SYG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x100020;;;BU)'
+}
+
 function Set-OpenPathAppGraceDirectoryAcl {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -163,12 +171,12 @@ function Set-OpenPathAppGraceDirectoryAcl {
     if (-not $runningOnWindows) { return }
     try {
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
-        $acl.SetSecurityDescriptorSddlForm('O:SYG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;S-1-5-32-545)')
+        $acl.SetSecurityDescriptorSddlForm((Get-OpenPathAppGraceDirectorySddl))
         Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
     }
     catch {
-        if (Get-Command -Name 'Set-OpenPathCapabilityStorageAcl' -ErrorAction SilentlyContinue) {
-            try { Set-OpenPathCapabilityStorageAcl -Path $Path -Profile 'StudentStateRead' } catch { }
+        if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Failed to restrict AppControl grace directory ACL: $_" -Level WARN
         }
     }
 }
@@ -266,7 +274,8 @@ function Get-OpenPathAppGraceContext {
                     $applications = @($classroom.approvedApplications)
                 }
             }
-            $featureActive = [bool]($profile -eq 'ManagedBrowserCompatibility' -and $available)
+            $required = -not ($config.PSObject.Properties['enableNonAdminAppControl'] -and -not [bool]$config.enableNonAdminAppControl)
+            $featureActive = [bool]($required -and $profile -eq 'ManagedBrowserCompatibility' -and $available)
         }
     }
 
@@ -376,9 +385,6 @@ function Write-OpenPathAppGraceUserFiles {
         New-Item -ItemType Directory -Path $graceRoot -Force | Out-Null
     }
     Set-OpenPathAppGraceDirectoryAcl -Path $graceRoot
-    if (Get-Command -Name 'Set-OpenPathCapabilityStorageAcl' -ErrorAction SilentlyContinue) {
-        try { Set-OpenPathCapabilityStorageAcl -Path $graceRoot -Profile 'StudentStateRead' } catch { }
-    }
 
     $sids = @()
     $bySid = @{}

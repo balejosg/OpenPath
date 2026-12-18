@@ -203,6 +203,24 @@ Describe "AppControl classroom app grace" {
     }
 
 
+    It "keeps the grace directory private: no Users listing, no inherited Users read" {
+        $sddl = Get-OpenPathAppGraceDirectorySddl
+        $sddl | Should -Match '^O:SYG:BAD:P'
+        $sddl | Should -Match '\(A;OICI;FA;;;SY\)'
+        $sddl | Should -Match '\(A;OICI;FA;;;BA\)'
+        $userAces = @([regex]::Matches($sddl, '\(A;[^;]*;[^;]*;;;(BU|S-1-5-32-545)\)') | ForEach-Object { $_.Value })
+        $userAces | Should -Be @('(A;;0x100020;;;BU)')
+
+        $script:StorageAclProfiles = [System.Collections.Generic.List[string]]::new()
+        Mock Set-OpenPathCapabilityStorageAcl { param($Path, $Profile) $script:StorageAclProfiles.Add([string]$Profile) }
+        Write-OpenPathAppGraceUserFiles -OpenPathRoot $script:Root -Entries @([pscustomobject]@{
+                userSid = $script:Student1; imagePath = 'C:\Apps\Tool.exe'; productName = 'TOOL'
+                publisherName = 'O=EXAMPLE, C=US'; requestable = $true; deadlineUtc = '2026-12-18T10:02:00Z'
+            })
+        @($script:StorageAclProfiles) | Should -Not -Contain 'StudentStateRead'
+        @($script:AclCalls | Where-Object { $_.UserSid -eq $script:Student1 }).Count | Should -BeGreaterThan 0
+    }
+
     It "records a disallowed student process with a 120 second deadline and a path-free per-user file" {
         $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $script:CimProcesses = @(
@@ -519,12 +537,35 @@ Describe "AppControl classroom app grace" {
             [System.IO.File]::WriteAllText($ledgerPath, ($ledger | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
         }
 
+        if (-not (Get-Command Enter-OpenPathAppControlTransaction -ErrorAction SilentlyContinue)) {
+            function global:Enter-OpenPathAppControlTransaction { param($OpenPathRoot, $TimeoutMilliseconds) }
+        }
+        if (-not (Get-Command Exit-OpenPathAppControlTransaction -ErrorAction SilentlyContinue)) {
+            function global:Exit-OpenPathAppControlTransaction { param($Lock) }
+        }
+        $script:LockAcquired = $true
+        $script:LockEnters = 0
+        $script:LockExits = 0
+        Mock Enter-OpenPathAppControlTransaction {
+            $script:LockEnters++
+            [pscustomobject]@{ Acquired = $script:LockAcquired; ReasonCode = $(if ($script:LockAcquired) { $null } else { 'appcontrol_transaction_busy' }) }
+        }
+        Mock Exit-OpenPathAppControlTransaction { $script:LockExits++ }
+
         & $makeLedger ($now.AddSeconds(-30))
         $null = Invoke-OpenPathWatchdogAppGraceStage -OpenPathRoot $script:Root -NowUtc $now
         $script:EnforcementCalls | Should -Be 0
+        $script:LockEnters | Should -Be 0
 
         & $makeLedger ($now.AddSeconds(-120))
         $null = Invoke-OpenPathWatchdogAppGraceStage -OpenPathRoot $script:Root -NowUtc $now
         $script:EnforcementCalls | Should -Be 1
+        $script:LockEnters | Should -Be 1
+        $script:LockExits | Should -Be 1
+
+        $script:LockAcquired = $false
+        $null = Invoke-OpenPathWatchdogAppGraceStage -OpenPathRoot $script:Root -NowUtc $now
+        $script:EnforcementCalls | Should -Be 1 -Because 'a busy AppControl lock defers the backup to the next watchdog run'
+        $script:LockExits | Should -Be 1
     }
 }

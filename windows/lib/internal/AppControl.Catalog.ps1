@@ -137,10 +137,16 @@ function Select-OpenPathApprovableClassroomApplications {
         }
         $publisherName = if ($application.PSObject.Properties['publisherName']) { [string]$application.publisherName } else { '' }
         $productName = if ($application.PSObject.Properties['productName']) { [string]$application.productName } else { '' }
+        # Same identity rules as the policy builder: an entry it would refuse must be
+        # dropped here, or one bad row would block every apply of the classroom list.
         if ([string]::IsNullOrWhiteSpace($publisherName) -or
             [string]::IsNullOrWhiteSpace($productName) -or
             $publisherName -eq '-' -or
             $productName -eq '-' -or
+            $publisherName -match '[*?\\/]' -or
+            $productName -match '[*?\\/]' -or
+            $publisherName -match '[\x00-\x1F]' -or
+            $productName -match '[\x00-\x1F]' -or
             $publisherName -notmatch '(?:^|,\s*)O=') {
             if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
                 Write-OpenPathLog "Discarding classroom application with invalid identity: publisher='$publisherName' product='$productName'" -Level WARN

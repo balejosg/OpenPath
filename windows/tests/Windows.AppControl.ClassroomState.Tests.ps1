@@ -82,6 +82,22 @@ Describe 'Classroom AppControl reconcile and public state' {
         $script:setCalls | Should -Be 0
     }
 
+    It 'never applies AppLocker when the operator disabled non-admin AppControl' {
+        $script:setCalls = 0
+        Mock Set-OpenPathNonAdminAppControl { $script:setCalls++; return $true }
+        $config = $script:Config | Select-Object *
+        $config | Add-Member -MemberType NoteProperty -Name enableNonAdminAppControl -Value $false -Force
+
+        $result = Invoke-OpenPathClassroomAppControlReconcile `
+            -Config $config -WhitelistPath $script:WhitelistPath `
+            -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+
+        $result.Changed | Should -BeFalse
+        $result.Applied | Should -BeFalse
+        $script:setCalls | Should -Be 0
+        Read-OpenPathAppControlClassroomState -OpenPathRoot $script:Root | Should -BeNullOrEmpty
+    }
+
     It 'keeps class when the stale fail-safe is active even with a disabled whitelist' {
         Set-Content -LiteralPath $script:WhitelistPath -Value '#DESACTIVADO' -Encoding UTF8
         Set-Content -LiteralPath $script:StalePath -Value '{"enteredAt":"2026-12-18T00:00:00Z"}' -Encoding UTF8

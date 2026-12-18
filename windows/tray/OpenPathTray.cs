@@ -410,6 +410,9 @@ namespace OpenPathTray
         public string State = "unavailable";
         public string RestrictedGroupSid = "";
         public List<AppRef> ApprovedApplications = new List<AppRef>();
+        // Normalized keys written by the agent from the shared catalog contract.
+        // They are added to the built-in fallback, never substituted for it.
+        public List<string> NeverApprovableKeys = new List<string>();
 
         public bool IsApproved(string publisherName, string productName)
         {
@@ -443,6 +446,12 @@ namespace OpenPathTray
         public string Status = "pending";
     }
 
+    internal sealed class PendingBlockEvent
+    {
+        public string Xml = "";
+        public string UserSid = "";
+    }
+
     internal sealed class SubmitResult
     {
         public bool Success = false;
@@ -454,11 +463,42 @@ namespace OpenPathTray
 
     internal static class TrayLogic
     {
+        // Fallback copy of shared/contracts/app-control-catalog.contract.json
+        // neverApprovableProducts, normalized. Windows.Tray.Build.Tests.ps1 fails
+        // when it drifts from the contract.
         public static readonly string[] NeverApprovableKeys = new string[]
         {
             "GOOGLECHROME",
             "MICROSOFTEDGE",
-            "MICROSOFTWINDOWSOPERATINGSYSTEM"
+            "MICROSOFTWINDOWSOPERATINGSYSTEM",
+            "BRAVEBROWSER",
+            "BRAVE",
+            "OPERAINTERNETBROWSER",
+            "OPERA",
+            "OPERAGX",
+            "OPERAGXINTERNETBROWSER",
+            "VIVALDI",
+            "TORBROWSER",
+            "CHROMIUM",
+            "FLOORP",
+            "INTERNETEXPLORER",
+            "FIREFOX",
+            "MOZILLAFIREFOX",
+            "FIREFOXDEVELOPEREDITION",
+            "FIREFOXNIGHTLY",
+            "LIBREWOLF",
+            "WATERFOX",
+            "PALEMOON",
+            "POWERSHELL",
+            "THECURLEXECUTABLE",
+            "CURL",
+            "OPENSSHFORWINDOWS",
+            "OPENSSH",
+            "WINDOWSPACKAGEMANAGER",
+            "FILEZILLA",
+            "WINSCP",
+            "PUTTYSUITE",
+            "PUTTY"
         };
 
         public static readonly string[] AllowedRequestKeys = new string[]
@@ -504,11 +544,23 @@ namespace OpenPathTray
 
         public static bool IsNeverApprovable(string productName)
         {
+            return IsNeverApprovable(productName, null);
+        }
+
+        public static bool IsNeverApprovable(string productName, List<string> extraKeys)
+        {
             if (string.IsNullOrWhiteSpace(productName)) { return false; }
             string key = NormalizeKey(productName);
             for (int i = 0; i < NeverApprovableKeys.Length; i++)
             {
                 if (string.Equals(key, NeverApprovableKeys[i], StringComparison.Ordinal)) { return true; }
+            }
+            if (extraKeys != null)
+            {
+                for (int i = 0; i < extraKeys.Count; i++)
+                {
+                    if (string.Equals(key, extraKeys[i], StringComparison.Ordinal)) { return true; }
+                }
             }
             return false;
         }
@@ -582,7 +634,7 @@ namespace OpenPathTray
         {
             if (info == null) { return "free-state"; }
             if (info.Unsigned) { return "unsigned"; }
-            if (IsNeverApprovable(info.ProductName)) { return "never-approvable"; }
+            if (IsNeverApprovable(info.ProductName, state == null ? null : state.NeverApprovableKeys)) { return "never-approvable"; }
             if (state != null && state.IsApproved(info.PublisherName, info.ProductName))
             {
                 return "approved-but-path-denied";
@@ -791,6 +843,15 @@ namespace OpenPathTray
                                 state.ApprovedApplications.Add(approved);
                             }
                         }
+                        List<object> neverKeyList = entry.GetArray("neverApprovableKeys");
+                        if (neverKeyList != null)
+                        {
+                            foreach (object neverKeyItem in neverKeyList)
+                            {
+                                string neverKey = neverKeyItem as string;
+                                if (!string.IsNullOrEmpty(neverKey)) { state.NeverApprovableKeys.Add(neverKey); }
+                            }
+                        }
                         string expected = GetFirstString(entry, new string[] { "expected", "classification", "expectedClassification" }, "");
                         string observed = TrayLogic.Classify(info, state);
                         if (!string.Equals(observed, expected, StringComparison.Ordinal))
@@ -891,6 +952,15 @@ namespace OpenPathTray
                         reference.PublisherName = app.GetString("publisherName", "");
                         reference.ProductName = app.GetString("productName", "");
                         state.ApprovedApplications.Add(reference);
+                    }
+                }
+                List<object> neverKeys = obj.GetArray("neverApprovableKeys");
+                if (neverKeys != null)
+                {
+                    foreach (object item in neverKeys)
+                    {
+                        string neverKey = item as string;
+                        if (!string.IsNullOrEmpty(neverKey)) { state.NeverApprovableKeys.Add(neverKey); }
                     }
                 }
             }
@@ -1165,6 +1235,12 @@ namespace OpenPathTray
         private readonly ContextMenuStrip _menu;
         private readonly System.Windows.Forms.Timer _timer;
         private EventLogWatcher _watcher;
+        // EventLogWatcher raises EventRecordWritten on a thread-pool thread; the
+        // menu, balloon and _recentBlocks belong to the UI thread, so the watcher
+        // only enqueues and OnTimerTick drains on the UI thread.
+        private const int MaxPendingBlockEvents = 64;
+        private readonly object _pendingBlockEventsLock = new object();
+        private readonly Queue<PendingBlockEvent> _pendingBlockEvents = new Queue<PendingBlockEvent>();
         private readonly List<BlockInfo> _recentBlocks = new List<BlockInfo>();
         private readonly Dictionary<string, DateTime> _lastBalloonByProduct = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly string _trayDir;
@@ -1261,6 +1337,7 @@ namespace OpenPathTray
                 }
                 _nativeConfig = TrayStateReader.LoadNativeConfig(_root);
                 _graceEntries = TrayStateReader.LoadGraceEntries(_root, _ownSid);
+                DrainBlockEvents();
                 DateTime now = DateTime.UtcNow;
                 if ((now - _lastPollUtc).TotalSeconds >= 60)
                 {
@@ -1651,14 +1728,39 @@ namespace OpenPathTray
             return minutes.ToString("00", CultureInfo.InvariantCulture) + ":" + seconds.ToString("00", CultureInfo.InvariantCulture);
         }
 
-        private void HandleBlockEvent(EventRecord record)
+        private void EnqueueBlockEvent(EventRecord record)
         {
             if (record == null) { return; }
+            PendingBlockEvent pending = new PendingBlockEvent();
+            pending.Xml = record.ToXml();
+            pending.UserSid = record.UserId != null ? record.UserId.Value : "";
+            lock (_pendingBlockEventsLock)
+            {
+                if (_pendingBlockEvents.Count >= MaxPendingBlockEvents) { _pendingBlockEvents.Dequeue(); }
+                _pendingBlockEvents.Enqueue(pending);
+            }
+        }
+
+        private void DrainBlockEvents()
+        {
+            List<PendingBlockEvent> drained = new List<PendingBlockEvent>();
+            lock (_pendingBlockEventsLock)
+            {
+                while (_pendingBlockEvents.Count > 0) { drained.Add(_pendingBlockEvents.Dequeue()); }
+            }
+            for (int i = 0; i < drained.Count; i++)
+            {
+                HandleBlockEvent(drained[i].Xml, drained[i].UserSid);
+            }
+        }
+
+        private void HandleBlockEvent(string xml, string userSid)
+        {
+            if (string.IsNullOrEmpty(xml)) { return; }
             try
             {
-                string xml = record.ToXml();
                 string targetUser = TrayLogic.ExtractXmlField(xml, "TargetUser");
-                if (string.IsNullOrEmpty(targetUser) && record.UserId != null) { targetUser = record.UserId.Value; }
+                if (string.IsNullOrEmpty(targetUser)) { targetUser = userSid; }
                 if (!string.IsNullOrEmpty(targetUser) && !string.Equals(targetUser, _ownSid, StringComparison.OrdinalIgnoreCase)) { return; }
                 string filePath = TrayLogic.ExpandPath(TrayLogic.ExtractXmlField(xml, "FilePath"));
                 string fqbn = TrayLogic.ExtractXmlField(xml, "Fqbn");
@@ -1747,8 +1849,8 @@ namespace OpenPathTray
                         try
                         {
                             EventRecord record = args.EventRecord;
-                            HandleBlockEvent(record);
-                            record.Dispose();
+                            try { EnqueueBlockEvent(record); }
+                            finally { record.Dispose(); }
                         }
                         catch { }
                     }
@@ -1763,6 +1865,7 @@ namespace OpenPathTray
             if (disposing)
             {
                 try { _timer.Stop(); _timer.Dispose(); } catch { }
+                if (_watcher != null) { try { _watcher.Enabled = false; _watcher.Dispose(); } catch { } }
                 try { _notifyIcon.Visible = false; _notifyIcon.Dispose(); } catch { }
                 if (_graceForm != null && !_graceForm.IsDisposed) { try { _graceForm.Close(); } catch { } }
             }
