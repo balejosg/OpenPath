@@ -6,13 +6,13 @@
 # nested -Force module reloads fail immediately.
 
 BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'AstContractHelpers.psm1') -Force
     $script:WindowsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:LibRoot = Join-Path $script:WindowsRoot 'lib'
     $script:InternalRoot = Join-Path $script:LibRoot 'internal'
     $script:ScriptsRoot = Join-Path $script:WindowsRoot 'scripts'
     $script:PowerShellPath = (Get-Process -Id $PID).Path
     $script:ResultPrefix = 'OPENPATH_CONTRACT_RESULT:'
-    $script:ParsedFileCache = @{}
 
     $script:OptionalHookAllowlist = @{
         # Cli intentionally omits the Network module and Watchdog.FailCount.ps1.
@@ -139,87 +139,19 @@ BeforeAll {
     function Get-OpenPathContractParse {
         param([Parameter(Mandatory = $true)][string]$Path)
 
-        $fullPath = [System.IO.Path]::GetFullPath($Path)
-        if ($script:ParsedFileCache.ContainsKey($fullPath)) {
-            return $script:ParsedFileCache[$fullPath]
-        }
-        $tokens = $null
-        $parseErrors = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($fullPath, [ref]$tokens, [ref]$parseErrors)
-        $parsed = [pscustomobject]@{
-            Path   = $fullPath
-            Ast    = $ast
-            Errors = @($parseErrors)
-        }
-        $script:ParsedFileCache[$fullPath] = $parsed
-        return $parsed
+        return Get-OpenPathAstParse -Path $Path -AllowParseErrors
     }
 
     function Get-OpenPathContractExportedNames {
         param([Parameter(Mandatory = $true)][string]$Path)
 
-        $parsed = Get-OpenPathContractParse -Path $Path
-        $names = @()
-        $commands = @($parsed.Ast.FindAll({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Export-ModuleMember'
-                }, $true))
-        foreach ($command in $commands) {
-            $elements = @($command.CommandElements)
-            $collect = $false
-            for ($index = 1; $index -lt $elements.Count; $index++) {
-                $element = $elements[$index]
-                $text = $element.Extent.Text
-                if ($text -ieq '-Function') {
-                    $collect = $true
-                    continue
-                }
-                if ($collect -and $element -is [System.Management.Automation.Language.CommandParameterAst]) {
-                    break
-                }
-                if ($collect) {
-                    $strings = @($element.FindAll({
-                                param($node)
-                                $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
-                            }, $true))
-                    foreach ($stringNode in $strings) {
-                        if ($stringNode.Value -and -not ([string]$stringNode.Value).StartsWith('-')) {
-                            $names += [string]$stringNode.Value
-                        }
-                    }
-                }
-            }
-        }
-        return @($names | Select-Object -Unique)
+        return @(Get-OpenPathAstExportedFunctions -Path $Path)
     }
 
     function Get-OpenPathContractTopLevelFunctionNames {
         param([Parameter(Mandatory = $true)][string]$Path)
 
-        $parsed = Get-OpenPathContractParse -Path $Path
-        if ($parsed.Errors.Count -gt 0) {
-            throw "Parse error in $Path"
-        }
-        $names = @()
-        $definitions = @($parsed.Ast.FindAll({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
-                }, $true))
-        foreach ($definition in $definitions) {
-            $parent = $definition.Parent
-            $nested = $false
-            while ($null -ne $parent) {
-                if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
-                    $nested = $true
-                    break
-                }
-                $parent = $parent.Parent
-            }
-            if (-not $nested) {
-                $names += [string]$definition.Name
-            }
-        }
-        return @($names | Select-Object -Unique)
+        return @(Get-OpenPathAstTopLevelFunctions -Path $Path)
     }
 
     function Get-OpenPathContractAllDefinedFunctions {
