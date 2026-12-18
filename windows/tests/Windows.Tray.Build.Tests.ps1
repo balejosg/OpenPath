@@ -240,6 +240,17 @@ Describe "Classroom tray build and self-test" {
         $request.Value | Should -Match 'form\.TopMost = true;'
     }
 
+    It "sizes each grace row to its content and leaves the spare height to a filler row" {
+        # Lab: without row styles the last row took the spare height and its Dock=Fill
+        # "Request unlock" button grew into a large box.
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $rows = [regex]::Match($source, '_graceRows\.RowStyles\.Clear\(\);[\s\S]*?\n            \}\n            else')
+        $rows.Success | Should -BeTrue
+        $rows.Value | Should -Match '_graceRows\.RowCount = _graceEntries\.Count \+ 1;'
+        $rows.Value | Should -Match '_graceRows\.RowStyles\.Add\(new RowStyle\(SizeType\.AutoSize\)\);'
+        $rows.Value | Should -Match '_graceRows\.RowStyles\.Add\(new RowStyle\(SizeType\.Percent, 100F\)\);'
+    }
+
     It "hands AppLocker block events to the UI thread instead of touching the menu from the watcher" {
         $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
         $handler = [regex]::Match($source, 'EventRecordWritten \+= delegate[\s\S]*?watcher\.Enabled = true;')

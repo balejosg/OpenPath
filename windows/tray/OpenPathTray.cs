@@ -1671,9 +1671,12 @@ namespace OpenPathTray
                 _graceSignature = signature;
                 _graceRows.Controls.Clear();
                 _graceRows.RowStyles.Clear();
-                _graceRows.RowCount = _graceEntries.Count;
+                // One row per program sized to its content; a last filler row takes the spare
+                // height, otherwise the last "Request unlock" button stretches to fill it.
+                _graceRows.RowCount = _graceEntries.Count + 1;
                 for (int i = 0; i < _graceEntries.Count; i++)
                 {
+                    _graceRows.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                     GraceEntry entry = _graceEntries[i];
                     Label label = new Label();
                     string display = string.IsNullOrEmpty(entry.DisplayName) ? entry.ProductName : entry.DisplayName;
@@ -1707,6 +1710,7 @@ namespace OpenPathTray
                         _graceRows.Controls.Add(noButton, 1, i);
                     }
                 }
+                _graceRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             }
             else
             {
