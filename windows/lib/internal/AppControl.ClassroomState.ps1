@@ -65,7 +65,11 @@ function Read-OpenPathAppControlClassroomState {
             return $null
         }
         $listHash = if ($parsed.PSObject.Properties['ListHash']) { [string]$parsed.ListHash } else { '' }
-        $updatedAt = if ($parsed.PSObject.Properties['UpdatedAt']) { [string]$parsed.UpdatedAt } else { '' }
+        # PowerShell 7 parses ISO dates into DateTime; keep the exact ISO text on every host.
+        $updatedAt = ''
+        if ($parsed.PSObject.Properties['UpdatedAt']) {
+            $updatedAt = if ($parsed.UpdatedAt -is [DateTime]) { ([DateTime]$parsed.UpdatedAt).ToUniversalTime().ToString('o') } else { [string]$parsed.UpdatedAt }
+        }
         return [pscustomobject][ordered]@{
             DesiredState = $desiredState
             ListHash = $listHash

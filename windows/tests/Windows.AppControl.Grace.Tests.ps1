@@ -367,6 +367,51 @@ Describe "AppControl classroom app grace" {
         $scriptContent | Should -Match "Invoke-OpenPathAppGraceCycle"
     }
 
+    It "rescans when a new class period starts after an emptied ledger from the previous one" {
+        # Lab sequence: class -> grace closes the apps (ledger stays with no entries) ->
+        # free (the empty ledger does not start the grace task) -> apps opened -> class.
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState class -ListHash ""
+        $script:CimProcesses = @(New-TestProcess -ProcessId 916 -Path "C:\Users\alumno\AppData\Local\Programs\Microsoft VS Code\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(121)
+        $script:TaskkillCalls.Count | Should -Be 1
+        $script:CimProcesses = @()
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 0
+
+        Set-Content -LiteralPath $script:WhitelistPath -Value "#DESACTIVADO" -Encoding UTF8
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState free -ListHash ""
+        $t1 = $t0.AddSeconds(300)
+        $script:CimProcesses = @(New-TestProcess -ProcessId 3688 -Path "C:\Users\alumno\Downloads\portable-tool.exe" -UserSid $script:Student1 -CreationDate $t1.UtcDateTime)
+        Set-Content -LiteralPath $script:WhitelistPath -Value "example.org" -Encoding UTF8
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState class -ListHash ""
+
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t1
+
+        $entries = @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries)
+        @($entries | ForEach-Object { [int]$_.processId }) | Should -Be @(3688)
+        (ConvertTo-OpenPathAppGraceUtc -Value $entries[0].deadlineUtc) | Should -Be $t1.AddSeconds(120)
+        $script:TaskkillCalls.Count | Should -Be 1
+    }
+
+    It "keeps the scanned class period when enforcement rewrites the ledger" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState class -ListHash ""
+        $period = [string](Read-OpenPathAppControlClassroomState -OpenPathRoot $script:Root).UpdatedAt
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 916 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        )
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0
+        (Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).classroomPeriod | Should -Be $period
+
+        $script:TaskkillExitCode = 1
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(121)
+
+        $ledger = Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root
+        $ledger.classroomPeriod | Should -Be $period
+        @($ledger.entries | ForEach-Object { [int]$_.processId }) | Should -Be @(916)
+    }
+
     It "treats a reused PID with another creation time as mismatch and kills nothing" {
         $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $process = New-TestProcess -ProcessId 555 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime

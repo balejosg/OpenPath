@@ -292,13 +292,24 @@ function Get-OpenPathAppGraceContext {
     if ([string]::IsNullOrEmpty($listHash) -and (Get-Command -Name 'Get-OpenPathClassroomApplicationListHash' -ErrorAction SilentlyContinue)) {
         $listHash = [string](Get-OpenPathClassroomApplicationListHash -Applications $normalizedApplications)
     }
-    $fingerprint = [string]$featureActive + '|' + $desiredState + '|' + $listHash
+    # The classroom state file is rewritten only on a free/class or list transition, so its
+    # UpdatedAt identifies the current class period.
+    $classroomPeriod = ''
+    if (Get-Command -Name 'Read-OpenPathAppControlClassroomState' -ErrorAction SilentlyContinue) {
+        try {
+            $classroomState = Read-OpenPathAppControlClassroomState -OpenPathRoot $OpenPathRoot
+            if ($null -ne $classroomState) { $classroomPeriod = [string]$classroomState.UpdatedAt }
+        }
+        catch { $classroomPeriod = '' }
+    }
+    $fingerprint = [string]$featureActive + '|' + $desiredState + '|' + $listHash + '|' + $classroomPeriod
 
     return [pscustomobject][ordered]@{
         ConfigAvailable   = [bool]$configAvailable
         FeatureActive     = [bool]$featureActive
         DesiredState      = [string]$desiredState
         ClassroomListHash = [string]$listHash
+        ClassroomPeriod   = [string]$classroomPeriod
         Applications      = @($normalizedApplications)
         Fingerprint       = [string]$fingerprint
     }
@@ -363,6 +374,7 @@ function Read-OpenPathAppGraceLedger {
             schemaVersion     = if ($parsed.PSObject.Properties['schemaVersion']) { [int]$parsed.schemaVersion } else { 1 }
             desiredState      = if ($parsed.PSObject.Properties['desiredState']) { [string]$parsed.desiredState } else { 'class' }
             classroomListHash = if ($parsed.PSObject.Properties['classroomListHash']) { [string]$parsed.classroomListHash } else { '' }
+            classroomPeriod   = if (-not $parsed.PSObject.Properties['classroomPeriod']) { '' } elseif ($parsed.classroomPeriod -is [DateTime]) { ([DateTime]$parsed.classroomPeriod).ToUniversalTime().ToString('o') } else { [string]$parsed.classroomPeriod }
             featureActive     = if ($parsed.PSObject.Properties['featureActive']) { [bool]$parsed.featureActive } else { $true }
             updatedAt         = if ($parsed.PSObject.Properties['updatedAt']) { [string]$parsed.updatedAt } else { '' }
             entries           = @($entries)
@@ -481,6 +493,7 @@ function Write-OpenPathAppGraceLedger {
         schemaVersion     = 1
         desiredState      = [string]$Ledger.desiredState
         classroomListHash = [string]$Ledger.classroomListHash
+        classroomPeriod   = if ($Ledger.PSObject.Properties['classroomPeriod']) { [string]$Ledger.classroomPeriod } else { '' }
         featureActive     = [bool]$Ledger.featureActive
         updatedAt         = [string]$Ledger.updatedAt
         entries           = @($entries)
@@ -974,6 +987,7 @@ function Update-OpenPathAppGraceLedger {
             schemaVersion     = 1
             desiredState      = [string]$context.DesiredState
             classroomListHash = [string]$context.ClassroomListHash
+            classroomPeriod   = [string]$context.ClassroomPeriod
             featureActive     = $false
             updatedAt         = $now.ToString('o')
             entries           = @()
@@ -1027,6 +1041,7 @@ function Update-OpenPathAppGraceLedger {
         schemaVersion     = 1
         desiredState      = [string]$context.DesiredState
         classroomListHash = [string]$context.ClassroomListHash
+        classroomPeriod   = [string]$context.ClassroomPeriod
         featureActive     = [bool]$context.FeatureActive
         updatedAt         = $now.ToString('o')
         entries           = @($orderedEntries)
@@ -1177,6 +1192,7 @@ function Invoke-OpenPathAppGraceEnforcement {
             schemaVersion     = [int]$ledger.schemaVersion
             desiredState      = [string]$ledger.desiredState
             classroomListHash = [string]$ledger.classroomListHash
+            classroomPeriod   = [string]$ledger.classroomPeriod
             featureActive     = [bool]$ledger.featureActive
             updatedAt         = $now.ToString('o')
             entries           = @($remaining.ToArray())
@@ -1221,6 +1237,9 @@ function Invoke-OpenPathAppGraceCycle {
             if ([string]$ledger.desiredState -ne [string]$context.DesiredState) { $needsUpdate = $true }
             if ([string]$ledger.classroomListHash -ne [string]$context.ClassroomListHash) { $needsUpdate = $true }
             if ([bool]$ledger.featureActive -ne [bool]$context.FeatureActive) { $needsUpdate = $true }
+            # A ledger emptied in an earlier class period has the same state and hash; without
+            # this the apps opened during the free period in between are never graced.
+            if ([string]$ledger.classroomPeriod -ne [string]$context.ClassroomPeriod) { $needsUpdate = $true }
         }
         if ($needsUpdate) {
             $null = Update-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot -NowUtc $now -GraceSeconds 120
