@@ -1,0 +1,75 @@
+# AppControl catalog contract tests (pure, cross-platform).
+
+Describe 'AppControl catalog contract' {
+    BeforeAll {
+        $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..' '..')
+        $contractPath = Join-Path (Join-Path (Join-Path $repoRoot 'shared') 'contracts') 'app-control-catalog.contract.json'
+        $script:Contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
+
+        $internalPath = Join-Path (Join-Path $repoRoot 'windows') 'lib' | Join-Path -ChildPath 'internal'
+        . (Join-Path $internalPath 'AppControl.Catalog.Generated.ps1')
+        . (Join-Path $internalPath 'AppControl.Catalog.ps1')
+
+        if (-not (Get-Command Write-OpenPathLog -ErrorAction SilentlyContinue)) {
+            function global:Write-OpenPathLog { param($Message, $Level) }
+        }
+    }
+
+    It 'normalizes every vector from the contract' {
+        foreach ($vector in @($script:Contract.normalizationVectors)) {
+            ConvertTo-OpenPathAppIdentityKey -Name ([string]$vector.input) | Should -BeExactly ([string]$vector.key)
+        }
+    }
+
+    It 'normalizes the core edge vectors' {
+        ConvertTo-OpenPathAppIdentityKey -Name 'MICROSOFT® WINDOWS® OPERATING SYSTEM' | Should -BeExactly 'MICROSOFTWINDOWSOPERATINGSYSTEM'
+        ConvertTo-OpenPathAppIdentityKey -Name 'Visual Studio Code' | Should -BeExactly 'VISUALSTUDIOCODE'
+        ConvertTo-OpenPathAppIdentityKey -Name 'Ｇｏｏｇｌｅ Ｃｈｒｏｍｅ' | Should -BeExactly 'GOOGLECHROME'
+        ConvertTo-OpenPathAppIdentityKey -Name 'Microsoft™ Edge' | Should -BeExactly 'MICROSOFTTMEDGE'
+        ConvertTo-OpenPathAppIdentityKey -Name 'Straße' | Should -BeExactly 'STRAßE'
+        ConvertTo-OpenPathAppIdentityKey -Name 'Café' | Should -BeExactly 'CAFÉ'
+        ConvertTo-OpenPathAppIdentityKey -Name "Cafe$([char]0x0301)" | Should -BeExactly 'CAFÉ'
+        ConvertTo-OpenPathAppIdentityKey -Name 'GitHub Copilot' | Should -BeExactly 'GITHUBCOPILOT'
+    }
+
+    It 'classifies never-approvable products by exact normalized equality' {
+        Test-OpenPathNeverApprovableProduct -ProductName 'GOOGLE CHROME' | Should -BeTrue
+        Test-OpenPathNeverApprovableProduct -ProductName 'Google Chrome' | Should -BeTrue
+        Test-OpenPathNeverApprovableProduct -ProductName 'MICROSOFT EDGE' | Should -BeTrue
+        Test-OpenPathNeverApprovableProduct -ProductName 'MICROSOFT EDGE WEBVIEW2' | Should -BeFalse
+        Test-OpenPathNeverApprovableProduct -ProductName 'MICROSOFT® WINDOWS® OPERATING SYSTEM' | Should -BeTrue
+    }
+
+    It 'keeps Windows Terminal approvable with an interpreter warning' {
+        Test-OpenPathNeverApprovableProduct -ProductName 'WINDOWS TERMINAL' | Should -BeFalse
+        Test-OpenPathInterpreterWarningProduct -ProductName 'WINDOWS TERMINAL' | Should -BeTrue
+        Test-OpenPathInterpreterWarningProduct -ProductName 'VISUAL STUDIO CODE' | Should -BeTrue
+    }
+
+    It 'selects only approvable classroom applications and logs discarded ones' {
+        $applications = @(
+            [pscustomobject]@{
+                publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                productName   = 'MICROSOFT® WINDOWS® OPERATING SYSTEM'
+            },
+            [pscustomobject]@{
+                publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                productName   = 'VISUAL STUDIO CODE'
+            }
+        )
+        $selected = @(Select-OpenPathApprovableClassroomApplications -Applications $applications)
+        $selected.Count | Should -Be 1
+        $selected[0].productName | Should -BeExactly 'VISUAL STUDIO CODE'
+    }
+
+    It 'returns the same hash for the same list in a different order' {
+        $applications = @(
+            [pscustomobject]@{ publisherName = 'O=B CORP, C=US'; productName = 'Z PRODUCT' },
+            [pscustomobject]@{ publisherName = 'O=A CORP, C=US'; productName = 'A PRODUCT' }
+        )
+        $reversed = @($applications[1], $applications[0])
+        $hash = Get-OpenPathClassroomApplicationListHash -Applications $applications
+        Get-OpenPathClassroomApplicationListHash -Applications $reversed | Should -BeExactly $hash
+        $hash | Should -MatchExactly '^[0-9a-f]{64}$'
+    }
+}

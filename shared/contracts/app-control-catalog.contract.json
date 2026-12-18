@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "neverApprovableProducts": [
+    "GOOGLE CHROME",
+    "MICROSOFT EDGE",
+    "MICROSOFT® WINDOWS® OPERATING SYSTEM"
+  ],
+  "interpreterWarningProducts": [
+    "VISUAL STUDIO CODE",
+    "WINDOWS TERMINAL",
+    "PYTHON",
+    "NODE.JS",
+    "GIT"
+  ],
+  "normalizationVectors": [
+    {
+      "input": "MICROSOFT® WINDOWS® OPERATING SYSTEM",
+      "key": "MICROSOFTWINDOWSOPERATINGSYSTEM"
+    },
+    {
+      "input": "Visual Studio Code",
+      "key": "VISUALSTUDIOCODE"
+    },
+    {
+      "input": "Ｇｏｏｇｌｅ Ｃｈｒｏｍｅ",
+      "key": "GOOGLECHROME"
+    },
+    {
+      "input": "Microsoft™ Edge",
+      "key": "MICROSOFTTMEDGE"
+    },
+    {
+      "input": "Straße",
+      "key": "STRAßE"
+    },
+    {
+      "input": "Café",
+      "key": "CAFÉ"
+    },
+    {
+      "input": "Cafe\u0301",
+      "key": "CAFÉ"
+    },
+    {
+      "input": "GitHub Copilot",
+      "key": "GITHUBCOPILOT"
+    }
+  ],
+  "sources": {
+    "GOOGLE CHROME": "Verified against the Chrome installer ProductName (AppLocker FQBN); required by plan test vectors.",
+    "MICROSOFT EDGE": "Verified against the Edge installer ProductName (AppLocker FQBN); required by plan test vectors.",
+    "MICROSOFT® WINDOWS® OPERATING SYSTEM": "Verified in VM 110 spike (Get-AppLockerFileInformation on signed Windows binaries); see docs/superpowers/plans/evidence/2026-12-18-apps-aula-spike/vm-log.txt.",
+    "VISUAL STUDIO CODE": "Verified in VM 110 spike: Code.exe FQBN product VISUAL STUDIO CODE.",
+    "WINDOWS TERMINAL": "Verified in VM 110 spike: OpenConsole.exe FQBN product WINDOWS TERMINAL."
+  },
+  "unverifiedProducts": [
+    "BRAVE BROWSER",
+    "OPERA INTERNET BROWSER",
+    "OPERA GX",
+    "VIVALDI",
+    "TOR BROWSER",
+    "CHROMIUM",
+    "FLOORP",
+    "INTERNET EXPLORER",
+    "FIREFOX",
+    "POWERSHELL",
+    "CURL",
+    "NSLOOKUP",
+    "SSH",
+    "WINGET",
+    "CERTUTIL",
+    "BITSADMIN",
+    "MSHTA",
+    "WINDOWS SCRIPT HOST",
+    "FILEZILLA",
+    "WINSCP",
+    "PUTTY"
+  ],
+  "unverifiedNotes": "P2: exact AppLocker ProductName values not yet verified in the VM 110 lab are listed only in unverifiedProducts and are not enforced until verified with Get-AppLockerFileInformation. Verify and move into neverApprovableProducts in the lab task."
+}

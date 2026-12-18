@@ -4,7 +4,9 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 
 import {
+  APP_CONTROL_GENERATED_TARGETS,
   GENERATED_TARGETS,
+  loadAppControlCatalogContract,
   loadContract,
   projectRoot,
 } from '../scripts/generate-contract-constants.mjs';
@@ -16,5 +18,15 @@ test('contract constants generator matches committed includes', async () => {
     const actual = readFileSync(resolve(projectRoot, target.path), 'utf8');
 
     assert.equal(actual, expected, `${target.path} should match the generated contract constants`);
+  }
+});
+
+test('app-control catalog generator matches committed includes', async () => {
+  const contract = loadAppControlCatalogContract(projectRoot);
+  for (const target of APP_CONTROL_GENERATED_TARGETS) {
+    const expected = await target.build(contract);
+    const actual = readFileSync(resolve(projectRoot, target.path), 'utf8');
+
+    assert.equal(actual, expected, `${target.path} should match the generated app-control catalog`);
   }
 });
