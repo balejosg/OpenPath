@@ -44,6 +44,31 @@ function Get-OpenPathTrayFileSha256 {
     }
 }
 
+function Get-OpenPathTrayDirectorySddl {
+    # The tray runs as the student from the HKLM Run value, so Users need read and
+    # execute on its directory (0x1200a9 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE).
+    # The OpenPath root only grants SYSTEM and Administrators; students never write here.
+    return 'O:SYG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+}
+
+function Set-OpenPathTrayDirectoryAcl {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $runningOnWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -or [string]$env:OS -eq 'Windows_NT'
+    if (-not $runningOnWindows) { return }
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $acl.SetSecurityDescriptorSddlForm((Get-OpenPathTrayDirectorySddl))
+        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+    }
+    catch {
+        if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Failed to set the tray directory ACL: $_" -Level WARN
+        }
+    }
+}
+
 function Build-OpenPathTrayExecutable {
     <#
     .SYNOPSIS
@@ -82,6 +107,8 @@ function Build-OpenPathTrayExecutable {
         if (-not (Test-Path -LiteralPath $trayRoot)) {
             New-Item -ItemType Directory -Path $trayRoot -Force | Out-Null
         }
+        # Every ensure reapplies it, so a tray built before the ACL existed is fixed too.
+        Set-OpenPathTrayDirectoryAcl -Path $trayRoot
         $executableName = 'OpenPath-Tray-' + $sha8 + '.exe'
         $executablePath = Join-Path $trayRoot $executableName
         $currentPath = Join-Path $trayRoot 'current.json'

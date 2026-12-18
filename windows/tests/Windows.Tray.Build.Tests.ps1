@@ -56,6 +56,34 @@ Describe "Classroom tray build and self-test" {
         $current.sourceSha256 | Should -Be $result.SourceSha256
     }
 
+    It "lets students read and run the tray directory but never write to it" {
+        $sddl = Get-OpenPathTrayDirectorySddl
+        $sddl | Should -Match '^O:SYG:BAD:P'
+        $sddl | Should -Match '\(A;OICI;FA;;;SY\)'
+        $sddl | Should -Match '\(A;OICI;FA;;;BA\)'
+        $userAces = @([regex]::Matches($sddl, '\(A;[^;]*;[^;]*;;;(BU|S-1-5-32-545)\)') | ForEach-Object { $_.Value })
+        $userAces | Should -Be @('(A;OICI;0x1200a9;;;BU)')
+        @([regex]::Matches($sddl, '\(A;[^)]*\)')).Count | Should -Be 3
+    }
+
+    It "applies the tray directory ACL on every build, also when the current executable is reused" {
+        $script:TrayAclPaths = [System.Collections.Generic.List[string]]::new()
+        Mock Set-OpenPathTrayDirectoryAcl { param($Path) $script:TrayAclPaths.Add([string]$Path) }
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+            [pscustomobject]@{ ExitCode = 0; Output = "" }
+        }
+
+        $first = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -CompilerInvoker $compiler
+        $second = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -CompilerInvoker $compiler
+
+        $first.Success | Should -BeTrue
+        $second.Skipped | Should -BeTrue
+        $trayRoot = Join-Path $script:Root "tray"
+        @($script:TrayAclPaths) | Should -Be @($trayRoot, $trayRoot)
+    }
+
     It "keeps the native host compilation defaults unchanged" {
         $script:NativeRequest = $null
         $compiler = {
