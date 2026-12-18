@@ -2817,4 +2817,19 @@ PrimaryServerAddress=198.51.100.7
             $metrics.repairReloads | Should -Be -1
         }
     }
+
+    Context 'Firefox XPI local install in the lab' {
+        It 'Pins the explicit fixture override in config.json so the lab keeps exercising the managed API fetch path' {
+            $guestPath = Join-Path $PSScriptRoot '..\..\tests\e2e\ci\first-visit\Invoke-OpenPathFirstVisitGuest.ps1'
+            $guest = Get-Content -LiteralPath $guestPath -Raw
+            $guest | Should -Match 'firefoxExtensionId'
+            $guest | Should -Match 'firefoxExtensionInstallUrl'
+            $guest | Should -Match '\$fixture/api/extensions/firefox/openpath\.xpi'
+            $guest | Should -Match 'config\.firefoxExtensionInstallUrl'
+
+            $docsPath = Join-Path $PSScriptRoot '..\..\docs\windows-first-visit-lab.md'
+            $docs = Get-Content -LiteralPath $docsPath -Raw
+            $docs | Should -Match 'firefoxExtensionInstallUrl'
+        }
+    }
 }

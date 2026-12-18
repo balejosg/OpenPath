@@ -78,12 +78,20 @@ are learnable (and the never-learnable one is not) under
 
 ### Managed extension install in the lab (Phase 3A.2 correction)
 
-Production points `ExtensionSettings.install_url` at the managed API
-(`<apiUrl>/api/extensions/firefox/openpath.xpi`) and the agent writes that policy
-to both `distribution/policies.json` and the machine registry
-(`HKLM\SOFTWARE\Policies\Mozilla\Firefox`, `REG_MULTI_SZ`). The lane **never
-rewrites that policy**: the registry entry, the file and
-`distribution/extensions/` stay exactly as the product wrote them.
+Production writes `ExtensionSettings.install_url` from the staged signed XPI as
+a versioned local file URL
+(`file:///C:/OpenPath/browser-extension/firefox-release/openpath-firefox-extension.xpi?openpath_version=<manifest version>`),
+falling back to the managed API
+(`<apiUrl>/api/extensions/firefox/openpath.xpi`) when the local XPI is unusable.
+The agent writes that policy to both `distribution/policies.json` and the
+machine registry (`HKLM\SOFTWARE\Policies\Mozilla\Firefox`, `REG_MULTI_SZ`).
+
+The lane **never rewrites that policy**: the registry entry, the file and
+`distribution/extensions/` stay exactly as the product wrote them. Instead, in
+the configure step the harness pins the explicit config override
+(`firefoxExtensionId` and `firefoxExtensionInstallUrl`) to the fixture's managed
+API path. That override wins over the local staged XPI, so the lane keeps
+exercising the managed API XPI fetch and the lab fixture path.
 
 The only lab-specific staging is the XPI bytes: the harness copies the signed
 XPI the template installer left in `C:\OpenPath\browser-extension\` and uploads

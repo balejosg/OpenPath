@@ -965,12 +965,24 @@ switch ($Step) {
         $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
         $config.whitelistUrl = "$fixture/w/firstvisit/whitelist.txt"
         $config.apiUrl = "$fixture/"
+        # The production agent now prefers the versioned local XPI file URL.
+        # Pin the fixture as the explicit config override so the lane keeps
+        # exercising the managed API extension fetch (and the override order)
+        # without the harness rewriting the policy itself.
+        $config | Add-Member -NotePropertyName firefoxExtensionId -NotePropertyValue 'openpath-block-monitor@openpath' -Force
+        $config | Add-Member -NotePropertyName firefoxExtensionInstallUrl -NotePropertyValue "$fixture/api/extensions/firefox/openpath.xpi" -Force
         $config | Add-Member -NotePropertyName classroom -NotePropertyValue 'firstvisit' -Force
         $config | Add-Member -NotePropertyName classroomId -NotePropertyValue 'firstvisit' -Force
         $config | Add-Member -NotePropertyName primaryDNS -NotePropertyValue $dnsIp -Force
         $config | Add-Member -NotePropertyName secondaryDNS -NotePropertyValue $dnsIp -Force
         [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-        $script:Body.config = [ordered]@{ whitelistUrl = $config.whitelistUrl; apiUrl = $config.apiUrl; primaryDNS = [string]$config.primaryDNS }
+        $script:Body.config = [ordered]@{
+            whitelistUrl = $config.whitelistUrl
+            apiUrl = $config.apiUrl
+            firefoxExtensionId = $config.firefoxExtensionId
+            firefoxExtensionInstallUrl = $config.firefoxExtensionInstallUrl
+            primaryDNS = [string]$config.primaryDNS
+        }
         Import-Module "$OpenPathRoot\lib\Common.psm1" -Force -Global -ErrorAction SilentlyContinue
         Import-Module "$OpenPathRoot\lib\Browser.psm1" -Force -Global -ErrorAction SilentlyContinue
         $registered = $false
