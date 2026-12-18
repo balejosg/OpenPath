@@ -871,8 +871,10 @@ Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
     try {
         Start-OpenPathInstallTimedStep -Name 'app-control'
-        $enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $config).Required
-        $nonAdminAppControlMode = [string](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'nonAdminAppControlMode' -DefaultValue 'Enforced')
+        $appControlIntent = Get-OpenPathAppControlIntent -Config $config -OpenPathRoot $OpenPathRoot
+        $enableNonAdminAppControl = [bool]$appControlIntent.Required
+        $nonAdminAppControlMode = [string]$appControlIntent.Mode
+        $classroomApplications = @($appControlIntent.ClassroomApplications)
         $approvedStudentBrowsers = @($config.approvedStudentBrowsers)
         $appControlProfile = [string](Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'appControlProfile' -DefaultValue 'ManagedBrowserCompatibility')
         $approvedApplicationCatalog = Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'approvedApplicationCatalog' -DefaultValue $null
@@ -884,6 +886,7 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
                     -ApprovedBrowsers $approvedStudentBrowsers `
                     -Profile $appControlProfile `
                     -ApplicationCatalog $approvedApplicationCatalog `
+                    -ClassroomApplications $classroomApplications `
                     -DiagnosticStatusPath $appControlDiagnosticPath `
                     -WhatIf:$WhatIfPreference)
             if ($appControlDiagnosticPath -and (Test-Path -LiteralPath $appControlDiagnosticPath -PathType Leaf)) {
@@ -901,7 +904,8 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
                         -Mode $nonAdminAppControlMode `
                         -ApprovedBrowsers $approvedStudentBrowsers `
                         -Profile $appControlProfile `
-                        -ApplicationCatalog $approvedApplicationCatalog)) {
+                        -ApplicationCatalog $approvedApplicationCatalog `
+                        -ClassroomApplications $classroomApplications)) {
                 throw 'OpenPath AppControl boundary did not validate after installation.'
             }
 

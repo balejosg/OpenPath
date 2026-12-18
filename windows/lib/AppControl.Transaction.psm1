@@ -6,6 +6,10 @@ $script:TransactionStates = @('prepared', 'apply-attempted', 'applied', 'validat
 $script:TerminalStates = @('committed', 'rolled-back', 'aborted')
 $script:HeldMutexNames = @{}
 $script:MachineMutexName = 'Global\OpenPath-AppControl-v1'
+$endpointLocksLeafPath = Join-Path $PSScriptRoot 'internal\EndpointLocks.ps1'
+if (Test-Path -LiteralPath $endpointLocksLeafPath -PathType Leaf) {
+    . $endpointLocksLeafPath
+}
 
 function Test-OpenPathTransactionWindows {
     return [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -or [string]$env:OS -eq 'Windows_NT'
@@ -381,6 +385,11 @@ function Enter-OpenPathAppControlTransaction {
         }
     }
     $script:HeldMutexNames[$mutexName] = $true
+    if (Get-Command -Name Add-OpenPathEndpointHeldLock -ErrorAction SilentlyContinue) {
+        $heldKey = Get-OpenPathEndpointHeldKey -Name $mutexName
+        $heldRank = Get-OpenPathEndpointLockRank -Lock 'AppControl'
+        Add-OpenPathEndpointHeldLock -Key $heldKey -Rank $heldRank
+    }
     [PSCustomObject][ordered]@{ Acquired = $true; Abandoned = $abandoned; ReasonCode = $null; Mutex = $mutex; MutexName = $mutexName; OpenPathRoot = [IO.Path]::GetFullPath($OpenPathRoot) }
 }
 
@@ -389,7 +398,14 @@ function Exit-OpenPathAppControlTransaction {
     if ($null -ne $Lock -and $Lock.Acquired -and $null -ne $Lock.Mutex) {
         try { $Lock.Mutex.ReleaseMutex() } catch {}
         $Lock.Mutex.Dispose()
-        if ($Lock.MutexName) { [void]$script:HeldMutexNames.Remove([string]$Lock.MutexName) }
+        if ($Lock.MutexName) {
+            $mutexName = [string]$Lock.MutexName
+            [void]$script:HeldMutexNames.Remove($mutexName)
+            if (Get-Command -Name Remove-OpenPathEndpointHeldLock -ErrorAction SilentlyContinue) {
+                $heldKey = Get-OpenPathEndpointHeldKey -Name $mutexName
+                Remove-OpenPathEndpointHeldLock -Key $heldKey
+            }
+        }
     }
 }
 

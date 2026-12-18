@@ -3392,3 +3392,154 @@ Describe "Classroom application publisher rules" {
         @($spec.ClassroomApplicationPublishers).Count | Should -Be 0
     }
 }
+
+Describe "Effective classroom mode in apply" {
+    BeforeAll {
+        if (-not (Get-Command Set-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Set-AppLockerPolicy { param($XMLPolicy, $ErrorAction) } }
+        if (-not (Get-Command Get-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Get-AppLockerPolicy { param([switch]$Local, [switch]$Effective, [switch]$Xml) } }
+        if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
+    }
+
+    It 'honours -TimeoutSeconds in PolicyConverter activation and keeps 20s by default' {
+        InModuleScope AppControl {
+            foreach ($case in @(
+                    @{ Timeout = 6; ExpectedSleeps = 1 },
+                    @{ Timeout = 20; ExpectedSleeps = 3 }
+                )) {
+                $script:clock = [datetime]'2026-09-14T10:00:00Z'
+                $script:sleeps = 0
+                Mock Get-Date { $script:clock = $script:clock.AddSeconds(7); return $script:clock }
+                Mock Get-ScheduledTask { [pscustomobject]@{ State='Ready'; Settings=[pscustomobject]@{ Enabled=$true }; TaskName='PolicyConverter'; TaskPath='\Microsoft\Windows\AppID\' } }
+                Mock Get-ScheduledTaskInfo { [pscustomobject]@{ LastRunTime=[datetime]'2026-09-14T10:00:00Z'; LastTaskResult=0 } }
+                Mock Start-ScheduledTask {}
+                Mock Start-Sleep { $script:sleeps++ }
+
+                $result = Invoke-OpenPathAppControlPolicyConverterActivation -TimeoutSeconds $case.Timeout
+
+                $result.status | Should -Be 'inconclusive'
+                $result.code | Should -Be 'task-run-not-confirmed'
+                $script:sleeps | Should -Be $case.ExpectedSleeps
+            }
+        }
+    }
+
+    It 'applies AuditOnly for a free classroom without rewriting the operator mode' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = Join-Path $Root ('appcontrol-free-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $app = [pscustomobject]@{
+                publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                productName   = 'VISUAL STUDIO CODE'
+            }
+            $config = [pscustomobject][ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                classroomAppControl     = [pscustomobject]@{
+                    available            = $true
+                    approvedApplications = @($app)
+                }
+            }
+            [IO.File]::WriteAllText((Join-Path $root 'data/config.json'), ($config | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $root -DesiredState 'free' -ListHash (Get-OpenPathClassroomApplicationListHash -Applications @($app))
+
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-AppLockerPolicy { '<AppLockerPolicy Version="1" />' }
+            Mock Set-AppLockerPolicy {}
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Start-OpenPathAppLockerFilterDriver {}
+            Mock Invoke-OpenPathAppControlPolicyConverterActivation { [pscustomobject]@{ status='observed'; code='task-run-observed' } }
+            Mock Test-OpenPathNonAdminAppControlActive { $true }
+            Mock Write-OpenPathLog {}
+            Mock Sync-OpenPathRestrictedGroup { $true }
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode AuditOnly `
+                -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility `
+                -ClassroomApplications @($app) -Confirm:$false
+
+            $result | Should -BeTrue
+            $saved = Get-Content -LiteralPath (Join-Path $root 'data/config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $saved.nonAdminAppControlMode | Should -Be 'Enforced'
+            $saved.appControlCommitState | Should -Be 'committed'
+            Should -Invoke Set-AppLockerPolicy -Times 1 -Exactly
+        }
+    }
+
+    It 'rejects requesting Enforced while the classroom state is free' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = Join-Path $Root ('appcontrol-mismatch-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $app = [pscustomobject]@{
+                publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                productName   = 'VISUAL STUDIO CODE'
+            }
+            $config = [pscustomobject][ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                classroomAppControl     = [pscustomobject]@{
+                    available            = $true
+                    approvedApplications = @($app)
+                }
+            }
+            [IO.File]::WriteAllText((Join-Path $root 'data/config.json'), ($config | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $root -DesiredState 'free' -ListHash (Get-OpenPathClassroomApplicationListHash -Applications @($app))
+
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-AppLockerPolicy { '<AppLockerPolicy Version="1" />' }
+            Mock Set-AppLockerPolicy {}
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Start-OpenPathAppLockerFilterDriver {}
+            Mock Invoke-OpenPathAppControlPolicyConverterActivation { [pscustomobject]@{ status='observed'; code='task-run-observed' } }
+            Mock Test-OpenPathNonAdminAppControlActive { $true }
+            Mock Write-OpenPathLog {}
+            Mock Sync-OpenPathRestrictedGroup { $true }
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced `
+                -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility `
+                -ClassroomApplications @($app) -Confirm:$false
+
+            $result | Should -BeFalse
+            Should -Invoke Set-AppLockerPolicy -Times 0 -Exactly
+        }
+    }
+
+    It 'keeps the effective mode when committing classroom state during class' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = Join-Path $Root ('appcontrol-commit-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            $config = [pscustomobject][ordered]@{
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                nonAdminAppControlMode  = 'Enforced'
+                appControlCommitState   = 'pending'
+                activeAppControlProfile = 'none'
+                classroomAppControl     = [pscustomobject]@{ available = $true; approvedApplications = @() }
+            }
+            [IO.File]::WriteAllText((Join-Path $root 'data/config.json'), ($config | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $root -DesiredState 'free' -ListHash (Get-OpenPathClassroomApplicationListHash -Applications @())
+
+            Mock Enter-OpenPathAppControlTransaction { [pscustomobject]@{ Acquired = $true; Mutex = $null; MutexName = 'Global\OpenPath-AppControl-v1' } }
+            Mock Exit-OpenPathAppControlTransaction {}
+            Mock Get-OpenPathAppControlPendingRecovery { @() }
+
+            Set-OpenPathAppControlCommittedConfig -OpenPathRoot $root -Profile ManagedBrowserCompatibility -Mode AuditOnly
+
+            $saved = Get-Content -LiteralPath (Join-Path $root 'data/config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $saved.nonAdminAppControlMode | Should -Be 'Enforced'
+            $saved.appControlCommitState | Should -Be 'committed'
+        }
+    }
+}

@@ -663,3 +663,55 @@ Describe 'EndpointLocks leaf rules' {
         @($offenders) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'AppControl lock order integration' {
+    It 'ranks AppControl after the update cycle' {
+        Get-OpenPathEndpointLockRank -Lock AgentUpdate | Should -Be 1
+        Get-OpenPathEndpointLockRank -Lock UpdateCycle | Should -Be 2
+        Get-OpenPathEndpointLockRank -Lock AppControl | Should -Be 3
+    }
+
+    It 'downgrades a waiting UpdateCycle acquisition while AppControl is held' {
+        $transactionModule = Join-Path (Join-Path $script:windowsRoot 'lib') 'AppControl.Transaction.psm1'
+        Import-Module $transactionModule -Force -Global -ErrorAction Stop
+        $root = Join-Path $TestDrive ('locks-' + [guid]::NewGuid().ToString('N'))
+        $appLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $root -TimeoutMilliseconds 1000
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.Cycle.$([guid]::NewGuid().ToString('N'))"
+        $holder = Start-OpenPathTestMutexHolder -Name $script:OpenPathUpdateCycleLockName
+        try {
+            $appLock.Acquired | Should -BeTrue
+            $lock = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds 2000
+            try {
+                $lock.Acquired | Should -BeFalse
+                $lock.BusyReason | Should -Be 'order_violation'
+            }
+            finally {
+                Exit-OpenPathEndpointLock -Handle $lock
+            }
+        }
+        finally {
+            Stop-OpenPathTestMutexHolder -Holder $holder
+            Exit-OpenPathAppControlTransaction -Lock $appLock
+        }
+    }
+
+    It 'allows AppControl acquisition while UpdateCycle is held' {
+        $transactionModule = Join-Path (Join-Path $script:windowsRoot 'lib') 'AppControl.Transaction.psm1'
+        Import-Module $transactionModule -Force -Global -ErrorAction Stop
+        $script:OpenPathUpdateCycleLockName = "Global\OpenPathTest.Cycle.$([guid]::NewGuid().ToString('N'))"
+        $outer = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds 0
+        $root = Join-Path $TestDrive ('locks-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $appLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $root -TimeoutMilliseconds 1000
+            try {
+                $appLock.Acquired | Should -BeTrue
+            }
+            finally {
+                Exit-OpenPathAppControlTransaction -Lock $appLock
+            }
+        }
+        finally {
+            Exit-OpenPathEndpointLock -Handle $outer
+        }
+    }
+}

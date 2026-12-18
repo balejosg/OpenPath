@@ -67,8 +67,9 @@ $ErrorActionPreference = 'Stop'
 #   1. Global\OpenPathNativeHostEnsureLock        (not owned here)
 #   2. AgentUpdate          = Global\OpenPathAgentUpdateLock   (rank 1)
 #   3. UpdateCycle          = Global\OpenPathUpdateLock        (rank 2)
-#   4. Global\OpenPathAcrylicWriteLock            (not owned here)
-#   5. Global\OpenPathAcrylicRestartLock          (not owned here; innermost)
+#   4. AppControl           = Global\OpenPath-AppControl-v1    (rank 3)
+#   5. Global\OpenPathAcrylicWriteLock            (not owned here)
+#   6. Global\OpenPathAcrylicRestartLock          (not owned here; innermost)
 #
 # Rules:
 #   R1. A waiting acquisition may only ask for a rank greater than every lock
@@ -84,6 +85,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:OpenPathAgentUpdateLockName = 'Global\OpenPathAgentUpdateLock'
 $script:OpenPathUpdateCycleLockName = 'Global\OpenPathUpdateLock'
+$script:OpenPathAppControlLockName = 'Global\OpenPath-AppControl-v1'
 
 $script:OpenPathEndpointHeldLocksKey = 'OpenPath.EndpointLocks.Held'
 $script:OpenPathEndpointHeldRanksKey = 'OpenPath.EndpointLocks.HeldRanks'
@@ -96,6 +98,7 @@ function Get-OpenPathEndpointLockRank {
     switch ($Lock) {
         'AgentUpdate' { return 1 }
         'UpdateCycle' { return 2 }
+        'AppControl' { return 3 }
         default { return 0 }
     }
 }
@@ -241,12 +244,15 @@ function Get-OpenPathEndpointLockName {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AgentUpdate', 'UpdateCycle')]
+        [ValidateSet('AgentUpdate', 'UpdateCycle', 'AppControl')]
         [string]$Lock
     )
 
     if ($Lock -eq 'AgentUpdate') {
         return [string]$script:OpenPathAgentUpdateLockName
+    }
+    if ($Lock -eq 'AppControl') {
+        return [string]$script:OpenPathAppControlLockName
     }
     return [string]$script:OpenPathUpdateCycleLockName
 }

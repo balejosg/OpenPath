@@ -604,6 +604,10 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
 
     $openPathRuntimePath = "$($OpenPathRoot.TrimEnd('\'))\*"
     $approvedBrowserSet = Get-OpenPathApprovedBrowserSet -ApprovedBrowsers $ApprovedBrowsers
+    if ($null -eq $ClassroomApplications) {
+        $ClassroomApplications = @()
+    }
+
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $Profile -Catalog $ApplicationCatalog)) {
         throw 'strict_catalog_invalid'
     }
@@ -2957,6 +2961,9 @@ function New-OpenPathAppControlPreconditionDiagnostic {
 }
 
 function Invoke-OpenPathAppControlPolicyConverterActivation {
+    [CmdletBinding()]
+    param([ValidateRange(0, 600)][int]$TimeoutSeconds = 20)
+
     $taskPath = '\Microsoft\Windows\AppID\'
     $taskName = 'PolicyConverter'
     $result = [ordered]@{
@@ -3016,7 +3023,7 @@ function Invoke-OpenPathAppControlPolicyConverterActivation {
             return [pscustomobject]$result
         }
 
-        $deadline = (Get-Date).AddSeconds(20)
+        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
         do {
             Start-Sleep -Milliseconds 250
             try {
@@ -3379,7 +3386,7 @@ function Set-OpenPathAppControlCommittedConfig {
         }
         $installedConfig = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
         if ($null -eq $installedConfig) { throw 'appcontrol_config_unavailable' }
-        $installedIntent = Get-OpenPathAppControlIntent -Config $installedConfig
+        $installedIntent = Get-OpenPathAppControlIntent -Config $installedConfig -OpenPathRoot $OpenPathRoot
         if ($installedIntent.Profile -ne $Profile -or $installedIntent.Mode -ne $Mode) {
             throw 'appcontrol_configuration_intent_changed'
         }
@@ -3516,6 +3523,12 @@ function Set-OpenPathNonAdminAppControl {
         [AllowNull()]
         [object]$ApplicationCatalog = $null,
 
+        [AllowNull()]
+        [object[]]$ClassroomApplications = @(),
+
+        [ValidateRange(0, 600)]
+        [int]$ActivationTimeoutSeconds = 20,
+
         [string]$DiagnosticStatusPath = ''
     )
 
@@ -3598,11 +3611,18 @@ function Set-OpenPathNonAdminAppControl {
             [string]$installedConfig.nonAdminAppControlMode
         }
         else { '' }
+        $installedIntent = if ($null -ne $installedConfig) {
+            Get-OpenPathAppControlIntent -Config $installedConfig -OpenPathRoot $OpenPathRoot
+        }
+        else { $null }
+        $requestedListHash = Get-OpenPathClassroomApplicationListHash -Applications $ClassroomApplications
         if ($null -eq $installedConfig -or
             [string]::IsNullOrWhiteSpace($configuredProfile) -or
             [string]::IsNullOrWhiteSpace($configuredMode) -or
             $configuredProfile -ne $Profile -or
-            $configuredMode -ne $Mode) {
+            $installedIntent.Profile -ne $Profile -or
+            $installedIntent.Mode -ne $Mode -or
+            $installedIntent.ClassroomListHash -ne $requestedListHash) {
             throw 'appcontrol_config_unavailable'
         }
 
@@ -3635,7 +3655,7 @@ function Set-OpenPathNonAdminAppControl {
         }
 
         $diagnosticSubstep = 'policy-generation'
-        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications
         $policyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
         $mergedPolicyXml = Merge-OpenPathAppLockerPolicyXml -CurrentPolicy ([xml]$currentPolicyText) -OpenPathPolicy ([xml]$policyXml)
         # Validate the candidate in memory before crossing the AppLocker
@@ -3643,7 +3663,7 @@ function Set-OpenPathNonAdminAppControl {
         # apply, but malformed strict candidates must never be applied first.
         $diagnosticSubstep = 'policy-preflight'
         if ($Profile -eq 'StrictApplicationAllowlist' -and
-            -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$mergedPolicyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -OpenPathRoot $OpenPathRoot)) {
+            -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$mergedPolicyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)) {
             throw 'strict_required_rule_missing'
         }
         if ($Profile -eq 'StrictApplicationAllowlist') {
@@ -3709,13 +3729,13 @@ function Set-OpenPathNonAdminAppControl {
         Start-OpenPathAppLockerFilterDriver
 
         $diagnosticSubstep = 'policy-activation'
-        $activation = Invoke-OpenPathAppControlPolicyConverterActivation
+        $activation = Invoke-OpenPathAppControlPolicyConverterActivation -TimeoutSeconds $ActivationTimeoutSeconds
         if ($activation.status -ne 'observed') {
             Write-OpenPathLog 'AppLocker policy activation was inconclusive; continuing with validation' -Level WARN
         }
 
         $diagnosticSubstep = 'validation'
-        if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId))) {
+        if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId))) {
             $health = $script:OpenPathLastAppControlHealth
             if ($null -eq $health) {
                 $health = [pscustomobject]@{

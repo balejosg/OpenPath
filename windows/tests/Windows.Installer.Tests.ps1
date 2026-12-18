@@ -2775,8 +2775,10 @@ exit `$installerExitCode
                 'function Get-OpenPathInstallerConfigValue',
                 '$Config -is [System.Collections.IDictionary]',
                 '$Config.Contains($PropertyName)',
-                '$enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $config).Required',
-                "-PropertyName 'nonAdminAppControlMode' -DefaultValue 'Enforced'",
+                '$appControlIntent = Get-OpenPathAppControlIntent -Config $config -OpenPathRoot $OpenPathRoot',
+                '$enableNonAdminAppControl = [bool]$appControlIntent.Required',
+                '$nonAdminAppControlMode = [string]$appControlIntent.Mode',
+                '$classroomApplications = @($appControlIntent.ClassroomApplications)',
                 '$appControlProfile = [string](Get-OpenPathInstallerConfigValue -Config $config -PropertyName ''appControlProfile'''
             )
         }

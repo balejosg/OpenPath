@@ -154,7 +154,6 @@ function Get-OpenPathAppControlIntent {
     $classroomFeatureActive = [bool]($profile -eq 'ManagedBrowserCompatibility' -and $classroomAvailable)
     $classroomStateValue = 'none'
     $classroomApplications = @()
-    $classroomListHash = ''
     $effectiveMode = $operatorMode
 
     if ($classroomFeatureActive) {
@@ -220,9 +219,10 @@ function Get-OpenPathAppControlIntent {
         }
         $classroomStateValue = $desiredState
         $effectiveMode = if ($operatorMode -eq 'AuditOnly' -or $desiredState -eq 'free') { 'AuditOnly' } else { 'Enforced' }
-        if (Get-Command -Name Get-OpenPathClassroomApplicationListHash -ErrorAction SilentlyContinue) {
-            $classroomListHash = Get-OpenPathClassroomApplicationListHash -Applications $classroomApplications
-        }
+    }
+    $classroomListHash = ''
+    if (Get-Command -Name Get-OpenPathClassroomApplicationListHash -ErrorAction SilentlyContinue) {
+        $classroomListHash = Get-OpenPathClassroomApplicationListHash -Applications $classroomApplications
     }
 
     return [pscustomobject][ordered]@{
