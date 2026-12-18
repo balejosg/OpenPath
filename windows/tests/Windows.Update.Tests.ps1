@@ -285,7 +285,7 @@ public static class OpenPathAbandonedMutexHolder {
                 'Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Global',
                 'Initialize-OpenPathScriptSession `',
                 '-OpenPathRoot $OpenPathRoot',
-                '-DependentModules @(''DNS'', ''Network'', ''Firewall'', ''Browser'', ''CaptivePortal'')',
+                '-DependentModules @(''DNS'', ''Network'', ''Firewall'', ''Browser'', ''CaptivePortal'', ''AppControl'')',
                 '-RequiredCommands @(',
                 'Get-OpenPathCapabilityStoragePath',
                 'Test-OpenPathCaptivePortalModeActive',
@@ -2349,6 +2349,30 @@ public static class OpenPathAbandonedMutexHolder {
             $postEnsureIndex = $cycleBody.LastIndexOf('Invoke-OpenPathNativeHostPostCycleEnsure')
             ($releaseIndex -ge 0) | Should -BeTrue
             ($postEnsureIndex -gt $releaseIndex) | Should -BeTrue
+        }
+    }
+
+    Context "Classroom AppControl cycle reconcile" {
+        It "reconciles classroom AppControl after the download branches and records the stage" {
+            $runtimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1"
+            $runtimeContent = Get-Content -LiteralPath $runtimePath -Raw
+            $cycleStart = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateCycle')
+            $cycleEnd = $runtimeContent.IndexOf('function Write-OpenPathUpdatePortalActiveState')
+            $cycleBody = $runtimeContent.Substring($cycleStart, $cycleEnd - $cycleStart)
+
+            Assert-ContentContainsAll -Content $cycleBody -Needles @(
+                'Invoke-OpenPathClassroomAppControlReconcile',
+                "-WhitelistPath `$whitelistPath",
+                "-StaleFailsafeStatePath `$staleFailsafeStatePath",
+                "& `$writeUpdateStage 'appcontrol'",
+                'appcontrol={8}'
+            )
+            $cycleBody.IndexOf('Invoke-OpenPathClassroomAppControlReconcile') |
+                Should -BeGreaterThan $cycleBody.IndexOf('Handle-OpenPathNotModified')
+            $cycleBody.IndexOf('Invoke-OpenPathClassroomAppControlReconcile') |
+                Should -BeGreaterThan $cycleBody.IndexOf('Handle-OpenPathDownloadFailure')
+            $cycleBody.IndexOf('Invoke-OpenPathClassroomAppControlReconcile') |
+                Should -BeLessThan $cycleBody.IndexOf("Write-OpenPathLog (`"OpenPath update stages totalMs=")
         }
     }
 

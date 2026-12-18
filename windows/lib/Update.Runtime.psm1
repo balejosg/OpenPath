@@ -88,7 +88,7 @@ function Initialize-OpenPathUpdateRuntimeSession {
     Import-Module "$OpenPathRoot\lib\ScriptBootstrap.psm1" -Global
     Initialize-OpenPathScriptSession `
         -OpenPathRoot $OpenPathRoot `
-        -DependentModules @('DNS', 'Network', 'Firewall', 'Browser', 'CaptivePortal') `
+        -DependentModules @('DNS', 'Network', 'Firewall', 'Browser', 'CaptivePortal', 'AppControl') `
         -RequiredCommands @(
         'Write-OpenPathLog',
         'Get-OpenPathConfig',
@@ -111,6 +111,7 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Update-OpenPathCaptivePortalObservation',
         'Disable-OpenPathCaptivePortalMode',
         'Get-OpenPathCapabilityStoragePath',
+        'Set-OpenPathNonAdminAppControl',
         'Get-AcrylicPath',
         'Update-AcrylicHost',
         'Restart-AcrylicService',
@@ -138,6 +139,22 @@ function Initialize-OpenPathUpdateRuntimeSession {
         -FunctionNames @(
         'Select-OpenPathApprovableClassroomApplications',
         'Get-OpenPathClassroomApplicationListHash'
+    )
+    Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.ClassroomState.ps1') `
+        -FunctionNames @(
+        'Get-OpenPathAppControlClassroomStatePath',
+        'Read-OpenPathAppControlClassroomState',
+        'Write-OpenPathAppControlClassroomState',
+        'Resolve-OpenPathClassroomDesiredState',
+        'Write-OpenPathStudentAppControlState',
+        'Invoke-OpenPathClassroomAppControlReconcile'
+    )
+    Import-OpenPathUpdateRuntimeHelper `
+        -Path (Join-Path $OpenPathRoot 'lib\internal\AppControl.Posture.ps1') `
+        -FunctionNames @(
+        'Get-OpenPathAppControlIntent',
+        'Get-OpenPathAppControlPosture'
     )
     Import-OpenPathUpdateRuntimeHelper `
         -Path (Join-Path $OpenPathRoot 'lib\internal\EndpointPolicyState.ps1') `
@@ -1123,7 +1140,20 @@ function Invoke-OpenPathUpdateCycle {
                     -HealthActionSuffix $portalActiveState.HealthAction
             }
             & $writeUpdateStage 'apply'
-            Write-OpenPathLog ("OpenPath update stages totalMs={0} enrollment={1} config-sync={2} portal-state={3} reconcile={4} backup={5} download={6} apply={7}" -f `
+            if (Get-Command -Name Invoke-OpenPathClassroomAppControlReconcile -ErrorAction SilentlyContinue) {
+                try {
+                    $null = Invoke-OpenPathClassroomAppControlReconcile `
+                        -Config $config `
+                        -WhitelistPath $whitelistPath `
+                        -StaleFailsafeStatePath $staleFailsafeStatePath `
+                        -OpenPathRoot $OpenPathRoot
+                }
+                catch {
+                    Write-OpenPathLog "Classroom AppControl reconcile failed during update cycle: $_" -Level WARN
+                }
+            }
+            & $writeUpdateStage 'appcontrol'
+            Write-OpenPathLog ("OpenPath update stages totalMs={0} enrollment={1} config-sync={2} portal-state={3} reconcile={4} backup={5} download={6} apply={7} appcontrol={8}" -f `
                     (@($updateStages.Values) | Measure-Object -Sum).Sum, `
                     $updateStages['enrollment'], `
                     $updateStages['config-sync'], `
@@ -1131,7 +1161,8 @@ function Invoke-OpenPathUpdateCycle {
                     $updateStages['reconcile'], `
                     $updateStages['backup'], `
                     $updateStages['download'], `
-                    $updateStages['apply'])
+                    $updateStages['apply'], `
+                    $updateStages['appcontrol'])
         }
     }
     catch {

@@ -43,7 +43,9 @@ function Get-OpenPathCapabilityStoragePath {
             'RuntimeDependencyWorkerState',
             'FirefoxNativeHostRoot',
             'FirefoxNativeHostState',
-            'FirefoxNativeHostWhitelistMirror'
+            'FirefoxNativeHostWhitelistMirror',
+            'StudentAppControlState',
+            'StudentAppGraceRoot'
         )]
         [string]$Name,
 
@@ -97,6 +99,12 @@ function Get-OpenPathCapabilityStoragePath {
         'FirefoxNativeHostWhitelistMirror' {
             return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStoragePath -Name FirefoxNativeHostRoot -OpenPathRoot $OpenPathRoot) -Child 'whitelist.txt')
         }
+        'StudentAppControlState' {
+            return (Join-OpenPathCapabilityStoragePath -Parent $OpenPathRoot -Child 'student\app-control.json')
+        }
+        'StudentAppGraceRoot' {
+            return (Join-OpenPathCapabilityStoragePath -Parent $OpenPathRoot -Child 'student\grace')
+        }
     }
 }
 
@@ -133,7 +141,7 @@ function Set-OpenPathCapabilityStorageAcl {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [ValidateSet('RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead')]
+        [ValidateSet('RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead', 'StudentStateRead')]
         [string]$Profile = 'RestrictedRoot'
     )
 
@@ -177,7 +185,7 @@ function Set-OpenPathCapabilityStorageAcl {
     elseif ($Profile -eq 'CaptivePortalRecoveryResultRead') {
         $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-32-545' -Rights 'ReadAndExecute' -InheritanceFlags $inheritanceFlags))
     }
-    elseif ($Profile -eq 'BrowserExtensionRead' -or $Profile -eq 'RuntimeDependencyRead') {
+    elseif ($Profile -eq 'BrowserExtensionRead' -or $Profile -eq 'RuntimeDependencyRead' -or $Profile -eq 'StudentStateRead') {
         $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-32-545' -Rights 'ReadAndExecute' -InheritanceFlags $inheritanceFlags))
     }
 
@@ -188,7 +196,7 @@ function Test-OpenPathCapabilityStorageAcl {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [ValidateSet('RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead')]
+        [ValidateSet('RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead', 'StudentStateRead')]
         [string]$Profile = 'RestrictedRoot'
     )
 
@@ -225,7 +233,7 @@ function Ensure-OpenPathCapabilityStorageDirectory {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [ValidateSet('None', 'RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead')]
+        [ValidateSet('None', 'RestrictedRoot', 'RuntimeDependencyQueue', 'CaptivePortalRecoveryQueue', 'CaptivePortalRecoveryResultRead', 'BrowserExtensionRead', 'RuntimeDependencyRead', 'StudentStateRead')]
         [string]$AclProfile = 'None',
         [switch]$ValidateAcl
     )
@@ -273,4 +281,34 @@ function Set-OpenPathRuntimeDependencyReadAccess {
         }
         return $false
     }
+}
+
+function Set-OpenPathStudentGraceFileAcl {
+    <#
+    .SYNOPSIS
+    Restricts a per-student grace state file to SYSTEM, Administrators and that user's SID.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][ValidatePattern('^S-\d-\d+(?:-\d+)+$')][string]$UserSid
+    )
+
+    $isContainer = Test-Path -Path $Path -PathType Container -ErrorAction SilentlyContinue
+    $inheritanceFlags = if ($isContainer) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    if ($acl.PSObject.Methods.Name -contains 'SetSecurityDescriptorSddlForm') {
+        $acl.SetSecurityDescriptorSddlForm("O:SYG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$UserSid)")
+    }
+    else {
+        if ($acl.PSObject.Methods.Name -contains 'SetAccessRuleProtection') {
+            $acl.SetAccessRuleProtection($true, $false)
+        }
+        if ($acl.PSObject.Methods.Name -contains 'AddAccessRule') {
+            $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-18' -Rights 'FullControl' -InheritanceFlags $inheritanceFlags))
+            $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-32-544' -Rights 'FullControl' -InheritanceFlags $inheritanceFlags))
+            $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity $UserSid -Rights 'ReadAndExecute' -InheritanceFlags $inheritanceFlags))
+        }
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
 }

@@ -5590,3 +5590,87 @@ Describe "Watchdog blocked update wiring" {
             Should -Not -BeNullOrEmpty
     }
 }
+
+Describe "Watchdog classroom AppControl" {
+    BeforeEach {
+        $script:WatchRoot = Join-Path $TestDrive ('watch-classroom-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:WatchRoot 'data') -Force | Out-Null
+        $script:WatchConfig = [pscustomobject]@{
+            enableNonAdminAppControl   = $true
+            nonAdminAppControlMode     = 'Enforced'
+            appControlProfile          = 'ManagedBrowserCompatibility'
+            appControlCommitState      = 'committed'
+            activeAppControlProfile    = 'ManagedBrowserCompatibility'
+            approvedStudentBrowsers    = @('Firefox')
+            classroomAppControl        = [pscustomobject]@{
+                available = $true
+                approvedApplications = @([pscustomobject]@{
+                        publisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                        productName   = 'VISUAL STUDIO CODE'
+                    })
+            }
+        }
+        $script:WatchApp = $script:WatchConfig.classroomAppControl.approvedApplications[0]
+        if (-not (Get-Command Write-OpenPathAppControlClassroomState -ErrorAction SilentlyContinue)) {
+            . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'AppControl.ClassroomState.ps1')
+        }
+        function global:Write-OpenPathLog { param($Message, $Level) }
+        function global:Get-LocalGroup { param($Name) [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
+        function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+        $script:WatchSetCalls = 0
+        $script:WatchSetApps = $null
+        $script:WatchHealthCalls = 0
+        function global:Set-OpenPathNonAdminAppControl {
+            param($OpenPathRoot, $Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $ClassroomApplications)
+            $script:WatchSetCalls++
+            $script:WatchSetApps = @($ClassroomApplications)
+            return $true
+        }
+    }
+
+    AfterEach {
+        Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+    }
+
+    It "does not repair a free classroom whose policy is already AuditOnly" {
+        . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'Watchdog.Runtime.ps1')
+        $hash = Get-OpenPathClassroomApplicationListHash -Applications @($script:WatchApp)
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:WatchRoot -DesiredState 'free' -ListHash $hash
+        $script:WatchHealthParams = $null
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot, $ClassroomApplications)
+            $script:WatchHealthParams = [pscustomobject]@{ Mode = $Mode; Apps = @($ClassroomApplications) }
+            [pscustomobject]@{ Healthy = ($Mode -eq 'AuditOnly'); ReasonCodes = @() }
+        }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $script:WatchConfig -OpenPathRoot $script:WatchRoot
+
+        $result.Healthy | Should -BeTrue
+        $script:WatchSetCalls | Should -Be 0
+        $script:WatchHealthParams.Mode | Should -Be 'AuditOnly'
+        @($script:WatchHealthParams.Apps).Count | Should -Be 1
+    }
+
+    It "repairs a class classroom toward Enforced with the classroom applications" {
+        . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'Watchdog.Runtime.ps1')
+        $hash = Get-OpenPathClassroomApplicationListHash -Applications @($script:WatchApp)
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:WatchRoot -DesiredState 'class' -ListHash $hash
+        $script:WatchHealthCalls = 0
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot, $ClassroomApplications)
+            $script:WatchHealthCalls++
+            $healthy = $script:WatchHealthCalls -gt 1
+            [pscustomobject]@{
+                Healthy = $healthy
+                ReasonCodes = if ($healthy) { @() } else { @('appcontrol_effective_policy_invalid') }
+            }
+        }
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $script:WatchConfig -OpenPathRoot $script:WatchRoot
+
+        $script:WatchSetCalls | Should -Be 1
+        @($script:WatchSetApps).Count | Should -Be 1
+        $script:WatchSetApps[0].productName | Should -Be 'VISUAL STUDIO CODE'
+        $result.Healthy | Should -BeTrue
+    }
+}

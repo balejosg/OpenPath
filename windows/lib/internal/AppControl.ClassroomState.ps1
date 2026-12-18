@@ -143,3 +143,203 @@ function Resolve-OpenPathClassroomDesiredState {
     }
     return 'class'
 }
+
+function Write-OpenPathStudentAppControlState {
+    <#
+    .SYNOPSIS
+    Writes the student-readable app-control.json state under <root>\student\.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [Parameter(Mandatory = $true)][object]$Intent
+    )
+
+    $path = if (Get-Command -Name Get-OpenPathCapabilityStoragePath -ErrorAction SilentlyContinue) {
+        Get-OpenPathCapabilityStoragePath -Name StudentAppControlState -OpenPathRoot $OpenPathRoot
+    }
+    else {
+        Join-Path (Join-Path $OpenPathRoot 'student') 'app-control.json'
+    }
+    $studentDir = Split-Path -Path $path -Parent
+    if ($studentDir -and -not (Test-Path -LiteralPath $studentDir)) {
+        New-Item -ItemType Directory -Path $studentDir -Force | Out-Null
+    }
+
+    if (-not (Get-Command -Name Get-OpenPathNeverApprovableProductKeys -ErrorAction SilentlyContinue)) {
+        $catalogPath = Join-Path $PSScriptRoot 'AppControl.Catalog.ps1'
+        if (Test-Path -LiteralPath $catalogPath -PathType Leaf) {
+            . $catalogPath
+        }
+    }
+    $neverApprovableKeys = if (Get-Command -Name Get-OpenPathNeverApprovableProductKeys -ErrorAction SilentlyContinue) {
+        @(Get-OpenPathNeverApprovableProductKeys)
+    }
+    else { @() }
+
+    $featureAvailable = $false
+    if ($Intent -and $Intent.PSObject.Properties['ClassroomFeatureActive']) {
+        $featureAvailable = [bool]$Intent.ClassroomFeatureActive
+    }
+    elseif ($Intent -and $Intent.PSObject.Properties['featureAvailable']) {
+        $featureAvailable = [bool]$Intent.featureAvailable
+    }
+    $state = 'unavailable'
+    if ($featureAvailable) {
+        $candidateState = if ($Intent.PSObject.Properties['ClassroomState']) { [string]$Intent.ClassroomState } else { '' }
+        if ($candidateState -in @('free', 'class')) {
+            $state = $candidateState
+        }
+    }
+
+    $restrictedSid = ''
+    if ($Intent -and $Intent.PSObject.Properties['RestrictedGroupSid']) {
+        $restrictedSid = [string]$Intent.RestrictedGroupSid
+    }
+    elseif (Get-Command -Name Get-OpenPathRestrictedGroupSid -ErrorAction SilentlyContinue) {
+        try { $restrictedSid = [string](Get-OpenPathRestrictedGroupSid) } catch { $restrictedSid = '' }
+    }
+
+    $applications = @()
+    if ($Intent -and $Intent.PSObject.Properties['ClassroomApplications']) {
+        $applications = @(
+            @($Intent.ClassroomApplications) | Where-Object { $null -ne $_ } | ForEach-Object {
+                [pscustomobject][ordered]@{
+                    publisherName = [string]$_.publisherName
+                    productName = [string]$_.productName
+                }
+            }
+        )
+    }
+
+    $data = [pscustomobject][ordered]@{
+        schemaVersion = 1
+        featureAvailable = [bool]$featureAvailable
+        state = $state
+        restrictedGroupSid = $restrictedSid
+        approvedApplications = @($applications)
+        neverApprovableKeys = @($neverApprovableKeys)
+        updatedAt = [DateTime]::UtcNow.ToString('o')
+    }
+    $json = $data | ConvertTo-Json -Depth 12
+    $temporary = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [System.IO.File]::WriteAllText($temporary, $json, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $path -Force -ErrorAction Stop
+    }
+    finally {
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+    }
+    if (Get-Command -Name Set-OpenPathCapabilityStorageAcl -ErrorAction SilentlyContinue) {
+        try {
+            Set-OpenPathCapabilityStorageAcl -Path $studentDir -Profile 'StudentStateRead'
+            Set-OpenPathCapabilityStorageAcl -Path $path -Profile 'StudentStateRead'
+        }
+        catch {
+            if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
+                Write-OpenPathLog "Failed to set student app-control ACL: $_" -Level WARN
+            }
+        }
+    }
+    return $path
+}
+
+function Invoke-OpenPathClassroomAppControlReconcile {
+    <#
+    .SYNOPSIS
+    Reconciles the effective classroom AppControl policy against the local whitelist state.
+    .DESCRIPTION
+    Reads the local whitelist and stale fail-safe marker, computes the desired free/class state
+    and classroom list hash, and calls Set-OpenPathNonAdminAppControl only when the applied tuple
+    changes. Returns Changed, DesiredState, Applied and Hardened.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Config = $null,
+        [Parameter(Mandatory = $true)][string]$WhitelistPath,
+        [Parameter(Mandatory = $true)][string]$StaleFailsafeStatePath,
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot
+    )
+
+    $result = [ordered]@{
+        Changed = $false
+        DesiredState = 'class'
+        Applied = $false
+        Hardened = $false
+    }
+    try {
+        $sections = Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath
+        $staleActive = $false
+        if (Get-Command -Name Read-OpenPathStaleFailsafeState -ErrorAction SilentlyContinue) {
+            try {
+                $staleState = Read-OpenPathStaleFailsafeState -Path $StaleFailsafeStatePath
+                if ($staleState -and $staleState.PSObject.Properties['Active']) {
+                    $staleActive = [bool]$staleState.Active
+                }
+            }
+            catch { $staleActive = $false }
+        }
+        $desiredState = Resolve-OpenPathClassroomDesiredState -WhitelistSections $sections -StaleFailsafeActive $staleActive
+        $result.DesiredState = $desiredState
+
+        if (-not (Get-Command -Name Get-OpenPathAppControlIntent -ErrorAction SilentlyContinue)) {
+            return [pscustomobject]$result
+        }
+        $beforeIntent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
+        if (-not $beforeIntent.ConfigAvailable) {
+            return [pscustomobject]$result
+        }
+
+        if (-not $beforeIntent.ClassroomFeatureActive) {
+            if (Get-Command -Name Write-OpenPathStudentAppControlState -ErrorAction SilentlyContinue) {
+                try { Write-OpenPathStudentAppControlState -OpenPathRoot $OpenPathRoot -Intent $beforeIntent | Out-Null } catch { }
+            }
+            return [pscustomobject]$result
+        }
+
+        $applications = @($beforeIntent.ClassroomApplications)
+        $listHash = [string]$beforeIntent.ClassroomListHash
+        $previous = Read-OpenPathAppControlClassroomState -OpenPathRoot $OpenPathRoot
+        $previousState = if ($previous) { [string]$previous.DesiredState } else { 'class' }
+        $previousHash = if ($previous) { [string]$previous.ListHash } else { $listHash }
+        $stateChanged = ($null -eq $previous) -or
+            $previousState -ne $desiredState -or
+            $previousHash -ne $listHash
+        $hardened = ($desiredState -eq 'class') -and
+            (($previousState -eq 'free') -or ($previousHash -ne $listHash))
+        $result.Hardened = [bool]$hardened
+
+        if (-not $stateChanged) {
+            if (Get-Command -Name Write-OpenPathStudentAppControlState -ErrorAction SilentlyContinue) {
+                try { Write-OpenPathStudentAppControlState -OpenPathRoot $OpenPathRoot -Intent $beforeIntent | Out-Null } catch { }
+            }
+            return [pscustomobject]$result
+        }
+
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $OpenPathRoot -DesiredState $desiredState -ListHash $listHash
+        $afterIntent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
+        $applied = $false
+        if (Get-Command -Name Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
+            $applied = [bool](Set-OpenPathNonAdminAppControl `
+                    -OpenPathRoot $OpenPathRoot `
+                    -Mode $afterIntent.Mode `
+                    -ApprovedBrowsers $afterIntent.ApprovedBrowsers `
+                    -Profile $afterIntent.Profile `
+                    -ApplicationCatalog $afterIntent.ApplicationCatalog `
+                    -ClassroomApplications $applications `
+                    -ActivationTimeoutSeconds 6)
+        }
+        $result.Changed = $true
+        $result.Applied = $applied
+        if (Get-Command -Name Write-OpenPathStudentAppControlState -ErrorAction SilentlyContinue) {
+            try { Write-OpenPathStudentAppControlState -OpenPathRoot $OpenPathRoot -Intent $afterIntent | Out-Null } catch { }
+        }
+        return [pscustomobject]$result
+    }
+    catch {
+        if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Classroom AppControl reconcile failed: $_" -Level WARN
+        }
+        return [pscustomobject]$result
+    }
+}

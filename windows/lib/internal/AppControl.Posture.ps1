@@ -290,9 +290,7 @@ function Get-OpenPathAppControlPosture {
                     Profile            = $intent.Profile
                     ApplicationCatalog = $intent.ApplicationCatalog
                 }
-                if (@($intent.ClassroomApplications).Count -gt 0) {
-                    $healthParameters['ClassroomApplications'] = @($intent.ClassroomApplications)
-                }
+                $healthParameters['ClassroomApplications'] = @($intent.ClassroomApplications)
                 if (-not [string]::IsNullOrWhiteSpace($OpenPathRoot)) {
                     $healthParameters['OpenPathRoot'] = $OpenPathRoot
                 }

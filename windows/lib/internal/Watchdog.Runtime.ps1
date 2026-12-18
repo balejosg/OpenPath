@@ -460,7 +460,7 @@ function Invoke-OpenPathWatchdogPrechecks {
         [string]$OpenPathRoot = ''
     )
 
-    $enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $Config).Required
+    $enableNonAdminAppControl = [bool](Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot).Required
 
     $appControlTransitionBlocked = [bool]($Config -and $Config.PSObject.Properties['installState'] -and $Config.installState -eq 'installing')
     if (-not $appControlTransitionBlocked -and $OpenPathRoot -and (Get-Command -Name 'Get-OpenPathAppControlPendingRecovery' -ErrorAction SilentlyContinue)) {
@@ -776,7 +776,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         [bool]$GroupSyncFailed = $false
     )
 
-    $intent = Get-OpenPathAppControlIntent -Config $Config
+    $intent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
     if (-not $intent.ConfigAvailable) {
         return [pscustomobject]@{
             Healthy = $false
@@ -908,7 +908,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         $repairResult = $false
         if (Get-Command -Name 'Set-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue) {
             try {
-                $repairResult = [bool](Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $intent.Mode -ApprovedBrowsers $intent.ApprovedBrowsers -Profile $intent.Profile -ApplicationCatalog $intent.ApplicationCatalog)
+                $repairResult = [bool](Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $intent.Mode -ApprovedBrowsers $intent.ApprovedBrowsers -Profile $intent.Profile -ApplicationCatalog $intent.ApplicationCatalog -ClassroomApplications @($intent.ClassroomApplications))
             }
             catch {
                 $repairResult = $false

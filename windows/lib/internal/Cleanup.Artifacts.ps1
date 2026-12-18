@@ -93,6 +93,11 @@ function Remove-OpenPathDnsFailureCleanupArtifacts {
         Remove-Item -LiteralPath $acrylicCachePath -Recurse -Force -ErrorAction SilentlyContinue
         $removedPaths.Add($acrylicCachePath)
     }
+    $studentGraceRoot = Join-Path $OpenPathRoot 'student\grace'
+    if (Test-Path -LiteralPath $studentGraceRoot) {
+        Remove-Item -LiteralPath $studentGraceRoot -Recurse -Force -ErrorAction SilentlyContinue
+        $removedPaths.Add($studentGraceRoot)
+    }
 
     return [PSCustomObject]@{
         HostsPath = [string]$hostsResult.HostsPath
