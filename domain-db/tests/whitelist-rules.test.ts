@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
 import {
   WhitelistRuleError,
+  applyWhitelistApproval,
   bulkInsertWhitelistRules,
   deleteBlockedRulesByValue,
   deleteWhitelistRule,
   deleteWhitelistRulesByIds,
   enableWhitelistRuleByValue,
+  expireWhitelistRules,
   getWhitelistRuleById,
   getWhitelistRulesByGroup,
   getWhitelistRulesByIds,
   insertWhitelistRuleIfAbsent,
+  listTemporaryWhitelistRules,
   normalizeWhitelistRuleValue,
   setWhitelistRuleEnabled,
   setWhitelistRulesEnabledByIds,
@@ -20,6 +24,7 @@ import {
   updateWhitelistRule,
   type WhitelistRuleRow,
 } from '../src/whitelist-rules.js';
+import type { TemporaryApprovalBounds } from '../src/temporary-approval.js';
 import { fakeExecutor, type FakeTraceEntry } from './helpers/fake-executor.js';
 
 interface NormalizationCase {
@@ -45,6 +50,23 @@ function makeRow(overrides: Partial<WhitelistRuleRow> = {}): WhitelistRuleRow {
     enabled: 1,
     comment: null,
     createdAt: new Date('2026-12-17T10:00:00Z'),
+    expiresAt: null,
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
+    ...overrides,
+  };
+}
+
+function randomHost(): string {
+  return `${randomUUID().slice(0, 12)}.example.test`;
+}
+
+function randomBounds(overrides: Partial<TemporaryApprovalBounds> = {}): TemporaryApprovalBounds {
+  return {
+    expiresAt: new Date('2026-12-19T11:00:00Z'),
+    boundClassroomId: null,
+    boundGroupSource: null,
     ...overrides,
   };
 }
@@ -684,6 +706,269 @@ void describe('whitelist rules domain primitives', () => {
     assert.deepEqual(rows, [row]);
     const values = whereValues(fake.trace[0]).filter((value) => typeof value === 'string');
     assert.deepEqual(values, ['group-1']);
+  });
+
+  void test('apply approval creates a permanent rule when absent', async () => {
+    const value = randomHost();
+    const { executor, fake } = fakeExecutor([[], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds: null,
+    });
+
+    assert.deepEqual(result, { outcome: 'created', changed: true });
+    assert.deepEqual(
+      fake.trace.map((entry) => entry.kind),
+      ['select', 'insert']
+    );
+    assert.deepEqual(fake.trace[1]?.values, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      type: 'whitelist',
+      value,
+      enabled: 1,
+      comment: null,
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    });
+  });
+
+  void test('apply approval creates a temporary rule when absent', async () => {
+    const value = randomHost();
+    const bounds = randomBounds({
+      boundClassroomId: 'classroom-1',
+      boundGroupSource: 'schedule',
+    });
+    const { executor, fake } = fakeExecutor([[], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds,
+    });
+
+    assert.deepEqual(result, { outcome: 'created', changed: true });
+    assert.deepEqual(
+      fake.trace.map((entry) => entry.kind),
+      ['select', 'insert']
+    );
+    assert.deepEqual(fake.trace[1]?.values, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      type: 'whitelist',
+      value,
+      enabled: 1,
+      comment: null,
+      expiresAt: bounds.expiresAt,
+      boundClassroomId: 'classroom-1',
+      boundGroupSource: 'schedule',
+      restoreDisabled: false,
+    });
+  });
+
+  void test('apply approval leaves an enabled permanent rule untouched', async () => {
+    const value = randomHost();
+    for (const bounds of [null, randomBounds()]) {
+      const existing = makeRow({ value, enabled: 1, expiresAt: null });
+      const { executor, fake } = fakeExecutor([[existing]]);
+
+      const result = await applyWhitelistApproval(executor, {
+        id: 'rule-new',
+        groupId: 'group-1',
+        value,
+        bounds,
+      });
+
+      assert.deepEqual(result, { outcome: 'already_allowed', changed: false });
+      assert.deepEqual(
+        fake.trace.map((entry) => entry.kind),
+        ['select']
+      );
+    }
+  });
+
+  void test('apply approval makes an enabled temporary rule permanent', async () => {
+    const value = randomHost();
+    const existing = makeRow({
+      value,
+      enabled: 1,
+      expiresAt: new Date('2026-12-19T11:00:00Z'),
+      boundClassroomId: 'classroom-1',
+      boundGroupSource: 'schedule',
+      restoreDisabled: true,
+    });
+    const { executor, fake } = fakeExecutor([[existing], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds: null,
+    });
+
+    assert.deepEqual(result, { outcome: 'made_permanent', changed: true });
+    assert.deepEqual(fake.trace[1]?.set, {
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    });
+    assert.deepEqual(
+      whereValues(fake.trace[1]).filter((item) => typeof item === 'string'),
+      ['rule-1']
+    );
+  });
+
+  void test('apply approval replaces the duration of an enabled temporary rule', async () => {
+    const value = randomHost();
+    const existing = makeRow({
+      value,
+      enabled: 1,
+      expiresAt: new Date('2026-12-19T10:30:00Z'),
+      boundClassroomId: 'classroom-1',
+      boundGroupSource: 'schedule',
+      restoreDisabled: true,
+    });
+    const bounds = randomBounds({
+      boundClassroomId: 'classroom-2',
+      boundGroupSource: 'manual',
+    });
+    const { executor, fake } = fakeExecutor([[existing], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds,
+    });
+
+    assert.deepEqual(result, { outcome: 'duration_replaced', changed: true });
+    assert.deepEqual(fake.trace[1]?.set, {
+      expiresAt: bounds.expiresAt,
+      boundClassroomId: 'classroom-2',
+      boundGroupSource: 'manual',
+    });
+    assert.equal((fake.trace[1]?.set as { restoreDisabled?: boolean }).restoreDisabled, undefined);
+  });
+
+  void test('apply approval reenables a disabled permanent rule', async () => {
+    const value = randomHost();
+    const existing = makeRow({ value, enabled: 0 });
+    const { executor, fake } = fakeExecutor([[existing], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds: null,
+    });
+
+    assert.deepEqual(result, { outcome: 'reenabled', changed: true });
+    assert.deepEqual(fake.trace[1]?.set, {
+      enabled: 1,
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    });
+  });
+
+  void test('apply approval reenables a disabled permanent rule as temporary with restore', async () => {
+    const value = randomHost();
+    const existing = makeRow({ value, enabled: 0 });
+    const bounds = randomBounds();
+    const { executor, fake } = fakeExecutor([[existing], []]);
+
+    const result = await applyWhitelistApproval(executor, {
+      id: 'rule-new',
+      groupId: 'group-1',
+      value,
+      bounds,
+    });
+
+    assert.deepEqual(result, { outcome: 'reenabled', changed: true });
+    assert.deepEqual(fake.trace[1]?.set, {
+      enabled: 1,
+      expiresAt: bounds.expiresAt,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: true,
+    });
+  });
+
+  void test('lists temporary rules with their binding fields', async () => {
+    const expiresAt = new Date('2026-12-19T11:00:00Z');
+    const { executor, fake } = fakeExecutor([
+      [
+        {
+          id: 'rule-1',
+          groupId: 'group-1',
+          expiresAt,
+          boundClassroomId: 'classroom-1',
+          boundGroupSource: 'schedule',
+          restoreDisabled: true,
+        },
+      ],
+    ]);
+
+    const rows = await listTemporaryWhitelistRules(executor);
+
+    assert.deepEqual(rows, [
+      {
+        id: 'rule-1',
+        groupId: 'group-1',
+        expiresAt,
+        boundClassroomId: 'classroom-1',
+        boundGroupSource: 'schedule',
+        restoreDisabled: true,
+      },
+    ]);
+    assert.equal(fake.trace[0]?.kind, 'select');
+  });
+
+  void test('expire rules deletes created temporaries and disables restored ones', async () => {
+    const { executor, fake } = fakeExecutor([[{ groupId: 'group-1' }], [{ groupId: 'group-2' }]]);
+
+    const result = await expireWhitelistRules(executor, ['rule-1', 'rule-1', 'rule-2']);
+
+    assert.deepEqual([...result.groupIds].sort(), ['group-1', 'group-2']);
+    assert.deepEqual(
+      fake.trace.map((entry) => entry.kind),
+      ['delete', 'update']
+    );
+    assert.deepEqual(fake.trace[1]?.set, {
+      enabled: 0,
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    });
+  });
+
+  void test('expire rules with no ids returns no groups without querying', async () => {
+    const { executor, fake } = fakeExecutor([]);
+
+    const result = await expireWhitelistRules(executor, []);
+
+    assert.deepEqual(result, { groupIds: [] });
+    assert.equal(fake.trace.length, 0);
+  });
+
+  void test('expire rules deduplicates affected group ids', async () => {
+    const { executor } = fakeExecutor([
+      [{ groupId: 'group-1' }, { groupId: 'group-1' }],
+      [{ groupId: 'group-1' }, { groupId: 'group-2' }, { groupId: 'group-2' }],
+    ]);
+
+    const result = await expireWhitelistRules(executor, ['rule-1', 'rule-2']);
+
+    assert.deepEqual([...result.groupIds].sort(), ['group-1', 'group-2']);
   });
 
   void test('touch whitelist groups updated at deduplicates ids and skips empty lists', async () => {

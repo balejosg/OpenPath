@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import {
   cleanRuleValueForType,
   validateRuleValue,
@@ -7,6 +7,7 @@ import {
 } from '@openpath/shared/rules-validation';
 import type { DbExecutor } from './executor.js';
 import { whitelistGroups, whitelistRules } from './schema.js';
+import type { TemporaryApprovalBounds } from './temporary-approval.js';
 
 export type WhitelistRuleRow = typeof whitelistRules.$inferSelect;
 export type WhitelistRuleType = RuleType;
@@ -422,6 +423,168 @@ export async function getWhitelistRulesByGroup(
     .select()
     .from(whitelistRules)
     .where(and(...conditions));
+}
+
+export type WhitelistApprovalOutcome =
+  | 'created'
+  | 'reenabled'
+  | 'made_permanent'
+  | 'duration_replaced'
+  | 'already_allowed';
+
+export interface ApplyWhitelistApprovalInput {
+  id: string;
+  groupId: string;
+  value: string;
+  bounds: TemporaryApprovalBounds | null;
+}
+
+export interface ApplyWhitelistApprovalResult {
+  outcome: WhitelistApprovalOutcome;
+  changed: boolean;
+}
+
+export interface TemporaryWhitelistRule {
+  id: string;
+  groupId: string;
+  expiresAt: Date;
+  boundClassroomId: string | null;
+  boundGroupSource: string | null;
+  restoreDisabled: boolean;
+}
+
+export async function applyWhitelistApproval(
+  executor: DbExecutor,
+  input: ApplyWhitelistApprovalInput
+): Promise<ApplyWhitelistApprovalResult> {
+  const normalizedValue = normalizeWhitelistRuleValue('whitelist', input.value);
+  const bounds = input.bounds;
+  const temporaryColumns = {
+    expiresAt: bounds?.expiresAt ?? null,
+    boundClassroomId: bounds?.boundClassroomId ?? null,
+    boundGroupSource: bounds?.boundGroupSource ?? null,
+  };
+
+  const existingRows = await executor
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, input.groupId),
+        eq(whitelistRules.type, 'whitelist'),
+        eq(whitelistRules.value, normalizedValue)
+      )
+    )
+    .limit(1);
+  const existing = existingRows[0];
+
+  if (!existing) {
+    await executor.insert(whitelistRules).values({
+      id: input.id,
+      groupId: input.groupId,
+      type: 'whitelist',
+      value: normalizedValue,
+      enabled: 1,
+      comment: null,
+      ...temporaryColumns,
+      restoreDisabled: false,
+    });
+    return { outcome: 'created', changed: true };
+  }
+
+  if (existing.enabled === 1) {
+    if (existing.expiresAt === null) {
+      return { outcome: 'already_allowed', changed: false };
+    }
+
+    if (bounds === null) {
+      await executor
+        .update(whitelistRules)
+        .set({ ...temporaryColumns, restoreDisabled: false })
+        .where(eq(whitelistRules.id, existing.id));
+      return { outcome: 'made_permanent', changed: true };
+    }
+
+    await executor
+      .update(whitelistRules)
+      .set(temporaryColumns)
+      .where(eq(whitelistRules.id, existing.id));
+    return { outcome: 'duration_replaced', changed: true };
+  }
+
+  await executor
+    .update(whitelistRules)
+    .set({
+      enabled: 1,
+      ...temporaryColumns,
+      restoreDisabled: bounds !== null,
+    })
+    .where(eq(whitelistRules.id, existing.id));
+  return { outcome: 'reenabled', changed: true };
+}
+
+export async function listTemporaryWhitelistRules(
+  executor: DbExecutor
+): Promise<TemporaryWhitelistRule[]> {
+  const rows = await executor
+    .select({
+      id: whitelistRules.id,
+      groupId: whitelistRules.groupId,
+      expiresAt: whitelistRules.expiresAt,
+      boundClassroomId: whitelistRules.boundClassroomId,
+      boundGroupSource: whitelistRules.boundGroupSource,
+      restoreDisabled: whitelistRules.restoreDisabled,
+    })
+    .from(whitelistRules)
+    .where(isNotNull(whitelistRules.expiresAt));
+
+  return rows
+    .filter((row): row is typeof row & { expiresAt: Date } => row.expiresAt !== null)
+    .map((row) => ({
+      id: row.id,
+      groupId: row.groupId,
+      expiresAt: row.expiresAt,
+      boundClassroomId: row.boundClassroomId,
+      boundGroupSource: row.boundGroupSource,
+      restoreDisabled: row.restoreDisabled,
+    }));
+}
+
+export async function expireWhitelistRules(
+  executor: DbExecutor,
+  ids: readonly string[]
+): Promise<{ groupIds: string[] }> {
+  if (ids.length === 0) {
+    return { groupIds: [] };
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  const groupIds = new Set<string>();
+
+  const deleted = await executor
+    .delete(whitelistRules)
+    .where(and(inArray(whitelistRules.id, uniqueIds), eq(whitelistRules.restoreDisabled, false)))
+    .returning({ groupId: whitelistRules.groupId });
+  for (const row of deleted) {
+    groupIds.add(row.groupId);
+  }
+
+  const updated = await executor
+    .update(whitelistRules)
+    .set({
+      enabled: 0,
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    })
+    .where(and(inArray(whitelistRules.id, uniqueIds), eq(whitelistRules.restoreDisabled, true)))
+    .returning({ groupId: whitelistRules.groupId });
+  for (const row of updated) {
+    groupIds.add(row.groupId);
+  }
+
+  return { groupIds: [...groupIds] };
 }
 
 export async function touchWhitelistGroupsUpdatedAt(
