@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 import {
   extractUsableGuestIPv4,
   getWindowsDirectArtifactSpecsForModes,
+  isTransientGuestAgentError,
   parseRunnerRepoRootCandidates,
+  resolveDirectPesterTimeoutSeconds,
+  retryTransientGuestCall,
   selectPreferredRunnerRepoRoot,
 } from '../scripts/run-windows-runner-direct.mjs';
 import { resolveWindowsDirectDiagnosticMode } from '../scripts/lib/windows-direct-diagnostic-modes.mjs';
@@ -402,6 +405,84 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     );
     assert.match(directPesterMatch[0], /\*> \$logPath/);
     assert.match(directPesterMatch[0], /openpath-direct-pester\.log/);
+  });
+
+  test('artifact reads retry a transient guest-agent timeout and return the later result', () => {
+    // VM 105, 2026-12-19: one `guest-exec-status` timeout while reading the results
+    // XML lost the whole run, because the overlay was then cleaned up.
+    const transient = new Error(
+      "Read Windows artifact C:\\x.xml failed: ssh ... failed with exit code 255\nVM 105 qga command 'guest-exec-status' failed - got timeout"
+    );
+    let calls = 0;
+    const sleeps = [];
+    const value = retryTransientGuestCall(
+      () => {
+        calls += 1;
+        if (calls < 3) throw transient;
+        return 'content';
+      },
+      { attempts: 3, delayMs: 7, sleep: (ms) => sleeps.push(ms) }
+    );
+
+    assert.equal(value, 'content');
+    assert.equal(calls, 3);
+    assert.deepEqual(sleeps, [7, 7]);
+    assert.ok(isTransientGuestAgentError(new Error('QEMU guest agent is not running')));
+  });
+
+  test('artifact reads rethrow a real failure at once and give up after the attempts', () => {
+    let calls = 0;
+    assert.throws(
+      () =>
+        retryTransientGuestCall(
+          () => {
+            calls += 1;
+            throw new Error(
+              'Guest command failed with exit code 1: Artifact exceeds 67108864 bytes.'
+            );
+          },
+          { attempts: 3, delayMs: 0, sleep: () => undefined }
+        ),
+      /exceeds/
+    );
+    assert.equal(calls, 1);
+
+    calls = 0;
+    assert.throws(
+      () =>
+        retryTransientGuestCall(
+          () => {
+            calls += 1;
+            throw new Error("VM 105 qga command 'guest-exec-status' failed - got timeout");
+          },
+          { attempts: 3, delayMs: 0, sleep: () => undefined }
+        ),
+      /got timeout/
+    );
+    assert.equal(calls, 3);
+  });
+
+  test('artifact reads go through the retry and a failed collection keeps the overlay', () => {
+    const source = readText('scripts/run-windows-runner-direct.mjs');
+    const readFile = source.match(/function readGuestFile\([\s\S]*?\n}\n\n/);
+    const readArtifact = source.match(/function readGuestArtifact\([\s\S]*?\n}\n\n/);
+    assert.ok(readFile && readArtifact, 'readGuestFile and readGuestArtifact should exist');
+    assert.match(readFile[0], /retryTransientGuestCall\(/);
+    assert.match(readArtifact[0], /retryTransientGuestCall\(/);
+    assert.match(source, /artifactCollectionFailed = true/);
+    assert.match(source, /kept Windows overlay for manual artifact retrieval/);
+  });
+
+  test('direct Pester gives the whole suite 2400 s unless a timeout is given', () => {
+    // The suite takes about 1300-1800 s on VM 105; the shared 900 s default ran out.
+    assert.equal(
+      resolveDirectPesterTimeoutSeconds({ timeoutSeconds: '900', timeoutSecondsExplicit: false }),
+      2400
+    );
+    assert.equal(
+      resolveDirectPesterTimeoutSeconds({ timeoutSeconds: '600', timeoutSecondsExplicit: true }),
+      600
+    );
   });
 
   test('pester artifacts include the bounded direct log', () => {

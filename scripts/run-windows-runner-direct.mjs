@@ -37,6 +37,11 @@ import {
 const DEFAULT_PROXMOX_HOST = 'whitelist-proxmox';
 const DEFAULT_WINDOWS_RUNNER_VMID = '105';
 const DEFAULT_TIMEOUT_SECONDS = '900';
+// The whole isolated Pester suite takes about 1300-1800 s on the runner VM
+// (2026-12-19), so the shared 900 s default ran out before the last files.
+const DEFAULT_PESTER_TIMEOUT_SECONDS = 2400;
+const GUEST_ARTIFACT_READ_ATTEMPTS = 3;
+const GUEST_ARTIFACT_RETRY_DELAY_MS = 10000;
 const DEFAULT_RESULTS_RELATIVE_PATH = 'windows-test-results.xml';
 const DEFAULT_RESULTS_ARTIFACT_NAME = 'windows-test-results.xml';
 const DEFAULT_ARTIFACT_LOG_NAME = 'windows-runner-direct.log';
@@ -281,7 +286,7 @@ Options:
   --proxmox-host <host>       Proxmox SSH host/alias (default: ${DEFAULT_PROXMOX_HOST})
   --ssh-key-path <path>       Optional SSH private key for the Proxmox connection
   --vmid <id>                 Windows runner VMID (default: ${DEFAULT_WINDOWS_RUNNER_VMID})
-  --timeout-seconds <secs>    Timeout passed to the isolated Pester helper (default: ${DEFAULT_TIMEOUT_SECONDS})
+  --timeout-seconds <secs>    Timeout of the diagnostic (default: ${DEFAULT_PESTER_TIMEOUT_SECONDS} for the pester mode, ${DEFAULT_TIMEOUT_SECONDS} otherwise)
   --results-path <path>       Result file path on the Windows runner relative to the repo root (default: ${DEFAULT_RESULTS_RELATIVE_PATH})
   --runner-repo-root <path>   Explicit OpenPath checkout root on the Windows runner (default: auto-detect under ${DEFAULT_RUNNER_ROOT_GLOB})
   --source-mode <mode>        Source to execute on Windows: runner-checkout or local-overlay (default: ${DEFAULT_SOURCE_MODE})
@@ -305,6 +310,7 @@ function parseArgs(argv) {
       process.env.WINDOWS_RUNNER_SSH_KEY_PATH ?? process.env.OPENPATH_WEDU_CI_SSH_KEY_PATH ?? '',
     vmid: process.env.WINDOWS_RUNNER_VMID ?? DEFAULT_WINDOWS_RUNNER_VMID,
     timeoutSeconds: process.env.OPENPATH_WINDOWS_DIRECT_TIMEOUT_SECONDS ?? DEFAULT_TIMEOUT_SECONDS,
+    timeoutSecondsExplicit: process.env.OPENPATH_WINDOWS_DIRECT_TIMEOUT_SECONDS !== undefined,
     resultsPath: process.env.OPENPATH_WINDOWS_DIRECT_RESULTS_PATH ?? DEFAULT_RESULTS_RELATIVE_PATH,
     runnerRepoRoot: process.env.OPENPATH_WINDOWS_DIRECT_RUNNER_REPO_ROOT ?? '',
     sourceMode: process.env.OPENPATH_WINDOWS_DIRECT_SOURCE_MODE ?? DEFAULT_SOURCE_MODE,
@@ -335,6 +341,7 @@ function parseArgs(argv) {
       options.vmid = next();
     } else if (arg === '--timeout-seconds') {
       options.timeoutSeconds = next();
+      options.timeoutSecondsExplicit = true;
     } else if (arg === '--results-path') {
       options.resultsPath = next();
     } else if (arg === '--runner-repo-root') {
@@ -481,6 +488,46 @@ function runGuestCommand(options, guestArgs, { capture = true } = {}) {
 function sleepSync(milliseconds) {
   const signal = new Int32Array(new SharedArrayBuffer(4));
   Atomics.wait(signal, 0, 0, milliseconds);
+}
+
+const TRANSIENT_GUEST_AGENT_ERROR =
+  /qga command '[^']+' failed - got timeout|QEMU guest agent is not running|guest agent is not (?:running|responding)/i;
+
+function isTransientGuestAgentError(error) {
+  return TRANSIENT_GUEST_AGENT_ERROR.test(error instanceof Error ? error.message : String(error));
+}
+
+// A guest agent that stops answering for a moment (Defender busy after a boot)
+// must not lose the results of a whole run: retry only that failure.
+function retryTransientGuestCall(
+  call,
+  {
+    attempts = GUEST_ARTIFACT_READ_ATTEMPTS,
+    delayMs = GUEST_ARTIFACT_RETRY_DELAY_MS,
+    sleep = sleepSync,
+  } = {}
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return call();
+    } catch (error) {
+      if (attempt >= attempts || !isTransientGuestAgentError(error)) {
+        throw error;
+      }
+      console.warn(
+        `warning: transient guest-agent failure (attempt ${attempt}/${attempts}), retrying: ${
+          error instanceof Error ? error.message.split('\n').pop() : String(error)
+        }`
+      );
+      sleep(delayMs);
+    }
+  }
+}
+
+function resolveDirectPesterTimeoutSeconds(options) {
+  return options.timeoutSecondsExplicit
+    ? Number.parseInt(options.timeoutSeconds, 10)
+    : DEFAULT_PESTER_TIMEOUT_SECONDS;
 }
 
 function runGuestCommandAsync(options, guestArgs, { timeoutSeconds = 600, pollSeconds = 5 } = {}) {
@@ -1054,7 +1101,7 @@ if (Test-Path -LiteralPath $logPath) {
   Remove-Item -LiteralPath $logPath -Force
 }
 Set-Location $repoRoot
-& pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runnerPath -RepoRoot $repoRoot -ResultsPath $resultsPath -TimeoutSeconds ${Number.parseInt(options.timeoutSeconds, 10)} *> $logPath
+& pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runnerPath -RepoRoot $repoRoot -ResultsPath $resultsPath -TimeoutSeconds ${resolveDirectPesterTimeoutSeconds(options)} *> $logPath
 $pesterExitCode = $LASTEXITCODE
 if ($pesterExitCode -ne 0) {
   if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Tail 120 }
@@ -1063,7 +1110,7 @@ if ($pesterExitCode -ne 0) {
 if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Tail 20 }
 `;
   runGuestPowerShellAsync(options, script, {
-    timeoutSeconds: Number.parseInt(options.timeoutSeconds, 10) + 300,
+    timeoutSeconds: resolveDirectPesterTimeoutSeconds(options) + 300,
     label: 'Run isolated Windows Pester',
   });
 }
@@ -2497,10 +2544,12 @@ if ($content.Length -gt ${maxChars}) {
   $content
 }
 `;
-  return runGuestPowerShell(options, script, {
-    timeoutSeconds: 120,
-    label: `Read Windows artifact ${sourcePath}`,
-  });
+  return retryTransientGuestCall(() =>
+    runGuestPowerShell(options, script, {
+      timeoutSeconds: 120,
+      label: `Read Windows artifact ${sourcePath}`,
+    })
+  );
 }
 
 function readGuestArtifact(options, sourcePath, maxBytes = 64 * 1024 * 1024) {
@@ -2537,10 +2586,12 @@ if ($bytes.LongLength -gt $maxBytes) {
   contentBase64 = [System.Convert]::ToBase64String($bytes)
 } | ConvertTo-Json -Compress
 `;
-  const output = runGuestPowerShell(options, script, {
-    timeoutSeconds: 120,
-    label: `Read Windows artifact ${sourcePath}`,
-  }).trim();
+  const output = retryTransientGuestCall(() =>
+    runGuestPowerShell(options, script, {
+      timeoutSeconds: 120,
+      label: `Read Windows artifact ${sourcePath}`,
+    })
+  ).trim();
   if (!output) {
     return { exists: false, content: Buffer.alloc(0) };
   }
@@ -3010,10 +3061,12 @@ async function main() {
     }
     diagnosticSucceeded = true;
   } finally {
+    let artifactCollectionFailed = false;
     if (!DRY_RUN && runnerRepoRoot) {
       try {
         collectArtifacts(options, artifactDir, runnerRepoRoot, modesToRun);
       } catch (error) {
+        artifactCollectionFailed = true;
         if (diagnosticSucceeded && modesToRun.includes('browser-boundary')) {
           requiredArtifactCollectionError = error;
         } else {
@@ -3026,7 +3079,14 @@ async function main() {
       }
     }
     try {
-      cleanupWindowsOverlay(options, windowsOverlayRoot);
+      if (artifactCollectionFailed && windowsOverlayRoot) {
+        // The results only exist inside the overlay: keep it so they can still be read.
+        console.warn(
+          `warning: kept Windows overlay for manual artifact retrieval: ${windowsOverlayRoot}`
+        );
+      } else {
+        cleanupWindowsOverlay(options, windowsOverlayRoot);
+      }
     } catch (error) {
       console.warn(
         `warning: failed to clean Windows overlay: ${
@@ -3066,7 +3126,10 @@ if (isDirectExecution) {
 export {
   extractUsableGuestIPv4,
   getWindowsDirectArtifactSpecsForModes,
+  isTransientGuestAgentError,
   parseRunnerRepoRootCandidates,
+  resolveDirectPesterTimeoutSeconds,
+  retryTransientGuestCall,
   runWindowsDirectDiagnosticMode,
   selectPreferredRunnerRepoRoot,
 };
