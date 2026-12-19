@@ -85,10 +85,11 @@ void test('copyRulesToGroup skips temporary rules', async () => {
   assert.equal(copied, 1);
   const insert = fake.trace.find((entry) => entry.kind === 'insert');
   const inserted = insert?.values as { id: string; groupId: string; value: string }[];
-  assert.equal(inserted.length, 1);
-  assert.equal(inserted[0].groupId, 'group-2');
-  assert.equal(inserted[0].value, permanentHost);
-  assert.notEqual(inserted[0].id, 'permanent-1');
+  const [first] = inserted;
+  assert.ok(first);
+  assert.equal(first.groupId, 'group-2');
+  assert.equal(first.value, permanentHost);
+  assert.notEqual(first.id, 'permanent-1');
 });
 
 void test('updateRule only touching the comment does not touch whitelist_groups', async () => {

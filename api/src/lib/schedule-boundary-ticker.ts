@@ -23,6 +23,7 @@ function isScheduleTickerEnabled(): boolean {
 
 export function createScheduleBoundaryTicker(params: {
   emitClassroomChanged: (classroomId: string, now: Date) => void;
+  emitWhitelistChanged: (groupId: string) => void;
 }): ScheduleBoundaryTicker {
   const lockName = process.env.OPENPATH_SCHEDULE_TICKER_LOCK_NAME ?? 'openpath_schedule_ticker';
   const lockSlot = Number.parseInt(process.env.OPENPATH_SCHEDULE_TICKER_LOCK_SLOT ?? '1', 10);
@@ -36,15 +37,19 @@ export function createScheduleBoundaryTicker(params: {
 
   async function runTickOnce(now: Date = new Date()): Promise<void> {
     const delivery = await resolveScheduleChangeDelivery({ now });
-    if (delivery.classroomIds.length === 0) return;
+    if (delivery.classroomIds.length === 0 && delivery.expiredRuleGroupIds.length === 0) return;
 
     logger.debug('Schedule boundary tick', {
       classroomCount: delivery.classroomIds.length,
       boundaryClassroomCount: delivery.boundaryClassroomIds.length,
       expiredExemptionClassroomCount: delivery.expiredExemptionClassroomIds.length,
+      expiredRuleGroupCount: delivery.expiredRuleGroupIds.length,
     });
 
     emitScheduleChangeDelivery(delivery, params.emitClassroomChanged, now);
+    for (const groupId of new Set(delivery.expiredRuleGroupIds)) {
+      params.emitWhitelistChanged(groupId);
+    }
   }
 
   async function ensureStarted(): Promise<void> {

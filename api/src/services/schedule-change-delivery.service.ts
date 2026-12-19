@@ -2,6 +2,7 @@ import { getErrorMessage } from '@openpath/shared';
 import { pool } from '../db/legacy-pool.js';
 import { getClassroomIdsWithBoundaryAt } from '../lib/schedule-storage.js';
 import { logger as defaultLogger } from '../lib/logger.js';
+import { expireTemporaryRules as defaultExpireTemporaryRules } from './temporary-rule-expiry.service.js';
 
 export interface ScheduleChangeDeliveryInput {
   now: Date;
@@ -11,6 +12,7 @@ export interface ScheduleChangeDelivery {
   classroomIds: string[];
   boundaryClassroomIds: string[];
   expiredExemptionClassroomIds: string[];
+  expiredRuleGroupIds: string[];
 }
 
 export interface ScheduleChangeDeliveryLogger {
@@ -20,6 +22,7 @@ export interface ScheduleChangeDeliveryLogger {
 export interface ScheduleChangeDeliveryDependencies {
   getClassroomIdsWithBoundaryAt?: (now: Date) => Promise<string[]>;
   deleteExpiredMachineExemptions?: (now: Date) => Promise<string[]>;
+  expireTemporaryRules?: (now: Date) => Promise<string[]>;
   logger?: ScheduleChangeDeliveryLogger;
 }
 
@@ -43,6 +46,7 @@ export async function resolveScheduleChangeDelivery(
 ): Promise<ScheduleChangeDelivery> {
   const boundarySource = deps.getClassroomIdsWithBoundaryAt ?? getClassroomIdsWithBoundaryAt;
   const exemptionCleanup = deps.deleteExpiredMachineExemptions ?? deleteExpiredMachineExemptions;
+  const ruleExpiry = deps.expireTemporaryRules ?? defaultExpireTemporaryRules;
   const log = deps.logger ?? defaultLogger;
 
   const boundaryClassroomIds = uniqueClassroomIds(await boundarySource(input.now));
@@ -56,11 +60,22 @@ export async function resolveScheduleChangeDelivery(
       return [];
     }
   })();
+  const expiredRuleGroupIds = await (async (): Promise<string[]> => {
+    try {
+      return uniqueClassroomIds(await ruleExpiry(input.now));
+    } catch (error: unknown) {
+      log.warn('Failed to expire temporary whitelist rules', {
+        error: getErrorMessage(error),
+      });
+      return [];
+    }
+  })();
 
   return {
     classroomIds: uniqueClassroomIds([...boundaryClassroomIds, ...expiredExemptionClassroomIds]),
     boundaryClassroomIds,
     expiredExemptionClassroomIds,
+    expiredRuleGroupIds,
   };
 }
 

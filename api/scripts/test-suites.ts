@@ -80,6 +80,7 @@ export const NAMED_TEST_SUITES: Readonly<Record<string, readonly string[]>> = {
     'tests/rule-events.test.ts',
     'tests/run-all-list.test.ts',
     'tests/schedule-change-delivery.service.test.ts',
+    'tests/temporary-rule-expiry.service.test.ts',
     'tests/schedule-command.service.test.ts',
     'tests/schedule-query.service.test.ts',
     'tests/schedule-service-shared.test.ts',

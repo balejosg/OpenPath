@@ -52,6 +52,9 @@ const scheduleTicker = createScheduleBoundaryTicker({
   emitClassroomChanged: (classroomId: string, now: Date) => {
     emitClassroomChanged(classroomId, now);
   },
+  emitWhitelistChanged: (groupId: string) => {
+    emitWhitelistChanged(groupId);
+  },
 });
 
 export { type SseStream };

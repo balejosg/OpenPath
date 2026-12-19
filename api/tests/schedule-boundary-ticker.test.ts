@@ -71,6 +71,7 @@ await describe('Schedule Boundary Ticker', async () => {
       emitClassroomChanged: (classroomId: string, now: Date) => {
         events.push({ classroomId, now });
       },
+      emitWhitelistChanged: () => undefined,
     });
 
     const boundaryNow = new Date(2026, 1, 23, 9, 0, 0); // Monday 09:00 local
@@ -104,6 +105,7 @@ await describe('Schedule Boundary Ticker', async () => {
       emitClassroomChanged: (classroomId: string, now: Date) => {
         events.push({ classroomId, now });
       },
+      emitWhitelistChanged: () => undefined,
     });
 
     await ticker.runTickOnce(startAt);
@@ -161,6 +163,7 @@ await describe('Schedule Boundary Ticker', async () => {
       emitClassroomChanged: (classroomId: string, emittedNow: Date) => {
         events.push({ classroomId, now: emittedNow });
       },
+      emitWhitelistChanged: () => undefined,
     });
 
     await ticker.runTickOnce(now);
@@ -177,6 +180,39 @@ await describe('Schedule Boundary Ticker', async () => {
     assert.strictEqual(remaining.rowCount, 0);
   });
 
+  await test('runTickOnce emits whitelist changed once per group with expired rules', async () => {
+    const now = new Date(2026, 1, 23, 9, 15, 0);
+    const ruleIds = [
+      `expired-rule-a-${TEST_RUN_ID}-${Math.random().toString(36).slice(2, 8)}`,
+      `expired-rule-b-${TEST_RUN_ID}-${Math.random().toString(36).slice(2, 8)}`,
+    ];
+    const hostSuffix = Math.random().toString(36).slice(2, 10);
+    for (const [index, id] of ruleIds.entries()) {
+      await pool.query(
+        `INSERT INTO whitelist_rules (id, group_id, type, value, enabled, expires_at)
+         VALUES ($1, $2, 'whitelist', $3, 1, $4)`,
+        [id, CANONICAL_GROUP_IDS.groupA, `expired-${String(index)}-${hostSuffix}.example.test`, now]
+      );
+    }
+
+    const emittedGroups: string[] = [];
+    const ticker = createScheduleBoundaryTicker({
+      emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: (groupId: string) => {
+        emittedGroups.push(groupId);
+      },
+    });
+
+    await ticker.runTickOnce(now);
+
+    assert.deepStrictEqual(emittedGroups, [CANONICAL_GROUP_IDS.groupA]);
+    const remaining = await pool.query(
+      'SELECT id FROM whitelist_rules WHERE id = ANY($1::text[])',
+      [ruleIds]
+    );
+    assert.strictEqual(remaining.rowCount, 0);
+  });
+
   await test('ensureStarted is a no-op while ticker remains disabled in tests', async () => {
     const envSnapshot = snapshotTickerEnv();
     const lockName = createLockName('ticker-disabled');
@@ -186,6 +222,7 @@ await describe('Schedule Boundary Ticker', async () => {
 
     const ticker = createScheduleBoundaryTicker({
       emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: () => undefined,
     });
 
     try {
@@ -210,6 +247,7 @@ await describe('Schedule Boundary Ticker', async () => {
 
     const ticker = createScheduleBoundaryTicker({
       emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: () => undefined,
     });
 
     try {
@@ -248,9 +286,11 @@ await describe('Schedule Boundary Ticker', async () => {
 
     const leader = createScheduleBoundaryTicker({
       emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: () => undefined,
     });
     const follower = createScheduleBoundaryTicker({
       emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: () => undefined,
     });
 
     try {
@@ -294,6 +334,7 @@ await describe('Schedule Boundary Ticker', async () => {
 
     const ticker = createScheduleBoundaryTicker({
       emitClassroomChanged: () => undefined,
+      emitWhitelistChanged: () => undefined,
     });
 
     try {
