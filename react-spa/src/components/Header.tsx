@@ -1,16 +1,61 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Menu, Search, ShieldCheck, Loader2 } from 'lucide-react';
 import { useCurrentUser, getRoleDisplayLabel } from '../hooks/useCurrentUser';
+import { usePendingDomainRequests } from '../hooks/usePendingDomainRequests';
 import { useT } from '../i18n/product-i18n';
+
+const MAX_LISTED_PENDING_REQUESTS = 5;
 
 interface HeaderProps {
   onMenuClick: () => void;
   title: string;
+  /**
+   * Opens the approval flow. Called with a request id when the user picks one pending
+   * request from the bell, or without one for "view all". When omitted, the bell shows
+   * no pending requests (the user cannot review them).
+   */
+  onOpenPendingRequests?: (requestId?: string) => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ onMenuClick, title }) => {
+const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingRequests }) => {
   const { user, loading: userLoading } = useCurrentUser();
   const t = useT();
+  const canReviewRequests = onOpenPendingRequests !== undefined;
+  const { requests: pendingRequests, count: pendingCount } =
+    usePendingDomainRequests(canReviewRequests);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!notificationsRef.current?.contains(event.target as Node)) {
+        setNotificationsOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotificationsOpen(false);
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notificationsOpen]);
+
+  const openPendingRequests = (requestId?: string) => {
+    setNotificationsOpen(false);
+    onOpenPendingRequests?.(requestId);
+  };
+
+  const bellLabel =
+    pendingCount > 0
+      ? t('header.pendingRequests.count', { count: pendingCount })
+      : t('header.pendingRequests.none');
+  const listedRequests = pendingRequests.slice(0, MAX_LISTED_PENDING_REQUESTS);
 
   return (
     <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between shadow-sm">
@@ -48,13 +93,76 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title }) => {
 
         {/* User */}
         <div className="flex items-center gap-4">
-          <button
-            className="relative text-slate-400 hover:text-blue-600 transition-colors"
-            title={t('header.notifications')}
-          >
-            <Bell size={20} />
-            {/* Notification badge - hidden until notifications feature is implemented */}
-          </button>
+          {canReviewRequests ? (
+            <div className="relative" ref={notificationsRef}>
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen((open) => !open)}
+                aria-label={bellLabel}
+                aria-haspopup="true"
+                aria-expanded={notificationsOpen}
+                title={bellLabel}
+                className="relative text-slate-400 hover:text-blue-600 transition-colors"
+              >
+                <Bell size={20} />
+                {pendingCount > 0 && (
+                  <span
+                    data-testid="header-pending-requests-badge"
+                    className="absolute -top-1.5 -right-2 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-[1.125rem] text-center"
+                  >
+                    {pendingCount > 99 ? '99+' : pendingCount}
+                  </span>
+                )}
+              </button>
+
+              {notificationsOpen && (
+                <div
+                  role="dialog"
+                  aria-label={t('header.pendingRequests.title')}
+                  className="absolute right-0 mt-3 w-80 bg-white border border-slate-200 rounded-lg shadow-lg z-40 overflow-hidden"
+                >
+                  <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-semibold text-slate-700">
+                    {t('header.pendingRequests.title')}
+                  </div>
+                  {listedRequests.length === 0 ? (
+                    <p className="px-4 py-4 text-sm text-slate-500">
+                      {t('header.pendingRequests.none')}
+                    </p>
+                  ) : (
+                    <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                      {listedRequests.map((request) => (
+                        <li key={request.id}>
+                          <button
+                            type="button"
+                            onClick={() => openPendingRequests(request.id)}
+                            className="w-full text-left px-4 py-2.5 hover:bg-slate-50 focus:bg-slate-50 outline-none"
+                          >
+                            <p className="text-sm font-medium text-slate-800 truncate">
+                              {request.domain}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
+                              {request.requesterEmail}
+                            </p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openPendingRequests()}
+                    className="w-full px-4 py-2.5 border-t border-slate-100 text-sm font-medium text-blue-600 hover:bg-blue-50 text-center"
+                  >
+                    {t('header.pendingRequests.viewAll')}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <span className="text-slate-300" title={t('header.notifications')}>
+              <Bell size={20} />
+            </span>
+          )}
 
           <div className="flex items-center gap-3">
             {userLoading ? (

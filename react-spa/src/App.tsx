@@ -185,6 +185,7 @@ const AppContent: React.FC = () => {
         <Header
           onMenuClick={() => setSidebarOpen(!sidebarOpen)}
           title={getTitleForTab(activeTab, admin, selectedGroup, t)}
+          onOpenPendingRequests={admin ? () => handleSidebarTabChange('domains') : undefined}
         />
 
         <main data-testid="openpath-shell-main" className={mainClassName}>
