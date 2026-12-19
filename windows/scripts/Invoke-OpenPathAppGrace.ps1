@@ -35,14 +35,5 @@ Import-Module "$OpenPathRoot\lib\AppControl.Transaction.psm1" -Force -Global
 . (Join-Path $OpenPathRoot 'lib\internal\AppControl.Posture.ps1')
 . (Join-Path $OpenPathRoot 'lib\internal\AppControl.Grace.ps1')
 
-$graceLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -TimeoutMilliseconds 15000
-if (-not $graceLock.Acquired) {
-    Write-OpenPathLog "App grace task skipped: AppControl transaction lock unavailable ($($graceLock.ReasonCode))" -Level WARN
-    exit 0
-}
-try {
-    Invoke-OpenPathAppGraceCycle -OpenPathRoot $OpenPathRoot
-}
-finally {
-    Exit-OpenPathAppControlTransaction -Lock $graceLock
-}
+# Takes the AppControl lock, runs one cycle and logs any failure to openpath.log.
+exit (Invoke-OpenPathAppGraceTask -OpenPathRoot $OpenPathRoot)

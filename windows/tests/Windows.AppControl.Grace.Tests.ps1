@@ -389,9 +389,7 @@ Describe "AppControl classroom app grace" {
         $script:TaskkillCalls.Count | Should -Be 0
         @($script:SetTaskCalls | Where-Object { $_.Trigger.Enabled -eq $false }).Count | Should -BeGreaterThan 0
         $scriptContent = Get-Content -LiteralPath (Join-Path $script:WindowsRoot "scripts\Invoke-OpenPathAppGrace.ps1") -Raw
-        $scriptContent | Should -Match "Enter-OpenPathAppControlTransaction"
-        $scriptContent | Should -Match "Exit-OpenPathAppControlTransaction"
-        $scriptContent | Should -Match "Invoke-OpenPathAppGraceCycle"
+        $scriptContent | Should -Match "exit \(Invoke-OpenPathAppGraceTask -OpenPathRoot \`$OpenPathRoot\)"
     }
 
     It "rescans when a new class period starts after an emptied ledger from the previous one" {
@@ -659,5 +657,63 @@ Describe "AppControl classroom app grace" {
         $null = Invoke-OpenPathWatchdogAppGraceStage -OpenPathRoot $script:Root -NowUtc $now
         $script:EnforcementCalls | Should -Be 1 -Because 'a busy AppControl lock defers the backup to the next watchdog run'
         $script:LockExits | Should -Be 1
+    }
+
+    Context "Grace task entry point" {
+        BeforeAll {
+            if (-not (Get-Command Enter-OpenPathAppControlTransaction -ErrorAction SilentlyContinue)) {
+                function global:Enter-OpenPathAppControlTransaction { param($OpenPathRoot, $TimeoutMilliseconds) }
+            }
+            if (-not (Get-Command Exit-OpenPathAppControlTransaction -ErrorAction SilentlyContinue)) {
+                function global:Exit-OpenPathAppControlTransaction { param($Lock) }
+            }
+        }
+
+        BeforeEach {
+            $script:LockAcquired = $true
+            $script:LockExits = 0
+            $script:Logged = [System.Collections.Generic.List[object]]::new()
+            Mock Enter-OpenPathAppControlTransaction {
+                [pscustomobject]@{ Acquired = $script:LockAcquired; ReasonCode = $(if ($script:LockAcquired) { $null } else { 'appcontrol_transaction_busy' }) }
+            }
+            Mock Exit-OpenPathAppControlTransaction { $script:LockExits++ }
+            Mock Write-OpenPathLog { $script:Logged.Add([pscustomobject]@{ Message = [string]$Message; Level = [string]$Level }) }
+        }
+
+        It "logs a failed grace cycle to openpath.log and returns a failure exit code" {
+            # Lab: a failing grace script left nothing in openpath.log, only the task's exit code.
+            Mock Invoke-OpenPathAppGraceCycle { throw 'Access is denied' }
+
+            $code = Invoke-OpenPathAppGraceTask -OpenPathRoot $script:Root
+
+            $code | Should -Be 1
+            $errors = @($script:Logged | Where-Object { $_.Level -eq 'ERROR' })
+            $errors.Count | Should -Be 1
+            $errors[0].Message | Should -Match '^App grace task failed: Access is denied'
+            $script:LockExits | Should -Be 1
+        }
+
+        It "logs a lock that cannot be taken as a failure" {
+            Mock Enter-OpenPathAppControlTransaction { throw 'mutex abandoned' }
+            Mock Invoke-OpenPathAppGraceCycle { }
+
+            Invoke-OpenPathAppGraceTask -OpenPathRoot $script:Root | Should -Be 1
+            @($script:Logged | Where-Object { $_.Level -eq 'ERROR' -and $_.Message -match 'mutex abandoned' }).Count | Should -Be 1
+            Should -Invoke Invoke-OpenPathAppGraceCycle -Times 0
+        }
+
+        It "skips with a warning and exit 0 while the lock is busy, and returns 0 after a clean cycle" {
+            Mock Invoke-OpenPathAppGraceCycle { }
+            $script:LockAcquired = $false
+            Invoke-OpenPathAppGraceTask -OpenPathRoot $script:Root | Should -Be 0
+            @($script:Logged | Where-Object { $_.Level -eq 'WARN' -and $_.Message -match 'appcontrol_transaction_busy' }).Count | Should -Be 1
+            Should -Invoke Invoke-OpenPathAppGraceCycle -Times 0
+
+            $script:LockAcquired = $true
+            Invoke-OpenPathAppGraceTask -OpenPathRoot $script:Root | Should -Be 0
+            Should -Invoke Invoke-OpenPathAppGraceCycle -Times 1
+            $script:LockExits | Should -Be 1
+            @($script:Logged | Where-Object { $_.Level -eq 'ERROR' }).Count | Should -Be 0
+        }
     }
 }

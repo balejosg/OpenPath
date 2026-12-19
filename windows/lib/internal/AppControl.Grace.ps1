@@ -1292,3 +1292,34 @@ function Invoke-OpenPathAppGraceCycle {
         }
     }
 }
+
+function Invoke-OpenPathAppGraceTask {
+    # Entry point of the OpenPath-AppGrace task: one cycle under the AppControl lock.
+    # Returns the task's exit code. A failure is written to openpath.log, because the
+    # scheduled task itself only keeps the exit code.
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    $lock = $null
+    try {
+        $lock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -TimeoutMilliseconds 15000
+        if (-not $lock.Acquired) {
+            Write-OpenPathLog "App grace task skipped: AppControl transaction lock unavailable ($($lock.ReasonCode))" -Level WARN
+            $lock = $null
+            return 0
+        }
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $OpenPathRoot
+        return 0
+    }
+    catch {
+        $where = ''
+        if ($_.InvocationInfo -and $_.InvocationInfo.ScriptName) {
+            $where = " (at $(Split-Path -Leaf $_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber))"
+        }
+        Write-OpenPathLog ("App grace task failed: {0}{1}" -f $_.Exception.Message, $where) -Level ERROR
+        return 1
+    }
+    finally {
+        if ($null -ne $lock) { Exit-OpenPathAppControlTransaction -Lock $lock }
+    }
+}
