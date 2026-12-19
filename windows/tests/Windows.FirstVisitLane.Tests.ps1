@@ -1271,6 +1271,15 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                 Set-ItResult -Skipped -Because 'the checkout is shallow'
                 return
             }
+            # A source copy without a repository (the direct runner's git archive overlay)
+            # or with trimmed history cannot prove the ancestry either.
+            foreach ($sha in @('c28bf26e', '2342794d', '36f3a00c')) {
+                & git -C $repoRoot cat-file -e "$sha^{commit}" 2>$null
+                if ($LASTEXITCODE -ne 0) {
+                    Set-ItResult -Skipped -Because "commit $sha is not in this copy's history"
+                    return
+                }
+            }
             (Get-OpenPathFirstVisitBuildCapabilities -SourceSha 'c28bf26e').CapabilityArgument | Should -Be 'native-host-log'
             (Get-OpenPathFirstVisitBuildCapabilities -SourceSha '2342794d').CapabilityArgument | Should -Be ''
             $latest = Get-OpenPathFirstVisitBuildCapabilities -SourceSha '36f3a00c'
