@@ -11,7 +11,24 @@ vi.mock('../../hooks/useCurrentUser', () => ({
   getRoleDisplayLabel: (role: string, t: unknown) => mockGetRoleDisplayLabel(role, t),
 }));
 
+const mockUsePendingDomainRequests = vi.fn<
+  (enabled: boolean) => {
+    requests: { id: string; domain: string; requesterEmail: string }[];
+    count: number;
+    loading: boolean;
+  }
+>();
+
+vi.mock('../../hooks/usePendingDomainRequests', () => ({
+  usePendingDomainRequests: (enabled: boolean) => mockUsePendingDomainRequests(enabled),
+}));
+
 const mockOnMenuClick = vi.fn();
+
+const pendingRequests = [
+  { id: 'r1', domain: 'youtube.com', requesterEmail: 'pc01@aula' },
+  { id: 'r2', domain: 'wikipedia.org', requesterEmail: 'pc02@aula' },
+];
 
 const baseUser: CurrentUser = {
   id: 'u1',
@@ -26,6 +43,11 @@ describe('Header', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetRoleDisplayLabel.mockReturnValue('Teacher');
+    mockUsePendingDomainRequests.mockImplementation((enabled) =>
+      enabled
+        ? { requests: pendingRequests, count: pendingRequests.length, loading: false }
+        : { requests: [], count: 0, loading: false }
+    );
   });
 
   it('renders the page title', () => {
@@ -116,5 +138,103 @@ describe('Header', () => {
     render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
 
     expect(screen.getByPlaceholderText('Search...')).toBeInTheDocument();
+  });
+
+  it('does not query or show pending requests when the user cannot review them', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+
+    expect(mockUsePendingDomainRequests).toHaveBeenCalledWith(false);
+    expect(screen.queryByTestId('header-pending-requests-badge')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /pending approval/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the pending request count on the bell', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+    );
+
+    expect(mockUsePendingDomainRequests).toHaveBeenCalledWith(true);
+    expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('2');
+    expect(
+      screen.getByRole('button', { name: '2 pending approval request(s)' })
+    ).toBeInTheDocument();
+  });
+
+  it('caps the badge at 99+', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({ requests: [], count: 120, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+    );
+
+    expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('99+');
+  });
+
+  it('hides the badge when nothing is pending', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({ requests: [], count: 0, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+    );
+
+    expect(screen.queryByTestId('header-pending-requests-badge')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'No pending approval requests' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('No pending approval requests');
+  });
+
+  it('lists pending requests and opens the chosen one for approval', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    const onOpenPendingRequests = vi.fn();
+
+    render(
+      <Header
+        onMenuClick={mockOnMenuClick}
+        title="Dashboard"
+        onOpenPendingRequests={onOpenPendingRequests}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    expect(screen.getByText('wikipedia.org')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('youtube.com'));
+    expect(onOpenPendingRequests).toHaveBeenCalledWith('r1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens the full request list from "View all requests"', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    const onOpenPendingRequests = vi.fn();
+
+    render(
+      <Header
+        onMenuClick={mockOnMenuClick}
+        title="Dashboard"
+        onOpenPendingRequests={onOpenPendingRequests}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View all requests' }));
+    expect(onOpenPendingRequests).toHaveBeenCalledWith(undefined);
+  });
+
+  it('closes the pending list on Escape', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
