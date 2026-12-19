@@ -517,6 +517,30 @@ removed `/UNINSTALL` call, fixed in `31a5f941`. One `Windows E2E` job on
 `31a5f941` failed the adapter-DNS check and passed on rerun without code
 changes.
 
+## Direct runner Pester lane (2026-12-19)
+
+`npm run diagnostics:windows:direct` runs the isolated Pester runner as one
+shard on VM 105. Three defects kept it from giving a verdict for a commit:
+
+- One shard ran `Windows.AppControl.Tests.ps1` as a single file with the
+  automatic `max(240 s, 3 x fair share)` = 240 s budget. The file needs about
+  506 s, so it always timed out and none of its 147 tests reported. A single
+  shard now runs the four `AppControlShard*` partitions as their own child runs,
+  each with a 600 s floor unless `-FileTimeoutSeconds` is pinned (measured on
+  VM 105: 119-143 s each).
+- The lane's 900 s default budget was shorter than the suite. The pester mode
+  now defaults to 2400 s; the whole suite took 1556-1620 s.
+- Artifact reads asked the guest agent for up to 500000 characters (the results
+  XML) or a whole binary file in one call. One call returned 250000 characters
+  in 1.8 s, but 400000 made `qga guest-exec-status` time out every time, and the
+  cleanup that followed deleted the overlay with the only copy of the results.
+  Reads now go in 96 KiB base64 chunks, retry a transient stall, and a failed
+  collection keeps the overlay. The results XML (1.2 MB) is collected whole.
+
+With the fixes the lane reported 3221 passed, 0 failed and 1 skipped on
+`2495f0ba` (the first-visit history check, which needs the git history the
+overlay lacks).
+
 ## Remaining Optimization Questions
 
 - Measure sustained queue pressure with the hosted Windows gate before adding
