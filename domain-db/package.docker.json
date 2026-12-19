@@ -20,6 +20,10 @@
     "./whitelist-rules": {
       "types": "./dist/whitelist-rules.d.ts",
       "import": "./dist/whitelist-rules.js"
+    },
+    "./classroom-apps": {
+      "types": "./dist/classroom-apps.d.ts",
+      "import": "./dist/classroom-apps.js"
     }
   },
   "engines": { "node": ">=20.0.0" },
