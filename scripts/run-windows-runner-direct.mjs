@@ -2532,91 +2532,115 @@ if ($LASTEXITCODE -ne 0) {
   });
 }
 
-function readGuestFile(options, sourcePath, maxChars = 500000) {
-  const script = `
-$ErrorActionPreference = 'Stop'
-$path = ${JSON.stringify(sourcePath)}
-if (-not (Test-Path -LiteralPath $path)) { exit 0 }
-$content = Get-Content -LiteralPath $path -Raw
-if ($content.Length -gt ${maxChars}) {
-  $content.Substring($content.Length - ${maxChars})
-} else {
-  $content
-}
-`;
-  return retryTransientGuestCall(() =>
-    runGuestPowerShell(options, script, {
-      timeoutSeconds: 120,
-      label: `Read Windows artifact ${sourcePath}`,
-    })
-  );
+// VM 105, 2026-12-19: one guest-agent call returned 250000 characters of output
+// in 1.8 s, while 400000 made `guest-exec-status` time out every time. Reads go
+// in chunks whose base64 output stays near half of the size that worked.
+const GUEST_READ_CHUNK_BYTES = 96 * 1024;
+
+function planGuestChunkOffsets(length, start, chunkBytes = GUEST_READ_CHUNK_BYTES) {
+  const chunks = [];
+  for (let offset = start; offset < length; offset += chunkBytes) {
+    chunks.push({ offset, count: Math.min(chunkBytes, length - offset) });
+  }
+  return chunks;
 }
 
-function readGuestArtifact(options, sourcePath, maxBytes = 64 * 1024 * 1024) {
-  const script = `
+function decodeGuestTextBytes(bytes, encoding) {
+  let body = bytes;
+  if (encoding === 'utf16le' || encoding === 'utf16be') {
+    if (
+      body.length >= 2 &&
+      ((body[0] === 0xff && body[1] === 0xfe) || (body[0] === 0xfe && body[1] === 0xff))
+    ) {
+      body = body.subarray(2);
+    }
+    if (encoding === 'utf16be') {
+      body = Buffer.from(body).swap16();
+    }
+    return body.toString('utf16le');
+  }
+  if (body.length >= 3 && body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf) {
+    body = body.subarray(3);
+  }
+  return body.toString('utf8');
+}
+
+function readGuestBytes(options, sourcePath, { maxBytes = Infinity, tailChars = 0 } = {}) {
+  const label = `Read Windows artifact ${sourcePath}`;
+  const quotedPath = JSON.stringify(sourcePath);
+  const describeScript = `
 $ErrorActionPreference = 'Stop'
-$path = ${JSON.stringify(sourcePath)}
-$maxBytes = ${maxBytes}
-if (-not (Test-Path -LiteralPath $path)) {
-  [pscustomobject]@{ exists = $false; contentBase64 = '' } | ConvertTo-Json -Compress
+$path = ${quotedPath}
+if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+  [Console]::Out.Write('{"exists":false,"length":0,"encoding":"utf8"}')
   exit 0
 }
-$stream = [System.IO.File]::Open(
-  $path,
-  [System.IO.FileMode]::Open,
-  [System.IO.FileAccess]::Read,
-  [System.IO.FileShare]::ReadWrite
-)
+$stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
 try {
-  $memory = [System.IO.MemoryStream]::new()
-  try {
-    $stream.CopyTo($memory)
-    $bytes = $memory.ToArray()
-  } finally {
-    $memory.Dispose()
-  }
+  $head = New-Object byte[] 3
+  $read = $stream.Read($head, 0, 3)
+  $encoding = 'utf8'
+  if ($read -ge 2 -and $head[0] -eq 0xFF -and $head[1] -eq 0xFE) { $encoding = 'utf16le' }
+  elseif ($read -ge 2 -and $head[0] -eq 0xFE -and $head[1] -eq 0xFF) { $encoding = 'utf16be' }
+  [Console]::Out.Write(('{{"exists":true,"length":{0},"encoding":"{1}"}}' -f $stream.Length, $encoding))
 } finally {
   $stream.Dispose()
 }
-if ($bytes.LongLength -gt $maxBytes) {
-  throw "Artifact $path exceeds $maxBytes bytes."
-}
-[pscustomobject]@{
-  exists = $true
-  contentBase64 = [System.Convert]::ToBase64String($bytes)
-} | ConvertTo-Json -Compress
 `;
-  const output = retryTransientGuestCall(() =>
-    runGuestPowerShell(options, script, {
-      timeoutSeconds: 120,
-      label: `Read Windows artifact ${sourcePath}`,
-    })
+  const described = retryTransientGuestCall(() =>
+    runGuestPowerShell(options, describeScript, { timeoutSeconds: 120, label })
   ).trim();
-  if (!output) {
-    return { exists: false, content: Buffer.alloc(0) };
+  const info = described ? JSON.parse(described) : { exists: false };
+  if (!info.exists) {
+    return { exists: false, content: Buffer.alloc(0), encoding: 'utf8' };
   }
 
-  const textArtifactPattern = /\.(?:json|log|txt|ini)$/i;
-  let parsed;
-  try {
-    parsed = JSON.parse(output);
-  } catch (error) {
-    if (textArtifactPattern.test(sourcePath)) {
-      return { exists: true, content: Buffer.from(output, 'utf8') };
-    }
-    throw error;
+  const length = Number(info.length);
+  const encoding = String(info.encoding || 'utf8');
+  let start = 0;
+  if (tailChars > 0) {
+    const unit = encoding.startsWith('utf16') ? 2 : 1;
+    start = Math.max(0, length - tailChars * unit);
+    start -= start % unit;
+  } else if (length > maxBytes) {
+    throw new Error(`Artifact ${sourcePath} exceeds ${maxBytes} bytes.`);
   }
 
-  if (!Object.hasOwn(parsed, 'exists') && textArtifactPattern.test(sourcePath)) {
-    return { exists: true, content: Buffer.from(output, 'utf8') };
+  const parts = planGuestChunkOffsets(length, start).map(({ offset, count }) => {
+    const chunkScript = `
+$ErrorActionPreference = 'Stop'
+$path = ${quotedPath}
+$stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+try {
+  $null = $stream.Seek(${offset}, [System.IO.SeekOrigin]::Begin)
+  $buffer = New-Object byte[] ${count}
+  $total = 0
+  while ($total -lt ${count}) {
+    $n = $stream.Read($buffer, $total, ${count} - $total)
+    if ($n -le 0) { break }
+    $total += $n
   }
+  [Console]::Out.Write([System.Convert]::ToBase64String($buffer, 0, $total))
+} finally {
+  $stream.Dispose()
+}
+`;
+    const chunk = retryTransientGuestCall(() =>
+      runGuestPowerShell(options, chunkScript, { timeoutSeconds: 120, label })
+    ).trim();
+    return Buffer.from(chunk, 'base64');
+  });
+  return { exists: true, content: Buffer.concat(parts), encoding };
+}
 
-  return {
-    exists: Boolean(parsed.exists),
-    content: parsed.contentBase64
-      ? Buffer.from(String(parsed.contentBase64), 'base64')
-      : Buffer.alloc(0),
-  };
+function readGuestFile(options, sourcePath, maxChars = 500000) {
+  const artifact = readGuestBytes(options, sourcePath, { tailChars: maxChars });
+  return artifact.exists ? decodeGuestTextBytes(artifact.content, artifact.encoding) : '';
+}
+
+function readGuestArtifact(options, sourcePath, maxBytes = 64 * 1024 * 1024) {
+  const artifact = readGuestBytes(options, sourcePath, { maxBytes });
+  return { exists: artifact.exists, content: artifact.content };
 }
 
 function collectGuestArtifact(options, artifactDir, sourcePath, localName, maxBytes) {
@@ -3124,10 +3148,13 @@ if (isDirectExecution) {
 }
 
 export {
+  decodeGuestTextBytes,
   extractUsableGuestIPv4,
   getWindowsDirectArtifactSpecsForModes,
+  GUEST_READ_CHUNK_BYTES,
   isTransientGuestAgentError,
   parseRunnerRepoRootCandidates,
+  planGuestChunkOffsets,
   resolveDirectPesterTimeoutSeconds,
   retryTransientGuestCall,
   runWindowsDirectDiagnosticMode,

@@ -8,8 +8,11 @@ import { fileURLToPath } from 'node:url';
 import {
   extractUsableGuestIPv4,
   getWindowsDirectArtifactSpecsForModes,
+  decodeGuestTextBytes,
+  GUEST_READ_CHUNK_BYTES,
   isTransientGuestAgentError,
   parseRunnerRepoRootCandidates,
+  planGuestChunkOffsets,
   resolveDirectPesterTimeoutSeconds,
   retryTransientGuestCall,
   selectPreferredRunnerRepoRoot,
@@ -462,15 +465,47 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     assert.equal(calls, 3);
   });
 
-  test('artifact reads go through the retry and a failed collection keeps the overlay', () => {
+  test('artifact reads go through chunked, retried guest calls and a failed collection keeps the overlay', () => {
     const source = readText('scripts/run-windows-runner-direct.mjs');
     const readFile = source.match(/function readGuestFile\([\s\S]*?\n}\n\n/);
     const readArtifact = source.match(/function readGuestArtifact\([\s\S]*?\n}\n\n/);
-    assert.ok(readFile && readArtifact, 'readGuestFile and readGuestArtifact should exist');
-    assert.match(readFile[0], /retryTransientGuestCall\(/);
-    assert.match(readArtifact[0], /retryTransientGuestCall\(/);
+    const readBytes = source.match(/function readGuestBytes\([\s\S]*?\n}\n\n/);
+    assert.ok(readFile && readArtifact && readBytes, 'the guest read functions should exist');
+    assert.match(readFile[0], /readGuestBytes\(/);
+    assert.match(readArtifact[0], /readGuestBytes\(/);
+    assert.match(readBytes[0], /planGuestChunkOffsets\(/);
+    assert.equal((readBytes[0].match(/retryTransientGuestCall\(/g) ?? []).length, 2);
+    assert.doesNotMatch(
+      source,
+      /ToBase64String\(\$bytes\)/,
+      'no read returns a whole file in one guest call'
+    );
     assert.match(source, /artifactCollectionFailed = true/);
     assert.match(source, /kept Windows overlay for manual artifact retrieval/);
+  });
+
+  test('each guest read chunk stays well below the measured guest-agent output limit', () => {
+    // VM 105, 2026-12-19: 250000 characters of output came back in 1.8 s; 400000 made
+    // qga `guest-exec-status` time out every time, so a 1.2 MB results XML never arrived.
+    assert.ok(Math.ceil(GUEST_READ_CHUNK_BYTES / 3) * 4 <= 200000);
+    assert.deepEqual(planGuestChunkOffsets(250000, 0, 100000), [
+      { offset: 0, count: 100000 },
+      { offset: 100000, count: 100000 },
+      { offset: 200000, count: 50000 },
+    ]);
+    assert.deepEqual(planGuestChunkOffsets(1000, 900, 100000), [{ offset: 900, count: 100 }]);
+    assert.deepEqual(planGuestChunkOffsets(0, 0, 100000), []);
+  });
+
+  test('guest text artifacts decode by their byte order mark', () => {
+    // The direct Pester log comes from `*>` in Windows PowerShell 5.1: UTF-16 LE with a BOM.
+    const accented = 'fall\u00f3 la conexi\u00f3n';
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(accented, 'utf16le')]);
+    const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(accented, 'utf8')]);
+    assert.equal(decodeGuestTextBytes(utf16, 'utf16le'), accented);
+    assert.equal(decodeGuestTextBytes(Buffer.from(accented, 'utf16le'), 'utf16le'), accented);
+    assert.equal(decodeGuestTextBytes(utf8Bom, 'utf8'), accented);
+    assert.equal(decodeGuestTextBytes(Buffer.from(accented, 'utf8'), 'utf8'), accented);
   });
 
   test('direct Pester gives the whole suite 2400 s unless a timeout is given', () => {
