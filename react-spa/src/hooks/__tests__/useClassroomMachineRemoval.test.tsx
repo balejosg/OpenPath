@@ -107,7 +107,7 @@ describe('useClassroomMachineRemoval', () => {
       await result.current.forgetMachine('machine-1');
     });
 
-    expect(result.current.removalError).toBe('Unable to remove the PC');
+    expect(result.current.removalError).toBe('Unable to remove the computer');
     expect(result.current.removalMutating).toBe(false);
     expect(refetch).not.toHaveBeenCalled();
   });

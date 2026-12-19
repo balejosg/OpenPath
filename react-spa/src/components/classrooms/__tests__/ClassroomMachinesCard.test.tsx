@@ -187,7 +187,7 @@ describe('ClassroomMachinesCard', () => {
       />
     );
 
-    expect(screen.getByText('No active machines')).toBeInTheDocument();
+    expect(screen.getByText('No active computers')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Release' })).not.toBeInTheDocument();
   });
 
@@ -317,18 +317,18 @@ describe('ClassroomMachinesCard', () => {
     });
     render(<ClassroomMachinesCard {...props} />);
 
-    const postureLine = screen.getByText(/Sinkhole fast-fail: true/);
+    const postureLine = screen.getByText(/Fast answer for blocked sites: true/);
     expect(postureLine).toBeInTheDocument();
-    expect(postureLine.textContent).toContain('RFC1918 egress: restricted');
+    expect(postureLine.textContent).toContain('Local network access (RFC 1918): restricted');
     // Only the reporting machine gets a posture line.
-    expect(screen.getAllByText(/Flags:/)).toHaveLength(1);
+    expect(screen.getAllByText(/Technical diagnostics:/)).toHaveLength(1);
   });
 
   it('renders no posture line when machines do not report configPosture', () => {
     const props = buildProps({ exemptionByMachineId: new Map<string, ClassroomExemption>() });
     render(<ClassroomMachinesCard {...props} />);
 
-    expect(screen.queryByText(/Flags:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Technical diagnostics:/)).not.toBeInTheDocument();
   });
 
   it('shows a degraded Firefox registration line with last-checked tooltip', () => {
@@ -411,7 +411,7 @@ describe('ClassroomMachinesCard', () => {
     it('opens the dialog from Remove PC and forwards the choice', () => {
       const props = buildProps(withDecommission(null));
       render(<ClassroomMachinesCard {...props} />);
-      fireEvent.click(screen.getAllByRole('button', { name: 'Remove PC' })[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Remove computer' })[0]);
       fireEvent.click(screen.getByRole('radio', { name: /remove without uninstalling/i }));
       fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
       expect(props.onForgetMachine).toHaveBeenCalledWith('machine-1');
@@ -463,7 +463,7 @@ describe('ClassroomMachinesCard', () => {
         admin: false,
       });
       render(<ClassroomMachinesCard {...props} />);
-      expect(screen.queryByRole('button', { name: 'Remove PC' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Remove computer' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
       expect(
         screen.queryByRole('button', { name: 'Remove without uninstalling' })

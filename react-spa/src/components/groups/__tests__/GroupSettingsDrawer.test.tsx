@@ -47,9 +47,9 @@ describe('GroupSettingsDrawer', () => {
   it('renders the title + form and wires close/save', () => {
     const props = renderDrawer();
     expect(screen.getByText('Settings: Grupo 1')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(props.onSave).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: /close/i }));

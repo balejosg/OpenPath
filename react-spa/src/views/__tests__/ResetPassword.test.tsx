@@ -19,10 +19,10 @@ vi.mock('../../lib/trpc', () => ({
 
 /** Fill out all four form fields to a valid state. */
 function fillValidForm(): void {
-  fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+  fireEvent.change(screen.getByPlaceholderText('user@example.com'), {
     target: { value: 'user@example.com' },
   });
-  fireEvent.change(screen.getByPlaceholderText('Paste your token here'), {
+  fireEvent.change(screen.getByPlaceholderText('Paste your code here'), {
     target: { value: 'tok-abc123' },
   });
   // Password that satisfies all requirements
@@ -43,8 +43,8 @@ describe('ResetPassword View', () => {
   it('renders the form fields', () => {
     render(<ResetPassword onNavigateToLogin={vi.fn()} onNavigateToForgot={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Paste your token here')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('user@example.com')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Paste your code here')).toBeInTheDocument();
     expect(screen.getAllByPlaceholderText('••••••••')).toHaveLength(2);
   });
 
@@ -58,10 +58,10 @@ describe('ResetPassword View', () => {
     render(<ResetPassword onNavigateToLogin={vi.fn()} onNavigateToForgot={vi.fn()} />);
 
     // Email and token filled, but password empty → still disabled
-    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+    fireEvent.change(screen.getByPlaceholderText('user@example.com'), {
       target: { value: 'user@example.com' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Paste your token here'), {
+    fireEvent.change(screen.getByPlaceholderText('Paste your code here'), {
       target: { value: 'tok-abc' },
     });
 
@@ -136,7 +136,7 @@ describe('ResetPassword View', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
 
     expect(
-      await screen.findByText('Unable to reset the password. Check the token.')
+      await screen.findByText('Unable to reset the password. Check the code.')
     ).toBeInTheDocument();
   });
 

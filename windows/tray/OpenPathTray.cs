@@ -1323,7 +1323,7 @@ namespace OpenPathTray
             switch (key)
             {
                 case "free": return es ? "Navegación libre: no hay apps bloqueadas" : "Free browsing: no apps are blocked";
-                case "request-unlock": return es ? "Pedir desbloqueo" : "Request unlock";
+                case "request-unlock": return es ? "Solicitar desbloqueo" : "Request unblock";
                 case "reason": return es ? "Motivo (opcional)" : "Reason (optional)";
                 case "send": return es ? "Enviar" : "Send";
                 case "cancel": return es ? "Cancelar" : "Cancel";
@@ -1332,10 +1332,10 @@ namespace OpenPathTray
                 case "exit": return es ? "Salir" : "Exit";
                 case "grace-title": return es ? "Empieza la clase" : "Class has started";
                 case "grace-header": return es ? "Empieza la clase. En {0} se cerrarán:" : "Class has started. In {0} these will close:";
-                case "never-approvable": return es ? "No se puede pedir" : "This app cannot be requested";
-                case "rate-limited": return es ? "Espera un minuto" : "Wait a minute";
-                case "blocked-requestable": return es ? "Bloqueada. Haz doble clic en el icono de OpenPath para pedir el desbloqueo" : "Blocked. Double-click the OpenPath icon to request it";
-                case "already-approved": return es ? "Ya está permitida; si no abre, puede estar en Descargas o el Escritorio" : "Already allowed; if it does not open, it may be in Downloads or the Desktop";
+                case "never-approvable": return es ? "No se puede solicitar" : "Cannot be requested";
+                case "rate-limited": return es ? "Has enviado muchas solicitudes. Espera un minuto" : "Too many requests. Wait a minute";
+                case "blocked-requestable": return es ? "Bloqueada. Haz doble clic en el icono de OpenPath para solicitar el desbloqueo" : "Blocked. Double-click the OpenPath icon to request it";
+                case "already-approved": return es ? "Ya está permitida. Si no se abre, quizá la estás abriendo desde Descargas o el Escritorio" : "Already allowed. If it does not open, you may be opening it from Downloads or the Desktop";
                 case "request-sent": return es ? "Solicitud enviada" : "Request sent";
                 case "generic-error": return es ? "No se pudo enviar la solicitud" : "Could not send the request";
                 case "status-approved": return es ? "Aplicación aprobada" : "App approved";

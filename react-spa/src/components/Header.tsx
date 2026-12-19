@@ -99,11 +99,15 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
           />
         </div>
 
-        {/* Security Indicator */}
-        <div className="hidden lg:flex items-center gap-2 px-3 py-1 bg-green-50 border border-green-200 rounded-full">
-          <ShieldCheck size={14} className="text-green-600" />
-          <span className="text-xs font-medium text-green-700">{t('header.secureConnection')}</span>
-        </div>
+        {/* Security indicator: only claim a secure connection when the browser says so. */}
+        {window.isSecureContext ? (
+          <div className="hidden lg:flex items-center gap-2 px-3 py-1 bg-green-50 border border-green-200 rounded-full">
+            <ShieldCheck size={14} className="text-green-600" />
+            <span className="text-xs font-medium text-green-700">
+              {t('header.secureConnection')}
+            </span>
+          </div>
+        ) : null}
 
         <div className="h-6 w-[1px] bg-slate-200 hidden sm:block"></div>
 

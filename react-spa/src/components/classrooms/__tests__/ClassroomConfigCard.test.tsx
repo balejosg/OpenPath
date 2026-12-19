@@ -58,7 +58,7 @@ describe('ClassroomConfigCard', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1 of 2 computers online')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Delete Classroom/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i }));
 
     expect(props.onOpenDeleteDialog).toHaveBeenCalledTimes(1);
   });
@@ -67,11 +67,11 @@ describe('ClassroomConfigCard', () => {
     const { unmount } = render(
       <ClassroomConfigCard {...buildProps({ admin: false, canDelete: true })} />
     );
-    expect(screen.getByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Delete classroom/i })).toBeInTheDocument();
     unmount();
 
     render(<ClassroomConfigCard {...buildProps({ admin: false })} />);
-    expect(screen.queryByRole('button', { name: /Delete Classroom/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete classroom/i })).not.toBeInTheDocument();
   });
 
   it('shows connected computers as a neutral count and inline config errors', () => {
@@ -124,7 +124,7 @@ describe('ClassroomConfigCard', () => {
     const props = buildProps({ activeGroupSelectValue: '__free_browsing__' });
     render(<ClassroomConfigCard {...props} />);
 
-    const activeSelect = screen.getByLabelText('Active Group');
+    const activeSelect = screen.getByLabelText('Active group');
     expect(activeSelect).toHaveValue('__free_browsing__');
     expect(screen.getByRole('option', { name: 'Free browsing (no group)' })).toBeInTheDocument();
 

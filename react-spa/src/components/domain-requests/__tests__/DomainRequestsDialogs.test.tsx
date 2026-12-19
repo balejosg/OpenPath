@@ -224,7 +224,7 @@ describe('DomainRequestsDialogs', () => {
 
     expect(screen.getByText(/Approve access to localhost/i)).toBeInTheDocument();
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Approve Request' })).getByRole('button', {
+      within(screen.getByRole('dialog', { name: 'Approve request' })).getByRole('button', {
         name: 'Confirm',
       })
     );
@@ -249,17 +249,17 @@ describe('DomainRequestsDialogs', () => {
     );
 
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Approve Request' })).getByRole('button', {
+      within(screen.getByRole('dialog', { name: 'Approve request' })).getByRole('button', {
         name: 'Confirm',
       })
     );
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Delete Request' })).getByRole('button', {
+      within(screen.getByRole('dialog', { name: 'Delete request' })).getByRole('button', {
         name: 'Delete',
       })
     );
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Delete Request' })).getByRole('button', {
+      within(screen.getByRole('dialog', { name: 'Delete request' })).getByRole('button', {
         name: 'Cancel',
       })
     );
@@ -284,11 +284,11 @@ describe('DomainRequestsDialogs', () => {
     );
 
     const dialog = screen.getByRole('dialog', { name: 'Aprobar solicitud' });
-    expect(within(dialog).getByText('Duración')).toBeInTheDocument();
+    expect(within(dialog).getByText('Duración de la aprobación')).toBeInTheDocument();
     expect(within(dialog).getByText('Permanente')).toBeInTheDocument();
     expect(within(dialog).getByText('1 hora')).toBeInTheDocument();
     expect(within(dialog).getByText('2 horas')).toBeInTheDocument();
-    expect(within(dialog).getByText('Hasta el final del día')).toBeInTheDocument();
+    expect(within(dialog).getByText('Solo hoy')).toBeInTheDocument();
     expect(within(dialog).queryByText('Hasta que acabe la clase')).not.toBeInTheDocument();
     expect(dialog.querySelectorAll('input[name="approval-duration"]')).toHaveLength(4);
 
@@ -330,9 +330,31 @@ describe('DomainRequestsDialogs', () => {
     );
 
     expect(screen.getByRole('radio', { name: 'Permanent' })).toBeEnabled();
-    expect(screen.getByRole('radio', { name: 'Until the class ends' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Until class ends' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: '1 hour' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: '2 hours' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Until the end of the day' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Today only' })).toBeDisabled();
+    expect(
+      screen.getByText('Removing a block can only be approved permanently.')
+    ).toBeInTheDocument();
+  });
+
+  it('lists durations from shortest to longest and keeps permanent last', () => {
+    render(
+      <DomainRequestsDialogs
+        model={buildModel({
+          approveModal: { open: true, request: { ...request, classDurationAvailable: true } },
+        })}
+      />
+    );
+
+    const values = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[name="approval-duration"]')
+    ).map((input) => input.value);
+    expect(values).toEqual(['class', '1h', '2h', 'end_of_day', 'permanent']);
+    expect(screen.getByRole('radio', { name: 'Permanent' })).toBeChecked();
+    expect(
+      screen.queryByText('Removing a block can only be approved permanently.')
+    ).not.toBeInTheDocument();
   });
 });

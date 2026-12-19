@@ -76,7 +76,25 @@ describe('HierarchicalRuleRow temporary approval badges', () => {
         </table>
       </OpenPathI18nProvider>
     );
-    expect(screen.getByText(`Caduca a las ${expectedTime}`)).toBeInTheDocument();
+    expect(screen.getByText(`Hasta las ${expectedTime}`)).toBeInTheDocument();
+  });
+
+  it('shows "today only" for a rule that expires at local midnight', () => {
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    render(
+      <OpenPathI18nProvider locale="es">
+        <table>
+          <tbody>
+            <HierarchicalRuleRow
+              {...baseProps}
+              rule={{ ...baseRule, expiresAt: midnight.toISOString() }}
+            />
+          </tbody>
+        </table>
+      </OpenPathI18nProvider>
+    );
+    expect(screen.getByText('Solo hoy')).toBeInTheDocument();
   });
 
   it('shows the class-ended label for class-bound rules', () => {
@@ -89,6 +107,6 @@ describe('HierarchicalRuleRow temporary approval badges', () => {
         </table>
       </OpenPathI18nProvider>
     );
-    expect(screen.getByText('Hasta que acabe la clase')).toBeInTheDocument();
+    expect(screen.getByText('Hasta fin de clase')).toBeInTheDocument();
   });
 });

@@ -69,8 +69,8 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.getByText('All clear')).toBeInTheDocument();
-    expect(screen.getByText('No domain requests are pending review.')).toBeInTheDocument();
+    expect(screen.getByText('All caught up')).toBeInTheDocument();
+    expect(screen.getByText('No unblock requests are pending review.')).toBeInTheDocument();
   });
 
   it('renders the filtered empty state and clears filters', () => {
@@ -185,7 +185,7 @@ describe('DomainRequestsTable', () => {
 
     expect(screen.getByText('Your group')).toBeInTheDocument();
     expect(screen.getByText('Teacher Two')).toBeInTheDocument();
-    expect(screen.getByText('No author')).toBeInTheDocument();
+    expect(screen.getByText('No owner')).toBeInTheDocument();
   });
 
   it('can hide delete actions while keeping approve and reject available', () => {

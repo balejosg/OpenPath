@@ -167,7 +167,7 @@ test.describe('Domain Request Management', () => {
       await requestsPage.goto();
 
       await expect(
-        page.getByRole('heading', { name: /Access Requests|Solicitudes de Acceso/i })
+        page.getByRole('heading', { name: /Unblock requests|Solicitudes de desbloqueo/i })
       ).toBeVisible();
       await expect(getRequestRow(page, request.domain)).toHaveAttribute('data-status', 'pending');
     } finally {
@@ -275,9 +275,7 @@ test.describe('Teacher Access Boundaries', () => {
     await loginAsTeacher(page);
     await waitForNetworkIdle(page);
 
-    await expect(
-      page.getByRole('button', { name: /Domain Control|Control de Dominios/i })
-    ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^(Requests|Solicitudes)$/i })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: /My Dashboard|Mi Panel/i })).toBeVisible();
   });
 

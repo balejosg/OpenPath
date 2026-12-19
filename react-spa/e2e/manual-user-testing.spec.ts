@@ -256,7 +256,7 @@ if (RUN_MANUAL_E2E_TESTS) {
         .first();
       const loginButton = page
         .locator(
-          '[data-testid="login-submit"], button[type="submit"], button:has-text("Iniciar"), button:has-text("Login"), button:has-text("Entrar")'
+          '[data-testid="login-submit"], button[type="submit"], button:has-text("Iniciar"), button:has-text("Login"), button:has-text("Iniciar sesión")'
         )
         .first();
 

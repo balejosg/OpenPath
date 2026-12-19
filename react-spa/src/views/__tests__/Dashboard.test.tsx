@@ -39,7 +39,7 @@ vi.mock('../../lib/trpc', () => ({
   },
 }));
 
-describe('Dashboard', () => {
+describe('Overview', () => {
   const mockGroups = [
     {
       id: 'group-1',
@@ -127,10 +127,10 @@ describe('Dashboard', () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('Active Groups')).toBeInTheDocument();
-      expect(screen.getByText('Allowed Domains')).toBeInTheDocument();
-      expect(screen.getByText('Blocked Sites')).toBeInTheDocument();
-      expect(screen.getByText('Pending Requests')).toBeInTheDocument();
+      expect(screen.getByText('Active groups')).toBeInTheDocument();
+      expect(screen.getByText('Allowed domains')).toBeInTheDocument();
+      expect(screen.getByText('Blocked sites')).toBeInTheDocument();
+      expect(screen.getByText('Pending requests')).toBeInTheDocument();
     });
   });
 
@@ -138,7 +138,7 @@ describe('Dashboard', () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('System Status: Secure')).toBeInTheDocument();
+      expect(screen.getByText('System status: secure')).toBeInTheDocument();
     });
   });
 
@@ -153,7 +153,7 @@ describe('Dashboard', () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('System Status: No groups enabled')).toBeInTheDocument();
+      expect(screen.getByText('System status: no groups enabled')).toBeInTheDocument();
     });
   });
 
@@ -190,7 +190,7 @@ describe('Dashboard', () => {
     renderDashboard({ onNavigateToRules });
 
     await waitFor(() => {
-      expect(screen.getByText('Quick Access')).toBeInTheDocument();
+      expect(screen.getByText('Quick access')).toBeInTheDocument();
     });
   });
 
@@ -198,10 +198,10 @@ describe('Dashboard', () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('Active Groups')).toBeInTheDocument();
+      expect(screen.getByText('Active groups')).toBeInTheDocument();
     });
 
-    expect(screen.queryByText('Quick Access')).not.toBeInTheDocument();
+    expect(screen.queryByText('Quick access')).not.toBeInTheDocument();
   });
 
   it('renders group cards in quick access section', async () => {

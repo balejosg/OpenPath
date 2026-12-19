@@ -62,7 +62,7 @@ export class LoginPage {
       await this.page.waitForLoadState('networkidle');
 
       const loginVisible = await this.page
-        .getByRole('heading', { name: /Acceso seguro|Secure Sign In/i })
+        .getByRole('heading', { name: /^(Iniciar sesión|Sign in)$/i })
         .isVisible({ timeout: 1000 })
         .catch(() => false);
 
@@ -93,7 +93,7 @@ export class LoginPage {
 
   async expectLoaded() {
     await expect(
-      this.page.getByRole('heading', { name: /Acceso seguro|Secure Sign In/i })
+      this.page.getByRole('heading', { name: /^(Iniciar sesión|Sign in)$/i })
     ).toBeVisible();
     await expect(this.emailInput).toBeVisible();
     await expect(this.passwordInput).toBeVisible();
@@ -173,7 +173,9 @@ export class DashboardPage {
   async goto() {
     // SPA uses state-based navigation, click sidebar if already logged in
     // Otherwise just ensure we're on the page
-    const sidebarDashboard = this.page.getByRole('button', { name: /Dashboard|Panel de Control/i });
+    const sidebarDashboard = this.page.getByRole('button', {
+      name: /Overview|Vista general|My dashboard|Mi panel/i,
+    });
     await clickSidebarNav(this.page, sidebarDashboard);
     await this.page.waitForLoadState('networkidle');
   }
@@ -211,16 +213,14 @@ export class GroupsPage {
   async goto() {
     // SPA uses state-based navigation, click sidebar
     const sidebarGroups = this.page.getByRole('button', {
-      name: /Group Policies|Políticas de Grupo/i,
+      name: /^(Groups|Grupos|My groups|Mis grupos)$/i,
     });
     await clickSidebarNav(this.page, sidebarGroups);
     await this.page.waitForLoadState('networkidle');
   }
 
   async expectLoaded() {
-    await expect(
-      this.page.getByText(/Groups and Policies|Grupos y Políticas|Políticas de Grupo/i)
-    ).toBeVisible();
+    await expect(this.page.getByRole('heading', { name: /^(Groups|Grupos)$/i })).toBeVisible();
   }
 
   async getGroupCount(): Promise<number> {
@@ -252,7 +252,7 @@ export class DomainRequestsPage {
   async goto() {
     // SPA uses state-based navigation, click sidebar
     const domainsButton = this.page.getByRole('button', {
-      name: /Domain Control|Control de Dominios/i,
+      name: /^(Requests|Solicitudes)$/i,
     });
     await clickSidebarNav(this.page, domainsButton);
     await this.page.waitForLoadState('networkidle');
@@ -338,9 +338,9 @@ export class BulkImportPage {
    * Navigate to group policies page, select a group, and open bulk import modal
    */
   async open(): Promise<void> {
-    // Navigate to Políticas de Grupo via sidebar
+    // Navigate to Grupos via sidebar
     const groupsButton = this.page.getByRole('button', {
-      name: /Group Policies|Políticas de Grupo/i,
+      name: /^(Groups|Grupos|My groups|Mis grupos)$/i,
     });
     await clickSidebarNav(this.page, groupsButton);
     await this.page.waitForLoadState('networkidle');
@@ -548,9 +548,9 @@ export class RulesManagerPage {
    * Navigate to RulesManager for the first group
    */
   async open(): Promise<void> {
-    // Navigate to Políticas de Grupo via sidebar
+    // Navigate to Grupos via sidebar
     const groupsButton = this.page.getByRole('button', {
-      name: /Group Policies|Políticas de Grupo/i,
+      name: /^(Groups|Grupos|My groups|Mis grupos)$/i,
     });
     await clickSidebarNav(this.page, groupsButton);
     await this.page.waitForLoadState('networkidle');

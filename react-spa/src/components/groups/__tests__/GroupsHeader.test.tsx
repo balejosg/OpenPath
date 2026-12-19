@@ -37,7 +37,7 @@ describe('GroupsHeader', () => {
       />
     );
 
-    expect(screen.getByText('Policy Library')).toBeInTheDocument();
+    expect(screen.getByText('Group library')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /my groups/i }));
     expect(onActiveViewChange).toHaveBeenCalledWith('my');
@@ -68,7 +68,7 @@ describe('GroupsHeader', () => {
       />
     );
 
-    expect(screen.getByText('Policy Library')).toBeInTheDocument();
+    expect(screen.getByText('Group library')).toBeInTheDocument();
     // New group button should NOT show in library view even with canCreateGroups
     expect(screen.queryByRole('button', { name: /new group/i })).not.toBeInTheDocument();
   });

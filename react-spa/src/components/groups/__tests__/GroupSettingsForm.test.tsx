@@ -28,7 +28,7 @@ describe('GroupSettingsForm', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'new desc' } });
     fireEvent.click(screen.getByRole('button', { name: 'Inactive' }));
     fireEvent.click(screen.getByRole('button', { name: 'Public' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(props.onDescriptionChange).toHaveBeenCalledWith('new desc');
@@ -41,7 +41,7 @@ describe('GroupSettingsForm', () => {
   it('shows the error and disables the buttons while saving', () => {
     renderForm({ saving: true, error: 'Boom' });
     expect(screen.getByText('Boom')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save Changes/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save changes/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Cancel/i })).toBeDisabled();
   });
 

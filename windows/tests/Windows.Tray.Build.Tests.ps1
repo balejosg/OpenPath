@@ -165,10 +165,10 @@
                 'tray-requests.json',
                 'SecurityProtocolType.Tls12',
                 'Navegación libre: no hay apps bloqueadas',
-                'Pedir desbloqueo',
-                'No se puede pedir',
-                'Espera un minuto',
-                'Ya está permitida; si no abre, puede estar en Descargas o el Escritorio',
+                'Solicitar desbloqueo',
+                'No se puede solicitar',
+                'Has enviado muchas solicitudes. Espera un minuto',
+                'Ya está permitida. Si no se abre, quizá la estás abriendo desde Descargas o el Escritorio',
                 'sampleBinary',
                 'displayName',
                 'publisherName',
@@ -224,7 +224,7 @@
         $notice = [regex]::Match($source, 'if \(showBalloon\)[\s\S]*?ShowBalloonTip\(5000, "OpenPath", message, ToolTipIcon\.Warning\);')
         $notice.Success | Should -BeTrue
         $notice.Value | Should -Match 'T\("blocked-requestable"\)'
-        $source.Contains('Bloqueada. Haz doble clic en el icono de OpenPath para pedir el desbloqueo') | Should -BeTrue
+        $source.Contains('Bloqueada. Haz doble clic en el icono de OpenPath para solicitar el desbloqueo') | Should -BeTrue
         $source.Contains('Blocked. Double-click the OpenPath icon to request it') | Should -BeTrue
     }
 

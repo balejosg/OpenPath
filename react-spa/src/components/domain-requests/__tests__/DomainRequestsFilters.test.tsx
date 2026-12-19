@@ -29,7 +29,7 @@ describe('DomainRequestsFilters', () => {
       />
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Search by domain or machine...'), {
+    fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
       target: { value: 'example.com' },
     });
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter by status' }), {

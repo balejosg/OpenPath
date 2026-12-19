@@ -40,11 +40,11 @@ describe('GroupSelect', () => {
         value="unknown"
         onChange={() => undefined}
         groups={[{ id: 'g1', name: 'n1', displayName: 'Grupo 1', enabled: true }]}
-        unknownValueLabel="Aplicado por otro profesor"
+        unknownValueLabel="Aplicado por otro docente"
       />
     );
 
-    expect(screen.getByRole('option', { name: 'Aplicado por otro profesor' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Aplicado por otro docente' })).toBeInTheDocument();
   });
 
   it('hides inactive groups when inactiveBehavior=hide', () => {

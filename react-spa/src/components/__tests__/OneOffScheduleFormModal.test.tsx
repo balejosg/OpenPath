@@ -24,7 +24,7 @@ describe('OneOffScheduleFormModal', () => {
       />
     );
 
-    expect(screen.getByText('New One-Off Assignment')).toBeInTheDocument();
+    expect(screen.getByText('New one-off assignment')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -80,7 +80,7 @@ describe('OneOffScheduleFormModal', () => {
       />
     );
 
-    expect(screen.getByText('Edit One-Off Assignment')).toBeInTheDocument();
+    expect(screen.getByText('Edit one-off assignment')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
   });
 
@@ -108,7 +108,7 @@ describe('OneOffScheduleFormModal', () => {
       />
     );
 
-    expect(screen.getByText('Edit One-Off Assignment')).toBeInTheDocument();
+    expect(screen.getByText('Edit one-off assignment')).toBeInTheDocument();
     // Input values are still rendered (fallback defaults were used)
     expect(screen.getByLabelText('Start')).toBeInTheDocument();
   });

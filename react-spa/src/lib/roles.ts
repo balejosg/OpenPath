@@ -10,7 +10,7 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   [UserRole.ADMIN]: 'Admin',
   [UserRole.TEACHER]: 'Teacher',
   [UserRole.STUDENT]: 'User',
-  [UserRole.NO_ROLES]: 'No Role',
+  [UserRole.NO_ROLES]: 'No role',
 };
 
 export function mapBackendRoleToUserRole(role: string): UserRole {

@@ -540,6 +540,6 @@ describe('useClassroomsViewModel', () => {
 
     expect(mockForgetClassroomMachines).toHaveBeenCalledWith({ classroomId: 'classroom-1' });
     expect(result.current.deleteDialog.isOpen).toBe(true);
-    expect(result.current.deleteDialog.error).toBe('Could not remove the PCs. Try again.');
+    expect(result.current.deleteDialog.error).toBe('Could not remove the computers. Try again.');
   });
 });

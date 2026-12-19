@@ -82,11 +82,11 @@ describe('Groups view', () => {
     renderGroups();
 
     expect(
-      await screen.findByText('You do not have policies yet. Create one to get started.')
+      await screen.findByText('You do not have groups yet. Create one to get started.')
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /\+\s*new\s*group/i })).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /\+\s*create\s*my\s*first\s*policy/i })
+      screen.getByRole('button', { name: /\+\s*create\s*my\s*first\s*group/i })
     ).toBeInTheDocument();
   });
 
@@ -95,7 +95,7 @@ describe('Groups view', () => {
 
     await screen.findByText('grupo-1');
     fireEvent.click(screen.getByRole('button', { name: /\+\s*new\s*group/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create Group' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
 
     expect(await screen.findByText('Group name is required')).toBeInTheDocument();
     expect(mockCreateGroup).not.toHaveBeenCalled();
@@ -110,7 +110,7 @@ describe('Groups view', () => {
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Primaria A' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Group' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
 
     await waitFor(() => {
       expect(mockCreateGroup).toHaveBeenCalledWith({
@@ -120,7 +120,7 @@ describe('Groups view', () => {
     });
     expect(mockListGroups).toHaveBeenCalledTimes(2);
     await waitFor(() => {
-      expect(screen.queryByText('New Group')).not.toBeInTheDocument();
+      expect(screen.queryByText('New group')).not.toBeInTheDocument();
     });
   });
 
@@ -232,7 +232,7 @@ describe('Groups view', () => {
     expect(screen.getByText('foreign-group')).toBeInTheDocument();
     expect(screen.getByText('Teacher Two')).toBeInTheDocument();
     expect(screen.getByText('Yours')).toBeInTheDocument();
-    expect(screen.getByText('No author')).toBeInTheDocument();
+    expect(screen.getByText('No owner')).toBeInTheDocument();
   });
 
   it('opens admins with no own groups in All groups and offers a create CTA in empty My groups', async () => {

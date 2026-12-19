@@ -58,7 +58,7 @@ describe('Login View', () => {
 
     render(<Login onLogin={onLogin} onNavigateToForgot={vi.fn()} onNavigateToRegister={vi.fn()} />);
 
-    fireEvent.change(screen.getByPlaceholderText('admin@institucion.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('••••••••'), {
@@ -77,7 +77,7 @@ describe('Login View', () => {
 
     render(<Login onLogin={vi.fn()} onNavigateToForgot={vi.fn()} onNavigateToRegister={vi.fn()} />);
 
-    fireEvent.change(screen.getByPlaceholderText('admin@institucion.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('••••••••'), {
@@ -103,7 +103,7 @@ describe('Login View', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Recover password' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Request access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
 
     expect(onNavigateToForgot).toHaveBeenCalledTimes(1);
     expect(onNavigateToRegister).toHaveBeenCalledTimes(1);

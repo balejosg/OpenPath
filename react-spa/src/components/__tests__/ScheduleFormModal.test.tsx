@@ -22,7 +22,7 @@ describe('ScheduleFormModal Component', () => {
       />
     );
 
-    expect(screen.getByText('New Schedule')).toBeInTheDocument();
+    expect(screen.getByText('New schedule')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -47,7 +47,7 @@ describe('ScheduleFormModal Component', () => {
     expect(dayBtn).toBeInTheDocument();
 
     // Change end time to ensure > start
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '11:00' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '11:00' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).toHaveBeenCalled();
@@ -142,7 +142,7 @@ describe('ScheduleFormModal Component', () => {
       />
     );
 
-    expect(screen.getByText('Edit Schedule')).toBeInTheDocument();
+    expect(screen.getByText('Edit schedule')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tue' })).toHaveClass('bg-blue-600');
     expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
   });
@@ -163,7 +163,7 @@ describe('ScheduleFormModal Component', () => {
     // Click Monday to select a day
     fireEvent.click(screen.getByRole('button', { name: 'Mon' }));
     // Now change end time and submit to confirm day was set
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '10:00' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).toHaveBeenCalled();
@@ -185,8 +185,8 @@ describe('ScheduleFormModal Component', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '09:00' } });
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '10:00' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).toHaveBeenCalled();
@@ -210,7 +210,7 @@ describe('ScheduleFormModal Component', () => {
     );
 
     // Set end time equal to start time — compareTimeOfDay returns 0, which is >= 0
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '10:00' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).not.toHaveBeenCalled();
@@ -268,8 +268,8 @@ describe('ScheduleFormModal Component', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '08:20' } });
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '09:35' } });
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '08:20' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '09:35' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).toHaveBeenCalled();
@@ -292,8 +292,8 @@ describe('ScheduleFormModal Component', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '08:13' } });
-    fireEvent.change(screen.getByLabelText('End Time'), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '08:13' } });
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '09:00' } });
     fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
 
     expect(onSave).not.toHaveBeenCalled();

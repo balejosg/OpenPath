@@ -29,6 +29,11 @@ export function formatRuleExpiryTime(expiresAt: string): string {
   return date.toTimeString().slice(0, 5);
 }
 
+/** A rule that expires at local midnight lasts for the rest of today. */
+export function expiresAtMidnight(expiresAt: string): boolean {
+  return formatRuleExpiryTime(expiresAt) === '00:00';
+}
+
 const RULE_TYPE_META: Record<
   RuleType,
   {

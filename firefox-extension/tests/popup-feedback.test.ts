@@ -186,7 +186,7 @@ await describe('popup feedback helpers', async () => {
 
     resetPopupVerifyButton(btnVerify);
     assert.equal(btnVerify.disabled, false);
-    assert.equal(btnVerify.textContent, '🔍 Verify in Allowlist');
+    assert.equal(btnVerify.textContent, '🔍 Check in allowlist');
   });
 
   await test('shows and hides popup request status messages', () => {

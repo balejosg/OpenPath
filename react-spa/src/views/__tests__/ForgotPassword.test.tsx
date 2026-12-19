@@ -17,21 +17,19 @@ describe('ForgotPassword View', () => {
   it('renders the recovery information panel', () => {
     render(<ForgotPassword onNavigateToLogin={vi.fn()} onNavigateToReset={vi.fn()} />);
     expect(screen.getByText('Recovery process')).toBeInTheDocument();
-    expect(
-      screen.getByText('Request a recovery token from your administrator')
-    ).toBeInTheDocument();
+    expect(screen.getByText('Ask your administrator for a recovery code')).toBeInTheDocument();
   });
 
-  it('renders the "I have a token" button', () => {
+  it('renders the "I have a code" button', () => {
     render(<ForgotPassword onNavigateToLogin={vi.fn()} onNavigateToReset={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'I have a token' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I have a code' })).toBeInTheDocument();
   });
 
-  it('calls onNavigateToReset when "I have a token" is clicked', () => {
+  it('calls onNavigateToReset when "I have a code" is clicked', () => {
     const onNavigateToReset = vi.fn();
     render(<ForgotPassword onNavigateToLogin={vi.fn()} onNavigateToReset={onNavigateToReset} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'I have a token' }));
+    fireEvent.click(screen.getByRole('button', { name: 'I have a code' }));
 
     expect(onNavigateToReset).toHaveBeenCalledTimes(1);
   });
@@ -63,11 +61,11 @@ describe('ForgotPassword View', () => {
     expect(onNavigateToReset).not.toHaveBeenCalled();
   });
 
-  it('does not call onNavigateToLogin when "I have a token" is clicked', () => {
+  it('does not call onNavigateToLogin when "I have a code" is clicked', () => {
     const onNavigateToLogin = vi.fn();
     render(<ForgotPassword onNavigateToLogin={onNavigateToLogin} onNavigateToReset={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'I have a token' }));
+    fireEvent.click(screen.getByRole('button', { name: 'I have a code' }));
 
     expect(onNavigateToLogin).not.toHaveBeenCalled();
   });

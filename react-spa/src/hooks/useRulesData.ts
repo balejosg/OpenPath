@@ -3,6 +3,7 @@ import { trpc } from '../lib/trpc';
 import { createLatestGuard } from '../lib/latest';
 import type { Rule } from '../lib/rules';
 import { reportError } from '../lib/reportError';
+import { useT } from '../i18n/product-i18n';
 import type { RulesFilterType } from './useRulesFilters';
 
 interface UseRulesDataOptions {
@@ -18,6 +19,9 @@ export function useRulesData({ groupId, filter, page, search, pageSize }: UseRul
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [counts, setCounts] = useState({
     all: 0,
     allowed: 0,
@@ -98,7 +102,7 @@ export function useRulesData({ groupId, filter, page, search, pageSize }: UseRul
     } catch (err) {
       if (!fetchSeqRef.current.isLatest(seq)) return;
       reportError('Failed to fetch rules:', err);
-      setError('Unable to load rules');
+      setError(tRef.current('rules.table.loadError'));
     } finally {
       if (fetchSeqRef.current.isLatest(seq)) {
         setLoading(false);

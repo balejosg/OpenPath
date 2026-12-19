@@ -36,7 +36,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: '  Ada Lovelace  ' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: '  ADMIN@Example.EDU  ' },
     });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {
@@ -75,7 +75,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: 'Admin User' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {

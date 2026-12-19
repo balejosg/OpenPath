@@ -133,7 +133,7 @@ describe('RulesManager View', () => {
   it('renders view with group name', () => {
     render(<RulesManager {...defaultProps} />);
 
-    expect(screen.getByText('Rules Management')).toBeInTheDocument();
+    expect(screen.getByText('Rules management')).toBeInTheDocument();
     expect(screen.getByText('Test Group')).toBeInTheDocument();
   });
 
@@ -244,7 +244,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
   it('shows drag overlay when dragging file over page', () => {
     render(<RulesManager {...defaultProps} />);
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     const file = createMockFile('domains.txt', 'google.com');
@@ -259,7 +259,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
   it('hides drag overlay when drag leaves', () => {
     render(<RulesManager {...defaultProps} />);
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     const file = createMockFile('domains.txt', 'google.com');
@@ -275,7 +275,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
   it('opens import modal with file content when valid file is dropped', async () => {
     render(<RulesManager {...defaultProps} />);
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     const file = createMockFile('domains.txt', 'google.com\nyoutube.com');
@@ -291,7 +291,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
   it('shows error toast when invalid file is dropped', async () => {
     render(<RulesManager {...defaultProps} />);
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     const file = createMockFile('image.png', '', 'image/png');
@@ -307,7 +307,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
   it('shows skipped files in toast when mixed files are dropped', async () => {
     render(<RulesManager {...defaultProps} />);
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     const validFile = createMockFile('domains.txt', 'google.com');

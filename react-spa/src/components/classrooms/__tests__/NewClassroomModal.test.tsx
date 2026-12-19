@@ -27,7 +27,7 @@ describe('NewClassroomModal', () => {
       />
     );
 
-    const select = screen.getByLabelText('Initial Group');
+    const select = screen.getByLabelText('Initial group');
     expect(select).toBeInTheDocument();
     const optgroups = Array.from(select.querySelectorAll('optgroup'));
     expect(optgroups.map((group) => group.getAttribute('label'))).toEqual([

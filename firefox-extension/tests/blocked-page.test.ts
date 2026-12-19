@@ -365,7 +365,10 @@ void describe('blocked page entrypoint', () => {
     });
 
     main();
-    assert.match(message.textContent, /localhost is not allowed in this group/);
+    assert.match(
+      message.textContent,
+      /Pages from this computer \(localhost\) are not allowed in this class/
+    );
     elements.get('submit-unblock-request')?.click();
     await waitUntil(() => navigations.length > 0);
 
@@ -463,8 +466,8 @@ void describe('blocked page entrypoint', () => {
 
   void test('shows the localized local-content message and hides the request form', () => {
     for (const [locale, expected] of [
-      ['en', 'Local files are not allowed in this group'],
-      ['es', 'Los archivos locales no están permitidos en este grupo'],
+      ['en', 'Files from this computer cannot be opened in this class'],
+      ['es', 'No se pueden abrir archivos de este equipo en esta clase'],
     ] as const) {
       clearBlockedPageGlobals();
       const messageElement = new MockElement();

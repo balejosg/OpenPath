@@ -45,11 +45,11 @@ describe('UsersEditModal', () => {
 
   it('renders the modal with user fields when open and selectedUser is set', () => {
     renderModal();
-    expect(screen.getByText('Edit User')).toBeInTheDocument();
+    expect(screen.getByText('Edit user')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Alice Smith')).toBeInTheDocument();
     expect(screen.getByDisplayValue('alice@example.com')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
   it('calls setEditName when name input changes', () => {
@@ -93,7 +93,7 @@ describe('UsersEditModal', () => {
   it('calls saveEdit when Save Changes button is clicked', () => {
     const saveEdit = vi.fn(() => Promise.resolve());
     renderModal({ saveEdit });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(saveEdit).toHaveBeenCalled();
   });
 
@@ -107,18 +107,18 @@ describe('UsersEditModal', () => {
   it('disables buttons while saving', () => {
     renderModal({ saving: true });
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
   it('shows spinner while saving', () => {
     renderModal({ saving: true });
-    const saveBtn = screen.getByRole('button', { name: 'Save Changes' });
+    const saveBtn = screen.getByRole('button', { name: 'Save changes' });
     expect(saveBtn.querySelector('svg')).toBeInTheDocument();
   });
 
   it('does not show spinner when not saving', () => {
     renderModal({ saving: false });
-    const saveBtn = screen.getByRole('button', { name: 'Save Changes' });
+    const saveBtn = screen.getByRole('button', { name: 'Save changes' });
     expect(saveBtn.querySelector('svg')).toBeNull();
   });
 

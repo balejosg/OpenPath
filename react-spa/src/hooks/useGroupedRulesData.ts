@@ -5,6 +5,7 @@ import { getRootDomain } from '@openpath/shared/domain';
 import { trpc } from '../lib/trpc';
 import { createLatestGuard } from '../lib/latest';
 import { reportError } from '../lib/reportError';
+import { useT } from '../i18n/product-i18n';
 import type { DomainGroup } from '../lib/rule-groups';
 import type { Rule } from '../lib/rules';
 import type { RulesFilterType } from './useRulesFilters';
@@ -40,6 +41,9 @@ export function useGroupedRulesData({
   const [totalRules, setTotalRules] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [counts, setCounts] = useState({
     all: 0,
     allowed: 0,
@@ -155,7 +159,7 @@ export function useGroupedRulesData({
     } catch (err) {
       if (!fetchSeqRef.current.isLatest(seq)) return;
       reportError('Failed to fetch grouped rules:', err);
-      setError('Unable to load rules');
+      setError(tRef.current('rules.table.loadError'));
     } finally {
       if (fetchSeqRef.current.isLatest(seq)) {
         setLoading(false);

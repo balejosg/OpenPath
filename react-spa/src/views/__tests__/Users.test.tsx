@@ -85,7 +85,7 @@ describe('Users View', () => {
   it('shows role selector with default teacher', async () => {
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
 
     const roleSelect = await screen.findByRole('combobox');
     expect((roleSelect as HTMLSelectElement).value).toBe('teacher');
@@ -94,7 +94,7 @@ describe('Users View', () => {
   it('sends selected role in create mutation', async () => {
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
 
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'Teacher User' },
@@ -107,7 +107,7 @@ describe('Users View', () => {
     });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'teacher' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     await waitFor(() => {
       expect(mockCreateUser).toHaveBeenCalledWith({
@@ -122,7 +122,7 @@ describe('Users View', () => {
   it('uses default teacher role when unchanged', async () => {
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
 
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'Teacher User' },
@@ -134,7 +134,7 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     await waitFor(() => {
       expect(mockCreateUser).toHaveBeenCalledWith({
@@ -210,7 +210,7 @@ describe('Users View', () => {
 
     fireEvent.click(screen.getByTitle('Edit'));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Edit User' });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit user' });
 
     expect(within(dialog).getByText('Current roles')).toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
@@ -273,7 +273,7 @@ describe('Users View', () => {
 
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'User Test' },
     });
@@ -284,7 +284,7 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     expect(await screen.findByText('Email is invalid')).toBeInTheDocument();
   });
@@ -294,7 +294,7 @@ describe('Users View', () => {
 
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'User Repetido' },
     });
@@ -305,7 +305,7 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     expect(await screen.findByText('A user with that email already exists')).toBeInTheDocument();
   });
@@ -319,7 +319,7 @@ describe('Users View', () => {
 
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'User Creado' },
     });
@@ -330,7 +330,7 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     // Optimistic insert should render immediately and should NOT replace the grid
     // with the initial loading state.
@@ -388,7 +388,7 @@ describe('Users View', () => {
 
     renderUsersView();
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
       target: { value: 'User Creado' },
     });
@@ -399,7 +399,7 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     await waitFor(() => {
       expect(mockCreateUser).toHaveBeenCalledTimes(1);
@@ -435,7 +435,7 @@ describe('Users View', () => {
     // The create response must be mappable so the optimistic insert works.
     mockCreateUser.mockResolvedValueOnce({
       id: 'user-new',
-      name: 'New User',
+      name: 'New user',
       email: 'new@example.com',
       isActive: true,
       roles: [{ role: 'teacher' }],
@@ -461,9 +461,9 @@ describe('Users View', () => {
       () => new Promise((_, reject) => setTimeout(() => reject(new Error('network error')), 10))
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     fireEvent.change(await screen.findByPlaceholderText('Full name'), {
-      target: { value: 'New User' },
+      target: { value: 'New user' },
     });
     fireEvent.change(screen.getByPlaceholderText('user@example.com'), {
       target: { value: 'new@example.com' },
@@ -472,14 +472,14 @@ describe('Users View', () => {
       target: { value: 'SecurePass123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
 
     await waitFor(() => {
       expect(mockCreateUser).toHaveBeenCalled();
     });
 
     // The optimistic insert should show the new user immediately
-    expect(await screen.findByText('New User')).toBeInTheDocument();
+    expect(await screen.findByText('New user')).toBeInTheDocument();
 
     // The existing user must still be visible (grid must NOT go blank)
     expect(screen.getByText('Existing User')).toBeInTheDocument();
@@ -494,7 +494,7 @@ describe('Users View', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 
     // After the failed refetch, BOTH users must still be visible
-    expect(screen.getByText('New User')).toBeInTheDocument();
+    expect(screen.getByText('New user')).toBeInTheDocument();
     expect(screen.getByText('Existing User')).toBeInTheDocument();
 
     // The grid must NOT show the full-page error or loading state
@@ -518,8 +518,9 @@ describe('Users View', () => {
     await screen.findByText('Delete Me');
     fireEvent.click(screen.getByRole('button', { name: 'Delete user Delete Me' }));
 
-    expect(await screen.findByText('Delete User')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete user' }));
+    const deleteDialog = await screen.findByRole('dialog');
+    expect(within(deleteDialog).getByRole('heading', { name: 'Delete user' })).toBeInTheDocument();
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Delete user' }));
 
     await waitFor(() => {
       expect(mockDeleteUser).toHaveBeenCalledWith({ id: 'user-1' });
@@ -543,16 +544,16 @@ describe('Users View', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset password for Admin QA' }));
 
-    expect(await screen.findByText('Generate recovery token')).toBeInTheDocument();
+    expect(await screen.findByText('Generate recovery code')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Generate token' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate code' }));
 
     await waitFor(() => {
       expect(mockGenerateResetToken).toHaveBeenCalledWith({ email: 'admin@example.com' });
     });
 
     expect(await screen.findByDisplayValue('RESET-123')).toBeInTheDocument();
-    expect(screen.getByText(/Share this token securely with the user/i)).toBeInTheDocument();
+    expect(screen.getByText(/Share this code securely with the user/i)).toBeInTheDocument();
   });
 
   it('shows inline error when delete fails', async () => {

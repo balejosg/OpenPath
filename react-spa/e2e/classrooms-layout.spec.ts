@@ -120,9 +120,7 @@ async function navigateToClassrooms(page: Page): Promise<void> {
     }
   }
 
-  await page
-    .getByRole('button', { name: /Secure Classrooms|Aulas Seguras|Classrooms|Aulas/i })
-    .click();
+  await page.getByRole('button', { name: /Classrooms|Aulas/i }).click();
   await waitForNetworkIdle(page).catch(() => {});
   await expect(page.getByRole('heading', { name: 'Layout Room 01', level: 2 })).toBeVisible();
 }
@@ -181,11 +179,11 @@ test.describe('Classrooms split-view layout', () => {
 
     await page.getByRole('tab', { name: /Schedule/i }).click();
     await expect(page.getByRole('tabpanel', { name: /Schedule/i })).toBeVisible();
-    await expect(page.getByText('Classroom Schedule')).toBeVisible();
+    await expect(page.getByText('Classroom schedule')).toBeVisible();
     await expect(page.getByText('layout-group').first()).toBeVisible();
 
     const schedulePanelBox = await page.locator('#classroom-detail-panel-schedule').boundingBox();
-    const calendarBox = await page.getByText('Classroom Schedule').boundingBox();
+    const calendarBox = await page.getByText('Classroom schedule').boundingBox();
     expect(schedulePanelBox).not.toBeNull();
     expect(calendarBox).not.toBeNull();
     expect(calendarBox!.y).toBeGreaterThanOrEqual(schedulePanelBox!.y);
@@ -237,7 +235,7 @@ test.describe('Classrooms split-view layout', () => {
     await page.getByRole('tab', { name: /Schedule/i }).click();
     const schedulePanel = page.locator('#classroom-detail-panel-schedule');
     await expect(schedulePanel).toBeVisible();
-    await expect(page.getByText('Classroom Schedule')).toBeVisible();
+    await expect(page.getByText('Classroom schedule')).toBeVisible();
 
     const tabBox = await page.getByRole('tab', { name: /Schedule/i }).boundingBox();
     const panelBox = await schedulePanel.boundingBox();

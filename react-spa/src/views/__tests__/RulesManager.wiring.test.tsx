@@ -150,7 +150,7 @@ vi.mock('../../hooks/useRulesManagerViewModel', () => ({
         { id: 'all' as const, label: 'Todos', count: 51 },
         { id: 'allowed' as const, label: 'Permitidas', count: 50 },
         { id: 'blocked' as const, label: 'Bloqueadas', count: 1 },
-        { id: 'disabled' as const, label: 'Inhabilitadas', count: 0 },
+        { id: 'disabled' as const, label: 'Desactivadas', count: 0 },
       ],
       emptyMessage: 'No rules configured',
       handleAddRule: mockViewModel.handleAddRule,
@@ -244,7 +244,7 @@ describe('RulesManager wiring', () => {
     expect(screen.getByText('Read-only view')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /add/i })).not.toBeInTheDocument();
 
-    const container = screen.getByText('Rules Management').closest('div[class*="space-y-6"]');
+    const container = screen.getByText('Rules management').closest('div[class*="space-y-6"]');
     if (!container) throw new Error('Container not found');
 
     fireEvent.dragEnter(container);
@@ -300,7 +300,7 @@ describe('RulesManager wiring', () => {
     mockGroupSettings.isOpen = true;
     render(<RulesManager groupId="group-1" groupName="Wiring Group" onBack={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(mockGroupSettings.save).toHaveBeenCalled();
   });

@@ -190,7 +190,7 @@ describe('ClassroomAppsCard', () => {
     const { client } = buildClient([], []);
     renderCard(client, 'es');
 
-    expect(await screen.findByText('Ninguna app permitida')).toBeInTheDocument();
+    expect(await screen.findByText('Ninguna aplicación permitida')).toBeInTheDocument();
   });
 
   it('asks confirmation before rejecting and sends the note', async () => {

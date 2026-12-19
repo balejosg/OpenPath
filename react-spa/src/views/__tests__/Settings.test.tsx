@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Settings from '../Settings';
 import Register from '../Register';
 
@@ -51,7 +51,9 @@ describe('Settings View - Change Password', () => {
     render(<Settings />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
 
     expect(await screen.findByText('All fields are required')).toBeInTheDocument();
     expect(mockChangePassword).not.toHaveBeenCalled();
@@ -73,7 +75,9 @@ describe('Settings View - Change Password', () => {
       target: { value: 'NewPassword123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
 
     expect(
       await screen.findByText('Unable to change password. Check your current password.')
@@ -94,7 +98,9 @@ describe('Settings View - Change Password', () => {
       target: { value: 'NewPassword123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
 
     await waitFor(() => {
       expect(mockChangePassword).toHaveBeenCalledWith({
@@ -103,7 +109,7 @@ describe('Settings View - Change Password', () => {
       });
     });
 
-    expect(await screen.findByText('Password updated successfully!')).toBeInTheDocument();
+    expect(await screen.findByText('Password updated.')).toBeInTheDocument();
   });
 
   it('validates password length and confirmation before calling the API', async () => {
@@ -120,7 +126,9 @@ describe('Settings View - Change Password', () => {
       target: { value: 'short' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
     expect(
       await screen.findByText('New password must be at least 8 characters')
     ).toBeInTheDocument();
@@ -133,7 +141,9 @@ describe('Settings View - Change Password', () => {
       target: { value: 'MismatchPassword123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
     expect(await screen.findByText('Passwords do not match')).toBeInTheDocument();
     expect(mockChangePassword).not.toHaveBeenCalled();
   });
@@ -152,13 +162,15 @@ describe('Settings View - Change Password', () => {
       target: { value: 'NewPassword123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
 
-    expect(await screen.findByText('Password updated successfully!')).toBeInTheDocument();
+    expect(await screen.findByText('Password updated.')).toBeInTheDocument();
 
     await waitFor(
       () => {
-        expect(screen.queryByText('Password updated successfully!')).not.toBeInTheDocument();
+        expect(screen.queryByText('Password updated.')).not.toBeInTheDocument();
       },
       { timeout: 2500 }
     );
@@ -182,7 +194,9 @@ describe('Settings View - Change Password', () => {
     fireEvent.change(screen.getByPlaceholderText('Repeat the new password'), {
       target: { value: 'OtherPassword123!' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
 
     expect(await screen.findByText('Passwords do not match')).toBeInTheDocument();
 
@@ -244,7 +258,7 @@ describe('Register View', () => {
 
     render(<Register onRegister={onRegister} onNavigateToLogin={onNavigateToLogin} />);
 
-    expect(screen.getByText('Institution Registration')).toBeInTheDocument();
+    expect(screen.getByText('Institution registration')).toBeInTheDocument();
     expect(screen.queryByText(/google/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Or continue with')).not.toBeInTheDocument();
   });
@@ -257,7 +271,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: 'Admin User' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {
@@ -284,7 +298,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: 'Admin User' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {
@@ -312,7 +326,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: '  Ada Lovelace  ' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: '  ADMIN@Example.EDU  ' },
     });
     fireEvent.change(screen.getByRole('combobox'), {
@@ -335,7 +349,7 @@ describe('Register View', () => {
       });
     });
     expect(
-      await screen.findByText(/Account created successfully\. Redirecting to Dashboard\.\.\./i)
+      await screen.findByText(/Account created successfully\. Redirecting to the dashboard\.\.\./i)
     ).toBeInTheDocument();
 
     await waitFor(
@@ -355,7 +369,7 @@ describe('Register View', () => {
     fireEvent.change(screen.getByPlaceholderText('Your full name'), {
       target: { value: 'Admin User' },
     });
-    fireEvent.change(screen.getByPlaceholderText('admin@escuela.edu'), {
+    fireEvent.change(screen.getByPlaceholderText('admin@school.edu'), {
       target: { value: 'admin@example.edu' },
     });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {

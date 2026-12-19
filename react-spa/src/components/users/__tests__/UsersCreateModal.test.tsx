@@ -32,12 +32,12 @@ describe('UsersCreateModal', () => {
 
   it('renders the modal with all fields when showNewModal is true', () => {
     renderModal();
-    expect(screen.getByText('New User')).toBeInTheDocument();
+    expect(screen.getByText('New user')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Full name')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('user@example.com')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Minimum 8 characters')).toBeInTheDocument();
     expect(screen.getByRole('combobox')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create User' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create user' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
@@ -129,7 +129,7 @@ describe('UsersCreateModal', () => {
   it('calls createUser when Create User button is clicked', () => {
     const createUser = vi.fn(() => Promise.resolve());
     renderModal({ createUser });
-    fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
     expect(createUser).toHaveBeenCalled();
   });
 
@@ -145,19 +145,19 @@ describe('UsersCreateModal', () => {
   it('disables Cancel and Create buttons while saving', () => {
     renderModal({ saving: true });
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Create User' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create user' })).toBeDisabled();
   });
 
   it('shows spinner icon while saving', () => {
     renderModal({ saving: true });
-    const createBtn = screen.getByRole('button', { name: 'Create User' });
+    const createBtn = screen.getByRole('button', { name: 'Create user' });
     // Loader2 renders an svg inside the button when saving
     expect(createBtn.querySelector('svg')).toBeInTheDocument();
   });
 
   it('does not show spinner when not saving', () => {
     renderModal({ saving: false });
-    const createBtn = screen.getByRole('button', { name: 'Create User' });
+    const createBtn = screen.getByRole('button', { name: 'Create user' });
     expect(createBtn.querySelector('svg')).toBeNull();
   });
 

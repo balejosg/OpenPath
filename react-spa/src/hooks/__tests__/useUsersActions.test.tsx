@@ -430,7 +430,7 @@ describe('useUsersActions', () => {
       await result.current.handleGenerateResetToken({ email: 'user@example.com' });
     });
 
-    expect(result.current.resetError).toBe('Unable to generate token. Try again.');
+    expect(result.current.resetError).toBe('Unable to generate the code. Try again.');
   });
 
   it('clearResetError clears the reset error state', async () => {

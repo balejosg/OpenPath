@@ -144,7 +144,7 @@ describe('TeacherTodayFocusPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go to classroom' }));
     fireEvent.click(screen.getByRole('button', { name: 'View rules' }));
     fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Release classroom' }));
+    fireEvent.click(screen.getByRole('button', { name: 'End class' }));
     fireEvent.click(screen.getByRole('button', { name: 'View details' }));
 
     expect(props.onOpenClassroom).toHaveBeenCalledWith(props.focus.currentEntry);

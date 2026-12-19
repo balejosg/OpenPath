@@ -71,7 +71,7 @@ export function UsersCreateModal({
           </label>
           <input
             type="email"
-            placeholder="user@example.com"
+            placeholder={t('auth.common.userEmailPlaceholder')}
             value={newEmail}
             onChange={(e) => {
               setNewEmail(e.target.value);

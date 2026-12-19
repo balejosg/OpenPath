@@ -486,7 +486,7 @@ describe('TeacherDashboard', () => {
       expect(mockSetActiveGroup).toHaveBeenCalledWith({ id: 'classroom-1', groupId: 'group-1' });
     });
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Release classroom' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'End class' }));
     await waitFor(() => {
       expect(mockSetActiveGroup).toHaveBeenCalledWith({ id: 'classroom-1', groupId: null });
     });
@@ -670,7 +670,7 @@ describe('TeacherDashboard', () => {
     );
     const weeklyDialog = await screen.findByRole('dialog', { name: 'Schedule details' });
 
-    fireEvent.click(within(weeklyDialog).getByRole('button', { name: 'Release classroom' }));
+    fireEvent.click(within(weeklyDialog).getByRole('button', { name: 'End class' }));
     expect(
       await screen.findByText('Unable to apply the group to the classroom')
     ).toBeInTheDocument();
@@ -750,10 +750,10 @@ describe('TeacherDashboard', () => {
 
     fireEvent.change(classroomSelect, { target: { value: 'classroom-1' } });
     fireEvent.change(groupSelect, { target: { value: 'group-1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Manage rules for this policy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage rules for this group' }));
     expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'Investigacion' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Policy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply group' }));
 
     const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm change' });
     expect(confirmDialog).toHaveTextContent('Examen');
@@ -789,7 +789,7 @@ describe('TeacherDashboard', () => {
 
     fireEvent.change(classroomSelect, { target: { value: 'classroom-1' } });
     fireEvent.change(groupSelect, { target: { value: '__free_browsing__' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Policy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply group' }));
 
     await waitFor(() => {
       expect(mockSetActiveGroup).toHaveBeenCalledWith({
@@ -823,7 +823,7 @@ describe('TeacherDashboard', () => {
 
     fireEvent.change(classroomSelect, { target: { value: 'classroom-1' } });
     fireEvent.change(groupSelect, { target: { value: 'group-1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply Policy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply group' }));
 
     const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm change' });
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
@@ -867,7 +867,7 @@ describe('TeacherDashboard', () => {
     await renderTeacherDashboardReady();
 
     expect(
-      await screen.findByText('You have no policies. Free browsing is still available.')
+      await screen.findByText('You have no groups. Free browsing is still available.')
     ).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Free browsing (no group)' })).toBeInTheDocument();
   });

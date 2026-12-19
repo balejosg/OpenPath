@@ -697,8 +697,8 @@ describe('Classrooms', () => {
     expect(screen.getByTestId('schedule-form-modal')).toBeInTheDocument();
     expect(screen.getByTestId('one-off-schedule-form-modal')).toBeInTheDocument();
     expect(screen.getByText('Replace active group')).toBeInTheDocument();
-    expect(screen.getByText('Delete Classroom')).toBeInTheDocument();
-    expect(screen.getByText('Delete Schedule')).toBeInTheDocument();
+    expect(screen.getByText('Delete classroom')).toBeInTheDocument();
+    expect(screen.getByText('Delete schedule')).toBeInTheDocument();
     expect(
       screen.getByText(/curl -fsSL https:\/\/example\.com\/install\.sh \| bash/i)
     ).toBeInTheDocument();
@@ -716,7 +716,7 @@ describe('Classrooms', () => {
     fireEvent.change(groupSelect, {
       target: { value: 'group-next' },
     });
-    fireEvent.click(screen.getByText('Create Classroom'));
+    fireEvent.click(screen.getByText('Create classroom'));
     fireEvent.click(screen.getByText('South Classroom'));
     fireEvent.click(screen.getByText('Replace'));
     fireEvent.click(screen.getByText('Save schedule'));
@@ -785,6 +785,6 @@ describe('Classrooms', () => {
 
     renderClassrooms({ canDeleteClassroom: true });
 
-    expect(await screen.findByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Delete classroom/i })).toBeInTheDocument();
   });
 });

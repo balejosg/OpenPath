@@ -23,7 +23,7 @@ describe('CreateGroupModal', () => {
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Grupo Aula 1º' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Group' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
 
     expect(onNameChange).toHaveBeenCalledWith('Grupo Aula 1º');
     expect(onCreate).toHaveBeenCalled();

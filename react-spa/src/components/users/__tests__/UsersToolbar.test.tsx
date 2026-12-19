@@ -16,19 +16,19 @@ function renderToolbar(overrides: Partial<Parameters<typeof UsersToolbar>[0]> = 
 describe('UsersToolbar', () => {
   it('renders the title and subtitle', () => {
     renderToolbar();
-    expect(screen.getByText('User Management')).toBeInTheDocument();
+    expect(screen.getByText('User management')).toBeInTheDocument();
     expect(screen.getByText('Manage platform access and roles.')).toBeInTheDocument();
   });
 
   it('renders the New User button', () => {
     renderToolbar();
-    expect(screen.getByRole('button', { name: '+ New User' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ New user' })).toBeInTheDocument();
   });
 
   it('calls onOpenNewUser when New User button is clicked', () => {
     const onOpenNewUser = vi.fn();
     renderToolbar({ onOpenNewUser });
-    fireEvent.click(screen.getByRole('button', { name: '+ New User' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New user' }));
     expect(onOpenNewUser).toHaveBeenCalled();
   });
 

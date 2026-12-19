@@ -26,7 +26,7 @@ describe('DeleteClassroomDialog', () => {
   it('shows the plain delete confirmation for an empty classroom', () => {
     const props = setup();
 
-    expect(screen.getByText('Delete Classroom')).toBeInTheDocument();
+    expect(screen.getByText('Delete classroom')).toBeInTheDocument();
     expect(screen.getByText('Delete Laboratorio Norte?')).toBeInTheDocument();
     expect(screen.queryByText(/Uninstall OpenPath from/i)).not.toBeInTheDocument();
 
@@ -41,15 +41,21 @@ describe('DeleteClassroomDialog', () => {
     });
 
     expect(
-      screen.getByText(/This classroom has 2 PCs\. Remove them before deleting the classroom\./)
+      screen.getByText(
+        /This classroom has 2 computers\. Remove them before deleting the classroom\./
+      )
     ).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Could not delete the classroom.');
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Uninstall OpenPath from the 2 PCs' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Uninstall OpenPath from the 2 computers' })
+    );
     expect(props.onDecommissionAll).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove without uninstalling the 2 PCs' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove the 2 computers without uninstalling' })
+    );
     expect(props.onForgetAll).toHaveBeenCalledTimes(1);
   });
 
@@ -58,7 +64,7 @@ describe('DeleteClassroomDialog', () => {
 
     expect(
       screen.getByText(
-        /An administrator must remove the 3 PCs before this classroom can be deleted\./
+        /An administrator must remove the 3 computers before this classroom can be deleted\./
       )
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();

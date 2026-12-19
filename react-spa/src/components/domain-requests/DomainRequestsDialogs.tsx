@@ -13,11 +13,12 @@ const DURATION_OPTIONS: readonly {
     | 'domainRequests.dialogs.duration.twoHours'
     | 'domainRequests.dialogs.duration.endOfDay';
 }[] = [
-  { value: 'permanent', labelKey: 'domainRequests.dialogs.duration.permanent' },
+  // Shortest first; permanent stays the default selection even though it is listed last.
   { value: 'class', labelKey: 'domainRequests.dialogs.duration.class' },
   { value: '1h', labelKey: 'domainRequests.dialogs.duration.oneHour' },
   { value: '2h', labelKey: 'domainRequests.dialogs.duration.twoHours' },
   { value: 'end_of_day', labelKey: 'domainRequests.dialogs.duration.endOfDay' },
+  { value: 'permanent', labelKey: 'domainRequests.dialogs.duration.permanent' },
 ];
 
 interface DomainRequestsDialogsProps {
@@ -170,6 +171,11 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
                 </label>
               );
             })}
+            {model.approveUnblock ? (
+              <p className="text-xs text-slate-500">
+                {t('domainRequests.dialogs.unblockPermanentHint')}
+              </p>
+            ) : null}
           </fieldset>
 
           {blockedRule ? (

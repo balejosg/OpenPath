@@ -122,13 +122,13 @@ test.describe('Dashboard Navigation', () => {
     await waitForDashboard(page);
 
     // Click on groups in sidebar
-    const groupsButton = page.getByRole('button', { name: /Group Policies|Políticas de Grupo/i });
+    const groupsButton = page.getByRole('button', {
+      name: /^(Groups|Grupos|My groups|Mis grupos)$/i,
+    });
     await groupsButton.click();
 
     // Should show groups content - use heading to be specific
-    await expect(
-      page.getByRole('heading', { name: /Groups and Policies|Grupos y Políticas/i })
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(Groups|Grupos)$/i })).toBeVisible();
   });
 
   test('should navigate to requests from sidebar @dashboard @navigation', async ({ page }) => {
@@ -136,13 +136,13 @@ test.describe('Dashboard Navigation', () => {
 
     // Click on domains/requests in sidebar
     const requestsButton = page.getByRole('button', {
-      name: /Domain Control|Control de Dominios/i,
+      name: /^(Requests|Solicitudes)$/i,
     });
     await requestsButton.click();
 
     // Should show requests content - use heading to be specific
     await expect(
-      page.getByRole('heading', { name: /Access Requests|Solicitudes de Acceso/i })
+      page.getByRole('heading', { name: /Unblock requests|Solicitudes de desbloqueo/i })
     ).toBeVisible();
   });
 

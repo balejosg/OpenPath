@@ -18,9 +18,7 @@ test.describe('React App Smoke Tests', () => {
     await page.waitForLoadState('networkidle');
 
     // Check for actual React app login page elements (UI shows "Acceso" heading)
-    await expect(
-      page.getByRole('heading', { name: /Acceso seguro|Secure Sign In/i })
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(Iniciar sesión|Sign in)$/i })).toBeVisible();
     await expect(page.locator('input[type="email"]')).toBeVisible();
     await expect(page.locator('input[type="password"]')).toBeVisible();
     await expect(page.getByRole('button', { name: /Entrar|Sign in/i })).toBeVisible();

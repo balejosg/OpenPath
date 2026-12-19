@@ -149,4 +149,35 @@ describe('AppRequestsPanel', () => {
       })
     );
   });
+
+  it('shows the classroom name instead of its id', async () => {
+    const { client } = buildClient();
+    render(
+      <OpenPathI18nProvider locale="en">
+        <AppRequestsPanel
+          client={{
+            ...client,
+            listClassrooms: () =>
+              Promise.resolve([{ id: 'classroom-1', displayName: 'Lab 3', name: 'lab-3' }]),
+          }}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    expect(await screen.findByText('Classroom: Lab 3')).toBeInTheDocument();
+    expect(screen.queryByText('Classroom: classroom-1')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the classroom id when names cannot be loaded', async () => {
+    const { client } = buildClient();
+    render(
+      <OpenPathI18nProvider locale="en">
+        <AppRequestsPanel
+          client={{ ...client, listClassrooms: () => Promise.reject(new Error('down')) }}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    expect(await screen.findByText('Classroom: classroom-1')).toBeInTheDocument();
+  });
 });

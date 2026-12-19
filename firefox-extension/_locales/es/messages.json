@@ -9,7 +9,7 @@
   "popupBlockedDomainsTitle": { "message": "Dominios bloqueados" },
   "popupEmptyMessage": { "message": "No hay dominios bloqueados en esta pestaña" },
   "popupVerifyResultsTitle": { "message": "Resultado de verificación" },
-  "popupRequestTitle": { "message": "Solicitar dominio" },
+  "popupRequestTitle": { "message": "Solicitar desbloqueo" },
   "popupSelectDomain": { "message": "Seleccionar dominio..." },
   "popupRequestReasonPlaceholder": { "message": "Motivo de la solicitud..." },
   "popupSubmitRequest": { "message": "Enviar solicitud" },
@@ -86,9 +86,11 @@
   "blockedPageMessage": {
     "message": "Si forma parte de tu actividad, puedes pedir que lo revisen. La solicitud quedará pendiente hasta que la aprueben."
   },
-  "blockedLoopbackMessage": { "message": "localhost no está permitido en este grupo" },
+  "blockedLoopbackMessage": {
+    "message": "Las páginas de este equipo (localhost) no están permitidas en esta clase"
+  },
   "blockedLocalContentMessage": {
-    "message": "Los archivos locales no están permitidos en este grupo"
+    "message": "No se pueden abrir archivos de este equipo en esta clase"
   },
   "blockedRequestedSiteAria": { "message": "Sitio solicitado" },
   "blockedRequestedSiteLabel": { "message": "Sitio solicitado" },
@@ -108,7 +110,7 @@
     "message": "Solicitud aprobada. Actualizando permisos locales..."
   },
   "blockedFallbackMessage": {
-    "message": "No se pudo enviar la solicitud.$DETAIL$ Copia el dominio y avisa a tu profesor.",
+    "message": "No se pudo enviar la solicitud.$DETAIL$ Copia el dominio y avisa a tu docente.",
     "placeholders": { "detail": { "content": "$1" } }
   },
   "blockedRequestTimeout": { "message": "Tiempo de espera agotado al enviar la solicitud." },

@@ -6,13 +6,13 @@
   "actionTitle": { "message": "Block Monitor" },
   "popupNativeMessagingAvailableTitle": { "message": "Native Messaging available" },
   "popupTabLabel": { "message": "Tab:" },
-  "popupBlockedDomainsTitle": { "message": "Blocked Domains" },
+  "popupBlockedDomainsTitle": { "message": "Blocked domains" },
   "popupEmptyMessage": { "message": "No blocked domains in this tab" },
-  "popupVerifyResultsTitle": { "message": "Verification Result" },
-  "popupRequestTitle": { "message": "Request Domain" },
+  "popupVerifyResultsTitle": { "message": "Verification result" },
+  "popupRequestTitle": { "message": "Request unblock" },
   "popupSelectDomain": { "message": "Select domain..." },
   "popupRequestReasonPlaceholder": { "message": "Reason for the request..." },
-  "popupSubmitRequest": { "message": "Send Request" },
+  "popupSubmitRequest": { "message": "Send request" },
   "popupCopyTitle": { "message": "Copy list to clipboard" },
   "popupCopyButton": { "message": "Copy" },
   "popupVerifyTitle": { "message": "Check domains in local allowlist" },
@@ -36,13 +36,13 @@
     "message": "This Firefox version does not support the required data permission for sending requests."
   },
   "popupUnknownError": { "message": "Unknown error" },
-  "popupTimeoutServerNoResponse": { "message": "Timeout - server is not responding" },
+  "popupTimeoutServerNoResponse": { "message": "Timed out: the server is not responding" },
   "popupConnectionError": { "message": "Connection error" },
   "popupNativeCommunicationError": { "message": "Communication error" },
   "popupVerifying": { "message": "Verifying..." },
   "popupConsultingNativeHost": { "message": "Checking native host..." },
   "popupNativeHostCommunicationError": { "message": "Error communicating with native host" },
-  "popupVerifyResetButton": { "message": "Verify in Allowlist" },
+  "popupVerifyResetButton": { "message": "Check in allowlist" },
   "popupNoResults": { "message": "No results" },
   "popupRequestSendingButton": { "message": "Sending..." },
   "popupSendingRequest": { "message": "Sending request..." },
@@ -82,8 +82,12 @@
   "blockedPageMessage": {
     "message": "If it is part of your activity, you can request a review. The request will remain pending until it is approved."
   },
-  "blockedLoopbackMessage": { "message": "localhost is not allowed in this group" },
-  "blockedLocalContentMessage": { "message": "Local files are not allowed in this group" },
+  "blockedLoopbackMessage": {
+    "message": "Pages from this computer (localhost) are not allowed in this class"
+  },
+  "blockedLocalContentMessage": {
+    "message": "Files from this computer cannot be opened in this class"
+  },
   "blockedRequestedSiteAria": { "message": "Requested site" },
   "blockedRequestedSiteLabel": { "message": "Requested site" },
   "blockedReasonLabel": { "message": "Why do you need it?" },

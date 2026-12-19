@@ -206,11 +206,11 @@ describe('ruleDetection', () => {
     });
 
     it('returns short badge for blocked_subdomain', () => {
-      expect(getRuleTypeBadge('blocked_subdomain')).toBe('Sub. blocked');
+      expect(getRuleTypeBadge('blocked_subdomain')).toBe('Blocked subdomain');
     });
 
     it('returns short badge for blocked_path', () => {
-      expect(getRuleTypeBadge('blocked_path')).toBe('Path blocked');
+      expect(getRuleTypeBadge('blocked_path')).toBe('Blocked path');
     });
   });
 

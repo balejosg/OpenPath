@@ -233,7 +233,7 @@ describe('DomainRequests - Original group approval', () => {
 
     await screen.findByText('example.com');
 
-    const searchInput = screen.getByPlaceholderText('Search by domain or machine...');
+    const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
     fireEvent.change(searchInput, { target: { value: 'zzzz-not-found' } });
 
     expect(screen.getByText('No requests match the selected filters')).toBeInTheDocument();
@@ -249,7 +249,7 @@ describe('DomainRequests - Original group approval', () => {
 
     await screen.findByText('example.com');
 
-    const searchInput = screen.getByPlaceholderText('Search by domain or machine...');
+    const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
     fireEvent.change(searchInput, { target: { value: '   EXAMPLE.COM   ' } });
 
     expect(screen.getByText('example.com')).toBeInTheDocument();
@@ -264,7 +264,7 @@ describe('DomainRequests - Original group approval', () => {
     const sourceFilter = screen.getByRole('combobox', { name: 'Filter by source' });
     fireEvent.change(sourceFilter, { target: { value: 'firefox-extension' } });
 
-    expect(screen.queryByText('All clear')).not.toBeInTheDocument();
+    expect(screen.queryByText('All caught up')).not.toBeInTheDocument();
     expect(screen.getByText('No requests match the selected filters')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
     expect(sourceFilter).toHaveValue('firefox-extension');
@@ -419,7 +419,7 @@ describe('DomainRequests - Original group approval', () => {
     expect(allButton).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByText('other.example.com')).toBeInTheDocument();
     expect(screen.getAllByText('Teacher Two').length).toBeGreaterThan(0);
-    expect(screen.getByText('No author')).toBeInTheDocument();
+    expect(screen.getByText('No owner')).toBeInTheDocument();
   });
 
   it('opens admins with no own groups on All groups', async () => {

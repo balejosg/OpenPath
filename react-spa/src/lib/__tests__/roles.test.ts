@@ -47,7 +47,7 @@ describe('roles helpers', () => {
     expect(USER_ROLE_LABELS[UserRole.ADMIN]).toBe('Admin');
     expect(USER_ROLE_LABELS[UserRole.TEACHER]).toBe('Teacher');
     expect(USER_ROLE_LABELS[UserRole.STUDENT]).toBe('User');
-    expect(USER_ROLE_LABELS[UserRole.NO_ROLES]).toBe('No Role');
+    expect(USER_ROLE_LABELS[UserRole.NO_ROLES]).toBe('No role');
   });
 
   it('defines allowed create-user roles and default', () => {

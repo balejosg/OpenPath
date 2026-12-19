@@ -53,7 +53,7 @@ describe('RulesTable Component', () => {
     render(<RulesTable rules={mockRules} loading={false} onDelete={noop} />);
 
     expect(screen.getByText('Allowed')).toBeInTheDocument();
-    expect(screen.getByText('Sub. blocked')).toBeInTheDocument();
+    expect(screen.getByText('Blocked subdomain')).toBeInTheDocument();
   });
 
   it('displays comments when present', () => {

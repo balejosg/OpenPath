@@ -54,15 +54,15 @@ describe('Header', () => {
   it('renders the page title', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
-    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
   });
 
   it('calls onMenuClick when the menu button is clicked', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
     expect(mockOnMenuClick).toHaveBeenCalledTimes(1);
@@ -82,7 +82,7 @@ describe('Header', () => {
   it('shows user initials and name when loaded', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByText('AG')).toBeInTheDocument();
     expect(screen.getByText('Ana García')).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe('Header', () => {
     mockGetRoleDisplayLabel.mockReturnValue('Teacher');
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByText('Teacher')).toBeInTheDocument();
     expect(mockGetRoleDisplayLabel).toHaveBeenCalledWith('teacher', expect.any(Function));
@@ -101,7 +101,7 @@ describe('Header', () => {
   it('shows fallback initials ?? when user is null', () => {
     mockUseCurrentUser.mockReturnValue({ user: null, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByText('??')).toBeInTheDocument();
   });
@@ -109,7 +109,7 @@ describe('Header', () => {
   it('shows name fallback text when user is null', () => {
     mockUseCurrentUser.mockReturnValue({ user: null, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByText('User')).toBeInTheDocument();
   });
@@ -120,23 +120,37 @@ describe('Header', () => {
     // getRoleDisplayLabel should NOT be called for empty primaryRole
     mockGetRoleDisplayLabel.mockReturnValue('');
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByText('No role')).toBeInTheDocument();
   });
 
-  it('renders the secure connection indicator', () => {
+  it('renders the secure connection indicator in a secure context', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    try {
+      render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
-    expect(screen.getByText('Secure Connection')).toBeInTheDocument();
+      expect(screen.getByText('Secure connection')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    }
+  });
+
+  it('does not claim a secure connection outside a secure context', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
+
+    expect(screen.queryByText('Secure connection')).not.toBeInTheDocument();
   });
 
   it('renders the search input with placeholder', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(screen.getByPlaceholderText('Search...')).toBeInTheDocument();
   });
@@ -144,7 +158,7 @@ describe('Header', () => {
   it('does not query or show pending requests when the user cannot review them', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
-    render(<Header onMenuClick={mockOnMenuClick} title="Dashboard" />);
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
     expect(mockUsePendingDomainRequests).toHaveBeenCalledWith(false);
     expect(screen.queryByTestId('header-pending-requests-badge')).not.toBeInTheDocument();
@@ -155,13 +169,13 @@ describe('Header', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
     render(
-      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
     );
 
     expect(mockUsePendingDomainRequests).toHaveBeenCalledWith(true);
     expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('2');
     expect(
-      screen.getByRole('button', { name: '2 pending approval request(s)' })
+      screen.getByRole('button', { name: 'Pending approval requests: 2' })
     ).toBeInTheDocument();
   });
 
@@ -170,7 +184,7 @@ describe('Header', () => {
     mockUsePendingDomainRequests.mockReturnValue({ requests: [], count: 120, loading: false });
 
     render(
-      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
     );
 
     expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('99+');
@@ -181,7 +195,7 @@ describe('Header', () => {
     mockUsePendingDomainRequests.mockReturnValue({ requests: [], count: 0, loading: false });
 
     render(
-      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
     );
 
     expect(screen.queryByTestId('header-pending-requests-badge')).not.toBeInTheDocument();
@@ -196,12 +210,12 @@ describe('Header', () => {
     render(
       <Header
         onMenuClick={mockOnMenuClick}
-        title="Dashboard"
+        title="Overview"
         onOpenPendingRequests={onOpenPendingRequests}
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 2' }));
     expect(screen.getByText('wikipedia.org')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('youtube.com'));
@@ -234,7 +248,7 @@ describe('Header', () => {
     );
 
     expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('1');
-    fireEvent.click(screen.getByRole('button', { name: '1 pending approval request(s)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 1' }));
     expect(screen.getByText('WINDOWS TERMINAL')).toBeInTheDocument();
     expect(screen.getByText('Windows Terminal')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Windows Terminal'));
@@ -248,12 +262,12 @@ describe('Header', () => {
     render(
       <Header
         onMenuClick={mockOnMenuClick}
-        title="Dashboard"
+        title="Overview"
         onOpenPendingRequests={onOpenPendingRequests}
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'View all requests' }));
     expect(onOpenPendingRequests).toHaveBeenCalledWith(undefined);
   });
@@ -262,10 +276,10 @@ describe('Header', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 
     render(
-      <Header onMenuClick={mockOnMenuClick} title="Dashboard" onOpenPendingRequests={vi.fn()} />
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '2 pending approval request(s)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 2' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

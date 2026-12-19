@@ -214,7 +214,7 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Abrir Informatica 3'));
 
     await waitFor(() => {
-      expect(screen.getByText('Classroom Management')).toBeInTheDocument();
+      expect(screen.getByText('Classroom management')).toBeInTheDocument();
       expect(screen.getByText('Classrooms classroom-3')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/classrooms');
     });
@@ -333,18 +333,18 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(screen.getByText('Ir grupos'));
-    expect(screen.getByText('Groups and Policies')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Groups' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Abrir reglas grupo 1'));
     expect(screen.getByText('Rules: Grupo 1')).toBeInTheDocument();
     expect(screen.getByText('RulesManager')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Ir usuarios'));
-    expect(screen.getByText('User Administration')).toBeInTheDocument();
+    expect(screen.getByText('User administration')).toBeInTheDocument();
     expect(screen.getByText('Users')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Ir dominios'));
-    expect(screen.getByText('Access Requests')).toBeInTheDocument();
+    expect(screen.getByText('Unblock requests')).toBeInTheDocument();
     expect(screen.getByText('DomainRequests')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Ir configuracion'));
@@ -372,15 +372,15 @@ describe('App', () => {
     testDoubles.isAdmin.mockReturnValue(false);
     const { container } = render(<App />);
 
-    expect(screen.getByText('My Dashboard')).toBeInTheDocument();
+    expect(screen.getByText('My dashboard')).toBeInTheDocument();
     expect(screen.getByText('Teacher dashboard')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Ir usuarios'));
-    expect(screen.getByText('My Dashboard')).toBeInTheDocument();
+    expect(screen.getByText('My dashboard')).toBeInTheDocument();
     expect(screen.getByText('Teacher dashboard')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Ir dominios'));
-    expect(screen.getByText('My Dashboard')).toBeInTheDocument();
+    expect(screen.getByText('My dashboard')).toBeInTheDocument();
     expect(screen.getByText('Teacher dashboard')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Abrir menu'));

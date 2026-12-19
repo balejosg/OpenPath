@@ -156,7 +156,7 @@ describe('ClassroomDetailPane', () => {
     const props = buildProps({ admin: false, canDeleteClassroom: true });
     render(<ClassroomDetailPane {...props} />);
 
-    expect(screen.getByRole('button', { name: /Delete Classroom/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Delete classroom/i })).toBeInTheDocument();
   });
 
   it('shows the empty admin state and opens the create modal', () => {
@@ -189,8 +189,8 @@ describe('ClassroomDetailPane', () => {
       screen.getByText((_, node) => node?.textContent === 'Currently using default by default')
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Delete Classroom/i }));
-    fireEvent.click(screen.getByRole('tab', { name: /machines|equipos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /computers|equipos/i }));
     expect(screen.getAllByText(/no restriction/)[0]).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /install computers/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Restrict' }));
@@ -254,8 +254,8 @@ describe('ClassroomDetailPane', () => {
     );
 
     expect(screen.getByText('No computers installed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /machines|equipos/i }));
-    expect(screen.getByText('No active machines')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /computers|equipos/i }));
+    expect(screen.getByText('No active computers')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /schedule|horarios/i }));
     expect(screen.getByText('No one-off assignments.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Release' })).not.toBeInTheDocument();
@@ -275,7 +275,7 @@ describe('ClassroomDetailPane', () => {
     render(<ClassroomDetailPane {...buildProps()} />);
 
     const settingsTab = screen.getByRole('tab', { name: /settings|ajustes/i });
-    const machinesTab = screen.getByRole('tab', { name: /machines|equipos/i });
+    const machinesTab = screen.getByRole('tab', { name: /computers|equipos/i });
     const scheduleTab = screen.getByRole('tab', { name: /schedule|horarios/i });
 
     expect(screen.getByRole('tablist', { name: /classroom detail sections/i })).toBeInTheDocument();
@@ -308,7 +308,7 @@ describe('ClassroomDetailPane', () => {
     settingsTab.focus();
 
     await user.keyboard('{ArrowRight}');
-    const machinesTab = screen.getByRole('tab', { name: /machines|equipos/i });
+    const machinesTab = screen.getByRole('tab', { name: /computers|equipos/i });
     expect(machinesTab).toHaveAttribute('aria-selected', 'true');
     expect(machinesTab).toHaveFocus();
 

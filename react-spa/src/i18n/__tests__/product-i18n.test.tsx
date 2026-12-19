@@ -41,7 +41,7 @@ describe('product i18n', () => {
       </OpenPathI18nProvider>
     );
 
-    expect(screen.getByText('Configuración')).toBeInTheDocument();
+    expect(screen.getByText('Ajustes')).toBeInTheDocument();
   });
 
   it('covers dashboard and classroom visible copy in the product catalog', () => {
@@ -53,7 +53,7 @@ describe('product i18n', () => {
       'Classroom detail sections'
     );
     expect(translateProductText('en', 'classrooms.tabs.settings')).toBe('Settings');
-    expect(translateProductText('en', 'classrooms.tabs.machines')).toBe('Machines');
+    expect(translateProductText('en', 'classrooms.tabs.machines')).toBe('Computers');
     expect(translateProductText('en', 'classrooms.tabs.schedule')).toBe('Schedule');
     expect(translateProductText('es', 'classrooms.tabs.ariaLabel')).toBe('Secciones del aula');
     expect(translateProductText('es', 'classrooms.tabs.settings')).toBe('Ajustes');
@@ -77,12 +77,12 @@ describe('product i18n', () => {
       .join('\n');
 
     for (const migratedLiteral of [
-      'System Status: Secure',
-      'New Classroom',
+      'System status: secure',
+      'New classroom',
       'Search classroom...',
       'No classrooms found',
       'Create a classroom to view its settings and status.',
-      'Delete Schedule',
+      'Delete schedule',
     ]) {
       expect(targetSources).not.toContain(migratedLiteral);
     }
@@ -120,15 +120,15 @@ describe('product i18n', () => {
       'Loading your schedule...',
       "Today's schedule",
       'Schedule details',
-      'Search by domain or machine...',
+      'Search by domain or computer...',
       'Limpiar busqueda',
       'Mas nuevas',
-      'All clear',
+      'All caught up',
       'Approve requests',
-      'Classroom Schedule',
-      'Registered Machines',
-      'No active machines',
-      'Administra tus preferencias esenciales',
+      'Classroom schedule',
+      'Registered computers',
+      'No active computers',
+      'Gestiona tus preferencias esenciales',
       'Coming soon',
     ]) {
       expect(auditedSources).not.toContain(migratedLiteral);

@@ -17,8 +17,8 @@ describe('rules helpers', () => {
 
   it('provides short badges for each rule type', () => {
     expect(getRuleTypeBadge('whitelist')).toBe('Allowed');
-    expect(getRuleTypeBadge('blocked_subdomain')).toBe('Sub. blocked');
-    expect(getRuleTypeBadge('blocked_path')).toBe('Path blocked');
+    expect(getRuleTypeBadge('blocked_subdomain')).toBe('Blocked subdomain');
+    expect(getRuleTypeBadge('blocked_path')).toBe('Blocked path');
     expect(getRuleTypeBadge('whitelist', 'es')).toBe('Permitido');
   });
 
