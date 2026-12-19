@@ -1,8 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert';
-import { eq } from 'drizzle-orm';
-
-import { db, requests } from '../src/db/index.js';
+import { and, eq } from 'drizzle-orm';
+import { db, requests, whitelistRules } from '../src/db/index.js';
 import * as groupsStorage from '../src/lib/groups-storage.js';
 import { getRequestBlockCause } from '../src/lib/request-block-cause.js';
 import {
@@ -92,6 +91,56 @@ void describe('Blocked domains - approval matrix', () => {
     const whitelist = await ruleValues(current.teacherGroupId, 'whitelist');
     assert.ok(whitelist.includes(rootOf(host)), 'family root rule should be created');
     assert.ok(!whitelist.includes(host), 'exact host rule must not be created');
+  });
+
+  void test('router approves with a limited duration and rejects temporary unblock', async (): Promise<void> => {
+    const current = getHarness();
+    const host = uniqueHost('router-temporary');
+    const requestId = await current.createPendingRequest({
+      domain: host,
+      groupId: current.teacherGroupId,
+    });
+
+    const rejected = await current.trpcMutate(
+      'requests.approve',
+      {
+        id: requestId,
+        groupId: current.teacherGroupId,
+        scope: 'host',
+        unblock: true,
+        duration: '1h',
+      },
+      bearerAuth(current.teacherToken)
+    );
+    assert.strictEqual(rejected.status, 400);
+
+    const response = await current.trpcMutate(
+      'requests.approve',
+      {
+        id: requestId,
+        groupId: current.teacherGroupId,
+        scope: 'host',
+        duration: '1h',
+      },
+      bearerAuth(current.teacherToken)
+    );
+    assert.strictEqual(response.status, 200, await response.clone().text());
+
+    const rows = await db
+      .select()
+      .from(whitelistRules)
+      .where(
+        and(
+          eq(whitelistRules.groupId, current.teacherGroupId),
+          eq(whitelistRules.type, 'whitelist'),
+          eq(whitelistRules.value, host)
+        )
+      );
+    assert.strictEqual(rows.length, 1);
+    const [row] = rows;
+    assert.ok(row);
+    assert.ok(row.expiresAt instanceof Date);
+    assert.strictEqual(row.boundGroupSource, null);
   });
 
   void test('approve host scope whitelists only the exact host', async (): Promise<void> => {
@@ -218,12 +267,13 @@ void describe('Blocked domains - approval matrix', () => {
 
     const failingDeps: WhitelistRuleCommandDependencies = {
       ...defaultWhitelistRuleCommandDependencies,
-      createRule: () => Promise.reject(new Error('rule creation failed')),
+      applyWhitelistApproval: () => Promise.reject(new Error('rule creation failed')),
     };
 
     await assert.rejects(() =>
       approveWhitelistRequest(
         {
+          bounds: null,
           domain: host,
           requestId,
           resolvedBy: 'Blocked Domains Admin',

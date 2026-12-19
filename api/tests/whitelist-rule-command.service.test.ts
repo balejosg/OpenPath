@@ -3,6 +3,10 @@ import { describe, test } from 'node:test';
 
 import type { DbExecutor } from '../src/db/index.js';
 import type { CreateRuleResult, Rule, RuleType } from '../src/lib/groups-storage.js';
+import type {
+  ApplyWhitelistApprovalInput,
+  ApplyWhitelistApprovalResult,
+} from '@openpath/domain-db/whitelist-rules';
 import DomainEventsService from '../src/services/domain-events.service.js';
 import {
   approveWhitelistRequest,
@@ -55,7 +59,8 @@ function createAutoRule(overrides: Partial<Rule> = {}): Rule {
 
 function createDeps(
   overrides: Partial<WhitelistRuleCommandDependencies> = {},
-  createRuleResult: CreateRuleResult = { success: true, id: 'rule-1' }
+  createRuleResult: CreateRuleResult = { success: true, id: 'rule-1' },
+  applyResult: ApplyWhitelistApprovalResult = { outcome: 'created', changed: true }
 ): {
   calls: string[];
   createdRules: {
@@ -65,6 +70,7 @@ function createDeps(
     type: RuleType;
     value: string;
   }[];
+  applied: ApplyWhitelistApprovalInput[];
   deps: WhitelistRuleCommandDependencies;
 } {
   const calls: string[] = [];
@@ -75,8 +81,16 @@ function createDeps(
     type: RuleType;
     value: string;
   }[] = [];
+  const applied: ApplyWhitelistApprovalInput[] = [];
 
   const deps: WhitelistRuleCommandDependencies = {
+    applyWhitelistApproval: (executor, input) => {
+      calls.push(
+        `apply:${input.groupId}:${input.value}:${input.bounds === null ? 'permanent' : 'temporary'}:${executor === tx ? 'tx' : 'root'}`
+      );
+      applied.push(input);
+      return Promise.resolve(applyResult);
+    },
     bulkDeleteRules: () => {
       calls.push('delete:bulk');
       return Promise.resolve(0);
@@ -122,7 +136,7 @@ function createDeps(
     ...overrides,
   };
 
-  return { calls, createdRules, deps };
+  return { calls, applied, createdRules, deps };
 }
 
 await describe('whitelist rule command service', async () => {
@@ -153,10 +167,11 @@ await describe('whitelist rule command service', async () => {
   });
 
   await test('approves requests by creating the rule and updating status in one transaction', async () => {
-    const { calls, createdRules, deps } = createDeps();
+    const { calls, applied, createdRules, deps } = createDeps();
 
     const result = await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'cdn.example.com',
         requestId: 'request-1',
         resolvedBy: 'teacher@example.com',
@@ -167,18 +182,17 @@ await describe('whitelist rule command service', async () => {
 
     assert.equal(result.updated.status, 'approved');
     assert.equal(result.createdRule, true);
-    assert.deepEqual(createdRules, [
-      {
-        comment: null,
-        groupId: 'group-a',
-        tx,
-        type: 'whitelist',
-        value: 'cdn.example.com',
-      },
-    ]);
+    assert.deepEqual(createdRules, []);
+    assert.equal(applied.length, 1);
+    const [appliedInput] = applied;
+    assert.ok(appliedInput);
+    assert.match(appliedInput.id, /^[0-9a-f-]{36}$/);
+    assert.equal(appliedInput.groupId, 'group-a');
+    assert.equal(appliedInput.value, 'cdn.example.com');
+    assert.equal(appliedInput.bounds, null);
     assert.deepEqual(calls, [
       'begin',
-      'create:manual:whitelist',
+      'apply:group-a:cdn.example.com:permanent:tx',
       'request:request-1:approved:pending',
       'commit',
       'event:group-a',
@@ -190,6 +204,7 @@ await describe('whitelist rule command service', async () => {
 
     const result = await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'gemini.google.com',
         requestId: 'request-1',
         resolvedBy: 'admin@example.com',
@@ -202,19 +217,11 @@ await describe('whitelist rule command service', async () => {
 
     assert.equal(result.updated.status, 'approved');
     assert.equal(result.createdRule, true);
-    assert.deepEqual(createdRules, [
-      {
-        comment: null,
-        groupId: 'group-a',
-        tx,
-        type: 'whitelist',
-        value: 'gemini.google.com',
-      },
-    ]);
+    assert.deepEqual(createdRules, []);
     assert.deepEqual(calls, [
       'begin',
       'delete-blocked:group-a:*.google.com:tx',
-      'create:manual:whitelist',
+      'apply:group-a:gemini.google.com:permanent:tx',
       'request:request-1:approved:pending',
       'commit',
       'event:group-a',
@@ -226,6 +233,7 @@ await describe('whitelist rule command service', async () => {
 
     const result = await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'google.com',
         requestId: 'request-1',
         resolvedBy: 'teacher@example.com',
@@ -255,6 +263,7 @@ await describe('whitelist rule command service', async () => {
       () =>
         approveWhitelistRequest(
           {
+            bounds: null,
             domain: 'google.com',
             requestId: 'request-1',
             resolvedBy: 'teacher@example.com',
@@ -273,6 +282,7 @@ await describe('whitelist rule command service', async () => {
 
     const result = await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'maps.google.com',
         requestId: 'request-1',
         resolvedBy: 'teacher@example.com',
@@ -289,18 +299,14 @@ await describe('whitelist rule command service', async () => {
   });
 
   await test('re-enables an existing disabled rule and publishes the change', async () => {
-    const { calls, deps } = createDeps(
-      {
-        enableRuleByValue: (groupId, type, value, executor) => {
-          calls.push(`enable:${groupId}:${type}:${value}:${executor === tx ? 'tx' : 'root'}`);
-          return Promise.resolve(true);
-        },
-      },
-      { success: false, error: 'Rule already exists' }
-    );
+    const { calls, deps } = createDeps({}, undefined, {
+      outcome: 'reenabled',
+      changed: true,
+    });
 
     const result = await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'cdn.example.com',
         requestId: 'request-1',
         resolvedBy: 'teacher@example.com',
@@ -310,10 +316,10 @@ await describe('whitelist rule command service', async () => {
     );
 
     assert.equal(result.createdRule, false);
+    assert.equal(result.updated.resolutionNote, 'Re-enabled in Science');
     assert.deepEqual(calls, [
       'begin',
-      'create:manual:whitelist',
-      'enable:group-a:whitelist:cdn.example.com:tx',
+      'apply:group-a:cdn.example.com:permanent:tx',
       'request:request-1:approved:pending',
       'commit',
       'event:group-a',
@@ -321,10 +327,14 @@ await describe('whitelist rule command service', async () => {
   });
 
   await test('does not publish when the existing rule was already enabled', async () => {
-    const { calls, deps } = createDeps({}, { success: false, error: 'Rule already exists' });
+    const { calls, deps } = createDeps({}, undefined, {
+      outcome: 'already_allowed',
+      changed: false,
+    });
 
     await approveWhitelistRequest(
       {
+        bounds: null,
         domain: 'cdn.example.com',
         requestId: 'request-1',
         resolvedBy: 'teacher@example.com',
@@ -335,10 +345,45 @@ await describe('whitelist rule command service', async () => {
 
     assert.deepEqual(calls, [
       'begin',
-      'create:manual:whitelist',
-      'enable:group-a:whitelist:cdn.example.com:tx',
+      'apply:group-a:cdn.example.com:permanent:tx',
       'request:request-1:approved:pending',
       'commit',
+    ]);
+  });
+
+  await test('passes temporary bounds and appends the temporary note', async () => {
+    const { applied, calls, deps } = createDeps();
+    const bounds = {
+      expiresAt: new Date('2026-12-19T11:00:00Z'),
+      boundClassroomId: 'classroom-3',
+      boundGroupSource: 'schedule' as const,
+    };
+
+    const result = await approveWhitelistRequest(
+      {
+        bounds,
+        domain: 'cdn.example.com',
+        requestId: 'request-1',
+        resolvedBy: 'teacher@example.com',
+        targetGroup: { id: 'group-a', name: 'Science' },
+        temporaryNote: 'Temporary until the class in Aula 3 ends',
+      },
+      deps
+    );
+
+    const [appliedInput] = applied;
+    assert.ok(appliedInput);
+    assert.deepEqual(appliedInput.bounds, bounds);
+    assert.equal(
+      result.updated.resolutionNote,
+      'Added to Science; Temporary until the class in Aula 3 ends'
+    );
+    assert.deepEqual(calls, [
+      'begin',
+      'apply:group-a:cdn.example.com:temporary:tx',
+      'request:request-1:approved:pending',
+      'commit',
+      'event:group-a',
     ]);
   });
 

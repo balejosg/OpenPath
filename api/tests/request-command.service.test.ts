@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { and, eq } from 'drizzle-orm';
 
+import { db, whitelistRules } from '../src/db/index.js';
 import * as requestCommandService from '../src/services/request-command.service.js';
 import type { JWTPayload } from '../src/lib/auth.js';
 import { registerRequestApiLifecycle } from './request-api-test-harness.js';
@@ -71,6 +74,7 @@ void test('request-command approveRequest covers permission and validation failu
     await requestCommandService.approveRequest('missing-request', undefined, adminUser, {
       scope: 'host',
       unblock: false,
+      duration: 'permanent',
     }),
     { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } }
   );
@@ -79,6 +83,7 @@ void test('request-command approveRequest covers permission and validation failu
     await requestCommandService.approveRequest(requestId, undefined, userWithoutGroups, {
       scope: 'host',
       unblock: false,
+      duration: 'permanent',
     }),
     {
       ok: false,
@@ -90,6 +95,7 @@ void test('request-command approveRequest covers permission and validation failu
     await requestCommandService.approveRequest(requestId, `missing-group-${suffix}`, adminUser, {
       scope: 'host',
       unblock: false,
+      duration: 'permanent',
     }),
     { ok: false, error: { code: 'BAD_REQUEST', message: 'Target group does not exist' } }
   );
@@ -97,6 +103,7 @@ void test('request-command approveRequest covers permission and validation failu
   const approved = await requestCommandService.approveRequest(requestId, undefined, adminUser, {
     scope: 'host',
     unblock: false,
+    duration: 'permanent',
   });
   assert.equal(approved.ok, true);
 
@@ -104,9 +111,148 @@ void test('request-command approveRequest covers permission and validation failu
     await requestCommandService.approveRequest(requestId, undefined, adminUser, {
       scope: 'host',
       unblock: false,
+      duration: 'permanent',
     }),
     { ok: false, error: { code: 'BAD_REQUEST', message: 'Request is already approved' } }
   );
+});
+
+void test('request-command approveRequest creates a temporary 1h rule with a note', async () => {
+  const suffix = randomUUID().slice(0, 12);
+  const host = `one-hour-${suffix}.example.test`;
+  const created = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'Temporary approval coverage',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(created.ok, true);
+
+  const before = Date.now();
+  const approved = await requestCommandService.approveRequest(
+    created.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: '1h' }
+  );
+  assert.equal(approved.ok, true);
+  assert.match(approved.data.resolutionNote, /Temporary until \d{2}:\d{2}$/);
+
+  const rows = await db
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, created.data.groupId),
+        eq(whitelistRules.type, 'whitelist'),
+        eq(whitelistRules.value, host)
+      )
+    );
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.ok(row);
+  assert.ok(row.expiresAt);
+  const delta = row.expiresAt.getTime() - before;
+  assert.ok(delta > 3_500_000 && delta < 3_700_000, `unexpected expiry delta ${String(delta)}`);
+  assert.equal(row.boundClassroomId, null);
+  assert.equal(row.boundGroupSource, null);
+  assert.equal(row.restoreDisabled, false);
+});
+
+void test('request-command approving permanent over a temporary rule makes it permanent', async () => {
+  const suffix = randomUUID().slice(0, 12);
+  const host = `make-permanent-${suffix}.example.test`;
+  const first = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'First temporary approval',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(first.ok, true);
+  const firstApproval = await requestCommandService.approveRequest(
+    first.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: '2h' }
+  );
+  assert.equal(firstApproval.ok, true);
+
+  const second = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'Second permanent approval',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(second.ok, true);
+  const secondApproval = await requestCommandService.approveRequest(
+    second.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: 'permanent' }
+  );
+  assert.equal(secondApproval.ok, true);
+  assert.doesNotMatch(secondApproval.data.resolutionNote, /Temporary until/);
+
+  const rows = await db
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, first.data.groupId),
+        eq(whitelistRules.type, 'whitelist'),
+        eq(whitelistRules.value, host)
+      )
+    );
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.ok(row);
+  assert.equal(row.expiresAt, null);
+  assert.equal(row.restoreDisabled, false);
+});
+
+void test('request-command rejects temporary unblock approvals and unavailable class duration', async () => {
+  const suffix = randomUUID().slice(0, 12);
+  const host = `reject-temp-${suffix}.example.test`;
+  const created = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'Temporary rejection coverage',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(created.ok, true);
+
+  const unblock = await requestCommandService.approveRequest(
+    created.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: true, duration: '1h' }
+  );
+  assert.deepEqual(unblock, {
+    ok: false,
+    error: {
+      code: 'BAD_REQUEST',
+      message: 'Temporary approval is not available when unblocking blocked rules',
+    },
+  });
+
+  const classApproval = await requestCommandService.approveRequest(
+    created.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: 'class' }
+  );
+  assert.deepEqual(classApproval, {
+    ok: false,
+    error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+  });
+
+  const rows = await db
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, created.data.groupId),
+        eq(whitelistRules.type, 'whitelist'),
+        eq(whitelistRules.value, host)
+      )
+    );
+  assert.equal(rows.length, 0);
 });
 
 void test('request-command service deletes existing requests and reports missing ids', async () => {

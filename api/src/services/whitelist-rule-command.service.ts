@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import {
+  applyWhitelistApproval as applyWhitelistApprovalDefault,
+  type ApplyWhitelistApprovalResult,
+} from '@openpath/domain-db/whitelist-rules';
+import type { TemporaryApprovalBounds } from '@openpath/domain-db/temporary-approval';
 import { withTransaction, type DbExecutor } from '../db/index.js';
 import * as groupsStorage from '../lib/groups-storage.js';
 import { deleteRuleReturningGroup } from '../lib/groups-storage-rules-mutation.js';
@@ -8,6 +14,7 @@ import { updateStoredRequestStatus, type StoredDomainRequest } from './request-c
 import type { DomainEventCollector } from './domain-events/types.js';
 
 export interface WhitelistRuleCommandDependencies {
+  applyWhitelistApproval: typeof applyWhitelistApprovalDefault;
   bulkDeleteRules: typeof groupsStorage.bulkDeleteRules;
   createTransactionalWriter?: typeof DomainEventsService.createTransactionalWriter;
   createRule: typeof groupsStorage.createRule;
@@ -29,6 +36,7 @@ export interface ManualWhitelistRuleInput {
 }
 
 export interface ApproveWhitelistRequestInput {
+  bounds: TemporaryApprovalBounds | null;
   domain: string;
   requestId: string;
   resolvedBy: string;
@@ -40,6 +48,7 @@ export interface ApproveWhitelistRequestInput {
   removeBlockedRules?: readonly string[];
   resolutionNote?: string;
   skipRuleCreation?: boolean;
+  temporaryNote?: string;
 }
 
 export interface ApprovedWhitelistRequestCommandResult {
@@ -90,10 +99,9 @@ type BulkDeleteRuleDeps = Pick<
 
 type RequestApprovalDeps = Pick<
   WhitelistRuleCommandDependencies,
-  | 'createRule'
+  | 'applyWhitelistApproval'
   | 'createTransactionalWriter'
   | 'deleteBlockedRule'
-  | 'enableRuleByValue'
   | 'publishWhitelistChanged'
   | 'updateRequestStatus'
   | 'writeTransactionalCommand'
@@ -101,6 +109,7 @@ type RequestApprovalDeps = Pick<
 >;
 
 export const defaultWhitelistRuleCommandDependencies: WhitelistRuleCommandDependencies = {
+  applyWhitelistApproval: applyWhitelistApprovalDefault,
   bulkDeleteRules: groupsStorage.bulkDeleteRules,
   createRule: groupsStorage.createRule,
   deleteBlockedRule: groupsStorage.deleteBlockedRule,
@@ -215,26 +224,26 @@ export async function approveWhitelistRequest(
       }
     }
 
-    const ruleResult = input.skipRuleCreation
-      ? { success: false, error: 'Rule already exists' }
-      : await deps.createRule(input.targetGroup.id, 'whitelist', input.domain, null, tx);
-
-    if (!ruleResult.success && ruleResult.error !== 'Rule already exists') {
-      throw new Error(ruleResult.error ?? 'Failed to add domain to whitelist');
+    let approval: ApplyWhitelistApprovalResult = {
+      outcome: 'already_allowed',
+      changed: false,
+    };
+    if (!input.skipRuleCreation) {
+      approval = await deps.applyWhitelistApproval(tx, {
+        id: randomUUID(),
+        groupId: input.targetGroup.id,
+        value: input.domain,
+        bounds: input.bounds,
+      });
     }
 
-    // An identical rule may exist but be disabled; approving must switch it back on.
-    const reenabledRule =
-      !input.skipRuleCreation && !ruleResult.success
-        ? await deps.enableRuleByValue(input.targetGroup.id, 'whitelist', input.domain, tx)
-        : false;
-
-    const actionLabel = reenabledRule ? 'Re-enabled in' : 'Added to';
-    const resolutionNote =
+    const actionLabel = approval.outcome === 'reenabled' ? 'Re-enabled in' : 'Added to';
+    const baseNote =
       input.resolutionNote ??
       (removeBlockedRules.length > 0
         ? `${actionLabel} ${input.targetGroup.name}; removed blocking rule ${removeBlockedRules.join(', ')}`
         : `${actionLabel} ${input.targetGroup.name}`);
+    const resolutionNote = input.temporaryNote ? `${baseNote}; ${input.temporaryNote}` : baseNote;
 
     const updated = await deps.updateRequestStatus(
       input.requestId,
@@ -251,12 +260,12 @@ export async function approveWhitelistRequest(
       throw new Error('Request is no longer pending');
     }
 
-    if (ruleResult.success || reenabledRule || removeBlockedRules.length > 0) {
+    if (approval.changed || removeBlockedRules.length > 0) {
       events.publishWhitelistChanged(input.targetGroup.id);
     }
 
     return {
-      createdRule: ruleResult.success,
+      createdRule: approval.outcome === 'created',
       updated,
     };
   });

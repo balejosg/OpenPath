@@ -11,6 +11,8 @@ export const GroupVisibility = z.enum(['private', 'instance_public']);
 export const ApprovalScope = z.enum(['host', 'family']);
 /** Approvals whitelist the whole domain family unless the reviewer narrows it to the host. */
 export const DEFAULT_APPROVAL_SCOPE = 'family' satisfies z.infer<typeof ApprovalScope>;
+export const ApprovalDuration = z.enum(['permanent', 'class', '1h', '2h', 'end_of_day']);
+export const DEFAULT_APPROVAL_DURATION = 'permanent' satisfies z.infer<typeof ApprovalDuration>;
 export const RequestBlockCause = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('blocked_by_rule'), matchedRule: z.string() }),
   z.object({ kind: z.literal('already_allowed'), matchedRule: z.string() }),
@@ -45,6 +47,7 @@ export const DomainRequest = z.object({
   clientVersion: z.string().nullable().optional(),
   errorType: z.string().nullable().optional(),
   blockCause: RequestBlockCause.optional(),
+  classDurationAvailable: z.boolean().optional(),
 
   status: RequestStatus,
   createdAt: z.string(),
@@ -326,6 +329,7 @@ export type RequestStatus = z.infer<typeof RequestStatus>;
 export type UserRole = z.infer<typeof UserRole>;
 export type GroupVisibility = z.infer<typeof GroupVisibility>;
 export type ApprovalScope = z.infer<typeof ApprovalScope>;
+export type ApprovalDuration = z.infer<typeof ApprovalDuration>;
 export type RequestBlockCause = z.infer<typeof RequestBlockCause>;
 export type MachineStatus = z.infer<typeof MachineStatus>;
 export type HealthStatus = z.infer<typeof HealthStatus>;

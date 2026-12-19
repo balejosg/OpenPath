@@ -7,7 +7,12 @@ import {
   adminProcedure,
 } from '../trpc.js';
 import { RequestStatusSchema, CreateRequestDTOSchema } from '../../types/index.js';
-import { ApprovalScope, DEFAULT_APPROVAL_SCOPE } from '@openpath/shared/schemas';
+import {
+  ApprovalDuration,
+  ApprovalScope,
+  DEFAULT_APPROVAL_DURATION,
+  DEFAULT_APPROVAL_SCOPE,
+} from '@openpath/shared/schemas';
 import { TRPCError } from '@trpc/server';
 import { CreateRequestData } from '../../types/storage.js';
 import { stripUndefined } from '../../lib/utils.js';
@@ -103,12 +108,14 @@ export const requestsRouter = router({
         groupId: z.string().optional(),
         scope: ApprovalScope.optional(),
         unblock: z.boolean().optional(),
+        duration: ApprovalDuration.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const result = await RequestService.approveRequest(input.id, input.groupId, ctx.user, {
         scope: input.scope ?? DEFAULT_APPROVAL_SCOPE,
         unblock: input.unblock ?? false,
+        duration: input.duration ?? DEFAULT_APPROVAL_DURATION,
       });
       if (!result.ok) {
         throw new TRPCError({ code: result.error.code, message: result.error.message });

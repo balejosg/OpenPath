@@ -36,7 +36,7 @@ export function resolveTemporaryApprovalBounds(input: {
   now: Date;
   targetGroupId: string;
   classContext: ApprovalClassContext | null;
-  timeZone?: string;
+  timeZone?: string | undefined;
 }): ResolveTemporaryApprovalBoundsResult {
   const { duration, now, targetGroupId, classContext, timeZone } = input;
 

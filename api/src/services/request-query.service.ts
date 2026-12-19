@@ -2,6 +2,9 @@ import * as storage from '../lib/storage.js';
 import * as groupsStorage from '../lib/groups-storage.js';
 import * as auth from '../lib/auth.js';
 import { getRequestBlockCauses, requestBlockCauseKey } from '../lib/request-block-cause.js';
+import { resolveTemporaryApprovalBounds } from '@openpath/domain-db/temporary-approval';
+import { getConfiguredScheduleTimeZone } from '../lib/schedule-clock.js';
+import { resolveRequestClassContextsByHostname } from './request-approval-class-context.service.js';
 import type { JWTPayload } from '../lib/auth.js';
 import type { RequestStats } from '../types/storage.js';
 import type { DomainRequest, RequestStatus } from '../types/index.js';
@@ -45,6 +48,43 @@ async function attachBlockCauses(requests: DomainRequest[]): Promise<DomainReque
   });
 }
 
+async function attachClassDurationAvailability(
+  requests: DomainRequest[],
+  now: Date = new Date()
+): Promise<DomainRequest[]> {
+  const pending = requests.filter((request) => request.status === 'pending');
+  if (pending.length === 0) {
+    return requests;
+  }
+
+  const contexts = await resolveRequestClassContextsByHostname(
+    pending.map((request) => request.machineHostname),
+    now
+  );
+  const timeZone = getConfiguredScheduleTimeZone();
+
+  return requests.map((request) => {
+    if (request.status !== 'pending') {
+      return request;
+    }
+    const hostname = request.machineHostname?.trim().toLowerCase();
+    const classContext = hostname ? contexts.get(hostname) : undefined;
+    const available =
+      classContext !== undefined &&
+      resolveTemporaryApprovalBounds({
+        duration: 'class',
+        now,
+        targetGroupId: request.groupId,
+        classContext,
+        timeZone,
+      }).ok;
+    return {
+      ...request,
+      classDurationAvailable: available,
+    };
+  });
+}
+
 export async function listRequests(
   status: RequestStatus | null,
   user: JWTPayload
@@ -56,7 +96,8 @@ export async function listRequests(
     requests = requests.filter((request) => groups.includes(request.groupId));
   }
 
-  return attachBlockCauses(requests);
+  const withCauses = await attachBlockCauses(requests);
+  return await attachClassDurationAvailability(withCauses);
 }
 
 export async function getRequest(

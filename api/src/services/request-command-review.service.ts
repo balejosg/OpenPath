@@ -6,6 +6,12 @@ import {
 } from '../lib/request-block-cause.js';
 import { normalizeRequestHost, ruleValueForApprovalScope } from '@openpath/shared/domain';
 import type { ApprovalScope } from '@openpath/shared/schemas';
+import {
+  resolveTemporaryApprovalBounds,
+  type ApprovalDurationValue,
+} from '@openpath/domain-db/temporary-approval';
+import { getConfiguredScheduleTimeZone, getScheduleClock } from '../lib/schedule-clock.js';
+import { resolveRequestClassContext } from './request-approval-class-context.service.js';
 
 import type { RequestResult } from './request-service-shared.js';
 import {
@@ -22,6 +28,7 @@ import type { JWTPayload } from '../lib/auth.js';
 export interface ApproveRequestOptions {
   scope: ApprovalScope;
   unblock: boolean;
+  duration: ApprovalDurationValue;
 }
 
 export async function approveRequest(
@@ -63,6 +70,42 @@ export async function approveRequest(
     };
   }
 
+  if (options.unblock && options.duration !== 'permanent') {
+    return {
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Temporary approval is not available when unblocking blocked rules',
+      },
+    };
+  }
+
+  const now = new Date();
+  const timeZone = getConfiguredScheduleTimeZone();
+  const classContext =
+    options.duration === 'class' ? await resolveRequestClassContext(request, now) : null;
+  const boundsResult = resolveTemporaryApprovalBounds({
+    duration: options.duration,
+    now,
+    targetGroupId: resolvedTarget.id,
+    classContext,
+    timeZone,
+  });
+  if (!boundsResult.ok) {
+    return {
+      ok: false,
+      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+    };
+  }
+  const bounds = boundsResult.bounds;
+  let temporaryNote: string | undefined;
+  if (bounds !== null) {
+    temporaryNote =
+      bounds.boundGroupSource !== null && classContext !== null
+        ? `Temporary until the class in ${classContext.classroomDisplayName} ends`
+        : `Temporary until ${getScheduleClock(bounds.expiresAt, timeZone).timeHHMM}`;
+  }
+
   const blockCause = await getRequestBlockCause(resolvedTarget.id, request.domain);
 
   if (blockCause.kind === 'blocked_by_rule' && !options.unblock) {
@@ -94,11 +137,13 @@ export async function approveRequest(
 
   try {
     const approval = await approveWhitelistRequest({
+      bounds,
       domain: ruleValue,
       requestId: request.id,
       resolvedBy: user.name,
       targetGroup: resolvedTarget,
       ...(resolutionNote ? { resolutionNote } : {}),
+      ...(temporaryNote ? { temporaryNote } : {}),
       ...(blockedRules.length > 0 ? { removeBlockedRules: blockedRules } : {}),
       ...(allowedBy ? { skipRuleCreation: true } : {}),
     });
