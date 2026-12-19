@@ -183,7 +183,7 @@ describe('ClassroomDetailPane', () => {
     render(<ClassroomDetailPane {...props} />);
 
     expect(screen.getByText('Classroom settings and status')).toBeInTheDocument();
-    expect(screen.getByText('Operational')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 computers online')).toBeInTheDocument();
     expect(screen.getByText(/currently using/i)).toBeInTheDocument();
     expect(
       screen.getByText((_, node) => node?.textContent === 'Currently using default by default')
@@ -229,7 +229,7 @@ describe('ClassroomDetailPane', () => {
       />
     );
 
-    expect(screen.getByText('Degraded')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 computers online')).toBeInTheDocument();
     expect(
       screen.getByText('You cannot leave the classroom without a default group.')
     ).toBeInTheDocument();
@@ -253,7 +253,7 @@ describe('ClassroomDetailPane', () => {
       />
     );
 
-    expect(screen.getByText('Offline')).toBeInTheDocument();
+    expect(screen.getByText('No computers installed')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /machines|equipos/i }));
     expect(screen.getByText('No active machines')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /schedule|horarios/i }));

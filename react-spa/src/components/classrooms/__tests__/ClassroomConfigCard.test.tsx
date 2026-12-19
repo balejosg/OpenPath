@@ -56,7 +56,7 @@ describe('ClassroomConfigCard', () => {
     expect(
       screen.getByText((_, node) => node?.textContent === 'Currently using default by default')
     ).toBeInTheDocument();
-    expect(screen.getByText('1/2 online')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 computers online')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Delete Classroom/i }));
 
@@ -74,20 +74,50 @@ describe('ClassroomConfigCard', () => {
     expect(screen.queryByRole('button', { name: /Delete Classroom/i })).not.toBeInTheDocument();
   });
 
-  it('shows degraded status and inline config errors', () => {
+  it('shows connected computers as a neutral count and inline config errors', () => {
     render(
       <ClassroomConfigCard
         {...buildProps({
-          classroom: buildClassroom({ status: 'degraded' }),
+          classroom: buildClassroom({
+            status: 'degraded',
+            computerCount: 30,
+            onlineMachineCount: 12,
+          }),
           classroomConfigError: 'You cannot leave the classroom without a default group.',
         })}
       />
     );
 
-    expect(screen.getByText('Degraded')).toBeInTheDocument();
+    expect(screen.getByText('12 of 30 computers online')).toBeInTheDocument();
+    expect(screen.queryByText('Degraded')).not.toBeInTheDocument();
     expect(
       screen.getByText('You cannot leave the classroom without a default group.')
     ).toBeInTheDocument();
+  });
+
+  it('shows a grey count when every computer is off and a hint when none are installed', () => {
+    const { unmount } = render(
+      <ClassroomConfigCard
+        {...buildProps({
+          classroom: buildClassroom({
+            status: 'offline',
+            computerCount: 30,
+            onlineMachineCount: 0,
+          }),
+        })}
+      />
+    );
+    const count = screen.getByText('0 of 30 computers online');
+    expect(count).toHaveClass('text-slate-600');
+    expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <ClassroomConfigCard
+        {...buildProps({ classroom: buildClassroom({ computerCount: 0, onlineMachineCount: 0 }) })}
+      />
+    );
+    expect(screen.getByText('No computers installed')).toBeInTheDocument();
   });
 
   it('offers free browsing as an active group option', () => {

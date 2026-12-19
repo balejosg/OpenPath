@@ -35,29 +35,27 @@ function getSourcePhrase(source: CurrentGroupSource, t: ProductT): string {
   return '';
 }
 
+// Machine connectivity is shown as a plain count: a powered-off computer is the
+// normal state of a classroom, not a fault, so no warning colours are used.
 function renderClassroomStatus(classroom: Classroom, t: ProductT) {
-  if (classroom.status === 'operational') {
+  if (classroom.computerCount === 0) {
     return (
-      <span className="text-green-700 font-medium flex items-center gap-2 text-sm">
-        <div className="w-2 h-2 bg-green-500 rounded-full"></div>{' '}
-        {t('classrooms.detail.status.operational')}
+      <span className="text-slate-500 font-medium text-sm">
+        {t('classrooms.detail.status.noComputers')}
       </span>
     );
   }
 
-  if (classroom.status === 'degraded') {
-    return (
-      <span className="text-yellow-700 font-medium flex items-center gap-2 text-sm">
-        <div className="w-2 h-2 bg-yellow-500 rounded-full"></div>{' '}
-        {t('classrooms.detail.status.degraded')}
-      </span>
-    );
-  }
-
+  const anyOnline = classroom.onlineMachineCount > 0;
   return (
-    <span className="text-red-700 font-medium flex items-center gap-2 text-sm">
-      <div className="w-2 h-2 bg-red-500 rounded-full"></div>{' '}
-      {t('classrooms.detail.status.offline')}
+    <span
+      className={`${anyOnline ? 'text-green-700' : 'text-slate-600'} font-medium flex items-center gap-2 text-sm`}
+    >
+      <div className={`w-2 h-2 rounded-full ${anyOnline ? 'bg-green-500' : 'bg-slate-400'}`}></div>{' '}
+      {t('classrooms.detail.status.connectedCount', {
+        onlineCount: classroom.onlineMachineCount,
+        totalCount: classroom.computerCount,
+      })}
     </span>
   );
 }
@@ -212,14 +210,6 @@ export default function ClassroomConfigCard({
             </label>
             {renderClassroomStatus(classroom, t)}
           </div>
-          {classroom.computerCount > 0 && (
-            <span className="text-xs text-slate-500">
-              {t('classrooms.detail.onlineMachines', {
-                onlineCount: classroom.onlineMachineCount,
-                totalCount: classroom.computerCount,
-              })}
-            </span>
-          )}
         </div>
       </div>
 
