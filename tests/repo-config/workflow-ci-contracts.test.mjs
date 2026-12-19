@@ -520,7 +520,10 @@ test('required Windows CI runs Pester in an untracked child host without success
     'the Windows Pester shard plan should reserve the measured four-way AppControl split, keep measured weights for the hosted LPT plan, and fail closed below six shards'
   );
   assert.ok(
-    windowsPesterRunner.includes('ExtraSuitePaths') &&
+    windowsPesterRunner.includes('$units = @(Get-WindowsPesterRunUnits -Plan $plan)') &&
+      windowsPesterRunner.includes('Get-WindowsPesterUnitTimeoutSeconds -Unit $unit') &&
+      windowsPesterShardPlan.includes('foreach ($path in @($Plan.ExtraSuitePaths))') &&
+      windowsPesterShardPlan.includes('$script:PartitionTimeoutFloorSeconds') &&
       windowsPesterRunner.includes('$unitTag = [string]$unit.Tag') &&
       windowsPesterRunner.includes("Add('-Tag'); [void]$startInfo.ArgumentList.Add($unitTag)"),
     'the isolated Pester runner should execute a tagged AppControl partition and the untagged extra suites of the same hosted shard'

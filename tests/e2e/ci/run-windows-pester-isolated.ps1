@@ -373,24 +373,11 @@ function Invoke-WindowsPesterSuite {
     $plan = Get-WindowsPesterShardPlan -AllSuitePaths $allSuitePaths -ShardIndex $ShardIndex -ShardCount $ShardCount
 
     # A hosted LPT shard can run one tagged AppControl partition and then a set
-    # of untagged leaf suites, so every unit carries its own tag filter. The
-    # six-shard self-hosted plan keeps one tag (or none) for the whole shard.
-    $units = New-Object System.Collections.ArrayList
-    $taggedSuitePaths = @($plan.SuitePaths)
-    if ($plan.Tag) {
-        if ($taggedSuitePaths.Count -ne 1) {
-            throw "A tagged Pester shard must select exactly one suite; selected $($taggedSuitePaths.Count)."
-        }
-        [void]$units.Add([pscustomobject]@{ Path = $taggedSuitePaths[0]; Tag = [string]$plan.Tag })
-    }
-    else {
-        foreach ($path in $taggedSuitePaths) {
-            [void]$units.Add([pscustomobject]@{ Path = $path; Tag = '' })
-        }
-    }
-    foreach ($path in @($plan.ExtraSuitePaths)) {
-        [void]$units.Add([pscustomobject]@{ Path = $path; Tag = '' })
-    }
+    # of untagged leaf suites (ExtraSuitePaths), and a single shard runs the four
+    # AppControl partitions before every other suite, so every unit carries its
+    # own tag filter and timeout floor. The six-shard self-hosted plan keeps one
+    # tag (or none) for the whole shard.
+    $units = @(Get-WindowsPesterRunUnits -Plan $plan)
     if ($units.Count -eq 0) {
         throw "Pester shard $ShardIndex of $ShardCount selected no test files."
     }
@@ -440,7 +427,7 @@ function Invoke-WindowsPesterSuite {
         $unitTag = [string]$unit.Tag
         $leaf = Split-Path $file -Leaf
         $remaining = $TimeoutSeconds - [int]$watch.Elapsed.TotalSeconds
-        $effectiveTimeout = if ($FileTimeoutSeconds -gt 0) { $FileTimeoutSeconds } else { $perFileAuto }
+        $effectiveTimeout = Get-WindowsPesterUnitTimeoutSeconds -Unit $unit -PerFileAutoSeconds $perFileAuto -FileTimeoutSeconds $FileTimeoutSeconds
         $effectiveTimeout = [int][Math]::Min($effectiveTimeout, [Math]::Max(30, $remaining - 15))
         $fileProgress = [ordered]@{
             file             = $leaf

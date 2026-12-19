@@ -89,6 +89,13 @@ $script:MeasuredPartitionWeightSeconds = @{
 
 $script:DefaultSuiteWeightSeconds = 5
 
+# Floor for each AppControl partition's own timeout when no per-file timeout
+# is pinned. A single shard (the direct runner lane) gives every file
+# max(240 s, 3 x fair share), but the partitions measured 207-258 s on the
+# self-hosted runner (see above) and about 160 s each on VM 105 on
+# 2026-12-19, so 240 s leaves no margin and the whole file never fitted.
+$script:PartitionTimeoutFloorSeconds = 600
+
 function Get-WindowsPesterSuiteWeightSeconds {
     param(
         [Parameter(Mandatory = $true)]
@@ -121,16 +128,74 @@ function New-WindowsPesterShardResult {
         [AllowEmptyCollection()][string[]]$SuitePaths = @(),
         [AllowNull()][object]$Tag = $null,
         [AllowEmptyCollection()][string[]]$ExtraSuitePaths = @(),
+        [AllowNull()][object]$PartitionSuitePath = $null,
+        [AllowEmptyCollection()][string[]]$PartitionTags = @(),
         [int]$EstimatedSeconds = 0
     )
 
     return [pscustomobject]@{
-        SuitePaths       = @($SuitePaths)
-        Tag              = $Tag
-        ExcludeTag       = $null
-        ExtraSuitePaths  = @($ExtraSuitePaths)
-        EstimatedSeconds = [int]$EstimatedSeconds
+        SuitePaths         = @($SuitePaths)
+        Tag                = $Tag
+        ExcludeTag         = $null
+        ExtraSuitePaths    = @($ExtraSuitePaths)
+        PartitionSuitePath = $PartitionSuitePath
+        PartitionTags      = @($PartitionTags)
+        EstimatedSeconds   = [int]$EstimatedSeconds
     }
+}
+
+function New-WindowsPesterRunUnit {
+    param([string]$Path, [string]$Tag = '')
+
+    $minimum = 0
+    if ($Tag -and (Split-Path $Path -Leaf) -eq $script:HeavySuiteName) {
+        $minimum = $script:PartitionTimeoutFloorSeconds
+    }
+    return [pscustomobject]@{ Path = $Path; Tag = $Tag; MinimumTimeoutSeconds = [int]$minimum }
+}
+
+function Get-WindowsPesterRunUnits {
+    # Ordered child runs of one shard: the AppControl partitions a single shard
+    # carries, then the tagged suite or the untagged suites, then the extra
+    # untagged suites of a hosted LPT shard.
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Plan
+    )
+
+    $units = New-Object System.Collections.ArrayList
+    foreach ($tag in @($Plan.PartitionTags)) {
+        [void]$units.Add((New-WindowsPesterRunUnit -Path ([string]$Plan.PartitionSuitePath) -Tag ([string]$tag)))
+    }
+    $suitePaths = @($Plan.SuitePaths)
+    if ($Plan.Tag) {
+        if ($suitePaths.Count -ne 1) {
+            throw "A tagged Pester shard must select exactly one suite; selected $($suitePaths.Count)."
+        }
+        [void]$units.Add((New-WindowsPesterRunUnit -Path $suitePaths[0] -Tag ([string]$Plan.Tag)))
+    }
+    else {
+        foreach ($path in $suitePaths) { [void]$units.Add((New-WindowsPesterRunUnit -Path $path)) }
+    }
+    foreach ($path in @($Plan.ExtraSuitePaths)) { [void]$units.Add((New-WindowsPesterRunUnit -Path $path)) }
+    return @($units)
+}
+
+function Get-WindowsPesterUnitTimeoutSeconds {
+    # A pinned per-file timeout wins; otherwise the automatic per-file budget,
+    # raised to the unit's measured floor.
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Unit,
+
+        [Parameter(Mandatory = $true)]
+        [int]$PerFileAutoSeconds,
+
+        [int]$FileTimeoutSeconds = 0
+    )
+
+    if ($FileTimeoutSeconds -gt 0) { return [int]$FileTimeoutSeconds }
+    return [int][Math]::Max($PerFileAutoSeconds, [int]$Unit.MinimumTimeoutSeconds)
 }
 
 function Get-WindowsPesterLongestProcessingTimePlan {
@@ -203,6 +268,19 @@ function Get-WindowsPesterShardPlan {
     $legacyShardCount = $heavyPartitionTags.Count + 2
     $heavySuitePath = @($AllSuitePaths | Where-Object { (Split-Path $_ -Leaf) -eq $heavySuiteName })
     $remainingSuitePaths = @($AllSuitePaths | Where-Object { (Split-Path $_ -Leaf) -ne $heavySuiteName })
+
+    if ($heavySuitePath.Count -eq 1 -and $ShardCount -eq 1) {
+        # One shard runs everything: the heavy suite still runs as its four
+        # measured partitions, each with its own child run and timeout.
+        $estimated = 0
+        foreach ($tag in $heavyPartitionTags) { $estimated += Get-WindowsPesterPartitionWeightSeconds -PartitionTag $tag }
+        foreach ($path in $remainingSuitePaths) { $estimated += Get-WindowsPesterSuiteWeightSeconds -SuitePath $path }
+        return New-WindowsPesterShardResult `
+            -SuitePaths @($remainingSuitePaths) `
+            -PartitionSuitePath $heavySuitePath[0] `
+            -PartitionTags @($heavyPartitionTags) `
+            -EstimatedSeconds $estimated
+    }
 
     if ($heavySuitePath.Count -eq 1 -and $ShardCount -gt 1) {
         if ($ShardCount -lt $minimumShardCount) {
@@ -282,4 +360,4 @@ function Get-WindowsPesterShardPlan {
     return New-WindowsPesterShardResult -SuitePaths @($suitePaths) -EstimatedSeconds $estimated
 }
 
-Export-ModuleMember -Function Get-WindowsPesterShardPlan
+Export-ModuleMember -Function Get-WindowsPesterShardPlan, Get-WindowsPesterRunUnits, Get-WindowsPesterUnitTimeoutSeconds

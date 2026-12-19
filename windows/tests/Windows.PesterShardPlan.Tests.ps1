@@ -39,20 +39,40 @@ Describe 'Windows Pester shard plan' {
         function Get-PlannedUnits {
             param([object[]]$Plans)
             $units = @()
-            foreach ($plan in $Plans) {
-                foreach ($path in @($plan.SuitePaths)) { $units += [pscustomobject]@{ Path = $path; Tag = [string]$plan.Tag } }
-                foreach ($path in @($plan.ExtraSuitePaths)) { $units += [pscustomobject]@{ Path = $path; Tag = '' } }
-            }
+            foreach ($plan in $Plans) { $units += @(Get-WindowsPesterRunUnits -Plan $plan) }
             return $units
         }
     }
 
-    It 'runs every suite without a tag filter when ShardCount is 1' {
+    It 'runs the heavy suite as its four partitions and every other suite untagged when ShardCount is 1' {
+        # A single shard (the direct runner lane) used to run the whole AppControl suite as one
+        # file, which needs about four times the 240 s per-file budget and always timed out.
         $plan = Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex 1 -ShardCount 1
-        @($plan.SuitePaths).Count | Should -Be 42
-        @($plan.ExtraSuitePaths).Count | Should -Be 0
         $plan.Tag | Should -BeNullOrEmpty
         $plan.ExcludeTag | Should -BeNullOrEmpty
+        $units = @(Get-WindowsPesterRunUnits -Plan $plan)
+        $units.Count | Should -Be 45
+        @($units[0..3] | ForEach-Object { $_.Tag }) | Should -Be $partitionTags
+        @($units[0..3] | ForEach-Object { $_.Path } | Select-Object -Unique) | Should -Be @($heavyPath)
+        @($units[4..44] | Where-Object { $_.Tag }).Count | Should -Be 0
+        @($units[4..44] | ForEach-Object { $_.Path }) | Should -Be $remainingPaths
+    }
+
+    It 'gives each AppControl partition the measured floor unless a per-file timeout is set' {
+        $plan = Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex 1 -ShardCount 1
+        $units = @(Get-WindowsPesterRunUnits -Plan $plan)
+        Get-WindowsPesterUnitTimeoutSeconds -Unit $units[0] -PerFileAutoSeconds 240 -FileTimeoutSeconds 0 | Should -Be 600
+        Get-WindowsPesterUnitTimeoutSeconds -Unit $units[4] -PerFileAutoSeconds 240 -FileTimeoutSeconds 0 | Should -Be 240
+        Get-WindowsPesterUnitTimeoutSeconds -Unit $units[0] -PerFileAutoSeconds 900 -FileTimeoutSeconds 0 | Should -Be 900
+        # The hosted lane pins -FileTimeoutSeconds; an explicit value still wins.
+        Get-WindowsPesterUnitTimeoutSeconds -Unit $units[0] -PerFileAutoSeconds 240 -FileTimeoutSeconds 360 | Should -Be 360
+    }
+
+    It 'keeps exactly one tagged unit for a six-shard AppControl shard' {
+        $units = @(Get-WindowsPesterRunUnits -Plan (Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex 2 -ShardCount 6))
+        $units.Count | Should -Be 1
+        $units[0].Path | Should -Be $heavyPath
+        $units[0].Tag | Should -Be 'AppControlShardA2'
     }
 
     It 'keeps the measured six-shard split for the self-hosted lane' {
