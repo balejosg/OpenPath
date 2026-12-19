@@ -15,12 +15,13 @@ export async function copyRulesToGroup(
     .from(whitelistRules)
     .where(eq(whitelistRules.groupId, params.fromGroupId));
 
-  if (source.length === 0) return 0;
+  const permanent = source.filter((rule) => rule.expiresAt === null);
+  if (permanent.length === 0) return 0;
 
   const batchSize = 500;
   let inserted = 0;
-  for (let index = 0; index < source.length; index += batchSize) {
-    const batch = source.slice(index, index + batchSize).map((rule) => ({
+  for (let index = 0; index < permanent.length; index += batchSize) {
+    const batch = permanent.slice(index, index + batchSize).map((rule) => ({
       id: uuidv4(),
       groupId: params.toGroupId,
       type: rule.type,

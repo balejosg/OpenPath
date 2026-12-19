@@ -57,6 +57,10 @@ await test('groups-storage shared mappers normalize DB rows', () => {
     enabled: 1,
     comment: null,
     createdAt: now,
+    expiresAt: null,
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
   });
   assert.equal(rule.id, 'rule-1');
   assert.equal(rule.type, 'whitelist');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { fakeExecutor } from './helpers/fake-db-executor.js';
@@ -14,6 +15,10 @@ function makeRow(
     enabled: number;
     comment: string | null;
     createdAt: Date;
+    expiresAt: Date | null;
+    boundClassroomId: string | null;
+    boundGroupSource: string | null;
+    restoreDisabled: boolean;
   }> = {}
 ): {
   id: string;
@@ -23,6 +28,10 @@ function makeRow(
   enabled: number;
   comment: string | null;
   createdAt: Date;
+  expiresAt: Date | null;
+  boundClassroomId: string | null;
+  boundGroupSource: string | null;
+  restoreDisabled: boolean;
 } {
   return {
     id: 'rule-1',
@@ -32,6 +41,10 @@ function makeRow(
     enabled: 1,
     comment: null,
     createdAt: new Date('2026-12-17T10:00:00Z'),
+    expiresAt: null,
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
     ...overrides,
   };
 }
@@ -47,6 +60,35 @@ void test('groups-storage rules module exposes rule entrypoints', () => {
   assert.equal(typeof GroupsStorageRules.bulkCreateRules, 'function');
   assert.equal(typeof GroupsStorageRules.bulkDeleteRules, 'function');
   assert.equal(typeof GroupsStorageRules.isDomainBlocked, 'function');
+});
+
+void test('copyRulesToGroup skips temporary rules', async () => {
+  const permanentHost = `${randomUUID().slice(0, 12)}.example.test`;
+  const temporaryHost = `${randomUUID().slice(0, 12)}.example.test`;
+  const { executor, fake } = fakeExecutor([
+    [
+      makeRow({ id: 'permanent-1', value: permanentHost }),
+      makeRow({
+        id: 'temporary-1',
+        value: temporaryHost,
+        expiresAt: new Date('2026-12-19T11:00:00Z'),
+      }),
+    ],
+    [],
+  ]);
+
+  const copied = await GroupsStorageRules.copyRulesToGroup(
+    { fromGroupId: 'group-1', toGroupId: 'group-2' },
+    executor
+  );
+
+  assert.equal(copied, 1);
+  const insert = fake.trace.find((entry) => entry.kind === 'insert');
+  const inserted = insert?.values as { id: string; groupId: string; value: string }[];
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].groupId, 'group-2');
+  assert.equal(inserted[0].value, permanentHost);
+  assert.notEqual(inserted[0].id, 'permanent-1');
 });
 
 void test('updateRule only touching the comment does not touch whitelist_groups', async () => {

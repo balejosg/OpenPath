@@ -56,6 +56,7 @@ const rulesFingerprintSql = sql`(
     COALESCE(sum(hashtextextended(r.type || chr(31) || r.value, 1)), 0)::text
   FROM whitelist_rules r
   WHERE r.group_id = g.id AND r.enabled = 1
+    AND (r.expires_at IS NULL OR r.expires_at > now())
 )`;
 
 interface VersionRow extends Record<string, unknown> {
@@ -211,6 +212,7 @@ async function fillGroupWhitelistSnapshot(groupId: string): Promise<GroupWhiteli
     FROM version
     LEFT JOIN whitelist_rules r
       ON r.group_id = version.group_id AND r.enabled = 1
+      AND (r.expires_at IS NULL OR r.expires_at > now())
     ORDER BY r.type, r.value
   `)
   );

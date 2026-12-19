@@ -116,11 +116,14 @@ export async function exportGroup(groupId: string): Promise<string | null> {
   const group = await getGroupMetaById(groupId);
   if (!group) return null;
 
-  const rules = await getRulesByGroup(groupId);
+  const now = Date.now();
+  const rules = (await getRulesByGroup(groupId)).filter(
+    (rule) => rule.expiresAt === null || Date.parse(rule.expiresAt) > now
+  );
   const rulesVersion = rules
     .map(
       (rule) =>
-        `${rule.id}:${rule.type}:${rule.value}:${rule.enabled ? '1' : '0'}:${rule.comment ?? ''}`
+        `${rule.id}:${rule.type}:${rule.value}:${rule.enabled ? '1' : '0'}:${rule.comment ?? ''}:${rule.expiresAt ?? ''}`
     )
     .sort()
     .join('|');

@@ -47,6 +47,8 @@ function createAutoRule(overrides: Partial<Rule> = {}): Rule {
     enabled: true,
     comment: null,
     createdAt: '',
+    expiresAt: null,
+    untilClassEnds: false,
     ...overrides,
   };
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { eq, sql } from 'drizzle-orm';
@@ -403,6 +404,99 @@ await describe('group whitelist snapshot', async () => {
     const fillsBeforeReload = getGroupWhitelistCacheStats().fills;
     assert.ok(await getGroupWhitelistSnapshot('snapshot-lru-1'));
     assert.strictEqual(getGroupWhitelistCacheStats().fills, fillsBeforeReload + 1);
+  });
+
+  await test('expired temporary rules are excluded from snapshot and export', async () => {
+    const host = `${randomUUID().slice(0, 12)}.example.test`;
+    const soonHost = `${randomUUID().slice(0, 12)}.example.test`;
+    const groupId = `snapshot-temp-${randomUUID().slice(0, 8)}`;
+    await ensureWhitelistGroup(groupId);
+    await db.insert(whitelistRules).values([
+      {
+        id: `expired-${randomUUID().slice(0, 8)}`,
+        groupId,
+        type: 'whitelist',
+        value: host,
+        enabled: 1,
+        expiresAt: new Date(Date.now() - 1000),
+      },
+      {
+        id: `future-${randomUUID().slice(0, 8)}`,
+        groupId,
+        type: 'whitelist',
+        value: soonHost,
+        enabled: 1,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    ]);
+
+    const snapshot = await getGroupWhitelistSnapshot(groupId);
+    assert.ok(snapshot);
+    assert.ok(!snapshot.content.includes(host));
+    assert.ok(snapshot.content.includes(soonHost));
+
+    const exported = await groupsStorage.exportGroup(groupId);
+    assert.ok(exported);
+    assert.ok(!exported.includes(host));
+    assert.ok(exported.includes(soonHost));
+  });
+
+  await test('a temporary rule stops affecting the ETag once it expires without a sweep', async () => {
+    const host = `${randomUUID().slice(0, 12)}.example.test`;
+    const groupId = `snapshot-expiry-${randomUUID().slice(0, 8)}`;
+    await ensureWhitelistGroup(groupId);
+    await db.execute(sql`
+      INSERT INTO whitelist_rules (id, group_id, type, value, enabled, expires_at)
+      VALUES (${`expires-${randomUUID().slice(0, 8)}`}, ${groupId}, 'whitelist', ${host}, 1, now() + interval '1 second')
+    `);
+
+    const beforeExpiry = await getGroupWhitelistSnapshot(groupId);
+    assert.ok(beforeExpiry);
+    assert.ok(beforeExpiry.content.includes(host));
+    const beforeVersion = await readGroupWhitelistVersion(groupId);
+    assert.ok(beforeVersion);
+
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    const version = await readGroupWhitelistVersion(groupId);
+    assert.ok(version);
+    assert.notStrictEqual(version.rulesFingerprint, beforeVersion.rulesFingerprint);
+    const afterExpiry = await getGroupWhitelistSnapshot(groupId);
+    assert.ok(afterExpiry);
+    assert.ok(!afterExpiry.content.includes(host));
+    assert.notStrictEqual(afterExpiry.etag, beforeExpiry.etag);
+  });
+
+  await test('permanentOnly excludes temporary rules', async () => {
+    const groupId = `snapshot-perm-${randomUUID().slice(0, 8)}`;
+    await ensureWhitelistGroup(groupId);
+    const permanentHost = `${randomUUID().slice(0, 12)}.example.test`;
+    const temporaryHost = `${randomUUID().slice(0, 12)}.example.test`;
+    await db.insert(whitelistRules).values([
+      {
+        id: `perm-${randomUUID().slice(0, 8)}`,
+        groupId,
+        type: 'whitelist',
+        value: permanentHost,
+        enabled: 1,
+      },
+      {
+        id: `temp-${randomUUID().slice(0, 8)}`,
+        groupId,
+        type: 'whitelist',
+        value: temporaryHost,
+        enabled: 1,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    ]);
+
+    const rules = await groupsStorage.getRulesByGroup(groupId, undefined, undefined, {
+      permanentOnly: true,
+    });
+    assert.deepEqual(
+      rules.map((rule) => rule.value),
+      [permanentHost]
+    );
   });
 
   await test('single-flight forgets failed tasks', async () => {

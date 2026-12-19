@@ -102,7 +102,7 @@ async function loadGroupRules(groupId: string): Promise<GroupRules> {
  * ancestor/wildcard), ignoring blocking rules. Null when nothing covers it.
  */
 export async function findAllowingRule(groupId: string, value: string): Promise<string | null> {
-  const whitelist = await getRulesByGroup(groupId, 'whitelist', true);
+  const whitelist = await getRulesByGroup(groupId, 'whitelist', true, { permanentOnly: true });
   return findAllowedRule(normalizeRequestHost(value), whitelist);
 }
 

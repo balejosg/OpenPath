@@ -43,6 +43,8 @@ function createRuleRecord(overrides: Partial<Rule> = {}): Rule {
     enabled: true,
     comment: null,
     createdAt: '',
+    expiresAt: null,
+    untilClassEnds: false,
     ...overrides,
   };
 }
@@ -284,6 +286,8 @@ await describe('groups rules service', async () => {
             enabled: true,
             comment: null,
             createdAt: '',
+            expiresAt: null,
+            untilClassEnds: false,
           },
           {
             id: 'rule-2',
@@ -293,6 +297,8 @@ await describe('groups rules service', async () => {
             enabled: true,
             comment: null,
             createdAt: '',
+            expiresAt: null,
+            untilClassEnds: false,
           },
         ],
       },
@@ -319,6 +325,8 @@ await describe('groups rules service', async () => {
             enabled: true,
             comment: null,
             createdAt: '',
+            expiresAt: null,
+            untilClassEnds: false,
           },
           {
             id: 'rule-2',
@@ -328,6 +336,8 @@ await describe('groups rules service', async () => {
             enabled: true,
             comment: null,
             createdAt: '',
+            expiresAt: null,
+            untilClassEnds: false,
           },
         ],
       },
@@ -349,6 +359,8 @@ await describe('groups rules service', async () => {
           enabled: true,
           comment: null,
           createdAt: '',
+          expiresAt: null,
+          untilClassEnds: false,
         }),
       publishWhitelistChanged: (groupId: string) => {
         publishedGroups.push(groupId);

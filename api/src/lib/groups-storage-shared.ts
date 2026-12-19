@@ -54,6 +54,8 @@ export interface Rule {
   enabled: boolean;
   comment: string | null;
   createdAt: string;
+  expiresAt: string | null;
+  untilClassEnds: boolean;
 }
 
 /** Result of creating a rule */
@@ -148,7 +150,12 @@ export interface IGroupsStorage {
     visibility?: GroupVisibility
   ): Promise<void>;
   deleteGroup(id: string): Promise<boolean>;
-  getRulesByGroup(groupId: string, type?: RuleType, enabled?: boolean): Promise<Rule[]>;
+  getRulesByGroup(
+    groupId: string,
+    type?: RuleType,
+    enabled?: boolean,
+    options?: { permanentOnly?: boolean | undefined }
+  ): Promise<Rule[]>;
   getRulesByGroupPaginated(options: ListRulesOptions): Promise<PaginatedRulesResult>;
   getRulesByGroupGrouped(options: ListRulesGroupedOptions): Promise<PaginatedGroupedRulesResult>;
   getRuleById(id: string): Promise<Rule | null>;
@@ -223,5 +230,7 @@ export function dbRuleToApi(rule: WhitelistRule): Rule {
     enabled: rule.enabled === 1,
     comment: rule.comment ?? null,
     createdAt: rule.createdAt?.toISOString() ?? new Date().toISOString(),
+    expiresAt: rule.expiresAt?.toISOString() ?? null,
+    untilClassEnds: rule.boundGroupSource !== null,
   };
 }

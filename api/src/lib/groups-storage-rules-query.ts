@@ -16,10 +16,14 @@ import {
 export async function getRulesByGroup(
   groupId: string,
   type?: RuleType,
-  enabled?: boolean
+  enabled?: boolean,
+  options: { permanentOnly?: boolean | undefined } = {}
 ): Promise<Rule[]> {
   const rules = await getWhitelistRulesByGroup(db, groupId, { type, enabled });
-  return rules.map(dbRuleToApi).sort((left, right) => left.value.localeCompare(right.value));
+  return rules
+    .filter((rule) => !options.permanentOnly || rule.expiresAt === null)
+    .map(dbRuleToApi)
+    .sort((left, right) => left.value.localeCompare(right.value));
 }
 
 export async function getRulesByGroupPaginated(
