@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
-import type { ApprovalScope } from '@openpath/shared/schemas';
+import type { ApprovalDuration, ApprovalScope } from '@openpath/shared/schemas';
 import { trpc } from '../lib/trpc';
 
 export interface DomainRequestGroup {
@@ -15,6 +15,7 @@ export interface ApproveDomainRequestInput {
   id: string;
   scope: ApprovalScope;
   unblock: boolean;
+  duration: ApprovalDuration;
 }
 
 const EMPTY_REQUESTS: DomainRequest[] = [];

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DomainRequestsDialogsModel } from '../../../hooks/useDomainRequestsViewModel';
 import { DomainRequestsDialogs } from '../DomainRequestsDialogs';
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 
 const request = {
   domain: 'example.com',
@@ -21,8 +22,10 @@ function buildModel(
     actionsLoading: false,
     approveScope: 'host',
     approveUnblock: false,
+    approveDuration: 'permanent',
     onApproveScopeChange: vi.fn(),
     onApproveUnblockChange: vi.fn(),
+    onApproveDurationChange: vi.fn(),
     onBulkConfirmClose: vi.fn(),
     onBulkApproveConfirm: vi.fn(),
     onBulkRejectConfirm: vi.fn(),
@@ -265,5 +268,71 @@ describe('DomainRequestsDialogs', () => {
     expect(onApproveConfirm).toHaveBeenCalled();
     expect(onDeleteConfirm).toHaveBeenCalled();
     expect(onDeleteClose).toHaveBeenCalled();
+  });
+
+  it('offers the five duration options and hides class duration when unavailable', () => {
+    const onApproveDurationChange = vi.fn();
+    const { rerender } = render(
+      <OpenPathI18nProvider locale="es">
+        <DomainRequestsDialogs
+          model={buildModel({
+            approveModal: { open: true, request },
+            onApproveDurationChange,
+          })}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Aprobar solicitud' });
+    expect(within(dialog).getByText('Duración')).toBeInTheDocument();
+    expect(within(dialog).getByText('Permanente')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 hora')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 horas')).toBeInTheDocument();
+    expect(within(dialog).getByText('Hasta el final del día')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Hasta que acabe la clase')).not.toBeInTheDocument();
+    expect(dialog.querySelectorAll('input[name="approval-duration"]')).toHaveLength(4);
+
+    rerender(
+      <OpenPathI18nProvider locale="es">
+        <DomainRequestsDialogs
+          model={buildModel({
+            approveModal: {
+              open: true,
+              request: { ...request, classDurationAvailable: true },
+            },
+            onApproveDurationChange,
+          })}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    expect(screen.getByText('Hasta que acabe la clase')).toBeInTheDocument();
+    const oneHour = screen.getByRole('radio', { name: '1 hora' });
+    fireEvent.click(oneHour);
+    expect(onApproveDurationChange).toHaveBeenCalledWith('1h');
+  });
+
+  it('disables non-permanent durations while unblock is selected', () => {
+    render(
+      <DomainRequestsDialogs
+        model={buildModel({
+          approveModal: {
+            open: true,
+            request: {
+              ...request,
+              classDurationAvailable: true,
+              blockCause: { kind: 'blocked_by_rule' as const, matchedRule: '*.example.com' },
+            },
+          },
+          approveUnblock: true,
+        })}
+      />
+    );
+
+    expect(screen.getByRole('radio', { name: 'Permanent' })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: 'Until the class ends' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: '1 hour' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: '2 hours' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Until the end of the day' })).toBeDisabled();
   });
 });

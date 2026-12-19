@@ -1,7 +1,24 @@
 import { getBroaderBlockRuleBase, getRootDomain } from '@openpath/shared/domain';
+import type { ApprovalDuration } from '@openpath/shared/schemas';
 import type { DomainRequestsDialogsModel } from '../../hooks/useDomainRequestsViewModel';
 import { useT } from '../../i18n/product-i18n';
 import { ConfirmDialog, DangerConfirmDialog } from '../ui/ConfirmDialog';
+
+const DURATION_OPTIONS: readonly {
+  value: ApprovalDuration;
+  labelKey:
+    | 'domainRequests.dialogs.duration.permanent'
+    | 'domainRequests.dialogs.duration.class'
+    | 'domainRequests.dialogs.duration.oneHour'
+    | 'domainRequests.dialogs.duration.twoHours'
+    | 'domainRequests.dialogs.duration.endOfDay';
+}[] = [
+  { value: 'permanent', labelKey: 'domainRequests.dialogs.duration.permanent' },
+  { value: 'class', labelKey: 'domainRequests.dialogs.duration.class' },
+  { value: '1h', labelKey: 'domainRequests.dialogs.duration.oneHour' },
+  { value: '2h', labelKey: 'domainRequests.dialogs.duration.twoHours' },
+  { value: 'end_of_day', labelKey: 'domainRequests.dialogs.duration.endOfDay' },
+];
 
 interface DomainRequestsDialogsProps {
   model: DomainRequestsDialogsModel;
@@ -125,6 +142,34 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
               />
               <span>{t('domainRequests.dialogs.scopeFamily', { root: approvalRoot })}</span>
             </label>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-700">
+              {t('domainRequests.dialogs.approvalDuration')}
+            </legend>
+            {DURATION_OPTIONS.map((option) => {
+              if (option.value === 'class' && approveRequest.classDurationAvailable !== true) {
+                return null;
+              }
+              const disabled = option.value !== 'permanent' && model.approveUnblock;
+              return (
+                <label
+                  key={option.value}
+                  className="flex items-center gap-2 text-sm text-slate-700"
+                >
+                  <input
+                    type="radio"
+                    name="approval-duration"
+                    value={option.value}
+                    checked={model.approveDuration === option.value}
+                    disabled={disabled}
+                    onChange={() => model.onApproveDurationChange(option.value)}
+                  />
+                  <span>{t(option.labelKey)}</span>
+                </label>
+              );
+            })}
           </fieldset>
 
           {blockedRule ? (

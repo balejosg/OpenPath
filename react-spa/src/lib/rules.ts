@@ -17,6 +17,16 @@ export interface Rule {
   enabled?: boolean;
   comment: string | null;
   createdAt: string;
+  expiresAt?: string | null;
+  untilClassEnds?: boolean;
+}
+
+export function formatRuleExpiryTime(expiresAt: string): string {
+  const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) {
+    return expiresAt;
+  }
+  return date.toTimeString().slice(0, 5);
 }
 
 const RULE_TYPE_META: Record<

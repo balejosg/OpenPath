@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { DomainRequest } from '@openpath/api';
-import type { ApprovalScope } from '@openpath/shared/schemas';
+import type { ApprovalDuration, ApprovalScope } from '@openpath/shared/schemas';
 
 import { useT } from '../i18n/product-i18n';
 import { DEFAULT_APPROVAL_SCOPE } from '../lib/approval-scope';
@@ -19,6 +19,7 @@ interface UseDomainRequestsBulkActionsOptions {
     id: string;
     scope: ApprovalScope;
     unblock: boolean;
+    duration: ApprovalDuration;
   }) => Promise<unknown>;
   rejectRequest: (input: { id: string; reason?: string }) => Promise<unknown>;
 }
@@ -90,7 +91,12 @@ export function useDomainRequestsBulkActions({
 
     for (const id of requestIds) {
       try {
-        await approveRequest({ id, scope: DEFAULT_APPROVAL_SCOPE, unblock: false });
+        await approveRequest({
+          id,
+          scope: DEFAULT_APPROVAL_SCOPE,
+          unblock: false,
+          duration: 'permanent',
+        });
         successCount++;
       } catch (error) {
         failedCount++;

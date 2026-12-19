@@ -24,6 +24,7 @@ interface DialogRequestViewModel {
   groupName: string;
   machineHostname: string;
   blockCause?: RequestBlockCause;
+  classDurationAvailable?: boolean;
 }
 
 export interface DomainRequestsRowViewModel {
@@ -115,6 +116,9 @@ export function useDomainRequestsViewModel({
       groupName: state.getGroupName(request.groupId),
       machineHostname: request.machineHostname ?? t('domainRequests.machine.unknown'),
       ...(request.blockCause ? { blockCause: request.blockCause } : {}),
+      ...(request.classDurationAvailable !== undefined
+        ? { classDurationAvailable: request.classDurationAvailable }
+        : {}),
     };
   };
 
@@ -285,8 +289,10 @@ export function useDomainRequestsViewModel({
       },
       approveScope: dialogs.approveScope,
       approveUnblock: dialogs.approveUnblock,
+      approveDuration: dialogs.approveDuration,
       onApproveScopeChange: dialogs.setApproveScope,
       onApproveUnblockChange: dialogs.setApproveUnblock,
+      onApproveDurationChange: dialogs.setApproveDuration,
       rejectModal: {
         open: dialogs.rejectModal.open,
         request: toDialogRequest(dialogs.rejectModal.request),

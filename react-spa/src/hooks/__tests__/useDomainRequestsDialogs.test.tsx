@@ -71,6 +71,7 @@ describe('useDomainRequestsDialogs', () => {
       id: 'req-1',
       scope: 'family',
       unblock: false,
+      duration: 'permanent',
     });
   });
 
@@ -98,6 +99,7 @@ describe('useDomainRequestsDialogs', () => {
       id: 'req-1',
       scope: 'host',
       unblock: false,
+      duration: 'permanent',
     });
   });
 
@@ -125,6 +127,7 @@ describe('useDomainRequestsDialogs', () => {
       id: 'req-1',
       scope: 'family',
       unblock: true,
+      duration: 'permanent',
     });
   });
 
@@ -202,5 +205,64 @@ describe('useDomainRequestsDialogs', () => {
     expect(rejectRequest).toHaveBeenCalledWith({ id: 'req-1', reason: 'No aplica' });
     expect(result.current.rejectModal).toEqual({ open: true, request });
     expect(result.current.rejectionReason).toBe('No aplica');
+  });
+
+  it('choosing a duration sends it on approval', async () => {
+    const approveRequest = vi.fn().mockResolvedValue({ success: true });
+
+    const { result } = renderHook(() =>
+      useDomainRequestsDialogs({
+        approveRequest,
+        rejectRequest: vi.fn(),
+        deleteRequest: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.setApproveModal({ open: true, request });
+      result.current.setApproveDuration('1h');
+    });
+
+    await act(async () => {
+      await result.current.handleApprove();
+    });
+
+    expect(approveRequest).toHaveBeenCalledWith({
+      id: 'req-1',
+      scope: 'family',
+      unblock: false,
+      duration: '1h',
+    });
+  });
+
+  it('selecting unblock resets a temporary duration back to permanent', async () => {
+    const approveRequest = vi.fn().mockResolvedValue({ success: true });
+
+    const { result } = renderHook(() =>
+      useDomainRequestsDialogs({
+        approveRequest,
+        rejectRequest: vi.fn(),
+        deleteRequest: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.setApproveModal({ open: true, request });
+      result.current.setApproveDuration('2h');
+      result.current.setApproveUnblock(true);
+    });
+
+    expect(result.current.approveDuration).toBe('permanent');
+
+    await act(async () => {
+      await result.current.handleApprove();
+    });
+
+    expect(approveRequest).toHaveBeenCalledWith({
+      id: 'req-1',
+      scope: 'family',
+      unblock: true,
+      duration: 'permanent',
+    });
   });
 });

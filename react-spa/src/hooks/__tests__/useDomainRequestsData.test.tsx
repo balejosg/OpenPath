@@ -68,12 +68,18 @@ describe('useDomainRequestsData', () => {
       expect(result.current.loading).toBe(false);
     });
 
-    await result.current.approveRequest({ id: 'req-1', scope: 'family', unblock: true });
+    await result.current.approveRequest({
+      id: 'req-1',
+      scope: 'family',
+      unblock: true,
+      duration: '1h',
+    });
 
     expect(mockApprove).toHaveBeenCalledWith({
       id: 'req-1',
       scope: 'family',
       unblock: true,
+      duration: '1h',
     });
   });
 });

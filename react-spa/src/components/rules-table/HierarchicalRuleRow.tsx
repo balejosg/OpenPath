@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
-import type { Rule } from '../../lib/rules';
+import { formatRuleExpiryTime, type Rule } from '../../lib/rules';
 import { useT } from '../../i18n/product-i18n';
 
 interface HierarchicalRuleRowProps {
@@ -119,6 +119,15 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
               {t('rules.row.disabled')}
             </span>
           )}
+          {rule.untilClassEnds ? (
+            <span className="inline-flex items-center px-2 py-0.5 text-xs rounded-full border font-medium bg-amber-50 text-amber-700 border-amber-200">
+              {t('rules.row.untilClassEnds')}
+            </span>
+          ) : rule.expiresAt ? (
+            <span className="inline-flex items-center px-2 py-0.5 text-xs rounded-full border font-medium bg-amber-50 text-amber-700 border-amber-200">
+              {t('rules.row.expiresAt', { time: formatRuleExpiryTime(rule.expiresAt) })}
+            </span>
+          ) : null}
         </div>
       </td>
       {!readOnly && (

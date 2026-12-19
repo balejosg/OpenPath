@@ -61,6 +61,7 @@ describe('useDomainRequestsBulkActions', () => {
       id: 'req-1',
       scope: 'family',
       unblock: false,
+      duration: 'permanent',
     });
     expect(setSelectedRequestIds).toHaveBeenCalledWith([]);
   });
@@ -239,16 +240,19 @@ describe('useDomainRequestsBulkActions', () => {
       id: 'req-1',
       scope: 'family',
       unblock: false,
+      duration: 'permanent',
     });
     expect(approveRequest).toHaveBeenNthCalledWith(2, {
       id: 'req-2',
       scope: 'family',
       unblock: false,
+      duration: 'permanent',
     });
     expect(approveRequest).toHaveBeenNthCalledWith(3, {
       id: 'req-3',
       scope: 'family',
       unblock: false,
+      duration: 'permanent',
     });
     expect(result.current.bulkFailedIds).toEqual(['req-2']);
     expect(result.current.bulkFailures).toEqual([

@@ -50,6 +50,8 @@ const mockGroupedResult = {
           enabled: true,
           comment: null,
           createdAt: '2024-01-01',
+          expiresAt: null,
+          untilClassEnds: false,
         },
         {
           id: '2',
@@ -60,6 +62,8 @@ const mockGroupedResult = {
           enabled: true,
           comment: null,
           createdAt: '2024-01-01',
+          expiresAt: null,
+          untilClassEnds: false,
         },
       ],
       status: 'allowed' as const,
@@ -76,6 +80,8 @@ const mockGroupedResult = {
           enabled: true,
           comment: null,
           createdAt: '2024-01-01',
+          expiresAt: null,
+          untilClassEnds: false,
         },
       ],
       status: 'blocked' as const,
@@ -362,6 +368,8 @@ describe('useGroupedRulesManager', () => {
               enabled: true,
               comment: null,
               createdAt: '2024-01-01',
+              expiresAt: null,
+              untilClassEnds: false,
             },
             {
               id: 'blocked-2',
@@ -372,6 +380,8 @@ describe('useGroupedRulesManager', () => {
               enabled: true,
               comment: null,
               createdAt: '2024-01-01',
+              expiresAt: null,
+              untilClassEnds: false,
             },
           ]);
         }
@@ -386,6 +396,8 @@ describe('useGroupedRulesManager', () => {
               enabled: true,
               comment: null,
               createdAt: '2024-01-01',
+              expiresAt: null,
+              untilClassEnds: false,
             },
             {
               id: 'path-2',
@@ -396,6 +408,8 @@ describe('useGroupedRulesManager', () => {
               enabled: true,
               comment: null,
               createdAt: '2024-01-01',
+              expiresAt: null,
+              untilClassEnds: false,
             },
           ]);
         }

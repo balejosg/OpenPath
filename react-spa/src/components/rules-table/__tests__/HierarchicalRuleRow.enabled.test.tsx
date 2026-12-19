@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { HierarchicalRuleRow } from '../HierarchicalRuleRow';
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 
 const baseRule = {
   id: 'r2',
@@ -59,5 +60,35 @@ describe('HierarchicalRuleRow enabled toggle', () => {
       </table>
     );
     expect(container.querySelector('tr')?.className).toMatch(/opacity-60/);
+  });
+});
+
+describe('HierarchicalRuleRow temporary approval badges', () => {
+  it('shows the expiry time for an expiring rule', () => {
+    const expiresAt = '2026-12-19T10:30:00Z';
+    const expectedTime = new Date(expiresAt).toTimeString().slice(0, 5);
+    render(
+      <OpenPathI18nProvider locale="es">
+        <table>
+          <tbody>
+            <HierarchicalRuleRow {...baseProps} rule={{ ...baseRule, expiresAt }} />
+          </tbody>
+        </table>
+      </OpenPathI18nProvider>
+    );
+    expect(screen.getByText(`Caduca a las ${expectedTime}`)).toBeInTheDocument();
+  });
+
+  it('shows the class-ended label for class-bound rules', () => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <table>
+          <tbody>
+            <HierarchicalRuleRow {...baseProps} rule={{ ...baseRule, untilClassEnds: true }} />
+          </tbody>
+        </table>
+      </OpenPathI18nProvider>
+    );
+    expect(screen.getByText('Hasta que acabe la clase')).toBeInTheDocument();
   });
 });

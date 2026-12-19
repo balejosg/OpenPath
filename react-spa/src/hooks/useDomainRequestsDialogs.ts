@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { DomainRequest } from '@openpath/api';
-import type { ApprovalScope } from '@openpath/shared/schemas';
+import type { ApprovalDuration, ApprovalScope } from '@openpath/shared/schemas';
 import { reportError } from '../lib/reportError';
+import { DEFAULT_APPROVAL_DURATION } from '../lib/approval-duration';
 import { DEFAULT_APPROVAL_SCOPE } from '../lib/approval-scope';
 
 interface RequestModalState {
@@ -14,6 +15,7 @@ interface UseDomainRequestsDialogsOptions {
     id: string;
     scope: ApprovalScope;
     unblock: boolean;
+    duration: ApprovalDuration;
   }) => Promise<unknown>;
   rejectRequest: (input: { id: string; reason?: string }) => Promise<unknown>;
   deleteRequest: (id: string) => Promise<unknown>;
@@ -29,7 +31,9 @@ export function useDomainRequestsDialogs({
     request: null,
   });
   const [approveScope, setApproveScope] = useState<ApprovalScope>(DEFAULT_APPROVAL_SCOPE);
-  const [approveUnblock, setApproveUnblock] = useState(false);
+  const [approveUnblock, setApproveUnblockState] = useState(false);
+  const [approveDuration, setApproveDuration] =
+    useState<ApprovalDuration>(DEFAULT_APPROVAL_DURATION);
   const [rejectModal, setRejectModal] = useState<RequestModalState>({
     open: false,
     request: null,
@@ -43,9 +47,17 @@ export function useDomainRequestsDialogs({
   useEffect(() => {
     if (!approveModal.open) {
       setApproveScope(DEFAULT_APPROVAL_SCOPE);
-      setApproveUnblock(false);
+      setApproveUnblockState(false);
+      setApproveDuration(DEFAULT_APPROVAL_DURATION);
     }
   }, [approveModal.open]);
+
+  const setApproveUnblock = (checked: boolean) => {
+    setApproveUnblockState(checked);
+    if (checked) {
+      setApproveDuration(DEFAULT_APPROVAL_DURATION);
+    }
+  };
 
   const handleApprove = async () => {
     if (!approveModal.request) return;
@@ -54,6 +66,7 @@ export function useDomainRequestsDialogs({
         id: approveModal.request.id,
         scope: approveScope,
         unblock: approveUnblock,
+        duration: approveUnblock ? DEFAULT_APPROVAL_DURATION : approveDuration,
       });
       setApproveModal({ open: false, request: null });
     } catch (err) {
@@ -92,6 +105,8 @@ export function useDomainRequestsDialogs({
     setApproveScope,
     approveUnblock,
     setApproveUnblock,
+    approveDuration,
+    setApproveDuration,
     rejectModal,
     setRejectModal,
     deleteModal,

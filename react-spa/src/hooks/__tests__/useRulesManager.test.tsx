@@ -18,6 +18,8 @@ vi.mock('../../lib/trpc', () => ({
               enabled: true,
               comment: null,
               createdAt: '2024-01-15T10:00:00Z',
+              expiresAt: null,
+              untilClassEnds: false,
             },
           ],
           total: 1,
@@ -35,6 +37,8 @@ vi.mock('../../lib/trpc', () => ({
             enabled: true,
             comment: null,
             createdAt: '2024-01-15T10:00:00Z',
+            expiresAt: null,
+            untilClassEnds: false,
           },
         ]),
       },
@@ -54,6 +58,8 @@ vi.mock('../../lib/trpc', () => ({
           enabled: true,
           comment: null,
           createdAt: '2024-01-15T10:00:00Z',
+          expiresAt: null,
+          untilClassEnds: false,
         }),
       },
     },
@@ -169,6 +175,8 @@ describe('useRulesManager Hook', () => {
             enabled: true,
             comment: null,
             createdAt: '2024-01-01T00:00:00Z',
+            expiresAt: null,
+            untilClassEnds: false,
           },
           {
             id: 'blocked-1',
@@ -179,6 +187,8 @@ describe('useRulesManager Hook', () => {
             enabled: true,
             comment: null,
             createdAt: '2024-01-01T00:00:00Z',
+            expiresAt: null,
+            untilClassEnds: false,
           },
         ]);
       }
@@ -193,6 +203,8 @@ describe('useRulesManager Hook', () => {
             enabled: true,
             comment: null,
             createdAt: '2024-01-01T00:00:00Z',
+            expiresAt: null,
+            untilClassEnds: false,
           },
           {
             id: 'path-2',
@@ -203,6 +215,8 @@ describe('useRulesManager Hook', () => {
             enabled: true,
             comment: null,
             createdAt: '2024-01-01T00:00:00Z',
+            expiresAt: null,
+            untilClassEnds: false,
           },
         ]);
       }
