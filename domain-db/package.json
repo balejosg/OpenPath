@@ -33,6 +33,10 @@
     "./classroom-apps": {
       "types": "./dist/classroom-apps.d.ts",
       "import": "./dist/classroom-apps.js"
+    },
+    "./temporary-approval": {
+      "types": "./dist/temporary-approval.d.ts",
+      "import": "./dist/temporary-approval.js"
     }
   },
   "scripts": {

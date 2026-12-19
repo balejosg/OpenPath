@@ -253,6 +253,13 @@
       "when": 1797610503328,
       "tag": "0035_third_vargas",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797706443649,
+      "tag": "0036_remarkable_mauler",
+      "breakpoints": true
     }
   ]
 }

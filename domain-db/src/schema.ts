@@ -662,9 +662,29 @@ export const whitelistRules = pgTable(
     enabled: integer('enabled').default(1).notNull(), // 1=activa (aplica en endpoint), 0=inhabilitada
     comment: text('comment'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    boundClassroomId: varchar('bound_classroom_id', { length: 50 }).references(
+      () => classrooms.id,
+      {
+        onDelete: 'set null',
+      }
+    ),
+    boundGroupSource: varchar('bound_group_source', { length: 20 }), // 'manual' | 'schedule' | 'default'
+    restoreDisabled: boolean('restore_disabled').default(false).notNull(),
   },
   (table) => [
     unique('whitelist_rules_group_type_value_key').on(table.groupId, table.type, table.value),
+    check(
+      'whitelist_rules_bound_group_source_expires_check',
+      sql`${table.boundGroupSource} IS NULL OR ${table.expiresAt} IS NOT NULL`
+    ),
+    check(
+      'whitelist_rules_restore_disabled_expires_check',
+      sql`NOT ${table.restoreDisabled} OR ${table.expiresAt} IS NOT NULL`
+    ),
+    index('whitelist_rules_expires_idx')
+      .on(table.expiresAt)
+      .where(sql`${table.expiresAt} IS NOT NULL`),
   ]
 );
 
