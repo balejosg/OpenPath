@@ -520,6 +520,19 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     );
   });
 
+  test('pester artifacts collect the whole results XML, not its tail', () => {
+    // A 500000-character tail of a 1.2 MB NUnit XML is not well-formed XML.
+    const specs = getWindowsDirectArtifactSpecsForModes(['pester'], {
+      runnerRoot: 'C:\\runner',
+      resultsPath: 'windows-test-results.xml',
+    });
+    const results = specs.find((spec) => spec.localName === 'windows-test-results.xml');
+    assert.ok(results, 'the results XML should be collected');
+    assert.equal(results.kind, 'artifact');
+    assert.equal(results.sourcePath, 'C:\\runner\\windows-test-results.xml');
+    assert.ok(results.maxBytes >= 64 * 1024 * 1024);
+  });
+
   test('pester artifacts include the bounded direct log', () => {
     const specs = getWindowsDirectArtifactSpecsForModes(['pester'], {
       runnerRoot: 'C:\\runner',

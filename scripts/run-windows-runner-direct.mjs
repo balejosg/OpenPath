@@ -2768,7 +2768,13 @@ function getWindowsDirectArtifactSpecsForModes(
   };
 
   if (modeSet.has('pester')) {
-    addText(`${runnerRoot}\\${resultsPath.replace(/\//g, '\\')}`, DEFAULT_RESULTS_ARTIFACT_NAME);
+    // Whole file: a tail of the NUnit XML would not parse.
+    specs.push({
+      kind: 'artifact',
+      sourcePath: `${runnerRoot}\\${resultsPath.replace(/\//g, '\\')}`,
+      localName: DEFAULT_RESULTS_ARTIFACT_NAME,
+      maxBytes: 64 * 1024 * 1024,
+    });
     addText('C:\\Windows\\TEMP\\openpath-direct-pester.log', 'windows-direct-pester.log', 500000);
   }
 
