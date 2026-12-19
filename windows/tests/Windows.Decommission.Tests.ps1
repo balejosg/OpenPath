@@ -1003,6 +1003,49 @@ function Enter-OpenPathEndpointLock {
         }
     }
 
+    Context "Invoke-OpenPathDecommission.ps1 uninstaller output capture" {
+        # The uninstaller's child shell writes redirected output in its console code page: UTF-8
+        # under a runner that set it, the OEM code page (437, 850) under the SYSTEM scheduled task.
+        BeforeAll {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:RunnerPath, [ref]$null, [ref]$null)
+            foreach ($fnName in @('ConvertFrom-DecommissionCaptureBytes', 'Read-DecommissionCapture')) {
+                $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true) | Select-Object -First 1
+                $fn | Should -Not -BeNullOrEmpty -Because $fnName
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+            $script:Oem437 = [System.Text.Encoding]::GetEncoding(437)
+            $script:Accented = "fall$([char]0x00F3) la conexi$([char]0x00F3)n"
+        }
+
+        It "decodes an OEM capture with the console code page the child inherited" {
+            $path = Join-Path $TestDrive 'oem.tmp'
+            [System.IO.File]::WriteAllBytes($path, $script:Oem437.GetBytes($script:Accented + "`r`n"))
+
+            @(Read-DecommissionCapture -Path $path -FallbackEncoding $script:Oem437) | Should -Be @($script:Accented)
+        }
+
+        It "keeps a UTF-8 capture, with or without a BOM, even when the console code page is OEM" {
+            $plain = Join-Path $TestDrive 'utf8.tmp'
+            $bom = Join-Path $TestDrive 'utf8-bom.tmp'
+            [System.IO.File]::WriteAllBytes($plain, [System.Text.UTF8Encoding]::new($false).GetBytes($script:Accented + "`n"))
+            [System.IO.File]::WriteAllText($bom, $script:Accented + "`n", [System.Text.UTF8Encoding]::new($true))
+
+            @(Read-DecommissionCapture -Path $plain -FallbackEncoding $script:Oem437) | Should -Be @($script:Accented)
+            @(Read-DecommissionCapture -Path $bom -FallbackEncoding $script:Oem437) | Should -Be @($script:Accented)
+        }
+
+        It "returns one line per output line and nothing for a missing or empty capture" {
+            $path = Join-Path $TestDrive 'lines.tmp'
+            [System.IO.File]::WriteAllBytes($path, $script:Oem437.GetBytes("UNINSTALL INCOMPLETE:`r`n  $($script:Accented)`r`n"))
+            $empty = Join-Path $TestDrive 'empty.tmp'
+            [System.IO.File]::WriteAllBytes($empty, [byte[]]@())
+
+            @(Read-DecommissionCapture -Path $path -FallbackEncoding $script:Oem437) | Should -Be @('UNINSTALL INCOMPLETE:', "  $($script:Accented)")
+            @(Read-DecommissionCapture -Path $empty -FallbackEncoding $script:Oem437).Count | Should -Be 0
+            @(Read-DecommissionCapture -Path (Join-Path $TestDrive 'missing.tmp') -FallbackEncoding $script:Oem437).Count | Should -Be 0
+        }
+    }
+
     Context "Invoke-OpenPathDecommission.ps1" {
         BeforeEach {
             $script:Token = 'tok-' + [guid]::NewGuid().ToString('N')

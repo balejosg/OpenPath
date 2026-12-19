@@ -270,12 +270,37 @@ function Get-DecommissionFirstError {
     return ''
 }
 
+function ConvertFrom-DecommissionCaptureBytes {
+    # The child shell writes redirected output in its console code page: UTF-8 when the parent
+    # set it, the OEM code page (437, 850) under the SYSTEM scheduled task. Bytes that are valid
+    # UTF-8 stay UTF-8; anything else is read with the console code page the child inherited.
+    param([byte[]]$Bytes, [System.Text.Encoding]$FallbackEncoding)
+
+    if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return '' }
+    $offset = 0
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $offset = 3 }
+    try {
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes, $offset, $Bytes.Length - $offset)
+    }
+    catch [System.Text.DecoderFallbackException] { }
+    if ($null -eq $FallbackEncoding) {
+        try { $FallbackEncoding = [Console]::OutputEncoding } catch { $FallbackEncoding = $null }
+        if ($null -eq $FallbackEncoding) { $FallbackEncoding = [System.Text.Encoding]::Default }
+    }
+    return $FallbackEncoding.GetString($Bytes, $offset, $Bytes.Length - $offset)
+}
+
 function Read-DecommissionCapture {
-    param([string]$Path)
+    param([string]$Path, [System.Text.Encoding]$FallbackEncoding)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    try { return @(Get-Content -LiteralPath $Path -ErrorAction Stop | ForEach-Object { [string]$_ }) }
+    try { $bytes = [System.IO.File]::ReadAllBytes($Path) }
     catch { return @() }
+    $text = ConvertFrom-DecommissionCaptureBytes -Bytes $bytes -FallbackEncoding $FallbackEncoding
+    if ([string]::IsNullOrEmpty($text)) { return @() }
+    $lines = @($text -split "\r?\n")
+    if ($lines.Count -gt 0 -and $lines[-1] -eq '') { $lines = @($lines[0..($lines.Count - 2)]) }
+    return @($lines | ForEach-Object { [string]$_ })
 }
 
 function Invoke-DecommissionUninstaller {
