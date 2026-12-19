@@ -1497,26 +1497,25 @@ namespace OpenPathTray
             Form form = new Form();
             form.Text = "OpenPath";
             form.Width = 380;
-            form.Height = 170;
+            form.Height = 180;
             form.StartPosition = FormStartPosition.CenterScreen;
             // Opened from the TopMost grace window too: stay above it.
             form.TopMost = true;
             Label title = new Label();
-            title.Left = 12; title.Top = 12; title.Width = 340;
+            title.Left = 12; title.Top = 12; title.Width = 340; title.Height = 20;
             title.Text = string.IsNullOrEmpty(block.DisplayName) ? block.ProductName : block.DisplayName;
-            TextBox reasonBox = new TextBox();
-            reasonBox.Left = 12; reasonBox.Top = 44; reasonBox.Width = 340;
-            reasonBox.MaxLength = 200;
             Label reasonLabel = new Label();
-            reasonLabel.Left = 12; reasonLabel.Top = 32; reasonLabel.Width = 340;
+            reasonLabel.Left = 12; reasonLabel.Top = 36; reasonLabel.Width = 340; reasonLabel.Height = 18;
             reasonLabel.Text = T("reason");
-            reasonLabel.Visible = false;
+            TextBox reasonBox = new TextBox();
+            reasonBox.Left = 12; reasonBox.Top = 56; reasonBox.Width = 340;
+            reasonBox.MaxLength = 200;
             Button send = new Button();
             send.Text = T("send");
-            send.Left = 12; send.Top = 84; send.Width = 120;
+            send.Left = 12; send.Top = 92; send.Width = 120;
             Button cancel = new Button();
             cancel.Text = T("cancel");
-            cancel.Left = 144; cancel.Top = 84; cancel.Width = 120;
+            cancel.Left = 144; cancel.Top = 92; cancel.Width = 120;
             send.Click += delegate(object s, EventArgs e)
             {
                 SubmitRequest(block, reasonBox.Text);
@@ -1524,6 +1523,7 @@ namespace OpenPathTray
             };
             cancel.Click += delegate(object s, EventArgs e) { form.Close(); };
             form.Controls.Add(title);
+            form.Controls.Add(reasonLabel);
             form.Controls.Add(reasonBox);
             form.Controls.Add(send);
             form.Controls.Add(cancel);

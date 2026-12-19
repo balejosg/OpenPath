@@ -240,6 +240,24 @@ Describe "Classroom tray build and self-test" {
         $request.Value | Should -Match 'form\.TopMost = true;'
     }
 
+    It "labels the reason box of the request form above it" {
+        # Lab: the label was hidden and never added, so the student saw an unexplained box.
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $request = [regex]::Match($source, 'private void ShowRequestForm\(BlockInfo block\)[\s\S]*?form\.Show\(\);')
+        $request.Success | Should -BeTrue
+        $request.Value | Should -Match 'form\.Controls\.Add\(reasonLabel\);'
+        $request.Value | Should -Not -Match 'reasonLabel\.Visible = false'
+        $top = @{}
+        foreach ($name in @('title', 'reasonLabel', 'reasonBox', 'send')) {
+            $m = [regex]::Match($request.Value, "\b$name\.Top = (\d+);")
+            $m.Success | Should -BeTrue -Because "$name sets its Top"
+            $top[$name] = [int]$m.Groups[1].Value
+        }
+        $top['reasonLabel'] | Should -BeGreaterOrEqual ($top['title'] + 20)
+        $top['reasonBox'] | Should -BeGreaterOrEqual ($top['reasonLabel'] + 20)
+        $top['send'] | Should -BeGreaterOrEqual ($top['reasonBox'] + 28)
+    }
+
     It "sizes each grace row to its content and leaves the spare height to a filler row" {
         # Lab: without row styles the last row took the spare height and its Dock=Fill
         # "Request unlock" button grew into a large box.
