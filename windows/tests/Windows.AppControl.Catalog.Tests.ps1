@@ -1,4 +1,4 @@
-# AppControl catalog contract tests (pure, cross-platform).
+﻿# AppControl catalog contract tests (pure, cross-platform).
 
 Describe 'AppControl catalog contract' {
     BeforeAll {

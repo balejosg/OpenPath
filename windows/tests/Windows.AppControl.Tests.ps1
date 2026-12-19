@@ -1,4 +1,4 @@
-Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
+﻿Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 foreach ($name in @('Get-ScheduledTask','Get-ScheduledTaskInfo','Enable-ScheduledTask','Start-ScheduledTask','Disable-ScheduledTask')) {
     if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item -Path "Function:global:$name" -Value { param() } }
 }

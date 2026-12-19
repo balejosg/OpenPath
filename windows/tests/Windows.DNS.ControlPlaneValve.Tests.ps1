@@ -1,4 +1,4 @@
-Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
+﻿Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "DNS control-plane valve" {
     BeforeAll {

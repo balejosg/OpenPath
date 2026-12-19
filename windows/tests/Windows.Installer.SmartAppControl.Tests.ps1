@@ -125,6 +125,34 @@ Describe 'Installer Smart App Control phase (Phase 8e E1)' {
             @($script:SacWriterCalls).Count | Should -Be 1
         }
 
+        It 'Accepts a typed yes at the default prompt, also the accented Spanish one' {
+            foreach ($typed in @('yes', 'Y', 's', 'si', "s$([char]0x00ED)", "S$([char]0x00CD)")) {
+                $script:SacStateCalls = 0
+                $script:SacWriterCalls.Clear()
+                $script:TypedAnswer = $typed
+                Mock Read-Host { return $script:TypedAnswer }
+                $outcome = Invoke-OpenPathSmartAppControlStep `
+                    -DisableSmartAppControl:$false `
+                    -StateReader $script:SacStateReaderEvaluationThenOff `
+                    -RegistryWriter $script:SacRegistryWriter `
+                    -CiToolInvoker $script:SacCiToolInvoker
+                $outcome.Action | Should -Be 'disabled' -Because "the operator typed '$typed'"
+            }
+            foreach ($typed in @('no', 'n', '', 'sin')) {
+                $script:SacStateCalls = 0
+                $script:SacWriterCalls.Clear()
+                $script:TypedAnswer = $typed
+                Mock Read-Host { return $script:TypedAnswer }
+                $outcome = Invoke-OpenPathSmartAppControlStep `
+                    -DisableSmartAppControl:$false `
+                    -StateReader $script:SacStateReaderEvaluationThenOff `
+                    -RegistryWriter $script:SacRegistryWriter `
+                    -CiToolInvoker $script:SacCiToolInvoker
+                $outcome.Action | Should -Not -Be 'disabled' -Because "the operator typed '$typed'"
+                @($script:SacWriterCalls).Count | Should -Be 0
+            }
+        }
+
         It 'Reports a reboot requirement when CiTool cannot refresh or verify' {
             $outcome = Invoke-OpenPathSmartAppControlStep `
                 -Unattended `

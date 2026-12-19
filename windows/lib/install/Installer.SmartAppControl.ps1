@@ -163,7 +163,8 @@ function Invoke-OpenPathSmartAppControlStep {
             if ($Prompt) { $answer = [bool](& $Prompt $question) }
             else {
                 $answerText = Read-Host $question
-                $answer = [bool]($answerText -match '^(?i)(y|yes|s|si|sí)$')
+                # \u00ed keeps the file ASCII: Windows PowerShell 5.1 reads it as Windows-1252.
+                $answer = [bool]($answerText -match '^(?i)(y|yes|s|si|s\u00ed)$')
             }
         }
         catch {

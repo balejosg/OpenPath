@@ -1,4 +1,4 @@
-# AppControl posture leaf and single commit writer tests.
+﻿# AppControl posture leaf and single commit writer tests.
 # The leaf is loaded by dot-source, like its production callers; the writer
 # tests import the AppControl module so its exported surface is exercised.
 

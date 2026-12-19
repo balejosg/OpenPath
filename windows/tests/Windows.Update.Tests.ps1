@@ -1,4 +1,4 @@
-Describe "Update Script" {
+﻿Describe "Update Script" {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     }

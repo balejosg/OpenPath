@@ -46,6 +46,27 @@ foreach ($file in @($files | Sort-Object FullName)) {
         $errorId = [string]$parseError.ErrorId
         Write-Error ("{0}:{1}: {2}: {3}" -f $relative, $line, $errorId, $parseError.Message)
     }
+
+    # Windows PowerShell 5.1 reads a file without a BOM as Windows-1252, so a UTF-8
+    # literal changes meaning there (or breaks the parse: 'r' fullwidth is EF BD 92,
+    # and 0x92 is a closing quote). Decided from the bytes, so pwsh and 5.1 agree:
+    # without a BOM, non-ASCII may only appear in comments.
+    $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    if (-not $hasBom) {
+        $text = (New-Object System.Text.UTF8Encoding($false)).GetString($bytes)
+        if ($text -match '[^\x00-\x7F]') {
+            $utf8Tokens = $null
+            $utf8Errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$utf8Tokens, [ref]$utf8Errors)
+            foreach ($token in @($utf8Tokens)) {
+                if ($token.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment) { continue }
+                if ($token.Text -notmatch '[^\x00-\x7F]') { continue }
+                $errorCount++
+                Write-Error ("{0}:{1}: NonAsciiWithoutBom: non-ASCII outside a comment; escape it ([char]0x..., \u....) or save the file as UTF-8 with a BOM" -f $relative, $token.Extent.StartLineNumber)
+            }
+        }
+    }
 }
 
 if ($files.Count -eq 0) {

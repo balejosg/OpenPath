@@ -1,4 +1,4 @@
-Describe "Classroom tray build and self-test" {
+﻿Describe "Classroom tray build and self-test" {
     BeforeAll {
         $script:WindowsRoot = Join-Path $PSScriptRoot ".."
         $script:InternalPath = Join-Path (Join-Path $script:WindowsRoot "lib") "internal"
