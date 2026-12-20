@@ -105,6 +105,9 @@ step_install_libraries() {
     cp "$INSTALLER_SOURCE_DIR/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 
     local rust_native_host_bin="${OPENPATH_RUST_NATIVE_HOST_BIN:-$INSTALLER_SOURCE_DIR/build-rust/openpath-native-host}"
+    if [ ! -x "$rust_native_host_bin" ] && [ -x "$INSTALLER_SOURCE_DIR/../rust/target/x86_64-unknown-linux-musl/release/openpath-native-host" ]; then
+        rust_native_host_bin="$INSTALLER_SOURCE_DIR/../rust/target/x86_64-unknown-linux-musl/release/openpath-native-host"
+    fi
     if [ ! -x "$rust_native_host_bin" ] && [ -x "$INSTALLER_SOURCE_DIR/../rust/target/release/openpath-native-host" ]; then
         rust_native_host_bin="$INSTALLER_SOURCE_DIR/../rust/target/release/openpath-native-host"
     fi

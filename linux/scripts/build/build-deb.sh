@@ -55,12 +55,24 @@ cp "$LINUX_DIR/libexec/openpath-decommission.sh" "$BUILD_DIR/usr/local/lib/openp
 cp "$LINUX_DIR/../runtime/browser-policy-spec.json" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/uninstall.sh" "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
 printf '%s\n' "$VERSION" > "$BUILD_DIR/usr/local/lib/openpath/VERSION"
+validate_static_native_host_binary() {
+    local binary="$1"
+    if ! command -v ldd >/dev/null 2>&1; then
+        return 0
+    fi
+    local ldd_output
+    ldd_output="$(ldd "$binary" 2>&1 || true)"
+    if printf '%s\n' "$ldd_output" | grep -qE 'not a dynamic executable|statically linked'; then
+        return 0
+    fi
+    echo "ERROR: Rust native host binary is not statically linked: $binary" >&2
+    printf '%s\n' "$ldd_output" >&2
+    return 1
+}
+
 RUST_NATIVE_HOST_BIN="${OPENPATH_RUST_NATIVE_HOST_BIN:-$ROOT_DIR/linux/build-rust/openpath-native-host}"
-if [ ! -x "$RUST_NATIVE_HOST_BIN" ] && [ -x "$ROOT_DIR/rust/target/release/openpath-native-host" ]; then
-    RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/release/openpath-native-host"
-fi
-if [ ! -x "$RUST_NATIVE_HOST_BIN" ] && [ -x "$ROOT_DIR/rust/target/debug/openpath-native-host" ]; then
-    RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/debug/openpath-native-host"
+if [ ! -x "$RUST_NATIVE_HOST_BIN" ] && [ -x "$ROOT_DIR/rust/target/x86_64-unknown-linux-musl/release/openpath-native-host" ]; then
+    RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/x86_64-unknown-linux-musl/release/openpath-native-host"
 fi
 if [ ! -x "$RUST_NATIVE_HOST_BIN" ]; then
     CARGO_BIN="${CARGO:-}"
@@ -72,8 +84,11 @@ if [ ! -x "$RUST_NATIVE_HOST_BIN" ]; then
     fi
 fi
 if [ ! -x "$RUST_NATIVE_HOST_BIN" ]; then
-    echo "ERROR: Rust native host binary not found (expected linux/build-rust/openpath-native-host)" >&2
+    echo "ERROR: Rust native host binary not found (expected linux/build-rust/openpath-native-host or rust/target/x86_64-unknown-linux-musl/release/openpath-native-host)" >&2
     exit 1
+fi
+if [ -z "${OPENPATH_RUST_NATIVE_HOST_BIN:-}" ]; then
+    validate_static_native_host_binary "$RUST_NATIVE_HOST_BIN" || exit 1
 fi
 cp "$RUST_NATIVE_HOST_BIN" "$BUILD_DIR/usr/local/lib/openpath/openpath-native-host"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/lib/"*.sh

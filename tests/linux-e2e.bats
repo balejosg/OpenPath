@@ -653,6 +653,42 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "linux deb build resolves only a static musl Rust native host binary" {
+    local build_deb="$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+
+    run grep -nF 'rust/target/x86_64-unknown-linux-musl/release/openpath-native-host' "$build_deb"
+    [ "$status" -eq 0 ]
+
+    run grep -nF 'rust/target/release/openpath-native-host' "$build_deb"
+    [ "$status" -eq 1 ]
+
+    run grep -nF 'rust/target/debug/openpath-native-host' "$build_deb"
+    [ "$status" -eq 1 ]
+
+    run grep -nF 'validate_static_native_host_binary' "$build_deb"
+    [ "$status" -eq 0 ]
+
+    run grep -nF 'ldd' "$build_deb"
+    [ "$status" -eq 0 ]
+}
+
+@test "linux install prefers the musl native host release before glibc and never uses debug" {
+    local install_steps="$PROJECT_DIR/linux/lib/install-core-steps.sh"
+
+    run grep -nF 'rust/target/x86_64-unknown-linux-musl/release/openpath-native-host' "$install_steps"
+    [ "$status" -eq 0 ]
+
+    run grep -nF 'rust/target/debug/openpath-native-host' "$install_steps"
+    [ "$status" -eq 1 ]
+
+    local musl_line glibc_line
+    musl_line="$(grep -nF 'rust/target/x86_64-unknown-linux-musl/release/openpath-native-host' "$install_steps" | head -1 | cut -d: -f1)"
+    glibc_line="$(grep -nF 'rust/target/release/openpath-native-host' "$install_steps" | head -1 | cut -d: -f1)"
+    [ -n "$musl_line" ]
+    [ -n "$glibc_line" ]
+    [ "$musl_line" -lt "$glibc_line" ]
+}
+
 @test "linux runtime dependency lifecycle removes service units and state" {
     run grep -nF '/etc/systemd/system/openpath-runtime-dependency-apply.service' "$PROJECT_DIR/linux/uninstall.sh" "$PROJECT_DIR/linux/debian-package/DEBIAN/postrm"
     [ "$status" -eq 0 ]
