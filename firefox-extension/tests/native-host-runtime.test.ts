@@ -333,7 +333,11 @@ void test('native host policy revision changes when an exact runtime dependency 
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-policy-version-'));
   setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
   const overlayPath = join(runtimeDir, 'runtime-dependency-overlay.json');
-  writeFileSync(overlayPath, JSON.stringify({ version: 1, entries: [] }), 'utf8');
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({ version: 1, generation: 1, appliedGeneration: 1, entries: [] }),
+    'utf8'
+  );
   const env = baseEnv(runtimeDir);
   const before = runNativeHostCheck(env, ['blocked.example']) as {
     results?: { policy_version?: string }[];
@@ -342,7 +346,16 @@ void test('native host policy revision changes when an exact runtime dependency 
     overlayPath,
     JSON.stringify({
       version: 1,
-      entries: [{ anchorHost: 'allowed.example', dependencyHost: 'cdn.dependency.example' }],
+      generation: 1,
+      appliedGeneration: 1,
+      entries: [
+        {
+          anchorHost: 'allowed.example',
+          dependencyHost: 'cdn.dependency.example',
+          generation: 1,
+          expiresAt: '2099-01-01T00:00:00.0000000Z',
+        },
+      ],
     }),
     'utf8'
   );

@@ -632,22 +632,40 @@ impl Host {
 
     fn runtime_dependency_domains(&self, state: &Map<String, Value>) -> Vec<String> {
         let mut domains: Vec<String> = Vec::new();
-        if let Some(items) = state
-            .get("runtimeDependencyDomains")
-            .and_then(Value::as_array)
-        {
-            for item in items {
-                if let Some(value) = item.as_str() {
-                    if let Some(normalized) = normalize_host(value) {
-                        if !domains.contains(&normalized) {
-                            domains.push(normalized);
+        let read_state_domains = cfg!(windows) || self.paths.state_path.is_file();
+        if read_state_domains {
+            if let Some(items) = state
+                .get("runtimeDependencyDomains")
+                .and_then(Value::as_array)
+            {
+                for item in items {
+                    if let Some(value) = item.as_str() {
+                        if let Some(normalized) = normalize_host(value) {
+                            if !domains.contains(&normalized) {
+                                domains.push(normalized);
+                            }
                         }
                     }
                 }
             }
+            return domains;
         }
         let overlay = self.overlay_document();
+        let now = current_unix_seconds();
         for entry in &overlay.entries {
+            if !entry_is_ready(entry, overlay.generation, overlay.applied_generation) {
+                continue;
+            }
+            if let Some(expires_at) = entry.get("expiresAt") {
+                if !expires_at.is_null() {
+                    let Some(parsed) = expires_at.as_str().and_then(parse_iso8601_utc) else {
+                        continue;
+                    };
+                    if parsed <= now {
+                        continue;
+                    }
+                }
+            }
             if let Some(normalized) = entry
                 .get("dependencyHost")
                 .and_then(Value::as_str)

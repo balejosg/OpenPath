@@ -706,6 +706,138 @@ fn check_disables_live_portal_probe_in_offline_fixtures() {
 }
 
 #[test]
+fn runtime_dependency_policy_only_allows_effective_entries() {
+    let fixture = build_fixture("runtime-dependency-policy", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+    let windows_check = host.send(&json!({
+        "action": "check",
+        "domains": [
+            "exactdep.parity.invalid",
+            "overlaydep.parity.invalid",
+            "pendingdep.parity.invalid"
+        ]
+    }));
+    let results = windows_check["results"].as_array().unwrap();
+    assert_eq!(results[0]["policy_decision"], "allowed");
+    assert_eq!(results[0]["policy_reason"], "runtime-dependency-exact");
+    assert_eq!(results[1]["policy_reason"], "default-deny");
+    assert_eq!(results[2]["policy_reason"], "default-deny");
+    let windows_version = host.send(&json!({"action": "get-policy-version"}))["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    write_text(
+        &fixture.native.join("native-state.json"),
+        &json!({
+            "machineName": "parity-machine",
+            "whitelistUrl": "https://api.parity.invalid/w/tok12345678/whitelist.txt",
+            "apiUrl": "https://api.parity.invalid",
+            "requestApiUrl": "https://api.parity.invalid",
+            "version": "9.9.9",
+            "captivePortalDomains": ["portal.parity.invalid"],
+            "runtimeDependencyDomains": ["exactdep.parity.invalid", "newstate.parity.invalid"]
+        })
+        .to_string(),
+    );
+    let updated_windows_version = host.send(&json!({"action": "get-policy-version"}))["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(windows_version, updated_windows_version);
+    assert_eq!(host.close_and_wait(), Some(0));
+
+    let linux_fixture = build_fixture("runtime-dependency-policy-linux", false, false);
+    fs::remove_file(linux_fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &linux_fixture.data.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 2,
+            "appliedGeneration": 2,
+            "entries": [
+                {
+                    "dependencyHost": "overlaydep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 1,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                },
+                {
+                    "dependencyHost": "pendingdep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 3,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                },
+                {
+                    "dependencyHost": "expireddep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 1,
+                    "expiresAt": "2020-01-01T00:00:00.0000000Z"
+                }
+            ]
+        })
+        .to_string(),
+    );
+    let mut linux_host = HostProcess::spawn(&linux_fixture);
+    let linux_check = linux_host.send(&json!({
+        "action": "check",
+        "domains": [
+            "overlaydep.parity.invalid",
+            "pendingdep.parity.invalid",
+            "expireddep.parity.invalid"
+        ]
+    }));
+    let linux_results = linux_check["results"].as_array().unwrap();
+    assert_eq!(linux_results[0]["policy_decision"], "allowed");
+    assert_eq!(
+        linux_results[0]["policy_reason"],
+        "runtime-dependency-exact"
+    );
+    assert_eq!(linux_results[1]["policy_decision"], "blocked");
+    assert_eq!(linux_results[1]["policy_reason"], "default-deny");
+    assert_eq!(linux_results[2]["policy_decision"], "blocked");
+    assert_eq!(linux_results[2]["policy_reason"], "default-deny");
+    let linux_version = linux_host.send(&json!({"action": "get-policy-version"}))["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    write_text(
+        &linux_fixture.data.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 2,
+            "appliedGeneration": 2,
+            "entries": [
+                {
+                    "dependencyHost": "overlaydep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 1,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                },
+                {
+                    "dependencyHost": "newready.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 2,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                }
+            ]
+        })
+        .to_string(),
+    );
+    let linux_version_after = linux_host.send(&json!({"action": "get-policy-version"}))["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(linux_version, linux_version_after);
+    assert_eq!(linux_host.close_and_wait(), Some(0));
+}
+
+#[test]
 fn loopback_and_local_content_rule_fixtures_match_contract() {
     let fixture = build_fixture("loopback", true, true);
     let mut host = HostProcess::spawn(&fixture);
