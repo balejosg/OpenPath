@@ -3123,7 +3123,12 @@ fn cached_portal_signal(
 }
 
 fn acquire_update_trigger_lock(paths: &HostPaths) -> Option<std::fs::File> {
-    let lock_path = paths.data_dir.join("update-trigger.lock");
+    let lock_dir = paths
+        .log_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(&paths.data_dir);
+    let lock_path = lock_dir.join("update-trigger.lock");
     if let Some(parent) = lock_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -3234,8 +3239,12 @@ fn classify_recovery_queue(
     if let Some(task) = task_result {
         let task_state = task.get("taskState").and_then(Value::as_str).unwrap_or("");
         let task_error = task.get("error").and_then(Value::as_str).unwrap_or("");
-        if task_state.to_ascii_lowercase().contains("disabled")
-            || task_error.to_ascii_lowercase().contains("disabled")
+        let state_lower = task_state.to_ascii_lowercase();
+        let error_lower = task_error.to_ascii_lowercase();
+        if state_lower.contains("disabled")
+            || state_lower.contains("deshabilitad")
+            || error_lower.contains("disabled")
+            || error_lower.contains("deshabilitad")
         {
             return "task-disabled".to_string();
         }
@@ -3243,7 +3252,6 @@ fn classify_recovery_queue(
             .get("timedOut")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let error_lower = task_error.to_ascii_lowercase();
         if timed_out || error_lower.contains("timed out") || error_lower.contains("timeout") {
             return "task-timeout".to_string();
         }
@@ -3530,6 +3538,32 @@ mod tests {
             .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
             .count();
         assert_eq!(queued, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn classifies_spanish_disabled_recovery_task_as_task_disabled() {
+        let task = json!({
+            "taskState": "Deshabilitado",
+            "error": "schtasks exit code 1"
+        });
+        assert_eq!(
+            classify_recovery_queue("missing-result", Some(&task), None, "open", false),
+            "task-disabled"
+        );
+    }
+
+    #[test]
+    fn update_trigger_lock_uses_writable_log_directory() {
+        let root = unique_test_root("update-lock-dir");
+        let log_dir = root.join("localappdata");
+        let mut paths = HostPaths::discover();
+        paths.log_path = log_dir.join("native-host.log");
+        paths.data_dir = root.join("readonly-data");
+        let lock = acquire_update_trigger_lock(&paths);
+        assert!(lock.is_some());
+        assert!(log_dir.join("update-trigger.lock").is_file());
+        drop(lock);
         let _ = fs::remove_dir_all(&root);
     }
 

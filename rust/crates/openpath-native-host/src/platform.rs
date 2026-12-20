@@ -341,39 +341,53 @@ fn portal_probe_disabled() -> bool {
         == Some("1")
 }
 
-fn decode_chunked_body(body: &str) -> Option<String> {
-    let mut decoded = String::new();
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn decode_chunked_body_bytes(body: &[u8]) -> Option<Vec<u8>> {
+    let mut decoded = Vec::new();
     let mut remaining = body;
     loop {
-        let (size_line, rest) = remaining
-            .split_once("\r\n")
-            .or_else(|| remaining.split_once('\n'))?;
-        let size_token = size_line.split(';').next()?.trim();
+        let (size_line, rest) = if let Some(index) = find_subslice(remaining, b"\r\n") {
+            (&remaining[..index], &remaining[index + 2..])
+        } else {
+            let index = remaining.iter().position(|byte| *byte == b'\n')?;
+            (&remaining[..index], &remaining[index + 1..])
+        };
+        let size_text = std::str::from_utf8(size_line).ok()?;
+        let size_token = size_text.split(';').next()?.trim();
         let size = usize::from_str_radix(size_token, 16).ok()?;
         if size == 0 {
             return Some(decoded);
         }
-        let separator = if rest.len() > size && rest.as_bytes().get(size) == Some(&b'\r') {
+        let separator = if rest.len() > size && rest.get(size) == Some(&b'\r') {
             2
         } else {
             1
         };
-        if rest.len() < size.saturating_add(separator) {
+        let next_offset = size.checked_add(separator)?;
+        if rest.len() < next_offset {
             return None;
         }
-        decoded.push_str(&rest[..size]);
-        remaining = &rest[size + separator..];
+        decoded.extend_from_slice(&rest[..size]);
+        remaining = &rest[next_offset..];
     }
 }
 
 fn parse_http_response(response: &[u8]) -> Option<(u16, String)> {
-    let text = String::from_utf8_lossy(response);
-    let (headers, body) = if let Some(index) = text.find("\r\n\r\n") {
-        (&text[..index], &text[index + 4..])
+    let (header_bytes, body_bytes) = if let Some(index) = find_subslice(response, b"\r\n\r\n") {
+        (&response[..index], &response[index + 4..])
     } else {
-        let index = text.find("\n\n")?;
-        (&text[..index], &text[index + 2..])
+        let index = find_subslice(response, b"\n\n")?;
+        (&response[..index], &response[index + 2..])
     };
+    let headers = String::from_utf8_lossy(header_bytes);
     let status_line = headers.lines().next()?;
     let mut parts = status_line.split_whitespace();
     let _version = parts.next()?;
@@ -382,9 +396,10 @@ fn parse_http_response(response: &[u8]) -> Option<(u16, String)> {
         .to_ascii_lowercase()
         .contains("transfer-encoding: chunked");
     let body_text = if chunked {
-        decode_chunked_body(body).unwrap_or_default()
+        let decoded = decode_chunked_body_bytes(body_bytes).unwrap_or_default();
+        String::from_utf8_lossy(&decoded).into_owned()
     } else {
-        body.to_string()
+        String::from_utf8_lossy(body_bytes).into_owned()
     };
     Some((status, body_text.trim().to_string()))
 }
@@ -696,6 +711,21 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.0, 200);
         assert_eq!(parsed.1, "Microsoft Connect Test");
+    }
+
+    #[test]
+    fn parses_chunked_http_body_with_non_utf8_bytes_without_panicking() {
+        // Latin-1 portal login page (e.g. "Conexi\xF3n") + UTF-8 char split across chunks.
+        let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\nConexi".to_vec();
+        raw.extend_from_slice(&[0xF3, b'n']);
+        raw.extend_from_slice(b"\r\n1\r\n");
+        raw.push(0xC3);
+        raw.extend_from_slice(b"\r\n1\r\n");
+        raw.push(0xB1);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+        let parsed = parse_http_response(&raw).unwrap();
+        assert_eq!(parsed.0, 200);
+        assert!(parsed.1.ends_with('\u{00F1}'));
     }
 
     #[test]
