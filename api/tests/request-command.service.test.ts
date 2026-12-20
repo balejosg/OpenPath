@@ -207,6 +207,52 @@ void test('request-command approving permanent over a temporary rule makes it pe
   assert.equal(row.restoreDisabled, false);
 });
 
+void test('request-command temporary approval of an already allowed domain adds no temporary note', async () => {
+  const suffix = randomUUID().slice(0, 12);
+  const host = `already-allowed-${suffix}.example.test`;
+  const first = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'Permanent approval first',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(first.ok, true);
+  const permanent = await requestCommandService.approveRequest(
+    first.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: 'permanent' }
+  );
+  assert.equal(permanent.ok, true);
+
+  const second = await requestCommandService.createRequest({
+    domain: host,
+    reason: 'Temporary approval of an allowed domain',
+    requesterEmail: 'student@example.test',
+  });
+  assert.equal(second.ok, true);
+  const temporary = await requestCommandService.approveRequest(
+    second.data.id,
+    undefined,
+    adminUser,
+    { scope: 'host', unblock: false, duration: '1h' }
+  );
+  assert.equal(temporary.ok, true);
+  assert.equal(temporary.data.resolutionNote, `Already allowed by ${host}`);
+
+  const rows = await db
+    .select()
+    .from(whitelistRules)
+    .where(
+      and(
+        eq(whitelistRules.groupId, first.data.groupId),
+        eq(whitelistRules.type, 'whitelist'),
+        eq(whitelistRules.value, host)
+      )
+    );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.expiresAt, null);
+});
+
 void test('request-command rejects temporary unblock approvals and unavailable class duration', async () => {
   const suffix = randomUUID().slice(0, 12);
   const host = `reject-temp-${suffix}.example.test`;

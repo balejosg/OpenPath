@@ -143,7 +143,8 @@ export async function approveRequest(
       resolvedBy: user.name,
       targetGroup: resolvedTarget,
       ...(resolutionNote ? { resolutionNote } : {}),
-      ...(temporaryNote ? { temporaryNote } : {}),
+      // Nothing temporary is written when a permanent rule already covers it.
+      ...(temporaryNote && !allowedBy ? { temporaryNote } : {}),
       ...(blockedRules.length > 0 ? { removeBlockedRules: blockedRules } : {}),
       ...(allowedBy ? { skipRuleCreation: true } : {}),
     });

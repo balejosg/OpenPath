@@ -81,7 +81,9 @@ function evaluateCause(host: string, rules: GroupRules): RequestBlockCause {
 async function loadGroupRules(groupId: string): Promise<GroupRules> {
   const [blocked, allWhitelist] = await Promise.all([
     getRulesByGroup(groupId, 'blocked_subdomain', true),
-    getRulesByGroup(groupId, 'whitelist'),
+    // Only permanent rules count: a temporary approval can be replaced by a new
+    // one, and an expired one is no longer delivered even before the sweep.
+    getRulesByGroup(groupId, 'whitelist', undefined, { permanentOnly: true }),
   ]);
 
   const whitelist: Rule[] = [];

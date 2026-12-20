@@ -136,6 +136,34 @@ void describe('request block cause', () => {
     assert.equal(await findAllowingRule(GROUP_ID, 'example.org'), null);
   });
 
+  void test('temporary whitelist rules do not count as already allowed or disabled', async () => {
+    await db.insert(whitelistRules).values([
+      {
+        id: `${GROUP_ID}-temp-on`,
+        groupId: GROUP_ID,
+        type: 'whitelist',
+        value: 'temporary.example.org',
+        enabled: 1,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+      {
+        id: `${GROUP_ID}-temp-off`,
+        groupId: GROUP_ID,
+        type: 'whitelist',
+        value: 'paused.example.org',
+        enabled: 0,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    ]);
+
+    assert.deepEqual(await getRequestBlockCause(GROUP_ID, 'temporary.example.org'), {
+      kind: 'not_allowed',
+    });
+    assert.deepEqual(await getRequestBlockCause(GROUP_ID, 'paused.example.org'), {
+      kind: 'not_allowed',
+    });
+  });
+
   void test('reports not_allowed without rules', async () => {
     assert.deepEqual(await getRequestBlockCause(GROUP_ID, 'foo.example.com'), {
       kind: 'not_allowed',
