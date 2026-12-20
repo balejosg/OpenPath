@@ -4,7 +4,30 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
 
 import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
-import ClassroomAppsCard, { type ClassroomAppsClient } from '../ClassroomAppsCard';
+import ClassroomAppsCard, {
+  defaultClassroomAppsClient,
+  type ClassroomAppsClient,
+} from '../ClassroomAppsCard';
+
+const trpcMocks = vi.hoisted(() => ({
+  listApprovedApps: vi.fn(),
+  listAppRequests: vi.fn(),
+  approveAppRequest: vi.fn(),
+  rejectAppRequest: vi.fn(),
+  removeApprovedApp: vi.fn(),
+}));
+
+vi.mock('../../../lib/trpc', () => ({
+  trpc: {
+    classrooms: {
+      listApprovedApps: { query: trpcMocks.listApprovedApps },
+      listAppRequests: { query: trpcMocks.listAppRequests },
+      approveAppRequest: { mutate: trpcMocks.approveAppRequest },
+      rejectAppRequest: { mutate: trpcMocks.rejectAppRequest },
+      removeApprovedApp: { mutate: trpcMocks.removeApprovedApp },
+    },
+  },
+}));
 
 const PUBLISHER = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US';
 
@@ -206,5 +229,106 @@ describe('ClassroomAppsCard', () => {
     await waitFor(() =>
       expect(spies.removeApprovedApp).toHaveBeenCalledWith({ approvedAppId: 'app-1' })
     );
+  });
+
+  it('shows the load error when the lists cannot be read', async () => {
+    const { client, spies } = buildClient();
+    spies.listApprovedApps.mockRejectedValueOnce(new Error('network down'));
+    renderCard(client);
+
+    expect(await screen.findAllByText('Could not load applications')).toHaveLength(2);
+  });
+
+  it('keeps the dialog open with an error when the action fails', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    spies.approveAppRequest.mockRejectedValueOnce(new Error('conflict'));
+    renderCard(client);
+
+    const pending = await screen.findByTestId('pending-app-request');
+    await user.click(within(pending).getByRole('button', { name: /Approve/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Approve$/i }));
+
+    expect(
+      await within(dialog).findByText('Could not update the application. Try again.')
+    ).toBeInTheDocument();
+    expect(spies.listApprovedApps).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects without a note when the note is blank', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    renderCard(client);
+
+    const pending = await screen.findByTestId('pending-app-request');
+    await user.click(within(pending).getByRole('button', { name: /Reject/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Rejection note (optional)'), '   ');
+    await user.click(within(dialog).getByRole('button', { name: /Reject application/i }));
+
+    await waitFor(() =>
+      expect(spies.rejectAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' })
+    );
+  });
+
+  it('closes each dialog with Cancel or Escape without calling the action', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    renderCard(client);
+
+    const pending = await screen.findByTestId('pending-app-request');
+    const openAndClose = async (button: HTMLElement, close: 'cancel' | 'escape') => {
+      await user.click(button);
+      const dialog = await screen.findByRole('dialog');
+      if (close === 'cancel') {
+        await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      } else {
+        await user.keyboard('{Escape}');
+      }
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+
+    const approveButton = within(pending).getByRole('button', { name: /Approve/i });
+    const rejectButton = within(pending).getByRole('button', { name: /Reject/i });
+    const removeButton = screen.getByRole('button', { name: /Remove/i });
+    await openAndClose(approveButton, 'cancel');
+    await openAndClose(approveButton, 'escape');
+    await openAndClose(rejectButton, 'cancel');
+    await openAndClose(rejectButton, 'escape');
+    await openAndClose(removeButton, 'cancel');
+    await openAndClose(removeButton, 'escape');
+
+    expect(spies.approveAppRequest).not.toHaveBeenCalled();
+    expect(spies.rejectAppRequest).not.toHaveBeenCalled();
+    expect(spies.removeApprovedApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('defaultClassroomAppsClient', () => {
+  it('forwards every call to the classrooms tRPC procedures', async () => {
+    trpcMocks.listApprovedApps.mockResolvedValue([]);
+    trpcMocks.listAppRequests.mockResolvedValue([]);
+    trpcMocks.approveAppRequest.mockResolvedValue(buildApproved());
+    trpcMocks.rejectAppRequest.mockResolvedValue({ ok: true });
+    trpcMocks.removeApprovedApp.mockResolvedValue({ ok: true });
+
+    await defaultClassroomAppsClient.listApprovedApps({ classroomId: 'classroom-1' });
+    await defaultClassroomAppsClient.listAppRequests({
+      classroomId: 'classroom-1',
+      status: 'pending',
+    });
+    await defaultClassroomAppsClient.approveAppRequest({ requestId: 'req-1' });
+    await defaultClassroomAppsClient.rejectAppRequest({ requestId: 'req-1', note: 'no' });
+    await defaultClassroomAppsClient.removeApprovedApp({ approvedAppId: 'app-1' });
+
+    expect(trpcMocks.listApprovedApps).toHaveBeenCalledWith({ classroomId: 'classroom-1' });
+    expect(trpcMocks.listAppRequests).toHaveBeenCalledWith({
+      classroomId: 'classroom-1',
+      status: 'pending',
+    });
+    expect(trpcMocks.approveAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' });
+    expect(trpcMocks.rejectAppRequest).toHaveBeenCalledWith({ requestId: 'req-1', note: 'no' });
+    expect(trpcMocks.removeApprovedApp).toHaveBeenCalledWith({ approvedAppId: 'app-1' });
   });
 });
