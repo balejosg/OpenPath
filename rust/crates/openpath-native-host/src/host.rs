@@ -253,8 +253,10 @@ struct Host {
     dependency_ready_state: HashMap<String, bool>,
     stdin_stop_logged: bool,
     message_count: u64,
-    startup_ping_logged: bool,
-    startup_enqueue_logged: bool,
+    process_started: Instant,
+    startup_ping_ms: Option<u128>,
+    startup_first_enqueue_ms: Option<i64>,
+    startup_first_enqueue_at_ms: Option<u128>,
     startup_profile_written: bool,
     portal_probe_cache: HashMap<String, (Instant, String)>,
     #[cfg(test)]
@@ -264,6 +266,7 @@ struct Host {
 }
 
 pub fn run_native_host() -> i32 {
+    let process_started = Instant::now();
     let paths = HostPaths::discover();
     let logger = Logger::new(paths.log_path.clone());
     logger.write(&format!(
@@ -271,18 +274,6 @@ pub fn run_native_host() -> i32 {
         std::process::id(),
         paths.log_path.display()
     ));
-    logger.log_stage(
-        "startup-profile",
-        &[],
-        0,
-        &[
-            ("processToScriptMs".to_string(), "0".to_string()),
-            ("loadsMs".to_string(), String::new()),
-            ("pingMs".to_string(), "-1".to_string()),
-            ("firstEnqueueMs".to_string(), "-1".to_string()),
-            ("firstEnqueueAtMs".to_string(), "-1".to_string()),
-        ],
-    );
     let mut host = Host {
         paths,
         logger,
@@ -292,9 +283,11 @@ pub fn run_native_host() -> i32 {
         dependency_ready_state: HashMap::new(),
         stdin_stop_logged: false,
         message_count: 0,
-        startup_ping_logged: false,
-        startup_enqueue_logged: false,
-        startup_profile_written: true,
+        process_started,
+        startup_ping_ms: None,
+        startup_first_enqueue_ms: None,
+        startup_first_enqueue_at_ms: None,
+        startup_profile_written: false,
         portal_probe_cache: HashMap::new(),
         #[cfg(test)]
         portal_probe_override: None,
@@ -376,6 +369,7 @@ pub fn run_native_host() -> i32 {
             }
         }
     }
+    host.write_startup_profile();
     host.logger.write(&format!(
         "Native host process exiting pid={}",
         std::process::id()
@@ -425,24 +419,49 @@ impl Host {
         if self.startup_profile_written {
             return;
         }
-        if action == "ping" && !self.startup_ping_logged {
-            self.startup_ping_logged = true;
+        if action == "ping" && self.startup_ping_ms.is_none() {
+            self.startup_ping_ms = Some(self.process_started.elapsed().as_millis());
         }
         if matches!(
             action,
             "allow-local-runtime-dependency" | "allow-local-runtime-dependency-batch"
-        ) && !self.startup_enqueue_logged
+        ) && self.startup_first_enqueue_ms.is_none()
         {
-            self.startup_enqueue_logged = true;
-            self.logger
-                .log_stage("startup-profile-enqueue", &[], elapsed_ms, &[]);
+            self.startup_first_enqueue_ms = Some(elapsed_ms);
+            self.startup_first_enqueue_at_ms = Some(self.process_started.elapsed().as_millis());
         }
-        if self.startup_ping_logged
-            && (self.startup_enqueue_logged
-                || self.message_count >= LOG_MAX_MESSAGE_COUNT_PROFILE_TRIGGER)
-        {
-            self.startup_profile_written = true;
+        let milestones_closed = self.startup_first_enqueue_ms.is_some()
+            || self.message_count >= LOG_MAX_MESSAGE_COUNT_PROFILE_TRIGGER;
+        if self.startup_ping_ms.is_some() && milestones_closed {
+            self.write_startup_profile();
         }
+    }
+
+    fn write_startup_profile(&mut self) {
+        if self.startup_profile_written {
+            return;
+        }
+        self.startup_profile_written = true;
+        let ping_ms = self.startup_ping_ms.unwrap_or(0);
+        let first_enqueue_ms = self
+            .startup_first_enqueue_ms
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-1".to_string());
+        let first_enqueue_at_ms = self
+            .startup_first_enqueue_at_ms
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-1".to_string());
+        self.logger.log_stage(
+            "startup-profile",
+            &[],
+            0,
+            &[
+                ("processToScriptMs".to_string(), "0".to_string()),
+                ("pingMs".to_string(), ping_ms.to_string()),
+                ("firstEnqueueMs".to_string(), first_enqueue_ms),
+                ("firstEnqueueAtMs".to_string(), first_enqueue_at_ms),
+            ],
+        );
     }
 
     fn state(&self) -> Map<String, Value> {
@@ -3411,8 +3430,10 @@ mod tests {
             dependency_ready_state: HashMap::new(),
             stdin_stop_logged: false,
             message_count: 0,
-            startup_ping_logged: false,
-            startup_enqueue_logged: false,
+            process_started: Instant::now(),
+            startup_ping_ms: None,
+            startup_first_enqueue_ms: None,
+            startup_first_enqueue_at_ms: None,
             startup_profile_written: false,
             portal_probe_cache: HashMap::new(),
             portal_probe_override: None,

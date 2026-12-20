@@ -596,7 +596,28 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
 
     let log_after = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
     assert!(log_after.contains("Native host initialization completed pid="));
-    assert!(log_after.contains("stage=startup-profile"));
+    let profile_lines: Vec<&str> = log_after
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .any(|token| token == "stage=startup-profile")
+        })
+        .collect();
+    assert_eq!(
+        profile_lines.len(),
+        1,
+        "expected one startup-profile line: {profile_lines:?}"
+    );
+    let ping_field = profile_lines[0]
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("pingMs="))
+        .expect("startup profile records pingMs");
+    let ping_ms: i64 = ping_field.parse().expect("pingMs is an integer");
+    assert!(
+        ping_ms >= 0,
+        "unexpected startup profile: {}",
+        profile_lines[0]
+    );
     assert!(!log_after.contains("token=tok12345678"));
     assert!(!log_after.contains("/w/tok12345678/"));
 
@@ -928,6 +949,31 @@ fn malformed_json_recovers_but_framing_errors_close_with_literal_log_reason() {
     assert_eq!(host.close_and_wait(), Some(0));
     let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
     assert!(log.contains("Native host stdin read stopped: reason=stdin-eof"));
+}
+
+#[test]
+fn short_session_emits_one_startup_profile_before_exit() {
+    let fixture = build_fixture("short-session-profile", false, false);
+    let host = HostProcess::spawn(&fixture);
+    assert_eq!(host.close_and_wait(), Some(0));
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    let profile_lines: Vec<&str> = log
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .any(|token| token == "stage=startup-profile")
+        })
+        .collect();
+    assert_eq!(profile_lines.len(), 1, "{profile_lines:?}");
+    let ping_field = profile_lines[0]
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("pingMs="))
+        .unwrap();
+    let ping_ms: i64 = ping_field.parse().unwrap();
+    assert!(ping_ms >= 0, "{}", profile_lines[0]);
+    let profile_pos = log.find("stage=startup-profile ").unwrap();
+    let exiting_pos = log.find("Native host process exiting").unwrap();
+    assert!(profile_pos < exiting_pos);
 }
 
 #[test]
