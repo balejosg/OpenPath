@@ -6,11 +6,19 @@ inputs:
     description: 'Directory where OpenPath-NativeHost.exe and its metadata are deposited'
     required: false
     default: 'windows/native-host/prebuilt'
+  executable-artifact:
+    description: >-
+      Name of an artifact of this workflow run that holds OpenPath-NativeHost.exe built from the
+      same commit. When set, the action downloads it instead of compiling (self-hosted Windows
+      runners have no MSVC toolchain or Windows SDK) and writes the metadata from this checkout.
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
   steps:
     - name: Cache Cargo registry, binaries and target
+      if: inputs.executable-artifact == ''
       uses: actions/cache@v5
       with:
         path: |
@@ -24,6 +32,7 @@ runs:
           ${{ runner.os }}-cargo-windows-msvc-
 
     - name: Ensure Rust toolchain and Windows target
+      if: inputs.executable-artifact == ''
       shell: bash
       run: |
         set -euo pipefail
@@ -58,6 +67,7 @@ runs:
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
     - name: Build openpath-native-host (x86_64-pc-windows-msvc)
+      if: inputs.executable-artifact == ''
       shell: bash
       env:
         OUTPUT_DIR: ${{ inputs.output-dir }}
@@ -77,6 +87,23 @@ runs:
         mkdir -p "$OUTPUT_DIR"
         cp rust/target/x86_64-pc-windows-msvc/release/openpath-native-host.exe \
           "$OUTPUT_DIR/OpenPath-NativeHost.exe"
+
+    - name: Download prebuilt openpath-native-host executable
+      if: inputs.executable-artifact != ''
+      uses: actions/download-artifact@v7
+      with:
+        name: ${{ inputs.executable-artifact }}
+        path: ${{ inputs.output-dir }}
+
+    - name: Stage prebuilt metadata
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        set -euo pipefail
+        test -f "$OUTPUT_DIR/OpenPath-NativeHost.exe"
+        # The source hash is computed from this checkout, so a runner whose line endings differ
+        # from the runner that compiled the executable still gets metadata matching its sources.
         node <<'NODE'
         const { createHash } = require('node:crypto');
         const { readFileSync, writeFileSync } = require('node:fs');

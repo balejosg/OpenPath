@@ -148,13 +148,45 @@ jobs:
           bash tests/e2e/ci/run-linux-e2e.sh
 
   # ============================================
+  # Rust Windows native host, compiled once on a hosted runner: the self-hosted
+  # Windows runners have no MSVC toolchain or Windows SDK.
+  # ============================================
+  build-rust-windows-native-host:
+    name: Build Rust Windows Native Host
+    runs-on: windows-2025
+    timeout-minutes: 30
+    needs: detect-relevant-changes
+    if: >-
+      needs.detect-relevant-changes.outputs.windows_e2e == 'true' ||
+      needs.detect-relevant-changes.outputs.windows_student_policy == 'true' ||
+      needs.detect-relevant-changes.outputs.windows_captive_portal == 'true' ||
+      needs.detect-relevant-changes.outputs.windows_contract_scenarios == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
+      - name: Upload Rust native host executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-windows-native-host-exe
+          path: windows/native-host/prebuilt/OpenPath-NativeHost.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  # ============================================
   # Windows E2E Tests
   # ============================================
   windows-e2e:
     name: Windows E2E
     runs-on: [self-hosted, Windows, X64, proxmox, openpath]
     timeout-minutes: 25
-    needs: detect-relevant-changes
+    needs: [detect-relevant-changes, build-rust-windows-native-host]
     if: needs.detect-relevant-changes.outputs.windows_e2e == 'true'
 
     steps:
@@ -174,8 +206,10 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
 
-      - name: Build Rust native host (Windows msvc)
+      - name: Stage Rust native host (Windows msvc) built on a hosted runner
         uses: ./.github/actions/build-rust-windows
+        with:
+          executable-artifact: rust-windows-native-host-exe
 
       - name: Run Windows E2E
         shell: pwsh
@@ -287,7 +321,7 @@ jobs:
     # reports no packages and cannot satisfy it. Run on a full Windows client.
     runs-on: [self-hosted, Windows, X64, full-windows]
     timeout-minutes: 70
-    needs: detect-relevant-changes
+    needs: [detect-relevant-changes, build-rust-windows-native-host]
     if: needs.detect-relevant-changes.outputs.windows_student_policy == 'true'
     # The removed workflow-level e2e-tests-${{ github.ref }} group from
     # 3221d097 queued change detection and Linux lanes behind an earlier
@@ -338,8 +372,10 @@ jobs:
 
       # The payload hash used to restore or sign the release artifacts is
       # computed over the built extension, so build it first.
-      - name: Build Rust native host (Windows msvc)
+      - name: Stage Rust native host (Windows msvc) built on a hosted runner
         uses: ./.github/actions/build-rust-windows
+        with:
+          executable-artifact: rust-windows-native-host-exe
 
       - name: Build Firefox extension payload
         uses: ./.github/actions/build-workspaces
@@ -446,7 +482,7 @@ jobs:
     name: Windows Captive Portal Navigation
     runs-on: [self-hosted, Windows, X64, proxmox, openpath]
     timeout-minutes: 45
-    needs: detect-relevant-changes
+    needs: [detect-relevant-changes, build-rust-windows-native-host]
     if: needs.detect-relevant-changes.outputs.windows_captive_portal == 'true'
 
     steps:
@@ -466,8 +502,10 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
 
-      - name: Build Rust native host (Windows msvc)
+      - name: Stage Rust native host (Windows msvc) built on a hosted runner
         uses: ./.github/actions/build-rust-windows
+        with:
+          executable-artifact: rust-windows-native-host-exe
 
       - name: Run Windows captive portal navigation diagnostic
         shell: pwsh
@@ -503,7 +541,7 @@ jobs:
     name: Windows Contract Scenarios (lab)
     runs-on: [self-hosted, Windows, X64, proxmox, openpath]
     timeout-minutes: 30
-    needs: detect-relevant-changes
+    needs: [detect-relevant-changes, build-rust-windows-native-host]
     if: needs.detect-relevant-changes.outputs.windows_contract_scenarios == 'true'
 
     steps:
@@ -523,8 +561,10 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
 
-      - name: Build Rust native host (Windows msvc)
+      - name: Stage Rust native host (Windows msvc) built on a hosted runner
         uses: ./.github/actions/build-rust-windows
+        with:
+          executable-artifact: rust-windows-native-host-exe
 
       - name: Run Windows contract scenarios (real firewall)
         shell: pwsh
@@ -564,6 +604,7 @@ jobs:
     needs:
       [
         detect-relevant-changes,
+        build-rust-windows-native-host,
         linux-e2e,
         windows-e2e,
         linux-student-policy,
@@ -592,6 +633,14 @@ jobs:
             echo "❌ Detect Relevant Changes: ${{ needs.detect-relevant-changes.result }}"
           else
             echo "✅ Detect Relevant Changes: PASSED"
+          fi
+
+          if [[ "${{ needs.build-rust-windows-native-host.result }}" == "success" ]]; then
+            echo "✅ Rust Windows Native Host: BUILT"
+          elif [[ "${{ needs.build-rust-windows-native-host.result }}" == "skipped" ]]; then
+            echo "⏭️ Rust Windows Native Host: SKIPPED"
+          else
+            echo "❌ Rust Windows Native Host: ${{ needs.build-rust-windows-native-host.result }}"
           fi
 
           if [[ "${{ needs.linux-e2e.result }}" == "success" ]]; then
@@ -652,6 +701,8 @@ jobs:
 
           if [[ "${{ needs.detect-relevant-changes.result }}" == "failure" ]] || \
              [[ "${{ needs.detect-relevant-changes.result }}" == "cancelled" ]] || \
+             [[ "${{ needs.build-rust-windows-native-host.result }}" == "failure" ]] || \
+             [[ "${{ needs.build-rust-windows-native-host.result }}" == "cancelled" ]] || \
              [[ "${{ needs.linux-e2e.result }}" == "failure" ]] || \
              [[ "${{ needs.linux-e2e.result }}" == "cancelled" ]] || \
              [[ "${{ needs.linux-student-policy.result }}" == "failure" ]] || \

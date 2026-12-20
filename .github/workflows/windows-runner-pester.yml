@@ -72,11 +72,37 @@ jobs:
             --output "$GITHUB_OUTPUT" \
             --summary "$GITHUB_STEP_SUMMARY"
 
+  # Rust Windows native host, compiled once on a hosted runner: the self-hosted
+  # Windows runners have no MSVC toolchain or Windows SDK.
+  build-rust-windows-native-host:
+    name: Build Rust Windows Native Host
+    runs-on: windows-2025
+    timeout-minutes: 30
+    needs: detect-relevant-changes
+    if: needs.detect-relevant-changes.outputs.windows_bound == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
+      - name: Upload Rust native host executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-windows-native-host-exe
+          path: windows/native-host/prebuilt/OpenPath-NativeHost.exe
+          if-no-files-found: error
+          retention-days: 3
+
   test-windows:
     name: Windows Agent Tests (Pester, shard ${{ matrix.shard }}/6)
     runs-on: [self-hosted, Windows, X64, proxmox, openpath]
     timeout-minutes: 60
-    needs: detect-relevant-changes
+    needs: [detect-relevant-changes, build-rust-windows-native-host]
     if: needs.detect-relevant-changes.outputs.windows_bound == 'true'
     strategy:
       fail-fast: false
@@ -103,8 +129,10 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
 
-      - name: Build Rust native host (Windows msvc)
+      - name: Stage Rust native host (Windows msvc) built on a hosted runner
         uses: ./.github/actions/build-rust-windows
+        with:
+          executable-artifact: rust-windows-native-host-exe
 
       - name: Run Windows Unit Tests
         # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file

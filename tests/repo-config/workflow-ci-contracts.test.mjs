@@ -685,8 +685,31 @@ test('required Windows CI runs Pester in an untracked child host without success
   const ciUploadSteps = getAllSteps(ciWorkflow).filter(
     (step) => step?.uses === 'actions/upload-artifact@v7'
   );
-  const runnerUploadSteps = getAllSteps(runnerPesterWorkflow).filter(
+  const runnerPesterJob = getJob(runnerPesterWorkflow, 'test-windows', 'windows-runner-pester.yml');
+  const runnerUploadSteps = getSteps(runnerPesterJob).filter(
     (step) => step?.uses === 'actions/upload-artifact@v7'
+  );
+  // The self-hosted Windows runners have no MSVC toolchain or Windows SDK: a hosted job
+  // compiles the Rust native host once and the self-hosted shards only stage that executable.
+  const runnerNativeHostJob = getJob(
+    runnerPesterWorkflow,
+    'build-rust-windows-native-host',
+    'windows-runner-pester.yml'
+  );
+  assert.deepEqual(getRunsOn(runnerNativeHostJob), ['windows-2025']);
+  const nativeHostUploadSteps = getSteps(runnerNativeHostJob).filter(
+    (step) => step?.uses === 'actions/upload-artifact@v7'
+  );
+  assert.equal(nativeHostUploadSteps.length, 1, 'the hosted job uploads only the native host');
+  assert.equal(nativeHostUploadSteps[0].with?.name, 'rust-windows-native-host-exe');
+  assert.ok(getJobNeeds(runnerPesterJob).includes('build-rust-windows-native-host'));
+  const runnerStageStep = getSteps(runnerPesterJob).find(
+    (step) => step?.uses === './.github/actions/build-rust-windows'
+  );
+  assert.equal(
+    runnerStageStep?.with?.['executable-artifact'],
+    'rust-windows-native-host-exe',
+    'self-hosted Pester shards must stage the hosted build instead of compiling'
   );
   assert.equal(
     ciUploadSteps.length,
