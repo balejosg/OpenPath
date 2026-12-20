@@ -929,6 +929,23 @@ test('release-scripts reuses verified ancestor artifacts fail-closed without ski
     'Create and push tag',
     'reused assets should be materialized before the immutable tag is created'
   );
+  const buildWorkspacesStep = requireStep(
+    releaseJob,
+    'Build Firefox Extension',
+    'release must build @openpath/shared before recreating the reused personalized installer'
+  );
+  assert.equal(buildWorkspacesStep.uses, './.github/actions/build-workspaces');
+  assert.equal(
+    String(buildWorkspacesStep.with?.['build-shared']),
+    'true',
+    'create-personalized-test-installer imports @openpath/shared/windows-offline-installer on the reuse path'
+  );
+  assertStepOrder(
+    releaseJob,
+    'Build Firefox Extension',
+    'Recreate the personalized installer from the reused verified template',
+    '@openpath/shared must be built before recreating the reused personalized installer'
+  );
   const recreateStep = requireStep(
     releaseJob,
     'Recreate the personalized installer from the reused verified template',

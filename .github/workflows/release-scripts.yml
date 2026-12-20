@@ -638,7 +638,7 @@ jobs:
       - name: Build Firefox Extension
         uses: ./.github/actions/build-workspaces
         with:
-          build-shared: 'false'
+          build-shared: 'true'
           build-api: 'false'
           build-extension: 'true'
 
