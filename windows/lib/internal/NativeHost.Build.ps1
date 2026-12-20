@@ -1191,9 +1191,25 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         }
         $result.SourceSha256 = $sourceHash
 
+        # Unified Rust prebuilt channel: anchored on the payload manifest offline
+        # or on its prebuilt metadata in scripts zip/self-update layouts. It is
+        # resolved first so its source hash also pins the signed channel: a
+        # signed executable built from an older source must not win over the
+        # current Rust prebuilt when no payload manifest supplies a source hash.
+        $rustCandidate = Find-OpenPathNativeHostRustPrebuiltCandidate -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot -SourceSha256 $sourceHash -PayloadManifestPath $PayloadManifestPath
+        $rustUsable = ($rustCandidate.Found -and $rustCandidate.Reason -eq 'rust-prebuilt-candidate-found')
+        if ($rustCandidate.Found) {
+            $result.RustPrebuiltCandidatePath = $rustCandidate.ExecutablePath
+            if (-not $rustUsable) { $result.RustPrebuiltRejectedReason = $rustCandidate.Reason }
+        }
+
         # Phase 8: a valid signed executable for the current source is preferred
         # over compiling; a rejected candidate is recorded and never executed.
-        $signedCandidate = Find-OpenPathNativeHostSignedCandidate -OpenPathRoot $OpenPathRoot -SourceSha256 $sourceHash -PayloadManifestPath $PayloadManifestPath
+        $signedSourceHash = $sourceHash
+        if (-not $signedSourceHash -and $rustCandidate.Found -and $rustCandidate.SourceSha256) {
+            $signedSourceHash = [string]$rustCandidate.SourceSha256
+        }
+        $signedCandidate = Find-OpenPathNativeHostSignedCandidate -OpenPathRoot $OpenPathRoot -SourceSha256 $signedSourceHash -PayloadManifestPath $PayloadManifestPath
         $signedVerification = $null
         if ($signedCandidate.Found -and $signedCandidate.Reason -eq 'signed-candidate-found') {
             $signedVerification = Test-OpenPathNativeHostSignedExecutable -ExecutablePath $signedCandidate.ExecutablePath -ExpectedSha256 $signedCandidate.ExpectedSha256 -Pin $SignaturePin -SignatureReader $SignatureReader
@@ -1205,16 +1221,6 @@ function Build-OpenPathFirefoxNativeHostExecutable {
             $result.SignatureRejectedReason = $signedCandidate.Reason
         }
         $signedUsable = ($signedVerification -and $signedVerification.Valid)
-
-        # Unified Rust prebuilt channel: verified before any fallback. It is
-        # anchored on the payload manifest offline or on its prebuilt metadata
-        # in scripts zip/self-update layouts.
-        $rustCandidate = Find-OpenPathNativeHostRustPrebuiltCandidate -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot -SourceSha256 $sourceHash -PayloadManifestPath $PayloadManifestPath
-        $rustUsable = ($rustCandidate.Found -and $rustCandidate.Reason -eq 'rust-prebuilt-candidate-found')
-        if ($rustCandidate.Found) {
-            $result.RustPrebuiltCandidatePath = $rustCandidate.ExecutablePath
-            if (-not $rustUsable) { $result.RustPrebuiltRejectedReason = $rustCandidate.Reason }
-        }
         $effectiveSourceHash = $sourceHash
         if (-not $effectiveSourceHash -and $rustUsable -and $rustCandidate.SourceSha256) { $effectiveSourceHash = [string]$rustCandidate.SourceSha256 }
         if (-not $effectiveSourceHash -and $signedUsable -and $signedCandidate.SourceSha256) { $effectiveSourceHash = [string]$signedCandidate.SourceSha256 }

@@ -245,6 +245,46 @@ Describe 'Native host payload anchor after verified self-update' {
         (Get-Content -LiteralPath $payloadManifestPath -Raw).TrimEnd() | Should -Be $originalManifest.TrimEnd()
     }
 
+    It 'Prefers the newer Rust prebuilt over a signed candidate from an older source without a payload manifest' {
+        $root = New-TestRoot -Label 'signed-older-source'
+        $rustSource = 'b' * 64
+        Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha $rustSource -Version '2.0.0' | Out-Null
+        $signedRoot = Join-Path $root 'native-host\signed'
+        New-Item -ItemType Directory -Path $signedRoot -Force | Out-Null
+        $signedExe = Join-Path $signedRoot 'OpenPath-NativeHost.exe'
+        [IO.File]::WriteAllText($signedExe, 'MZ-signed-old-source', [Text.UTF8Encoding]::new($false))
+        @{
+            sourceSha256     = 'a' * 64
+            executableSha256 = Get-TestOpenPathSha256 -Path $signedExe
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $signedRoot 'OpenPath-NativeHost.signing.json') -Encoding UTF8
+
+        $nativeRoot = Join-Path $root 'browser-extension\firefox\native'
+        New-Item -ItemType Directory -Path $nativeRoot -Force | Out-Null
+        $healthy = New-TestHealthyProcess
+        $pin = [pscustomobject]@{ Subject = 'CN=SignPath Foundation'; Issuer = 'CN=SignPath Issuing CA'; Description = 'OpenPath native host' }
+        $signatureReader = {
+            param($path)
+            [pscustomobject]@{
+                Status        = 'Valid'
+                StatusMessage = 'ok'
+                Subject       = 'CN=SignPath Foundation'
+                Issuer        = 'CN=SignPath Issuing CA'
+                Thumbprint    = 'ABCDEF'
+                Timestamped   = $true
+                Description   = 'OpenPath native host'
+            }
+        }
+        $build = Build-OpenPathFirefoxNativeHostExecutable `
+            -NativeRoot $nativeRoot -OpenPathRoot $root `
+            -SignaturePin $pin -SignatureReader $signatureReader -ProcessInvoker $healthy.Process
+        $build.Status | Should -Be 'Built'
+        $build.HostSource | Should -Be 'rust-prebuilt'
+        $build.SignatureRejectedReason | Should -Be 'signed-candidate-source-mismatch'
+        $manifest = Get-Content -LiteralPath (Join-Path $nativeRoot 'OpenPath-NativeHost.manifest.json') -Raw | ConvertFrom-Json
+        $manifest.sourceSha256 | Should -Be $rustSource
+        $manifest.prebuiltVersion | Should -Be '2.0.0'
+    }
+
     It 'Runs the anchor refresh after target hash verification during self-update finalization' {
         $content = Get-Content -LiteralPath $script:UpdateSourcePath -Raw
         $finalizationStart = $content.IndexOf('function Complete-OpenPathAgentUpdateFinalization')
