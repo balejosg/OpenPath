@@ -9,6 +9,14 @@ use proptest::prelude::*;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+fn diagnostic_key_strategy() -> impl Strategy<Value = String> {
+    prop_oneof![
+        proptest::sample::select(EXTENSION_DIAGNOSTIC_ALLOWED_FIELDS.to_vec())
+            .prop_map(String::from),
+        "[A-Za-z0-9_-]{1,40}".prop_map(String::from),
+    ]
+}
+
 proptest! {
     #[test]
     fn whitelist_parser_never_panics_on_arbitrary_text(text in ".*") {
@@ -34,14 +42,20 @@ proptest! {
 
     #[test]
     fn diagnostic_sanitizer_only_leaks_allowlisted_fields(
-        key in "[A-Za-z0-9_-]{1,40}",
+        key in diagnostic_key_strategy(),
         value in ".{0,200}",
     ) {
         let mut map = serde_json::Map::new();
-        map.insert(key, Value::String(value));
+        map.insert(key.clone(), Value::String(value.clone()));
         let event = Value::Object(map);
         let sanitized = sanitize_extension_diagnostic_event(&event);
         let allowed: HashSet<&str> = EXTENSION_DIAGNOSTIC_ALLOWED_FIELDS.iter().copied().collect();
+        if allowed.contains(key.as_str())
+            && !value.trim().is_empty()
+            && !value.contains("://")
+        {
+            prop_assert!(sanitized.contains_key(&key));
+        }
         for field in sanitized.keys() {
             prop_assert!(allowed.contains(field.as_str()));
             if let Some(text) = sanitized.get(field).and_then(Value::as_str) {

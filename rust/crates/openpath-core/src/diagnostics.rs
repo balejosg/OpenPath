@@ -30,21 +30,7 @@ pub const EXTENSION_DIAGNOSTIC_RATE_WINDOW_SECONDS: i64 = 60;
 pub const EXTENSION_DIAGNOSTIC_MAX_TEXT_CHARS: usize = 120;
 
 pub fn is_url_like(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
-        return false;
-    }
-    let mut index = 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'+' | b'.' | b'-' => index += 1,
-            b':' => {
-                return bytes.get(index + 1) == Some(&b'/') && bytes.get(index + 2) == Some(&b'/');
-            }
-            _ => return false,
-        }
-    }
-    false
+    text.contains("://")
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -237,6 +223,14 @@ mod tests {
             "host": "https://example.invalid/x"
         }));
         assert!(!dropped_url.contains_key("host"));
+    }
+
+    #[test]
+    fn url_detection_catches_embedded_schemes() {
+        assert!(is_url_like("https://example.invalid/x"));
+        assert!(is_url_like("redirect https://secret.example/path"));
+        assert!(!is_url_like("plain text"));
+        assert!(!is_url_like(""));
     }
 
     #[test]
