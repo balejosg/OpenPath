@@ -13,7 +13,11 @@ import {
   signedAssetNames,
   validateSigningMetadata,
 } from '../scripts/fetch-native-host-signed-artifact.mjs';
-import { resolveNativeHostSigning } from '../scripts/build-payload-manifest.mjs';
+import {
+  resolveNativeHostPrebuilt,
+  resolveNativeHostSigning,
+} from '../scripts/build-payload-manifest.mjs';
+import { computeNativeHostSourceSha256 } from '../scripts/native-host-source-hash.mjs';
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -22,25 +26,36 @@ function sha256(bytes) {
 function withRepo(run) {
   const root = mkdtempSync(path.join(tmpdir(), 'openpath-native-host-signed-'));
   mkdirSync(path.join(root, 'windows', 'native-host'), { recursive: true });
-  const sourcePath = path.join(root, 'windows', 'native-host', 'OpenPathNativeHost.cs');
-  writeFileSync(sourcePath, '// native host source\n');
+  mkdirSync(path.join(root, 'rust', 'crates', 'openpath-core', 'src'), { recursive: true });
+  mkdirSync(path.join(root, 'rust', 'crates', 'openpath-native-host', 'src'), { recursive: true });
+  writeFileSync(path.join(root, 'VERSION'), '4.2.1\n');
+  writeFileSync(path.join(root, 'rust', 'Cargo.toml'), '[workspace]\n');
+  writeFileSync(path.join(root, 'rust', 'Cargo.lock'), 'version = 4\n');
+  writeFileSync(
+    path.join(root, 'rust', 'crates', 'openpath-core', 'src', 'lib.rs'),
+    'pub fn core() {}\n'
+  );
+  writeFileSync(
+    path.join(root, 'rust', 'crates', 'openpath-native-host', 'src', 'main.rs'),
+    'fn main() {}\n'
+  );
   try {
-    run({ root, sourcePath });
+    run({ root });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
 test('names the signed assets by source hash and validates a consistent pair', () => {
-  withRepo(({ sourcePath }) => {
-    const sourceSha256 = sha256File(sourcePath);
+  withRepo(({ root }) => {
+    const sourceSha256 = computeNativeHostSourceSha256(root);
     const assets = signedAssetNames(sourceSha256);
     assert.equal(assets.executable, `OpenPath-NativeHost-${sourceSha256}.exe`);
     assert.equal(assets.metadata, `OpenPath-NativeHost-${sourceSha256}.signing.json`);
 
     const executableBytes = Buffer.from('signed-exe');
-    const executablePath = path.join(path.dirname(sourcePath), 'signed-test.exe');
-    const metadataPath = path.join(path.dirname(sourcePath), 'signed-test.json');
+    const executablePath = path.join(path.join(root, 'windows', 'native-host'), 'signed-test.exe');
+    const metadataPath = path.join(path.join(root, 'windows', 'native-host'), 'signed-test.json');
     writeFileSync(executablePath, executableBytes);
     writeFileSync(
       metadataPath,
@@ -60,7 +75,7 @@ test('names the signed assets by source hash and validates a consistent pair', (
 });
 
 test('fetchSignedNativeHost is a no-op when the release or the hash assets are missing', () => {
-  withRepo(({ root, sourcePath }) => {
+  withRepo(({ root }) => {
     const missingRelease = fetchSignedNativeHost({
       repoRoot: root,
       runGh: () => {
@@ -69,7 +84,7 @@ test('fetchSignedNativeHost is a no-op when the release or the hash assets are m
       log: () => {},
     });
     assert.equal(missingRelease.signed, false);
-    assert.equal(missingRelease.sourceSha256, sha256File(sourcePath));
+    assert.equal(missingRelease.sourceSha256, computeNativeHostSourceSha256(root));
 
     const missingAssets = fetchSignedNativeHost({
       repoRoot: root,
@@ -82,8 +97,8 @@ test('fetchSignedNativeHost is a no-op when the release or the hash assets are m
 });
 
 test('fetchSignedNativeHost stages a validated pair into windows/native-host/signed', () => {
-  withRepo(({ root, sourcePath }) => {
-    const sourceSha256 = sha256File(sourcePath);
+  withRepo(({ root }) => {
+    const sourceSha256 = computeNativeHostSourceSha256(root);
     const assets = signedAssetNames(sourceSha256);
     const executableBytes = Buffer.from('signed-exe-bytes');
     const metadata = {
@@ -122,8 +137,8 @@ test('fetchSignedNativeHost stages a validated pair into windows/native-host/sig
 });
 
 test('fetchSignedNativeHost rejects a tampered pair instead of staging it', () => {
-  withRepo(({ root, sourcePath }) => {
-    const sourceSha256 = sha256File(sourcePath);
+  withRepo(({ root }) => {
+    const sourceSha256 = computeNativeHostSourceSha256(root);
     const assets = signedAssetNames(sourceSha256);
     const runGh = (args) => {
       if (args[0] === 'api') {
@@ -147,8 +162,8 @@ test('fetchSignedNativeHost rejects a tampered pair instead of staging it', () =
 });
 
 test('resolveNativeHostSigning reports nativeHostSigned for a consistent staged pair', () => {
-  withRepo(({ root, sourcePath }) => {
-    const sourceSha256 = sha256File(sourcePath);
+  withRepo(({ root }) => {
+    const sourceSha256 = computeNativeHostSourceSha256(root);
     const signedRoot = path.join(root, 'windows', 'native-host', 'signed');
     mkdirSync(signedRoot, { recursive: true });
 
@@ -182,5 +197,61 @@ test('resolveNativeHostSigning reports nativeHostSigned for a consistent staged 
     const mismatched = resolveNativeHostSigning(root);
     assert.equal(mismatched.nativeHostSigned, false);
     assert.match(mismatched.error, /was built from other/);
+  });
+});
+
+test('resolveNativeHostPrebuilt validates the Rust prebuilt pair and fails closed on mismatches', () => {
+  withRepo(({ root }) => {
+    const sourceSha256 = computeNativeHostSourceSha256(root);
+    const prebuiltRoot = path.join(root, 'windows', 'native-host', 'prebuilt');
+    mkdirSync(prebuiltRoot, { recursive: true });
+
+    assert.deepEqual(resolveNativeHostPrebuilt(root), {
+      nativeHostPrebuilt: false,
+      nativeHostPrebuiltSourceSha256: '',
+    });
+
+    const executableBytes = Buffer.from('rust-prebuilt-exe');
+    const executablePath = path.join(prebuiltRoot, 'OpenPath-NativeHost.exe');
+    const metadataPath = path.join(prebuiltRoot, 'OpenPath-NativeHost.prebuilt.json');
+    writeFileSync(executablePath, executableBytes);
+    writeFileSync(
+      metadataPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        sourceSha256,
+        executableSha256: sha256(executableBytes),
+        version: '4.2.1',
+      })
+    );
+    const valid = resolveNativeHostPrebuilt(root);
+    assert.equal(valid.nativeHostPrebuilt, true);
+    assert.equal(valid.nativeHostPrebuiltSourceSha256, sourceSha256);
+    assert.equal(valid.nativeHostPrebuiltExecutableSha256, sha256(executableBytes));
+    assert.equal(valid.nativeHostPrebuiltVersion, '4.2.1');
+
+    writeFileSync(executablePath, Buffer.from('tampered-prebuilt-exe'));
+    const hashMismatch = resolveNativeHostPrebuilt(root);
+    assert.equal(hashMismatch.nativeHostPrebuilt, false);
+    assert.match(hashMismatch.error, /does not match its metadata/);
+
+    writeFileSync(executablePath, executableBytes);
+    writeFileSync(
+      metadataPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        sourceSha256: 'other-source',
+        executableSha256: sha256(executableBytes),
+        version: '4.2.1',
+      })
+    );
+    const sourceMismatch = resolveNativeHostPrebuilt(root);
+    assert.equal(sourceMismatch.nativeHostPrebuilt, false);
+    assert.match(sourceMismatch.error, /does not match current source/);
+
+    rmSync(metadataPath);
+    const incomplete = resolveNativeHostPrebuilt(root);
+    assert.equal(incomplete.nativeHostPrebuilt, false);
+    assert.match(incomplete.error, /staged together/);
   });
 });

@@ -3472,15 +3472,23 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
             $script:ReconNative = Join-Path $script:ReconRoot 'browser-extension\firefox\native'
             New-Item -ItemType Directory -Path $script:ReconNative -Force | Out-Null
             $script:ReconManifest = Join-Path $script:ReconNative 'whitelist_native_host.json'
-            $script:ReconSource = Join-Path $script:ReconRoot 'native-host\OpenPathNativeHost.cs'
-            New-Item -ItemType Directory -Path (Split-Path $script:ReconSource -Parent) -Force | Out-Null
-            Set-Content -LiteralPath $script:ReconSource -Value '// fixture source' -Encoding ASCII
+            $script:ReconPrebuiltRoot = Join-Path $script:ReconRoot 'native-host\prebuilt'
+            New-Item -ItemType Directory -Path $script:ReconPrebuiltRoot -Force | Out-Null
+            $script:ReconPrebuiltExecutable = Join-Path $script:ReconPrebuiltRoot 'OpenPath-NativeHost.exe'
+            Set-Content -LiteralPath $script:ReconPrebuiltExecutable -Value 'MZ-prebuilt-executable' -Encoding ASCII
+            $prebuiltSha = (Get-FileHash -LiteralPath $script:ReconPrebuiltExecutable -Algorithm SHA256).Hash.ToLowerInvariant()
+            [ordered]@{
+                schemaVersion    = 1
+                sourceSha256     = ('a' * 64)
+                executableSha256 = $prebuiltSha
+                version          = '9.9.9'
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:ReconPrebuiltRoot 'OpenPath-NativeHost.prebuilt.json') -Encoding UTF8
             $compileTracker = [pscustomobject]@{ Calls = 0 }
             $script:ReconCompileTracker = $compileTracker
             $script:ReconGoodCompiler = {
                 param($sourcePath, $outputPath)
                 $compileTracker.Calls = $compileTracker.Calls + 1
-                Set-Content -LiteralPath $outputPath -Value 'MZ-fake-executable' -Encoding ASCII
+                Set-Content -LiteralPath $outputPath -Value 'MZ-compiled-must-not-run' -Encoding ASCII
                 [pscustomobject]@{ ExitCode = 0; Output = '' }
             }.GetNewClosure()
             $script:ReconHealthyProcess = {
@@ -3514,6 +3522,8 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
                 -ProcessInvoker $script:ReconHealthyProcess
 
             $result.Status | Should -Be 'Built'
+            $result.HostSource | Should -Be 'rust-prebuilt'
+            $script:ReconCompileTracker.Calls | Should -Be 0
             $manifest = Get-Content -LiteralPath $script:ReconManifest -Raw | ConvertFrom-Json
             $manifest.path | Should -Be (Join-Path $script:ReconNative 'OpenPath-NativeHost.exe')
             (Test-Path -LiteralPath (Join-Path $script:ReconNative 'fallback-state.json')) | Should -BeFalse
@@ -3549,7 +3559,7 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
 
             $second.Status | Should -Be 'BuildSkipped'
             (Get-Item -LiteralPath $script:ReconManifest).LastWriteTimeUtc | Should -Be $mtime
-            $script:ReconCompileTracker.Calls | Should -Be 1
+            $script:ReconCompileTracker.Calls | Should -Be 0
         }
 
         It "Falls back to the cmd wrapper when the executable disappeared" {
@@ -3654,7 +3664,7 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
             }
         }
 
-        It "Compiles the registration through the shared lock when it is free" {
+        It "Stages the prebuilt registration through the shared lock when it is free" {
             $result = Invoke-OpenPathFirefoxNativeHostRegistrationBuild `
                 -NativeRoot $script:ReconNative `
                 -OpenPathRoot $script:ReconRoot `
@@ -3662,7 +3672,8 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
                 -ProcessInvoker $script:ReconHealthyProcess
 
             $result.Status | Should -Be 'Built'
-            $script:ReconCompileTracker.Calls | Should -Be 1
+            $result.HostSource | Should -Be 'rust-prebuilt'
+            $script:ReconCompileTracker.Calls | Should -Be 0
         }
     }
 }

@@ -1280,14 +1280,15 @@ catch { }
 $firefoxNativeHostArtifacts = @(
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.ps1",
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.cmd",
-    # Phase 5: compiled host, its build source and the build manifest/diagnostics.
+    # Compiled host and the build manifest/diagnostics.
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.exe",
-    "$OpenPathRoot\browser-extension\firefox\native\OpenPathNativeHost.cs",
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.manifest.json",
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.build.json",
-    # Phase 8: staged prebuilt signed host (the recursive native-host removal
-    # below covers them too; kept explicit so a layout change cannot leave a
-    # stale signed binary behind).
+    # Staged prebuilt channels: Rust prebuilt and signed host (the recursive
+    # native-host removal below covers them too; kept explicit so a layout
+    # change cannot leave a stale binary behind).
+    "$OpenPathRoot\native-host\prebuilt\OpenPath-NativeHost.exe",
+    "$OpenPathRoot\native-host\prebuilt\OpenPath-NativeHost.prebuilt.json",
     "$OpenPathRoot\native-host\signed\OpenPath-NativeHost.exe",
     "$OpenPathRoot\native-host\signed\OpenPath-NativeHost.signing.json",
     "$OpenPathRoot\browser-extension\firefox\native\NativeHost.State.ps1",

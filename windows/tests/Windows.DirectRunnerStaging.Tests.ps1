@@ -52,6 +52,8 @@ function Register-OpenPathTask { param([string]$OpenPathRoot) $global:OpenPathFa
 function Get-OpenPathNativeHostArtifactNames { return @() }
 '@
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/scripts/Recover-CaptivePortal.ps1')
+        Write-FakeFile (Join-Path $script:FakeRepo 'windows/native-host/prebuilt/OpenPath-NativeHost.exe') 'MZ-prebuilt'
+        Write-FakeFile (Join-Path $script:FakeRepo 'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json') '{"schemaVersion":1}'
     }
 
     AfterEach {
@@ -68,6 +70,13 @@ function Get-OpenPathNativeHostArtifactNames { return @() }
         $global:OpenPathFakeRunner.Calls | Should -Contain 'install'
         $global:OpenPathFakeRunner.Calls.IndexOf('install') |
             Should -BeLessThan $global:OpenPathFakeRunner.Calls.IndexOf('register-tasks')
+    }
+
+    It 'stages the Rust prebuilt native host under the install-root native-host layout' {
+        Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+        (Test-Path -LiteralPath (Join-Path $script:InstallRoot 'native-host\prebuilt\OpenPath-NativeHost.exe')) | Should -BeTrue
+        (Test-Path -LiteralPath (Join-Path $script:InstallRoot 'native-host\prebuilt\OpenPath-NativeHost.prebuilt.json')) | Should -BeTrue
     }
 
     It 'leaves a freshly installed service stopped, like the runner reset does' {

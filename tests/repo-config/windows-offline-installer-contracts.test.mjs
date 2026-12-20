@@ -1419,3 +1419,30 @@ test('NSIS collects the enrollment PIN on a custom page before InstFiles, never 
   assert.ok(!fromSections.has(createFunction), 'no section may call the PIN page create function');
   assert.ok(!fromSections.has(leaveFunction), 'no section may call the PIN page leave function');
 });
+
+test('Rust Windows native host builds apply the static CRT config and stage the prebuilt for API delivery', () => {
+  const windowsAction = readText('.github/actions/build-rust-windows/action.yml');
+  const linuxAction = readText('.github/actions/build-rust-linux/action.yml');
+  const cargoConfig = readText('rust/.cargo/config.toml');
+  const dockerfile = readText('api/Dockerfile');
+  const signingWorkflow = readText('.github/workflows/native-host-signing.yml');
+
+  assert.match(cargoConfig, /target\.x86_64-pc-windows-msvc/u);
+  assert.match(cargoConfig, /target-feature=\+crt-static/u);
+  assert.match(windowsAction, /\(cd rust && cargo xwin build/u);
+  assert.match(windowsAction, /\(cd rust && cargo build/u);
+  assert.match(windowsAction, /OpenPath-NativeHost\.prebuilt\.json/u);
+  assert.match(linuxAction, /\(cd rust && cargo build/u);
+  assert.match(dockerfile, /FROM rust:[^\s]+ AS rust-builder/u);
+  assert.match(dockerfile, /cargo xwin build/u);
+  assert.match(dockerfile, /--mount=type=cache,target=\/src\/rust\/target/u);
+  assert.match(
+    dockerfile,
+    /COPY --from=rust-builder \/src\/windows\/native-host\/prebuilt \.\/windows\/native-host\/prebuilt/u
+  );
+  assert.match(signingWorkflow, /Push-Location \(Join-Path \$repoRoot 'rust'\)/u);
+  assert.match(
+    signingWorkflow,
+    /cargo build --manifest-path Cargo\.toml --locked --release --target x86_64-pc-windows-msvc/u
+  );
+});

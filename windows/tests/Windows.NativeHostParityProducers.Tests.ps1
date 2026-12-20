@@ -5,7 +5,7 @@
 # PowerShell 5.1, where `Set-Content -Encoding UTF8` writes UTF-8 *with* a BOM
 # (overlay, worker state, queue, captive marker). This suite generates both
 # fixtures with the producer functions themselves under PowerShell 5.1 and
-# requires the compiled host to answer exactly like the reference.
+# requires the Rust prebuilt host to answer exactly like the reference.
 #
 # The WorkerFresh case also proves the enqueue path does not nudge the
 # scheduled task while the worker heartbeat is fresh: the test creates a
@@ -16,7 +16,7 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'NativeHostParity.Helper.psm1') -Force
 
 $script:ProducerCases = @(New-NativeHostParityProducerSequence)
-$script:ProducerCompilerAvailable = [bool](Get-NativeHostParityCompiler)
+$script:ProducerPrebuiltAvailable = [bool](Get-NativeHostParityPrebuiltPath)
 $script:ProducerPowerShellAvailable = [bool](Get-NativeHostParityWindowsPowerShellPath)
 $script:ProducerMaskedKeys = @(Get-NativeHostParityMaskedKeys)
         $script:ProducerListFields = @(Get-NativeHostParityListFields)
@@ -24,7 +24,7 @@ $script:ProducerMaskedKeys = @(Get-NativeHostParityMaskedKeys)
 Describe 'Native host parity on producer files (Phase 5.3 A4)' {
     BeforeAll {
         $script:ProducerCases = @(New-NativeHostParityProducerSequence)
-        $script:ProducerCompilerAvailable = [bool](Get-NativeHostParityCompiler)
+        $script:ProducerPrebuiltAvailable = [bool](Get-NativeHostParityPrebuiltPath)
         $script:ProducerPowerShellAvailable = [bool](Get-NativeHostParityWindowsPowerShellPath)
         $script:ProducerMaskedKeys = @(Get-NativeHostParityMaskedKeys)
         $script:ProducerListFields = @(Get-NativeHostParityListFields)
@@ -74,19 +74,19 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
                     -PerMessageTimeoutSeconds 60 `
                     -TouchFilesByCase $referenceTouch `
                     -BeforeCaseScripts $script:ProducerFreshCases)
-            $script:ProducerCompiledExecutable = ''
-            if ($script:ProducerCompilerAvailable) {
-                $script:ProducerCompiledExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ProducerCandidateFixture.Native -CompilerPath (Get-NativeHostParityCompiler)
+            $script:ProducerCandidateExecutable = ''
+            if ($script:ProducerPrebuiltAvailable) {
+                $script:ProducerCandidateExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ProducerCandidateFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
             }
             $script:ProducerCandidateResponses = @()
-            if ($script:ProducerCompiledExecutable) {
+            if ($script:ProducerCandidateExecutable) {
                 $candidateTouch = @{ 'probe-recover-recent-success' = (Join-Path $script:ProducerCandidateFixture.Data 'captive-portal-active.json') }
                 $candidateFreshCases = @{}
                 foreach ($caseName in @('probe-dependency-enqueue-pending', 'probe-dependency-queue-dedup', 'probe-dependency-fresh-worker-blocking')) {
                     $candidateFreshCases[$caseName] = New-NativeHostParityWorkerStateHook -RepoRoot $parityRepoRoot -Root $parityCandidateRoot
                 }
                 $script:ProducerCandidateResponses = @(Invoke-NativeHostParitySession `
-                        -FilePath $script:ProducerCompiledExecutable `
+                        -FilePath $script:ProducerCandidateExecutable `
                         -Cases $script:ProducerCases `
                         -PerMessageTimeoutSeconds 60 `
                         -TouchFilesByCase $candidateTouch `
@@ -130,7 +130,7 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
         }
     }
 
-    Context 'Compiled host equivalence on producer files' -Skip:(-not $script:ProducerCompilerAvailable) {
+    Context 'Rust prebuilt host equivalence on producer files' -Skip:(-not $script:ProducerPrebuiltAvailable) {
         It 'Answers the producer sequence like the PowerShell host' {
             $script:ProducerCandidateResponses.Count | Should -Be $script:ProducerCases.Count
         }
@@ -170,7 +170,7 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
             $queueDir = Join-Path $script:ProducerCandidateFixture.Data 'runtime-dependency-queue'
             $queueFiles = @(Get-ChildItem -LiteralPath $queueDir -Filter '*.json' -File)
             $queueddepFiles = @($queueFiles | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'queueddep\.parity\.invalid' })
-            $queueddepFiles.Count | Should -Be 1 -Because 'the C# host must find the BOM-prefixed request the PowerShell host queued'
+            $queueddepFiles.Count | Should -Be 1 -Because 'the Rust host must find the BOM-prefixed request the PowerShell host queued'
             $queueddepFiles[0].Name | Should -Be 'parity-fixed-request.json'
             $candidate = @($script:ProducerCandidateResponses | Where-Object { $_.name -eq 'probe-dependency-queue-dedup' })[0].response
             if ($candidate) {

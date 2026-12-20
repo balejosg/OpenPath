@@ -3,9 +3,6 @@ function Get-OpenPathNativeHostArtifactNames {
     return @(
         'OpenPath-NativeHost.ps1',
         'OpenPath-NativeHost.cmd',
-        # Phase 5: build input for the compiled host. Staged next to the runtime
-        # support files so the build step can find it from either install layout.
-        'OpenPathNativeHost.cs',
         'CapabilityStorage.ps1',
         'RequestSetup.State.psm1',
         'Common.Redaction.ps1',
@@ -31,13 +28,9 @@ function Get-OpenPathNativeHostArtifactNames {
 }
 
 function Get-OpenPathNativeHostBuildInputNames {
-    # Phase 5: build inputs are needed to compile the host but the runtime can
-    # work without them (the cmd/PowerShell host stays registered until a
-    # health-checked build exists), so a sync must not fail when only these are
-    # missing on an updated machine.
-    return @(
-        'OpenPathNativeHost.cs'
-    )
+    # The unified Rust host ships as a prebuilt binary; there are no per-run
+    # build inputs staged next to the runtime support files.
+    return @()
 }
 
 function Test-OpenPathNativeHostBuildInput {

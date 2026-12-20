@@ -1,5 +1,43 @@
 # syntax=docker/dockerfile:1.7
 
+# Build the unified Rust Windows native host prebuilt before the API image so
+# the self-update manifest can serve it from the production image.
+FROM rust:1.100.1-bookworm AS rust-builder
+
+WORKDIR /src
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs clang lld llvm \
+    && rm -rf /var/lib/apt/lists/* \
+    && for tool in clang clang-cl lld-link llvm-rc llvm-lib llvm-ar; do \
+         found="$(find /usr/lib/llvm-*/bin -maxdepth 1 -name "$tool" 2>/dev/null | head -n1)"; \
+         if [ -n "$found" ]; then ln -sf "$found" "/usr/local/bin/$tool"; fi; \
+       done \
+    && rustup target add x86_64-pc-windows-msvc \
+    && cargo install cargo-xwin --locked
+
+COPY rust ./rust
+COPY VERSION ./VERSION
+COPY windows/offline-installer/scripts/native-host-source-hash.mjs ./windows/offline-installer/scripts/native-host-source-hash.mjs
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/rust/target \
+    --mount=type=cache,target=/root/.cache/xwin \
+    set -eux; \
+    export XWIN_CACHE_DIR=/root/.cache/xwin; \
+    cd /src/rust; \
+    cargo xwin build --manifest-path Cargo.toml --locked --release \
+      --target x86_64-pc-windows-msvc -p openpath-native-host; \
+    mkdir -p /src/windows/native-host/prebuilt; \
+    cp target/x86_64-pc-windows-msvc/release/openpath-native-host.exe \
+      /src/windows/native-host/prebuilt/OpenPath-NativeHost.exe; \
+    source_sha="$(node /src/windows/offline-installer/scripts/native-host-source-hash.mjs --repo-root /src --field sourceSha256)"; \
+    exe_sha="$(sha256sum /src/windows/native-host/prebuilt/OpenPath-NativeHost.exe | cut -d' ' -f1)"; \
+    version="$(tr -d '\r\n' < /src/VERSION)"; \
+    printf '{"schemaVersion":1,"sourceSha256":"%s","executableSha256":"%s","version":"%s"}\n' \
+      "$source_sha" "$exe_sha" "$version" \
+      > /src/windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json
+
 FROM node:20-alpine AS builder
 
 WORKDIR /app
@@ -75,6 +113,7 @@ COPY --from=builder /app/domain-db/dist ./domain-db/dist
 COPY --from=builder /app/react-spa/dist ./react-spa/dist
 COPY --from=builder /app/api/data ./api/data
 COPY --from=builder /app/windows ./windows
+COPY --from=rust-builder /src/windows/native-host/prebuilt ./windows/native-host/prebuilt
 COPY --from=builder /app/runtime ./runtime
 COPY --from=builder /app/VERSION ./VERSION
 

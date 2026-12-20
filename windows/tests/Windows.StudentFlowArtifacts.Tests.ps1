@@ -198,17 +198,13 @@ Describe 'Windows student-policy artifact hygiene (Phase 8b/8d)' {
         $root = Join-Path $TestDrive ('first-run-' + [guid]::NewGuid().ToString('N'))
         $nativeRoot = Join-Path $root 'native'
         $installedRoot = Join-Path $root 'install'
-        New-Item -ItemType Directory -Path (Join-Path $installedRoot 'native-host'), $nativeRoot -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $installedRoot 'native-host\OpenPathNativeHost.cs') -Value '// fixture source' -Encoding ASCII
+        $prebuiltRoot = Join-Path $installedRoot 'native-host\prebuilt'
+        New-Item -ItemType Directory -Path $prebuiltRoot, $nativeRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $prebuiltRoot 'OpenPath-NativeHost.exe') -Value 'MZ-prebuilt' -Encoding ASCII
         $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
         $script:ArtifactsRoot = Join-Path $root 'artifacts'
         New-Item -ItemType Directory -Path $script:ArtifactsRoot -Force | Out-Null
 
-        $compiler = {
-            param($sourcePath, $outputPath)
-            Set-Content -LiteralPath $outputPath -Value 'MZ-probe' -Encoding ASCII
-            [pscustomobject]@{ ExitCode = 0; Output = '' }
-        }
         $pingTimeouts = New-Object System.Collections.ArrayList
         $ping = {
             param($executablePath, $timeoutSeconds)
@@ -216,10 +212,12 @@ Describe 'Windows student-policy artifact hygiene (Phase 8b/8d)' {
             [pscustomobject]@{ Healthy = $true; ElapsedMs = 120; Error = '' }
         }.GetNewClosure()
 
-        $probe = Invoke-OpenPathNativeHostFirstRunProbe -NativeRoot $nativeRoot -OpenPathRoot $installedRoot -CompilerInvoker $compiler -ProcessInvoker $ping
+        $probe = Invoke-OpenPathNativeHostFirstRunProbe -NativeRoot $nativeRoot -OpenPathRoot $installedRoot -ProcessInvoker $ping
 
         $probe.status | Should -Be 'healthy'
-        $probe.compiled | Should -BeTrue
+        $probe.staged | Should -BeTrue
+        $probe.compiled | Should -BeFalse
+        $probe.sourcePath | Should -Be (Join-Path $prebuiltRoot 'OpenPath-NativeHost.exe')
         $probe.timeToPongFirstMs | Should -Be 120
         [int]$pingTimeouts[0] | Should -Be 180
         [int]$pingTimeouts[1] | Should -Be 30

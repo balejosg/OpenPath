@@ -179,6 +179,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
       - name: Run Windows Unit Tests
         id: run-windows-unit-tests
         # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file

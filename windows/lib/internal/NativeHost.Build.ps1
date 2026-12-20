@@ -1,19 +1,16 @@
-# OpenPath compiled Firefox native host: build, health check and manifest.
+# OpenPath Firefox native host: prebuilt resolution, health check and manifest.
 #
-# Phase 5: the classroom AppLocker boundary denies powershell.exe to the
-# restricted student, so the native messaging host must be a compiled binary
-# under the allowed OpenPath runtime root. The C# source ships as a payload and
-# is compiled on the target machine with the in-box .NET Framework compiler;
-# the previous cmd/PowerShell host stays registered as the fallback until a
-# compiled executable passes a framed ping health check.
+# The unified Rust host ships as a prebuilt executable under native-host\prebuilt
+# with its prebuilt metadata and, when the signing channel is active, as a pinned
+# native-host\signed pair. The endpoint no longer compiles C# for the native host;
+# the cmd/PowerShell wrapper remains the registered fallback when no prebuilt
+# executable is available or its framed ping health check fails.
+# Invoke-OpenPathNativeHostCompilation and Get-OpenPathNativeHostCompilerPath
+# remain because the tray source still compiles with the in-box csc.exe.
 
 function Get-OpenPathNativeHostExecutableName {
     # returns the compiled host executable file name
     return 'OpenPath-NativeHost.exe'
-}
-
-function Get-OpenPathNativeHostSourceName {
-    return 'OpenPathNativeHost.cs'
 }
 
 function Get-OpenPathNativeHostBuildManifestName {
@@ -48,27 +45,6 @@ function Get-OpenPathNativeHostCompilerPath {
         )
     }
     foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-    }
-    return ''
-}
-
-function Get-OpenPathNativeHostInstalledSourcePath {
-    <#
-    .SYNOPSIS
-        Locates the installed C# source: the install-tree native-host directory
-        first, then the staged copy next to the native host artifacts.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
-        [Parameter(Mandatory = $true)][string]$NativeRoot
-    )
-
-    foreach ($candidate in @(
-            (Join-Path $OpenPathRoot ('native-host\' + (Get-OpenPathNativeHostSourceName))),
-            (Join-Path $NativeRoot (Get-OpenPathNativeHostSourceName))
-        )) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }
     return ''
@@ -182,14 +158,15 @@ function Find-OpenPathNativeHostSignedCandidate {
     .SYNOPSIS
         Locates the staged signed native host and its anchor hash.
     .DESCRIPTION
-        Phase 8: the offline template and the scripts zip stage
+        The offline template and the scripts zip stage
         native-host\signed\OpenPath-NativeHost.exe next to
         OpenPath-NativeHost.signing.json. The primary anchor is the payload
         manifest entry for that relative path; when the manifest exists without
         the entry the candidate is rejected (an offline install must never
         trust a signed file it did not ship a hash for). Without a payload
-        manifest (development checkouts, scripts zip) the staging metadata hash
-        anchors the verification.
+        manifest (development checkouts, scripts zip) the signing metadata hash
+        anchors the verification. The metadata source hash must match the
+        expected source hash (explicit or from the manifest).
     #>
     [CmdletBinding()]
     param(
@@ -214,32 +191,45 @@ function Find-OpenPathNativeHostSignedCandidate {
     $candidate.Found = $true
     $candidate.ExecutablePath = $executablePath
 
-    $metadataSource = ''
-    $metadataHash = ''
-    if (Test-Path -LiteralPath $metadataPath -PathType Leaf) {
-        $candidate.MetadataPath = $metadataPath
-        try {
-            $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-            if ($metadata.PSObject.Properties['sourceSha256']) { $metadataSource = ([string]$metadata.sourceSha256).ToLowerInvariant() }
-            if ($metadata.PSObject.Properties['executableSha256']) { $metadataHash = ([string]$metadata.executableSha256).ToLowerInvariant() }
-        }
-        catch { }
-    }
-    $candidate.SourceSha256 = $metadataSource
-    if ($SourceSha256 -and $metadataSource -and $metadataSource -ne $SourceSha256.ToLowerInvariant()) {
-        $candidate.Reason = 'signed-candidate-source-mismatch'
+    if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+        $candidate.Reason = 'signed-candidate-metadata-missing'
         return [pscustomobject]$candidate
     }
+    $candidate.MetadataPath = $metadataPath
+    $metadataSource = ''
+    $metadataHash = ''
+    try {
+        $metadata = Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($metadata.PSObject.Properties['sourceSha256']) { $metadataSource = ([string]$metadata.sourceSha256).Trim().ToLowerInvariant() }
+        if ($metadata.PSObject.Properties['executableSha256']) { $metadataHash = ([string]$metadata.executableSha256).Trim().ToLowerInvariant() }
+    }
+    catch {
+        $candidate.Reason = 'signed-candidate-metadata-unreadable'
+        return [pscustomobject]$candidate
+    }
+    if (-not $metadataSource -or -not $metadataHash) {
+        $candidate.Reason = 'signed-candidate-metadata-incomplete'
+        return [pscustomobject]$candidate
+    }
+    $candidate.SourceSha256 = $metadataSource
 
     if (-not $PayloadManifestPath) { $PayloadManifestPath = Join-Path $OpenPathRoot 'payload-manifest.json' }
+    $manifestSource = ''
     if (Test-Path -LiteralPath $PayloadManifestPath -PathType Leaf) {
         $entryHash = ''
         try {
-            $manifest = Get-Content -LiteralPath $PayloadManifestPath -Raw | ConvertFrom-Json
+            $manifest = Get-Content -LiteralPath $PayloadManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($manifest.PSObject.Properties['nativeHostSigned'] -and -not [bool]$manifest.nativeHostSigned) {
+                $candidate.Reason = 'signed-candidate-not-declared'
+                return [pscustomobject]$candidate
+            }
+            if ($manifest.PSObject.Properties['nativeHostSourceSha256']) {
+                $manifestSource = ([string]$manifest.nativeHostSourceSha256).Trim().ToLowerInvariant()
+            }
             $entry = @($manifest.payloads) |
                 Where-Object { $_.path -and (($_.path -replace '\\', '/') -eq 'native-host/signed/OpenPath-NativeHost.exe') } |
                 Select-Object -First 1
-            if ($entry) { $entryHash = ([string]$entry.sha256).ToLowerInvariant() }
+            if ($entry) { $entryHash = ([string]$entry.sha256).Trim().ToLowerInvariant() }
         }
         catch { $entryHash = '' }
         if (-not $entryHash) {
@@ -249,9 +239,17 @@ function Find-OpenPathNativeHostSignedCandidate {
         $candidate.ExpectedSha256 = $entryHash
         $candidate.AnchorSource = 'payload-manifest'
     }
-    elseif ($metadataHash) {
+    else {
         $candidate.ExpectedSha256 = $metadataHash
         $candidate.AnchorSource = 'signing-metadata'
+    }
+
+    $expectedSource = ''
+    if ($SourceSha256) { $expectedSource = $SourceSha256.Trim().ToLowerInvariant() }
+    elseif ($manifestSource) { $expectedSource = $manifestSource }
+    if ($expectedSource -and $metadataSource -ne $expectedSource) {
+        $candidate.Reason = 'signed-candidate-source-mismatch'
+        return [pscustomobject]$candidate
     }
     if (-not $candidate.ExpectedSha256) {
         $candidate.Reason = 'signed-candidate-anchor-missing'
@@ -290,6 +288,138 @@ function Get-OpenPathNativeHostFileSha256 {
         if ($algorithm) { $algorithm.Dispose() }
         if ($stream) { $stream.Dispose() }
     }
+}
+
+
+function Find-OpenPathNativeHostRustPrebuiltCandidate {
+    <#
+    .SYNOPSIS
+        Locates the staged Rust prebuilt native host and its anchor hash.
+    .DESCRIPTION
+        The unified Rust host ships as native-host\prebuilt\OpenPath-NativeHost.exe
+        with OpenPath-NativeHost.prebuilt.json. The primary anchor is the payload
+        manifest entry for that relative path when the manifest is present (an
+        offline install must never trust a prebuilt it did not ship a hash for).
+        Without a payload manifest (scripts zip, development checkout) the prebuilt
+        metadata executableSha256 anchors verification. The metadata source hash
+        must match the expected source hash (explicit or from the manifest).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [string]$NativeRoot = '',
+        [string]$SourceSha256 = '',
+        [string]$PayloadManifestPath = ''
+    )
+
+    $candidate = [ordered]@{
+        Found          = $false
+        ExecutablePath = ''
+        MetadataPath   = ''
+        ExpectedSha256 = ''
+        AnchorSource   = ''
+        SourceSha256   = ''
+        Version        = ''
+        Reason         = 'rust-prebuilt-candidate-missing'
+    }
+    $roots = @((Join-Path $OpenPathRoot 'native-host\prebuilt'))
+    if (-not [string]::IsNullOrWhiteSpace($NativeRoot)) {
+        $roots += (Join-Path $NativeRoot 'prebuilt')
+    }
+    $prebuiltRoot = ''
+    foreach ($root in $roots) {
+        if (Test-Path -LiteralPath (Join-Path $root 'OpenPath-NativeHost.exe') -PathType Leaf) {
+            $prebuiltRoot = $root
+            break
+        }
+    }
+    if (-not $prebuiltRoot) { return [pscustomobject]$candidate }
+
+    $executablePath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.exe'
+    $metadataPath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.prebuilt.json'
+    $candidate.Found = $true
+    $candidate.ExecutablePath = $executablePath
+    $candidate.MetadataPath = $metadataPath
+    if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+        $candidate.Reason = 'rust-prebuilt-metadata-missing'
+        return [pscustomobject]$candidate
+    }
+
+    $metadata = $null
+    try { $metadata = Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { $metadata = $null }
+    if (-not $metadata) {
+        $candidate.Reason = 'rust-prebuilt-metadata-unreadable'
+        return [pscustomobject]$candidate
+    }
+    $schemaVersion = $null
+    if ($metadata.PSObject.Properties['schemaVersion']) { $schemaVersion = $metadata.schemaVersion }
+    if ($null -eq $schemaVersion -or [int]$schemaVersion -ne 1) {
+        $candidate.Reason = 'rust-prebuilt-metadata-schema-invalid'
+        return [pscustomobject]$candidate
+    }
+    $metadataSource = ''
+    $metadataHash = ''
+    $metadataVersion = ''
+    if ($metadata.PSObject.Properties['sourceSha256']) { $metadataSource = ([string]$metadata.sourceSha256).Trim().ToLowerInvariant() }
+    if ($metadata.PSObject.Properties['executableSha256']) { $metadataHash = ([string]$metadata.executableSha256).Trim().ToLowerInvariant() }
+    if ($metadata.PSObject.Properties['version']) { $metadataVersion = [string]$metadata.version }
+    if (-not $metadataSource -or -not $metadataHash) {
+        $candidate.Reason = 'rust-prebuilt-metadata-incomplete'
+        return [pscustomobject]$candidate
+    }
+    $candidate.SourceSha256 = $metadataSource
+    $candidate.Version = $metadataVersion
+
+    if (-not $PayloadManifestPath) { $PayloadManifestPath = Join-Path $OpenPathRoot 'payload-manifest.json' }
+    $manifestSource = ''
+    if (Test-Path -LiteralPath $PayloadManifestPath -PathType Leaf) {
+        $entryHash = ''
+        try {
+            $manifest = Get-Content -LiteralPath $PayloadManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($manifest.PSObject.Properties['nativeHostPrebuilt'] -and -not [bool]$manifest.nativeHostPrebuilt) {
+                $candidate.Reason = 'rust-prebuilt-not-declared'
+                return [pscustomobject]$candidate
+            }
+            if ($manifest.PSObject.Properties['nativeHostPrebuiltSourceSha256'] -and [string]$manifest.nativeHostPrebuiltSourceSha256) {
+                $manifestSource = ([string]$manifest.nativeHostPrebuiltSourceSha256).Trim().ToLowerInvariant()
+            }
+            elseif ($manifest.PSObject.Properties['nativeHostSourceSha256'] -and [string]$manifest.nativeHostSourceSha256) {
+                $manifestSource = ([string]$manifest.nativeHostSourceSha256).Trim().ToLowerInvariant()
+            }
+            $entry = @($manifest.payloads) |
+                Where-Object { $_.path -and (($_.path -replace '\\', '/') -eq 'native-host/prebuilt/OpenPath-NativeHost.exe') } |
+                Select-Object -First 1
+            if ($entry) { $entryHash = ([string]$entry.sha256).Trim().ToLowerInvariant() }
+        }
+        catch { $entryHash = '' }
+        if (-not $entryHash) {
+            $candidate.Reason = 'rust-prebuilt-payload-anchor-missing'
+            return [pscustomobject]$candidate
+        }
+        $candidate.ExpectedSha256 = $entryHash
+        $candidate.AnchorSource = 'payload-manifest'
+    }
+    else {
+        $candidate.ExpectedSha256 = $metadataHash
+        $candidate.AnchorSource = 'prebuilt-metadata'
+    }
+
+    $expectedSource = ''
+    if ($SourceSha256) { $expectedSource = $SourceSha256.Trim().ToLowerInvariant() }
+    elseif ($manifestSource) { $expectedSource = $manifestSource }
+    if ($expectedSource -and $metadataSource -ne $expectedSource) {
+        $candidate.Reason = 'rust-prebuilt-source-mismatch'
+        return [pscustomobject]$candidate
+    }
+
+    $actualHash = ''
+    try { $actualHash = Get-OpenPathNativeHostFileSha256 -Path $executablePath } catch { $actualHash = '' }
+    if (-not $actualHash -or $actualHash -ne $metadataHash -or $actualHash -ne $candidate.ExpectedSha256) {
+        $candidate.Reason = 'rust-prebuilt-sha256-mismatch'
+        return [pscustomobject]$candidate
+    }
+    $candidate.Reason = 'rust-prebuilt-candidate-found'
+    return [pscustomobject]$candidate
 }
 
 function Test-OpenPathNativeHostSignedExecutable {
@@ -914,14 +1044,17 @@ function Move-OpenPathNativeHostExecutableIntoPlace {
 function Build-OpenPathFirefoxNativeHostExecutable {
     <#
     .SYNOPSIS
-        Compiles the compiled native host when the source changed and swaps it in
-        only after a framed ping health check; otherwise keeps the previous host.
+        Resolves a verified prebuilt native host and swaps it in only after a
+        framed ping health check; otherwise keeps the previous host.
     .DESCRIPTION
+        Channel priority: signed-prebuilt, then rust-prebuilt, then the legacy
+        cmd/PowerShell wrapper. The C# compilation path is retired; CompilerInvoker
+        and CompilerPath remain accepted for caller compatibility only.
         Outcomes (never throws):
           - BuildSkipped: source unchanged, executable present and previously
             health-checked.
           - Built: new executable swapped in atomically and health-checked.
-          - Fallback: compile/health failed; the previous executable (if any) or
+          - Fallback: prebuilt/health failed; the previous executable (if any) or
             the cmd/PowerShell host stays registered, with diagnostics on disk.
     #>
     [CmdletBinding()]
@@ -961,12 +1094,14 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         # is unchanged; the state fields explain a Fallback without a build.
         BackoffActive   = $false
         NextAttemptAt   = ''
-        # Phase 8: which channel produced the installed host ('signed-prebuilt'
-        # or 'compiled') and the signature outcome that gated the candidate.
+        # Which channel produced the installed host ('signed-prebuilt',
+        # 'rust-prebuilt' or legacy 'compiled') and rejection reasons.
         HostSource      = ''
         Signature       = $null
         SignedCandidatePath = ''
         SignatureRejectedReason = ''
+        RustPrebuiltCandidatePath = ''
+        RustPrebuiltRejectedReason = ''
     }
     $writeDiagnostics = {
         param([string]$Status, [string]$Error)
@@ -1024,6 +1159,7 @@ function Build-OpenPathFirefoxNativeHostExecutable {
                 smartAppControl = Get-OpenPathSmartAppControlState
                 hostSource      = $result.HostSource
                 signatureRejectedReason = $result.SignatureRejectedReason
+                rustPrebuiltRejectedReason = $result.RustPrebuiltRejectedReason
                 checkedAt       = $attemptedAt.ToString('o')
             }
             [IO.File]::WriteAllText($diagnosticsPath, ($diagnostics | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
@@ -1038,9 +1174,6 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         # a swap that succeeded while the old host was alive leaves one too.
         # Deleting a live image fails, so this stays best-effort.
         Remove-OpenPathNativeHostRetiredExecutables -NativeRoot $NativeRoot
-        if ([string]::IsNullOrWhiteSpace($SourcePath)) {
-            $SourcePath = Get-OpenPathNativeHostInstalledSourcePath -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot
-        }
         $result.SourcePath = $SourcePath
         $sourceExists = ($SourcePath -and (Test-Path -LiteralPath $SourcePath -PathType Leaf))
         $sourceHash = ''
@@ -1073,22 +1206,41 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         }
         $signedUsable = ($signedVerification -and $signedVerification.Valid)
 
+        # Unified Rust prebuilt channel: verified before any fallback. It is
+        # anchored on the payload manifest offline or on its prebuilt metadata
+        # in scripts zip/self-update layouts.
+        $rustCandidate = Find-OpenPathNativeHostRustPrebuiltCandidate -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot -SourceSha256 $sourceHash -PayloadManifestPath $PayloadManifestPath
+        $rustUsable = ($rustCandidate.Found -and $rustCandidate.Reason -eq 'rust-prebuilt-candidate-found')
+        if ($rustCandidate.Found) {
+            $result.RustPrebuiltCandidatePath = $rustCandidate.ExecutablePath
+            if (-not $rustUsable) { $result.RustPrebuiltRejectedReason = $rustCandidate.Reason }
+        }
+        $effectiveSourceHash = $sourceHash
+        if (-not $effectiveSourceHash -and $rustUsable -and $rustCandidate.SourceSha256) { $effectiveSourceHash = [string]$rustCandidate.SourceSha256 }
+        if (-not $effectiveSourceHash -and $signedUsable -and $signedCandidate.SourceSha256) { $effectiveSourceHash = [string]$signedCandidate.SourceSha256 }
+        $result.SourceSha256 = $effectiveSourceHash
+
         $existing = $null
         if ((Test-Path -LiteralPath $manifestPath -PathType Leaf) -and (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
             try { $existing = Get-Content -LiteralPath $manifestPath -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $existing = $null }
         }
+        $existingSource = if ($existing -and $existing.PSObject.Properties['hostSource'] -and [string]$existing.hostSource) { [string]$existing.hostSource } else { 'compiled' }
+        $existingMatchesSource = if ($effectiveSourceHash) { [string]$existing.sourceSha256 -eq $effectiveSourceHash } else { $true }
         if (-not $Force -and $existing -and
-            [string]$existing.sourceSha256 -eq $sourceHash -and
+            $existingMatchesSource -and
             [string]$existing.executableSha256 -eq (Get-OpenPathNativeHostFileSha256 -Path $executablePath) -and
             [string]$existing.healthStatus -eq 'healthy') {
-            # An installed signed host is final; a compiled host is replaced
-            # once a valid signed candidate for the same source shows up.
-            $existingIsSigned = ([string]$existing.hostSource -eq 'signed-prebuilt')
-            if ($existingIsSigned -or -not $signedUsable) {
+            # signed-prebuilt is final; rust-prebuilt is upgraded by a signed
+            # candidate for the same source; legacy compiled hosts are replaced
+            # by any usable prebuilt channel.
+            $existingIsSigned = ($existingSource -eq 'signed-prebuilt')
+            $existingIsRust = ($existingSource -eq 'rust-prebuilt')
+            $shouldUpgrade = ($signedUsable -and -not $existingIsSigned) -or ($rustUsable -and -not $existingIsSigned -and -not $existingIsRust)
+            if (-not $shouldUpgrade) {
                 $result.Status = 'BuildSkipped'
                 $result.ExecutablePath = $executablePath
                 $result.ExecutableSha256 = [string]$existing.executableSha256
-                $result.HostSource = if ($existingIsSigned) { 'signed-prebuilt' } else { 'compiled' }
+                $result.HostSource = $existingSource
                 return [pscustomobject]$result
             }
         }
@@ -1099,11 +1251,11 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         # signed candidate bypasses the backoff because no compilation is
         # involved. Phase 8b: the delay depends on the cause (health failures
         # grow 5 -> 15 -> 60 minutes; everything else keeps one hour).
-        if (-not $Force -and -not $signedUsable -and (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf)) {
+        if (-not $Force -and -not $signedUsable -and -not $rustUsable -and (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf)) {
             $previousFailure = $null
             try { $previousFailure = Get-Content -LiteralPath $diagnosticsPath -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $previousFailure = $null }
             if ($previousFailure -and ($failedDiagnosticStatuses -contains [string]$previousFailure.status)) {
-                $sameSource = ([string]$previousFailure.sourceSha256 -eq $sourceHash)
+                $sameSource = ([string]$previousFailure.sourceSha256 -eq $effectiveSourceHash)
                 $attemptedAt = $null
                 try { $attemptedAt = ([datetime]$previousFailure.attemptedAt).ToUniversalTime() } catch { $attemptedAt = $null }
                 if ($sameSource -and $attemptedAt) {
@@ -1166,7 +1318,7 @@ function Build-OpenPathFirefoxNativeHostExecutable {
             $manifest = [ordered]@{
                 schemaVersion    = 1
                 source           = [IO.Path]::GetFileName($SourcePath)
-                sourceSha256     = $sourceHash
+                sourceSha256     = $effectiveSourceHash
                 executable       = [IO.Path]::GetFileName($executablePath)
                 executableSha256 = $executableHash
                 protocolVersion  = [int]$health.ProtocolVersion
@@ -1184,65 +1336,66 @@ function Build-OpenPathFirefoxNativeHostExecutable {
             return [pscustomobject]$result
         }
 
-        if (-not $sourceExists) {
-            $result.Error = 'native-host-source-missing'
-            & $writeDiagnostics 'SourceMissing' $result.Error
-            return [pscustomobject]$result
-        }
-
-        if ([string]::IsNullOrWhiteSpace($CompilerPath)) { $CompilerPath = Get-OpenPathNativeHostCompilerPath }
-        $temporaryExecutable = "$executablePath.$([guid]::NewGuid().ToString('N')).tmp"
-        $compilation = Invoke-OpenPathNativeHostCompilation -SourcePath $SourcePath -OutputPath $temporaryExecutable -CompilerPath $CompilerPath -CompilerInvoker $CompilerInvoker
-        if (-not $compilation.Success) {
-            $result.Error = if ($compilation.Output) { ([string]$compilation.Output).Trim() } else { 'native-host-compilation-failed' }
-            Remove-Item -LiteralPath $temporaryExecutable -Force -ErrorAction SilentlyContinue
-            & $writeDiagnostics 'CompilationFailed' $result.Error
-            if (Test-Path -LiteralPath $executablePath -PathType Leaf) { $result.ExecutablePath = $executablePath }
-            return [pscustomobject]$result
-        }
-
-        $health = Test-OpenPathNativeHostExecutableWithRetry -ExecutablePath $temporaryExecutable -ProcessInvoker $ProcessInvoker
-        $result.Health = $health
-        if (-not $health.Healthy) {
-            $result.Error = if ($health.Error) { [string]$health.Error } else { 'native-host-health-check-failed' }
-            $sac = Get-OpenPathSmartAppControlState
-            if ($sac.State -eq 'enforcement') {
-                $result.Error = "$($result.Error) (Smart App Control is enforcing and may block the unsigned compiled host)"
+        if ($rustUsable) {
+            # Unified Rust prebuilt host: same atomic swap and framed ping
+            # health check as the signed channel; csc.exe is never involved.
+            $temporaryExecutable = "$executablePath.$([guid]::NewGuid().ToString('N')).tmp"
+            try {
+                Copy-Item -LiteralPath $rustCandidate.ExecutablePath -Destination $temporaryExecutable -Force
             }
-            elseif ([string]$health.Error -match '(?i)application control policy has blocked') {
-                # Phase 8b: the launch denial is the Code Integrity decision
-                # itself, named even when the registry state does not read as
-                # enforcement (it lags per-boot and evaluation windows).
-                $result.Error = "$($result.Error) (an Application Control policy blocked the unsigned compiled host at launch)"
+            catch {
+                $result.Error = "rust-prebuilt-copy-failed: $($_.Exception.Message)"
+                & $writeDiagnostics 'Failed' $result.Error
+                if (Test-Path -LiteralPath $executablePath -PathType Leaf) { $result.ExecutablePath = $executablePath }
+                return [pscustomobject]$result
             }
-            Remove-Item -LiteralPath $temporaryExecutable -Force -ErrorAction SilentlyContinue
-            & $writeDiagnostics 'HealthCheckFailed' $result.Error
-            if (Test-Path -LiteralPath $executablePath -PathType Leaf) { $result.ExecutablePath = $executablePath }
+            $health = Test-OpenPathNativeHostExecutableWithRetry -ExecutablePath $temporaryExecutable -ProcessInvoker $ProcessInvoker
+            $result.Health = $health
+            if (-not $health.Healthy) {
+                $result.Error = if ($health.Error) { [string]$health.Error } else { 'native-host-health-check-failed' }
+                Remove-Item -LiteralPath $temporaryExecutable -Force -ErrorAction SilentlyContinue
+                & $writeDiagnostics 'HealthCheckFailed' $result.Error
+                if (Test-Path -LiteralPath $executablePath -PathType Leaf) { $result.ExecutablePath = $executablePath }
+                return [pscustomobject]$result
+            }
+            Move-OpenPathNativeHostExecutableIntoPlace -TemporaryExecutable $temporaryExecutable -ExecutablePath $executablePath -MoveInvoker $MoveInvoker
+            $executableHash = Get-OpenPathNativeHostFileSha256 -Path $executablePath
+            $result.ExecutablePath = $executablePath
+            $result.ExecutableSha256 = $executableHash
+            $result.BuiltNow = $true
+            $result.Status = 'Built'
+            $result.HostSource = 'rust-prebuilt'
+            $manifest = [ordered]@{
+                schemaVersion    = 1
+                source           = 'OpenPath-NativeHost.exe'
+                sourceSha256     = $effectiveSourceHash
+                executable       = [IO.Path]::GetFileName($executablePath)
+                executableSha256 = $executableHash
+                protocolVersion  = [int]$health.ProtocolVersion
+                healthStatus     = 'healthy'
+                compiledAt       = [DateTime]::UtcNow.ToString('o')
+                hostSource       = 'rust-prebuilt'
+                prebuiltVersion  = [string]$rustCandidate.Version
+                anchorSource     = [string]$rustCandidate.AnchorSource
+            }
+            [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+            & $writeDiagnostics 'Built' ''
             return [pscustomobject]$result
         }
 
-        # Atomic swap: the new executable only replaces the previous one after a
-        # successful health check, and the manifest is written after the move.
-        Move-OpenPathNativeHostExecutableIntoPlace -TemporaryExecutable $temporaryExecutable -ExecutablePath $executablePath -MoveInvoker $MoveInvoker
-        $executableHash = Get-OpenPathNativeHostFileSha256 -Path $executablePath
-        $result.ExecutablePath = $executablePath
-        $result.ExecutableSha256 = $executableHash
-        $result.BuiltNow = $true
-        $result.Status = 'Built'
-        $result.HostSource = 'compiled'
-        $manifest = [ordered]@{
-            schemaVersion    = 1
-            source           = [IO.Path]::GetFileName($SourcePath)
-            sourceSha256     = $sourceHash
-            executable       = [IO.Path]::GetFileName($executablePath)
-            executableSha256 = $executableHash
-            protocolVersion  = [int]$health.ProtocolVersion
-            healthStatus     = 'healthy'
-            compiledAt       = [DateTime]::UtcNow.ToString('o')
-            hostSource       = 'compiled'
+        # No usable prebuilt channel: keep the legacy cmd/PowerShell wrapper as
+        # the registered fallback instead of compiling C# on the endpoint.
+        if ($result.RustPrebuiltRejectedReason) {
+            $result.Error = [string]$result.RustPrebuiltRejectedReason
         }
-        [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
-        & $writeDiagnostics 'Built' ''
+        elseif ($result.SignatureRejectedReason) {
+            $result.Error = [string]$result.SignatureRejectedReason
+        }
+        else {
+            $result.Error = 'native-host-prebuilt-unavailable'
+        }
+        & $writeDiagnostics 'Failed' $result.Error
+        if (Test-Path -LiteralPath $executablePath -PathType Leaf) { $result.ExecutablePath = $executablePath }
         return [pscustomobject]$result
     }
     catch {

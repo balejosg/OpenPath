@@ -10,10 +10,10 @@ import {
 } from './server-asset-roots.js';
 
 const WINDOWS_AGENT_DIRECTORIES = ['lib', 'scripts'] as const;
-// Phase 5.2 D1: the compiled native host source must reach installed machines
-// through the self-update manifest; only .cs files ship from native-host/.
-const WINDOWS_AGENT_NATIVE_HOST_DIRECTORY = 'native-host';
-const WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS = /\.cs$/i;
+// The unified Rust native host travels as a prebuilt executable plus its
+// prebuilt metadata; the retired C# source is no longer shipped.
+const WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY = 'native-host/prebuilt';
+const WINDOWS_AGENT_NATIVE_HOST_PREBUILT_EXTENSIONS = /OpenPath-NativeHost\.(exe|prebuilt\.json)$/i;
 // The classroom tray source compiles on the endpoint like the native host;
 // publish only .cs files from tray/.
 const WINDOWS_AGENT_TRAY_DIRECTORY = 'tray';
@@ -130,12 +130,10 @@ export function buildWindowsAgentFileManifest(options?: {
     path.join(roots.windowsAgentRoot, 'lib', 'agent-release-public-key.xml')
   );
 
-  // Phase 5.2 D1: native-host/OpenPathNativeHost.cs is the source the install
-  // and update flows compile; only .cs files from that directory are published.
   addManifestDirectory(
-    path.join(roots.windowsAgentRoot, WINDOWS_AGENT_NATIVE_HOST_DIRECTORY),
-    WINDOWS_AGENT_NATIVE_HOST_DIRECTORY,
-    WINDOWS_AGENT_NATIVE_HOST_EXTENSIONS
+    path.join(roots.windowsAgentRoot, WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY),
+    WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY,
+    WINDOWS_AGENT_NATIVE_HOST_PREBUILT_EXTENSIONS
   );
   addManifestDirectory(
     path.join(roots.windowsAgentRoot, WINDOWS_AGENT_TRAY_DIRECTORY),

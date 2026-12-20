@@ -196,16 +196,6 @@ function Get-OpenPathNativeHostHealthFileFallback {
             if ($healthy) {
                 $healthy = ([string]$buildManifest.executableSha256 -eq (Get-OpenPathHarnessFileSha256 -Path $executablePath))
             }
-            if ($healthy -and [string]$buildManifest.sourceSha256) {
-                $sourceCandidates = @(
-                    (Join-Path $OpenPathRoot 'native-host\OpenPathNativeHost.cs'),
-                    (Join-Path $NativeRoot 'OpenPathNativeHost.cs')
-                )
-                $sourcePath = @($sourceCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Select-Object -First 1
-                if ($sourcePath) {
-                    $healthy = ([string]$buildManifest.sourceSha256 -eq (Get-OpenPathHarnessFileSha256 -Path $sourcePath))
-                }
-            }
             $health.CompiledHealthy = $healthy
         }
         catch { $health.CompiledHealthy = $false }
@@ -415,16 +405,14 @@ function Save-OpenPathNativeHostFirstRunProbe {
 
 function Invoke-OpenPathNativeHostFirstRunProbe {
     # Phase 8d D3: best-effort first-execution probe (harness only, never a
-    # gate, bounded by 180 s + 30 s + compile). Compiles a fresh copy of the
-    # installed C# source into the native directory with a unique name, pings it
-    # with 180 s and then 30 s, records the time to pong and the Phase 8d D2
-    # ping fields, kills the process and removes the copy. It never touches
-    # build.json or the product manifests. The compiler/ping seams exist for
-    # the tests.
+    # gate, bounded by 180 s + 30 s). Stages a fresh copy of the installed Rust
+    # prebuilt executable (or the staged prebuilt when install did not swap it
+    # yet) with a unique name, pings it with 180 s and then 30 s, records the
+    # time to pong and the Phase 8d D2 ping fields, kills the process and
+    # removes the copy. It never touches build.json or the product manifests.
     param(
         [string]$NativeRoot = 'C:\OpenPath\browser-extension\firefox\native',
         [string]$OpenPathRoot = 'C:\OpenPath',
-        [scriptblock]$CompilerInvoker = $null,
         [scriptblock]$ProcessInvoker = $null
     )
 
@@ -434,10 +422,9 @@ function Invoke-OpenPathNativeHostFirstRunProbe {
         status             = 'skipped'
         skipReason         = ''
         sourcePath         = ''
-        compilerPath       = ''
-        executable         = ''
+        staged             = $false
         compiled           = $false
-        compileOutput      = ''
+        executable         = ''
         pingFirst          = $null
         pingSecond         = $null
         timeToPongFirstMs  = -1
@@ -448,31 +435,26 @@ function Invoke-OpenPathNativeHostFirstRunProbe {
     $probeExecutable = ''
     try {
         . (Join-Path $script:RepoRoot 'windows\lib\internal\NativeHost.Build.ps1')
-        $sourcePath = Get-OpenPathNativeHostInstalledSourcePath -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot
-        $probe.sourcePath = $sourcePath
-        if (-not $sourcePath) {
-            $probe.skipReason = 'installed-source-missing'
-            return (Save-OpenPathNativeHostFirstRunProbe -Probe $probe)
+        $installedExecutable = Join-Path $NativeRoot 'OpenPath-NativeHost.exe'
+        $prebuiltExecutable = Join-Path $OpenPathRoot 'native-host\prebuilt\OpenPath-NativeHost.exe'
+        $sourceExecutable = if (Test-Path -LiteralPath $installedExecutable -PathType Leaf) {
+            $installedExecutable
         }
-        $compilerPath = if ($CompilerInvoker) { '' } else { Get-OpenPathNativeHostCompilerPath }
-        $probe.compilerPath = $compilerPath
-        if (-not $CompilerInvoker -and -not $compilerPath) {
-            $probe.skipReason = 'compiler-missing'
+        elseif (Test-Path -LiteralPath $prebuiltExecutable -PathType Leaf) {
+            $prebuiltExecutable
+        }
+        else {
+            ''
+        }
+        $probe.sourcePath = $sourceExecutable
+        if (-not $sourceExecutable) {
+            $probe.skipReason = 'installed-executable-missing'
             return (Save-OpenPathNativeHostFirstRunProbe -Probe $probe)
         }
         if (-not (Test-Path -LiteralPath $NativeRoot)) { New-Item -ItemType Directory -Path $NativeRoot -Force | Out-Null }
         $probeExecutable = Join-Path $NativeRoot ("OpenPath-NativeHost.probe-$([guid]::NewGuid().ToString('N')).exe")
-        $compilation = if ($CompilerInvoker) { & $CompilerInvoker $sourcePath $probeExecutable } else { Invoke-OpenPathNativeHostCompilation -SourcePath $sourcePath -OutputPath $probeExecutable -CompilerPath $compilerPath }
-        $probe.compileOutput = ([string]$compilation.Output).Trim()
-        if ($probe.compileOutput.Length -gt 2000) { $probe.compileOutput = $probe.compileOutput.Substring(0, 2000) }
-        $compilationSucceeded = (([int]$compilation.ExitCode -eq 0) -and (Test-Path -LiteralPath $probeExecutable -PathType Leaf))
-        if ($null -ne $compilation.PSObject.Properties['Success']) { $compilationSucceeded = ([bool]$compilation.Success -and $compilationSucceeded) }
-        if (-not $compilationSucceeded) {
-            $probe.status = 'compile-failed'
-            $probe.error = "exit=$($compilation.ExitCode)"
-            return (Save-OpenPathNativeHostFirstRunProbe -Probe $probe)
-        }
-        $probe.compiled = $true
+        Copy-Item -LiteralPath $sourceExecutable -Destination $probeExecutable -Force -ErrorAction Stop
+        $probe.staged = $true
         $probe.executable = $probeExecutable
         $first = if ($ProcessInvoker) { & $ProcessInvoker $probeExecutable 180 } else { Test-OpenPathNativeHostExecutable -ExecutablePath $probeExecutable -TimeoutSeconds 180 }
         $probe.pingFirst = $first

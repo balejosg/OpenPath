@@ -98,6 +98,22 @@ function Stage-OpenPathDirectRunnerRuntime {
             -MissingArtifactContext $MissingArtifactContext
     }
 
+    # Stage the unified Rust prebuilt native host under the same install-root
+    # layout the installer uses so the ensure step can verify and swap it in.
+    $prebuiltSource = Join-Path $RepoRoot 'windows\native-host\prebuilt'
+    $prebuiltExecutable = Join-Path $prebuiltSource 'OpenPath-NativeHost.exe'
+    $prebuiltMetadata = Join-Path $prebuiltSource 'OpenPath-NativeHost.prebuilt.json'
+    if (-not (Test-Path -LiteralPath $prebuiltExecutable -PathType Leaf)) {
+        throw "Rust prebuilt native host was not found in ${MissingArtifactContext}: $prebuiltExecutable"
+    }
+    if (-not (Test-Path -LiteralPath $prebuiltMetadata -PathType Leaf)) {
+        throw "Rust prebuilt native host metadata was not found in ${MissingArtifactContext}: $prebuiltMetadata"
+    }
+    $prebuiltTarget = Join-Path $InstalledOpenPathRoot 'native-host\prebuilt'
+    New-Item -ItemType Directory -Path $prebuiltTarget -Force | Out-Null
+    Copy-Item -LiteralPath $prebuiltExecutable -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.exe') -Force
+    Copy-Item -LiteralPath $prebuiltMetadata -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.prebuilt.json') -Force
+
     # Before the tasks: the watchdog runs every minute and must find it in place.
     Install-OpenPathDirectRunnerAcrylic -RepoRoot $RepoRoot
 

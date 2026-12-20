@@ -19,6 +19,7 @@ function Test-OpenPathFirstVisitRelevantPath {
             $normalized -like 'firefox-extension/native/*' -or
             $normalized -like 'windows/lib/*' -or
             $normalized -like 'windows/scripts/*' -or
+            $normalized -like 'rust/*' -or
             $normalized -like 'tests/e2e/ci/first-visit/*' -or
             $normalized -like 'tests/e2e/ci/controllers/ProxmoxFirstVisit.ps1' -or
             $normalized -like 'tests/e2e/ci/aggregate-windows-first-visit.ps1' -or

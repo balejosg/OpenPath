@@ -2,8 +2,8 @@
 #
 # Builds a fixture native-host root (staged support files + state + whitelist +
 # config + overlay), runs a framed request sequence against the PowerShell
-# reference host and (when csc.exe is available) against the compiled C# host,
-# and compares the parsed responses semantically.
+# reference host and (when the Rust prebuilt executable is available) against
+# the unified Rust native host, and compares the parsed responses semantically.
 #
 # Every request/response goes through the real 4-byte little-endian framing so
 # the persistent port, id echo, malformed JSON and oversized frames are covered
@@ -14,8 +14,7 @@ function Get-NativeHostParityStagedFiles {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
     $scriptFiles = @(
         'windows\scripts\OpenPath-NativeHost.ps1',
-        'windows\scripts\OpenPath-NativeHost.cmd',
-        'windows\native-host\OpenPathNativeHost.cs'
+        'windows\scripts\OpenPath-NativeHost.cmd'
     )
     $internalFiles = @(
         'CapabilityStorage.ps1',
@@ -541,17 +540,16 @@ function Compare-NativeHostParityValue {
     return ''
 }
 
-function Get-NativeHostParityCompiler {
-    # returns the in-box csc.exe path on Windows, or '' anywhere else.
+function Get-NativeHostParityPrebuiltPath {
+    # returns the Rust prebuilt executable path on Windows, or '' anywhere else.
+    param([string]$RepoRoot = '')
+
     if ($env:OS -ne 'Windows_NT' -and -not $IsWindows) { return '' }
-    $windowsDirectory = if ($env:WINDIR) { $env:WINDIR } else { $env:SystemRoot }
-    if (-not $windowsDirectory) { return '' }
-    foreach ($candidate in @(
-            (Join-Path $windowsDirectory 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
-            (Join-Path $windowsDirectory 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
-        )) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    if (-not $RepoRoot) {
+        $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     }
+    $candidate = Join-Path $RepoRoot 'windows\native-host\prebuilt\OpenPath-NativeHost.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     return ''
 }
 
@@ -676,18 +674,15 @@ function New-NativeHostParityProducerSequence {
 
 
 function Build-NativeHostParityExecutable {
-    # compiles the fixture source next to the fixture host; returns the exe path or ''.
+    # stages a fresh copy of the Rust prebuilt host into the fixture; returns the exe path or ''.
     param(
         [Parameter(Mandatory = $true)][string]$NativeRoot,
-        [Parameter(Mandatory = $true)][string]$CompilerPath
+        [Parameter(Mandatory = $true)][string]$PrebuiltPath
     )
-    $source = Join-Path $NativeRoot 'OpenPathNativeHost.cs'
+    if (-not (Test-Path -LiteralPath $PrebuiltPath -PathType Leaf)) { return '' }
     $output = Join-Path $NativeRoot 'OpenPath-NativeHost.exe'
-    $compileOutput = & $CompilerPath /nologo /target:exe /optimize+ /r:System.dll /out:$output $source 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Leaf)) {
-        Write-Host "parity compile failed: $compileOutput"
-        return ''
-    }
+    Copy-Item -LiteralPath $PrebuiltPath -Destination $output -Force
+    if (-not (Test-Path -LiteralPath $output -PathType Leaf)) { return '' }
     return $output
 }
 
@@ -713,7 +708,7 @@ Export-ModuleMember -Function @(
     'Read-NativeHostParityFrame',
     'Invoke-NativeHostParitySession',
     'Compare-NativeHostParityValue',
-    'Get-NativeHostParityCompiler',
+    'Get-NativeHostParityPrebuiltPath',
     'Get-NativeHostParityWindowsPowerShellPath',
     'Build-NativeHostParityExecutable',
     'Get-NativeHostParityHostCommand',

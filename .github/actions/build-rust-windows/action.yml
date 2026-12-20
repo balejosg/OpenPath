@@ -1,0 +1,87 @@
+name: 'Build Rust Windows Native Host'
+description: 'Build the unified openpath-native-host executable for x86_64-pc-windows-msvc (+crt-static) and stage prebuilt metadata'
+
+inputs:
+  output-dir:
+    description: 'Directory where OpenPath-NativeHost.exe and its metadata are deposited'
+    required: false
+    default: 'windows/native-host/prebuilt'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Ensure Rust toolchain and Windows target
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.cargo/bin:$PATH"
+        if ! command -v cargo >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+            sh -s -- -y --profile minimal --default-toolchain stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        rustup target add x86_64-pc-windows-msvc
+        if [ "$RUNNER_OS" = "Linux" ] && ! command -v cargo-xwin >/dev/null 2>&1; then
+          cargo install cargo-xwin --locked
+        fi
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+    - name: Cache Cargo registry and target
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          rust/target
+          ~/.cache/xwin
+        key: ${{ runner.os }}-cargo-windows-msvc-${{ hashFiles('rust/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-windows-msvc-
+
+    - name: Build openpath-native-host (x86_64-pc-windows-msvc)
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.cargo/bin:$PATH"
+        export XWIN_CACHE_DIR="${XWIN_CACHE_DIR:-$HOME/.cache/xwin}"
+        # Run from rust/ so rust/.cargo/config.toml applies the +crt-static
+        # target feature to every x86_64-pc-windows-msvc build.
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          (cd rust && cargo xwin build --manifest-path Cargo.toml --locked --release \
+            --target x86_64-pc-windows-msvc -p openpath-native-host)
+        else
+          (cd rust && cargo build --manifest-path Cargo.toml --locked --release \
+            --target x86_64-pc-windows-msvc -p openpath-native-host)
+        fi
+        mkdir -p "$OUTPUT_DIR"
+        cp rust/target/x86_64-pc-windows-msvc/release/openpath-native-host.exe \
+          "$OUTPUT_DIR/OpenPath-NativeHost.exe"
+        node <<'NODE'
+        const { createHash } = require('node:crypto');
+        const { readFileSync, writeFileSync } = require('node:fs');
+        const { join } = require('node:path');
+        const { execFileSync } = require('node:child_process');
+        const outputDir = process.env.OUTPUT_DIR;
+        const hashPayload = JSON.parse(
+          execFileSync(
+            process.execPath,
+            ['windows/offline-installer/scripts/native-host-source-hash.mjs', '--repo-root', '.'],
+            { encoding: 'utf8' }
+          )
+        );
+        const executable = readFileSync(join(outputDir, 'OpenPath-NativeHost.exe'));
+        const metadata = {
+          schemaVersion: 1,
+          sourceSha256: hashPayload.sourceSha256,
+          executableSha256: createHash('sha256').update(executable).digest('hex'),
+          version: hashPayload.version,
+        };
+        writeFileSync(
+          join(outputDir, 'OpenPath-NativeHost.prebuilt.json'),
+          `${JSON.stringify(metadata, null, 2)}\n`
+        );
+        NODE
+        ls -l "$OUTPUT_DIR/OpenPath-NativeHost.exe" "$OUTPUT_DIR/OpenPath-NativeHost.prebuilt.json"
+        sha256sum "$OUTPUT_DIR/OpenPath-NativeHost.exe"

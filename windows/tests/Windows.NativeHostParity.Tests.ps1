@@ -1,17 +1,17 @@
 # Phase 5 B1: native host parity.
 #
 # The PowerShell host is the protocol reference. Every request below is framed
-# exactly like Firefox native messaging and the parsed responses of the
-# compiled C# host must be equivalent (timings, generated ids and live task
-# scheduler fields are masked). Compiled assertions are skipped when the
-# in-box csc.exe is unavailable (non-Windows dev machines); the reference
-# protocol contract still runs everywhere.
+# exactly like Firefox native messaging and the parsed responses of the unified
+# Rust prebuilt host must be equivalent (timings, generated ids and live task
+# scheduler fields are masked). Candidate assertions are skipped when the Rust
+# prebuilt executable is unavailable (non-Windows dev machines or an unbuilt
+# checkout); the reference protocol contract still runs everywhere.
 
 Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'NativeHostParity.Helper.psm1') -Force
 
 $script:ParityCases = @(New-NativeHostParitySequence)
-$script:ParityCompilerAvailable = [bool](Get-NativeHostParityCompiler)
+$script:ParityPrebuiltAvailable = [bool](Get-NativeHostParityPrebuiltPath)
 $script:ParityMaskedKeys = @(Get-NativeHostParityMaskedKeys)
 $script:ParityListFields = @(Get-NativeHostParityListFields)
 
@@ -19,7 +19,7 @@ Describe 'Native host parity (Phase 5 B1)' {
     BeforeAll {
         # Pester 5: recompute the discovery-time pure values in the run scope.
         $script:ParityCases = @(New-NativeHostParitySequence)
-        $script:ParityCompilerAvailable = [bool](Get-NativeHostParityCompiler)
+        $script:ParityPrebuiltAvailable = [bool](Get-NativeHostParityPrebuiltPath)
         $script:ParityMaskedKeys = @(Get-NativeHostParityMaskedKeys)
 $script:ParityListFields = @(Get-NativeHostParityListFields)
         $script:ParityRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -39,16 +39,16 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
                 -Cases $script:ParityCases `
                 -PerMessageTimeoutSeconds 60 `
                 -TouchFilesByCase $referenceTouch)
-        $script:ParityCompiledExecutable = ''
-        if ($script:ParityCompilerAvailable) {
-            $script:ParityCompiledExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ParityCandidateFixture.Native -CompilerPath (Get-NativeHostParityCompiler)
+        $script:ParityCandidateExecutable = ''
+        if ($script:ParityPrebuiltAvailable) {
+            $script:ParityCandidateExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ParityCandidateFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
         }
         $script:ParityCandidateResponses = @()
-        if ($script:ParityCompiledExecutable) {
+        if ($script:ParityCandidateExecutable) {
             $candidateTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityCandidateFixture.Data 'captive-portal-active.json') }
             $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityCandidateActivityPath
             $script:ParityCandidateResponses = @(Invoke-NativeHostParitySession `
-                    -FilePath $script:ParityCompiledExecutable `
+                    -FilePath $script:ParityCandidateExecutable `
                     -Cases $script:ParityCases `
                     -PerMessageTimeoutSeconds 60 `
                     -TouchFilesByCase $candidateTouch)
@@ -141,7 +141,7 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         It 'Names why it stops reading stdin, with the literal header bytes (Phase 8e E0.1)' {
             # The same literal line must exist in both hosts (parity).
             $referenceSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'windows/lib/internal/NativeHost.Protocol.ps1') -Raw
-            $compiledSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'windows/native-host/OpenPathNativeHost.cs') -Raw
+            $compiledSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'rust/crates/openpath-native-host/src/host.rs') -Raw
             foreach ($source in @($referenceSource, $compiledSource)) {
                 $source | Should -Match ([regex]::Escape('Native host stdin read stopped: reason='))
                 foreach ($reason in @('stdin-eof', 'invalid-frame-length', 'payload-eof')) {
@@ -152,7 +152,7 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             # Lowercase hex without separators in both hosts: 'efbbbf22' is the
             # literal H1 signature.
             $referenceSource | Should -Match "ToString\('x2'\)"
-            $compiledSource | Should -Match 'ToLowerInvariant\(\)'
+            $compiledSource | Should -Match ([regex]::Escape('format!("{:02x}", byte)'))
 
             # Behavior on the reference host: a header of FF FF FF FF (-1) is
             # named with its literal bytes and never dumps the payload.
@@ -196,10 +196,10 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             # The parity sequence opens with a BOM-prefixed first frame
             # (prefixHex 'efbbbf'); the reference host must answer it.
             $referenceSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'windows/lib/internal/NativeHost.Protocol.ps1') -Raw
-            $compiledSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'windows/native-host/OpenPathNativeHost.cs') -Raw
+            $compiledSource = Get-Content -LiteralPath (Join-Path $script:ParityRepoRoot 'rust/crates/openpath-native-host/src/host.rs') -Raw
             $referenceSource | Should -Match 'NativeHostStdinPreambleChecked'
             $referenceSource | Should -Match '0xEF'
-            $compiledSource | Should -Match '_stdinPreambleChecked'
+            $compiledSource | Should -Match 'preamble_checked'
             $compiledSource | Should -Match '0xEF'
 
             $reference = @($script:ParityReferenceResponses | Where-Object { $_.name -eq 'bom-prefixed-first-frame' })[0]
@@ -207,7 +207,7 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $reference.response.success | Should -BeTrue
             $reference.response.message | Should -Be 'pong'
 
-            if ($script:ParityCompiledExecutable) {
+            if ($script:ParityCandidateExecutable) {
                 $candidate = @($script:ParityCandidateResponses | Where-Object { $_.name -eq 'bom-prefixed-first-frame' })[0]
                 $candidate.response | Should -Not -BeNullOrEmpty
                 $candidate.response.success | Should -BeTrue
@@ -243,9 +243,9 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
                 }
             }
 
-            if ($script:ParityCompilerAvailable) {
+            if ($script:ParityPrebuiltAvailable) {
                 $ruleCandidate = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'loopback-rule-candidate') -IncludeLoopbackRule
-                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -CompilerPath (Get-NativeHostParityCompiler)
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
                 $compiled | Should -Not -BeNullOrEmpty
                 $candidateResponses = @(Invoke-NativeHostParitySession `
                         -FilePath $compiled `
@@ -280,9 +280,9 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $policy.policy_reason | Should -Be 'local-content'
             $policy.policy_version | Should -Be $ruleResponses[1].response.version
 
-            if ($script:ParityCompilerAvailable) {
+            if ($script:ParityPrebuiltAvailable) {
                 $ruleCandidate = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-content-rule-candidate') -IncludeLocalContentRule
-                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -CompilerPath (Get-NativeHostParityCompiler)
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $ruleCandidate.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
                 $compiled | Should -Not -BeNullOrEmpty
                 $candidateResponses = @(Invoke-NativeHostParitySession `
                         -FilePath $compiled `
@@ -356,16 +356,16 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
-    Context 'Compiled host equivalence' -Skip:(-not $script:ParityCompilerAvailable) {
-        It 'Compiles the payload source with the in-box compiler' {
-            $script:ParityCompiledExecutable | Should -Not -BeNullOrEmpty
+    Context 'Rust prebuilt host equivalence' -Skip:(-not $script:ParityPrebuiltAvailable) {
+        It 'Stages the Rust prebuilt executable into the fixture' {
+            $script:ParityCandidateExecutable | Should -Not -BeNullOrEmpty
         }
 
         It 'Answers the same persistent session as the PowerShell host' {
             $script:ParityCandidateResponses.Count | Should -Be $script:ParityCases.Count
         }
 
-        It 'Matches the reference: <ParityName>' -TestCases (@($script:ParityCases | ForEach-Object { @{ ParityCase = $_; ParityName = $_.name } })) -Skip:(-not $script:ParityCompilerAvailable) {
+        It 'Matches the reference: <ParityName>' -TestCases (@($script:ParityCases | ForEach-Object { @{ ParityCase = $_; ParityName = $_.name } })) -Skip:(-not $script:ParityPrebuiltAvailable) {
             param($ParityCase)
             $reference = @($script:ParityReferenceResponses | Where-Object { $_.name -eq $ParityCase.name })
             $candidate = @($script:ParityCandidateResponses | Where-Object { $_.name -eq $ParityCase.name })
@@ -382,8 +382,8 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $difference | Should -Be '' -Because $ParityCase.name
         }
 
-        It 'Fails closed on malformed JSON like the reference' -Skip:(-not $script:ParityCompilerAvailable) {
-            $process = Start-NativeHostParityProcess -FilePath $script:ParityCompiledExecutable
+        It 'Fails closed on malformed JSON like the reference' -Skip:(-not $script:ParityPrebuiltAvailable) {
+            $process = Start-NativeHostParityProcess -FilePath $script:ParityCandidateExecutable
             try {
                 Write-NativeHostParityFrame -Process $process -Json '{"action":"ping",'
                 $response = Read-NativeHostParityFrame -Process $process -TimeoutSeconds 30
@@ -398,8 +398,8 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             }
         }
 
-        It 'Closes the compiled session on an oversized frame like the reference' {
-            $process = Start-NativeHostParityProcess -FilePath $script:ParityCompiledExecutable
+        It 'Closes the Rust host session on an oversized frame like the reference' {
+            $process = Start-NativeHostParityProcess -FilePath $script:ParityCandidateExecutable
             try {
                 $process.StandardInput.BaseStream.Write([System.BitConverter]::GetBytes([int](2MB)), 0, 4)
                 $payload = [System.Text.Encoding]::UTF8.GetBytes('{"action":"ping"}')

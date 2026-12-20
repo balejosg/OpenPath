@@ -153,6 +153,9 @@ jobs:
         shell: pwsh
         run: node windows/offline-installer/scripts/download-pinned-payloads.mjs --repo-root .
 
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
       - name: Stage the signed native host for the current source hash
         shell: pwsh
         env:
@@ -728,6 +731,9 @@ jobs:
 
       - name: Build Rust native host (Linux musl)
         uses: ./.github/actions/build-rust-linux
+
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
 
       - name: Package Linux scripts
         run: |

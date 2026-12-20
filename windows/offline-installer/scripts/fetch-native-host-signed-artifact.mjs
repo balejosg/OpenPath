@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Phase 8: stages the prebuilt signed native host for the current C# source
+// Phase 8: stages the prebuilt signed native host for the current Rust source
 // hash into windows/native-host/signed/ before the offline payload manifest
 // and the windows zip are built.
 //
@@ -14,6 +14,7 @@
 // channel produces that hash. An internally inconsistent staged pair IS an
 // error and fails the release build.
 import { execFileSync } from 'node:child_process';
+import { computeNativeHostSourceSha256 } from './native-host-source-hash.mjs';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +22,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SIGNING_RELEASE_TAG = 'native-host-signing';
-export const NATIVE_HOST_SOURCE_RELATIVE_PATH = 'windows/native-host/OpenPathNativeHost.cs';
 export const SIGNED_EXECUTABLE_NAME = 'OpenPath-NativeHost.exe';
 export const SIGNED_METADATA_NAME = 'OpenPath-NativeHost.signing.json';
 
@@ -74,11 +74,10 @@ export function fetchSignedNativeHost({
   runGh = defaultGhRunner,
   log = console.log,
 }) {
-  const sourcePath = join(repoRoot, NATIVE_HOST_SOURCE_RELATIVE_PATH);
-  if (!existsSync(sourcePath)) {
-    throw new Error(`native host source not found: ${sourcePath}`);
+  const sourceSha256 = computeNativeHostSourceSha256(resolve(repoRoot));
+  if (!sourceSha256) {
+    throw new Error(`native host Rust source inputs not found in: ${resolve(repoRoot)}`);
   }
-  const sourceSha256 = sha256File(sourcePath);
   const assets = signedAssetNames(sourceSha256);
 
   let listing;

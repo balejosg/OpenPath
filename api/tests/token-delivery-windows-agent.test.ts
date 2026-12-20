@@ -75,18 +75,21 @@ void describe('Windows agent delivery', { timeout: 30000 }, async () => {
       assert.ok(data.files.some((file) => file.path === 'scripts/Update-OpenPath.ps1'));
       assert.ok(data.files.some((file) => file.path === 'runtime/browser-policy-spec.json'));
       assert.ok(data.files.every((file) => file.sha256.length === 64));
-      // Phase 5.2 D1: the native host source ships so install/update can compile
-      // it; nothing else from native-host/ is published.
-      const nativeHostSource = data.files.find(
-        (file) => file.path === 'native-host/OpenPathNativeHost.cs'
-      );
-      assert.ok(nativeHostSource, 'native-host/OpenPathNativeHost.cs must be in the manifest');
-      assert.strictEqual(nativeHostSource.sha256.length, 64);
+      // The unified native host ships only as prebuilt artifacts; the retired
+      // C# source must never be published.
       assert.ok(
         data.files.every(
-          (file) => !file.path.startsWith('native-host/') || file.path.endsWith('.cs')
+          (file) =>
+            !file.path.startsWith('native-host/') ||
+            file.path === 'native-host/prebuilt/OpenPath-NativeHost.exe' ||
+            file.path === 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'
         ),
-        'only .cs files may ship from native-host/'
+        'only prebuilt Rust native host artifacts may ship from native-host/'
+      );
+      const prebuilt = data.files.filter((file) => file.path.startsWith('native-host/prebuilt/'));
+      assert.ok(
+        prebuilt.every((file) => file.sha256.length === 64),
+        'prebuilt native host files must carry sha256 hashes'
       );
     });
 

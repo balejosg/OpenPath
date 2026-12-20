@@ -107,9 +107,8 @@ function Sync-OpenPathFirefoxNativeHostArtifacts {
         throw "Firefox native host artifacts not found in ${SourceRoot}: $($missingRequired -join ', ')"
     }
     if ($missingArtifacts.Count -gt 0) {
-        # An updated machine may not have the C# source yet; the compiled host
-        # build step reports SourceMissing and the existing host (compiled or
-        # cmd fallback) stays registered.
+        # An updated machine may not have an optional build input yet; the
+        # existing host (prebuilt or cmd fallback) stays registered.
         Write-OpenPathLog "Compiled native host build inputs not found in ${SourceRoot} ($($missingArtifacts -join ', ')); keeping the existing host." -Level WARN
     }
 
@@ -363,8 +362,8 @@ function Invoke-OpenPathFirefoxNativeHostRegistrationBuild {
 function Invoke-OpenPathFirefoxNativeHostCompiledEnsure {
     <#
     .SYNOPSIS
-        Single entry point that keeps the compiled native host in sync with the
-        installed C# source.
+        Single entry point that keeps the prebuilt native host in sync with the
+        staged Rust prebuilt and its source hash.
     .DESCRIPTION
         Phase 5.2 D2: installation/enrollment, agent self-update and the
         periodic Update task all call this. Never throws; the outcome carries
@@ -515,17 +514,7 @@ function Get-OpenPathFirefoxNativeHostCompiledHealth {
     if ($buildManifest -and $buildManifest.PSObject.Properties['hostSource']) { $health.HostSource = [string]$buildManifest.hostSource }
     if ((Test-Path -LiteralPath $executablePath -PathType Leaf) -and $buildManifest -and ([string]$buildManifest.healthStatus -eq 'healthy')) {
         try {
-            $healthy = ([string]$buildManifest.executableSha256 -eq (Get-OpenPathNativeHostFileSha256 -Path $executablePath))
-            if ($healthy) {
-                $sourcePath = Get-OpenPathNativeHostInstalledSourcePath -OpenPathRoot $OpenPathRoot -NativeRoot $NativeRoot
-                if ($sourcePath) {
-                    $currentSourceHash = Get-OpenPathNativeHostFileSha256 -Path $sourcePath
-                    if ([string]$buildManifest.sourceSha256 -and ($currentSourceHash -ne [string]$buildManifest.sourceSha256)) {
-                        $healthy = $false
-                    }
-                }
-            }
-            $health.CompiledHealthy = $healthy
+            $health.CompiledHealthy = ([string]$buildManifest.executableSha256 -eq (Get-OpenPathNativeHostFileSha256 -Path $executablePath))
         }
         catch { $health.CompiledHealthy = $false }
     }

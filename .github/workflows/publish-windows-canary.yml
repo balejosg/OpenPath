@@ -101,6 +101,9 @@ jobs:
           sign-on-cache-miss: 'false'
           require-signed-artifacts: 'true'
 
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
       - name: Build the canary release payload
         env:
           TARGET_SHA: ${{ inputs.sha }}

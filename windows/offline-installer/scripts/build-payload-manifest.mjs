@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeNativeHostSourceSha256 } from './native-host-source-hash.mjs';
 
 const REQUIRED_REPO_PATHS = ['VERSION'];
 const REQUIRED_EXTENSION_ARTIFACTS = [
@@ -13,7 +14,6 @@ const REQUIRED_PAYLOAD_FILES = [
   'payloads/acrylic/Acrylic-Portable.zip',
   'payloads/firefox-esr/Firefox-Setup-esr.exe',
 ];
-const NATIVE_HOST_SOURCE_RELATIVE_PATH = ['windows', 'native-host', 'OpenPathNativeHost.cs'];
 const TRAY_SOURCE_RELATIVE_PATH = ['windows', 'tray', 'OpenPathTray.cs'];
 const NATIVE_HOST_SIGNED_DIRECTORY = ['windows', 'native-host', 'signed'];
 const NATIVE_HOST_SIGNED_EXECUTABLE = 'OpenPath-NativeHost.exe';
@@ -24,15 +24,14 @@ function sha256File(path) {
 }
 
 // Phase 8: the offline template ships the prebuilt signed native host when the
-// signing channel has produced it for the current C# source. The staged pair
+// signing channel has produced it for the current Rust source. The staged pair
 // must be internally consistent or the build fails instead of shipping a
 // signed binary whose anchor hash belongs to a different source.
 export function resolveNativeHostSigning(repoRoot) {
-  const sourcePath = join(repoRoot, ...NATIVE_HOST_SOURCE_RELATIVE_PATH);
   const signedRoot = join(repoRoot, ...NATIVE_HOST_SIGNED_DIRECTORY);
   const executablePath = join(signedRoot, NATIVE_HOST_SIGNED_EXECUTABLE);
   const metadataPath = join(signedRoot, NATIVE_HOST_SIGNED_METADATA);
-  const sourceSha256 = existsSync(sourcePath) ? sha256File(sourcePath) : '';
+  const sourceSha256 = computeNativeHostSourceSha256(repoRoot);
   const result = { nativeHostSigned: false, nativeHostSourceSha256: sourceSha256 };
   if (!existsSync(executablePath) && !existsSync(metadataPath)) {
     return result;
@@ -72,6 +71,59 @@ export function resolveNativeHostSigning(repoRoot) {
     nativeHostSignerSubject: metadata.signerSubject ?? null,
     nativeHostSignerIssuer: metadata.signerIssuer ?? null,
     nativeHostTimestamped: metadata.timestamped === true,
+  };
+}
+
+export function resolveNativeHostPrebuilt(repoRoot) {
+  const prebuiltRoot = join(repoRoot, 'windows', 'native-host', 'prebuilt');
+  const executablePath = join(prebuiltRoot, 'OpenPath-NativeHost.exe');
+  const metadataPath = join(prebuiltRoot, 'OpenPath-NativeHost.prebuilt.json');
+  if (!existsSync(executablePath) && !existsSync(metadataPath)) {
+    return { nativeHostPrebuilt: false, nativeHostPrebuiltSourceSha256: '' };
+  }
+  if (!existsSync(executablePath) || !existsSync(metadataPath)) {
+    return {
+      nativeHostPrebuilt: false,
+      error:
+        'staged Rust prebuilt native host is incomplete: OpenPath-NativeHost.exe and OpenPath-NativeHost.prebuilt.json must be staged together',
+    };
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
+  } catch (error) {
+    return {
+      nativeHostPrebuilt: false,
+      error: `unreadable native host prebuilt metadata: ${error.message}`,
+    };
+  }
+  const executableSha256 = sha256File(executablePath);
+  const metadataExecutable = String(metadata.executableSha256 ?? '').toLowerCase();
+  const metadataSource = String(metadata.sourceSha256 ?? '').toLowerCase();
+  const sourceSha256 = computeNativeHostSourceSha256(repoRoot);
+  if (metadata.schemaVersion !== 1) {
+    return {
+      nativeHostPrebuilt: false,
+      error: 'native host prebuilt metadata schemaVersion must be 1',
+    };
+  }
+  if (!metadataSource || (sourceSha256 && metadataSource !== sourceSha256)) {
+    return {
+      nativeHostPrebuilt: false,
+      error: `staged Rust prebuilt native host source ${metadataSource || '<missing>'} does not match current source ${sourceSha256}`,
+    };
+  }
+  if (metadataExecutable !== executableSha256) {
+    return {
+      nativeHostPrebuilt: false,
+      error: `staged Rust prebuilt native host sha256 ${executableSha256} does not match its metadata ${metadataExecutable || '<missing>'}`,
+    };
+  }
+  return {
+    nativeHostPrebuilt: true,
+    nativeHostPrebuiltSourceSha256: metadataSource,
+    nativeHostPrebuiltExecutableSha256: executableSha256,
+    nativeHostPrebuiltVersion: String(metadata.version ?? ''),
   };
 }
 
@@ -242,6 +294,10 @@ function main() {
   if (nativeHostSigning.error) {
     errors.push(nativeHostSigning.error);
   }
+  const nativeHostPrebuilt = resolveNativeHostPrebuilt(repoRoot);
+  if (nativeHostPrebuilt.error) {
+    errors.push(nativeHostPrebuilt.error);
+  }
   if (errors.length > 0) {
     console.error('Offline installer payload inventory incomplete:');
     for (const error of errors) {
@@ -261,6 +317,14 @@ function main() {
     // travels in the payload, and the anchor metadata for it.
     nativeHostSigned: nativeHostSigning.nativeHostSigned,
     nativeHostSourceSha256: nativeHostSigning.nativeHostSourceSha256,
+    nativeHostPrebuilt: nativeHostPrebuilt.nativeHostPrebuilt,
+    ...(nativeHostPrebuilt.nativeHostPrebuilt
+      ? {
+          nativeHostPrebuiltSourceSha256: nativeHostPrebuilt.nativeHostPrebuiltSourceSha256,
+          nativeHostPrebuiltExecutableSha256: nativeHostPrebuilt.nativeHostPrebuiltExecutableSha256,
+          nativeHostPrebuiltVersion: nativeHostPrebuilt.nativeHostPrebuiltVersion,
+        }
+      : {}),
     ...(nativeHostSigning.nativeHostSigned
       ? {
           nativeHostExecutableSha256: nativeHostSigning.nativeHostExecutableSha256,

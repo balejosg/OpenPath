@@ -38,3 +38,53 @@ void test('the Windows agent manifest ignores non-source files in tray/', () => 
     fs.rmSync(windowsRoot, { recursive: true, force: true });
   }
 });
+
+void test('the Windows agent manifest publishes only the Rust prebuilt native host artifacts from native-host/', () => {
+  const windowsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-win-native-host-'));
+  const previous = process.env.OPENPATH_WINDOWS_AGENT_ROOT;
+  try {
+    fs.mkdirSync(path.join(windowsRoot, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(windowsRoot, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(windowsRoot, 'tray'), { recursive: true });
+    fs.mkdirSync(path.join(windowsRoot, 'native-host', 'prebuilt'), { recursive: true });
+    fs.writeFileSync(path.join(windowsRoot, 'tray', 'OpenPathTray.cs'), '// tray source\n');
+    fs.writeFileSync(
+      path.join(windowsRoot, 'native-host', 'prebuilt', 'OpenPath-NativeHost.exe'),
+      Buffer.from('MZ-prebuilt')
+    );
+    fs.writeFileSync(
+      path.join(windowsRoot, 'native-host', 'prebuilt', 'OpenPath-NativeHost.prebuilt.json'),
+      '{"schemaVersion":1}\n'
+    );
+    fs.writeFileSync(
+      path.join(windowsRoot, 'native-host', 'prebuilt', 'notes.txt'),
+      'not shippable\n'
+    );
+    fs.writeFileSync(
+      path.join(windowsRoot, 'native-host', 'OpenPathNativeHost.cs'),
+      '// retired C# source\n'
+    );
+    process.env.OPENPATH_WINDOWS_AGENT_ROOT = windowsRoot;
+
+    const paths = buildWindowsAgentFileManifest().map((file) => file.relativePath);
+    assert.ok(paths.includes('native-host/prebuilt/OpenPath-NativeHost.exe'));
+    assert.ok(paths.includes('native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'));
+    assert.ok(!paths.includes('native-host/prebuilt/notes.txt'));
+    assert.ok(!paths.includes('native-host/OpenPathNativeHost.cs'));
+    assert.ok(
+      paths.every(
+        (entry) =>
+          !entry.startsWith('native-host/') ||
+          entry === 'native-host/prebuilt/OpenPath-NativeHost.exe' ||
+          entry === 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'
+      )
+    );
+  } finally {
+    if (previous === undefined) {
+      delete process.env.OPENPATH_WINDOWS_AGENT_ROOT;
+    } else {
+      process.env.OPENPATH_WINDOWS_AGENT_ROOT = previous;
+    }
+    fs.rmSync(windowsRoot, { recursive: true, force: true });
+  }
+});

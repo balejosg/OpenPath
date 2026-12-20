@@ -103,6 +103,9 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/reset-self-hosted-windows-runner.ps1
 
+      - name: Build Rust native host (Windows msvc)
+        uses: ./.github/actions/build-rust-windows
+
       - name: Run Windows Unit Tests
         # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file
         # progress artifact names the file and test that wedged.

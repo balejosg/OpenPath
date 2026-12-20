@@ -278,20 +278,17 @@ function Copy-OpenPathInstallerRuntime {
         Write-InstallerWarning "  WARNING: Firefox native host artifacts missing ($($missingRequiredNativeHostArtifacts -join ', '))"
     }
 
-    # Phase 5: stage the compiled-host source in its canonical install-root
-    # directory so the build step and the native-host sync resolve it from the
-    # installed tree (the reinstall snapshot includes it too). The .cs can live
-    # only in native-host/, which is why it travels separately from the runtime
-    # support files.
+    # Stage the native-host directory (prebuilt Rust channel and legacy support
+    # files) in its canonical install-root location.
     $nativeHostSourceDir = Join-Path $ScriptDir 'native-host'
     $installedNativeHostDir = Join-Path $OpenPathRoot 'native-host'
     if (Test-Path -LiteralPath $nativeHostSourceDir -PathType Container) {
         New-Item -ItemType Directory -Path $installedNativeHostDir -Force | Out-Null
         Copy-Item -Path (Join-Path $nativeHostSourceDir '*') -Destination $installedNativeHostDir -Recurse -Force -ErrorAction Stop
-        Write-InstallerVerbose "  Compiled native host source staged in $installedNativeHostDir"
+        Write-InstallerVerbose "  Native host artifacts staged in $installedNativeHostDir"
     }
-    elseif ($RequireCompleteStaging -and $nativeHostArtifacts -contains 'OpenPathNativeHost.cs' -and -not (Test-Path (Join-Path $installedNativeHostDir 'OpenPathNativeHost.cs'))) {
-        throw 'Offline installs require the compiled native host source (native-host\OpenPathNativeHost.cs missing)'
+    elseif ($RequireCompleteStaging -and -not (Test-Path (Join-Path $installedNativeHostDir 'prebuilt\OpenPath-NativeHost.exe'))) {
+        throw 'Offline installs require the prebuilt Rust native host (native-host\prebuilt\OpenPath-NativeHost.exe missing)'
     }
 
     # Classroom tray source: staged in its canonical install-root directory
