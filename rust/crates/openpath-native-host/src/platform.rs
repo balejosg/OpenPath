@@ -1,7 +1,8 @@
 use crate::paths::{read_json_object, HostPaths};
 use openpath_core::time_util::{current_unix_millis, current_unix_seconds, parse_iso8601_utc};
 use sha2::{Digest, Sha256};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::io::{Read, Write};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -240,7 +241,6 @@ pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<Update
         .spawn()?;
     let stdout_handle = child.stdout.take().map(|mut pipe| {
         std::thread::spawn(move || {
-            use std::io::Read;
             let mut buffer = Vec::new();
             let _ = pipe.read_to_end(&mut buffer);
             String::from_utf8_lossy(&buffer).to_string()
@@ -248,7 +248,6 @@ pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<Update
     });
     let stderr_handle = child.stderr.take().map(|mut pipe| {
         std::thread::spawn(move || {
-            use std::io::Read;
             let mut buffer = Vec::new();
             let _ = pipe.read_to_end(&mut buffer);
             String::from_utf8_lossy(&buffer).to_string()
@@ -292,6 +291,304 @@ pub fn debug_command(task_name: &str) -> String {
     format!("schtasks /Run /TN {}", quote_argument(task_name))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortalProbeState {
+    Portal,
+    Authenticated,
+    NoNetwork,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PortalProbeEndpoint {
+    pub host: &'static str,
+    pub port: u16,
+    pub path: &'static str,
+    pub expected_status: u16,
+    pub expected_body: &'static str,
+}
+
+pub const PORTAL_PROBE_ENDPOINTS: [PortalProbeEndpoint; 3] = [
+    PortalProbeEndpoint {
+        host: "www.msftconnecttest.com",
+        port: 80,
+        path: "/connecttest.txt",
+        expected_status: 200,
+        expected_body: "Microsoft Connect Test",
+    },
+    PortalProbeEndpoint {
+        host: "detectportal.firefox.com",
+        port: 80,
+        path: "/success.txt",
+        expected_status: 200,
+        expected_body: "success",
+    },
+    PortalProbeEndpoint {
+        host: "clients3.google.com",
+        port: 80,
+        path: "/generate_204",
+        expected_status: 204,
+        expected_body: "",
+    },
+];
+
+fn portal_probe_disabled() -> bool {
+    std::env::var("OPENPATH_DISABLE_PORTAL_PROBE")
+        .ok()
+        .as_deref()
+        == Some("1")
+}
+
+fn decode_chunked_body(body: &str) -> Option<String> {
+    let mut decoded = String::new();
+    let mut remaining = body;
+    loop {
+        let (size_line, rest) = remaining
+            .split_once("\r\n")
+            .or_else(|| remaining.split_once('\n'))?;
+        let size_token = size_line.split(';').next()?.trim();
+        let size = usize::from_str_radix(size_token, 16).ok()?;
+        if size == 0 {
+            return Some(decoded);
+        }
+        let separator = if rest.len() > size && rest.as_bytes().get(size) == Some(&b'\r') {
+            2
+        } else {
+            1
+        };
+        if rest.len() < size.saturating_add(separator) {
+            return None;
+        }
+        decoded.push_str(&rest[..size]);
+        remaining = &rest[size + separator..];
+    }
+}
+
+fn parse_http_response(response: &[u8]) -> Option<(u16, String)> {
+    let text = String::from_utf8_lossy(response);
+    let (headers, body) = if let Some(index) = text.find("\r\n\r\n") {
+        (&text[..index], &text[index + 4..])
+    } else {
+        let index = text.find("\n\n")?;
+        (&text[..index], &text[index + 2..])
+    };
+    let status_line = headers.lines().next()?;
+    let mut parts = status_line.split_whitespace();
+    let _version = parts.next()?;
+    let status: u16 = parts.next()?.parse().ok()?;
+    let chunked = headers
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let body_text = if chunked {
+        decode_chunked_body(body).unwrap_or_default()
+    } else {
+        body.to_string()
+    };
+    Some((status, body_text.trim().to_string()))
+}
+
+fn probe_portal_endpoint(
+    endpoint: &PortalProbeEndpoint,
+    timeout: Duration,
+) -> Option<(u16, String)> {
+    let address = (endpoint.host, endpoint.port)
+        .to_socket_addrs()
+        .ok()?
+        .next()?;
+    let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: openpath-native-host\r\n\r\n",
+        endpoint.path, endpoint.host
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let _ = stream.flush();
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                response.extend_from_slice(&buffer[..read]);
+                if response.len() >= 65_536 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    parse_http_response(&response)
+}
+
+/// Probes the well-known connectivity endpoints with plain HTTP GET requests
+/// (no redirects) and classifies the network state like the PowerShell host.
+pub fn probe_portal_state_from(
+    endpoints: &[PortalProbeEndpoint],
+    timeout: Duration,
+) -> PortalProbeState {
+    let total = endpoints.len();
+    if total == 0 {
+        return PortalProbeState::NoNetwork;
+    }
+    let mut success = 0usize;
+    let mut transport_fail = 0usize;
+    for endpoint in endpoints {
+        let Some((status, body)) = probe_portal_endpoint(endpoint, timeout) else {
+            transport_fail += 1;
+            continue;
+        };
+        if status == endpoint.expected_status
+            && (endpoint.expected_body.is_empty() || body == endpoint.expected_body)
+        {
+            success += 1;
+        }
+    }
+    if transport_fail >= total {
+        return PortalProbeState::NoNetwork;
+    }
+    let threshold = total / 2 + 1;
+    if success >= threshold {
+        PortalProbeState::Authenticated
+    } else {
+        PortalProbeState::Portal
+    }
+}
+
+pub fn probe_portal_state(timeout: Duration) -> PortalProbeState {
+    if portal_probe_disabled() {
+        return PortalProbeState::NoNetwork;
+    }
+    probe_portal_state_from(&PORTAL_PROBE_ENDPOINTS, timeout)
+}
+
+pub fn parse_task_diagnostics_output(output: &str) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    let mut task_state = String::new();
+    let mut last_result: Option<i64> = None;
+    let mut last_result_hex = String::new();
+    let mut last_run_time = String::new();
+    let mut next_run_time = String::new();
+    let mut missed_runs: Option<i64> = None;
+    for raw_line in output.lines() {
+        let Some(colon) = raw_line.find(':') else {
+            continue;
+        };
+        let key = raw_line[..colon].trim();
+        let value = raw_line[colon + 1..].trim();
+        match key {
+            "Status" | "Estado" => task_state = value.to_string(),
+            "Last Result" | "Ultimo resultado" | "Último resultado" => {
+                if let Ok(parsed) = value.parse::<i64>() {
+                    last_result = Some(parsed);
+                    last_result_hex = format!("0x{:08X}", (parsed as u32));
+                }
+            }
+            "Last Run Time" | "Ultima hora de ejecucion" | "Última hora de ejecución" => {
+                last_run_time = value.to_string();
+            }
+            "Next Run Time" | "Proxima hora de ejecucion" | "Próxima hora de ejecución" => {
+                next_run_time = value.to_string();
+            }
+            "Missed Runs" | "Ejecuciones omitidas" => {
+                if let Ok(parsed) = value.parse::<i64>() {
+                    missed_runs = Some(parsed);
+                }
+            }
+            _ => {}
+        }
+    }
+    map.insert("taskState".to_string(), serde_json::json!(task_state));
+    if let Some(value) = last_result {
+        map.insert("taskLastResult".to_string(), serde_json::json!(value));
+        map.insert(
+            "taskLastResultHex".to_string(),
+            serde_json::json!(last_result_hex),
+        );
+    }
+    map.insert(
+        "taskLastRunTime".to_string(),
+        serde_json::json!(last_run_time),
+    );
+    map.insert(
+        "taskNextRunTime".to_string(),
+        serde_json::json!(next_run_time),
+    );
+    if let Some(value) = missed_runs {
+        map.insert(
+            "taskNumberOfMissedRuns".to_string(),
+            serde_json::json!(value),
+        );
+    }
+    serde_json::Value::Object(map)
+}
+
+pub fn query_scheduled_task_diagnostics(task_name: &str) -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let executable = Path::new(&system_root)
+            .join("System32")
+            .join("schtasks.exe");
+        let child = Command::new(executable)
+            .args(["/Query", "/TN", task_name, "/FO", "LIST", "/V"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let Ok(mut child) = child else {
+            return serde_json::json!({"taskDiagnosticsError": "schtasks-query-failed"});
+        };
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buffer = Vec::new();
+                let _ = pipe.read_to_end(&mut buffer);
+                String::from_utf8_lossy(&buffer).to_string()
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buffer = Vec::new();
+                let _ = pipe.read_to_end(&mut buffer);
+                String::from_utf8_lossy(&buffer).to_string()
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    break None;
+                }
+            }
+        };
+        let stdout = stdout_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        let _ = stderr_handle.and_then(|handle| handle.join().ok());
+        if !status.map(|value| value.success()).unwrap_or(false) {
+            return serde_json::json!({"taskDiagnosticsError": "schtasks-query-failed"});
+        }
+        parse_task_diagnostics_output(&stdout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = task_name;
+        serde_json::json!({})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +606,111 @@ mod tests {
     fn quoted_arguments_handle_spaces() {
         assert_eq!(quote_argument("OpenPath-Update"), "OpenPath-Update");
         assert_eq!(quote_argument("A B"), "\"A B\"");
+    }
+
+    fn serve_probe_responses(responses: Vec<&'static str>) -> (u16, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buffer = [0u8; 1024];
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (port, handle)
+    }
+
+    fn loopback_endpoints(port: u16) -> [PortalProbeEndpoint; 3] {
+        [
+            PortalProbeEndpoint {
+                host: "127.0.0.1",
+                port,
+                path: "/connecttest.txt",
+                expected_status: 200,
+                expected_body: "Microsoft Connect Test",
+            },
+            PortalProbeEndpoint {
+                host: "127.0.0.1",
+                port,
+                path: "/success.txt",
+                expected_status: 200,
+                expected_body: "success",
+            },
+            PortalProbeEndpoint {
+                host: "127.0.0.1",
+                port,
+                path: "/generate_204",
+                expected_status: 204,
+                expected_body: "",
+            },
+        ]
+    }
+
+    #[test]
+    fn probes_loopback_endpoints_to_authenticated_and_portal_states() {
+        let (port, handle) = serve_probe_responses(vec![
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nMicrosoft Connect Test",
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nsuccess",
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+        ]);
+        assert_eq!(
+            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2)),
+            PortalProbeState::Authenticated
+        );
+        handle.join().unwrap();
+
+        let (port, handle) = serve_probe_responses(vec![
+            "HTTP/1.1 302 Found\r\nLocation: http://portal.test/login\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 302 Found\r\nLocation: http://portal.test/login\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 302 Found\r\nLocation: http://portal.test/login\r\nConnection: close\r\n\r\n",
+        ]);
+        assert_eq!(
+            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2)),
+            PortalProbeState::Portal
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn probe_reports_no_network_when_every_endpoint_fails_transport() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert_eq!(
+            probe_portal_state_from(&loopback_endpoints(port), Duration::from_millis(200)),
+            PortalProbeState::NoNetwork
+        );
+    }
+
+    #[test]
+    fn parses_chunked_http_body_when_server_uses_transfer_encoding() {
+        let parsed = parse_http_response(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n16\r\nMicrosoft Connect Test\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.0, 200);
+        assert_eq!(parsed.1, "Microsoft Connect Test");
+    }
+
+    #[test]
+    fn parses_task_diagnostics_output_from_english_and_spanish_schtasks() {
+        let english = "TaskName: \\OpenPath-CaptivePortalRecovery\r\nStatus: Disabled\r\nLast Result: 267011\r\nLast Run Time: 12/20/2026 1:00:00 PM\r\nNext Run Time: N/A\r\nMissed Runs: 3\r\n";
+        let parsed = parse_task_diagnostics_output(english);
+        assert_eq!(parsed["taskState"], "Disabled");
+        assert_eq!(parsed["taskLastResult"], 267011);
+        assert_eq!(parsed["taskLastResultHex"], "0x00041303");
+        assert_eq!(parsed["taskLastRunTime"], "12/20/2026 1:00:00 PM");
+        assert_eq!(parsed["taskNextRunTime"], "N/A");
+        assert_eq!(parsed["taskNumberOfMissedRuns"], 3);
+
+        let spanish = "Estado: Deshabilitado\r\nÚltimo resultado: 0\r\nÚltima hora de ejecución: 12/20/2026\r\nPróxima hora de ejecución: N/A\r\nEjecuciones omitidas: 1\r\n";
+        let parsed = parse_task_diagnostics_output(spanish);
+        assert_eq!(parsed["taskState"], "Deshabilitado");
+        assert_eq!(parsed["taskLastResult"], 0);
+        assert_eq!(parsed["taskLastResultHex"], "0x00000000");
+        assert_eq!(parsed["taskNumberOfMissedRuns"], 1);
     }
 }

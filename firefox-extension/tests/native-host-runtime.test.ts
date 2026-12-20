@@ -41,6 +41,7 @@ function baseEnv(runtimeDir: string): NodeJS.ProcessEnv {
     OPENPATH_BROWSER_ACTIVITY_PATH: join(runtimeDir, 'browser-activity.json'),
     OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
     OPENPATH_DISABLE_DNS_LOOKUP: '1',
+    OPENPATH_DISABLE_PORTAL_PROBE: '1',
   };
 }
 

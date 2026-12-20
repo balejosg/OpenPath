@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_MESSAGE_BYTES: usize = 1_048_576;
 const PROTOCOL_VERSION: u16 = 2;
@@ -256,6 +256,11 @@ struct Host {
     startup_ping_logged: bool,
     startup_enqueue_logged: bool,
     startup_profile_written: bool,
+    portal_probe_cache: HashMap<String, (Instant, String)>,
+    #[cfg(test)]
+    portal_probe_override: Option<String>,
+    #[cfg(test)]
+    portal_probe_calls: u32,
 }
 
 pub fn run_native_host() -> i32 {
@@ -290,6 +295,11 @@ pub fn run_native_host() -> i32 {
         startup_ping_logged: false,
         startup_enqueue_logged: false,
         startup_profile_written: true,
+        portal_probe_cache: HashMap::new(),
+        #[cfg(test)]
+        portal_probe_override: None,
+        #[cfg(test)]
+        portal_probe_calls: 0,
     };
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -1383,7 +1393,7 @@ impl Host {
             "report-extension-diagnostics" => self.report_diagnostics_action(message),
             "record-browser-activity" => self.record_browser_activity_action(),
             "recover-captive-portal-navigation" => {
-                self.recover_captive_portal_action(message, state)
+                self.recover_captive_portal_action_with_timeout(message, state, 90)
             }
             _ => json!({
                 "success": false,
@@ -1412,7 +1422,46 @@ impl Host {
         Value::Object(object)
     }
 
-    fn portal_recovery_signal(&self, message: &Value) -> String {
+    fn portal_probe_state(&mut self) -> platform::PortalProbeState {
+        #[cfg(test)]
+        if let Some(state) = self.portal_probe_override.as_deref() {
+            self.portal_probe_calls += 1;
+            return match state {
+                "Portal" => platform::PortalProbeState::Portal,
+                "Authenticated" => platform::PortalProbeState::Authenticated,
+                _ => platform::PortalProbeState::NoNetwork,
+            };
+        }
+        platform::probe_portal_state(Duration::from_secs(2))
+    }
+
+    fn invoke_authenticated_captive_portal_restore_if_needed(&mut self) {
+        let Some(raw) = read_text_shared(&self.paths.captive_marker_path).into_nonempty() else {
+            return;
+        };
+        let modified = file_modified_seconds(&self.paths.captive_marker_path).unwrap_or(0);
+        if parse_active_marker(&raw, modified, current_unix_seconds()).is_none() {
+            return;
+        }
+        let cache_key = "authenticated-marker-restore";
+        let now = Instant::now();
+        if cached_portal_signal(&self.portal_probe_cache, cache_key, 15, now).is_some() {
+            return;
+        }
+        self.portal_probe_cache
+            .insert(cache_key.to_string(), (now, "restore-probe".to_string()));
+        if self.portal_probe_state() != platform::PortalProbeState::Authenticated {
+            return;
+        }
+        let message = json!({
+            "operation": "reconcile",
+            "portalState": "authenticated",
+            "source": "native-host-check",
+        });
+        let _ = self.recover_captive_portal_action_with_timeout(&message, &Map::new(), 8);
+    }
+
+    fn portal_recovery_signal(&mut self, domain: &str, message: &Value) -> String {
         let now = current_unix_seconds();
         if let Some(raw) = read_text_shared(&self.paths.captive_marker_path).into_nonempty() {
             let modified = file_modified_seconds(&self.paths.captive_marker_path).unwrap_or(0);
@@ -1449,26 +1498,40 @@ impl Host {
                 "NS_ERROR_UNKNOWN_HOST" | "NS_ERROR_CONNECTION_REFUSED" | "NS_ERROR_NET_TIMEOUT"
             )
         {
-            // Live portal probing is skipped in the native core build; the
-            // extension still observes the marker/observation signals.
-            return "none".to_string();
+            let cache_key = format!("sync-probe:{}", domain.trim().to_ascii_lowercase());
+            let probe_now = Instant::now();
+            if let Some(signal) =
+                cached_portal_signal(&self.portal_probe_cache, &cache_key, 15, probe_now)
+            {
+                return signal;
+            }
+            let signal = if self.portal_probe_state() == platform::PortalProbeState::Portal {
+                "sync-probe"
+            } else {
+                "none"
+            }
+            .to_string();
+            self.portal_probe_cache
+                .insert(cache_key, (probe_now, signal.clone()));
+            return signal;
         }
         "none".to_string()
     }
 
     fn check_action(
-        &self,
+        &mut self,
         message: &Value,
         _state: &Map<String, Value>,
         policy: &LoadedPolicy,
     ) -> Value {
+        self.invoke_authenticated_captive_portal_restore_if_needed();
         let domains = message_domains(message);
         let mut results = Vec::new();
         let mut success = true;
         for domain in domains {
             let decision = decide(&policy.snapshot, &domain);
             let in_whitelist = decision.in_whitelist;
-            let signal = self.portal_recovery_signal(message);
+            let signal = self.portal_recovery_signal(&domain, message);
             let loopback = is_loopback_host(&domain);
             let resolved_ip = if in_whitelist && !loopback && decision.reason != "loopback" {
                 platform::resolve_domain_ip(&domain)
@@ -2388,7 +2451,12 @@ impl Host {
         }
     }
 
-    fn recover_captive_portal_action(&self, message: &Value, _state: &Map<String, Value>) -> Value {
+    fn recover_captive_portal_action_with_timeout(
+        &self,
+        message: &Value,
+        _state: &Map<String, Value>,
+        timeout_seconds: u64,
+    ) -> Value {
         let operation = message
             .get("operation")
             .and_then(Value::as_str)
@@ -2435,7 +2503,14 @@ impl Host {
                 "error": "Failed to allocate recovery request id",
             });
         }
-        let _ = fs::create_dir_all(&self.paths.recovery_queue_dir);
+        if let Err(error) = fs::create_dir_all(&self.paths.recovery_queue_dir) {
+            return recovery_queue_write_failed_response(
+                &operation,
+                &trigger_host,
+                &request_id,
+                &error.to_string(),
+            );
+        }
         let created_at = platform::current_utc_iso();
         let payload = recovery_request_payload(
             &request_id,
@@ -2447,15 +2522,33 @@ impl Host {
             message.get("tabId"),
             &created_at,
         );
-        let request_path = self
-            .paths
-            .recovery_queue_dir
-            .join(format!("{}.json", request_id));
-        let serialized = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
-        let _ = fs::write(&request_path, serialized.as_bytes());
+        let serialized = match serde_json::to_string(&payload) {
+            Ok(text) => text,
+            Err(error) => {
+                return recovery_queue_write_failed_response(
+                    &operation,
+                    &trigger_host,
+                    &request_id,
+                    &error.to_string(),
+                );
+            }
+        };
+        if let Err(error) = atomic_write_queue_file(
+            &self.paths.recovery_queue_dir,
+            &format!("{}.json", request_id),
+            serialized.as_bytes(),
+            Some(0o600),
+        ) {
+            return recovery_queue_write_failed_response(
+                &operation,
+                &trigger_host,
+                &request_id,
+                &error,
+            );
+        }
         platform::notify_daemon(&self.paths, "captive-portal-recovery");
 
-        let bounded_timeout_seconds: u64 = 90;
+        let bounded_timeout_seconds = timeout_seconds.clamp(1, 90);
         let mut task_result: Option<Value> = None;
         if cfg!(windows) {
             let trigger_started = Instant::now();
@@ -2471,6 +2564,7 @@ impl Host {
                     "waitMs": 0,
                     "error": "schtasks exit code 1",
                 }));
+                attach_task_diagnostics(&mut task_result, RECOVERY_TASK_NAME);
             } else {
                 let result_path = self
                     .paths
@@ -2498,6 +2592,9 @@ impl Host {
                     object.insert("timedOut".to_string(), Value::Bool(false));
                 }
                 task_result = Some(value);
+                if !ready {
+                    attach_task_diagnostics(&mut task_result, RECOVERY_TASK_NAME);
+                }
             }
         }
         let envelope = self.read_recovery_result_envelope(&request_id);
@@ -2926,6 +3023,91 @@ struct RecoveryEnvelope {
     classification: String,
 }
 
+fn cached_portal_signal(
+    cache: &HashMap<String, (Instant, String)>,
+    cache_key: &str,
+    cooldown_seconds: u64,
+    now: Instant,
+) -> Option<String> {
+    cache.get(cache_key).and_then(|(probed_at, signal)| {
+        if now.duration_since(*probed_at) < Duration::from_secs(cooldown_seconds.max(1)) {
+            Some(signal.clone())
+        } else {
+            None
+        }
+    })
+}
+
+fn atomic_write_queue_file(
+    directory: &Path,
+    filename: &str,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> Result<PathBuf, String> {
+    #[cfg(not(unix))]
+    let _ = unix_mode;
+    let target_path = directory.join(filename);
+    let temp_path = directory.join(format!(".tmp-{}-{}", std::process::id(), filename));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = unix_mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    let write_result = (|| -> io::Result<()> {
+        let mut file = options.open(&temp_path)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        drop(file);
+        fs::rename(&temp_path, &target_path)
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error.to_string());
+    }
+    Ok(target_path)
+}
+
+fn recovery_queue_write_failed_response(
+    operation: &str,
+    trigger_host: &str,
+    request_id: &str,
+    error: &str,
+) -> Value {
+    json!({
+        "success": false,
+        "action": ACTION_RECOVER,
+        "operation": operation,
+        "state": "TriggerFailed",
+        "portalModeActive": false,
+        "triggerHost": trigger_host,
+        "requestId": request_id,
+        "taskName": RECOVERY_TASK_NAME,
+        "triggerMs": 0,
+        "waitMs": 0,
+        "error": format!("Failed to write captive portal recovery request: {}", error),
+    })
+}
+
+fn attach_task_diagnostics(task_result: &mut Option<Value>, task_name: &str) {
+    #[cfg(windows)]
+    {
+        let diagnostics = platform::query_scheduled_task_diagnostics(task_name);
+        if let Some(Value::Object(object)) = task_result.as_mut() {
+            if let Some(diagnostics_object) = diagnostics.as_object() {
+                for (key, value) in diagnostics_object {
+                    object.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (task_result, task_name);
+    }
+}
+
 fn classify_recovery_queue(
     read_classification: &str,
     task_result: Option<&Value>,
@@ -3086,5 +3268,176 @@ mod tests {
             }
             _ => panic!("expected invalid length"),
         }
+    }
+
+    #[test]
+    fn classifies_disabled_recovery_task_as_task_disabled() {
+        let task = json!({
+            "taskState": "Disabled",
+            "taskLastResult": 267011,
+            "taskLastResultHex": "0x00041303",
+            "error": "schtasks exit code 1"
+        });
+        assert_eq!(
+            classify_recovery_queue("missing-result", Some(&task), None, "open", false),
+            "task-disabled"
+        );
+        let running = json!({"taskState": "Running", "taskLastResult": 0});
+        assert_eq!(
+            classify_recovery_queue("missing-result", Some(&running), None, "open", false),
+            "missing-result"
+        );
+    }
+
+    #[test]
+    fn portal_probe_cache_honours_the_fifteen_second_cooldown() {
+        let mut cache = HashMap::new();
+        let now = Instant::now();
+        cache.insert("k".to_string(), (now, "sync-probe".to_string()));
+        assert_eq!(
+            cached_portal_signal(&cache, "k", 15, now + Duration::from_secs(5)),
+            Some("sync-probe".to_string())
+        );
+        assert_eq!(
+            cached_portal_signal(&cache, "k", 15, now + Duration::from_secs(15)),
+            None
+        );
+        assert_eq!(cached_portal_signal(&cache, "other", 15, now), None);
+    }
+
+    fn test_host(root: &Path) -> Host {
+        let paths = HostPaths {
+            native_root: root.join("native"),
+            openpath_root: root.to_path_buf(),
+            windows_layout: true,
+            state_path: root.join("native-state.json"),
+            whitelist_path: root.join("whitelist.txt"),
+            config_path: root.join("config.json"),
+            overlay_path: root.join("overlay.json"),
+            queue_dir: root.join("queue"),
+            worker_state_path: root.join("worker-state.json"),
+            captive_marker_path: root.join("captive-portal-active.json"),
+            captive_observation_path: root.join("captive-portal-observation.json"),
+            recovery_queue_dir: root.join("recovery-queue"),
+            recovery_result_dir: root.join("recovery-result"),
+            recovery_progress_dir: root.join("recovery-progress"),
+            log_path: root.join("native-host.log"),
+            activity_path: root.join("browser-activity.json"),
+            system_disabled_flag: root.join("disabled.flag"),
+            transport_conf: root.join("transport.conf"),
+            diagnostics_conf: root.join("diagnostics.conf"),
+            update_script: root.join("update.sh"),
+            update_timeout_ms: 1000,
+            update_lock_path: root.join("update.lock"),
+            control_endpoint: root.join("control.sock"),
+            etc_dir: root.join("etc"),
+            data_dir: root.to_path_buf(),
+        };
+        Host {
+            paths,
+            logger: Logger::new(root.join("native-host.log")),
+            diagnostics_limiter: DiagnosticsRateLimiter::new(current_unix_seconds()),
+            chatty: ChattyAggregator::new(),
+            diagnostics_first_logged: false,
+            dependency_ready_state: HashMap::new(),
+            stdin_stop_logged: false,
+            message_count: 0,
+            startup_ping_logged: false,
+            startup_enqueue_logged: false,
+            startup_profile_written: false,
+            portal_probe_cache: HashMap::new(),
+            portal_probe_override: None,
+            portal_probe_calls: 0,
+        }
+    }
+
+    fn unique_test_root(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "openpath-native-host-{}-{}-{}",
+            label,
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    #[test]
+    fn sync_probe_signal_is_cached_per_domain() {
+        let root = unique_test_root("sync-probe");
+        fs::create_dir_all(&root).unwrap();
+        let mut host = test_host(&root);
+        host.portal_probe_override = Some("Portal".to_string());
+        let message = json!({
+            "error": "NS_ERROR_UNKNOWN_HOST",
+            "source": "blocked-screen-navigation"
+        });
+        assert_eq!(
+            host.portal_recovery_signal("portal.example", &message),
+            "sync-probe"
+        );
+        assert_eq!(
+            host.portal_recovery_signal("portal.example", &message),
+            "sync-probe"
+        );
+        assert_eq!(host.portal_probe_calls, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn authenticated_marker_triggers_one_bounded_reconcile_per_cooldown() {
+        let root = unique_test_root("authenticated-restore");
+        fs::create_dir_all(&root).unwrap();
+        write_test_file(
+            &root.join("captive-portal-active.json"),
+            &json!({
+                "active": true,
+                "mode": "limited",
+                "limitedModeReady": true,
+                "allowedHosts": ["portal.example"],
+                "expiresAt": "2099-01-01T00:00:00.0000000Z",
+                "state": "Portal"
+            })
+            .to_string(),
+        );
+        let mut host = test_host(&root);
+        host.portal_probe_override = Some("Authenticated".to_string());
+        let sections = WhitelistSections::default();
+        let snapshot = PolicySnapshot {
+            known: true,
+            active: true,
+            version: "test-version".to_string(),
+            error: None,
+            sections: sections.clone(),
+            runtime_dependencies: Vec::new(),
+            protected_hosts: Vec::new(),
+            captive_hosts: Vec::new(),
+        };
+        let policy = LoadedPolicy {
+            snapshot,
+            known: true,
+            version: "test-version".to_string(),
+            sections,
+        };
+        let message = json!({"action": "check", "domains": ["blocked.example"]});
+        host.check_action(&message, &Map::new(), &policy);
+        host.check_action(&message, &Map::new(), &policy);
+        assert_eq!(host.portal_probe_calls, 1);
+        let queued = fs::read_dir(root.join("recovery-queue"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+            .count();
+        assert_eq!(queued, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn write_test_file(path: &Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text.as_bytes()).unwrap();
     }
 }

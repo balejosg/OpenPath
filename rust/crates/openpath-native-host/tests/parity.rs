@@ -183,7 +183,8 @@ impl HostProcess {
                 fixture.root.join("browser-activity.json"),
             )
             .env("OPENPATH_LOG_PATH", fixture.root.join("native-host.log"))
-            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1");
+            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1")
+            .env("OPENPATH_DISABLE_PORTAL_PROBE", "1");
         for (key, value) in extra_env {
             command.env(key, value);
         }
@@ -658,6 +659,49 @@ fn update_whitelist_accepts_localhost_rule_and_loopback_hosts() {
     }));
     assert_eq!(loopback["success"], true);
     assert_eq!(loopback["message"], "OpenPath update task triggered");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn recover_captive_portal_reports_queue_write_failure() {
+    let fixture = build_fixture("recovery-queue-error", false, false);
+    fs::remove_file(fixture.data.join("captive-portal-active.json")).unwrap();
+    let blocker = fixture.root.join("recovery-queue-blocker");
+    write_text(&blocker, "not a directory");
+    let blocker_text = blocker.to_string_lossy().to_string();
+    let mut host = HostProcess::spawn_with_env(
+        &fixture,
+        &[],
+        &[("OPENPATH_CAPTIVE_PORTAL_RECOVERY_QUEUE_PATH", &blocker_text)],
+    );
+    let response = host.send(&json!({
+        "action": "recover-captive-portal-navigation",
+        "operation": "open",
+        "triggerHost": "portal.parity.invalid"
+    }));
+    assert_eq!(response["success"], false);
+    let error = response["error"].as_str().unwrap_or("");
+    assert!(
+        error.contains("Failed to write captive portal recovery request"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn check_disables_live_portal_probe_in_offline_fixtures() {
+    let fixture = build_fixture("portal-probe-disabled", false, false);
+    fs::remove_file(fixture.data.join("captive-portal-active.json")).unwrap();
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["blocked9.parity.invalid"],
+        "error": "NS_ERROR_UNKNOWN_HOST",
+        "source": "blocked-screen-navigation"
+    }));
+    let result = &response["results"][0];
+    assert_eq!(result["portal_recovery_signal"], "none");
+    assert_eq!(result["portal_recovery_eligible"], false);
     assert_eq!(host.close_and_wait(), Some(0));
 }
 
