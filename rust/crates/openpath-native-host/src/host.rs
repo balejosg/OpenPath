@@ -971,46 +971,17 @@ impl Host {
             } else {
                 "OpenPath-Update"
             };
-            let trigger_started = Instant::now();
-            let mut task_name = base_task.to_string();
-            let mut triggered = platform::run_scheduled_task(&task_name);
-            let mut fallback = false;
-            let mut trigger_ms = trigger_started.elapsed().as_millis() as i64;
-            if !triggered && has_runtime_wait && task_name != "OpenPath-Update" {
-                fallback = true;
-                task_name = "OpenPath-Update".to_string();
-                let retry_started = Instant::now();
-                triggered = platform::run_scheduled_task(&task_name);
-                trigger_ms += retry_started.elapsed().as_millis() as i64;
-            }
-            if !triggered {
-                json!({
-                    "success": false,
-                    "action": "update-whitelist",
-                    "error": "schtasks exit code 1",
-                    "domains": domains,
-                    "runtimeDependencyFastPath": has_runtime_wait,
-                    "runtimeDependencyFallback": fallback,
-                    "updateTaskName": task_name,
-                    "updateTriggerMs": trigger_ms,
-                    "updateWaitMs": 0,
-                })
-            } else {
-                let (ready, wait_ms) = platform::wait_condition(timeout_seconds, 100, || {
-                    self.whitelist_contains_domains(domains)
-                        && self.runtime_dependency_ready(request_path, runtime_domains)
-                });
-                if !ready {
+            let _update_lock = acquire_update_trigger_lock(&self.paths);
+            let already_ready = self.whitelist_contains_domains(domains)
+                && (!has_runtime_wait
+                    || self.runtime_dependency_ready(request_path, runtime_domains));
+            if already_ready {
+                if !has_runtime_wait {
                     json!({
-                        "success": false,
+                        "success": true,
                         "action": "update-whitelist",
-                        "error": format!("OpenPath update task did not write expected domains: {}", join_domains(domains, runtime_domains)),
+                        "message": "OpenPath update task triggered",
                         "domains": domains,
-                        "runtimeDependencyFastPath": has_runtime_wait,
-                        "runtimeDependencyFallback": fallback,
-                        "updateTaskName": task_name,
-                        "updateTriggerMs": trigger_ms,
-                        "updateWaitMs": wait_ms,
                     })
                 } else {
                     json!({
@@ -1018,12 +989,68 @@ impl Host {
                         "action": "update-whitelist",
                         "message": "OpenPath update task wrote expected domains",
                         "domains": domains,
+                        "runtimeDependencyFastPath": true,
+                        "runtimeDependencyFallback": false,
+                        "updateTaskName": base_task,
+                        "updateTriggerMs": 0,
+                        "updateWaitMs": 0,
+                    })
+                }
+            } else {
+                let trigger_started = Instant::now();
+                let mut task_name = base_task.to_string();
+                let mut triggered = platform::run_scheduled_task(&task_name);
+                let mut fallback = false;
+                let mut trigger_ms = trigger_started.elapsed().as_millis() as i64;
+                if !triggered && has_runtime_wait && task_name != "OpenPath-Update" {
+                    fallback = true;
+                    task_name = "OpenPath-Update".to_string();
+                    let retry_started = Instant::now();
+                    triggered = platform::run_scheduled_task(&task_name);
+                    trigger_ms += retry_started.elapsed().as_millis() as i64;
+                }
+                if !triggered {
+                    json!({
+                        "success": false,
+                        "action": "update-whitelist",
+                        "error": "schtasks exit code 1",
+                        "domains": domains,
                         "runtimeDependencyFastPath": has_runtime_wait,
                         "runtimeDependencyFallback": fallback,
                         "updateTaskName": task_name,
                         "updateTriggerMs": trigger_ms,
-                        "updateWaitMs": wait_ms,
+                        "updateWaitMs": 0,
                     })
+                } else {
+                    let (ready, wait_ms) = platform::wait_condition(timeout_seconds, 100, || {
+                        self.whitelist_contains_domains(domains)
+                            && self.runtime_dependency_ready(request_path, runtime_domains)
+                    });
+                    if !ready {
+                        json!({
+                            "success": false,
+                            "action": "update-whitelist",
+                            "error": format!("OpenPath update task did not write expected domains: {}", join_domains(domains, runtime_domains)),
+                            "domains": domains,
+                            "runtimeDependencyFastPath": has_runtime_wait,
+                            "runtimeDependencyFallback": fallback,
+                            "updateTaskName": task_name,
+                            "updateTriggerMs": trigger_ms,
+                            "updateWaitMs": wait_ms,
+                        })
+                    } else {
+                        json!({
+                            "success": true,
+                            "action": "update-whitelist",
+                            "message": "OpenPath update task wrote expected domains",
+                            "domains": domains,
+                            "runtimeDependencyFastPath": has_runtime_wait,
+                            "runtimeDependencyFallback": fallback,
+                            "updateTaskName": task_name,
+                            "updateTriggerMs": trigger_ms,
+                            "updateWaitMs": wait_ms,
+                        })
+                    }
                 }
             }
         } else {
@@ -3061,6 +3088,22 @@ fn cached_portal_signal(
             None
         }
     })
+}
+
+fn acquire_update_trigger_lock(paths: &HostPaths) -> Option<std::fs::File> {
+    let lock_path = paths.data_dir.join("update-trigger.lock");
+    if let Some(parent) = lock_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 fn atomic_write_queue_file(

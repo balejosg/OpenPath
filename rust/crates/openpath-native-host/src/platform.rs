@@ -110,12 +110,15 @@ pub fn notify_daemon(paths: &HostPaths, kind: &str) -> bool {
 pub fn run_scheduled_task(task_name: &str) -> bool {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
         let executable = Path::new(&system_root)
             .join("System32")
             .join("schtasks.exe");
         let Ok(mut child) = Command::new(executable)
             .args(["/Run", "/TN", task_name])
+            .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
