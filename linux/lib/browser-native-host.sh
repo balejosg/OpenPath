@@ -4,6 +4,39 @@
 # browser-native-host.sh - Browser integration and native host helpers
 ################################################################################
 
+# Replaces a destination binary atomically: copy to a temporary file in the
+# same directory and rename over the target. Overwriting a running ELF in
+# place fails with ETXTBSY; rename keeps the old inode alive for the running
+# process while new launches see the new file. Existing mode and owner are kept.
+install_binary_atomic() {
+    local source="$1"
+    local destination="$2"
+    local directory
+    directory="$(dirname "$destination")"
+    local temporary
+    temporary="$(mktemp "$directory/.openpath-install.XXXXXX")" || return 1
+    if ! cp "$source" "$temporary"; then
+        rm -f "$temporary"
+        return 1
+    fi
+    if [ -e "$destination" ]; then
+        if ! chmod --reference="$destination" "$temporary" 2>/dev/null; then
+            chmod 0755 "$temporary" || { rm -f "$temporary"; return 1; }
+        fi
+        chown --reference="$destination" "$temporary" 2>/dev/null || true
+    else
+        if ! chmod --reference="$source" "$temporary" 2>/dev/null; then
+            chmod 0755 "$temporary" || { rm -f "$temporary"; return 1; }
+        fi
+        chmod +x "$temporary" || { rm -f "$temporary"; return 1; }
+    fi
+    if ! mv -f "$temporary" "$destination"; then
+        rm -f "$temporary"
+        return 1
+    fi
+    return 0
+}
+
 install_browser_integrations() {
     local ext_source="${1:-$INSTALL_DIR/firefox-extension}"
     local release_source="${2:-$INSTALL_DIR/firefox-release}"
@@ -89,8 +122,7 @@ install_native_host() {
         native_host_source="$OPENPATH_NATIVE_HOST_BIN"
     fi
     if [ -f "$native_host_source" ]; then
-        cp "$native_host_source" "$native_host_path"
-        chmod +x "$native_host_path"
+        install_binary_atomic "$native_host_source" "$native_host_path" || return 1
     elif [ ! -x "$native_host_path" ]; then
         log "⚠ Native host binary not found: $native_host_path"
         return 1

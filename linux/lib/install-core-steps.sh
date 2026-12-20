@@ -85,6 +85,39 @@ run_pre_install_validation() {
     fi
 }
 
+# Replaces a destination binary atomically: copy to a temporary file in the
+# same directory and rename over the target. Overwriting a running ELF in
+# place fails with ETXTBSY; rename keeps the old inode alive for the running
+# process while new launches see the new file. Existing mode and owner are kept.
+install_binary_atomic() {
+    local source="$1"
+    local destination="$2"
+    local directory
+    directory="$(dirname "$destination")"
+    local temporary
+    temporary="$(mktemp "$directory/.openpath-install.XXXXXX")" || return 1
+    if ! cp "$source" "$temporary"; then
+        rm -f "$temporary"
+        return 1
+    fi
+    if [ -e "$destination" ]; then
+        if ! chmod --reference="$destination" "$temporary" 2>/dev/null; then
+            chmod 0755 "$temporary" || { rm -f "$temporary"; return 1; }
+        fi
+        chown --reference="$destination" "$temporary" 2>/dev/null || true
+    else
+        if ! chmod --reference="$source" "$temporary" 2>/dev/null; then
+            chmod 0755 "$temporary" || { rm -f "$temporary"; return 1; }
+        fi
+        chmod +x "$temporary" || { rm -f "$temporary"; return 1; }
+    fi
+    if ! mv -f "$temporary" "$destination"; then
+        rm -f "$temporary"
+        return 1
+    fi
+    return 0
+}
+
 # Copy all library modules and runtime helpers to the install directory, then
 # source them so subsequent installer steps have access to every helper function.
 step_install_libraries() {
@@ -115,12 +148,11 @@ step_install_libraries() {
         echo "✗ ERROR: Rust native host binary not found (expected $INSTALLER_SOURCE_DIR/build-rust/openpath-native-host)" >&2
         return 1
     fi
-    cp "$rust_native_host_bin" "$INSTALL_DIR/openpath-native-host"
+    install_binary_atomic "$rust_native_host_bin" "$INSTALL_DIR/openpath-native-host" || return 1
 
     chmod +x "$INSTALL_DIR/lib/"*.sh
     chmod +x "$INSTALL_DIR/libexec/browser-json.py"
     chmod +x "$INSTALL_DIR/libexec/openpath-decommission.sh"
-    chmod +x "$INSTALL_DIR/openpath-native-host"
     chmod +x "$INSTALL_DIR/uninstall.sh"
     echo "✓ Libraries installed"
 

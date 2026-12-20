@@ -45,6 +45,39 @@ load 'test_helper'
     [ "$status" -eq 0 ]
 }
 
+@test "step_install_libraries replaces a running native host binary atomically" {
+    local new_bin="$TEST_TMP_DIR/new-openpath-native-host"
+    local destination="$INSTALL_DIR/openpath-native-host"
+    printf '#!/bin/sh\necho new-host\n' > "$new_bin"
+    chmod 0750 "$new_bin"
+    cp "$(command -v sleep)" "$destination"
+    chmod 0750 "$destination"
+
+    "$destination" 30 &
+    local sleeper=$!
+
+    export INSTALLER_SOURCE_DIR="$PROJECT_DIR/linux"
+    export OPENPATH_RUST_NATIVE_HOST_BIN="$new_bin"
+    source "$PROJECT_DIR/linux/lib/install-core-steps.sh"
+
+    run step_install_libraries
+    local step_status="$status"
+    local step_output="$output"
+    kill "$sleeper" 2>/dev/null || true
+    wait "$sleeper" 2>/dev/null || true
+
+    [ "$step_status" -eq 0 ] || {
+        printf '%s\n' "$step_output" >&2
+        return 1
+    }
+    run cmp -s "$new_bin" "$destination"
+    [ "$status" -eq 0 ]
+    [ "$(stat -c '%a' "$destination")" = "750" ]
+    run find "$INSTALL_DIR" -maxdepth 1 -name '.openpath-install.*'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
 @test "build-deb.sh packages defaults.conf so overrides work on .deb installs" {
     # Same gap as the script installer: the `lib/*.sh` glob skips defaults.conf,
     # so .deb installs had no defaults.conf and /etc/openpath/overrides.conf was

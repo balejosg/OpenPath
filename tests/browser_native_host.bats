@@ -66,6 +66,39 @@ EOF
     [ ! -e "$EDGE_NATIVE_HOST_DIR/openpath_native_host.json" ]
 }
 
+@test "install_native_host replaces a running native host binary atomically" {
+    local native_dir="$TEST_TMP_DIR/native-running"
+    local destination="$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host"
+    mkdir -p "$native_dir" "$(dirname "$destination")"
+    printf '#!/bin/sh\necho new-host\n' > "$native_dir/openpath-native-host"
+    chmod 0750 "$native_dir/openpath-native-host"
+    cp "$PROJECT_DIR/firefox-extension/native/whitelist_native_host.json" "$native_dir/"
+
+    cp "$(command -v sleep)" "$destination"
+    chmod 0750 "$destination"
+    "$destination" 30 &
+    local sleeper=$!
+
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    run install_native_host "$native_dir"
+    local install_status="$status"
+    local install_output="$output"
+    kill "$sleeper" 2>/dev/null || true
+    wait "$sleeper" 2>/dev/null || true
+
+    [ "$install_status" -eq 0 ] || {
+        printf '%s\n' "$install_output" >&2
+        return 1
+    }
+    run cmp -s "$native_dir/openpath-native-host" "$destination"
+    [ "$status" -eq 0 ]
+    [ "$(stat -c '%a' "$destination")" = "750" ]
+    run find "$(dirname "$destination")" -maxdepth 1 -name '.openpath-install.*'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
 @test "remove_firefox_extension removes extension directory" {
     local ext_dir="$TEST_TMP_DIR/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384}/openpath-block-monitor@openpath"
     mkdir -p "$ext_dir"
