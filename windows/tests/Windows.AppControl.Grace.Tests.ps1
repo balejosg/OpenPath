@@ -197,6 +197,8 @@ Describe "AppControl classroom app grace" {
             param($Path, $UserSid)
             $script:AclCalls.Add([pscustomobject]@{ Path = [string]$Path; UserSid = [string]$UserSid })
         }
+        Mock Set-OpenPathAppGraceLedgerAcl { }
+        Mock Set-OpenPathAppGraceDirectoryAcl { }
         function global:Set-OpenPathCapabilityStorageAcl {
             param($Path, $Profile)
         }

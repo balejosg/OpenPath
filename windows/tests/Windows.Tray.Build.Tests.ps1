@@ -262,7 +262,7 @@
         # Lab: without row styles the last row took the spare height and its Dock=Fill
         # "Request unlock" button grew into a large box.
         $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $rows = [regex]::Match($source, '_graceRows\.RowStyles\.Clear\(\);[\s\S]*?\n            \}\n            else')
+        $rows = [regex]::Match($source, '_graceRows\.RowStyles\.Clear\(\);[\s\S]*?\r?\n            \}\r?\n            else')
         $rows.Success | Should -BeTrue
         $rows.Value | Should -Match '_graceRows\.RowCount = _graceEntries\.Count \+ 1;'
         $rows.Value | Should -Match '_graceRows\.RowStyles\.Add\(new RowStyle\(SizeType\.AutoSize\)\);'
