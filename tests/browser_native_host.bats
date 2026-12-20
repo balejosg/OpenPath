@@ -231,6 +231,82 @@ PYEOF
     [ -f "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host" ]
 }
 
+@test "native host enqueues runtime dependencies when the queue directory is not listable" {
+    if [ "$(id -u)" -eq 0 ]; then
+        skip "permission test must run as a non-root user"
+    fi
+    local tmp="$TEST_TMP_DIR/runtime-queue-unlistable"
+    local native="$tmp/browser-extension/firefox/native"
+    local data="$tmp/data"
+    mkdir -p "$native" "$data/runtime-dependency-queue"
+    cat > "$native/native-state.json" <<'JSON'
+{"machineName":"queue-machine","whitelistUrl":"https://api.example.invalid/w/tok12345678/whitelist.txt","apiUrl":"https://api.example.invalid","requestApiUrl":"https://api.example.invalid","version":"9.9.9","captivePortalDomains":[],"runtimeDependencyDomains":[]}
+JSON
+    printf '## WHITELIST\nanchor.example\n' > "$native/whitelist.txt"
+    printf '{"runtimeDependencyPersistentTransportDisabled":false,"extensionDiagnosticsDisabled":false}\n' > "$data/config.json"
+    chmod 333 "$data/runtime-dependency-queue"
+
+    local binary
+    binary="$(openpath_native_host_binary)"
+
+    run env OPENPATH_NATIVE_ROOT="$native" OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" OPENPATH_DISABLE_DNS_LOOKUP=1 OPENPATH_DISABLE_PORTAL_PROBE=1 OPENPATH_NATIVE_HOST_BIN="$binary" \
+        python3 - "$binary" "$data/runtime-dependency-queue" <<'PYFIXTURE'
+import json
+import os
+import struct
+import subprocess
+import sys
+
+binary = sys.argv[1]
+queue_dir = sys.argv[2]
+process = subprocess.Popen(
+    [binary],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    env=os.environ,
+)
+
+
+def send(payload):
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    process.stdin.write(struct.pack("<i", len(body)) + body)
+    process.stdin.flush()
+    header = process.stdout.read(4)
+    assert len(header) == 4, "native host did not reply"
+    length = struct.unpack("<i", header)[0]
+    return json.loads(process.stdout.read(length))
+
+
+response = send(
+    {
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor.example",
+        "dependencyHost": "cdn.example",
+        "requestType": "script",
+        "mode": "enqueue",
+    }
+)
+assert response["success"] is True, response
+assert response["queued"] is True, response
+assert os.path.isfile(response["requestPath"]), response
+assert response["requestPath"].startswith(queue_dir), response
+
+process.stdin.close()
+assert process.wait(timeout=5) == 0
+PYFIXTURE
+    local status_code="$status"
+    local output_text="$output"
+    chmod 700 "$data/runtime-dependency-queue"
+    [ "$status_code" -eq 0 ] || {
+        printf '%s\n' "$output_text" >&2
+        return 1
+    }
+    run find "$data/runtime-dependency-queue" -maxdepth 1 -name '*.json'
+    [ "$status" -eq 0 ]
+    [ -n "$output" ]
+}
+
 @test "native host reports runtime dependency readiness from the applied overlay" {
     local tmp="$TEST_TMP_DIR/runtime-ready"
     local native="$tmp/browser-extension/firefox/native"

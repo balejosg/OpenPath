@@ -782,11 +782,17 @@ impl Host {
         } else {
             fs::create_dir_all(queue_dir).map_err(|error| error.to_string())?;
         }
-        let mut entries: Vec<PathBuf> = fs::read_dir(queue_dir)
-            .map_err(|error| error.to_string())?
-            .filter_map(|entry| entry.ok().map(|item| item.path()))
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-            .collect();
+        // Linux installs the queue directory as 1733 (write+execute, no read),
+        // so students can enqueue requests without listing the queue. Skip
+        // deduplication when the directory cannot be listed and write directly.
+        let mut entries: Vec<PathBuf> = match fs::read_dir(queue_dir) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok().map(|item| item.path()))
+                .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+                .collect(),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Vec::new(),
+            Err(error) => return Err(error.to_string()),
+        };
         entries.sort();
         for path in &entries {
             let raw = read_text_shared(path);
@@ -3553,6 +3559,62 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn queue_write_skips_deduplication_when_directory_is_not_listable() {
+        use std::os::unix::fs::PermissionsExt;
+        if current_euid() == 0 {
+            eprintln!("skipping: permission test must run as a non-root user");
+            return;
+        }
+        let root = unique_test_root("queue-unlistable");
+        let queue_dir = root.join("queue");
+        fs::create_dir_all(&queue_dir).unwrap();
+        write_test_file(
+            &root.join("whitelist.txt"),
+            "## WHITELIST\nanchor.example\n",
+        );
+        fs::set_permissions(&queue_dir, fs::Permissions::from_mode(0o333)).unwrap();
+        let host = test_host(&root);
+        let message = json!({
+            "action": ACTION_ALLOW_LOCAL,
+            "anchorHost": "anchor.example",
+            "dependencyHost": "cdn.example",
+            "requestType": "script",
+            "mode": "enqueue",
+        });
+        let state = Map::new();
+        let sections = WhitelistSections {
+            whitelist: vec!["anchor.example".to_string()],
+            ..WhitelistSections::default()
+        };
+        let policy = LoadedPolicy {
+            snapshot: PolicySnapshot {
+                known: true,
+                active: true,
+                version: "test-version".to_string(),
+                error: None,
+                sections: sections.clone(),
+                runtime_dependencies: Vec::new(),
+                protected_hosts: Vec::new(),
+                captive_hosts: Vec::new(),
+            },
+            known: true,
+            version: "test-version".to_string(),
+            sections,
+        };
+        let response = host.allow_local_dependency_action(&message, &state, &policy);
+        assert_eq!(response["success"], true, "{response}");
+        assert_eq!(response["queued"], true, "{response}");
+        let request_path = response["requestPath"].as_str().unwrap_or_default();
+        assert!(
+            Path::new(request_path).is_file(),
+            "queue request file missing: {response}"
+        );
+        fs::set_permissions(&queue_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn update_trigger_lock_uses_writable_log_directory() {
         let root = unique_test_root("update-lock-dir");
@@ -3565,6 +3627,24 @@ mod tests {
         assert!(log_dir.join("update-trigger.lock").is_file());
         drop(lock);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn current_euid() -> u32 {
+        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("Uid:") {
+                    if let Some(euid) = rest
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|value| value.parse::<u32>().ok())
+                    {
+                        return euid;
+                    }
+                }
+            }
+        }
+        u32::MAX
     }
 
     fn write_test_file(path: &Path, text: &str) {
