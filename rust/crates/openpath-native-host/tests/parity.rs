@@ -165,8 +165,13 @@ struct HostProcess {
 
 impl HostProcess {
     fn spawn(fixture: &Fixture) -> Self {
+        Self::spawn_with_args(fixture, &[])
+    }
+
+    fn spawn_with_args(fixture: &Fixture, args: &[&str]) -> Self {
         let exe = env!("CARGO_BIN_EXE_openpath-native-host");
         let mut child = Command::new(exe)
+            .args(args)
             .env("OPENPATH_NATIVE_ROOT", &fixture.native)
             .env(
                 "OPENPATH_BROWSER_ACTIVITY_PATH",
@@ -586,6 +591,42 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
     assert!(!log_after.contains("/w/tok12345678/"));
 
     assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn firefox_browser_launch_arguments_start_native_host() {
+    let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../firefox-extension/manifest.json");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(manifest_path).unwrap()).unwrap();
+    let extension_id = manifest["browser_specific_settings"]["gecko"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (index, manifest_arg) in [
+        "/usr/lib/mozilla/native-messaging-hosts/whitelist_native_host.json",
+        r"C:\OpenPath\browser-extension\firefox\native\whitelist_native_host.json",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = build_fixture(&format!("firefox-launch-{index}"), false, false);
+        let mut host = HostProcess::spawn_with_args(&fixture, &[manifest_arg, &extension_id]);
+        let pong = host.send(&json!({"action": "ping"}));
+        assert_eq!(pong["success"], true);
+        assert_eq!(pong["message"], "pong");
+        assert_eq!(host.close_and_wait(), Some(0));
+    }
+}
+
+#[test]
+fn unknown_cli_flag_still_fails_closed() {
+    let exe = env!("CARGO_BIN_EXE_openpath-native-host");
+    let output = Command::new(exe)
+        .args(["--definitely-unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]

@@ -37,12 +37,19 @@ pub fn run_main() -> i32 {
                 print_usage();
                 return 0;
             }
-            _ => {
-                // The browser invokes the host with no arguments. Unknown flags
-                // fail closed with a non-zero status instead of hijacking stdin.
+            _ if first.starts_with('-') && !first.starts_with("--parent-window=") => {
+                // Unknown flags fail closed with a non-zero status instead of
+                // hijacking stdin.
                 eprintln!("openpath-native-host: unknown command: {first}");
                 print_usage();
                 return 2;
+            }
+            _ => {
+                // Browsers launch the native host with positional arguments:
+                // Firefox passes the manifest path followed by the extension id;
+                // Chrome passes a chrome-extension:// origin (plus
+                // --parent-window=<handle> on Windows). Fall through to the
+                // stdio native host protocol for these launch invocations.
             }
         }
     }
@@ -52,7 +59,7 @@ pub fn run_main() -> i32 {
 fn print_usage() {
     eprintln!(
         "Usage:
-  openpath-native-host
+  openpath-native-host [manifest.json [extension-id]]
   openpath-native-host --version
   openpath-native-host --health-check
   openpath-native-host [runtime-dependency-overlay] update --overlay <json> --requests <jsonl> [options]
