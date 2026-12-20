@@ -30,8 +30,13 @@ impl LocalDaemonNotifier for NamedPipeNotifier {
         use windows_sys::Win32::Storage::FileSystem::{
             CreateFileW, WriteFile, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
         };
-        use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+        use windows_sys::Win32::System::Pipes::{
+            SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
+        };
 
+        let Ok(payload_length) = u32::try_from(payload.len()) else {
+            return false;
+        };
         let timeout_ms = self.timeout.as_millis().clamp(1, 5) as u32;
         // SAFETY: `self.pipe_name` is a NUL-terminated UTF-16 string owned by
         // `self` for the duration of the call; `WaitNamedPipeW` only reads it
@@ -59,15 +64,31 @@ impl LocalDaemonNotifier for NamedPipeNotifier {
         if handle == INVALID_HANDLE_VALUE {
             return false;
         }
+        // PIPE_NOWAIT keeps WriteFile non-blocking when the daemon's pipe
+        // buffer is full instead of stalling the queue-write caller forever.
+        let mode = PIPE_NOWAIT;
+        // SAFETY: `handle` is a valid pipe handle opened for writing and
+        // `mode` points to a valid readable u32 for the duration of the call;
+        // the optional collection-count and timeout pointers are null.
+        let mode_set =
+            unsafe { SetNamedPipeHandleState(handle, &mode, std::ptr::null(), std::ptr::null()) };
+        if mode_set == 0 {
+            // SAFETY: `handle` was returned by CreateFileW and has not been closed.
+            unsafe {
+                CloseHandle(handle);
+            }
+            return false;
+        }
         let mut written: u32 = 0;
         // SAFETY: `handle` is a valid pipe handle opened for writing, `payload`
-        // is a valid readable buffer of `payload.len()` bytes, and `written`
-        // points to valid writable u32 storage.
+        // is a valid readable buffer of `payload_length` bytes (verified with
+        // u32::try_from above), and `written` points to valid writable u32
+        // storage; the pipe is in non-blocking mode.
         let ok = unsafe {
             WriteFile(
                 handle,
                 payload.as_ptr(),
-                payload.len() as u32,
+                payload_length,
                 &mut written,
                 std::ptr::null_mut(),
             )
@@ -76,6 +97,6 @@ impl LocalDaemonNotifier for NamedPipeNotifier {
         unsafe {
             CloseHandle(handle);
         }
-        ok != 0
+        ok != 0 && written as usize == payload.len()
     }
 }
