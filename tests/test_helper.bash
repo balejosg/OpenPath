@@ -111,7 +111,7 @@ mock_command() {
     local exit_code="${3:-0}"
     
     eval "$cmd() { echo '$output'; return $exit_code; }"
-    export -f "$cmd"
+    export -f "${cmd:?}"
 }
 
 # Helper: load non-empty, non-comment lines from shared contract fixtures

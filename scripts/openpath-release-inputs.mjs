@@ -47,6 +47,7 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
   linuxAgent: {
     files: [
       ...COMMON_BUILD_FILES,
+      '.github/actions/build-rust-linux/action.yml',
       '.github/actions/prepare-firefox-release-artifacts/action.yml',
       '.github/workflows/build-deb.yml',
       '.github/workflows/prerelease-deb.yml',
@@ -69,12 +70,15 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
   windowsOfflineInstaller: {
     files: [
       ...COMMON_BUILD_FILES,
+      '.github/actions/build-rust-windows/action.yml',
       '.github/actions/prepare-firefox-release-artifacts/action.yml',
       '.github/workflows/release-scripts.yml',
       ...FIREFOX_BUILD_FILES,
     ],
     trees: ['windows', 'runtime', 'rust', ...FIREFOX_RUNTIME_TREES],
     excludes: [
+      'windows/native-host/prebuilt',
+      'windows/native-host/signed',
       'windows/offline-installer/build',
       'windows/tests',
       'windows/offline-installer/tests',

@@ -95,15 +95,28 @@ describe('canonical OpenPath release input fingerprints', () => {
       [...RELEASE_INPUT_DEFINITIONS.windowsOfflineInstaller.excludes],
       [
         'rust/target',
+        'windows/native-host/prebuilt',
+        'windows/native-host/signed',
         'windows/offline-installer/build',
         'windows/offline-installer/tests',
         'windows/tests',
       ]
     );
+    for (const relativePath of [
+      'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
+      'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
+      'windows/native-host/signed/OpenPath-NativeHost.exe',
+    ]) {
+      const absolutePath = join(repoRoot, relativePath);
+      mkdirSync(join(absolutePath, '..'), { recursive: true });
+      writeFileSync(absolutePath, `generated artifact:${relativePath}\n`);
+    }
     const files = listReleaseInputFiles({ repoRoot, component: 'windowsOfflineInstaller' });
     assert.ok(!files.some((path) => path.startsWith('rust/target/')));
     assert.ok(!files.some((path) => path.startsWith('windows/tests/')));
     assert.ok(!files.some((path) => path.startsWith('windows/offline-installer/tests/')));
+    assert.ok(!files.some((path) => path.startsWith('windows/native-host/prebuilt/')));
+    assert.ok(!files.some((path) => path.startsWith('windows/native-host/signed/')));
   });
 
   test('unknown components and missing canonical inputs fail closed', () => {
@@ -172,6 +185,7 @@ describe('canonical OpenPath release input fingerprints', () => {
         files: [
           'VERSION',
           'package-lock.json',
+          '.github/actions/build-rust-linux/action.yml',
           'linux/scripts/build/build-deb.sh',
           '.github/workflows/reusable-deb-publish.yml',
           'firefox-extension/tsconfig.build.json',
@@ -182,6 +196,7 @@ describe('canonical OpenPath release input fingerprints', () => {
         files: [
           'VERSION',
           'package-lock.json',
+          '.github/actions/build-rust-windows/action.yml',
           '.github/workflows/release-scripts.yml',
           'firefox-extension/tsconfig.build.json',
         ],
