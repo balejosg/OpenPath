@@ -28,9 +28,14 @@ function withRepo(run) {
   mkdirSync(path.join(root, 'windows', 'native-host'), { recursive: true });
   mkdirSync(path.join(root, 'rust', 'crates', 'openpath-core', 'src'), { recursive: true });
   mkdirSync(path.join(root, 'rust', 'crates', 'openpath-native-host', 'src'), { recursive: true });
+  mkdirSync(path.join(root, 'rust', '.cargo'), { recursive: true });
   writeFileSync(path.join(root, 'VERSION'), '4.2.1\n');
   writeFileSync(path.join(root, 'rust', 'Cargo.toml'), '[workspace]\n');
   writeFileSync(path.join(root, 'rust', 'Cargo.lock'), 'version = 4\n');
+  writeFileSync(
+    path.join(root, 'rust', '.cargo', 'config.toml'),
+    '[target.x86_64-pc-windows-msvc]\nrustflags = ["-C", "target-feature=+crt-static"]\n'
+  );
   writeFileSync(
     path.join(root, 'rust', 'crates', 'openpath-core', 'src', 'lib.rs'),
     'pub fn core() {}\n'
@@ -45,6 +50,31 @@ function withRepo(run) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test('source hash ignores test-only files and tracks the cargo target configuration', () => {
+  withRepo(({ root }) => {
+    const baseline = computeNativeHostSourceSha256(root);
+    assert.notEqual(baseline, '');
+
+    const coreTests = path.join(root, 'rust', 'crates', 'openpath-core', 'tests');
+    const hostTests = path.join(root, 'rust', 'crates', 'openpath-native-host', 'tests');
+    mkdirSync(coreTests, { recursive: true });
+    mkdirSync(hostTests, { recursive: true });
+    writeFileSync(path.join(coreTests, 'contract.rs'), 'fn one() {}\n');
+    writeFileSync(path.join(hostTests, 'parity.rs'), 'fn parity() {}\n');
+    assert.equal(computeNativeHostSourceSha256(root), baseline);
+
+    writeFileSync(path.join(coreTests, 'contract.rs'), 'fn one() { let _ = 2; }\n');
+    rmSync(path.join(hostTests, 'parity.rs'));
+    assert.equal(computeNativeHostSourceSha256(root), baseline);
+
+    writeFileSync(
+      path.join(root, 'rust', '.cargo', 'config.toml'),
+      '[target.x86_64-pc-windows-msvc]\nrustflags = ["-C", "target-feature=-crt-static"]\n'
+    );
+    assert.notEqual(computeNativeHostSourceSha256(root), baseline);
+  });
+});
 
 test('names the signed assets by source hash and validates a consistent pair', () => {
   withRepo(({ root }) => {

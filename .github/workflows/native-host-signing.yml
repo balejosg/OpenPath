@@ -26,6 +26,7 @@ on:
     paths:
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
+      - 'rust/.cargo/config.toml'
       - 'rust/crates/openpath-core/**'
       - 'rust/crates/openpath-native-host/**'
       - 'VERSION'

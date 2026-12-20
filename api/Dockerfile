@@ -2,7 +2,7 @@
 
 # Build the unified Rust Windows native host prebuilt before the API image so
 # the self-update manifest can serve it from the production image.
-FROM rust:1.100.1-bookworm AS rust-builder
+FROM --platform=$BUILDPLATFORM rust:1.100.1-bookworm AS rust-builder
 
 WORKDIR /src
 

@@ -1433,7 +1433,7 @@ test('Rust Windows native host builds apply the static CRT config and stage the 
   assert.match(windowsAction, /\(cd rust && cargo build/u);
   assert.match(windowsAction, /OpenPath-NativeHost\.prebuilt\.json/u);
   assert.match(linuxAction, /\(cd rust && cargo build/u);
-  assert.match(dockerfile, /FROM rust:[^\s]+ AS rust-builder/u);
+  assert.match(dockerfile, /FROM (?:--platform=\S+ )?rust:[^\s]+ AS rust-builder/u);
   assert.match(dockerfile, /cargo xwin build/u);
   assert.match(dockerfile, /--mount=type=cache,target=\/src\/rust\/target/u);
   assert.match(

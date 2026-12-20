@@ -8,6 +8,9 @@
 **/.vite
 **/.eslintcache
 **/*.tsbuildinfo
+rust/target
+linux/build-rust
+windows/native-host/prebuilt
 
 # Test artifacts
 **/test-results

@@ -7,7 +7,12 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const NATIVE_HOST_SOURCE_FILES = ['VERSION', 'rust/Cargo.toml', 'rust/Cargo.lock'];
+export const NATIVE_HOST_SOURCE_FILES = [
+  'VERSION',
+  'rust/Cargo.toml',
+  'rust/Cargo.lock',
+  'rust/.cargo/config.toml',
+];
 export const NATIVE_HOST_SOURCE_TREES = [
   'rust/crates/openpath-core',
   'rust/crates/openpath-native-host',
@@ -32,7 +37,7 @@ function collectTree(rootDir, treePath, files) {
   }
   for (const entry of readdirSync(absoluteTree, { withFileTypes: true })) {
     const childRelative = `${treePath}/${entry.name}`;
-    if (entry.name === 'target') {
+    if (entry.name === 'target' || entry.name === 'tests') {
       continue;
     }
     if (entry.isDirectory()) {
