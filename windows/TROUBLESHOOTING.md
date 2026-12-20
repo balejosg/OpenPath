@@ -501,42 +501,43 @@ Persistent native transport (Phase 2C):
   reloads twice for the same navigation and is skipped for POST navigations,
   stale navigations, the blocked screen and captive-portal flows.
 
-### Compiled native host (Phase 5)
+### Prebuilt native host (Phase 5/8)
 
-On installed machines the registered native messaging host is the compiled
-`OpenPath-NativeHost.exe` (C# source `windows\native-host\OpenPathNativeHost.cs`),
-because the classroom AppLocker boundary denies `powershell.exe`/`pwsh.exe` to
-the restricted student. The PowerShell/cmd host remains as the fallback.
+On installed machines the registered native messaging host is the prebuilt
+`OpenPath-NativeHost.exe` from the unified Rust workspace
+(`rust/crates/openpath-native-host`), because the classroom AppLocker boundary
+denies `powershell.exe`/`pwsh.exe` to the restricted student. The
+PowerShell/cmd host remains as the fallback.
 
 ```powershell
-# What is registered (path field): .exe = compiled host, .cmd = fallback
+# What is registered (path field): .exe = prebuilt host, .cmd = fallback
 Get-Content 'C:\OpenPath\browser-extension\firefox\native\whitelist_native_host.json' -Raw
 
 # Build manifest: source/executable hashes and health state
 Get-Content 'C:\OpenPath\browser-extension\firefox\native\OpenPath-NativeHost.manifest.json' -Raw
 
-# Build diagnostics when the compiled host is unavailable
+# Build diagnostics when the prebuilt host is unavailable
 Get-Content 'C:\OpenPath\browser-extension\firefox\native\OpenPath-NativeHost.build.json' -Raw
 
-# Force a rebuild (update recompiles when the source hash changed)
+# Force a re-check (update revalidates the staged prebuilt when the source hash changed)
 .\OpenPath.ps1 update
 
-# Smart App Control / WDAC can block an unsigned locally compiled binary:
+# Smart App Control / WDAC can block an unsigned prebuilt binary:
 Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
 Get-ChildItem "$env:WINDIR\System32\CodeIntegrity\CiPolicies\Active" -ErrorAction SilentlyContinue
 ```
 
-The compiled host is only registered after a framed `ping` health check; a
-compile or health failure keeps the previous host (executable or `.cmd`) and
-writes `OpenPath-NativeHost.build.json` with the compiler output and the
-Smart App Control state. The per-user log still starts with
+The prebuilt host is only registered after a framed `ping` health check; a
+prebuilt or health failure keeps the previous host (executable or `.cmd`) and
+writes `OpenPath-NativeHost.build.json` with the rejection/health details and
+the Smart App Control state. The per-user log still starts with
 `Native host initialization completed pid=...`, and the startup profile line
 (`stage=startup-profile ... processToScriptMs= pingMs=`) reports the cold and
 warm start budgets.
 
 Protocol parity between both hosts is enforced by
 `windows\tests\Windows.NativeHostParity.Tests.ps1` (framed reference sequence
-against the PowerShell host and the compiled host, same fixture state).
+against the PowerShell host and the Rust prebuilt host, same fixture state).
 
 ### Compiled host, Smart App Control and the update cycle (Phase 8c)
 
@@ -605,7 +606,7 @@ four length bytes (`0x22BFBBEF`, over the 1 MB cap) and leaves cleanly:
 Native host stdin read stopped: reason=invalid-frame-length header=efbbbf22
 ```
 
-Both hosts (the compiled C# host and the PowerShell fallback) discard a single
+Both hosts (the Rust prebuilt host and the PowerShell fallback) discard a single
 UTF-8 preamble at the start of stdin, once per process; no valid length
 (1..1 MiB) begins with `EF BB BF`. Since Phase 8e the clean exit is no longer
 retried: it was deterministic, not a transient first-execution anomaly. The
@@ -954,17 +955,18 @@ build manifest names the one in place:
   shipped in the install payload (`C:\OpenPath\native-host\signed\`), verified
   against the payload manifest sha256 and the publisher pin before it is
   installed.
-- `hostSource: "compiled"` - the shipped C# source compiled on the machine with
-  the in-box compiler.
+- `hostSource: "rust-prebuilt"` - the unified Rust prebuilt verified against its
+  metadata/payload-manifest hash. Legacy `"compiled"` manifests from machines
+  installed before the Rust cutover are upgraded on the next ensure.
 
 Reason codes in `OpenPath-NativeHost.build.json`, `fallback-state.json` and the
 watchdog health report:
 
 | Code                                    | Meaning                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `native_host_compile_failed`            | csc missing or the compilation failed.                                                                                    |
-| `native_host_health_ping_failed`        | The compiled candidate failed the framed ping health check.                                                               |
-| `native_host_signature_invalid`         | A staged prebuilt was rejected (hash, signature, timestamp or pin mismatch); the product compiled instead.                |
+| `native_host_compile_failed`            | The prebuilt channel failed (missing/invalid metadata, hash mismatch or source mismatch).                                 |
+| `native_host_health_ping_failed`        | The candidate failed the framed ping health check.                                                                        |
+| `native_host_signature_invalid`         | A staged signed prebuilt was rejected (hash, signature, timestamp or pin mismatch); the product fell back instead.        |
 | `native_host_smart_app_control_blocked` | Smart App Control (or the WDAC policy) enforced a block on the host, or the build error names it.                         |
 | `smart_app_control_enforced`            | Smart App Control is enforced while the classroom boundary is active (Phase 8e); reported even when the host still works. |
 | `native_host_compiled_unavailable`      | No healthy signed/compiled host is registered while the classroom boundary is active.                                     |

@@ -226,22 +226,20 @@ test('signing workflow installs the SignPath PowerShell module at one pinned ver
   );
 });
 
-test('native host assembly metadata pins the product name and one version per build', () => {
-  const source = readText('windows/native-host/OpenPathNativeHost.cs');
+test('native host Windows resource metadata pins the product name and one version per build', () => {
+  const buildScript = readText('rust/crates/openpath-native-host/build.rs');
+  const cargoManifest = readText('rust/crates/openpath-native-host/Cargo.toml');
 
-  assert.match(source, /\[assembly: AssemblyProduct\("OpenPath"\)\]/u);
-  assert.match(source, /\[assembly: AssemblyTitle\("OpenPath Native Host"\)\]/u);
-  const version = source.match(/\[assembly: AssemblyVersion\("(\d+\.\d+\.\d+\.\d+)"\)\]/u);
-  const fileVersion = source.match(/\[assembly: AssemblyFileVersion\("(\d+\.\d+\.\d+\.\d+)"\)\]/u);
-  assert.ok(version && fileVersion, 'both assembly version attributes must be present');
-  assert.equal(
-    version[1],
-    fileVersion[1],
-    'all product version attributes must carry the same value in every build'
-  );
+  assert.match(cargoManifest, /winresource\s*=\s*"[^"]+"/u);
+  assert.match(buildScript, /WindowsResource::new\(\)/u);
+  assert.match(buildScript, /resource\.set\("ProductName",\s*"OpenPath"\)/u);
+  assert.match(buildScript, /resource\.set\("FileDescription",\s*"OpenPath Native Host"\)/u);
+  assert.match(buildScript, /resource\.set\("OriginalFilename",\s*"OpenPath-NativeHost\.exe"\)/u);
+  assert.match(buildScript, /resource\.set\("FileVersion",\s*&four_part\)/u);
   assert.match(
-    source,
-    /\[assembly: AssemblyInformationalVersion\("([^"]+)"\)\]/u,
-    'the informational version must be set for the artifact configuration'
+    buildScript,
+    /resource\.set\("ProductVersion",\s*&four_part\)/u,
+    'file and product versions must share the same four-part value'
   );
+  assert.match(buildScript, /VERSION/u, 'the version must be derived from the VERSION file');
 });

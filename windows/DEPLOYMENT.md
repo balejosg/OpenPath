@@ -228,31 +228,36 @@ The installer stages browser-extension artifacts when the corresponding director
 - **Firefox Release**: requires `browser-extension\firefox-release\metadata.json` and `openpath-firefox-extension.xpi`, or supply `-FirefoxExtensionId` and `-FirefoxExtensionInstallUrl` to configure policy-based auto-install.
 - **Chrome/Edge**: OpenPath ships no Chromium extension. The agent writes the Chrome/Edge URL blocklist, search and DNS-over-HTTPS policies; students should use Firefox, and application control keeps unapproved browsers blocked.
 
-## Compiled Native Host (AppControl classrooms)
+## Prebuilt Native Host (AppControl classrooms)
 
 Classroom installs enforce the non-admin AppLocker boundary, which denies
 `powershell.exe`/`pwsh.exe` to the restricted student and therefore blocked the
-PowerShell native messaging host. The installer now compiles the shipped C#
-source on the target machine and registers the executable after a framed `ping`
-health check; the PowerShell/cmd host remains the fallback.
+PowerShell native messaging host. The installer stages the unified Rust prebuilt
+host (`rust/crates/openpath-native-host` + `rust/crates/openpath-core`) under
+`C:\OpenPath\native-host\prebuilt\`, verifies its hash and metadata, and
+registers the executable only after a framed `ping` health check; the
+PowerShell/cmd host remains the fallback.
 
 Artifacts under `browser-extension\firefox\native\`:
 
-- `OpenPath-NativeHost.exe` - compiled host (generated on the machine, never shipped);
-  source payload at `C:\OpenPath\native-host\OpenPathNativeHost.cs`.
-- `OpenPath-NativeHost.manifest.json` - source/executable hashes and health state.
-- `OpenPath-NativeHost.build.json` - build diagnostics (compiler output, Smart App Control state).
+- `OpenPath-NativeHost.exe` - installed from the verified prebuilt (signed
+  prebuilt when available, otherwise `rust-prebuilt`).
+- `OpenPath-NativeHost.manifest.json` - source/executable hashes, `hostSource`
+  (`signed-prebuilt` or `rust-prebuilt`) and health state.
+- `OpenPath-NativeHost.build.json` - health/backoff diagnostics (including Smart
+  App Control state and rejection reasons).
 - `OpenPath-NativeHost.cmd` - PowerShell fallback; the Firefox manifest `path`
   points at the `.exe` only when the manifest is healthy and the executable hash
   still matches.
 
-The build uses the in-box `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`
-(no SDK, no NuGet, no network). Compile or health failures keep the previous
-executable or the `.cmd` fallback and are recorded in the diagnostics file.
-Uninstall removes the executable, source, manifest and diagnostics; the
-integrity baseline covers the executable whenever present. An unsigned locally
-compiled binary can be blocked by Smart App Control in enforcement; the build
-diagnostics record that state and the fallback keeps working. See
+The endpoint no longer compiles C# for the native host; the in-box
+`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` remains only for the
+tray source. Prebuilt or health failures keep the previous executable or the
+`.cmd` fallback and are recorded in the diagnostics file. Uninstall removes the
+executable, prebuilt/signed staging, manifest and diagnostics; the integrity
+baseline covers the executable whenever present. An unsigned prebuilt binary can
+be blocked by Smart App Control in enforcement; the diagnostics record that
+state and the fallback keeps working. See
 [`docs/design/windows-native-host-under-appcontrol.md`](../docs/design/windows-native-host-under-appcontrol.md)
 and [`docs/extension-native-host-contract.md`](../docs/extension-native-host-contract.md).
 

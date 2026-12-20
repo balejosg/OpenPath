@@ -1,6 +1,6 @@
 # Phase 8e E0.2: deterministic H1 probe.
 #
-# Compiles the real Windows native host source and pings it twice from a real
+# Pings the unified Rust Windows native host executable twice from a real
 # Windows PowerShell 5.1 child:
 #   - control: the console input encoding has no preamble (OEM code page);
 #   - preamble: the child sets [Console]::InputEncoding to UTF8Encoding($true),
@@ -13,13 +13,11 @@
 # header (header=efbbbf22); with the E0.3 fix the BOM is discarded once per
 # process and the ping answers pong.
 #
-# Read-only for the machine: it compiles into WorkDir, starts the candidate and
-# reads the host log. It never registers anything with Firefox.
+# Read-only for the machine: it starts the candidate and reads the host log.
+# It never registers anything with Firefox.
 [CmdletBinding()]
 param(
-    # Source compiled when -ExecutablePath is not provided.
-    [string]$SourcePath = '',
-    # Existing executable to ping instead of compiling (installed host).
+    # Existing executable to ping (defaults to the Rust prebuilt host).
     [string]$ExecutablePath = '',
     # The ping module (NativeHost.Build.ps1) used by the child for the real
     # Test-OpenPathNativeHostExecutable.
@@ -34,8 +32,11 @@ New-Item -ItemType Directory -Path $probeRoot -Force | Out-Null
 
 # The probe lives at tests/e2e/ci: three levels below the repository root.
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-if (-not $SourcePath -and -not $ExecutablePath) {
-    $SourcePath = Join-Path $repoRoot 'windows\native-host\OpenPathNativeHost.cs'
+if (-not $ExecutablePath) {
+    $ExecutablePath = Join-Path $repoRoot 'windows\native-host\prebuilt\OpenPath-NativeHost.exe'
+}
+if (-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
+    throw "executable not found: $ExecutablePath"
 }
 if (-not $PingModulePath) {
     $PingModulePath = Join-Path $repoRoot 'windows\lib\internal\NativeHost.Build.ps1'
@@ -44,19 +45,6 @@ if (-not (Test-Path -LiteralPath $PingModulePath -PathType Leaf)) {
     throw "ping module not found: $PingModulePath"
 }
 . $PingModulePath
-
-if (-not $ExecutablePath) {
-    if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
-        throw "source not found: $SourcePath"
-    }
-    $compilerPath = Get-OpenPathNativeHostCompilerPath
-    if (-not $compilerPath) { throw 'the in-box .NET Framework compiler is not available' }
-    $ExecutablePath = Join-Path $probeRoot 'OpenPath-NativeHost.probe.exe'
-    $compilation = Invoke-OpenPathNativeHostCompilation -SourcePath $SourcePath -OutputPath $ExecutablePath -CompilerPath $compilerPath
-    if (-not $compilation.Success) {
-        throw "compilation failed: $($compilation.Output)"
-    }
-}
 
 $childScriptPath = Join-Path $probeRoot 'ping-with-preamble.ps1'
 $childScript = @'

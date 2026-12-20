@@ -71,47 +71,23 @@ Describe 'Runtime dependencies anchored on protected hosts' {
         }
     }
 
-    Context 'Compiled native host' {
+    Context 'Unified Rust native host core' {
         BeforeAll {
-            # The host class is internal, so it can only be reached through -PassThru.
-            $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'native-host' 'OpenPathNativeHost.cs') -Raw
-            $script:hostType = Add-Type -TypeDefinition $source -IgnoreWarnings -WarningAction SilentlyContinue -PassThru |
-                Where-Object { $_.FullName -eq 'OpenPathNativeHost.Program' }
-            $script:privateStatic = [System.Reflection.BindingFlags]'NonPublic,Static'
-
-            function Invoke-HostMethod {
-                param([string]$Name, [object[]]$Arguments)
-                return , $script:hostType.GetMethod($Name, $script:privateStatic).Invoke($null, $Arguments)
-            }
-            function Get-HostField {
-                param([object]$Object, [string]$Name)
-                return , $Object.GetType().GetField($Name).GetValue($Object)
-            }
-            function Test-HostCandidate {
-                param([string]$Anchor, [string]$Dependency, [string[]]$Lines)
-                $jsonType = $script:hostType.GetNestedType('JsonObject', [System.Reflection.BindingFlags]::NonPublic)
-                $message = [Activator]::CreateInstance($jsonType)
-                foreach ($pair in @(@('anchorHost', $Anchor), @('dependencyHost', $Dependency), @('requestType', 'script'))) {
-                    [void]$jsonType.GetMethod('Set').Invoke($message, [object[]]$pair)
-                }
-                $sections = Invoke-HostMethod -Name 'ParseWhitelistLines' -Arguments @(, $Lines)
-                $whitelistSet = Invoke-HostMethod -Name 'BuildWhitelistSet' -Arguments @(, (Get-HostField $sections 'Whitelist'))
-                $blockedSet = Invoke-HostMethod -Name 'BuildBlockedSubdomainSet' -Arguments @(, (Get-HostField $sections 'BlockedSubdomains'))
-                $protectedSet = Invoke-HostMethod -Name 'BuildProtectedHosts' -Arguments @($null)
-                $validation = Invoke-HostMethod -Name 'ValidateCandidate' -Arguments @($message, $sections, $null, $whitelistSet, $protectedSet, $blockedSet, 'test', $true)
-                return (Get-HostField $validation 'Valid')
-            }
+            $script:RustRuntimeSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\rust\crates\openpath-core\src\runtime_dependency.rs') -Raw
+            $script:LegacyNativeHostSource = Join-Path $PSScriptRoot '..\native-host\OpenPathNativeHost.cs'
         }
 
-        It 'Accepts a dependency of a protected page only when the downloaded rules allow the page' {
-            $explicit = @('## WHITELIST', 'microsoft.com', '## IMPLICIT-DOMAINS')
-            $implicit = @('## WHITELIST', 'microsoft.com', '## IMPLICIT-DOMAINS', 'microsoft.com')
-            $unknown = @('## WHITELIST', 'microsoft.com')
+        It 'Retires the C# native host source' {
+            (Test-Path -LiteralPath $script:LegacyNativeHostSource) | Should -BeFalse
+        }
 
-            Test-HostCandidate -Anchor 'www.microsoft.com' -Dependency 'cdn.vendor-assets.example' -Lines $explicit | Should -BeTrue
-            Test-HostCandidate -Anchor 'www.microsoft.com' -Dependency 'cdn.vendor-assets.example' -Lines $implicit | Should -BeFalse
-            Test-HostCandidate -Anchor 'www.microsoft.com' -Dependency 'cdn.vendor-assets.example' -Lines $unknown | Should -BeFalse
-            Test-HostCandidate -Anchor 'www.microsoft.com' -Dependency 'download.mozilla.org' -Lines $explicit | Should -BeFalse
+        It 'Enforces protected anchor, protected dependency, blocked host and sensitive-field rules in openpath-core' {
+            $script:RustRuntimeSource | Should -Match 'anchor_protected'
+            $script:RustRuntimeSource | Should -Match 'explicit_whitelist_domains'
+            $script:RustRuntimeSource | Should -Match 'Protected hosts are not accepted as runtime dependencies'
+            $script:RustRuntimeSource | Should -Match 'Blocked hosts are not accepted as runtime dependencies'
+            $script:RustRuntimeSource | Should -Match 'Sensitive fields are not accepted'
+            $script:RustRuntimeSource | Should -Match 'protected_anchor_requires_an_explicit_rule_and_dependency_is_never_protected'
         }
     }
 

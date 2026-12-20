@@ -1493,7 +1493,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
             $buildDiagnostics = [ordered]@{
                 status            = 'HealthCheckFailed'
                 error             = 'health-check-timeout'
-                sourcePath        = (Join-Path $OpenPathRoot 'native-host\OpenPathNativeHost.cs')
+                sourcePath        = (Join-Path $OpenPathRoot 'native-host\prebuilt\OpenPath-NativeHost.exe')
                 sourceSha256      = ('0' * 64)
                 attempts          = 2
                 healthAttempts    = 2

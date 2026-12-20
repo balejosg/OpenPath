@@ -24,7 +24,12 @@ on:
   push:
     branches: [main]
     paths:
-      - 'windows/native-host/OpenPathNativeHost.cs'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - 'rust/crates/openpath-core/**'
+      - 'rust/crates/openpath-native-host/**'
+      - 'VERSION'
+      - 'windows/offline-installer/scripts/native-host-source-hash.mjs'
       - '.github/workflows/native-host-signing.yml'
 
 permissions:
@@ -58,7 +63,7 @@ jobs:
           # interpolated into the script text.
           REQUEST_ID_INPUT: ${{ inputs.signing_request_id }}
         run: |
-          $sourceSha = (Get-FileHash -LiteralPath 'windows/native-host/OpenPathNativeHost.cs' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sourceSha = (node windows/offline-installer/scripts/native-host-source-hash.mjs --repo-root . --field sourceSha256).Trim().ToLowerInvariant()
           "source_sha256=$sourceSha" >> $env:GITHUB_OUTPUT
           # A missing release is the normal case before the first signature:
           # probe with a catchable PowerShell call, never with a failing native
@@ -92,16 +97,22 @@ jobs:
         if: steps.state.outputs.signed_exists == 'false' && steps.state.outputs.collect_only == 'false'
         shell: pwsh
         run: |
-          . (Resolve-Path 'windows/lib/internal/NativeHost.Build.ps1')
-          New-Item -ItemType Directory -Path signing-input -Force | Out-Null
-          $outputPath = Join-Path (Get-Location) 'signing-input\OpenPath-NativeHost.exe'
-          $compilerPath = Get-OpenPathNativeHostCompilerPath
-          if (-not $compilerPath) { throw 'in-box csc.exe was not found on the runner' }
-          $result = Invoke-OpenPathNativeHostCompilation -SourcePath (Resolve-Path 'windows/native-host/OpenPathNativeHost.cs').Path -OutputPath $outputPath -CompilerPath $compilerPath
-          if (-not $result.Success) {
-            Write-Host $result.Output
-            throw "native host compilation failed with exit code $($result.ExitCode)"
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $repoRoot = (Get-Location).Path
+          # Run from rust/ so rust/.cargo/config.toml applies +crt-static.
+          Push-Location (Join-Path $repoRoot 'rust')
+          try {
+            cargo build --manifest-path Cargo.toml --locked --release --target x86_64-pc-windows-msvc -p openpath-native-host
+            $buildExit = $LASTEXITCODE
           }
+          finally {
+            Pop-Location
+          }
+          if ($buildExit -ne 0) { exit $buildExit }
+          New-Item -ItemType Directory -Path (Join-Path $repoRoot 'signing-input') -Force | Out-Null
+          $outputPath = Join-Path $repoRoot 'signing-input\OpenPath-NativeHost.exe'
+          Copy-Item -LiteralPath (Join-Path $repoRoot 'rust\target\x86_64-pc-windows-msvc\release\openpath-native-host.exe') -Destination $outputPath -Force
           $exeHash = (Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "Compiled unsigned native host sha256=$exeHash"
 

@@ -1,17 +1,18 @@
 # Windows native host signing (Phase 8 design)
 
 > Status: maintained
-> Applies to: `windows/native-host/`, the offline installer payload, the Native
-> Host Signing workflow and the classroom Smart App Control deployments
-> Last verified: 2026-10-13
+> Applies to: `rust/crates/openpath-native-host/`, `rust/crates/openpath-core/`,
+> the offline installer payload, the Native Host Signing workflow and the
+> classroom Smart App Control deployments
+> Last verified: 2026-12-20
 > Source of truth: this document
 
 ## Problem
 
-Windows Smart App Control (SAC) blocks unsigned executables. The compiled
-Firefox native messaging host (`OpenPath-NativeHost.exe`) is built on the target
-machine with the in-box .NET Framework compiler, so it is unsigned and SAC
-denies it. With SAC enforced before installation the host never runs: Firefox
+Windows Smart App Control (SAC) blocks unsigned executables. The Firefox native
+messaging host (`OpenPath-NativeHost.exe`) is built from the unified Rust
+workspace (`rust/crates/openpath-native-host` + `rust/crates/openpath-core`); the
+unsigned prebuilt is denied by SAC when enforced. With SAC enforced before installation the host never runs: Firefox
 path/subdomain rules fail open, the request-access screen and approval
 propagation stop working, runtime dependency learning is unavailable and
 captive portal recovery has no bridge. The Phase 7 SAC lane reproduced the chain
@@ -26,8 +27,9 @@ the product keeps working with a visible "SAC active, not supported" warning.
 
 No signing request has been made (confirmed with the maintainer on 2026-10-12)
 and SignPath is not viable in the short term, so the channel stays implemented
-but dormant (`native-host-signing.yml` compiles, uploads unsigned and ends with
-a visible warning; the empty publisher pin fails closed). OpenPath instead
+but dormant (`native-host-signing.yml` builds the Rust binary with Cargo,
+uploads it unsigned and ends with a visible warning; the empty publisher pin
+fails closed). OpenPath instead
 **requires Smart App Control (SAC) off** on classroom machines, and the
 installer offers that as an explicit administrator decision (setup dialog,
 `/DisableSmartAppControl`, `-DisableSmartAppControl`; see
@@ -76,10 +78,11 @@ here, as a draft, for a future SignPath application:
 > (`OpenPath-NativeHost.exe`) that the Windows agent installs under the
 > browser-extension runtime root.
 >
-> - **What is signed:** only `OpenPath-NativeHost.exe`, built from
->   `windows/native-host/OpenPathNativeHost.cs` in this repository.
-> - **How it is built:** the Native Host Signing workflow compiles the source
->   with the in-box .NET Framework compiler on GitHub-hosted runners, uploads
+> - **What is signed:** only `OpenPath-NativeHost.exe`, built from the Rust
+>   sources in `rust/crates/openpath-core` and `rust/crates/openpath-native-host`
+>   in this repository.
+> - **How it is built:** the Native Host Signing workflow builds the Rust
+>   `x86_64-pc-windows-msvc` binary with Cargo on GitHub-hosted runners, uploads
 >   the executable as a GitHub Actions artifact and submits it to SignPath by
 >   artifact id. Every signing request is approved manually by an Approver.
 > - **What is not signed:** installers, scripts, the API and the browser
@@ -92,13 +95,18 @@ here, as a draft, for a future SignPath application:
 
 1. Runs only on `main`, only on GitHub-hosted runners (all jobs), never on
    pull requests, and only with the `code-signing` environment.
-2. Computes `sourceSha256 = sha256(windows/native-host/OpenPathNativeHost.cs)`.
+2. Computes `sourceSha256` deterministically over `VERSION`, `rust/Cargo.toml`,
+   `rust/Cargo.lock`, `rust/crates/openpath-core` and
+   `rust/crates/openpath-native-host` via
+   `windows/offline-installer/scripts/native-host-source-hash.mjs`.
 3. Looks for `OpenPath-NativeHost-<sourceSha256>.exe` plus its `.signing.json`
    on the rolling `native-host-signing` release. **One signature per source
-   hash**: when the pair exists the workflow stops without compiling or
+   hash**: when the pair exists the workflow stops without building or
    submitting, so manual approvals stay rare.
-4. Otherwise compiles the C# source with the same function and compiler
-   options the product uses, uploads the executable with
+4. Otherwise builds the Rust binary with
+   `cargo build --locked --release --target x86_64-pc-windows-msvc -p openpath-native-host`
+   from `rust/` (so `rust/.cargo/config.toml` applies `+crt-static`),
+   uploads the executable with
    `actions/upload-artifact@v7` and submits it to SignPath through
    `signpath/github-action-submit-signing-request` pinned by commit SHA, with
    `wait-for-completion: false`.
@@ -107,7 +115,7 @@ here, as a draft, for a future SignPath application:
    timestamp countersignature and publishes the pair on the rolling release
    with `--clobber` (idempotent). A timed-out collect is recoverable without a
    new approval: dispatch the workflow with the existing `signing_request_id`.
-6. Without the secret/variables the workflow compiles, uploads the unsigned
+6. Without the secret/variables the workflow builds, uploads the unsigned
    artifact, skips the signature with a visible warning and ends green.
 7. The collect step installs the SignPath PowerShell module at one exact pinned
    version and reads the token and organization id from the environment; no
@@ -123,7 +131,7 @@ expire; a release asset does not, and only the workflow creates it (the tag is
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Offline installer template (`windows-vX` template exe + payload manifest) | Yes: `scripts/fetch-native-host-signed-artifact.mjs` stages `windows/native-host/signed/` before the payload manifest is built; the manifest records `nativeHostSigned` and the file enters the `payloads` list. |
 | `windows-v<version>.zip` scripts package                                  | Yes: the same staging step runs before the zip is created.                                                                                                                                                       |
-| API self-update (`api/src/lib/server-asset-windows.ts`)                   | No change: it publishes the `.cs` source only. The signed executable is an install-time payload, not an update payload.                                                                                          |
+| API self-update (`api/src/lib/server-asset-windows.ts`)                   | Publishes the hash-verified Rust prebuilt (`native-host/prebuilt/OpenPath-NativeHost.exe` + `.prebuilt.json`) built by the API Docker image. A signed pair remains an install-time payload.                      |
 | `OpenPath-AgentUpdate` scheduled task                                     | No: it downloads the update bundle built from the repo tree; on offline installs the staged `native-host/signed/` files are already on disk.                                                                     |
 
 ### Product-side verification (fail closed)
@@ -143,13 +151,13 @@ expire; a release asset does not, and only the workflow creates it (the tag is
 - The publisher pin (`Get-OpenPathNativeHostSignaturePin`) is **empty until a
   signing channel is activated** (Phase 8e: parked, see the decision above); an
   empty pin fails closed with `signature-pin-not-configured`,
-  the product compiles and records
-  `signatureRejectedReason`/`signature-pin-not-configured`.
+  the product records `signatureRejectedReason`/`signature-pin-not-configured`
+  and falls through to the hash-verified `rust-prebuilt` or the cmd fallback.
 - A valid signed executable is copied to a temporary path, health-pinged as
-  SYSTEM and swapped atomically (same path as the compiled host). The build
-  manifest records `hostSource = 'signed-prebuilt'`; a rejected candidate never
-  executes. A valid candidate for the current source also clears the
-  compilation backoff because no compilation is involved.
+  SYSTEM and swapped atomically (shared helper with the rust-prebuilt path). The
+  build manifest records `hostSource = 'signed-prebuilt'`; a rejected candidate
+  never executes. A valid candidate for the current source also clears the
+  failure backoff because no compilation is involved.
 
 ### Smart App Control first execution and the retry backoff (Phase 8b)
 
@@ -325,7 +333,7 @@ evidence). Gaps that need a product decision are marked **decision needed**.
 | 4   | Maintained                                                                                                                    | Met                    | Continuous development; public releases.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 5   | Released in the form to be signed                                                                                             | Met                    | Windows offline installer and scripts releases exist; the signed host travels in them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 6   | Documented                                                                                                                    | Met                    | `README.md`, `docs/`, release assets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 7   | Only own projects/binaries                                                                                                    | Met                    | The signed executable is compiled from `windows/native-host/OpenPathNativeHost.cs` in this repository.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 7   | Only own projects/binaries                                                                                                    | Met                    | The signed executable is built from `rust/crates/openpath-core` and `rust/crates/openpath-native-host` in this repository.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 8   | No hacking tools ("no fight the system")                                                                                      | Met                    | Enforcement and diagnostics only; no vulnerability scanning/exploit features.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 9   | Privacy: describe, show during install, allow disabling transfer                                                              | Met (Phase 8c)         | SignPath terms: "Software that collects user data and transfers it to systems not specified by the user must a) describe this behavior in a privacy policy, b) display this policy during installation and c) include installation options to disable these functions". The OpenPath agent transfers data **only to the server the installer specifies** (enrollment, whitelist sync, health reports and student requests), never to third parties, so the condition does not require a disable option; the `privacy-notice` phase shown by the installer (and recorded in the product log for unattended installs) is informative. README `#privacy` + `firefox-extension/PRIVACY.md` describe the transfers. The notice also names the Acrylic DNS Proxy payload, downloaded from its SourceForge open-source release when the package does not bundle it. |
 | 10  | Announce system changes                                                                                                       | Met                    | The installer documents its changes (DNS, firewall, browser policies, scheduled tasks) in `windows/DEPLOYMENT.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -334,11 +342,11 @@ evidence). Gaps that need a product decision are marked **decision needed**.
 | 13  | Roles: Authors / Reviewers / Approvers                                                                                        | Met (documented)       | README "Code signing policy" section; currently the maintainer (@balejosg) holds all three.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 14  | Code signing policy on the home page with the exact sentence and roles                                                        | Met                    | `README.md#code-signing-policy`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 15  | Privacy policy linked from the policy                                                                                         | Met                    | README privacy section + `firefox-extension/PRIVACY.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 16  | Artifact configuration enforces product name/version                                                                          | Prepared (user-side)   | The assembly metadata (`AssemblyProduct=OpenPath`, `AssemblyVersion`/`AssemblyFileVersion`/`AssemblyInformationalVersion`) is pinned in the `.cs`; the SignPath artifact configuration with metadata restrictions must be created by the user after admission.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 16  | Artifact configuration enforces product name/version                                                                          | Prepared (user-side)   | The Windows PE resource metadata (`ProductName=OpenPath`, `FileVersion` and `ProductVersion` from `VERSION`) is pinned in `rust/crates/openpath-native-host/build.rs`; the SignPath artifact configuration with metadata restrictions must be created by the user after admission.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 17  | All jobs before the request on GitHub-hosted runners                                                                          | Met                    | The signing workflow only uses `windows-latest`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 18  | Artifact uploaded with `actions/upload-artifact`, submitted by `signpath/github-action-submit-signing-request` by artifact id | Met                    | Workflow steps + `tests/repo-config/native-host-signing-contracts.test.mjs`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 19  | Each signing request approved manually; the wait must not block REL/CI                                                        | Met                    | Dedicated workflow; bounded collect; REL/CI never wait.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 20  | Product name attributes "OpenPath", one product version per build                                                             | Met                    | `.cs` assembly attributes (contract-tested).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 20  | Product name attributes "OpenPath", one product version per build                                                             | Met                    | `winresource` metadata in `rust/crates/openpath-native-host/build.rs` (contract-tested).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Ongoing obligations: one approval per new source hash (the workflow reuses the
 signed pair otherwise), and keeping the policy page (README) current.
