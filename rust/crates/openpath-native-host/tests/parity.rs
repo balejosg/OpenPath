@@ -952,13 +952,10 @@ fn windows_layout_keeps_strict_policy_entries() {
         "domains": ["intranet", "printer.local", "blocked.local", "sub.localban"]
     }));
     let results = response["results"].as_array().unwrap();
-    for index in 0..4 {
-        assert_eq!(results[index]["policy_decision"], "blocked", "{response}");
-        assert_eq!(
-            results[index]["policy_reason"], "default-deny",
-            "{response}"
-        );
-        assert_eq!(results[index]["in_whitelist"], false, "{response}");
+    for result in results.iter().take(4) {
+        assert_eq!(result["policy_decision"], "blocked", "{response}");
+        assert_eq!(result["policy_reason"], "default-deny", "{response}");
+        assert_eq!(result["in_whitelist"], false, "{response}");
     }
     assert_eq!(host.close_and_wait(), Some(0));
 }
