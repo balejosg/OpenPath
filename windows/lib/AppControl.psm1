@@ -902,8 +902,8 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             $invalidIdentity = [string]::IsNullOrWhiteSpace($publisherName) -or
                 [string]::IsNullOrWhiteSpace($productName) -or
                 $publisherName -eq '-' -or $productName -eq '-' -or
-                $publisherName -match '[*?\\\\/]' -or $productName -match '[*?\\\\/]' -or
-                $publisherName -notmatch '(?:^|,\s*)O=' -or
+                $publisherName -match '[*?\\]' -or $productName -match '[*?\\]' -or
+                -not (Test-OpenPathPublisherOrganizationAttribute -PublisherName $publisherName) -or
                 $publisherName -match '[\x00-\x1F]' -or $productName -match '[\x00-\x1F]'
             if ($invalidIdentity) {
                 throw 'classroom_app_identity_invalid'

@@ -81,15 +81,32 @@ Describe 'AppControl catalog contract' {
             [pscustomobject]@{ publisherName = $publisher; productName = 'VISUAL*STUDIO' },
             [pscustomobject]@{ publisherName = $publisher; productName = 'CODE?' },
             [pscustomobject]@{ publisherName = $publisher; productName = 'C:\\TOOLS\\CODE' },
-            [pscustomobject]@{ publisherName = $publisher; productName = 'TOOLS/CODE' },
             [pscustomobject]@{ publisherName = $publisher; productName = "CODE$([char]0x0007)" },
             [pscustomobject]@{ publisherName = "O=EVIL$([char]0x000A)CORP"; productName = 'EDITOR' },
             [pscustomobject]@{ publisherName = 'CN=NO ORGANIZATION'; productName = 'EDITOR' },
+            [pscustomobject]@{ publisherName = 'CN="Fake, O=SPOOF", C=US'; productName = 'EDITOR' },
             [pscustomobject]@{ publisherName = $publisher; productName = 'VISUAL STUDIO CODE' }
         )
         $selected = @(Select-OpenPathApprovableClassroomApplications -Applications $applications)
         $selected.Count | Should -Be 1
         $selected[0].productName | Should -BeExactly 'VISUAL STUDIO CODE'
+    }
+
+    It 'accepts slashes in classroom identities while still rejecting backslashes and wildcards' {
+        $applications = @(
+            [pscustomobject]@{
+                publisherName = 'O=LEGO SYSTEM A/S, C=DK'
+                productName   = 'PL/SQL DEVELOPER'
+            }
+        )
+        $selected = @(Select-OpenPathApprovableClassroomApplications -Applications $applications)
+        $selected.Count | Should -Be 1
+        $selected[0].publisherName | Should -BeExactly 'O=LEGO SYSTEM A/S, C=DK'
+        $selected[0].productName | Should -BeExactly 'PL/SQL DEVELOPER'
+        foreach ($badProduct in @('C:\\TOOLS\\CODE', 'PL*SQL', 'PL?SQL')) {
+            $bad = @([pscustomobject]@{ publisherName = 'O=LEGO SYSTEM A/S, C=DK'; productName = $badProduct })
+            @(Select-OpenPathApprovableClassroomApplications -Applications $bad).Count | Should -Be 0
+        }
     }
 
     It 'returns the same hash for the same list in a different order' {

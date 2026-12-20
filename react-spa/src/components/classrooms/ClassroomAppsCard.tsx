@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
-import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
+import {
+  normalizeAppIdentityKey,
+  type ClassroomAppRequest,
+  type ClassroomApprovedApp,
+} from '@openpath/shared';
 
 import { useT } from '../../i18n/product-i18n';
 import { trpc } from '../../lib/trpc';
@@ -16,6 +20,7 @@ export interface ClassroomAppsClient {
   approveAppRequest(input: { requestId: string }): Promise<ClassroomApprovedApp>;
   rejectAppRequest(input: { requestId: string; note?: string }): Promise<{ ok: true }>;
   removeApprovedApp(input: { approvedAppId: string }): Promise<{ ok: true }>;
+  listClassrooms?(): Promise<{ id: string; displayName?: string; name: string }[]>;
 }
 
 export const defaultClassroomAppsClient: ClassroomAppsClient = {
@@ -24,6 +29,7 @@ export const defaultClassroomAppsClient: ClassroomAppsClient = {
   approveAppRequest: (input) => trpc.classrooms.approveAppRequest.mutate(input),
   rejectAppRequest: (input) => trpc.classrooms.rejectAppRequest.mutate(input),
   removeApprovedApp: (input) => trpc.classrooms.removeApprovedApp.mutate(input),
+  listClassrooms: () => trpc.classrooms.list.query(),
 };
 
 export interface ClassroomAppsCardProps {
@@ -52,8 +58,10 @@ export default function ClassroomAppsCard({
   const [rejectNote, setRejectNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const reloadSeqRef = useRef(0);
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -61,18 +69,30 @@ export default function ClassroomAppsCard({
         client.listApprovedApps({ classroomId }),
         client.listAppRequests({ classroomId, status: 'pending' }),
       ]);
+      if (seq !== reloadSeqRef.current) return;
       setApproved(approvedApps);
       setRequests(pendingRequests);
     } catch {
+      if (seq !== reloadSeqRef.current) return;
       setError(tRef.current('classroomApps.error'));
     } finally {
-      setLoading(false);
+      if (seq === reloadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [classroomId, client]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    setApproveTarget(null);
+    setRejectTarget(null);
+    setRemoveTarget(null);
+    setRejectNote('');
+    setActionError(null);
+  }, [classroomId]);
 
   const runAction = useCallback(
     async (action: () => Promise<unknown>) => {
@@ -148,6 +168,14 @@ export default function ClassroomAppsCard({
                     </p>
                     {request.reason ? (
                       <p className="mt-1 text-xs text-slate-600">{request.reason}</p>
+                    ) : null}
+                    {request.requestCount > 1 || request.machineHostnames.length > 0 ? (
+                      <p className="mt-1 text-xs text-slate-500">
+                        {t('classroomApps.requests.machines', {
+                          count: request.requestCount,
+                          machines: request.machineHostnames.slice(0, 3).join(', '),
+                        })}
+                      </p>
                     ) : null}
                     {request.interpreterWarning ? (
                       <p className="mt-1 inline-flex items-center gap-1 text-xs text-amber-700">
@@ -265,7 +293,7 @@ export default function ClassroomAppsCard({
                 role="alert"
               >
                 <p>{t('classroomApps.warning.interpreter')}</p>
-                {approveTarget.productName.toUpperCase() === 'WINDOWS TERMINAL' ? (
+                {normalizeAppIdentityKey(approveTarget.productName) === 'WINDOWSTERMINAL' ? (
                   <p className="mt-2">{t('classroomApps.warning.terminal')}</p>
                 ) : null}
               </div>

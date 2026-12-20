@@ -14,6 +14,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 const mockUsePendingDomainRequests = vi.fn<
   (enabled: boolean) => {
     requests: { id: string; domain: string; requesterEmail: string }[];
+    appRequests?: { id: string; productName: string; displayName: string }[];
     count: number;
     loading: boolean;
   }
@@ -206,6 +207,38 @@ describe('Header', () => {
     fireEvent.click(screen.getByText('youtube.com'));
     expect(onOpenPendingRequests).toHaveBeenCalledWith('r1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lists pending app requests in the bell dropdown', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({
+      requests: [],
+      appRequests: [
+        {
+          id: 'app-1',
+          productName: 'WINDOWS TERMINAL',
+          displayName: 'Windows Terminal',
+        },
+      ],
+      count: 1,
+      loading: false,
+    });
+    const onOpenPendingRequests = vi.fn();
+
+    render(
+      <Header
+        onMenuClick={mockOnMenuClick}
+        title="Dashboard"
+        onOpenPendingRequests={onOpenPendingRequests}
+      />
+    );
+
+    expect(screen.getByTestId('header-pending-requests-badge')).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: '1 pending approval request(s)' }));
+    expect(screen.getByText('WINDOWS TERMINAL')).toBeInTheDocument();
+    expect(screen.getByText('Windows Terminal')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Windows Terminal'));
+    expect(onOpenPendingRequests).toHaveBeenCalledWith(undefined);
   });
 
   it('opens the full request list from "View all requests"', () => {

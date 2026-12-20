@@ -21,8 +21,11 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
   const { user, loading: userLoading } = useCurrentUser();
   const t = useT();
   const canReviewRequests = onOpenPendingRequests !== undefined;
-  const { requests: pendingRequests, count: pendingCount } =
-    usePendingDomainRequests(canReviewRequests);
+  const {
+    requests: pendingRequests,
+    appRequests: pendingAppRequests = [],
+    count: pendingCount,
+  } = usePendingDomainRequests(canReviewRequests);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
 
@@ -55,7 +58,20 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
     pendingCount > 0
       ? t('header.pendingRequests.count', { count: pendingCount })
       : t('header.pendingRequests.none');
-  const listedRequests = pendingRequests.slice(0, MAX_LISTED_PENDING_REQUESTS);
+  const listedRequests = [
+    ...pendingRequests.map((request) => ({
+      key: `domain-${request.id}`,
+      requestId: request.id as string | undefined,
+      title: request.domain,
+      subtitle: request.requesterEmail,
+    })),
+    ...pendingAppRequests.map((request) => ({
+      key: `app-${request.id}`,
+      requestId: undefined as string | undefined,
+      title: request.productName,
+      subtitle: request.displayName,
+    })),
+  ].slice(0, MAX_LISTED_PENDING_REQUESTS);
 
   return (
     <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between shadow-sm">
@@ -131,18 +147,16 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
                   ) : (
                     <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                       {listedRequests.map((request) => (
-                        <li key={request.id}>
+                        <li key={request.key}>
                           <button
                             type="button"
-                            onClick={() => openPendingRequests(request.id)}
+                            onClick={() => openPendingRequests(request.requestId)}
                             className="w-full text-left px-4 py-2.5 hover:bg-slate-50 focus:bg-slate-50 outline-none"
                           >
                             <p className="text-sm font-medium text-slate-800 truncate">
-                              {request.domain}
+                              {request.title}
                             </p>
-                            <p className="text-xs text-slate-500 truncate">
-                              {request.requesterEmail}
-                            </p>
+                            <p className="text-xs text-slate-500 truncate">{request.subtitle}</p>
                           </button>
                         </li>
                       ))}

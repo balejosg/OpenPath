@@ -119,6 +119,53 @@ function Test-OpenPathInterpreterWarningProduct {
     return [bool](@(Get-OpenPathInterpreterWarningProductKeys) -ccontains $key)
 }
 
+function Test-OpenPathPublisherOrganizationAttribute {
+    <#
+    .SYNOPSIS
+    Returns true when the publisher DN has a top-level O= attribute outside quotes.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$PublisherName = ''
+    )
+
+    if ([string]::IsNullOrEmpty($PublisherName)) {
+        return $false
+    }
+    $segments = [System.Collections.Generic.List[string]]::new()
+    $current = [System.Text.StringBuilder]::new()
+    $inQuotes = $false
+    $length = $PublisherName.Length
+    for ($index = 0; $index -lt $length; $index++) {
+        $character = $PublisherName[$index]
+        if ($character -eq '"' -and ($index -eq 0 -or $PublisherName[$index - 1] -ne '\')) {
+            if ($inQuotes -and ($index + 1) -lt $length -and $PublisherName[$index + 1] -eq '"') {
+                [void]$current.Append('""')
+                $index++
+                continue
+            }
+            $inQuotes = -not $inQuotes
+            [void]$current.Append($character)
+            continue
+        }
+        if ($character -eq ',' -and -not $inQuotes -and ($index -eq 0 -or $PublisherName[$index - 1] -ne '\')) {
+            $segments.Add($current.ToString())
+            [void]$current.Clear()
+            continue
+        }
+        [void]$current.Append($character)
+    }
+    $segments.Add($current.ToString())
+    foreach ($segment in $segments) {
+        if ($segment.Trim() -match '^O=') {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Select-OpenPathApprovableClassroomApplications {
     <#
     .SYNOPSIS
@@ -143,11 +190,11 @@ function Select-OpenPathApprovableClassroomApplications {
             [string]::IsNullOrWhiteSpace($productName) -or
             $publisherName -eq '-' -or
             $productName -eq '-' -or
-            $publisherName -match '[*?\\/]' -or
-            $productName -match '[*?\\/]' -or
+            $publisherName -match '[*?\\]' -or
+            $productName -match '[*?\\]' -or
             $publisherName -match '[\x00-\x1F]' -or
             $productName -match '[\x00-\x1F]' -or
-            $publisherName -notmatch '(?:^|,\s*)O=') {
+            -not (Test-OpenPathPublisherOrganizationAttribute -PublisherName $publisherName)) {
             if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
                 Write-OpenPathLog "Discarding classroom application with invalid identity: publisher='$publisherName' product='$productName'" -Level WARN
             }

@@ -136,6 +136,56 @@ Describe 'Classroom AppControl reconcile and public state' {
         $script:aclProfile | Should -Be 'StudentStateRead'
     }
 
+    It 'restores the previous classroom state and retries when applying AppLocker fails' {
+        $script:setResult = $false
+        $script:setCalls = 0
+        Mock Set-OpenPathNonAdminAppControl {
+            $script:setCalls++
+            return $script:setResult
+        }
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState 'free' -ListHash 'old-hash' -UpdatedAt '2026-12-18T10:00:00.0000000Z'
+        $studentPath = Join-Path (Join-Path $script:Root 'student') 'app-control.json'
+
+        $result = Invoke-OpenPathClassroomAppControlReconcile `
+            -Config $script:Config -WhitelistPath $script:WhitelistPath `
+            -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+
+        $result.Changed | Should -BeTrue
+        $result.Applied | Should -BeFalse
+        $result.Hardened | Should -BeFalse
+        $saved = Read-OpenPathAppControlClassroomState -OpenPathRoot $script:Root
+        $saved.DesiredState | Should -Be 'free'
+        $saved.ListHash | Should -Be 'old-hash'
+        $saved.UpdatedAt | Should -Be '2026-12-18T10:00:00.0000000Z'
+        if (Test-Path -LiteralPath $studentPath) {
+            (Get-Content -LiteralPath $studentPath -Raw -Encoding UTF8 | ConvertFrom-Json).state | Should -Not -Be 'class'
+        }
+
+        $script:setResult = $true
+        $second = Invoke-OpenPathClassroomAppControlReconcile `
+            -Config $script:Config -WhitelistPath $script:WhitelistPath `
+            -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+
+        $script:setCalls | Should -Be 2
+        $second.Changed | Should -BeTrue
+        $second.Applied | Should -BeTrue
+        $second.Hardened | Should -BeTrue
+        (Read-OpenPathAppControlClassroomState -OpenPathRoot $script:Root).DesiredState | Should -Be 'class'
+    }
+
+    It 'removes the candidate classroom state when the first apply fails' {
+        Mock Set-OpenPathNonAdminAppControl { return $false }
+
+        $result = Invoke-OpenPathClassroomAppControlReconcile `
+            -Config $script:Config -WhitelistPath $script:WhitelistPath `
+            -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+
+        $result.Changed | Should -BeTrue
+        $result.Applied | Should -BeFalse
+        $result.Hardened | Should -BeFalse
+        Test-Path -LiteralPath (Get-OpenPathAppControlClassroomStatePath -OpenPathRoot $script:Root) | Should -BeFalse
+    }
+
     It 'exposes the student capability storage slots and StudentStateRead ACL profile' {
         Get-OpenPathCapabilityStoragePath -Name StudentAppControlState -OpenPathRoot $script:Root |
             Should -Be (Join-Path $script:Root 'student\app-control.json')

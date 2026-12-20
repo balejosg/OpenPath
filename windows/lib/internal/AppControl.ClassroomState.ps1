@@ -90,7 +90,8 @@ function Write-OpenPathAppControlClassroomState {
     param(
         [Parameter(Mandatory = $true)][string]$OpenPathRoot,
         [Parameter(Mandatory = $true)][ValidateSet('free', 'class')][string]$DesiredState,
-        [AllowNull()][AllowEmptyString()][string]$ListHash = ''
+        [AllowNull()][AllowEmptyString()][string]$ListHash = '',
+        [AllowNull()][AllowEmptyString()][string]$UpdatedAt = ''
     )
 
     $path = Get-OpenPathAppControlClassroomStatePath -OpenPathRoot $OpenPathRoot
@@ -101,7 +102,7 @@ function Write-OpenPathAppControlClassroomState {
     $state = [pscustomobject][ordered]@{
         DesiredState = $DesiredState
         ListHash = [string]$ListHash
-        UpdatedAt = [DateTime]::UtcNow.ToString('o')
+        UpdatedAt = if ([string]::IsNullOrEmpty([string]$UpdatedAt)) { [DateTime]::UtcNow.ToString('o') } else { [string]$UpdatedAt }
     }
     if (Get-Command -Name Write-OpenPathAtomicJsonFile -ErrorAction SilentlyContinue) {
         Write-OpenPathAtomicJsonFile -Path $path -Data $state -Depth 10
@@ -146,6 +147,31 @@ function Resolve-OpenPathClassroomDesiredState {
         return 'free'
     }
     return 'class'
+}
+
+function Restore-OpenPathAppControlClassroomState {
+    <#
+    .SYNOPSIS
+    Restores data\appcontrol-classroom-state.json to a previous snapshot (or removes it when none existed).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [AllowNull()][object]$PreviousState = $null
+    )
+
+    if ($null -eq $PreviousState) {
+        $path = Get-OpenPathAppControlClassroomStatePath -OpenPathRoot $OpenPathRoot
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        }
+        return
+    }
+    Write-OpenPathAppControlClassroomState `
+        -OpenPathRoot $OpenPathRoot `
+        -DesiredState ([string]$PreviousState.DesiredState) `
+        -ListHash ([string]$PreviousState.ListHash) `
+        -UpdatedAt ([string]$PreviousState.UpdatedAt)
 }
 
 function Write-OpenPathStudentAppControlState {
@@ -271,6 +297,7 @@ function Invoke-OpenPathClassroomAppControlReconcile {
         Applied = $false
         Hardened = $false
     }
+    $wroteCandidateState = $false
     try {
         $sections = Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath
         $staleActive = $false
@@ -321,17 +348,36 @@ function Invoke-OpenPathClassroomAppControlReconcile {
         }
 
         Write-OpenPathAppControlClassroomState -OpenPathRoot $OpenPathRoot -DesiredState $desiredState -ListHash $listHash
+        $wroteCandidateState = $true
         $afterIntent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
         $applied = $false
-        if (Get-Command -Name Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
-            $applied = [bool](Set-OpenPathNonAdminAppControl `
-                    -OpenPathRoot $OpenPathRoot `
-                    -Mode $afterIntent.Mode `
-                    -ApprovedBrowsers $afterIntent.ApprovedBrowsers `
-                    -Profile $afterIntent.Profile `
-                    -ApplicationCatalog $afterIntent.ApplicationCatalog `
-                    -ClassroomApplications $applications `
-                    -ActivationTimeoutSeconds 6)
+        try {
+            if (Get-Command -Name Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
+                $applied = [bool](Set-OpenPathNonAdminAppControl `
+                        -OpenPathRoot $OpenPathRoot `
+                        -Mode $afterIntent.Mode `
+                        -ApprovedBrowsers $afterIntent.ApprovedBrowsers `
+                        -Profile $afterIntent.Profile `
+                        -ApplicationCatalog $afterIntent.ApplicationCatalog `
+                        -ClassroomApplications $applications `
+                        -ActivationTimeoutSeconds 6)
+            }
+        }
+        catch {
+            $applied = $false
+            if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
+                Write-OpenPathLog "Classroom AppControl apply failed: $_" -Level WARN
+            }
+        }
+        if (-not $applied) {
+            if ($wroteCandidateState) {
+                Restore-OpenPathAppControlClassroomState -OpenPathRoot $OpenPathRoot -PreviousState $previous
+                $wroteCandidateState = $false
+            }
+            $result.Changed = $true
+            $result.Applied = $false
+            $result.Hardened = $false
+            return [pscustomobject]$result
         }
         $result.Changed = $true
         $result.Applied = $applied

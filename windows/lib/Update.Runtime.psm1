@@ -993,6 +993,7 @@ function Invoke-OpenPathUpdateAppGraceTrigger {
     )
 
     if ($null -eq $ReconcileResult) { return $false }
+    if ($ReconcileResult.PSObject.Properties['Applied'] -and -not [bool]$ReconcileResult.Applied) { return $false }
     $hardened = [bool]($ReconcileResult.PSObject.Properties['Hardened'] -and [bool]$ReconcileResult.Hardened)
     $desiredState = if ($ReconcileResult.PSObject.Properties['DesiredState']) { [string]$ReconcileResult.DesiredState } else { '' }
     $hasLedger = $false

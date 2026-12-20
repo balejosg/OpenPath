@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
-import type { ClassroomAppRequest } from '@openpath/shared';
+import { normalizeAppIdentityKey, type ClassroomAppRequest } from '@openpath/shared';
 
 import { useT } from '../../i18n/product-i18n';
 import {
@@ -21,6 +21,7 @@ export default function AppRequestsPanel({
   const tRef = useRef(t);
   tRef.current = t;
   const [requests, setRequests] = useState<ClassroomAppRequest[]>([]);
+  const [classroomNames, setClassroomNames] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [approveTarget, setApproveTarget] = useState<ClassroomAppRequest | null>(null);
@@ -28,17 +29,35 @@ export default function AppRequestsPanel({
   const [rejectNote, setRejectNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const reloadSeqRef = useRef(0);
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const pending = await client.listAppRequests({ status: 'pending' });
+      const [pending, classrooms] = await Promise.all([
+        client.listAppRequests({ status: 'pending' }),
+        client.listClassrooms ? client.listClassrooms().catch(() => []) : Promise.resolve([]),
+      ]);
+      if (seq !== reloadSeqRef.current) return;
+      const names = new Map<string, string>();
+      for (const classroom of classrooms) {
+        const label =
+          classroom.displayName && classroom.displayName.length > 0
+            ? classroom.displayName
+            : classroom.name;
+        names.set(classroom.id, label);
+      }
+      setClassroomNames(names);
       setRequests(pending);
     } catch {
+      if (seq !== reloadSeqRef.current) return;
       setError(tRef.current('classroomApps.error'));
     } finally {
-      setLoading(false);
+      if (seq === reloadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [client]);
 
@@ -114,8 +133,21 @@ export default function AppRequestsPanel({
                   <p data-testid="app-request-secondary" className="mt-1 text-xs text-slate-500">
                     {request.displayName} · {request.sampleBinary}
                   </p>
+                  {request.reason ? (
+                    <p className="mt-1 text-xs text-slate-600">{request.reason}</p>
+                  ) : null}
+                  {request.requestCount > 1 || request.machineHostnames.length > 0 ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {t('classroomApps.requests.machines', {
+                        count: request.requestCount,
+                        machines: request.machineHostnames.slice(0, 3).join(', '),
+                      })}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs text-slate-500">
-                    {t('classroomApps.requests.classroom', { classroomId: request.classroomId })}
+                    {t('classroomApps.requests.classroom', {
+                      classroomId: classroomNames.get(request.classroomId) ?? request.classroomId,
+                    })}
                   </p>
                   {request.interpreterWarning ? (
                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-amber-700">
@@ -172,7 +204,7 @@ export default function AppRequestsPanel({
                 role="alert"
               >
                 <p>{t('classroomApps.warning.interpreter')}</p>
-                {approveTarget.productName.toUpperCase() === 'WINDOWS TERMINAL' ? (
+                {normalizeAppIdentityKey(approveTarget.productName) === 'WINDOWSTERMINAL' ? (
                   <p className="mt-2">{t('classroomApps.warning.terminal')}</p>
                 ) : null}
               </div>

@@ -452,6 +452,19 @@ namespace OpenPathTray
         public string UserSid = "";
     }
 
+    internal sealed class CompletedSubmit
+    {
+        public BlockInfo Block;
+        public SubmitResult Result;
+    }
+
+    internal sealed class CompletedStatusPoll
+    {
+        public string RequestId = "";
+        public string Status = "";
+        public DateTime CheckedAtUtc = DateTime.UtcNow;
+    }
+
     internal sealed class SubmitResult
     {
         public bool Success = false;
@@ -932,12 +945,12 @@ namespace OpenPathTray
         public static StudentAppState LoadAppControl(string root)
         {
             StudentAppState state = new StudentAppState();
+            string path = Path.Combine(Path.Combine(root, "student"), "app-control.json");
             try
             {
-                string path = Path.Combine(Path.Combine(root, "student"), "app-control.json");
                 if (!File.Exists(path)) { return state; }
                 JsonObject obj = Json.Parse(Utf8Files.ReadAllText(path)) as JsonObject;
-                if (obj == null) { return state; }
+                if (obj == null) { return null; }
                 state.FeatureAvailable = obj.GetBool("featureAvailable", false);
                 state.State = obj.GetString("state", "unavailable");
                 state.RestrictedGroupSid = obj.GetString("restrictedGroupSid", "");
@@ -964,7 +977,10 @@ namespace OpenPathTray
                     }
                 }
             }
-            catch { }
+            catch
+            {
+                if (File.Exists(path)) { return null; }
+            }
             return state;
         }
 
@@ -1241,6 +1257,13 @@ namespace OpenPathTray
         private const int MaxPendingBlockEvents = 64;
         private readonly object _pendingBlockEventsLock = new object();
         private readonly Queue<PendingBlockEvent> _pendingBlockEvents = new Queue<PendingBlockEvent>();
+        // TrayHttp calls block up to 10 s, so they run on the thread pool and
+        // OnTimerTick drains their results back onto the UI thread.
+        private readonly object _httpResultsLock = new object();
+        private readonly Queue<CompletedSubmit> _completedSubmits = new Queue<CompletedSubmit>();
+        private readonly Queue<CompletedStatusPoll> _completedPolls = new Queue<CompletedStatusPoll>();
+        private bool _pollInFlight = false;
+        private string _menuSignature = "";
         private readonly List<BlockInfo> _recentBlocks = new List<BlockInfo>();
         private readonly Dictionary<string, DateTime> _lastBalloonByProduct = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly string _trayDir;
@@ -1274,7 +1297,8 @@ namespace OpenPathTray
             _notifyIcon.Icon = SystemIcons.Application;
             _notifyIcon.Text = "OpenPath";
             _notifyIcon.ContextMenuStrip = _menu;
-            _notifyIcon.Visible = true;
+            bool active = _state != null && _state.FeatureAvailable;
+            _notifyIcon.Visible = active;
             _notifyIcon.DoubleClick += OnTrayDoubleClick;
 
             _timer = new System.Windows.Forms.Timer();
@@ -1332,13 +1356,19 @@ namespace OpenPathTray
             try
             {
                 StudentAppState latest = TrayStateReader.LoadAppControl(_root);
-                if (!string.IsNullOrEmpty(latest.RestrictedGroupSid) || latest.FeatureAvailable || !string.Equals(latest.State, "unavailable", StringComparison.Ordinal))
+                if (latest != null)
                 {
                     _state = latest;
+                }
+                if (_state != null && !string.IsNullOrEmpty(_state.RestrictedGroupSid) && !Program.IsCurrentUserMember(_state.RestrictedGroupSid))
+                {
+                    ExitThread();
+                    return;
                 }
                 _nativeConfig = TrayStateReader.LoadNativeConfig(_root);
                 _graceEntries = TrayStateReader.LoadGraceEntries(_root, _ownSid);
                 DrainBlockEvents();
+                DrainHttpResults();
                 DateTime now = DateTime.UtcNow;
                 if ((now - _lastPollUtc).TotalSeconds >= 60)
                 {
@@ -1401,12 +1431,67 @@ namespace OpenPathTray
 
         private void RefreshUi()
         {
+            bool active = _state != null && _state.FeatureAvailable;
+            _notifyIcon.Visible = active;
+            if (!active)
+            {
+                if (_graceForm != null && !_graceForm.IsDisposed)
+                {
+                    _graceForm.Close();
+                    _graceForm = null;
+                    _graceRows = null;
+                    _graceHeader = null;
+                    _graceSignature = "";
+                }
+            }
             RebuildMenu();
             UpdateGraceWindow();
         }
 
+        private string ComputeMenuSignature()
+        {
+            StringBuilder builder = new StringBuilder();
+            bool featureAvailable = _state != null && _state.FeatureAvailable;
+            builder.Append(featureAvailable ? "1" : "0");
+            builder.Append("|");
+            builder.Append(_state == null ? "" : (_state.State ?? ""));
+            builder.Append("|");
+            for (int i = 0; i < _recentBlocks.Count; i++)
+            {
+                BlockInfo block = _recentBlocks[i];
+                builder.Append(block.ProductName ?? "");
+                builder.Append("\u001f");
+                builder.Append(block.PublisherName ?? "");
+                builder.Append("\u001f");
+                builder.Append(block.DisplayName ?? "");
+                builder.Append("\u001f");
+                builder.Append(block.Classification ?? "");
+                builder.Append("|");
+            }
+            if (_pendingRequests != null)
+            {
+                for (int i = 0; i < _pendingRequests.Count; i++)
+                {
+                    PendingRequest pending = _pendingRequests[i];
+                    builder.Append(pending.RequestId ?? "");
+                    builder.Append("\u001f");
+                    builder.Append(pending.ProductName ?? "");
+                    builder.Append("\u001f");
+                    builder.Append(pending.DisplayName ?? "");
+                    builder.Append("\u001f");
+                    builder.Append(pending.Status ?? "");
+                    builder.Append("|");
+                }
+            }
+            return builder.ToString();
+        }
+
         private void RebuildMenu()
         {
+            if (_menu.Visible) { return; }
+            string sig = ComputeMenuSignature();
+            if (string.Equals(sig, _menuSignature, StringComparison.Ordinal)) { return; }
+            _menuSignature = sig;
             _menu.Items.Clear();
             bool free = _state != null && _state.FeatureAvailable && string.Equals(_state.State, "free", StringComparison.OrdinalIgnoreCase);
             if (free)
@@ -1539,32 +1624,92 @@ namespace OpenPathTray
                 block.BinaryName,
                 reason,
                 TrayLogic.DefaultClientVersion());
-            SubmitResult result = TrayHttp.Submit(_nativeConfig, body);
-            if (result.Success && string.Equals(result.Status, "pending", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(result.RequestId))
+            NativeConfig configSnapshot = _nativeConfig;
+            ThreadPool.QueueUserWorkItem(delegate(object unused)
             {
-                bool exists = false;
-                for (int i = 0; i < _pendingRequests.Count; i++)
+                SubmitResult res = TrayHttp.Submit(configSnapshot, body);
+                CompletedSubmit completed = new CompletedSubmit();
+                completed.Block = block;
+                completed.Result = res;
+                lock (_httpResultsLock) { _completedSubmits.Enqueue(completed); }
+            });
+        }
+
+        private void DrainHttpResults()
+        {
+            List<CompletedSubmit> submits = new List<CompletedSubmit>();
+            List<CompletedStatusPoll> polls = new List<CompletedStatusPoll>();
+            lock (_httpResultsLock)
+            {
+                while (_completedSubmits.Count > 0) { submits.Add(_completedSubmits.Dequeue()); }
+                while (_completedPolls.Count > 0) { polls.Add(_completedPolls.Dequeue()); }
+            }
+            for (int i = 0; i < submits.Count; i++)
+            {
+                CompletedSubmit completed = submits[i];
+                BlockInfo block = completed.Block;
+                SubmitResult result = completed.Result;
+                if (block == null || result == null) { continue; }
+                if (_pendingRequests == null) { _pendingRequests = new List<PendingRequest>(); }
+                if (result.Success && string.Equals(result.Status, "pending", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(result.RequestId))
                 {
-                    if (string.Equals(_pendingRequests[i].RequestId, result.RequestId, StringComparison.Ordinal)) { exists = true; break; }
+                    bool exists = false;
+                    for (int j = 0; j < _pendingRequests.Count; j++)
+                    {
+                        if (string.Equals(_pendingRequests[j].RequestId, result.RequestId, StringComparison.Ordinal)) { exists = true; break; }
+                    }
+                    if (!exists)
+                    {
+                        PendingRequest pending = new PendingRequest();
+                        pending.RequestId = result.RequestId;
+                        pending.PublisherName = block.PublisherName;
+                        pending.ProductName = block.ProductName;
+                        pending.DisplayName = string.IsNullOrEmpty(block.DisplayName) ? block.ProductName : block.DisplayName;
+                        pending.SubmittedAtUtc = DateTime.UtcNow;
+                        pending.LastCheckedUtc = DateTime.UtcNow;
+                        pending.Status = "pending";
+                        _pendingRequests.Add(pending);
+                        TrayStateReader.SavePendingRequests(_pendingRequests);
+                    }
                 }
-                if (!exists)
+                string text = T(result.MessageKey);
+                if (!string.IsNullOrEmpty(text))
                 {
-                    PendingRequest pending = new PendingRequest();
-                    pending.RequestId = result.RequestId;
-                    pending.PublisherName = block.PublisherName;
-                    pending.ProductName = block.ProductName;
-                    pending.DisplayName = string.IsNullOrEmpty(block.DisplayName) ? block.ProductName : block.DisplayName;
-                    pending.SubmittedAtUtc = DateTime.UtcNow;
-                    pending.LastCheckedUtc = DateTime.UtcNow;
-                    pending.Status = "pending";
-                    _pendingRequests.Add(pending);
-                    TrayStateReader.SavePendingRequests(_pendingRequests);
+                    try { _notifyIcon.ShowBalloonTip(5000, "OpenPath", text, ToolTipIcon.Info); } catch { }
                 }
             }
-            string text = T(result.MessageKey);
-            if (!string.IsNullOrEmpty(text))
+            bool pollsChanged = false;
+            for (int i = 0; i < polls.Count; i++)
             {
-                try { _notifyIcon.ShowBalloonTip(5000, "OpenPath", text, ToolTipIcon.Info); } catch { }
+                CompletedStatusPoll poll = polls[i];
+                if (_pendingRequests == null) { break; }
+                for (int j = 0; j < _pendingRequests.Count; j++)
+                {
+                    PendingRequest pending = _pendingRequests[j];
+                    if (!string.Equals(pending.RequestId, poll.RequestId, StringComparison.Ordinal)) { continue; }
+                    pending.LastCheckedUtc = poll.CheckedAtUtc;
+                    if (string.Equals(poll.Status, "approved", StringComparison.OrdinalIgnoreCase))
+                    {
+                        NotifyStatus(T("status-approved"));
+                        _pendingRequests.RemoveAt(j);
+                        pollsChanged = true;
+                    }
+                    else if (string.Equals(poll.Status, "rejected", StringComparison.OrdinalIgnoreCase))
+                    {
+                        NotifyStatus(T("status-rejected"));
+                        _pendingRequests.RemoveAt(j);
+                        pollsChanged = true;
+                    }
+                    else
+                    {
+                        pollsChanged = true;
+                    }
+                    break;
+                }
+            }
+            if (pollsChanged)
+            {
+                TrayStateReader.SavePendingRequests(_pendingRequests);
             }
         }
 
@@ -1587,24 +1732,6 @@ namespace OpenPathTray
                     changed = true;
                     continue;
                 }
-                if (!string.IsNullOrEmpty(pending.RequestId) && (now - pending.LastCheckedUtc).TotalSeconds >= 60)
-                {
-                    string status = TrayHttp.GetStatus(_nativeConfig, pending.RequestId);
-                    pending.LastCheckedUtc = now;
-                    if (string.Equals(status, "approved", StringComparison.OrdinalIgnoreCase))
-                    {
-                        NotifyStatus(T("status-approved"));
-                        changed = true;
-                        continue;
-                    }
-                    if (string.Equals(status, "rejected", StringComparison.OrdinalIgnoreCase))
-                    {
-                        NotifyStatus(T("status-rejected"));
-                        changed = true;
-                        continue;
-                    }
-                    changed = true;
-                }
                 remaining.Add(pending);
             }
             if (changed)
@@ -1612,6 +1739,38 @@ namespace OpenPathTray
                 _pendingRequests = remaining;
                 TrayStateReader.SavePendingRequests(_pendingRequests);
             }
+            if (_pendingRequests.Count == 0) { return; }
+            List<string> requestIds = new List<string>();
+            for (int i = 0; i < _pendingRequests.Count; i++)
+            {
+                PendingRequest pending = _pendingRequests[i];
+                if (!string.IsNullOrEmpty(pending.RequestId) && (now - pending.LastCheckedUtc).TotalSeconds >= 60)
+                {
+                    requestIds.Add(pending.RequestId);
+                }
+            }
+            if (requestIds.Count == 0 || _pollInFlight) { return; }
+            _pollInFlight = true;
+            NativeConfig configSnapshot = _nativeConfig;
+            ThreadPool.QueueUserWorkItem(delegate(object unused)
+            {
+                try
+                {
+                    for (int i = 0; i < requestIds.Count; i++)
+                    {
+                        string status = TrayHttp.GetStatus(configSnapshot, requestIds[i]);
+                        CompletedStatusPoll poll = new CompletedStatusPoll();
+                        poll.RequestId = requestIds[i];
+                        poll.Status = status ?? "";
+                        poll.CheckedAtUtc = DateTime.UtcNow;
+                        lock (_httpResultsLock) { _completedPolls.Enqueue(poll); }
+                    }
+                }
+                finally
+                {
+                    _pollInFlight = false;
+                }
+            });
         }
 
         private void NotifyStatus(string text)
@@ -1622,7 +1781,7 @@ namespace OpenPathTray
 
         private void UpdateGraceWindow()
         {
-            if (_graceEntries == null || _graceEntries.Count == 0)
+            if (_state == null || !_state.FeatureAvailable || _graceEntries == null || _graceEntries.Count == 0)
             {
                 if (_graceForm != null && !_graceForm.IsDisposed) { _graceForm.Close(); _graceForm = null; _graceRows = null; _graceHeader = null; }
                 _graceSignature = "";
@@ -1798,6 +1957,7 @@ namespace OpenPathTray
                 {
                     _lastBalloonByProduct[key] = DateTime.UtcNow;
                 }
+                if (_state == null || !_state.FeatureAvailable) { showBalloon = false; }
                 bool duplicateRecent = false;
                 for (int i = 0; i < _recentBlocks.Count; i++)
                 {
@@ -1910,7 +2070,38 @@ namespace OpenPathTray
             return @"C:\OpenPath";
         }
 
-        private static bool IsCurrentUserMember(string groupSid)
+        private static string ResolveRestrictedGroupSid(StudentAppState state)
+        {
+            if (state != null && !string.IsNullOrEmpty(state.RestrictedGroupSid))
+            {
+                return state.RestrictedGroupSid;
+            }
+            try
+            {
+                NTAccount account = new NTAccount("OpenPath-Restricted");
+                SecurityIdentifier sid = account.Translate(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                if (sid != null) { return sid.Value; }
+            }
+            catch { }
+            return "";
+        }
+
+        private static bool IsEligibleStudentUser(StudentAppState state)
+        {
+            string groupSid = ResolveRestrictedGroupSid(state);
+            bool isAdministrator = true;
+            try
+            {
+                WindowsPrincipal principal = new WindowsPrincipal(WindowsIdentity.GetCurrent());
+                isAdministrator = principal.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { isAdministrator = true; }
+            if (isAdministrator) { return false; }
+            if (!string.IsNullOrEmpty(groupSid) && !IsCurrentUserMember(groupSid)) { return false; }
+            return true;
+        }
+
+        internal static bool IsCurrentUserMember(string groupSid)
         {
             try
             {
@@ -1957,7 +2148,7 @@ namespace OpenPathTray
             {
                 string root = DetectRoot();
                 StudentAppState state = TrayStateReader.LoadAppControl(root);
-                if (!state.FeatureAvailable || !IsCurrentUserMember(state.RestrictedGroupSid))
+                if (!IsEligibleStudentUser(state))
                 {
                     return 0;
                 }

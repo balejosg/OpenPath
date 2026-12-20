@@ -86,6 +86,35 @@ void describe('classroom apps domain primitives', () => {
     assert.deepEqual(insertedValues.machineHostnames, ['pc02']);
   });
 
+  void test('submit normalizes reason and preserves the first non-empty reason when aggregating', async () => {
+    const { executor, fake } = fakeExecutor([
+      [],
+      [{ id: 'appreq-1', inserted: true }],
+      [],
+      [{ id: 'appreq-1', inserted: false }],
+    ]);
+
+    await submitClassroomAppRequest(
+      executor,
+      submitInput({ machineHostname: 'pc01', reason: '   ' })
+    );
+    await submitClassroomAppRequest(
+      executor,
+      submitInput({ machineHostname: 'pc02', reason: '  Práctica 3  ' })
+    );
+
+    const inserts = fake.trace.filter((entry) => entry.kind === 'insert');
+    const firstValues = inserts[0]?.values as { reason: string | null };
+    const secondValues = inserts[1]?.values as { reason: string | null };
+    assert.equal(firstValues.reason, null);
+    assert.equal(secondValues.reason, 'Práctica 3');
+    const conflict = inserts[1]?.onConflictDoUpdate as {
+      set?: Record<string, unknown>;
+    };
+    assert.match(sqlText(conflict.set?.reason), /COALESCE/i);
+    assert.match(sqlText(conflict.set?.reason), /reason/i);
+  });
+
   void test('submit of an already approved app returns already_approved without inserting', async () => {
     const { executor, fake } = fakeExecutor([
       [

@@ -38,19 +38,63 @@ export function hasInterpreterWarning(productName: string): boolean {
   return interpreterWarningKeys.has(normalizeAppIdentityKey(productName));
 }
 
+function splitPublisherRdnSegments(publisherName: string): string[] {
+  const segments: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let index = 0; index < publisherName.length; index += 1) {
+    const character = publisherName.charAt(index);
+    if (character === '"' && (index === 0 || publisherName[index - 1] !== '\\')) {
+      if (inQuotes && publisherName[index + 1] === '"') {
+        current += '""';
+        index += 1;
+        continue;
+      }
+      inQuotes = !inQuotes;
+      current += character;
+      continue;
+    }
+    if (character === ',' && !inQuotes && (index === 0 || publisherName[index - 1] !== '\\')) {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  segments.push(current);
+  return segments;
+}
+
+function extractOrganizationFromSegment(segment: string): string | null {
+  const match = /^O=(.*)$/i.exec(segment.trim());
+  if (match === null) {
+    return null;
+  }
+  let raw = (match[1] ?? '').trim();
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    raw = raw.slice(1, -1).replace(/""/g, '"').replace(/\\"/g, '"');
+  } else {
+    raw = raw.replace(/\\,/g, ',');
+  }
+  return raw.trim();
+}
+
+function hasPublisherOrganizationAttribute(publisherName: string): boolean {
+  return splitPublisherRdnSegments(publisherName).some((segment) => /^O=/i.test(segment.trim()));
+}
+
 export function getPublisherOrganization(publisherName: string): string {
-  const match = /(?:^|,\s*)O=([^,]+)/i.exec(publisherName);
-  if (match !== null) {
-    const organization = match[1];
-    if (organization !== undefined && organization.trim().length > 0) {
-      return organization.trim();
+  for (const segment of splitPublisherRdnSegments(publisherName)) {
+    const organization = extractOrganizationFromSegment(segment);
+    if (organization !== null && organization.length > 0) {
+      return organization;
     }
   }
   return publisherName;
 }
 
 function hasForbiddenIdentityCharacter(value: string): boolean {
-  if (/[*?\\/]/.test(value)) {
+  if (/[*?\\]/.test(value)) {
     return true;
   }
   for (let index = 0; index < value.length; index += 1) {
@@ -79,7 +123,7 @@ const identityText = z
 export const ClassroomAppIdentitySchema = z
   .object({
     publisherName: identityText.refine(
-      (value) => /(?:^|,\s*)O=/i.test(value),
+      (value) => hasPublisherOrganizationAttribute(value),
       'publisherName must contain an O= organization'
     ),
     productName: identityText,
@@ -97,7 +141,7 @@ export type ClassroomAppControlConfig = z.infer<typeof ClassroomAppControlConfig
 export const MachineAppRequestSubmitSchema = z
   .object({
     publisherName: identityText.refine(
-      (value) => /(?:^|,\s*)O=/i.test(value),
+      (value) => hasPublisherOrganizationAttribute(value),
       'publisherName must contain an O= organization'
     ),
     productName: identityText,

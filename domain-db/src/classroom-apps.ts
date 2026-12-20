@@ -98,6 +98,8 @@ export async function submitClassroomAppRequest(
     return { requestId: null, status: 'already_approved', aggregated: false };
   }
 
+  const normalizedReason =
+    input.reason !== undefined && input.reason.trim().length > 0 ? input.reason.trim() : null;
   const id = `appreq_${randomUUID().replace(/-/g, '').slice(0, 32)}`;
   const inserted = await executor
     .insert(classroomAppRequests)
@@ -108,7 +110,7 @@ export async function submitClassroomAppRequest(
       productName: input.productName,
       displayName: input.displayName,
       sampleBinary: input.sampleBinary,
-      reason: input.reason ?? null,
+      reason: normalizedReason,
       clientVersion: input.clientVersion ?? null,
       status: 'pending',
       requestCount: 1,
@@ -124,6 +126,7 @@ export async function submitClassroomAppRequest(
       set: {
         requestCount: sql`${classroomAppRequests.requestCount} + 1`,
         machineHostnames: sql`CASE WHEN ${input.machineHostname} = ANY(${classroomAppRequests.machineHostnames}) THEN ${classroomAppRequests.machineHostnames} ELSE array_append(${classroomAppRequests.machineHostnames}, ${input.machineHostname}) END`,
+        reason: sql`COALESCE(${classroomAppRequests.reason}, ${normalizedReason})`,
         updatedAt: sql`now()`,
       },
     })

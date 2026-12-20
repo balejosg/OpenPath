@@ -114,6 +114,41 @@ describe('app-control catalog', () => {
     );
     assert.equal(getPublisherOrganization('CN=Publisher, O=Example Inc, C=US'), 'Example Inc');
     assert.equal(getPublisherOrganization('CN=Unsigned'), 'CN=Unsigned');
+    assert.equal(
+      getPublisherOrganization('O="GITHUB, INC.", L=SAN FRANCISCO, S=CALIFORNIA, C=US'),
+      'GITHUB, INC.'
+    );
+    assert.equal(
+      getPublisherOrganization('CN="Fake, O=SPOOF", O="REAL, INC.", C=US'),
+      'REAL, INC.'
+    );
+    assert.equal(getPublisherOrganization('O=ACME\\, S.L., C=ES'), 'ACME, S.L.');
+  });
+
+  it('allows slashes in identities but rejects wildcards, backslashes and control characters', () => {
+    assert.equal(
+      ClassroomAppIdentitySchema.safeParse({
+        publisherName: 'O=LEGO SYSTEM A/S, C=DK',
+        productName: 'PL/SQL DEVELOPER',
+      }).success,
+      true
+    );
+    for (const bad of ['*', '?', '\\', '-', 'CODE\u0007']) {
+      assert.equal(
+        ClassroomAppIdentitySchema.safeParse({
+          publisherName: 'O=LEGO SYSTEM A/S, C=DK',
+          productName: bad,
+        }).success,
+        false
+      );
+    }
+    assert.equal(
+      ClassroomAppIdentitySchema.safeParse({
+        publisherName: 'CN="Fake, O=SPOOF", C=US',
+        productName: 'VISUAL STUDIO CODE',
+      }).success,
+      false
+    );
   });
 
   it('validates classroom app identities', () => {

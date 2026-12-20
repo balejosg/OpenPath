@@ -1272,6 +1272,11 @@ foreach ($registryPath in @(Get-OpenPathFirefoxNativeHostRegistryPaths)) {
     Remove-RegistryKeyIfPresent -RegistryPath $registryPath
 }
 
+try {
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OpenPathTray' -Force -ErrorAction SilentlyContinue
+}
+catch { }
+
 $firefoxNativeHostArtifacts = @(
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.ps1",
     "$OpenPathRoot\browser-extension\firefox\native\OpenPath-NativeHost.cmd",

@@ -93,10 +93,10 @@ function Remove-OpenPathDnsFailureCleanupArtifacts {
         Remove-Item -LiteralPath $acrylicCachePath -Recurse -Force -ErrorAction SilentlyContinue
         $removedPaths.Add($acrylicCachePath)
     }
-    $studentGraceRoot = Join-Path $OpenPathRoot 'student\grace'
-    if (Test-Path -LiteralPath $studentGraceRoot) {
-        Remove-Item -LiteralPath $studentGraceRoot -Recurse -Force -ErrorAction SilentlyContinue
-        $removedPaths.Add($studentGraceRoot)
+    $studentRoot = Join-Path $OpenPathRoot 'student'
+    if (Test-Path -LiteralPath $studentRoot) {
+        Remove-Item -LiteralPath $studentRoot -Recurse -Force -ErrorAction SilentlyContinue
+        $removedPaths.Add($studentRoot)
     }
     $trayRoot = Join-Path $OpenPathRoot 'tray'
     if (Test-Path -LiteralPath $trayRoot) {

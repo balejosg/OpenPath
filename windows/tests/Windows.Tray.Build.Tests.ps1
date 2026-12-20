@@ -279,6 +279,46 @@
         $tick.Value | Should -Match 'DrainBlockEvents\(\)'
     }
 
+    It "moves tray HTTP work off the UI thread and avoids rebuilding a visible menu" {
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $tick = [regex]::Match($source, 'private void OnTimerTick\([\s\S]*?\n        \}')
+        $tick.Success | Should -BeTrue
+        $tick.Value | Should -Match 'DrainBlockEvents\(\)'
+        $tick.Value | Should -Match 'DrainHttpResults\(\)'
+        $tick.Value | Should -Not -Match 'TrayHttp\.(Submit|GetStatus)\('
+        $submit = [regex]::Match($source, 'private void SubmitRequest\([\s\S]*?\n        \}')
+        $submit.Success | Should -BeTrue
+        $submit.Value | Should -Match 'ThreadPool\.QueueUserWorkItem'
+        $submit.Value | Should -Match 'TrayHttp\.Submit\('
+        $poll = [regex]::Match($source, 'private void PollPendingRequests\([\s\S]*?\n        \}')
+        $poll.Success | Should -BeTrue
+        $poll.Value | Should -Match 'ThreadPool\.QueueUserWorkItem'
+        $poll.Value | Should -Match 'TrayHttp\.GetStatus\('
+        $form = [regex]::Match($source, 'send\.Click \+= delegate[\s\S]*?\};')
+        $form.Success | Should -BeTrue
+        $form.Value | Should -Not -Match 'TrayHttp\.Submit\('
+        $menu = [regex]::Match($source, 'private void RebuildMenu\(\)[\s\S]*?_menu\.Items\.Clear\(\);')
+        $menu.Success | Should -BeTrue
+        $menu.Value | Should -Match '_menu\.Visible'
+        ($menu.Value.IndexOf('_menu.Visible') -lt $menu.Value.IndexOf('_menu.Items.Clear();')) | Should -BeTrue
+    }
+
+    It "governs tray lifecycle from app-control availability and the restricted group membership" {
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $source | Should -Match 'IsEligibleStudentUser\(state\)'
+        $source | Should -Match 'WindowsBuiltInRole\.Administrator'
+        $source | Should -Match 'new NTAccount\("OpenPath-Restricted"\)'
+        $source | Should -Match 'bool active = _state != null && _state\.FeatureAvailable;'
+        $source | Should -Match '_notifyIcon\.Visible = active;'
+        $main = [regex]::Match($source, 'public static int Main\(string\[\] args\)[\s\S]*$')
+        $main.Success | Should -BeTrue
+        $main.Value | Should -Not -Match '!state\.FeatureAvailable'
+        $main.Value | Should -Match 'IsEligibleStudentUser\(state\)'
+        $tick = [regex]::Match($source, 'private void OnTimerTick\([\s\S]*?\n        \}')
+        $tick.Value | Should -Match '_state\.RestrictedGroupSid'
+        $tick.Value | Should -Match 'ExitThread\(\)'
+    }
+
     It "runs the tray self-test fixture on Windows" -Skip:(-not $IsWindows) {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''

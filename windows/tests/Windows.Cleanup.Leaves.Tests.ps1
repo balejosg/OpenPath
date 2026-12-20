@@ -490,6 +490,20 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl
             (Get-Content -LiteralPath $hostsPath -Raw) | Should -Be $originalText
         }
 
+        It "Removes the whole student directory including app-control.json and grace" {
+            $root = Join-Path $TestDrive ('student-cleanup-' + [guid]::NewGuid().ToString('N'))
+            $studentDir = Join-Path $root 'student'
+            New-Item -ItemType Directory -Path (Join-Path $studentDir 'grace') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $studentDir 'app-control.json') -Value '{}' -Encoding ASCII
+            Set-Content -LiteralPath (Join-Path $studentDir 'grace\S-1-5-21-1.json') -Value '{}' -Encoding ASCII
+            $hostsPath = Join-Path $TestDrive ('hosts-student-' + [guid]::NewGuid().ToString('N'))
+
+            $result = Remove-OpenPathDnsFailureCleanupArtifacts -OpenPathRoot $root -HostsPath $hostsPath
+
+            Test-Path -LiteralPath $studentDir | Should -BeFalse
+            $result.RemovedPaths | Should -Contain $studentDir
+        }
+
         It "Removes Firefox distribution policies with Continue or Stop error policy" {
             $script:firstPolicyPath = Join-Path $TestDrive ('ff-one-' + [guid]::NewGuid().ToString('N') + '.json')
             $script:secondPolicyPath = Join-Path $TestDrive ('ff-two-' + [guid]::NewGuid().ToString('N') + '.json')

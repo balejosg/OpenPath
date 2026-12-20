@@ -7301,3 +7301,30 @@ Describe "Machine client config classroom appControl" {
         }
     }
 }
+
+
+Describe "Classroom app grace trigger" {
+    BeforeAll {
+        Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1") -Force
+        function global:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+        function global:Test-OpenPathAppGraceLedgerNonEmpty { param([string]$OpenPathRoot) return $true }
+        function global:Start-ScheduledTask {
+            [CmdletBinding()]
+            param([string]$TaskName)
+            $script:graceStarted++
+        }
+    }
+
+    It "does not start the grace task when the reconcile did not apply AppLocker" {
+        $script:graceStarted = 0
+        $hardenedNotApplied = [pscustomobject]@{ Changed = $true; DesiredState = 'class'; Applied = $false; Hardened = $true }
+        (Invoke-OpenPathUpdateAppGraceTrigger -ReconcileResult $hardenedNotApplied -OpenPathRoot $TestDrive) | Should -BeFalse
+        $freeNotApplied = [pscustomobject]@{ Changed = $true; DesiredState = 'free'; Applied = $false; Hardened = $false }
+        (Invoke-OpenPathUpdateAppGraceTrigger -ReconcileResult $freeNotApplied -OpenPathRoot $TestDrive) | Should -BeFalse
+        $script:graceStarted | Should -Be 0
+
+        $hardenedApplied = [pscustomobject]@{ Changed = $true; DesiredState = 'class'; Applied = $true; Hardened = $true }
+        (Invoke-OpenPathUpdateAppGraceTrigger -ReconcileResult $hardenedApplied -OpenPathRoot $TestDrive) | Should -BeTrue
+        $script:graceStarted | Should -Be 1
+    }
+}

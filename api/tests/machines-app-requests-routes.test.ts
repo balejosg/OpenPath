@@ -163,6 +163,53 @@ void describe('machine app requests routes', () => {
     assert.equal(second.body?.aggregated, true);
   });
 
+  void test('aggregated requests keep the first non-empty reason across machines', async () => {
+    const suffix = `${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`;
+    const classroomId = await createFixtureClassroom({ name: `app-reason-${suffix}` });
+    const tokens: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const hostname = `app-reason-${suffix}-${index.toString()}`;
+      const machine = await classroomStorage.registerMachine({ hostname, classroomId });
+      const token = generateMachineToken();
+      await classroomStorage.setMachineDownloadTokenHash(machine.id, hashMachineToken(token));
+      tokens.push(token);
+    }
+
+    const first = await submitAppRequest(
+      tokens[0]!,
+      appPayload({ reason: undefined }),
+      '198.51.100.31'
+    );
+    assert.equal(first.status, 200);
+    const requestId = String(first.body?.requestId);
+    const readRow = async (): Promise<{ reason: string | null; requestCount: number }> => {
+      const rows = await db
+        .select()
+        .from(classroomAppRequests)
+        .where(eq(classroomAppRequests.id, requestId));
+      const row = rows[0];
+      assert.ok(row);
+      return { reason: row.reason ?? null, requestCount: row.requestCount };
+    };
+    assert.deepEqual(await readRow(), { reason: null, requestCount: 1 });
+
+    const second = await submitAppRequest(
+      tokens[1]!,
+      appPayload({ reason: 'Práctica 3' }),
+      '198.51.100.32'
+    );
+    assert.equal(second.body?.requestId, requestId);
+    assert.deepEqual(await readRow(), { reason: 'Práctica 3', requestCount: 2 });
+
+    const third = await submitAppRequest(
+      tokens[2]!,
+      appPayload({ reason: 'Otro motivo' }),
+      '198.51.100.33'
+    );
+    assert.equal(third.body?.requestId, requestId);
+    assert.deepEqual(await readRow(), { reason: 'Práctica 3', requestCount: 3 });
+  });
+
   void test('30 machines from the same IP do not share a 429 and aggregate into one request', async () => {
     const suffix = `${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`;
     const classroomId = await createFixtureClassroom({ name: `app-focus2-${suffix}` });

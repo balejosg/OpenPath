@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
@@ -302,6 +302,44 @@ describe('ClassroomAppsCard', () => {
     expect(spies.approveAppRequest).not.toHaveBeenCalled();
     expect(spies.rejectAppRequest).not.toHaveBeenCalled();
     expect(spies.removeApprovedApp).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale responses when the classroom changes while loading', async () => {
+    let resolveFirst: (apps: ClassroomApprovedApp[]) => void = () => undefined;
+    const firstLoad = new Promise<ClassroomApprovedApp[]>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const { client: baseClient } = buildClient();
+    const client: ClassroomAppsClient = {
+      ...baseClient,
+      listApprovedApps: (input) =>
+        input.classroomId === 'c1'
+          ? firstLoad
+          : Promise.resolve([buildApproved({ id: 'app-b', productName: 'APP B' })]),
+      listAppRequests: (input) =>
+        Promise.resolve(
+          input.classroomId === 'c1' ? [buildRequest({ id: 'req-a', productName: 'APP A' })] : []
+        ),
+    };
+
+    const view = render(
+      <OpenPathI18nProvider locale="en">
+        <ClassroomAppsCard classroomId="c1" client={client} />
+      </OpenPathI18nProvider>
+    );
+    view.rerender(
+      <OpenPathI18nProvider locale="en">
+        <ClassroomAppsCard classroomId="c2" client={client} />
+      </OpenPathI18nProvider>
+    );
+
+    expect(await screen.findByText('APP B · MICROSOFT CORPORATION')).toBeInTheDocument();
+    await act(async () => {
+      resolveFirst([buildApproved({ id: 'app-a', productName: 'APP A' })]);
+      await firstLoad;
+    });
+    expect(screen.queryByText('APP A · MICROSOFT CORPORATION')).not.toBeInTheDocument();
+    expect(screen.getByText('APP B · MICROSOFT CORPORATION')).toBeInTheDocument();
   });
 });
 

@@ -3345,11 +3345,31 @@ Describe "Classroom application publisher rules" -Tag 'AppControlShardB1' {
         foreach ($bad in @(
                 [pscustomobject]@{ publisherName = '-'; productName = 'VISUAL STUDIO CODE' },
                 [pscustomobject]@{ publisherName = 'O=MICROSOFT CORPORATION'; productName = '-' },
-                [pscustomobject]@{ publisherName = 'CN=NoOrg'; productName = 'VISUAL STUDIO CODE' }
+                [pscustomobject]@{ publisherName = 'CN=NoOrg'; productName = 'VISUAL STUDIO CODE' },
+                [pscustomobject]@{ publisherName = 'CN="Fake, O=SPOOF", C=US'; productName = 'VISUAL STUDIO CODE' },
+                [pscustomobject]@{ publisherName = 'O=LEGO SYSTEM A/S, C=DK'; productName = 'C:\TOOLS\CODE' },
+                [pscustomobject]@{ publisherName = 'O=LEGO SYSTEM A/S, C=DK'; productName = 'PL*SQL' },
+                [pscustomobject]@{ publisherName = 'O=LEGO SYSTEM A/S, C=DK'; productName = 'PL?SQL' }
             )) {
             { New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -BrowserInventory $script:EmptyInventory -ClassroomApplications @($bad) } |
                 Should -Throw '*classroom_app_identity_invalid*'
         }
+    }
+
+    It 'accepts slashes in classroom publisher and product identities' {
+        $app = [pscustomobject]@{
+            publisherName = 'O=LEGO SYSTEM A/S, C=DK'
+            productName   = 'PL/SQL DEVELOPER'
+        }
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' `
+            -Profile ManagedBrowserCompatibility -BrowserInventory $script:EmptyInventory -ClassroomApplications @($app)
+        $xml = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+        $exe = @($xml.AppLockerPolicy.RuleCollection | Where-Object Type -eq 'Exe')[0]
+        $rule = @($exe.FilePublisherRule | Where-Object {
+                $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq 'PL/SQL DEVELOPER'
+            })[0]
+        $rule | Should -Not -BeNullOrEmpty
+        $rule.Conditions.FilePublisherCondition.GetAttribute('PublisherName') | Should -Be 'O=LEGO SYSTEM A/S, C=DK'
     }
 
     It 'fails validation when the rule for a classroom app is missing' {

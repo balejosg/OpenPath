@@ -103,6 +103,31 @@ describe('AppRequestsPanel', () => {
     );
   });
 
+  it('shows the reason, classroom display name and requesting machines', async () => {
+    const { client, spies } = buildClient();
+    spies.listAppRequests.mockResolvedValue([
+      buildRequest({
+        classroomId: 'cls-1',
+        reason: 'Para la práctica de electrónica',
+        requestCount: 3,
+        machineHostnames: ['pc01', 'pc02', 'pc03', 'pc04'],
+      }),
+    ]);
+    const listClassrooms = vi.fn(() =>
+      Promise.resolve([{ id: 'cls-1', displayName: 'Aula 2B', name: 'aula-2b' }])
+    );
+    render(
+      <OpenPathI18nProvider locale="en">
+        <AppRequestsPanel client={{ ...client, listClassrooms }} />
+      </OpenPathI18nProvider>
+    );
+
+    expect(await screen.findByText('Para la práctica de electrónica')).toBeInTheDocument();
+    expect(screen.getByText('Classroom: Aula 2B')).toBeInTheDocument();
+    expect(screen.getByText('Requested from 3 PC(s): pc01, pc02, pc03')).toBeInTheDocument();
+    expect(listClassrooms).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects a request with a note from the global panel', async () => {
     const user = userEvent.setup();
     const { client, spies } = buildClient();

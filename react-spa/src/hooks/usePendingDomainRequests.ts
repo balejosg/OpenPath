@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import type { DomainRequest } from '@openpath/api';
+import type { ClassroomAppRequest } from '@openpath/shared';
 import { trpc } from '../lib/trpc';
 
 const EMPTY_REQUESTS: DomainRequest[] = [];
+const EMPTY_APP_REQUESTS: ClassroomAppRequest[] = [];
 
 /**
  * Pending domain requests visible to the current user (server-scoped by group access).
@@ -11,7 +13,28 @@ const EMPTY_REQUESTS: DomainRequest[] = [];
  * rejecting or deleting a request (which invalidates ['domain-requests', 'requests'])
  * refreshes every consumer, including the header notification bell.
  */
-export function usePendingDomainRequests(enabled: boolean) {
+interface ClassroomAppRequestsApi {
+  listAppRequests?: {
+    query: (input: { status: 'pending' }) => Promise<ClassroomAppRequest[]>;
+  };
+}
+
+function listPendingAppRequests(): Promise<ClassroomAppRequest[]> {
+  const classrooms = (trpc as unknown as { classrooms?: ClassroomAppRequestsApi }).classrooms;
+  if (classrooms?.listAppRequests?.query) {
+    return classrooms.listAppRequests.query({ status: 'pending' });
+  }
+  return Promise.resolve(EMPTY_APP_REQUESTS);
+}
+
+export interface PendingDomainRequestsResult {
+  requests: DomainRequest[];
+  appRequests?: ClassroomAppRequest[];
+  count: number;
+  loading: boolean;
+}
+
+export function usePendingDomainRequests(enabled: boolean): PendingDomainRequestsResult {
   // Avoid keeping Node test processes alive via refetch intervals.
   const shouldPoll = import.meta.env.MODE !== 'test';
 
@@ -23,11 +46,21 @@ export function usePendingDomainRequests(enabled: boolean) {
     refetchOnWindowFocus: enabled,
   });
 
+  const appQuery = useQuery({
+    queryKey: ['classroom-apps', 'requests', 'pending'],
+    queryFn: listPendingAppRequests,
+    enabled,
+    refetchInterval: enabled && shouldPoll ? 30000 : false,
+    refetchOnWindowFocus: enabled,
+  });
+
   const requests = enabled ? (query.data ?? EMPTY_REQUESTS) : EMPTY_REQUESTS;
+  const appRequests = enabled ? (appQuery.data ?? EMPTY_APP_REQUESTS) : EMPTY_APP_REQUESTS;
 
   return {
     requests,
-    count: requests.length,
-    loading: enabled && query.status === 'pending',
+    appRequests,
+    count: requests.length + appRequests.length,
+    loading: enabled && (query.status === 'pending' || appQuery.status === 'pending'),
   };
 }
