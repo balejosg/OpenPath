@@ -24,19 +24,19 @@ export interface TemporaryRuleExpiryDependencies {
     classrooms: ClassroomPolicyScopeSource[],
     now: Date
   ) => Promise<Map<string, ClassroomPolicyScope>>;
-  expireRules?: (ids: readonly string[]) => Promise<{ groupIds: string[] }>;
+  expireRules?: (rules: readonly TemporaryWhitelistRule[]) => Promise<{ groupIds: string[] }>;
 }
 
 export function selectRulesToExpire(
   rules: readonly TemporaryWhitelistRule[],
   now: Date,
   scopes: ReadonlyMap<string, TemporaryRuleClassScope>
-): string[] {
-  const ids: string[] = [];
+): TemporaryWhitelistRule[] {
+  const expiring: TemporaryWhitelistRule[] = [];
 
   for (const rule of rules) {
     if (rule.expiresAt.getTime() <= now.getTime()) {
-      ids.push(rule.id);
+      expiring.push(rule);
       continue;
     }
 
@@ -45,17 +45,17 @@ export function selectRulesToExpire(
     }
 
     if (rule.boundClassroomId === null) {
-      ids.push(rule.id);
+      expiring.push(rule);
       continue;
     }
 
     const scope = scopes.get(rule.boundClassroomId);
     if (scope?.groupId !== rule.groupId || scope.currentGroupSource !== rule.boundGroupSource) {
-      ids.push(rule.id);
+      expiring.push(rule);
     }
   }
 
-  return ids;
+  return expiring;
 }
 
 export async function expireTemporaryRules(
@@ -69,7 +69,8 @@ export async function expireTemporaryRules(
   const resolveScopes = deps.resolveScopes ?? resolveClassroomPolicyScopesForClassrooms;
   const expireRules =
     deps.expireRules ??
-    ((ids: readonly string[]): Promise<{ groupIds: string[] }> => expireWhitelistRules(db, ids));
+    ((expiring: readonly TemporaryWhitelistRule[]): Promise<{ groupIds: string[] }> =>
+      expireWhitelistRules(db, expiring));
 
   const rules = await listTemporaryRules();
   if (rules.length === 0) {
@@ -99,11 +100,13 @@ export async function expireTemporaryRules(
     }
   }
 
-  const ids = selectRulesToExpire(rules, now, scopes);
-  if (ids.length === 0) {
+  // Each rule goes with the expiry and binding it was listed with, so an
+  // approval that changed it since then keeps it.
+  const expiring = selectRulesToExpire(rules, now, scopes);
+  if (expiring.length === 0) {
     return [];
   }
 
-  const result = await expireRules(ids);
+  const result = await expireRules(expiring);
   return [...new Set(result.groupIds)];
 }

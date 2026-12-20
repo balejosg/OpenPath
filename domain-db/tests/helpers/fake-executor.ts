@@ -13,6 +13,7 @@ export interface FakeTraceEntry {
   onConflictDoNothing?: boolean;
   onConflictDoUpdate?: unknown;
   returning?: boolean;
+  lockStrength?: unknown;
 }
 
 export class FakeExecutor {
@@ -94,7 +95,8 @@ export class FakeQuery implements PromiseLike<unknown[]> {
     return this;
   }
 
-  public for(): this {
+  public for(strength?: unknown): this {
+    this.entry.lockStrength = strength;
     return this;
   }
 

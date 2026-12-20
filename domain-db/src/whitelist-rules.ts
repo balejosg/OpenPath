@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   cleanRuleValueForType,
   validateRuleValue,
@@ -475,7 +475,10 @@ export async function applyWhitelistApproval(
         eq(whitelistRules.value, normalizedValue)
       )
     )
-    .limit(1);
+    .limit(1)
+    // Lock the row so a concurrent expiry sweep waits for this approval and then
+    // sees the new expiry instead of deleting the rule just approved.
+    .for('update');
   const existing = existingRows[0];
 
   if (!existing) {
@@ -550,20 +553,41 @@ export async function listTemporaryWhitelistRules(
     }));
 }
 
+export type ExpiringWhitelistRule = Pick<
+  TemporaryWhitelistRule,
+  'id' | 'expiresAt' | 'boundClassroomId' | 'boundGroupSource'
+>;
+
+/**
+ * Matches a rule only while it still has the expiry and class binding it had
+ * when the sweep listed it: an approval that extended it, made it permanent or
+ * rebound it in the meantime keeps it. Expiry is compared to the millisecond
+ * because that is what the listing read back.
+ */
+function stillAsListed(rule: ExpiringWhitelistRule): SQL | undefined {
+  return and(
+    eq(whitelistRules.id, rule.id),
+    sql`date_trunc('milliseconds', ${whitelistRules.expiresAt}) = ${rule.expiresAt.toISOString()}::timestamptz`,
+    sql`${whitelistRules.boundClassroomId} IS NOT DISTINCT FROM ${rule.boundClassroomId}`,
+    sql`${whitelistRules.boundGroupSource} IS NOT DISTINCT FROM ${rule.boundGroupSource}`
+  );
+}
+
 export async function expireWhitelistRules(
   executor: DbExecutor,
-  ids: readonly string[]
+  rules: readonly ExpiringWhitelistRule[]
 ): Promise<{ groupIds: string[] }> {
-  if (ids.length === 0) {
+  if (rules.length === 0) {
     return { groupIds: [] };
   }
 
-  const uniqueIds = [...new Set(ids)];
+  const uniqueRules = [...new Map(rules.map((rule) => [rule.id, rule])).values()];
+  const asListed = or(...uniqueRules.map(stillAsListed));
   const groupIds = new Set<string>();
 
   const deleted = await executor
     .delete(whitelistRules)
-    .where(and(inArray(whitelistRules.id, uniqueIds), eq(whitelistRules.restoreDisabled, false)))
+    .where(and(asListed, eq(whitelistRules.restoreDisabled, false)))
     .returning({ groupId: whitelistRules.groupId });
   for (const row of deleted) {
     groupIds.add(row.groupId);
@@ -578,7 +602,7 @@ export async function expireWhitelistRules(
       boundGroupSource: null,
       restoreDisabled: false,
     })
-    .where(and(inArray(whitelistRules.id, uniqueIds), eq(whitelistRules.restoreDisabled, true)))
+    .where(and(asListed, eq(whitelistRules.restoreDisabled, true)))
     .returning({ groupId: whitelistRules.groupId });
   for (const row of updated) {
     groupIds.add(row.groupId);

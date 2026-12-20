@@ -11,6 +11,13 @@ import {
 
 const now = new Date('2026-12-19T10:00:00Z');
 
+function expiringIds(
+  rules: readonly TemporaryWhitelistRule[],
+  scopes: ReadonlyMap<string, TemporaryRuleClassScope> = new Map()
+): string[] {
+  return selectRulesToExpire(rules, now, scopes).map((rule) => rule.id);
+}
+
 function makeRule(overrides: Partial<TemporaryWhitelistRule> = {}): TemporaryWhitelistRule {
   return {
     id: `rule-${randomUUID().slice(0, 8)}`,
@@ -29,10 +36,7 @@ void describe('selectRulesToExpire', () => {
     const atNow = makeRule({ expiresAt: now });
     const active = makeRule({ expiresAt: new Date(now.getTime() + 1000) });
 
-    assert.deepEqual(selectRulesToExpire([expired, atNow, active], now, new Map()), [
-      expired.id,
-      atNow.id,
-    ]);
+    assert.deepEqual(expiringIds([expired, atNow, active]), [expired.id, atNow.id]);
   });
 
   void test('selects a bound rule when the classroom changed group', () => {
@@ -44,7 +48,7 @@ void describe('selectRulesToExpire', () => {
       ['classroom-1', { groupId: 'other-group', currentGroupSource: 'schedule' }],
     ]);
 
-    assert.deepEqual(selectRulesToExpire([rule], now, scopes), [rule.id]);
+    assert.deepEqual(expiringIds([rule], scopes), [rule.id]);
   });
 
   void test('selects a bound rule when the activation source changed', () => {
@@ -56,7 +60,7 @@ void describe('selectRulesToExpire', () => {
       ['classroom-1', { groupId: rule.groupId, currentGroupSource: 'manual' }],
     ]);
 
-    assert.deepEqual(selectRulesToExpire([rule], now, scopes), [rule.id]);
+    assert.deepEqual(expiringIds([rule], scopes), [rule.id]);
   });
 
   void test('selects a bound rule whose classroom was deleted', () => {
@@ -65,7 +69,7 @@ void describe('selectRulesToExpire', () => {
       boundGroupSource: 'manual',
     });
 
-    assert.deepEqual(selectRulesToExpire([rule], now, new Map()), [rule.id]);
+    assert.deepEqual(expiringIds([rule]), [rule.id]);
   });
 
   void test('keeps a bound rule that is still in its class', () => {
@@ -77,7 +81,7 @@ void describe('selectRulesToExpire', () => {
       ['classroom-1', { groupId: rule.groupId, currentGroupSource: 'schedule' }],
     ]);
 
-    assert.deepEqual(selectRulesToExpire([rule], now, scopes), []);
+    assert.deepEqual(expiringIds([rule], scopes), []);
   });
 });
 
@@ -155,8 +159,8 @@ void describe('expireTemporaryRules', () => {
         }
         return Promise.resolve(map);
       },
-      expireRules: (ids) => {
-        expiredIds.push([...ids]);
+      expireRules: (rules) => {
+        expiredIds.push(rules.map((rule) => rule.id));
         return Promise.resolve({ groupIds: [expiring.groupId, expiring.groupId] });
       },
     });

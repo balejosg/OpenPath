@@ -22,6 +22,7 @@ import {
   setWhitelistRulesEnabledByIds,
   touchWhitelistGroupsUpdatedAt,
   updateWhitelistRule,
+  type ExpiringWhitelistRule,
   type WhitelistRuleRow,
 } from '../src/whitelist-rules.js';
 import type { TemporaryApprovalBounds } from '../src/temporary-approval.js';
@@ -71,6 +72,16 @@ function randomBounds(overrides: Partial<TemporaryApprovalBounds> = {}): Tempora
   };
 }
 
+function expiringRule(overrides: Partial<ExpiringWhitelistRule> = {}): ExpiringWhitelistRule {
+  return {
+    id: 'rule-1',
+    expiresAt: new Date('2026-12-19T11:00:00Z'),
+    boundClassroomId: null,
+    boundGroupSource: null,
+    ...overrides,
+  };
+}
+
 function collectSqlValues(node: unknown, out: unknown[] = []): unknown[] {
   if (!node || typeof node !== 'object') {
     return out;
@@ -93,7 +104,14 @@ function collectSqlValues(node: unknown, out: unknown[] = []): unknown[] {
     return out;
   }
   if (Array.isArray(record.queryChunks)) {
-    for (const chunk of record.queryChunks) collectSqlValues(chunk, out);
+    for (const chunk of record.queryChunks) {
+      // Values interpolated into an sql`` template stay raw in queryChunks.
+      if (chunk === null || typeof chunk !== 'object') {
+        out.push(chunk);
+      } else {
+        collectSqlValues(chunk, out);
+      }
+    }
   }
   return out;
 }
@@ -724,6 +742,7 @@ void describe('whitelist rules domain primitives', () => {
       fake.trace.map((entry) => entry.kind),
       ['select', 'insert']
     );
+    assert.equal(fake.trace[0]?.lockStrength, 'update');
     assert.deepEqual(fake.trace[1]?.values, {
       id: 'rule-new',
       groupId: 'group-1',
@@ -934,8 +953,13 @@ void describe('whitelist rules domain primitives', () => {
 
   void test('expire rules deletes created temporaries and disables restored ones', async () => {
     const { executor, fake } = fakeExecutor([[{ groupId: 'group-1' }], [{ groupId: 'group-2' }]]);
+    const first = expiringRule({ id: 'rule-1' });
 
-    const result = await expireWhitelistRules(executor, ['rule-1', 'rule-1', 'rule-2']);
+    const result = await expireWhitelistRules(executor, [
+      first,
+      first,
+      expiringRule({ id: 'rule-2' }),
+    ]);
 
     assert.deepEqual([...result.groupIds].sort(), ['group-1', 'group-2']);
     assert.deepEqual(
@@ -951,7 +975,27 @@ void describe('whitelist rules domain primitives', () => {
     });
   });
 
-  void test('expire rules with no ids returns no groups without querying', async () => {
+  void test('expire rules only matches rules still as they were listed', async () => {
+    const { executor, fake } = fakeExecutor([[], []]);
+    const rule = expiringRule({
+      id: 'rule-1',
+      expiresAt: new Date('2026-12-19T11:00:00.123Z'),
+      boundClassroomId: 'classroom-1',
+      boundGroupSource: 'schedule',
+    });
+
+    await expireWhitelistRules(executor, [rule]);
+
+    for (const entry of fake.trace) {
+      const values = whereValues(entry);
+      assert.ok(values.includes('rule-1'));
+      assert.ok(values.includes('2026-12-19T11:00:00.123Z'));
+      assert.ok(values.includes('classroom-1'));
+      assert.ok(values.includes('schedule'));
+    }
+  });
+
+  void test('expire rules with no rules returns no groups without querying', async () => {
     const { executor, fake } = fakeExecutor([]);
 
     const result = await expireWhitelistRules(executor, []);
@@ -966,7 +1010,10 @@ void describe('whitelist rules domain primitives', () => {
       [{ groupId: 'group-1' }, { groupId: 'group-2' }, { groupId: 'group-2' }],
     ]);
 
-    const result = await expireWhitelistRules(executor, ['rule-1', 'rule-2']);
+    const result = await expireWhitelistRules(executor, [
+      expiringRule({ id: 'rule-1' }),
+      expiringRule({ id: 'rule-2' }),
+    ]);
 
     assert.deepEqual([...result.groupIds].sort(), ['group-1', 'group-2']);
   });

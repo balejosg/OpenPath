@@ -467,6 +467,80 @@ await describe('group whitelist snapshot', async () => {
     assert.notStrictEqual(afterExpiry.etag, beforeExpiry.etag);
   });
 
+  await test('the expiry sweep keeps a rule changed after it was listed', async () => {
+    const { applyWhitelistApproval, expireWhitelistRules, listTemporaryWhitelistRules } =
+      await import('@openpath/domain-db/whitelist-rules');
+    const groupId = `snapshot-race-${randomUUID().slice(0, 8)}`;
+    await ensureWhitelistGroup(groupId);
+    const madePermanent = `${randomUUID().slice(0, 12)}.example.test`;
+    const extended = `${randomUUID().slice(0, 12)}.example.test`;
+    const locked = `${randomUUID().slice(0, 12)}.example.test`;
+    const untouched = `${randomUUID().slice(0, 12)}.example.test`;
+    // Inserted with now(): microsecond expiries, as a manual SQL write would leave them.
+    for (const host of [madePermanent, extended, locked, untouched]) {
+      await db.execute(sql`
+        INSERT INTO whitelist_rules (id, group_id, type, value, enabled, expires_at)
+        VALUES (${`race-${randomUUID().slice(0, 8)}`}, ${groupId}, 'whitelist', ${host}, 1, now() - interval '1 second')
+      `);
+    }
+
+    const listed = (await listTemporaryWhitelistRules(db)).filter(
+      (rule) => rule.groupId === groupId
+    );
+    assert.equal(listed.length, 4);
+
+    await applyWhitelistApproval(db, {
+      id: randomUUID(),
+      groupId,
+      value: madePermanent,
+      bounds: null,
+    });
+    await applyWhitelistApproval(db, {
+      id: randomUUID(),
+      groupId,
+      value: extended,
+      bounds: {
+        expiresAt: new Date(Date.now() + 3_600_000),
+        boundClassroomId: null,
+        boundGroupSource: null,
+      },
+    });
+
+    // An approval still in flight holds the row: the sweep waits for it and then
+    // sees the new expiry.
+    let releaseApproval!: () => void;
+    const approvalHeld = new Promise<void>((resolve) => {
+      releaseApproval = resolve;
+    });
+    let approvalLocked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => {
+      approvalLocked = resolve;
+    });
+    const inFlightApproval = db.transaction(async (tx) => {
+      await applyWhitelistApproval(tx, { id: randomUUID(), groupId, value: locked, bounds: null });
+      approvalLocked();
+      await approvalHeld;
+    });
+    await lockTaken;
+    const sweep = expireWhitelistRules(db, listed);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    releaseApproval();
+    await inFlightApproval;
+    const result = await sweep;
+
+    assert.deepEqual(result.groupIds, [groupId]);
+    const remaining = await db
+      .select({ value: whitelistRules.value, expiresAt: whitelistRules.expiresAt })
+      .from(whitelistRules)
+      .where(eq(whitelistRules.groupId, groupId));
+    const byValue = new Map(remaining.map((row) => [row.value, row.expiresAt]));
+    assert.equal(byValue.has(untouched), false);
+    assert.equal(byValue.get(madePermanent), null);
+    assert.equal(byValue.get(locked), null);
+    const extendedExpiry = byValue.get(extended);
+    assert.ok(extendedExpiry instanceof Date && extendedExpiry.getTime() > Date.now());
+  });
+
   await test('permanentOnly excludes temporary rules', async () => {
     const groupId = `snapshot-perm-${randomUUID().slice(0, 8)}`;
     await ensureWhitelistGroup(groupId);
