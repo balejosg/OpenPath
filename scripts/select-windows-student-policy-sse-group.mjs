@@ -45,6 +45,7 @@ const FORCE_FULL_PATTERNS = [
   /^runtime\//,
   /^windows\//,
   /^linux\//,
+  /^rust\//,
   /^docker-compose\.test\.yml$/,
   /^\.github\//,
   /^scripts\//,

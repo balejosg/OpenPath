@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import {
   selectWindowsStudentPolicySseGroup,
+  selectWindowsStudentPolicySseGroupWithReason,
   validateWindowsStudentPolicySseGroup,
 } from '../../scripts/select-windows-student-policy-sse-group.mjs';
 
@@ -53,6 +54,17 @@ test('Windows student-policy SSE selector falls back to full for mixed or broad 
   assert.equal(
     selectWindowsStudentPolicySseGroup(['api/src/services/groups-rules.service.ts']),
     'full'
+  );
+});
+
+test('Windows student-policy SSE selector forces full coverage for rust changes', () => {
+  const selection = selectWindowsStudentPolicySseGroupWithReason([
+    'rust/crates/openpath-native-host/src/host.rs',
+  ]);
+  assert.equal(selection.group, 'full');
+  assert.match(
+    selection.reason,
+    /rust\/crates\/openpath-native-host\/src\/host\.rs requires full SSE coverage/
   );
 });
 
