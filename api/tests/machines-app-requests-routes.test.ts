@@ -175,8 +175,11 @@ void describe('machine app requests routes', () => {
       tokens.push(token);
     }
 
+    const [firstToken, secondToken, thirdToken] = tokens;
+    assert.ok(firstToken && secondToken && thirdToken);
+
     const first = await submitAppRequest(
-      tokens[0]!,
+      firstToken,
       appPayload({ reason: undefined }),
       '198.51.100.31'
     );
@@ -194,7 +197,7 @@ void describe('machine app requests routes', () => {
     assert.deepEqual(await readRow(), { reason: null, requestCount: 1 });
 
     const second = await submitAppRequest(
-      tokens[1]!,
+      secondToken,
       appPayload({ reason: 'Práctica 3' }),
       '198.51.100.32'
     );
@@ -202,7 +205,7 @@ void describe('machine app requests routes', () => {
     assert.deepEqual(await readRow(), { reason: 'Práctica 3', requestCount: 2 });
 
     const third = await submitAppRequest(
-      tokens[2]!,
+      thirdToken,
       appPayload({ reason: 'Otro motivo' }),
       '198.51.100.33'
     );
