@@ -35,13 +35,25 @@ import sys
 import zipfile
 
 root, archive = sys.argv[1], sys.argv[2]
+# The Rust native host prebuilt is a gitignored build output staged by the workflow; the
+# Windows VM cannot compile it, so it travels with the tracked files when present.
+staged_build_outputs = (
+    'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
+    'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
+)
 tracked = subprocess.check_output(['git', '-C', root, 'ls-files', '-z'])
+written = set()
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
     for raw_name in tracked.split(b'\0'):
         if not raw_name:
             continue
         name = raw_name.decode()
         bundle.write(os.path.join(root, name), name)
+        written.add(name)
+    for name in staged_build_outputs:
+        path = os.path.join(root, name)
+        if name not in written and os.path.isfile(path):
+            bundle.write(path, name)
 PY
 }
 

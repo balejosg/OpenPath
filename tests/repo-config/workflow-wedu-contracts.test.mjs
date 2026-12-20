@@ -6,8 +6,11 @@ import {
   assertAnyStepRunIncludes,
   assertNoTriggers,
   assertStepOrder,
+  getJob,
   getJobEntries,
+  getJobNeeds,
   getRunsOn,
+  getSteps,
   getUsedActions,
   hasEnvKey,
   hasTrigger,
@@ -32,8 +35,40 @@ test('WEDU captive portal lab workflow is manual or nightly and restores the sha
     'WEDU lab must not run on pull requests or pushes'
   );
 
-  const [, job] = getJobEntries(workflow)[0] ?? [];
+  const job = getJob(workflow, 'wedu-lab', 'wedu-captive-portal-lab.yml');
   assert.ok(job, 'WEDU lab workflow should define a job');
+
+  // The lab VM has no MSVC toolchain: a hosted job compiles the Rust native host and the
+  // controller stages it into the checkout archive it ships to the Windows VM.
+  const nativeHostJob = getJob(
+    workflow,
+    'build-rust-windows-native-host',
+    'wedu-captive-portal-lab.yml'
+  );
+  assert.deepEqual(getRunsOn(nativeHostJob), ['windows-2025']);
+  assert.ok(
+    getSteps(nativeHostJob).some(
+      (step) =>
+        step?.uses === 'actions/upload-artifact@v7' &&
+        step.with?.name === 'rust-windows-native-host-exe'
+    ),
+    'the hosted job should upload the Rust native host executable'
+  );
+  assert.ok(getJobNeeds(job).includes('build-rust-windows-native-host'));
+  assertStepOrder(
+    job,
+    (step) =>
+      step?.uses === './.github/actions/build-rust-windows' &&
+      step.with?.['executable-artifact'] === 'rust-windows-native-host-exe',
+    (step) => step?.name === 'Run WEDU captive portal lab',
+    'WEDU lab should stage the hosted Rust native host before running the lab'
+  );
+  assert.ok(
+    controller.includes("'windows/native-host/prebuilt/OpenPath-NativeHost.exe'") &&
+      controller.includes("'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'") &&
+      controller.includes('if name not in written and os.path.isfile(path):'),
+    'the checkout archive should carry the staged (gitignored) Rust native host prebuilt'
+  );
   assert.deepEqual(
     getRunsOn(job),
     ['self-hosted', 'Linux', 'X64', 'proxmox', 'openpath'],
