@@ -2,7 +2,7 @@ use crate::paths::{read_json_object, HostPaths};
 use openpath_core::time_util::{current_unix_millis, current_unix_seconds, parse_iso8601_utc};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -404,17 +404,34 @@ fn parse_http_response(response: &[u8]) -> Option<(u16, String)> {
     Some((status, body_text.trim().to_string()))
 }
 
-fn probe_portal_endpoint(
+fn probe_portal_endpoint_addresses(
     endpoint: &PortalProbeEndpoint,
+    addresses: &[SocketAddr],
     timeout: Duration,
 ) -> Option<(u16, String)> {
-    let address = (endpoint.host, endpoint.port)
-        .to_socket_addrs()
-        .ok()?
-        .next()?;
-    let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
+    let deadline = Instant::now() + timeout;
+    let mut stream = None;
+    for address in addresses {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        if let Ok(connected) = TcpStream::connect_timeout(address, remaining) {
+            stream = Some(connected);
+            break;
+        }
+    }
+    let mut stream = stream?;
+    let now = Instant::now();
+    if now >= deadline {
+        return None;
+    }
+    let io_timeout = deadline
+        .saturating_duration_since(now)
+        .max(Duration::from_millis(1));
+    let _ = stream.set_read_timeout(Some(io_timeout));
+    let _ = stream.set_write_timeout(Some(io_timeout));
     let request = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: openpath-native-host\r\n\r\n",
         endpoint.path, endpoint.host
@@ -424,6 +441,9 @@ fn probe_portal_endpoint(
     let mut response = Vec::new();
     let mut buffer = [0u8; 1024];
     loop {
+        if Instant::now() >= deadline {
+            break;
+        }
         match stream.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
@@ -436,6 +456,20 @@ fn probe_portal_endpoint(
         }
     }
     parse_http_response(&response)
+}
+
+fn probe_portal_endpoint(
+    endpoint: &PortalProbeEndpoint,
+    timeout: Duration,
+) -> Option<(u16, String)> {
+    let addresses: Vec<SocketAddr> = (endpoint.host, endpoint.port)
+        .to_socket_addrs()
+        .ok()?
+        .collect();
+    if addresses.is_empty() {
+        return None;
+    }
+    probe_portal_endpoint_addresses(endpoint, &addresses, timeout)
 }
 
 /// Probes the well-known connectivity endpoints with plain HTTP GET requests
@@ -689,6 +723,31 @@ mod tests {
             probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2)),
             PortalProbeState::Portal
         );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn probe_tries_resolved_addresses_until_one_connects() {
+        let (port, handle) = serve_probe_responses(vec![
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nMicrosoft Connect Test",
+        ]);
+        let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_address = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+        let good_address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let endpoint = PortalProbeEndpoint {
+            host: "127.0.0.1",
+            port,
+            path: "/connecttest.txt",
+            expected_status: 200,
+            expected_body: "Microsoft Connect Test",
+        };
+        let result = probe_portal_endpoint_addresses(
+            &endpoint,
+            &[closed_address, good_address],
+            Duration::from_secs(2),
+        );
+        assert_eq!(result, Some((200, "Microsoft Connect Test".to_string())));
         handle.join().unwrap();
     }
 
