@@ -62,7 +62,7 @@ render_firefox_native_host_manifest() {
         return 1
     fi
 
-    sed "s|/usr/local/bin/openpath-native-host.py|$native_host_path|g" \
+    sed "s|/usr/local/bin/openpath-native-host|$native_host_path|g" \
         "$manifest_template" > "$firefox_manifest_path"
 }
 
@@ -84,8 +84,17 @@ install_native_host() {
     log "Installing native messaging host..."
 
     mkdir -p "$native_manifest_dir" "$native_script_dir"
-    cp "$native_source/$OPENPATH_NATIVE_HOST_SCRIPT_NAME" "$native_host_path"
-    chmod +x "$native_host_path"
+    local native_host_source="$native_source/$OPENPATH_NATIVE_HOST_SCRIPT_NAME"
+    if [ ! -f "$native_host_source" ] && [ -n "${OPENPATH_NATIVE_HOST_BIN:-}" ] && [ -x "${OPENPATH_NATIVE_HOST_BIN}" ]; then
+        native_host_source="$OPENPATH_NATIVE_HOST_BIN"
+    fi
+    if [ -f "$native_host_source" ]; then
+        cp "$native_host_source" "$native_host_path"
+        chmod +x "$native_host_path"
+    elif [ ! -x "$native_host_path" ]; then
+        log "⚠ Native host binary not found: $native_host_path"
+        return 1
+    fi
 
     if ! render_firefox_native_host_manifest \
         "$firefox_manifest_template" \

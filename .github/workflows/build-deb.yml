@@ -119,6 +119,9 @@ jobs:
           web-ext-api-key: ${{ secrets.WEB_EXT_API_KEY }}
           web-ext-api-secret: ${{ secrets.WEB_EXT_API_SECRET }}
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Build Debian package
         env:
           OPENPATH_REQUIRE_FIREFOX_RELEASE_ARTIFACTS: '1'

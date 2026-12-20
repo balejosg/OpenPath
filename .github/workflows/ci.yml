@@ -129,6 +129,9 @@ jobs:
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive bash -c '. ./linux/lib/apt.sh && apt_install_with_retry "bats" apt-get install -y bats'
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Run BATS unit tests
         id: run-bats-unit
         run: |
@@ -388,8 +391,13 @@ jobs:
           ADMIN_TOKEN: test-admin-token-for-ci
           SHARED_SECRET: test-shared-secret-for-ci
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Run Firefox extension tests
         id: run-firefox-extension-tests
+        env:
+          OPENPATH_NATIVE_HOST_BIN: ${{ github.workspace }}/linux/build-rust/openpath-native-host
         run: npm test --workspace=@openpath/firefox-extension
 
       - name: Record delivery-contract lane outcome

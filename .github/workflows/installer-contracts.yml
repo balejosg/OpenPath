@@ -87,6 +87,9 @@ jobs:
           build-api: 'false'
           build-extension: 'true'
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Run installer runtime contracts
         shell: bash
         run: npm run test:installer:linux
@@ -111,6 +114,9 @@ jobs:
           build-shared: 'false'
           build-api: 'false'
           build-extension: 'true'
+
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
 
       - name: Run APT bootstrap contracts
         shell: bash

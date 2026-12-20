@@ -1,7 +1,7 @@
 {
   "name": "whitelist_native_host",
   "description": "Native messaging host for Monitor de Bloqueos de Red extension",
-  "path": "/usr/local/bin/openpath-native-host.py",
+  "path": "/usr/local/bin/openpath-native-host",
   "type": "stdio",
   "allowed_extensions": ["openpath-block-monitor@openpath"]
 }

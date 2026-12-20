@@ -369,7 +369,7 @@ allowed.example
 WHITELIST
 : > "$DNSMASQ_CONF"
 cp "$project_dir/linux/lib/common.sh" "$INSTALL_DIR/lib/"
-cp "$project_dir/linux/libexec/runtime-dependency-overlay.py" "$INSTALL_DIR/libexec/"
+cp "$(openpath_native_host_binary)" "$INSTALL_DIR/openpath-native-host"
 : > "$INSTALL_DIR/VERSION"
 : > "$INSTALL_DIR/lib/defaults.conf"
 

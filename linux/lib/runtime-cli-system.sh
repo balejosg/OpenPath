@@ -488,7 +488,7 @@ cmd_health() {
     if [ "$request_setup_complete" = true ]; then
         local firefox_ready_file="${FIREFOX_EXTENSION_READY_FILE:-$VAR_STATE_DIR/firefox-extension-ready}"
         local firefox_native_manifest="${FIREFOX_NATIVE_HOST_DIR:-/usr/lib/mozilla/native-messaging-hosts}/${OPENPATH_FIREFOX_NATIVE_HOST_FILENAME:-whitelist_native_host.json}"
-        local firefox_native_script="${OPENPATH_NATIVE_HOST_INSTALL_DIR:-/usr/local/lib/openpath}/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host.py}"
+        local firefox_native_script="${OPENPATH_NATIVE_HOST_INSTALL_DIR:-/usr/local/lib/openpath}/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host}"
 
         if [ -f "$firefox_ready_file" ] \
             && grep -q "extension_id=openpath-block-monitor@openpath" "$firefox_ready_file" 2>/dev/null \
@@ -634,7 +634,7 @@ cmd_doctor_browser() {
 
     local firefox_ready_file="${FIREFOX_EXTENSION_READY_FILE:-$VAR_STATE_DIR/firefox-extension-ready}"
     local firefox_native_manifest="${FIREFOX_NATIVE_HOST_DIR:-/usr/lib/mozilla/native-messaging-hosts}/${OPENPATH_FIREFOX_NATIVE_HOST_FILENAME:-whitelist_native_host.json}"
-    local firefox_native_script="${OPENPATH_NATIVE_HOST_INSTALL_DIR:-/usr/local/lib/openpath}/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host.py}"
+    local firefox_native_script="${OPENPATH_NATIVE_HOST_INSTALL_DIR:-/usr/local/lib/openpath}/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host}"
     local firefox_policies="${FIREFOX_POLICIES:-/etc/firefox/policies/policies.json}"
 
     if [ -f "$firefox_ready_file" ]; then

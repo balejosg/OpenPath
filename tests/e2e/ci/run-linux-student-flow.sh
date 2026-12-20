@@ -256,7 +256,7 @@ debug_state() {
         bash -lc 'for host in raw.githubusercontent.com github.com "blocked.${OPENPATH_STUDENT_HOST_SUFFIX}"; do echo "== $host =="; dig @127.0.0.1 "$host" +short +time=3 +tries=1 2>&1 || true; done' || true
     echo ""
     echo "Firefox native host snapshot:"
-    docker exec "$CONTAINER_NAME" bash -lc 'ls -l /openpath/firefox-extension/openpath-firefox-extension.xpi /usr/local/lib/openpath/openpath-native-host.py /usr/local/bin/openpath-native-host.py /usr/lib/mozilla/native-messaging-hosts/whitelist_native_host.json /root/.mozilla/native-messaging-hosts/whitelist_native_host.json 2>/dev/null || true' || true
+    docker exec "$CONTAINER_NAME" bash -lc 'ls -l /openpath/firefox-extension/openpath-firefox-extension.xpi /usr/local/lib/openpath/openpath-native-host /usr/local/bin/openpath-native-host /usr/lib/mozilla/native-messaging-hosts/whitelist_native_host.json /root/.mozilla/native-messaging-hosts/whitelist_native_host.json 2>/dev/null || true' || true
     echo ""
     echo "Firefox native host manifest snapshot:"
     docker exec "$CONTAINER_NAME" bash -lc 'for manifest in /usr/lib/mozilla/native-messaging-hosts/whitelist_native_host.json /root/.mozilla/native-messaging-hosts/whitelist_native_host.json; do echo "== $manifest =="; cat "$manifest" 2>/dev/null || true; done' || true

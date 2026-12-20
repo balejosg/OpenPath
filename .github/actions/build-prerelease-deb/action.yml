@@ -63,6 +63,9 @@ runs:
           echo "- Signed artifacts present: ${{ steps.firefox-release.outputs.signed-artifacts-present }}"
         } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: Build Rust native host (Linux musl)
+      uses: ./.github/actions/build-rust-linux
+
     - name: Build Debian package
       shell: bash
       run: |

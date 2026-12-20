@@ -51,15 +51,35 @@ cp "$LINUX_DIR/lib/"*.sh "$BUILD_DIR/usr/local/lib/openpath/lib/"
 # (sourced only by defaults.conf) -- every OPENPATH_* operator override no-ops.
 cp "$LINUX_DIR/lib/defaults.conf" "$BUILD_DIR/usr/local/lib/openpath/lib/"
 cp "$LINUX_DIR/libexec/browser-json.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
-cp "$LINUX_DIR/libexec/runtime-dependency-overlay.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/libexec/openpath-decommission.sh" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/../runtime/browser-policy-spec.json" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/uninstall.sh" "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
 printf '%s\n' "$VERSION" > "$BUILD_DIR/usr/local/lib/openpath/VERSION"
+RUST_NATIVE_HOST_BIN="${OPENPATH_RUST_NATIVE_HOST_BIN:-$ROOT_DIR/linux/build-rust/openpath-native-host}"
+if [ ! -x "$RUST_NATIVE_HOST_BIN" ] && [ -x "$ROOT_DIR/rust/target/release/openpath-native-host" ]; then
+    RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/release/openpath-native-host"
+fi
+if [ ! -x "$RUST_NATIVE_HOST_BIN" ] && [ -x "$ROOT_DIR/rust/target/debug/openpath-native-host" ]; then
+    RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/debug/openpath-native-host"
+fi
+if [ ! -x "$RUST_NATIVE_HOST_BIN" ]; then
+    CARGO_BIN="${CARGO:-}"
+    if [ -z "$CARGO_BIN" ] && command -v cargo >/dev/null 2>&1; then CARGO_BIN="$(command -v cargo)"; fi
+    if [ -z "$CARGO_BIN" ] && [ -x "${HOME:-}/.cargo/bin/cargo" ]; then CARGO_BIN="${HOME}/.cargo/bin/cargo"; fi
+    if [ -n "$CARGO_BIN" ]; then
+        "$CARGO_BIN" build --manifest-path "$ROOT_DIR/rust/Cargo.toml" --locked --release --target x86_64-unknown-linux-musl -p openpath-native-host
+        RUST_NATIVE_HOST_BIN="$ROOT_DIR/rust/target/x86_64-unknown-linux-musl/release/openpath-native-host"
+    fi
+fi
+if [ ! -x "$RUST_NATIVE_HOST_BIN" ]; then
+    echo "ERROR: Rust native host binary not found (expected linux/build-rust/openpath-native-host)" >&2
+    exit 1
+fi
+cp "$RUST_NATIVE_HOST_BIN" "$BUILD_DIR/usr/local/lib/openpath/openpath-native-host"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/lib/"*.sh
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/browser-json.py"
-chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/runtime-dependency-overlay.py"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/openpath-decommission.sh"
+chmod +x "$BUILD_DIR/usr/local/lib/openpath/openpath-native-host"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
 
 # Copy scripts

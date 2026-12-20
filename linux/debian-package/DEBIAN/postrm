@@ -134,6 +134,8 @@ case "$1" in
         rm -rf /run/dnsmasq
         rm -f /usr/local/bin/openpath-runtime-dependency-apply.sh
         rm -f /usr/local/lib/openpath/libexec/runtime-dependency-overlay.py
+        rm -f /usr/local/bin/openpath-native-host
+        rm -f /usr/local/lib/openpath/openpath-native-host
         rm -rf /var/lib/openpath/runtime-dependency-queue
         rm -rf /var/lib/openpath/runtime-dependency-rejected
         rm -f /var/lib/openpath/runtime-dependency-overlay.json

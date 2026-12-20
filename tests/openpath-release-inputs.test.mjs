@@ -93,9 +93,15 @@ describe('canonical OpenPath release input fingerprints', () => {
     );
     assert.deepEqual(
       [...RELEASE_INPUT_DEFINITIONS.windowsOfflineInstaller.excludes],
-      ['windows/offline-installer/build', 'windows/offline-installer/tests', 'windows/tests']
+      [
+        'rust/target',
+        'windows/offline-installer/build',
+        'windows/offline-installer/tests',
+        'windows/tests',
+      ]
     );
     const files = listReleaseInputFiles({ repoRoot, component: 'windowsOfflineInstaller' });
+    assert.ok(!files.some((path) => path.startsWith('rust/target/')));
     assert.ok(!files.some((path) => path.startsWith('windows/tests/')));
     assert.ok(!files.some((path) => path.startsWith('windows/offline-installer/tests/')));
   });

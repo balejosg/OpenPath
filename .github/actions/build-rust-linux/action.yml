@@ -1,0 +1,54 @@
+name: 'Build Rust Linux Native Host'
+description: 'Build the unified static openpath-native-host binary for x86_64-unknown-linux-musl'
+
+inputs:
+  output-dir:
+    description: 'Directory where the built binary is deposited'
+    required: false
+    default: 'linux/build-rust'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Ensure Rust toolchain and musl target
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.cargo/bin:$PATH"
+        if ! command -v cargo >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+            sh -s -- -y --profile minimal --default-toolchain stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        if ! command -v cargo >/dev/null 2>&1; then
+          echo "cargo is unavailable after toolchain setup" >&2
+          exit 1
+        fi
+        rustup target add x86_64-unknown-linux-musl
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+    - name: Cache Cargo registry and target
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          rust/target
+        key: ${{ runner.os }}-cargo-linux-musl-${{ hashFiles('rust/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-linux-musl-
+
+    - name: Build openpath-native-host (x86_64-unknown-linux-musl)
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.cargo/bin:$PATH"
+        (cd rust && cargo build --manifest-path Cargo.toml --locked --release \
+          --target x86_64-unknown-linux-musl -p openpath-native-host)
+        mkdir -p "$OUTPUT_DIR"
+        install -m 0755 rust/target/x86_64-unknown-linux-musl/release/openpath-native-host \
+          "$OUTPUT_DIR/openpath-native-host"
+        ls -l "$OUTPUT_DIR/openpath-native-host"
+        sha256sum "$OUTPUT_DIR/openpath-native-host"

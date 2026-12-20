@@ -192,7 +192,7 @@ verify_firefox_native_host_ready() {
         native_script_dir="${OPENPATH_NATIVE_HOST_INSTALL_DIR:-/usr/local/lib/openpath}"
     fi
     native_manifest_path="$native_manifest_dir/${OPENPATH_FIREFOX_NATIVE_HOST_FILENAME:-whitelist_native_host.json}"
-    native_script_path="$native_script_dir/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host.py}"
+    native_script_path="$native_script_dir/${OPENPATH_NATIVE_HOST_SCRIPT_NAME:-openpath-native-host}"
 
     if [ -z "$native_manifest_dir" ] || [ -z "$native_script_dir" ]; then
         log_error "Firefox native host readiness paths could not be resolved"

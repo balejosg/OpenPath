@@ -329,7 +329,7 @@ CRITICAL_FILES=(
     "$INSTALL_DIR/lib/openpath-self-update-package.sh"
     "$INSTALL_DIR/libexec/browser-json.py"
     "$INSTALL_DIR/libexec/browser-policy-spec.json"
-    "$INSTALL_DIR/libexec/runtime-dependency-overlay.py"
+    "$INSTALL_DIR/openpath-native-host"
     "$INSTALL_DIR/lib/services.sh"
     "$INSTALL_DIR/lib/rollback.sh"
     "$SCRIPTS_DIR/openpath-update.sh"
@@ -374,7 +374,7 @@ load_libraries() {
         fi
     done
 
-    for helper_runtime in browser-json.py browser-policy-spec.json runtime-dependency-overlay.py; do
+    for helper_runtime in browser-json.py browser-policy-spec.json; do
         if [ ! -f "$libexec_dir/$helper_runtime" ]; then
             log_error "Required helper not found: $libexec_dir/$helper_runtime"
             return 1

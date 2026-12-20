@@ -10,6 +10,34 @@ PROJECT_DIR="$(cd "$TEST_DIR/.." && pwd)"
 # Directorio temporal para tests
 TEST_TMP_DIR=""
 
+# Resolves the unified Rust native host binary used by overlay/native-host tests.
+openpath_native_host_binary() {
+    local candidate
+    for candidate in \
+        "${OPENPATH_NATIVE_HOST_BIN:-}" \
+        "$PROJECT_DIR/linux/build-rust/openpath-native-host" \
+        "$PROJECT_DIR/rust/target/release/openpath-native-host" \
+        "$PROJECT_DIR/rust/target/debug/openpath-native-host"; do
+        [ -n "$candidate" ] || continue
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    local cargo_bin="${CARGO:-}"
+    if [ -z "$cargo_bin" ] && command -v cargo >/dev/null 2>&1; then
+        cargo_bin="$(command -v cargo)"
+    fi
+    if [ -z "$cargo_bin" ] && [ -x "${HOME:-}/.cargo/bin/cargo" ]; then
+        cargo_bin="${HOME}/.cargo/bin/cargo"
+    fi
+    [ -n "$cargo_bin" ] || return 1
+    "$cargo_bin" build --release --manifest-path "$PROJECT_DIR/rust/Cargo.toml" -p openpath-native-host >&2 || return 1
+    candidate="$PROJECT_DIR/rust/target/release/openpath-native-host"
+    [ -x "$candidate" ] || return 1
+    printf '%s\n' "$candidate"
+}
+
 # Setup antes de cada test
 setup() {
     # Crear directorio temporal único para este test
@@ -22,6 +50,19 @@ setup() {
     # Copiar librerías al directorio de test
     cp "$PROJECT_DIR/linux/lib/"*.sh "$INSTALL_DIR/lib/" 2>/dev/null || true
     cp "$PROJECT_DIR/linux/libexec/"* "$INSTALL_DIR/libexec/" 2>/dev/null || true
+
+    if [ -z "${OPENPATH_NATIVE_HOST_BIN:-}" ]; then
+        local candidate
+        for candidate in \
+            "$PROJECT_DIR/linux/build-rust/openpath-native-host" \
+            "$PROJECT_DIR/rust/target/release/openpath-native-host" \
+            "$PROJECT_DIR/rust/target/debug/openpath-native-host"; do
+            if [ -x "$candidate" ]; then
+                export OPENPATH_NATIVE_HOST_BIN="$candidate"
+                break
+            fi
+        done
+    fi
 }
 
 # Teardown después de cada test

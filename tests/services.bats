@@ -398,6 +398,7 @@ EOF
     cp "$PROJECT_DIR/linux/lib/"*.sh "$install_dir/lib/"
     cp "$PROJECT_DIR/linux/libexec/"*.py "$install_dir/libexec/"
     cp "$PROJECT_DIR/runtime/browser-policy-spec.json" "$install_dir/libexec/"
+    install -m 0755 "$(openpath_native_host_binary)" "$install_dir/openpath-native-host"
     printf '4.1.0\n' > "$install_dir/VERSION"
     : > "$install_dir/lib/defaults.conf"
 

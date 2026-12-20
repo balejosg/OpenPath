@@ -571,8 +571,8 @@ export ETC_CONFIG_DIR="$etc_dir"
 export OPENPATH_ALLOW_DEFERRED_FIREFOX_REGISTRATION=1
 mkdir -p "$FIREFOX_NATIVE_HOST_DIR" "$OPENPATH_NATIVE_HOST_INSTALL_DIR"
 printf '{}' > "$FIREFOX_NATIVE_HOST_DIR/whitelist_native_host.json"
-printf '#!/bin/sh\n' > "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host.py"
-chmod +x "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host.py"
+printf '#!/bin/sh\n' > "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host"
+chmod +x "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host"
 cat > "$FIREFOX_POLICIES" <<'JSON'
 {"policies":{"ExtensionSettings":{"openpath-block-monitor@openpath":{"installation_mode":"force_installed","install_url":"https://control.example/api/extensions/firefox/openpath.xpi"}}}}
 JSON

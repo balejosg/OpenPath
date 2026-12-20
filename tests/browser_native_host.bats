@@ -1,7 +1,16 @@
+#!/usr/bin/env bats
+################################################################################
+# browser_native_host.bats - Native host and removal tests
+################################################################################
+
+load 'test_helper'
+source "$BATS_TEST_DIRNAME/browser_support.bash"
+
 @test "install_native_host copies native host files" {
     local native_dir="$TEST_TMP_DIR/native"
     mkdir -p "$native_dir"
-    echo '#!/usr/bin/env python3' > "$native_dir/openpath-native-host.py"
+    printf '#!/bin/sh\n' > "$native_dir/openpath-native-host"
+    chmod +x "$native_dir/openpath-native-host"
 
     local native_manifest_dir="$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts"
     local native_script_dir="$TEST_TMP_DIR/local/lib/openpath"
@@ -11,7 +20,7 @@
     install_native_host() {
         local native_source="${1:-$INSTALL_DIR/firefox-extension/native}"
         mkdir -p "$native_manifest_dir" "$native_script_dir"
-        cp "$native_source/openpath-native-host.py" "$native_script_dir/"
+        cp "$native_source/openpath-native-host" "$native_script_dir/"
         echo '{"name":"test"}' > "$native_manifest_dir/whitelist_native_host.json"
         return 0
     }
@@ -20,7 +29,7 @@
     run install_native_host "$native_dir"
     [ "$status" -eq 0 ]
 
-    [ -f "$native_script_dir/openpath-native-host.py" ]
+    [ -f "$native_script_dir/openpath-native-host" ]
     [ -f "$native_manifest_dir/whitelist_native_host.json" ]
 }
 
@@ -34,12 +43,13 @@
 @test "install_native_host writes only the Firefox manifest" {
     local native_dir="$TEST_TMP_DIR/native"
     mkdir -p "$native_dir"
-    echo '#!/usr/bin/env python3' > "$native_dir/openpath-native-host.py"
+    printf '#!/bin/sh\n' > "$native_dir/openpath-native-host"
+    chmod +x "$native_dir/openpath-native-host"
     cat > "$native_dir/whitelist_native_host.json" <<'EOF'
 {
   "name": "whitelist_native_host",
   "description": "OpenPath System Native Messaging Host",
-  "path": "/usr/local/bin/openpath-native-host.py",
+  "path": "/usr/local/bin/openpath-native-host",
   "type": "stdio",
   "allowed_extensions": ["openpath-block-monitor@openpath"]
 }
@@ -80,7 +90,7 @@ EOF
 
 @test "remove_firefox_extension removes native host" {
     local native_manifest="$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts/whitelist_native_host.json"
-    local native_script="$TEST_TMP_DIR/local/lib/openpath/openpath-native-host.py"
+    local native_script="$TEST_TMP_DIR/local/lib/openpath/openpath-native-host"
 
     mkdir -p "$(dirname "$native_manifest")" "$(dirname "$native_script")"
     touch "$native_manifest" "$native_script"
@@ -124,7 +134,7 @@ EOF
     [ "$status" -eq 0 ]
 
     local manifest="$HOME/.mozilla/native-messaging-hosts/whitelist_native_host.json"
-    local host_script="$HOME/.local/lib/openpath/openpath-native-host.py"
+    local host_script="$HOME/.local/lib/openpath/openpath-native-host"
     [ -f "$manifest" ]
     [ -x "$host_script" ]
 
@@ -151,7 +161,7 @@ PYEOF
 @test "install_native_host writes a manifest matching the shared native-host fixture" {
     local native_dir="$TEST_TMP_DIR/native"
     mkdir -p "$native_dir"
-    cp "$PROJECT_DIR/firefox-extension/native/openpath-native-host.py" "$native_dir/"
+    cp "$(openpath_native_host_binary)" "$native_dir/openpath-native-host"
     cp "$PROJECT_DIR/firefox-extension/native/whitelist_native_host.json" "$native_dir/"
 
     export FIREFOX_NATIVE_HOST_DIR="$TEST_TMP_DIR/native-manifests"
@@ -180,142 +190,93 @@ PYEOF
     # The manifest's exec target must be the installed, executable host script.
     run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["path"])' "$manifest"
     [ "$status" -eq 0 ]
-    [ "$output" = "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host.py" ]
+    [ "$output" = "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host" ]
     [ -x "$output" ]
 }
 
 @test "native host reports runtime dependency readiness from the applied overlay" {
     local tmp="$TEST_TMP_DIR/runtime-ready"
-    mkdir -p "$tmp"
+    local native="$tmp/browser-extension/firefox/native"
+    local data="$tmp/data"
+    mkdir -p "$native" "$data/runtime-dependency-queue"
+    cat > "$native/native-state.json" <<'JSON'
+{"machineName":"ready-machine","whitelistUrl":"https://api.example.invalid/w/tok12345678/whitelist.txt","apiUrl":"https://api.example.invalid","requestApiUrl":"https://api.example.invalid","version":"9.9.9","captivePortalDomains":[],"runtimeDependencyDomains":[]}
+JSON
+    printf '## WHITELIST\nwww.reddit.com\n' > "$native/whitelist.txt"
+    printf '{"runtimeDependencyPersistentTransportDisabled":false,"extensionDiagnosticsDisabled":false}\n' > "$data/config.json"
+    local overlay="$data/runtime-dependency-overlay.json"
+    printf '{"version":1,"generation":1,"appliedGeneration":1,"entries":[{"anchorHost":"www.reddit.com","dependencyHost":"cdn.example","requestTypes":["script"],"generation":1,"expiresAt":"2099-01-01T00:00:00Z"}]}\n' > "$overlay"
 
-    run python3 - "$PROJECT_DIR/firefox-extension/native/openpath-native-host.py" "$tmp" <<'PY'
-import importlib.util
+    local binary
+    binary="$(openpath_native_host_binary)"
+
+    run env OPENPATH_NATIVE_ROOT="$native" OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" OPENPATH_NATIVE_HOST_BIN="$binary" \
+        python3 - "$binary" <<'PYFIXTURE'
 import json
 import os
+import struct
+import subprocess
 import sys
-import threading
-import time
-from pathlib import Path
 
-host_path, tmp = sys.argv[1], Path(sys.argv[2])
-spec = importlib.util.spec_from_file_location("openpath_native_host", host_path)
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
-
-queue_dir = tmp / "queue"
-queue_dir.mkdir(exist_ok=True)
-overlay = tmp / "overlay.json"
-os.environ["OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR"] = str(queue_dir)
-os.environ["OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE"] = str(overlay)
-os.environ["OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS"] = "400"
-os.environ["OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS"] = "20"
-
-
-def write_overlay(generation, applied, entries):
-    overlay.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "generation": generation,
-                "appliedGeneration": applied,
-                "entries": entries,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
-entry = {
-    "anchorHost": "www.reddit.com",
-    "dependencyHost": "cdn.example",
-    "requestTypes": ["script"],
-}
-
-# Unknown dependency: accepted for processing but not ready yet.
-response = host.handle_message(
-    {
-        "action": "allow-local-runtime-dependency",
-        "anchorHost": "www.reddit.com",
-        "dependencyHost": "cdn.example",
-        "requestType": "script",
-    }
+binary = sys.argv[1]
+process = subprocess.Popen(
+    [binary],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    env=os.environ,
 )
-assert response["success"] is True and response["queued"] is True, response
-assert response["ready"] is False, response
-assert response["runtimeDependencyState"] == "pending", response
 
-# Applied overlay: the same dependency reports ready.
-write_overlay(1, 1, [entry])
-response = host.handle_message(
+
+def send(payload):
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    process.stdin.write(struct.pack("<i", len(body)) + body)
+    process.stdin.flush()
+    header = process.stdout.read(4)
+    assert len(header) == 4, "native host did not reply"
+    length = struct.unpack("<i", header)[0]
+    return json.loads(process.stdout.read(length))
+
+
+ready = send(
     {
         "action": "check-local-runtime-dependency",
         "anchorHost": "www.reddit.com",
         "dependencyHost": "cdn.example",
     }
 )
-assert response["ready"] is True, response
-assert response["runtimeDependencyState"] == "ready", response
+assert ready["success"] is True and ready["ready"] is True, ready
+assert ready["runtimeDependencyState"] == "ready", ready
 
-# Mid-wait application: the bounded wait loop observes the marker.
-write_overlay(2, 1, [entry])
-
-
-def mark_applied():
-    time.sleep(0.12)
-    write_overlay(2, 2, [entry])
-
-
-threading.Thread(target=mark_applied, daemon=True).start()
-response = host.handle_message(
+pending = send(
     {
         "action": "allow-local-runtime-dependency",
         "anchorHost": "www.reddit.com",
-        "dependencyHost": "cdn.example",
+        "dependencyHost": "newdep.example",
         "requestType": "script",
+        "mode": "enqueue",
     }
 )
-assert response["ready"] is True, response
-assert response["runtimeDependencyState"] == "ready", response
+assert pending["success"] is True, pending
+assert pending["queued"] is True, pending
+assert pending["ready"] is False, pending
+assert pending["runtimeDependencyState"] == "pending", pending
 
-# Batch: one shared wait marks each result with its own state.
-write_overlay(
-    3,
-    3,
-    [
-        entry,
-        {
-            "anchorHost": "www.reddit.com",
-            "dependencyHost": "img.example",
-            "requestTypes": ["image"],
-        },
-    ],
-)
-response = host.handle_message(
+batch = send(
     {
-        "action": "allow-local-runtime-dependency-batch",
+        "action": "check-local-runtime-dependency",
         "entries": [
-            {
-                "anchorHost": "www.reddit.com",
-                "dependencyHost": "cdn.example",
-                "requestType": "script",
-            },
-            {
-                "anchorHost": "www.reddit.com",
-                "dependencyHost": "img.example",
-                "requestType": "image",
-            },
+            {"anchorHost": "www.reddit.com", "dependencyHost": "cdn.example"},
+            {"anchorHost": "www.reddit.com", "dependencyHost": "missing.example"},
         ],
     }
 )
-assert response["success"] is True, response
-assert all(result["ready"] is True for result in response["results"]), response
-PY
+assert batch["success"] is True and batch["count"] == 2, batch
+assert batch["results"][0]["ready"] is True, batch
+assert batch["results"][1]["ready"] is False, batch
+
+process.stdin.close()
+assert process.wait(timeout=5) == 0
+PYFIXTURE
     [ "$status" -eq 0 ]
 }
-#!/usr/bin/env bats
-################################################################################
-# browser_native_host.bats - Native host and removal tests
-################################################################################
-
-load 'test_helper'
-source "$BATS_TEST_DIRNAME/browser_support.bash"

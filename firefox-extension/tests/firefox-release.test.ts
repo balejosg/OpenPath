@@ -676,7 +676,7 @@ void describe('Firefox release signing helpers', () => {
       'firefox-extension/SOURCE_REVIEW_NOTES.md',
       'firefox-extension/AMO.md',
       'firefox-extension/PRIVACY.md',
-      'firefox-extension/native/openpath-native-host.py',
+      'firefox-extension/native/install-native-host.sh',
       'firefox-extension/native/whitelist_native_host.json',
       'firefox-extension/src/background.ts',
       'firefox-extension/tests/manifest-policy.test.ts',
@@ -1994,7 +1994,7 @@ void describe('Firefox release signing helpers', () => {
     writeFileSync(path.join(sourceDir, 'icons', 'icon-48.png'), 'icon\n');
     writeFileSync(path.join(sourceDir, 'src', 'background.ts'), 'source only\n');
     writeFileSync(path.join(sourceDir, 'tests', 'background.test.ts'), 'test only\n');
-    writeFileSync(path.join(sourceDir, 'native', 'openpath-native-host.py'), 'native only\n');
+    writeFileSync(path.join(sourceDir, 'native', 'extra-native-note.txt'), 'native only\n');
     writeFileSync(path.join(sourceDir, 'README.md'), '# Docs\n');
 
     const signingSource = prepareSigningSourceDir({ sourceDir });
@@ -2113,12 +2113,12 @@ void describe('Firefox release signing helpers', () => {
     writeFileSync(path.join(sourceDir, 'popup', 'popup.html'), '<html></html>\n');
     writeFileSync(path.join(sourceDir, 'blocked', 'blocked.html'), '<html>blocked</html>\n');
     writeFileSync(path.join(sourceDir, 'icons', 'icon-48.png'), 'icon\n');
-    writeFileSync(path.join(sourceDir, 'native', 'openpath-native-host.py'), 'native only\n');
+    writeFileSync(path.join(sourceDir, 'native', 'extra-native-note.txt'), 'native only\n');
     writeFileSync(path.join(sourceDir, 'README.md'), '# Docs\n');
 
     const originalHash = computeFirefoxReleasePayloadHash({ sourceDir });
 
-    writeFileSync(path.join(sourceDir, 'native', 'openpath-native-host.py'), 'native changed\n');
+    writeFileSync(path.join(sourceDir, 'native', 'extra-native-note.txt'), 'native changed\n');
     writeFileSync(path.join(sourceDir, 'README.md'), '# Docs changed\n');
 
     assert.equal(computeFirefoxReleasePayloadHash({ sourceDir }), originalHash);

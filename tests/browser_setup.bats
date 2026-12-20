@@ -427,10 +427,10 @@ install_browser_integrations() {
         local native_script_dir="\${OPENPATH_NATIVE_HOST_INSTALL_DIR:-$TEST_TMP_DIR/local/lib/openpath}"
         mkdir -p "\$native_manifest_dir" "\$native_script_dir"
         cat > "\$native_manifest_dir/whitelist_native_host.json" <<'JSON'
-{"name":"whitelist_native_host","path":"/usr/local/lib/openpath/openpath-native-host.py","type":"stdio","allowed_extensions":["openpath-block-monitor@openpath"]}
+{"name":"whitelist_native_host","path":"/usr/local/lib/openpath/openpath-native-host","type":"stdio","allowed_extensions":["openpath-block-monitor@openpath"]}
 JSON
-        echo '#!/usr/bin/env python3' > "\$native_script_dir/openpath-native-host.py"
-        chmod +x "\$native_script_dir/openpath-native-host.py"
+        echo '#!/usr/bin/env python3' > "\$native_script_dir/openpath-native-host"
+        chmod +x "\$native_script_dir/openpath-native-host"
     fi
 
     if [ "$mode" = "success" ]; then
@@ -583,7 +583,7 @@ JSON
     mkdir -p "$TEST_TMP_DIR/usr/lib/firefox-esr" "$TEST_TMP_DIR/share/mozilla/extensions" "$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts" "$TEST_TMP_DIR/local/lib/openpath"
     touch "$TEST_TMP_DIR/usr/lib/firefox-esr/firefox"
     touch "$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts/whitelist_native_host.json"
-    touch "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host.py"
+    touch "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host"
 
     source "$PROJECT_DIR/linux/lib/browser-request-readiness.sh"
 
@@ -681,8 +681,8 @@ JSON
 
     mkdir -p "$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts" "$TEST_TMP_DIR/local/lib/openpath"
     touch "$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts/whitelist_native_host.json"
-    touch "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host.py"
-    chmod +x "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host.py"
+    touch "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host"
+    chmod +x "$TEST_TMP_DIR/local/lib/openpath/openpath-native-host"
 
     source "$PROJECT_DIR/linux/lib/browser-request-readiness.sh"
 

@@ -139,6 +139,9 @@ jobs:
           build-api: 'false'
           build-extension: 'true'
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Run Linux E2E (systemd container)
         shell: bash
         run: |
@@ -210,6 +213,9 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
+
       - name: Run Linux student-policy flow
         shell: bash
         run: |
@@ -250,6 +256,9 @@ jobs:
           build-shared: 'false'
           build-api: 'false'
           build-extension: 'true'
+
+      - name: Build Rust native host (Linux musl)
+        uses: ./.github/actions/build-rust-linux
 
       - name: Run Linux contract scenarios (systemd container)
         shell: bash

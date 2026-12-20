@@ -659,7 +659,7 @@ JSON
 {"version":1,"queuedAt":"2099-01-01T00:00:00Z","anchorHost":"allowed.example","dependencyHost":"cdn.example","requestType":"fetch","source":"firefox-webrequest-local"}
 JSON
 
-    run python3 "$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py" update \
+    run "$(openpath_native_host_binary)" runtime-dependency-overlay update \
         --overlay "$overlay" \
         --requests "$requests" \
         --whitelist "allowed.example" \
@@ -672,7 +672,7 @@ JSON
     # as the interactive desktop user and would never observe appliedGeneration.
     [ "$(stat -c '%a' "$overlay")" = "644" ]
 
-    run python3 "$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py" mark-applied \
+    run "$(openpath_native_host_binary)" runtime-dependency-overlay mark-applied \
         --overlay "$overlay"
 
     [ "$status" -eq 0 ]
@@ -683,7 +683,8 @@ JSON
     export VAR_STATE_DIR="$TEST_TMP_DIR/var/lib/openpath"
     mkdir -p "$VAR_STATE_DIR"
     local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
-    local helper="$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py"
+    local helper
+    helper="$(openpath_native_host_binary)"
     local requests_one="$TEST_TMP_DIR/requests-one.jsonl"
     local requests_two="$TEST_TMP_DIR/requests-two.jsonl"
     cat > "$requests_one" <<'JSON'
@@ -693,16 +694,16 @@ JSON
 {"version":1,"queuedAt":"2099-01-01T00:00:00Z","anchorHost":"allowed.example","dependencyHost":"cdn2.example","requestType":"script","source":"firefox-webrequest-local"}
 JSON
 
-    run python3 "$helper" update \
+    run "$helper" runtime-dependency-overlay update \
         --overlay "$overlay" --requests "$requests_one" \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]
-    run python3 "$helper" mark-applied --overlay "$overlay"
+    run "$helper" runtime-dependency-overlay mark-applied --overlay "$overlay"
     [ "$status" -eq 0 ]
 
     # Adding one dependency stamps only the new entry; the applied entry keeps
     # its own generation so readiness is decided per entry, not per document.
-    run python3 "$helper" update \
+    run "$helper" runtime-dependency-overlay update \
         --overlay "$overlay" --requests "$requests_two" \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]
@@ -725,17 +726,18 @@ PY
     export VAR_STATE_DIR="$TEST_TMP_DIR/var/lib/openpath"
     mkdir -p "$VAR_STATE_DIR"
     local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
-    local helper="$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py"
+    local helper
+    helper="$(openpath_native_host_binary)"
     local requests="$TEST_TMP_DIR/requests.jsonl"
     cat > "$requests" <<'JSON'
 {"version":1,"queuedAt":"2099-01-01T00:00:00Z","anchorHost":"allowed.example","dependencyHost":"cdn.example","requestType":"fetch","source":"firefox-webrequest-local"}
 JSON
 
-    run python3 "$helper" update \
+    run "$helper" runtime-dependency-overlay update \
         --overlay "$overlay" --requests "$requests" \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]
-    run python3 "$helper" mark-applied --overlay "$overlay"
+    run "$helper" runtime-dependency-overlay mark-applied --overlay "$overlay"
     [ "$status" -eq 0 ]
 
     local first_last_seen
@@ -751,7 +753,7 @@ PY
     # The in-place mutation bug meant a same-pair refresh was never persisted
     # (the "before" snapshot was taken after the dicts were mutated).
     sleep 1
-    run python3 "$helper" update \
+    run "$helper" runtime-dependency-overlay update \
         --overlay "$overlay" --requests "$requests" \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]
@@ -774,20 +776,21 @@ PY
     export VAR_STATE_DIR="$TEST_TMP_DIR/var/lib/openpath"
     mkdir -p "$VAR_STATE_DIR"
     local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
-    local helper="$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py"
+    local helper
+    helper="$(openpath_native_host_binary)"
     local requests="$TEST_TMP_DIR/requests.jsonl"
     cat > "$requests" <<'JSON'
 {"version":1,"queuedAt":"2099-01-01T00:00:00Z","anchorHost":"allowed.example","dependencyHost":"cdn.example","requestType":"fetch","source":"firefox-webrequest-local"}
 JSON
 
-    run python3 "$helper" update \
+    run "$helper" runtime-dependency-overlay update \
         --overlay "$overlay" --requests "$requests" \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]
-    run python3 "$helper" mark-applied --overlay "$overlay"
+    run "$helper" runtime-dependency-overlay mark-applied --overlay "$overlay"
     [ "$status" -eq 0 ]
 
-    run python3 "$helper" domains \
+    run "$helper" runtime-dependency-overlay domains \
         --overlay "$overlay" --prune true \
         --whitelist "allowed.example" --protected-hosts "" --blocked-subdomains ""
     [ "$status" -eq 0 ]

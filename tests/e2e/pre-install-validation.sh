@@ -190,13 +190,11 @@ test_firefox_extension_structure() {
         fi
     fi
     
-    # Check native messaging host is executable
-    if [ -f "$ext_dir/native/openpath-native-host.py" ]; then
-        if head -1 "$ext_dir/native/openpath-native-host.py" | grep -q "^#!/usr/bin"; then
-            test_pass "Native host has shebang"
-        else
-            test_warn "Native host missing shebang line"
-        fi
+    # Check the unified Rust native messaging host binary is staged when built
+    if [ -x "$PROJECT_ROOT/linux/build-rust/openpath-native-host" ]; then
+        test_pass "Rust native host binary is executable"
+    else
+        test_warn "Rust native host binary not built in linux/build-rust"
     fi
 }
 

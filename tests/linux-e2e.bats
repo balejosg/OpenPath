@@ -634,19 +634,19 @@ EOF
 }
 
 @test "linux runtime stages runtime dependency apply assets" {
-    run grep -nF '$INSTALLER_SOURCE_DIR/libexec/runtime-dependency-overlay.py' "$PROJECT_DIR/linux/lib/install-core-steps.sh"
+    run grep -nF '$INSTALLER_SOURCE_DIR/build-rust/openpath-native-host' "$PROJECT_DIR/linux/lib/install-core-steps.sh"
     [ "$status" -eq 0 ]
 
     run grep -nF '$INSTALLER_SOURCE_DIR/scripts/runtime/openpath-runtime-dependency-apply.sh' "$PROJECT_DIR/linux/lib/install-core-steps.sh"
     [ "$status" -eq 0 ]
 
-    run grep -nF '$LINUX_DIR/libexec/runtime-dependency-overlay.py' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+    run grep -nF 'linux/build-rust/openpath-native-host' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
     [ "$status" -eq 0 ]
 
     run grep -nF '$LINUX_DIR/scripts/runtime/openpath-runtime-dependency-apply.sh' "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
     [ "$status" -eq 0 ]
 
-    run test -f "$PROJECT_DIR/linux/libexec/runtime-dependency-overlay.py"
+    run test -f "$PROJECT_DIR/rust/crates/openpath-native-host/src/main.rs"
     [ "$status" -eq 0 ]
 
     run test -f "$PROJECT_DIR/linux/scripts/runtime/openpath-runtime-dependency-apply.sh"

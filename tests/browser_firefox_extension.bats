@@ -186,13 +186,13 @@ EOF
     touch "$ext_dir/blocked/blocked.html"
     touch "$ext_dir/blocked/blocked.css"
     touch "$ext_dir/blocked/blocked.js"
-    touch "$ext_dir/native/openpath-native-host.py"
+    touch "$ext_dir/native/openpath-native-host"
 
     source "$PROJECT_DIR/linux/lib/firefox-extension-assets.sh"
 
     run stage_firefox_installation_bundle "$ext_dir" "$staged_dir"
     [ "$status" -eq 0 ]
-    [ -f "$staged_dir/native/openpath-native-host.py" ]
+    [ -f "$staged_dir/native/openpath-native-host" ]
 }
 
 @test "install_firefox_extension copies extension files" {

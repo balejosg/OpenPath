@@ -61,9 +61,10 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
       'linux/lib',
       'linux/libexec',
       'linux/scripts/runtime',
+      'rust',
       ...FIREFOX_RUNTIME_TREES,
     ],
-    excludes: [],
+    excludes: ['rust/target'],
   },
   windowsOfflineInstaller: {
     files: [
@@ -72,11 +73,12 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
       '.github/workflows/release-scripts.yml',
       ...FIREFOX_BUILD_FILES,
     ],
-    trees: ['windows', 'runtime', ...FIREFOX_RUNTIME_TREES],
+    trees: ['windows', 'runtime', 'rust', ...FIREFOX_RUNTIME_TREES],
     excludes: [
       'windows/offline-installer/build',
       'windows/tests',
       'windows/offline-installer/tests',
+      'rust/target',
     ],
   },
   browserPolicy: {
@@ -91,8 +93,8 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
       'linux/lib/firefox-policy.sh',
       ...FIREFOX_BUILD_FILES,
     ],
-    trees: ['linux/lib', 'windows/lib', ...FIREFOX_RUNTIME_TREES],
-    excludes: [],
+    trees: ['linux/lib', 'windows/lib', 'rust', ...FIREFOX_RUNTIME_TREES],
+    excludes: ['rust/target'],
   },
 };
 

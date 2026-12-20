@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
+import { resolveNativeHostBinary } from './native-host-binary';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,9 +30,8 @@ function decodeNativeMessage(output: Buffer): unknown {
 }
 
 function runNativeHostOnce(env: NodeJS.ProcessEnv, payload: unknown): unknown {
-  const scriptPath = new URL('../native/openpath-native-host.py', import.meta.url);
-  const result = spawnSync('python3', [scriptPath.pathname], {
-    env,
+  const result = spawnSync(resolveNativeHostBinary(), [], {
+    env: { OPENPATH_DISABLE_DNS_LOOKUP: '1', ...env },
     input: encodeNativeMessage(payload),
   });
 
@@ -92,6 +92,7 @@ void test('get-allowed-paths returns ALLOWED-PATHS lines and get-blocked-paths e
 
   const env = {
     ...process.env,
+    OPENPATH_DATA_DIR: runtimeDir,
     OPENPATH_WHITELIST_FILE: whitelistPath,
     XDG_DATA_HOME: runtimeDir,
   };

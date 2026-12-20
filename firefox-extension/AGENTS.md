@@ -17,7 +17,7 @@ WebExtension for detecting blocked resources, showing operator-facing diagnostic
 - manifest version: `3`
 - Firefox extension ID: `openpath-block-monitor@openpath`
 - host permissions: `<all_urls>`
-- optional native host: `native/openpath-native-host.py`
+- optional native host: unified Rust `openpath-native-host` (Linux/Windows); `native/` holds the manifest template and installers
 
 Use `manifest.json` and the build scripts as source of truth instead of older assumptions about MV2 or removed content-script layouts.
 

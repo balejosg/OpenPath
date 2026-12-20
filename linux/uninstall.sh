@@ -261,6 +261,8 @@ rm -f /etc/dnsmasq.d/openpath.conf
 rm -rf /var/lib/openpath/runtime-dependency-queue
 rm -rf /var/lib/openpath/runtime-dependency-rejected
 rm -f /var/lib/openpath/runtime-dependency-overlay.json
+rm -f /usr/local/lib/openpath/openpath-native-host
+rm -f /usr/local/bin/openpath-native-host
 rm -rf /var/lib/openpath
 rm -f /var/log/openpath.log
 rm -f /var/log/captive-portal-detector.log

@@ -115,10 +115,7 @@ describe('ADR 0011: unified failure semantics — both platforms implement prote
   });
 
   test('Native-host protected policy lists include both Firefox portal-detection hosts', () => {
-    for (const sourcePath of [
-      'windows/native-host/OpenPathNativeHost.cs',
-      'firefox-extension/native/openpath-native-host.py',
-    ]) {
+    for (const sourcePath of ['rust/crates/openpath-core/src/contract_constants.rs']) {
       const source = readText(sourcePath);
       assert.ok(
         source.includes('detectportal.firefox.com'),

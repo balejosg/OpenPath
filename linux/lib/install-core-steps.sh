@@ -100,15 +100,24 @@ step_install_libraries() {
     # OPENPATH_* operator override would silently no-op.
     cp "$INSTALLER_SOURCE_DIR/lib/defaults.conf" "$INSTALL_DIR/lib/"
     cp "$INSTALLER_SOURCE_DIR/libexec/browser-json.py" "$INSTALL_DIR/libexec/"
-    cp "$INSTALLER_SOURCE_DIR/libexec/runtime-dependency-overlay.py" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/libexec/openpath-decommission.sh" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/../runtime/browser-policy-spec.json" "$INSTALL_DIR/libexec/"
     cp "$INSTALLER_SOURCE_DIR/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 
+    local rust_native_host_bin="${OPENPATH_RUST_NATIVE_HOST_BIN:-$INSTALLER_SOURCE_DIR/build-rust/openpath-native-host}"
+    if [ ! -x "$rust_native_host_bin" ] && [ -x "$INSTALLER_SOURCE_DIR/../rust/target/release/openpath-native-host" ]; then
+        rust_native_host_bin="$INSTALLER_SOURCE_DIR/../rust/target/release/openpath-native-host"
+    fi
+    if [ ! -x "$rust_native_host_bin" ]; then
+        echo "✗ ERROR: Rust native host binary not found (expected $INSTALLER_SOURCE_DIR/build-rust/openpath-native-host)" >&2
+        return 1
+    fi
+    cp "$rust_native_host_bin" "$INSTALL_DIR/openpath-native-host"
+
     chmod +x "$INSTALL_DIR/lib/"*.sh
     chmod +x "$INSTALL_DIR/libexec/browser-json.py"
-    chmod +x "$INSTALL_DIR/libexec/runtime-dependency-overlay.py"
     chmod +x "$INSTALL_DIR/libexec/openpath-decommission.sh"
+    chmod +x "$INSTALL_DIR/openpath-native-host"
     chmod +x "$INSTALL_DIR/uninstall.sh"
     echo "✓ Libraries installed"
 

@@ -43,6 +43,33 @@ fi
 # shellcheck source=../../linux/lib/browser.sh
 source "$REPO_ROOT/linux/lib/browser.sh"
 
+if [ -z "${OPENPATH_NATIVE_HOST_BIN:-}" ]; then
+    for candidate in \
+        "$REPO_ROOT/linux/build-rust/openpath-native-host" \
+        "$REPO_ROOT/rust/target/release/openpath-native-host" \
+        "$REPO_ROOT/rust/target/debug/openpath-native-host"; do
+        if [ -x "$candidate" ]; then
+            export OPENPATH_NATIVE_HOST_BIN="$candidate"
+            break
+        fi
+    done
+fi
+if [ -z "${OPENPATH_NATIVE_HOST_BIN:-}" ]; then
+    cargo_bin="${CARGO:-}"
+    if [ -z "$cargo_bin" ] && command -v cargo >/dev/null 2>&1; then
+        cargo_bin="$(command -v cargo)"
+    fi
+    if [ -z "$cargo_bin" ] && [ -x "${HOME:-}/.cargo/bin/cargo" ]; then
+        cargo_bin="${HOME}/.cargo/bin/cargo"
+    fi
+    if [ -n "$cargo_bin" ]; then
+        "$cargo_bin" build --locked --release --manifest-path "$REPO_ROOT/rust/Cargo.toml" -p openpath-native-host >&2
+        if [ -x "$REPO_ROOT/rust/target/release/openpath-native-host" ]; then
+            export OPENPATH_NATIVE_HOST_BIN="$REPO_ROOT/rust/target/release/openpath-native-host"
+        fi
+    fi
+fi
+
 echo "Installing Firefox native messaging host (dev mode, current user only)..."
 install_native_host "$SCRIPT_DIR" ""
 
