@@ -169,7 +169,7 @@ impl HostPaths {
         let openpath_root = env_path("OPENPATH_ROOT")
             .or_else(|| env_path("OPENPATH_OPENPATH_ROOT"))
             .unwrap_or_else(|| {
-                if is_browser_extension_native_dir(&native_root) || cfg!(windows) {
+                if is_browser_extension_native_dir(&native_root) {
                     parent_three(&native_root)
                 } else {
                     native_root.clone()
@@ -418,5 +418,21 @@ mod tests {
             "tok12345678"
         );
         assert_eq!(extract_machine_token("https://api.example/no-token"), "");
+    }
+
+    #[test]
+    fn detects_the_browser_extension_native_layout_only() {
+        assert!(is_browser_extension_native_dir(Path::new(
+            "/opt/OpenPath/browser-extension/firefox/native"
+        )));
+        assert!(is_browser_extension_native_dir(Path::new(
+            "C:/OpenPath/browser-extension/firefox/native"
+        )));
+        assert!(!is_browser_extension_native_dir(Path::new(
+            "C:/Temp/fixture"
+        )));
+        assert!(!is_browser_extension_native_dir(Path::new(
+            "/tmp/openpath-fixture"
+        )));
     }
 }

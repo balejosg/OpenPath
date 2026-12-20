@@ -270,10 +270,11 @@ pub fn url_host(value: &str) -> Option<String> {
 /// shorter than a host or without a dot is ignored, matching the PowerShell
 /// HashSet builder).
 pub fn normalized_whitelist_set(entries: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     let mut set = Vec::new();
     for entry in entries {
         if let Some(normalized) = normalize_runtime_dependency_host(entry) {
-            if !set.contains(&normalized) {
+            if seen.insert(normalized.clone()) {
                 set.push(normalized);
             }
         }

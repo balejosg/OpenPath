@@ -20,8 +20,8 @@ use openpath_core::overlay::{
     entry_is_ready, entry_state, entry_state as overlay_entry_state, OverlayDocument,
 };
 use openpath_core::policy::{
-    decide, linux_policy_version, local_content_verdict, windows_policy_version, DecisionKind,
-    PolicySnapshot,
+    linux_policy_version, local_content_verdict, windows_policy_version, DecisionKind,
+    PolicySnapshot, PreparedPolicy,
 };
 use openpath_core::runtime_dependency::{
     has_sensitive_field, normalize_message_host, parse_mode, queue_request_payload,
@@ -1530,7 +1530,7 @@ impl Host {
         let _ = self.recover_captive_portal_action_with_timeout(&message, &Map::new(), 8);
     }
 
-    fn portal_recovery_signal(&mut self, domain: &str, message: &Value) -> String {
+    fn portal_recovery_base_signal(&self, message: &Value) -> String {
         let now = current_unix_seconds();
         if let Some(raw) = read_text_shared(&self.paths.captive_marker_path).into_nonempty() {
             let modified = file_modified_seconds(&self.paths.captive_marker_path).unwrap_or(0);
@@ -1559,32 +1559,26 @@ impl Host {
         if message.get("portalState").and_then(Value::as_str) == Some("locked_portal") {
             return "firefox-locked".to_string();
         }
-        let error_name = message.get("error").and_then(Value::as_str).unwrap_or("");
-        let source = message.get("source").and_then(Value::as_str).unwrap_or("");
-        if source == "blocked-screen-navigation"
-            && matches!(
-                error_name,
-                "NS_ERROR_UNKNOWN_HOST" | "NS_ERROR_CONNECTION_REFUSED" | "NS_ERROR_NET_TIMEOUT"
-            )
+        String::new()
+    }
+
+    fn portal_sync_probe(&mut self, domain: &str) -> String {
+        let cache_key = format!("sync-probe:{}", domain.trim().to_ascii_lowercase());
+        let probe_now = Instant::now();
+        if let Some(signal) =
+            cached_portal_signal(&self.portal_probe_cache, &cache_key, 15, probe_now)
         {
-            let cache_key = format!("sync-probe:{}", domain.trim().to_ascii_lowercase());
-            let probe_now = Instant::now();
-            if let Some(signal) =
-                cached_portal_signal(&self.portal_probe_cache, &cache_key, 15, probe_now)
-            {
-                return signal;
-            }
-            let signal = if self.portal_probe_state() == platform::PortalProbeState::Portal {
-                "sync-probe"
-            } else {
-                "none"
-            }
-            .to_string();
-            self.portal_probe_cache
-                .insert(cache_key, (probe_now, signal.clone()));
             return signal;
         }
-        "none".to_string()
+        let signal = if self.portal_probe_state() == platform::PortalProbeState::Portal {
+            "sync-probe"
+        } else {
+            "none"
+        }
+        .to_string();
+        self.portal_probe_cache
+            .insert(cache_key, (probe_now, signal.clone()));
+        signal
     }
 
     fn check_action(
@@ -1594,13 +1588,22 @@ impl Host {
         policy: &LoadedPolicy,
     ) -> Value {
         self.invoke_authenticated_captive_portal_restore_if_needed();
+        let prepared_policy = PreparedPolicy::new(&policy.snapshot);
+        let base_signal = self.portal_recovery_base_signal(message);
+        let probe_requested = portal_recovery_probe_requested(message);
         let domains = message_domains(message);
         let mut results = Vec::new();
         let mut success = true;
         for domain in domains {
-            let decision = decide(&policy.snapshot, &domain);
+            let decision = prepared_policy.decide(&domain);
             let in_whitelist = decision.in_whitelist;
-            let signal = self.portal_recovery_signal(&domain, message);
+            let signal = if !base_signal.is_empty() {
+                base_signal.clone()
+            } else if probe_requested {
+                self.portal_sync_probe(&domain)
+            } else {
+                "none".to_string()
+            };
             let loopback = is_loopback_host(&domain);
             let resolved_ip = if in_whitelist && !loopback && decision.reason != "loopback" {
                 platform::resolve_domain_ip(&domain)
@@ -3035,6 +3038,16 @@ fn should_echo_id(value: &Value) -> bool {
     }
 }
 
+fn portal_recovery_probe_requested(message: &Value) -> bool {
+    let error_name = message.get("error").and_then(Value::as_str).unwrap_or("");
+    let source = message.get("source").and_then(Value::as_str).unwrap_or("");
+    source == "blocked-screen-navigation"
+        && matches!(
+            error_name,
+            "NS_ERROR_UNKNOWN_HOST" | "NS_ERROR_CONNECTION_REFUSED" | "NS_ERROR_NET_TIMEOUT"
+        )
+}
+
 fn message_domains(message: &Value) -> Vec<String> {
     let raw = message
         .get("domains")
@@ -3464,14 +3477,10 @@ mod tests {
             "error": "NS_ERROR_UNKNOWN_HOST",
             "source": "blocked-screen-navigation"
         });
-        assert_eq!(
-            host.portal_recovery_signal("portal.example", &message),
-            "sync-probe"
-        );
-        assert_eq!(
-            host.portal_recovery_signal("portal.example", &message),
-            "sync-probe"
-        );
+        assert_eq!(host.portal_recovery_base_signal(&message), "");
+        assert!(portal_recovery_probe_requested(&message));
+        assert_eq!(host.portal_sync_probe("portal.example"), "sync-probe");
+        assert_eq!(host.portal_sync_probe("portal.example"), "sync-probe");
         assert_eq!(host.portal_probe_calls, 1);
         let _ = fs::remove_dir_all(&root);
     }

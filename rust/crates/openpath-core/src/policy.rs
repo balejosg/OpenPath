@@ -3,6 +3,7 @@
 use crate::domains;
 use crate::whitelist::{has_local_content_rule, has_loopback_rule, WhitelistSections};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecisionKind {
@@ -93,105 +94,153 @@ pub fn windows_policy_version(whitelist_raw: &[u8], state_raw: &[u8]) -> String 
         .collect()
 }
 
-pub fn decide(snapshot: &PolicySnapshot, domain: &str) -> PolicyDecision {
-    let normalized = domain.trim().trim_end_matches('.').to_ascii_lowercase();
-    if !snapshot.known || snapshot.version.is_empty() {
-        return PolicyDecision {
-            decision: DecisionKind::Unknown,
-            reason: snapshot
-                .error
-                .clone()
-                .unwrap_or_else(|| "policy-unavailable".to_string()),
-            active: None,
-            in_whitelist: false,
-            version: String::new(),
-        };
+fn normalized_entries(entries: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for entry in entries {
+        let normalized = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !normalized.is_empty() && seen.insert(normalized.clone()) {
+            result.push(normalized);
+        }
     }
-    let version = snapshot.version.clone();
-    if !snapshot.active || snapshot.sections.is_disabled {
-        return PolicyDecision {
-            decision: DecisionKind::Allowed,
-            reason: "policy-inactive".to_string(),
-            active: Some(false),
-            in_whitelist: true,
-            version,
-        };
+    result
+}
+
+fn host_matches_normalized(host: &str, entries: &[String]) -> bool {
+    entries
+        .iter()
+        .any(|entry| host == entry || host.ends_with(&format!(".{entry}")))
+}
+
+/// Pre-normalized policy view so a batch `check` builds each allowlist once
+/// instead of re-normalizing and de-duplicating it for every domain.
+pub struct PreparedPolicy<'a> {
+    snapshot: &'a PolicySnapshot,
+    whitelist_set: Vec<String>,
+    blocked_subdomains: Vec<String>,
+    protected_hosts: Vec<String>,
+    captive_hosts: Vec<String>,
+    runtime_dependencies: HashSet<&'a str>,
+}
+
+impl<'a> PreparedPolicy<'a> {
+    pub fn new(snapshot: &'a PolicySnapshot) -> Self {
+        Self {
+            snapshot,
+            whitelist_set: domains::policy_whitelist_matches(&snapshot.sections),
+            blocked_subdomains: domains::normalized_whitelist_set(
+                &snapshot.sections.blocked_subdomains,
+            ),
+            protected_hosts: normalized_entries(&snapshot.protected_hosts),
+            captive_hosts: normalized_entries(&snapshot.captive_hosts),
+            runtime_dependencies: snapshot
+                .runtime_dependencies
+                .iter()
+                .map(String::as_str)
+                .collect(),
+        }
     }
-    if domains::host_matches_any(&normalized, &snapshot.protected_hosts) {
-        return PolicyDecision {
-            decision: DecisionKind::Allowed,
-            reason: "protected-infrastructure".to_string(),
-            active: Some(true),
-            in_whitelist: true,
-            version,
-        };
-    }
-    if domains::is_loopback_host(&normalized) {
-        if has_loopback_rule(&snapshot.sections.whitelist) {
+
+    pub fn decide(&self, domain: &str) -> PolicyDecision {
+        let snapshot = self.snapshot;
+        let normalized = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !snapshot.known || snapshot.version.is_empty() {
+            return PolicyDecision {
+                decision: DecisionKind::Unknown,
+                reason: snapshot
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "policy-unavailable".to_string()),
+                active: None,
+                in_whitelist: false,
+                version: String::new(),
+            };
+        }
+        let version = snapshot.version.clone();
+        if !snapshot.active || snapshot.sections.is_disabled {
             return PolicyDecision {
                 decision: DecisionKind::Allowed,
-                reason: "loopback".to_string(),
+                reason: "policy-inactive".to_string(),
+                active: Some(false),
+                in_whitelist: true,
+                version,
+            };
+        }
+        if host_matches_normalized(&normalized, &self.protected_hosts) {
+            return PolicyDecision {
+                decision: DecisionKind::Allowed,
+                reason: "protected-infrastructure".to_string(),
                 active: Some(true),
                 in_whitelist: true,
                 version,
             };
         }
-        return PolicyDecision {
+        if domains::is_loopback_host(&normalized) {
+            if has_loopback_rule(&snapshot.sections.whitelist) {
+                return PolicyDecision {
+                    decision: DecisionKind::Allowed,
+                    reason: "loopback".to_string(),
+                    active: Some(true),
+                    in_whitelist: true,
+                    version,
+                };
+            }
+            return PolicyDecision {
+                decision: DecisionKind::Blocked,
+                reason: "loopback-not-allowed".to_string(),
+                active: Some(true),
+                in_whitelist: false,
+                version,
+            };
+        }
+        if host_matches_normalized(&normalized, &self.blocked_subdomains) {
+            return PolicyDecision {
+                decision: DecisionKind::Blocked,
+                reason: "blocked-subdomain".to_string(),
+                active: Some(true),
+                in_whitelist: false,
+                version,
+            };
+        }
+        if domains::whitelist_set_covers(&normalized, &self.whitelist_set) {
+            return PolicyDecision {
+                decision: DecisionKind::Allowed,
+                reason: "whitelist-domain".to_string(),
+                active: Some(true),
+                in_whitelist: true,
+                version,
+            };
+        }
+        if self.runtime_dependencies.contains(normalized.as_str()) {
+            return PolicyDecision {
+                decision: DecisionKind::Allowed,
+                reason: "runtime-dependency-exact".to_string(),
+                active: Some(true),
+                in_whitelist: true,
+                version,
+            };
+        }
+        if host_matches_normalized(&normalized, &self.captive_hosts) {
+            return PolicyDecision {
+                decision: DecisionKind::Allowed,
+                reason: "captive-portal-domain".to_string(),
+                active: Some(true),
+                in_whitelist: true,
+                version,
+            };
+        }
+        PolicyDecision {
             decision: DecisionKind::Blocked,
-            reason: "loopback-not-allowed".to_string(),
+            reason: "default-deny".to_string(),
             active: Some(true),
             in_whitelist: false,
             version,
-        };
+        }
     }
-    if domains::blocked_subdomain_matches(&normalized, &snapshot.sections.blocked_subdomains) {
-        return PolicyDecision {
-            decision: DecisionKind::Blocked,
-            reason: "blocked-subdomain".to_string(),
-            active: Some(true),
-            in_whitelist: false,
-            version,
-        };
-    }
-    let whitelist_set = domains::policy_whitelist_matches(&snapshot.sections);
-    if domains::whitelist_set_covers(&normalized, &whitelist_set) {
-        return PolicyDecision {
-            decision: DecisionKind::Allowed,
-            reason: "whitelist-domain".to_string(),
-            active: Some(true),
-            in_whitelist: true,
-            version,
-        };
-    }
-    if snapshot
-        .runtime_dependencies
-        .iter()
-        .any(|dependency| dependency == &normalized)
-    {
-        return PolicyDecision {
-            decision: DecisionKind::Allowed,
-            reason: "runtime-dependency-exact".to_string(),
-            active: Some(true),
-            in_whitelist: true,
-            version,
-        };
-    }
-    if domains::host_matches_any(&normalized, &snapshot.captive_hosts) {
-        return PolicyDecision {
-            decision: DecisionKind::Allowed,
-            reason: "captive-portal-domain".to_string(),
-            active: Some(true),
-            in_whitelist: true,
-            version,
-        };
-    }
-    PolicyDecision {
-        decision: DecisionKind::Blocked,
-        reason: "default-deny".to_string(),
-        active: Some(true),
-        in_whitelist: false,
-        version,
-    }
+}
+
+pub fn decide(snapshot: &PolicySnapshot, domain: &str) -> PolicyDecision {
+    PreparedPolicy::new(snapshot).decide(domain)
 }
 
 /// Local-content verdict derived from the same snapshot as `check`.
