@@ -75,3 +75,8 @@ tests/e2e/artifacts/
 
 # Phase 3A: python fixtures under tests/ (bytecode caches)
 __pycache__/
+
+# Rust build outputs
+rust/target/
+windows/native-host/prebuilt/
+linux/build-rust/

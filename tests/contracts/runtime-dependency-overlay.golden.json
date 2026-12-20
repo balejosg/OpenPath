@@ -1,0 +1,632 @@
+{
+  "schemaVersion": 1,
+  "description": "Golden vectors for runtime dependency overlay transitions (generated from the retired Python overlay reference implementation).",
+  "cases": [
+    {
+      "name": "new-dependency-generation-1",
+      "operation": "update",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 0,
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn.example",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 1,
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "requestTypes": ["fetch"],
+              "source": "firefox-webrequest-local"
+            }
+          ],
+          "generation": 1,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "version": 1
+        },
+        "stdout": ["processed=1", "rejected=0", "changed=true"],
+        "stderr": [],
+        "processed": 1,
+        "rejected": 0,
+        "changed": true
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "protectedHosts": ["github.com"],
+        "blockedSubdomains": ["blocked.allowed.example"]
+      },
+      "requests": "{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"cdn.example\",\"requestType\":\"fetch\"}\n"
+    },
+    {
+      "name": "metadata-refresh-keeps-generation",
+      "operation": "update",
+      "now": "2027-01-15T08:01:40Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 1,
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn.example",
+              "expiresAt": "2027-01-22T08:01:40Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 1,
+              "lastSeen": "2027-01-15T08:01:40Z",
+              "requestTypes": ["fetch", "script"],
+              "source": "firefox-webrequest-local"
+            }
+          ],
+          "generation": 1,
+          "updatedAt": "2027-01-15T08:01:40Z",
+          "version": 1
+        },
+        "stdout": ["processed=1", "rejected=0", "changed=true"],
+        "stderr": [],
+        "processed": 1,
+        "rejected": 0,
+        "changed": true
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "protectedHosts": ["github.com"],
+        "blockedSubdomains": ["blocked.allowed.example"]
+      },
+      "requests": "{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"cdn.example\",\"requestType\":\"script\"}\n",
+      "overlay": {
+        "version": 1,
+        "generation": 1,
+        "appliedGeneration": 1,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "cdn.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "second-dependency-per-entry-generation",
+      "operation": "update",
+      "now": "2027-01-15T08:05:00Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 1,
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn2.example",
+              "expiresAt": "2027-01-22T08:05:00Z",
+              "firstSeen": "2027-01-15T08:05:00Z",
+              "generation": 2,
+              "lastSeen": "2027-01-15T08:05:00Z",
+              "requestTypes": ["script"],
+              "source": "firefox-webrequest-local"
+            },
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn.example",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 1,
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "requestTypes": ["fetch"],
+              "source": "firefox-webrequest-local"
+            }
+          ],
+          "generation": 2,
+          "updatedAt": "2027-01-15T08:05:00Z",
+          "version": 1
+        },
+        "stdout": ["processed=1", "rejected=0", "changed=true"],
+        "stderr": [],
+        "processed": 1,
+        "rejected": 0,
+        "changed": true
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "protectedHosts": ["github.com"],
+        "blockedSubdomains": ["blocked.allowed.example"]
+      },
+      "requests": "{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"cdn2.example\",\"requestType\":\"script\"}\n",
+      "overlay": {
+        "version": 1,
+        "generation": 1,
+        "appliedGeneration": 1,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "cdn.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "prune-expired-keeps-generation",
+      "operation": "update",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": false,
+        "document": {
+          "version": 1,
+          "generation": 2,
+          "appliedGeneration": 2,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "live.example",
+              "requestTypes": ["fetch"],
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "source": "firefox-webrequest-local",
+              "generation": 1
+            },
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "stale.example",
+              "requestTypes": ["fetch"],
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "expiresAt": "2027-01-10T08:00:00Z",
+              "source": "firefox-webrequest-local",
+              "generation": 2
+            }
+          ]
+        },
+        "stdout": ["processed=0", "rejected=0", "changed=false"],
+        "stderr": [],
+        "processed": 0,
+        "rejected": 0,
+        "changed": false
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "protectedHosts": [],
+        "blockedSubdomains": []
+      },
+      "requests": "",
+      "overlay": {
+        "version": 1,
+        "generation": 2,
+        "appliedGeneration": 2,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "live.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stale.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-10T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "capacity-truncates-to-300",
+      "operation": "update",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": true,
+        "generation": 1,
+        "appliedGeneration": 0,
+        "entryCount": 300,
+        "stdout": ["processed=305", "rejected=0", "changed=true"],
+        "stderr": [],
+        "processed": 305,
+        "rejected": 0,
+        "changed": true
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "protectedHosts": [],
+        "blockedSubdomains": []
+      },
+      "requests": "{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep000.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep001.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep002.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep003.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep004.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep005.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep006.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep007.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep008.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep009.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep010.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep011.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep012.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep013.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep014.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep015.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep016.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep017.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep018.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep019.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep020.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep021.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep022.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep023.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep024.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep025.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep026.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep027.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep028.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep029.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep030.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep031.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep032.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep033.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep034.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep035.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep036.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep037.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep038.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep039.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep040.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep041.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep042.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep043.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep044.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep045.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep046.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep047.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep048.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep049.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep050.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep051.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep052.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep053.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep054.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep055.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep056.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep057.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep058.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep059.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep060.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep061.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep062.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep063.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep064.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep065.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep066.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep067.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep068.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep069.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep070.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep071.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep072.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep073.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep074.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep075.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep076.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep077.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep078.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep079.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep080.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep081.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep082.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep083.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep084.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep085.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep086.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep087.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep088.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep089.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep090.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep091.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep092.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep093.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep094.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep095.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep096.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep097.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep098.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep099.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep100.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep101.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep102.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep103.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep104.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep105.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep106.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep107.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep108.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep109.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep110.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep111.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep112.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep113.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep114.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep115.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep116.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep117.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep118.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep119.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep120.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep121.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep122.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep123.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep124.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep125.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep126.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep127.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep128.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep129.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep130.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep131.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep132.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep133.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep134.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep135.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep136.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep137.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep138.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep139.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep140.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep141.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep142.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep143.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep144.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep145.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep146.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep147.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep148.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep149.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep150.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep151.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep152.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep153.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep154.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep155.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep156.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep157.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep158.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep159.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep160.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep161.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep162.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep163.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep164.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep165.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep166.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep167.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep168.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep169.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep170.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep171.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep172.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep173.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep174.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep175.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep176.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep177.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep178.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep179.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep180.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep181.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep182.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep183.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep184.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep185.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep186.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep187.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep188.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep189.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep190.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep191.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep192.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep193.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep194.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep195.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep196.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep197.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep198.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep199.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep200.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep201.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep202.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep203.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep204.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep205.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep206.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep207.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep208.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep209.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep210.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep211.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep212.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep213.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep214.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep215.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep216.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep217.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep218.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep219.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep220.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep221.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep222.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep223.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep224.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep225.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep226.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep227.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep228.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep229.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep230.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep231.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep232.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep233.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep234.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep235.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep236.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep237.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep238.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep239.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep240.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep241.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep242.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep243.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep244.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep245.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep246.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep247.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep248.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep249.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep250.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep251.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep252.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep253.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep254.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep255.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep256.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep257.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep258.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep259.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep260.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep261.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep262.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep263.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep264.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep265.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep266.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep267.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep268.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep269.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep270.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep271.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep272.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep273.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep274.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep275.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep276.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep277.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep278.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep279.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep280.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep281.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep282.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep283.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep284.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep285.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep286.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep287.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep288.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep289.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep290.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep291.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep292.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep293.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep294.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep295.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep296.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep297.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep298.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep299.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep300.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep301.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep302.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep303.example\",\"requestType\":\"fetch\"}\n{\"anchorHost\":\"allowed.example\",\"dependencyHost\":\"dep304.example\",\"requestType\":\"fetch\"}\n"
+    },
+    {
+      "name": "legacy-entry-readiness",
+      "operation": "readiness",
+      "now": "2027-01-15T08:00:00Z",
+      "overlay": {
+        "version": 1,
+        "generation": 2,
+        "appliedGeneration": 2,
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "legacy.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local"
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stamped-future.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 3
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stamped-past.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          }
+        ]
+      },
+      "queries": [
+        {
+          "anchorHost": "allowed.example",
+          "dependencyHost": "legacy.example"
+        },
+        {
+          "anchorHost": "allowed.example",
+          "dependencyHost": "stamped-future.example"
+        },
+        {
+          "anchorHost": "allowed.example",
+          "dependencyHost": "stamped-past.example"
+        },
+        {
+          "anchorHost": "allowed.example",
+          "dependencyHost": "missing.example"
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "legacy.example",
+            "ready": true,
+            "runtimeDependencyState": "ready"
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stamped-future.example",
+            "ready": false,
+            "runtimeDependencyState": "pending"
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stamped-past.example",
+            "ready": true,
+            "runtimeDependencyState": "ready"
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "missing.example",
+            "ready": false,
+            "runtimeDependencyState": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "name": "policy-and-payload-rejections",
+      "operation": "update",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 0,
+          "entries": [],
+          "generation": 0,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "version": 1
+        },
+        "stdout": ["processed=0", "rejected=6", "changed=false"],
+        "stderr": [
+          "runtime-dependency rejected: reason=anchor-not-whitelisted anchor=unlisted.example dependency=dep.example",
+          "runtime-dependency rejected: reason=protected-host anchor=allowed.example dependency=github.com",
+          "runtime-dependency rejected: reason=blocked-host anchor=allowed.example dependency=blocked.allowed.example"
+        ],
+        "processed": 0,
+        "rejected": 6,
+        "changed": false
+      },
+      "params": {
+        "ttlDays": 7,
+        "capacity": 300,
+        "whitelist": ["allowed.example"],
+        "explicitWhitelist": [],
+        "protectedHosts": ["github.com"],
+        "blockedSubdomains": ["blocked.allowed.example"]
+      },
+      "requests": "{\"anchorHost\": \"unlisted.example\", \"dependencyHost\": \"dep.example\", \"requestType\": \"fetch\"}\n{\"anchorHost\": \"allowed.example\", \"dependencyHost\": \"github.com\", \"requestType\": \"fetch\"}\n{\"anchorHost\": \"allowed.example\", \"dependencyHost\": \"blocked.allowed.example\", \"requestType\": \"fetch\"}\n{\"anchorHost\": \"allowed.example\", \"dependencyHost\": \"cdn.example\", \"requestType\": \"fetch\", \"url\": \"https://x.invalid/\"}\n{\"anchorHost\": \"allowed.example\", \"dependencyHost\": \"cdn.example\", \"requestType\": \"main_frame\"}\n{not json\n"
+    },
+    {
+      "name": "domains-prune-drops-stale",
+      "operation": "domains",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 2,
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "live.example",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 1,
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "requestTypes": ["fetch"],
+              "source": "firefox-webrequest-local"
+            }
+          ],
+          "generation": 2,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "version": 1
+        },
+        "stdout": ["live.example"],
+        "domains": ["live.example"]
+      },
+      "params": {
+        "whitelist": ["allowed.example"],
+        "protectedHosts": [],
+        "blockedSubdomains": []
+      },
+      "overlay": {
+        "version": 1,
+        "generation": 2,
+        "appliedGeneration": 2,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "live.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stale.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-10T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 2
+          }
+        ]
+      },
+      "prune": true
+    },
+    {
+      "name": "mark-applied-advances-appliedGeneration",
+      "operation": "mark-applied",
+      "now": "2027-01-15T08:10:00Z",
+      "expected": {
+        "written": true,
+        "document": {
+          "appliedGeneration": 2,
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn.example",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 1,
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "requestTypes": ["fetch"],
+              "source": "firefox-webrequest-local"
+            },
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn2.example",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "generation": 2,
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "requestTypes": ["fetch"],
+              "source": "firefox-webrequest-local"
+            }
+          ],
+          "generation": 2,
+          "updatedAt": "2027-01-15T08:10:00Z",
+          "version": 1
+        }
+      },
+      "overlay": {
+        "version": 1,
+        "generation": 2,
+        "appliedGeneration": 1,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "cdn.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "cdn2.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "mark-applied-noop-when-current",
+      "operation": "mark-applied",
+      "now": "2027-01-15T08:10:00Z",
+      "expected": {
+        "written": false,
+        "document": {
+          "version": 1,
+          "generation": 1,
+          "appliedGeneration": 1,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "cdn.example",
+              "requestTypes": ["fetch"],
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "source": "firefox-webrequest-local",
+              "generation": 1
+            }
+          ]
+        }
+      },
+      "overlay": {
+        "version": 1,
+        "generation": 1,
+        "appliedGeneration": 1,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "cdn.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "domains-without-prune-does-not-rewrite",
+      "operation": "domains",
+      "now": "2027-01-15T08:00:00Z",
+      "expected": {
+        "written": false,
+        "document": {
+          "version": 1,
+          "generation": 2,
+          "appliedGeneration": 2,
+          "updatedAt": "2027-01-15T08:00:00Z",
+          "entries": [
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "live.example",
+              "requestTypes": ["fetch"],
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "expiresAt": "2027-01-22T08:00:00Z",
+              "source": "firefox-webrequest-local",
+              "generation": 1
+            },
+            {
+              "anchorHost": "allowed.example",
+              "dependencyHost": "stale.example",
+              "requestTypes": ["fetch"],
+              "firstSeen": "2027-01-15T08:00:00Z",
+              "lastSeen": "2027-01-15T08:00:00Z",
+              "expiresAt": "2027-01-10T08:00:00Z",
+              "source": "firefox-webrequest-local",
+              "generation": 2
+            }
+          ]
+        },
+        "stdout": ["live.example"],
+        "domains": ["live.example"]
+      },
+      "params": {
+        "whitelist": ["allowed.example"],
+        "protectedHosts": [],
+        "blockedSubdomains": []
+      },
+      "overlay": {
+        "version": 1,
+        "generation": 2,
+        "appliedGeneration": 2,
+        "updatedAt": "2027-01-15T08:00:00Z",
+        "entries": [
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "live.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-22T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 1
+          },
+          {
+            "anchorHost": "allowed.example",
+            "dependencyHost": "stale.example",
+            "requestTypes": ["fetch"],
+            "firstSeen": "2027-01-15T08:00:00Z",
+            "lastSeen": "2027-01-15T08:00:00Z",
+            "expiresAt": "2027-01-10T08:00:00Z",
+            "source": "firefox-webrequest-local",
+            "generation": 2
+          }
+        ]
+      },
+      "prune": false
+    }
+  ]
+}

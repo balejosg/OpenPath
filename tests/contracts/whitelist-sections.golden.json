@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "description": "Golden vectors for whitelist.txt section parsing (generated from windows/lib/internal/Common.Whitelist.Sections.ps1).",
+  "cases": [
+    {
+      "name": "crlf-sections-with-whitespace",
+      "input": "  ## WHITELIST  \r\n example.com \r\n\r\n# comment\r\nsub.example.org\r\n## BLOCKED-SUBDOMAINS\r\n bad.example.com \r\n## BLOCKED-PATHS\r\n example.com/admin \r\n## ALLOWED-PATHS\r\n example.com/ok \r\n",
+      "expected": {
+        "whitelist": ["example.com", "sub.example.org"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": ["bad.example.com"],
+        "blockedPaths": ["example.com/admin"],
+        "allowedPaths": ["example.com/ok"],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "760a6cc6b71897647d9e66f51468ec7b0bd4ced97d3c7ff3733c8081c036a585",
+          "blockedSubdomains": "1ad5971df3f7234ff05a515fd3f8e2d076482c66bba5e42020bd52a6540e55b5",
+          "blockedPaths": "0be5bfe22161044bd7f75b01fb3e6ea29dde55e504ad25fb4a4bc4be0a613c53",
+          "allowedPaths": "49a5f0b0123e845579c44da309d310dbc5c866e0e44f592e694af6c6914a80cf"
+        }
+      }
+    },
+    {
+      "name": "lf-disabled-sentinel",
+      "input": "#DESACTIVADO\n## WHITELIST\nexample.com\n",
+      "expected": {
+        "whitelist": ["example.com"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": true,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    },
+    {
+      "name": "disabled-sentinel-with-space-and-chatter",
+      "input": "# DESACTIVADO manual\n## WHITELIST\nexample.com\n",
+      "expected": {
+        "whitelist": ["example.com"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": true,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    },
+    {
+      "name": "empty-sections",
+      "input": "## WHITELIST\n## BLOCKED-SUBDOMAINS\n## BLOCKED-PATHS\n## ALLOWED-PATHS\n",
+      "expected": {
+        "whitelist": [],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    },
+    {
+      "name": "localhost-and-local-content",
+      "input": "## WHITELIST\n localhost \nfile://\n",
+      "expected": {
+        "whitelist": ["localhost", "file://"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "a00a8d8bec6a343a851b55cd638cffc433e08387d3ce612fbb44a606e9fb5051",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    },
+    {
+      "name": "paths-with-wildcards-and-subpaths",
+      "input": "## WHITELIST\nexample.com\n## BLOCKED-PATHS\n*.example.com/game/**\nexample.com/admin\n## ALLOWED-PATHS\nexample.com/allowed/*\n",
+      "expected": {
+        "whitelist": ["example.com"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": ["*.example.com/game/**", "example.com/admin"],
+        "allowedPaths": ["example.com/allowed/*"],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947",
+          "blockedSubdomains": "",
+          "blockedPaths": "55f0cdd549638a0d8f0a0b5bf152a78f3e588da6c98f555a2e1e52bafb182dd8",
+          "allowedPaths": "a2f91e816aaf91fadb431b6aa6b7f91096ca1974cebb2391bedf44e8946485c9"
+        }
+      }
+    },
+    {
+      "name": "implicit-domains-explicit-split",
+      "input": "## WHITELIST\nrule.example\nimplicit.example\n## IMPLICIT-DOMAINS\nIMPLICIT.example\n",
+      "expected": {
+        "whitelist": ["rule.example", "implicit.example"],
+        "explicitWhitelist": ["rule.example"],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "ef711f9bea0fa626cb586af615f77192d7850630440a9cc0d98e3faaaf78a959",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    },
+    {
+      "name": "unknown-section-ignored",
+      "input": "## WHITELIST\nexample.com\n## META\nignored.example\n## ALLOWED-PATHS\nok.example/path\n",
+      "expected": {
+        "whitelist": ["example.com"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": [],
+        "blockedPaths": [],
+        "allowedPaths": ["ok.example/path"],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947",
+          "blockedSubdomains": "",
+          "blockedPaths": "",
+          "allowedPaths": "4f5567ea7521c2e6c041540e3f6b9c0f938cbabc15523e273420aa1b94170be7"
+        }
+      }
+    },
+    {
+      "name": "case-insensitive-headers-and-comments",
+      "input": "## whitelist\nExample.COM\n## blocked-subdomains\nBad.Example.com\n# trailing comment\n",
+      "expected": {
+        "whitelist": ["Example.COM"],
+        "explicitWhitelist": [],
+        "blockedSubdomains": ["Bad.Example.com"],
+        "blockedPaths": [],
+        "allowedPaths": [],
+        "isDisabled": false,
+        "readSucceeded": true,
+        "hashes": {
+          "whitelist": "78bf3867d93a44c63b54337fec18517c54021b72e709d188227fccaf507a490e",
+          "blockedSubdomains": "8c1162b8f7efd31844e05954f46fd91b1748740174120cc004eda8eada811d84",
+          "blockedPaths": "",
+          "allowedPaths": ""
+        }
+      }
+    }
+  ]
+}

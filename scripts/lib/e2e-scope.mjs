@@ -43,6 +43,7 @@ export const E2E_IRRELEVANT_RULES = [
   { rule: '**/*.md', matches: (file) => file.endsWith('.md') },
   { rule: 'linux/**', matches: (file) => file.startsWith('linux/') },
   { rule: 'windows/**', matches: (file) => file.startsWith('windows/') },
+  { rule: 'rust/**', matches: (file) => file.startsWith('rust/') },
   { rule: '.github/**', matches: (file) => file.startsWith('.github/') },
 ];
 

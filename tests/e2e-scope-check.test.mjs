@@ -55,6 +55,7 @@ describe('classifyFile (scripts/lib/e2e-scope.mjs)', () => {
     ['api/README.md', '**/*.md'],
     ['linux/lib/dns-dnsmasq.sh', 'linux/**'],
     ['windows/lib/internal/Common.System.ps1', 'windows/**'],
+    ['rust/crates/openpath-core/src/lib.rs', 'rust/**'],
     ['.github/workflows/ci.yml', '.github/**'],
     ['react-spa/src/App.tsx', null],
     ['api/src/index.ts', null],
@@ -81,10 +82,10 @@ describe('classifyFile (scripts/lib/e2e-scope.mjs)', () => {
     assert.equal(E2E_IRRELEVANT_RULES[1].rule, '**/*.md');
   });
 
-  test('allowlist stays exactly the five evidence-derived rules', () => {
+  test('allowlist stays exactly the six evidence-derived rules', () => {
     assert.deepEqual(
       E2E_IRRELEVANT_RULES.map((entry) => entry.rule),
-      ['docs/**', '**/*.md', 'linux/**', 'windows/**', '.github/**']
+      ['docs/**', '**/*.md', 'linux/**', 'windows/**', 'rust/**', '.github/**']
     );
   });
 });
@@ -191,19 +192,20 @@ describe('decideE2eScope (scripts/lib/e2e-scope.mjs)', () => {
   test('all files allowlisted -> skip, with per-file matched rules', () => {
     const gitExec = makeGitExec(
       rangeResponses(
-        'docs/HOWTO.txt\0README.md\0linux/lib/dns.sh\0windows/agent.ps1\0.github/workflows/ci.yml\0'
+        'docs/HOWTO.txt\0README.md\0linux/lib/dns.sh\0windows/agent.ps1\0rust/crates/openpath-native-host/src/main.rs\0.github/workflows/ci.yml\0'
       )
     );
 
     const result = decideE2eScope({ remoteSha: SHA_A, localSha: SHA_B, gitExec });
 
     assert.equal(result.decision, 'skip');
-    assert.match(result.reason, /all 5 changed file\(s\) matched/);
+    assert.match(result.reason, /all 6 changed file\(s\) matched/);
     assert.deepEqual(result.classified, [
       { file: 'docs/HOWTO.txt', matchedRule: 'docs/**' },
       { file: 'README.md', matchedRule: '**/*.md' },
       { file: 'linux/lib/dns.sh', matchedRule: 'linux/**' },
       { file: 'windows/agent.ps1', matchedRule: 'windows/**' },
+      { file: 'rust/crates/openpath-native-host/src/main.rs', matchedRule: 'rust/**' },
       { file: '.github/workflows/ci.yml', matchedRule: '.github/**' },
     ]);
   });

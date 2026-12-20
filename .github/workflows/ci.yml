@@ -46,6 +46,7 @@ jobs:
     outputs:
       linux_bound: ${{ steps.filter.outputs.linux_bound }}
       windows_bound: ${{ steps.filter.outputs.windows_bound }}
+      rust_bound: ${{ steps.filter.outputs.rust_bound }}
       delivery_contracts: ${{ steps.filter.outputs.delivery_contracts }}
 
     steps:
@@ -234,7 +235,53 @@ jobs:
           if-no-files-found: warn
 
   # ============================================
-  # Job 3: Firefox Delivery Contracts
+  # Job 3: Rust Workspace (openpath-core + native host)
+  # ============================================
+  test-rust:
+    name: Rust Workspace (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: detect-relevant-changes
+    if: needs.detect-relevant-changes.outputs.rust_bound == 'true'
+    outputs:
+      tests_passed: ${{ steps.job-status.outputs.tests_passed }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust components
+        id: setup-rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          cargo --version
+          rustc --version
+
+      - name: Check Rust formatting
+        id: rust-fmt
+        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+
+      - name: Run Clippy
+        id: rust-clippy
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        id: rust-test
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+
+      - name: Record Rust lane outcome
+        id: job-status
+        if: always()
+        env:
+          TESTS_PASSED: ${{ steps.setup-rust.outcome == 'success' && steps.rust-fmt.outcome == 'success' && steps.rust-clippy.outcome == 'success' && steps.rust-test.outcome == 'success' && 'true' || 'false' }}
+        run: |
+          echo "tests_passed=$TESTS_PASSED" >> "$GITHUB_OUTPUT"
+
+  # ============================================
+  # Job 4: Firefox Delivery Contracts
   # ============================================
   test-delivery-contracts:
     name: Delivery Contracts (Node)
@@ -373,7 +420,13 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     needs:
-      [detect-relevant-changes, test-linux-dnsmasq, test-windows-hosted, test-delivery-contracts]
+      [
+        detect-relevant-changes,
+        test-linux-dnsmasq,
+        test-windows-hosted,
+        test-rust,
+        test-delivery-contracts,
+      ]
     if: always()
 
     steps:
@@ -404,6 +457,13 @@ jobs:
               echo "One or more hosted Windows Agent Tests (Pester) shards failed"
               exit 1
             fi
+          fi
+
+          if [[ "${{ needs.test-rust.result }}" != "skipped" ]] && \
+             [[ "${{ needs.test-rust.outputs.tests_passed }}" != "true" ]]; then
+            echo "Rust Workspace (fmt, clippy, test) failed"
+            echo "CI Failed"
+            exit 1
           fi
 
           if [[ "${{ needs.test-delivery-contracts.result }}" != "skipped" ]] && \

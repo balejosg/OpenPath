@@ -81,6 +81,7 @@ export const CI_LANE_CATALOG = {
         output: 'linux_e2e',
         rules: [
           { prefix: 'linux/' },
+          { prefix: 'rust/' },
           { prefix: 'runtime/' },
           { group: 'firefoxRuntime' },
           { prefix: 'tests/e2e/Dockerfile' },
@@ -107,6 +108,7 @@ export const CI_LANE_CATALOG = {
         output: 'windows_e2e',
         rules: [
           { prefix: 'windows/' },
+          { prefix: 'rust/' },
           { prefix: 'runtime/' },
           { prefix: 'tests/e2e/Windows-E2E.Tests.ps1' },
           { prefix: 'tests/e2e/ci/run-windows-e2e.ps1' },
@@ -132,6 +134,7 @@ export const CI_LANE_CATALOG = {
         output: 'linux_student_policy',
         rules: [
           { prefix: 'api/' },
+          { prefix: 'rust/' },
           { prefix: 'shared/' },
           { prefix: 'domain-db/' },
           { prefix: 'linux/' },
@@ -166,6 +169,7 @@ export const CI_LANE_CATALOG = {
         output: 'windows_student_policy',
         rules: [
           { prefix: 'api/' },
+          { prefix: 'rust/' },
           { prefix: 'shared/' },
           { prefix: 'domain-db/' },
           { prefix: 'windows/' },
@@ -204,6 +208,7 @@ export const CI_LANE_CATALOG = {
         output: 'windows_captive_portal',
         rules: [
           { prefix: 'windows/' },
+          { prefix: 'rust/' },
           { prefix: 'firefox-extension/' },
           { exact: 'tests/e2e/ci/run-windows-captive-portal-navigation.ps1' },
           { exact: 'tests/e2e/ci/windows-direct-runtime-staging.ps1' },
@@ -231,6 +236,7 @@ export const CI_LANE_CATALOG = {
         output: 'linux_contract_scenarios',
         rules: [
           { prefix: 'tests/contracts/scenarios/' },
+          { prefix: 'rust/' },
           { prefix: 'tests/e2e/contract-scenarios/' },
           { exact: 'tests/contract-scenarios.bats' },
           { prefix: 'linux/lib/' },
@@ -249,6 +255,7 @@ export const CI_LANE_CATALOG = {
         output: 'windows_contract_scenarios',
         rules: [
           { prefix: 'tests/contracts/scenarios/' },
+          { prefix: 'rust/' },
           { prefix: 'tests/e2e/contract-scenarios/' },
           { exact: 'tests/e2e/ci/run-windows-contract-scenarios.ps1' },
           { exact: 'tests/e2e/Windows-ContractScenarios.Tests.ps1' },
@@ -277,6 +284,7 @@ export const CI_LANE_CATALOG = {
         output: 'linux_bound',
         rules: [
           { prefix: 'linux/' },
+          { prefix: 'rust/' },
           { pattern: /^tests\/[^/]+\.bats$/ },
           { exact: 'tests/e2e/agent-integration.bats' },
           { pattern: /^tests\/e2e\/ci\/run-linux-[^/]+\.sh/ },
@@ -298,6 +306,7 @@ export const CI_LANE_CATALOG = {
         output: 'windows_bound',
         rules: [
           { prefix: 'windows/' },
+          { prefix: 'rust/' },
           { prefix: 'tests/e2e/Windows-E2E.Tests.ps1' },
           { prefix: 'tests/e2e/ci/run-windows-pester-isolated.ps1' },
           { prefix: 'tests/e2e/ci/WindowsPesterShardPlan.psm1' },
@@ -331,9 +340,27 @@ export const CI_LANE_CATALOG = {
         },
       },
       {
+        output: 'rust_bound',
+        rules: [
+          { prefix: 'rust/' },
+          { exact: '.github/workflows/ci.yml' },
+          { exact: 'scripts/require-release-quality-gate.mjs' },
+          { exact: '.github/workflows/e2e-tests.yml' },
+          { exact: '.github/workflows/installer-contracts.yml' },
+          { exact: '.github/workflows/prerelease-deb.yml' },
+          { exact: '.github/workflows/release-extension.yml' },
+          { exact: '.github/workflows/release-scripts.yml' },
+        ],
+        examples: {
+          positive: ['rust/crates/openpath-core/src/lib.rs', 'rust/Cargo.toml'],
+          negative: ['linux/lib/dns.sh', 'docs/INDEX.md'],
+        },
+      },
+      {
         output: 'delivery_contracts',
         rules: [
           { prefix: 'api/' },
+          { prefix: 'rust/' },
           { prefix: 'domain-db/' },
           { prefix: 'firefox-extension/' },
           { prefix: 'windows/' },
@@ -360,6 +387,7 @@ export const CI_LANE_CATALOG = {
         output: 'installer_contracts',
         rules: [
           { prefix: 'VERSION' },
+          { prefix: 'rust/' },
           { prefix: 'package.json' },
           { prefix: 'package-lock.json' },
           { prefix: 'linux/' },

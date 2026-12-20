@@ -28,6 +28,7 @@ matches a conservative e2e-irrelevant allowlist.
 | `**/*.md`    | Markdown is never imported, built, or served.                                                                                                                                                                                              |
 | `linux/**`   | Zero references from `react-spa/e2e/**`, `scripts/e2e-setup.sh`, or `scripts/start-api-e2e.sh`; the linux raw-text contract tests run unconditionally in verify:checks/verify:unit, and CI runs real linux e2e lanes on `linux/**` pushes. |
 | `windows/**` | Same as linux; Pester and `windows-e2e.bats` lanes are CI-side.                                                                                                                                                                            |
+| `rust/**`    | Zero references from the react-spa e2e chain; the Rust workspace is verified by its own `cargo test` lane in CI and by `npm run verify:checks` contracts.                                                                                  |
 | `.github/**` | Workflows never execute in the local lane; workflow text is guarded by the unconditional `tests/repo-config/workflow-contracts.test.mjs`.                                                                                                  |
 
 Everything else -- `react-spa/**`, `shared/**`, `api/**`, `scripts/**`, `patches/**`, root

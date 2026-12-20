@@ -347,6 +347,7 @@ test('required Windows CI runs Pester in an untracked child host without success
       'detect-relevant-changes',
       'test-linux-dnsmasq',
       'test-windows-hosted',
+      'test-rust',
       'test-delivery-contracts',
     ],
     'CI Success should require the hosted Windows Pester gate and not the self-hosted lane'

@@ -354,6 +354,18 @@ describe('ci lane selector', () => {
     const outputs = outputsOf({ workflow: 'ci', changedFiles: ['windows/lib/DNS.psm1'] });
     assert.equal(outputs.windows_bound, 'true');
     assert.equal(outputs.delivery_contracts, 'true');
+    assert.equal(outputs.rust_bound, 'false');
+  });
+
+  test('Rust workspace files select rust_bound and the Linux/Windows/delivery lanes', () => {
+    const outputs = outputsOf({
+      workflow: 'ci',
+      changedFiles: ['rust/crates/openpath-core/src/lib.rs'],
+    });
+    assert.equal(outputs.rust_bound, 'true');
+    assert.equal(outputs.linux_bound, 'true');
+    assert.equal(outputs.windows_bound, 'true');
+    assert.equal(outputs.delivery_contracts, 'true');
   });
 
   test('workflow files select every ci lane', () => {
@@ -364,6 +376,7 @@ describe('ci lane selector', () => {
     assert.equal(outputs.linux_bound, 'true');
     assert.equal(outputs.windows_bound, 'true');
     assert.equal(outputs.delivery_contracts, 'true');
+    assert.equal(outputs.rust_bound, 'true');
   });
 
   test('the runner Pester workflow selects windows_bound', () => {
@@ -380,6 +393,7 @@ describe('ci lane selector', () => {
     assert.equal(outputs.linux_bound, 'true');
     assert.equal(outputs.windows_bound, 'true');
     assert.equal(outputs.delivery_contracts, 'true');
+    assert.equal(outputs.rust_bound, 'true');
   });
 });
 

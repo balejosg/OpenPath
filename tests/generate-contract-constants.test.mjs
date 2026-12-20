@@ -30,3 +30,18 @@ test('app-control catalog generator matches committed includes', async () => {
     assert.equal(actual, expected, `${target.path} should match the generated app-control catalog`);
   }
 });
+
+test('Rust contract constants and app-control catalog are generated targets', () => {
+  assert.ok(
+    GENERATED_TARGETS.some(
+      (target) => target.path === 'rust/crates/openpath-core/src/contract_constants.rs'
+    ),
+    'whitelist contract constants must include the Rust target'
+  );
+  assert.ok(
+    APP_CONTROL_GENERATED_TARGETS.some(
+      (target) => target.path === 'rust/crates/openpath-core/src/app_control_catalog.rs'
+    ),
+    'app-control catalog must include the Rust target'
+  );
+});
