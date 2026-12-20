@@ -125,11 +125,20 @@ pub struct PreparedPolicy<'a> {
 
 impl<'a> PreparedPolicy<'a> {
     pub fn new(snapshot: &'a PolicySnapshot) -> Self {
+        Self::new_for_platform(snapshot, true)
+    }
+
+    /// Builds the policy view for the active platform layout. Linux matches
+    /// whitelist and blocked-subdomain entries with the lenient Python
+    /// normalization; Windows keeps the strict C# normalization.
+    pub fn new_for_platform(snapshot: &'a PolicySnapshot, windows_layout: bool) -> Self {
+        let lenient = !windows_layout;
         Self {
             snapshot,
-            whitelist_set: domains::policy_whitelist_matches(&snapshot.sections),
-            blocked_subdomains: domains::normalized_whitelist_set(
-                &snapshot.sections.blocked_subdomains,
+            whitelist_set: domains::policy_whitelist_matches(&snapshot.sections, lenient),
+            blocked_subdomains: domains::policy_blocked_subdomain_matches(
+                &snapshot.sections,
+                lenient,
             ),
             protected_hosts: normalized_entries(&snapshot.protected_hosts),
             captive_hosts: normalized_entries(&snapshot.captive_hosts),

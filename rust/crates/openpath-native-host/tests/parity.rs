@@ -903,6 +903,67 @@ fn windows_layout_rejects_protected_anchor_without_origin_section() {
 }
 
 #[test]
+fn linux_layout_matches_lenient_policy_entries() {
+    let fixture = build_fixture("lenient-policy-linux", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\nintranet\nprinter.local\n## BLOCKED-SUBDOMAINS\nblocked.local\nlocalban\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["intranet", "printer.local", "blocked.local", "sub.localban"]
+    }));
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results[0]["policy_decision"], "allowed", "{response}");
+    assert_eq!(
+        results[0]["policy_reason"], "whitelist-domain",
+        "{response}"
+    );
+    assert_eq!(results[0]["in_whitelist"], true);
+    assert_eq!(results[1]["policy_decision"], "allowed", "{response}");
+    assert_eq!(
+        results[1]["policy_reason"], "whitelist-domain",
+        "{response}"
+    );
+    assert_eq!(results[1]["in_whitelist"], true);
+    assert_eq!(
+        results[2]["policy_reason"], "blocked-subdomain",
+        "{response}"
+    );
+    assert_eq!(
+        results[3]["policy_reason"], "blocked-subdomain",
+        "{response}"
+    );
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn windows_layout_keeps_strict_policy_entries() {
+    let fixture = build_fixture("lenient-policy-windows", false, false);
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\nintranet\nprinter.local\n## BLOCKED-SUBDOMAINS\nblocked.local\nlocalban\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["intranet", "printer.local", "blocked.local", "sub.localban"]
+    }));
+    let results = response["results"].as_array().unwrap();
+    for index in 0..4 {
+        assert_eq!(results[index]["policy_decision"], "blocked", "{response}");
+        assert_eq!(
+            results[index]["policy_reason"], "default-deny",
+            "{response}"
+        );
+        assert_eq!(results[index]["in_whitelist"], false, "{response}");
+    }
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
 fn loopback_and_local_content_rule_fixtures_match_contract() {
     let fixture = build_fixture("loopback", true, true);
     let mut host = HostProcess::spawn(&fixture);

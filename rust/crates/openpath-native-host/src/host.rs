@@ -1594,7 +1594,8 @@ impl Host {
         policy: &LoadedPolicy,
     ) -> Value {
         self.invoke_authenticated_captive_portal_restore_if_needed();
-        let prepared_policy = PreparedPolicy::new(&policy.snapshot);
+        let prepared_policy =
+            PreparedPolicy::new_for_platform(&policy.snapshot, self.is_windows_policy_layout());
         let base_signal = self.portal_recovery_base_signal(message);
         let probe_requested = portal_recovery_probe_requested(message);
         let domains = message_domains(message);

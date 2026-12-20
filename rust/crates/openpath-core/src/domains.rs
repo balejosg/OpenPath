@@ -289,9 +289,43 @@ pub fn whitelist_set_covers(host: &str, whitelist_set: &[String]) -> bool {
         .any(|entry| host == *entry || host.ends_with(&format!(".{}", entry)))
 }
 
+/// Lenient host normalization used by the Linux policy comparison (matching
+/// the retired Python host): trim, strip surrounding dots and lowercase, with
+/// no format or length validation. Single-label hosts, `.local` names and
+/// short entries stay comparable with what dnsmasq resolves.
+pub fn lenient_policy_host_set(entries: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut set = Vec::new();
+    for entry in entries {
+        let normalized = entry.trim().trim_matches('.').to_ascii_lowercase();
+        if !normalized.is_empty() && seen.insert(normalized.clone()) {
+            set.push(normalized);
+        }
+    }
+    set
+}
+
 /// Normalizes a whitelist section into a set of hosts for policy matching.
-pub fn policy_whitelist_matches(sections: &WhitelistSections) -> Vec<String> {
-    normalized_whitelist_set(&sections.whitelist)
+/// Windows keeps the strict C# normalization; Linux uses the lenient Python one.
+pub fn policy_whitelist_matches(sections: &WhitelistSections, lenient: bool) -> Vec<String> {
+    if lenient {
+        lenient_policy_host_set(&sections.whitelist)
+    } else {
+        normalized_whitelist_set(&sections.whitelist)
+    }
+}
+
+/// Normalizes the blocked-subdomain section for policy matching with the same
+/// platform split as `policy_whitelist_matches`.
+pub fn policy_blocked_subdomain_matches(
+    sections: &WhitelistSections,
+    lenient: bool,
+) -> Vec<String> {
+    if lenient {
+        lenient_policy_host_set(&sections.blocked_subdomains)
+    } else {
+        normalized_whitelist_set(&sections.blocked_subdomains)
+    }
 }
 
 /// Extracts configured white-list explicit entries normalized.
