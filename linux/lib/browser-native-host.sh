@@ -103,6 +103,8 @@ install_native_host() {
         return 1
     fi
 
+    rm -f "$native_script_dir/openpath-native-host.py" 2>/dev/null || true
+
     log "✓ Native messaging host installed"
     return 0
 }
@@ -120,8 +122,31 @@ remove_firefox_extension() {
         mutate_firefox_policies "remove_managed_extension" "$ext_id"
     fi
 
-    rm -f "$(get_firefox_native_host_dir)/$OPENPATH_FIREFOX_NATIVE_HOST_FILENAME" 2>/dev/null || true
-    rm -f "$(get_native_host_install_dir)/$OPENPATH_NATIVE_HOST_SCRIPT_NAME" 2>/dev/null || true
+    local native_manifest_dir
+    native_manifest_dir="$(get_firefox_native_host_dir)"
+    local native_script_dir
+    native_script_dir="$(get_native_host_install_dir)"
+    rm -f "$native_manifest_dir/$OPENPATH_FIREFOX_NATIVE_HOST_FILENAME" \
+        "$native_manifest_dir/openpath-native-host.py" 2>/dev/null || true
+
+    # The unified native host binary is also the runtime-dependency overlay
+    # CLI and is owned by the package; keep it when the helper resolves to
+    # $INSTALL_DIR (uninstall.sh/postrm remove it) and only clean a separate
+    # user/dev copy.
+    local package_dir_real
+    package_dir_real="$(cd "$INSTALL_DIR" 2>/dev/null && pwd -P)"
+    if [ -z "$package_dir_real" ]; then
+        package_dir_real="${INSTALL_DIR%/}"
+    fi
+    local native_dir_real
+    native_dir_real="$(cd "$native_script_dir" 2>/dev/null && pwd -P)"
+    if [ -z "$native_dir_real" ]; then
+        native_dir_real="${native_script_dir%/}"
+    fi
+    rm -f "$native_script_dir/openpath-native-host.py" 2>/dev/null || true
+    if [ "$native_dir_real" != "$package_dir_real" ]; then
+        rm -f "$native_script_dir/$OPENPATH_NATIVE_HOST_SCRIPT_NAME" 2>/dev/null || true
+    fi
 
     remove_legacy_chromium_extension
 

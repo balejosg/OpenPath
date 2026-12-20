@@ -88,29 +88,49 @@ EOF
     [ ! -d "$ext_dir" ]
 }
 
-@test "remove_firefox_extension removes native host" {
-    local native_manifest="$TEST_TMP_DIR/lib/mozilla/native-messaging-hosts/whitelist_native_host.json"
-    local native_script="$TEST_TMP_DIR/local/lib/openpath/openpath-native-host"
-
-    mkdir -p "$(dirname "$native_manifest")" "$(dirname "$native_script")"
-    touch "$native_manifest" "$native_script"
+@test "remove_firefox_extension removes the manifest but keeps the package native host binary" {
+    local native_manifest="$FIREFOX_NATIVE_HOST_DIR/whitelist_native_host.json"
+    local legacy_python
+    local package_host="$INSTALL_DIR/openpath-native-host"
+    mkdir -p "$(dirname "$native_manifest")" "$(dirname "$package_host")"
+    printf '#!/bin/sh\n' > "$package_host"
+    chmod +x "$package_host"
+    touch "$native_manifest"
+    export OPENPATH_NATIVE_HOST_INSTALL_DIR="$INSTALL_DIR"
+    legacy_python="$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host.py"
+    printf '#!/usr/bin/env python3\n' > "$legacy_python"
 
     source "$PROJECT_DIR/linux/lib/browser.sh"
 
     detect_firefox_dir() { return 1; }
     export -f detect_firefox_dir
 
-    remove_firefox_extension() {
-        rm -f "$native_manifest" "$native_script" 2>/dev/null || true
-        return 0
-    }
-    export -f remove_firefox_extension
+    run remove_firefox_extension
+    [ "$status" -eq 0 ]
+
+    [ ! -f "$native_manifest" ]
+    [ ! -f "$legacy_python" ]
+    [ -x "$package_host" ]
+}
+
+@test "remove_firefox_extension removes a non-package user native host copy" {
+    local native_manifest="$FIREFOX_NATIVE_HOST_DIR/whitelist_native_host.json"
+    local user_host="$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host"
+    mkdir -p "$(dirname "$native_manifest")" "$(dirname "$user_host")"
+    touch "$native_manifest"
+    printf '#!/bin/sh\n' > "$user_host"
+    chmod +x "$user_host"
+
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    detect_firefox_dir() { return 1; }
+    export -f detect_firefox_dir
 
     run remove_firefox_extension
     [ "$status" -eq 0 ]
 
     [ ! -f "$native_manifest" ]
-    [ ! -f "$native_script" ]
+    [ ! -f "$user_host" ]
 }
 
 @test "linux browser runtime uses whitelist_native_host.json for Firefox" {
@@ -192,6 +212,23 @@ PYEOF
     [ "$status" -eq 0 ]
     [ "$output" = "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host" ]
     [ -x "$output" ]
+}
+
+@test "install_native_host removes the legacy python host after registering the manifest" {
+    local native_dir="$TEST_TMP_DIR/native"
+    mkdir -p "$native_dir"
+    cp "$(openpath_native_host_binary)" "$native_dir/openpath-native-host"
+    cp "$PROJECT_DIR/firefox-extension/native/whitelist_native_host.json" "$native_dir/"
+    local legacy_python="$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host.py"
+    printf '#!/usr/bin/env python3\n' > "$legacy_python"
+
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    run install_native_host "$native_dir"
+    [ "$status" -eq 0 ]
+
+    [ ! -f "$legacy_python" ]
+    [ -f "$OPENPATH_NATIVE_HOST_INSTALL_DIR/openpath-native-host" ]
 }
 
 @test "native host reports runtime dependency readiness from the applied overlay" {
