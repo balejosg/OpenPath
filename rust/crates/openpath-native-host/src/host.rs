@@ -756,7 +756,13 @@ impl Host {
         request_type: &str,
     ) -> Result<String, String> {
         let queue_dir = &self.paths.queue_dir;
-        fs::create_dir_all(queue_dir).map_err(|error| error.to_string())?;
+        if !cfg!(windows) && !self.paths.windows_layout {
+            if !queue_dir.is_dir() {
+                return Err("Queue directory not configured".to_string());
+            }
+        } else {
+            fs::create_dir_all(queue_dir).map_err(|error| error.to_string())?;
+        }
         let mut entries: Vec<PathBuf> = fs::read_dir(queue_dir)
             .map_err(|error| error.to_string())?
             .filter_map(|entry| entry.ok().map(|item| item.path()))
@@ -791,16 +797,15 @@ impl Host {
             }
         }
         let request_id = platform::new_request_id_32hex();
-        let request_path = queue_dir.join(format!("{}.json", request_id));
         let queued_at = format_utc(current_unix_seconds());
         let payload = queue_request_payload(anchor_host, dependency_host, request_type, &queued_at);
         let text = serde_json::to_string(&payload).map_err(|error| error.to_string())?;
-        fs::write(&request_path, text.as_bytes()).map_err(|error| error.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&request_path, fs::Permissions::from_mode(0o600));
-        }
+        let request_path = atomic_write_queue_file(
+            queue_dir,
+            &format!("{}.json", request_id),
+            text.as_bytes(),
+            Some(0o600),
+        )?;
         platform::notify_daemon(&self.paths, "runtime-dependency");
         Ok(request_path.to_string_lossy().to_string())
     }
@@ -1615,7 +1620,9 @@ impl Host {
             });
         }
         let overlay = self.overlay_document();
-        let skip_overlay = mode == RuntimeDependencyMode::Enqueue;
+        let linux_blocking =
+            mode == RuntimeDependencyMode::Blocking && !cfg!(windows) && !self.paths.windows_layout;
+        let skip_overlay = mode == RuntimeDependencyMode::Enqueue || linux_blocking;
         let inputs = self.candidate_inputs(policy, &overlay, skip_overlay);
         let resolution = resolve_candidate(message, &inputs);
         let (anchor_host, dependency_host, request_type) = match resolution {
@@ -2278,7 +2285,7 @@ impl Host {
         let mut queued_indices: Vec<usize> = Vec::new();
         let mut queued_pairs: Vec<(String, String)> = Vec::new();
         for entry in entries.iter().take(RUNTIME_DEPENDENCY_BATCH_LIMIT) {
-            let inputs = self.candidate_inputs(policy, &overlay, false);
+            let inputs = self.candidate_inputs(policy, &overlay, true);
             let (anchor_host, dependency_host, request_type) =
                 match resolve_candidate(entry, &inputs) {
                     CandidateResolution::Rejected { result } => {
@@ -3065,7 +3072,8 @@ fn atomic_write_queue_file(
     #[cfg(not(unix))]
     let _ = unix_mode;
     let target_path = directory.join(filename);
-    let temp_path = directory.join(format!(".tmp-{}-{}", std::process::id(), filename));
+    let temp_stem = filename.trim_end_matches(".json");
+    let temp_path = directory.join(format!(".tmp-{}-{}", std::process::id(), temp_stem));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

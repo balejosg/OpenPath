@@ -30,6 +30,7 @@ function decodeNativeMessage(output: Buffer): unknown {
 }
 
 function baseEnv(runtimeDir: string): NodeJS.ProcessEnv {
+  mkdirSync(join(runtimeDir, 'queue'), { recursive: true });
   return {
     ...process.env,
     OPENPATH_DATA_DIR: runtimeDir,
@@ -52,6 +53,31 @@ function runNativeHostOnce(env: NodeJS.ProcessEnv, payload: unknown): unknown {
   });
   assert.equal(result.status, 0, result.stderr.toString('utf8'));
   return decodeNativeMessage(result.stdout);
+}
+
+function runNativeHostAsync(env: NodeJS.ProcessEnv, payload: unknown): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolveNativeHostBinary(), [], { env });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (code !== 0) {
+        const exitCode = code === null ? 'unknown' : String(code);
+        reject(new Error(stderr || `native host exited with code ${exitCode}`));
+        return;
+      }
+      try {
+        resolve(decodeNativeMessage(Buffer.concat(stdoutChunks)));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+    child.stdin.end(encodeNativeMessage(payload));
+  });
 }
 
 function runNativeHostCheck(env: NodeJS.ProcessEnv, domains: string[]): unknown {
@@ -431,6 +457,78 @@ void test('native host queues blocking and duplicate local runtime dependency re
   const queuedFile = readdirSync(queueDir).find((entry) => entry.endsWith('.json'));
   assert.ok(queuedFile);
   assert.equal(statSync(join(queueDir, queuedFile)).mode & 0o777, 0o600);
+});
+
+void test('linux native host fails when runtime dependency queue is not provisioned', () => {
+  const runtimeDir = mkdtempSync(
+    join(tmpdir(), 'openpath-native-host-runtime-dependency-missing-')
+  );
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const queueDir = join(runtimeDir, 'missing-queue');
+  const env = {
+    ...baseEnv(runtimeDir),
+    OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR: queueDir,
+  };
+
+  const response = runNativeHostOnce(env, {
+    action: 'allow-local-runtime-dependency',
+    anchorHost: 'allowed.example',
+    dependencyHost: 'cdn.example',
+    requestType: 'fetch',
+  }) as {
+    error?: string;
+    success?: boolean;
+  };
+
+  assert.equal(response.success, false);
+  assert.match(response.error ?? '', /Queue directory not configured/);
+  assert.equal(existsSync(queueDir), false);
+});
+
+void test('linux native host keeps queueing when stale overlay contains dependency', () => {
+  const runtimeDir = mkdtempSync(
+    join(tmpdir(), 'openpath-native-host-runtime-dependency-overlay-')
+  );
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const queueDir = join(runtimeDir, 'queue');
+  const overlayPath = join(runtimeDir, 'runtime-dependency-overlay.json');
+  mkdirSync(queueDir, { recursive: true });
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          anchorHost: 'allowed.example',
+          dependencyHost: 'cdn.example',
+          requestTypes: ['fetch'],
+          expiresAt: '2000-01-02T00:00:00Z',
+        },
+      ],
+    }),
+    'utf8'
+  );
+
+  const response = runNativeHostOnce(
+    {
+      ...baseEnv(runtimeDir),
+      OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS: '40',
+      OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE: overlayPath,
+    },
+    {
+      action: 'allow-local-runtime-dependency',
+      anchorHost: 'allowed.example',
+      dependencyHost: 'cdn.example',
+      requestType: 'fetch',
+    }
+  ) as {
+    queued?: boolean;
+    success?: boolean;
+  };
+
+  assert.equal(response.success, true);
+  assert.equal(response.queued, true);
+  assert.equal(readdirSync(queueDir).filter((entry) => entry.endsWith('.json')).length, 1);
 });
 
 void test('native host validates runtime dependency schema before queueing', () => {
@@ -819,6 +917,53 @@ void test('native host update-whitelist waits until localhost reaches the local 
   assert.deepEqual(response.domains, ['localhost']);
   assert.match(readFileSync(join(runtimeDir, 'whitelist.txt'), 'utf8'), /^localhost$/m);
   assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
+});
+
+void test('native host update-whitelist coalesces concurrent requests behind a single trigger', async () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-update-coalesce-'));
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const updateScript = join(runtimeDir, 'openpath-update.sh');
+  const markerPath = join(runtimeDir, 'update-invocations.txt');
+  const lockPath = join(runtimeDir, 'native-update.lock');
+  writeFileSync(
+    updateScript,
+    [
+      '#!/bin/sh',
+      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
+      '(sleep 1; printf "## WHITELIST\\nallowed.example\\nemoji.redditmedia.com\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      'exit 0',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+  chmodSync(updateScript, 0o755);
+
+  const env = {
+    ...baseEnv(runtimeDir),
+    OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
+    OPENPATH_NATIVE_HOST_UPDATE_LOCK: lockPath,
+    OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
+    OPENPATH_UPDATE_MARKER: markerPath,
+  };
+  const [firstResponse, secondResponse] = (await Promise.all([
+    runNativeHostAsync(env, {
+      action: 'update-whitelist',
+      domains: ['emoji.redditmedia.com'],
+    }),
+    runNativeHostAsync(env, {
+      action: 'update-whitelist',
+      domains: ['emoji.redditmedia.com'],
+    }),
+  ])) as [{ success?: boolean }, { success?: boolean }];
+
+  assert.equal(firstResponse.success, true);
+  assert.equal(secondResponse.success, true);
+  assert.equal(
+    readFileSync(markerPath, 'utf8')
+      .split('\n')
+      .filter((line) => line === 'triggered').length,
+    1
+  );
 });
 
 void test('native host announces persistent transport capabilities and honours retirement switches', () => {
