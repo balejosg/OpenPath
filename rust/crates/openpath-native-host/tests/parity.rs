@@ -964,6 +964,53 @@ fn windows_layout_keeps_strict_policy_entries() {
 }
 
 #[test]
+fn linux_layout_check_reports_resolves_and_detects_blocked_sentinel() {
+    let fixture = build_fixture("resolves-linux", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\n1.1.1.1\n192.0.2.1\nmissing.invalid\n",
+    );
+    let mut host =
+        HostProcess::spawn_with_env(&fixture, &[], &[("OPENPATH_DISABLE_DNS_LOOKUP", "0")]);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["1.1.1.1", "192.0.2.1", "missing.invalid"]
+    }));
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results[0]["resolves"], true, "{response}");
+    assert_eq!(results[0]["resolved_ip"], "1.1.1.1", "{response}");
+    assert_eq!(results[1]["resolves"], false, "{response}");
+    assert_eq!(results[1]["resolved_ip"], "192.0.2.1", "{response}");
+    assert_eq!(results[2]["resolves"], false, "{response}");
+    assert_eq!(results[2]["resolved_ip"], Value::Null, "{response}");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn windows_layout_check_keeps_resolved_ip_without_resolves() {
+    let fixture = build_fixture("resolves-windows", false, false);
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\n1.1.1.1\n192.0.2.1\nmissing.invalid\n",
+    );
+    let mut host =
+        HostProcess::spawn_with_env(&fixture, &[], &[("OPENPATH_DISABLE_DNS_LOOKUP", "0")]);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["1.1.1.1", "192.0.2.1", "missing.invalid"]
+    }));
+    let results = response["results"].as_array().unwrap();
+    for result in results {
+        assert!(result.get("resolves").is_none(), "{response}");
+    }
+    assert_eq!(results[0]["resolved_ip"], "1.1.1.1", "{response}");
+    assert_eq!(results[1]["resolved_ip"], "192.0.2.1", "{response}");
+    assert_eq!(results[2]["resolved_ip"], Value::Null, "{response}");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
 fn loopback_and_local_content_rule_fixtures_match_contract() {
     let fixture = build_fixture("loopback", true, true);
     let mut host = HostProcess::spawn(&fixture);

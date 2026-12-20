@@ -1612,17 +1612,33 @@ impl Host {
                 "none".to_string()
             };
             let loopback = is_loopback_host(&domain);
-            let resolved_ip = if in_whitelist && !loopback && decision.reason != "loopback" {
-                platform::resolve_domain_ip(&domain)
-                    .map(Value::String)
-                    .unwrap_or(Value::Null)
+            let (resolved_ip, resolves) = if self.is_windows_policy_layout() {
+                let resolved_ip = if in_whitelist && !loopback && decision.reason != "loopback" {
+                    platform::resolve_domain_ip(&domain)
+                        .map(Value::String)
+                        .unwrap_or(Value::Null)
+                } else {
+                    Value::Null
+                };
+                (resolved_ip, None)
             } else {
-                Value::Null
+                let resolution = if loopback {
+                    platform::DomainResolution::unresolved()
+                } else {
+                    platform::resolve_domain(&domain)
+                };
+                (
+                    resolution
+                        .resolved_ip
+                        .map(Value::String)
+                        .unwrap_or(Value::Null),
+                    Some(resolution.resolves),
+                )
             };
             if decision.decision == DecisionKind::Unknown {
                 success = false;
             }
-            results.push(json!({
+            let mut result = json!({
                 "domain": domain,
                 "in_whitelist": in_whitelist,
                 "resolved_ip": resolved_ip,
@@ -1632,7 +1648,13 @@ impl Host {
                 "policy_version": decision.version,
                 "portal_recovery_eligible": decision.decision == DecisionKind::Blocked && signal != "none",
                 "portal_recovery_signal": signal,
-            }));
+            });
+            if let Some(resolves) = resolves {
+                if let Some(object) = result.as_object_mut() {
+                    object.insert("resolves".to_string(), Value::Bool(resolves));
+                }
+            }
+            results.push(result);
         }
         json!({
             "success": success,

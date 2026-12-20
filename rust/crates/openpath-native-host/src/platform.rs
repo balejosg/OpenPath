@@ -53,6 +53,75 @@ pub fn new_request_id_32hex() -> String {
         .collect()
 }
 
+/// Addresses dnsmasq uses as the blocked sentinel (same list as the Python host).
+pub const BLOCKED_DNS_SENTINELS: [&str; 4] = ["0.0.0.0", "::", "192.0.2.1", "100::"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DomainResolution {
+    pub resolves: bool,
+    pub resolved_ip: Option<String>,
+}
+
+impl DomainResolution {
+    pub fn unresolved() -> Self {
+        Self {
+            resolves: false,
+            resolved_ip: None,
+        }
+    }
+}
+
+pub fn is_blocked_dns_sentinel(ip: &str) -> bool {
+    BLOCKED_DNS_SENTINELS.contains(&ip.trim())
+}
+
+/// Applies the Python `resolve_domain_with_system_dns` semantics to an address
+/// list: the first non-sentinel address resolves; if only sentinels appear the
+/// first sentinel is still reported as the resolved IP with `resolves = false`.
+pub fn classify_resolved_addresses<I>(addresses: I) -> DomainResolution
+where
+    I: IntoIterator<Item = IpAddr>,
+{
+    let mut first_blocked = None;
+    for ip in addresses {
+        let text = ip.to_string();
+        if is_blocked_dns_sentinel(&text) {
+            if first_blocked.is_none() {
+                first_blocked = Some(text);
+            }
+            continue;
+        }
+        return DomainResolution {
+            resolves: true,
+            resolved_ip: Some(text),
+        };
+    }
+    DomainResolution {
+        resolves: false,
+        resolved_ip: first_blocked,
+    }
+}
+
+/// Best-effort system DNS lookup with the Linux Python host semantics.
+pub fn resolve_domain(domain: &str) -> DomainResolution {
+    if std::env::var("OPENPATH_DISABLE_DNS_LOOKUP").ok().as_deref() == Some("1") {
+        return DomainResolution::unresolved();
+    }
+    let lower = domain.trim().to_ascii_lowercase();
+    if lower.ends_with(".invalid")
+        || lower.ends_with(".test")
+        || lower.ends_with(".example")
+        || lower.ends_with(".localhost")
+        || lower == "localhost"
+    {
+        return DomainResolution::unresolved();
+    }
+    let Ok(addresses) = (lower.as_str(), 443u16).to_socket_addrs() else {
+        return DomainResolution::unresolved();
+    };
+    classify_resolved_addresses(addresses.map(|address| address.ip()))
+}
+
 /// Best-effort system DNS lookup matching the native host diagnostic field.
 /// Reserved test TLDs short-circuit to avoid slow NXDOMAIN waits in fixtures.
 pub fn resolve_domain_ip(domain: &str) -> Option<String> {
@@ -699,6 +768,31 @@ mod tests {
                 expected_body: "",
             },
         ]
+    }
+
+    #[test]
+    fn classifies_resolved_addresses_with_blocked_sentinels() {
+        let real = IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1));
+        let sentinel_v4 = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+        let sentinel_v6: IpAddr = "100::".parse().unwrap();
+        assert_eq!(
+            classify_resolved_addresses([sentinel_v6, real]),
+            DomainResolution {
+                resolves: true,
+                resolved_ip: Some("1.1.1.1".to_string()),
+            }
+        );
+        assert_eq!(
+            classify_resolved_addresses([sentinel_v4, sentinel_v6]),
+            DomainResolution {
+                resolves: false,
+                resolved_ip: Some("192.0.2.1".to_string()),
+            }
+        );
+        assert_eq!(
+            classify_resolved_addresses(std::iter::empty()),
+            DomainResolution::unresolved()
+        );
     }
 
     #[test]
