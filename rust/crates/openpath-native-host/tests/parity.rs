@@ -859,6 +859,50 @@ fn runtime_dependency_policy_only_allows_effective_entries() {
 }
 
 #[test]
+fn linux_layout_accepts_protected_anchor_without_origin_section() {
+    let fixture = build_fixture("protected-anchor-linux", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\ngithub.com\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "github.com",
+        "dependencyHost": "cdn.runtime-parity.invalid",
+        "requestType": "script",
+        "mode": "enqueue"
+    }));
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(response["queued"], true, "{response}");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn windows_layout_rejects_protected_anchor_without_origin_section() {
+    let fixture = build_fixture("protected-anchor-windows", false, false);
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\ngithub.com\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "github.com",
+        "dependencyHost": "cdn.runtime-parity.invalid",
+        "requestType": "script",
+        "mode": "enqueue"
+    }));
+    assert_eq!(response["success"], false, "{response}");
+    assert_eq!(
+        response["error"],
+        "Protected hosts are not accepted as runtime dependencies"
+    );
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
 fn loopback_and_local_content_rule_fixtures_match_contract() {
     let fixture = build_fixture("loopback", true, true);
     let mut host = HostProcess::spawn(&fixture);

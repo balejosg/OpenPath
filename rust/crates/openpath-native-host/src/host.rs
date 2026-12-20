@@ -1644,15 +1644,22 @@ impl Host {
     // Runtime dependency actions
     // -----------------------------------------------------------------------
 
+    fn is_windows_policy_layout(&self) -> bool {
+        cfg!(windows) || self.paths.state_path.is_file()
+    }
+
     fn candidate_inputs<'a>(
         &'a self,
         policy: &'a LoadedPolicy,
         overlay: &'a OverlayDocument,
         skip_overlay_check: bool,
     ) -> CandidateInputs<'a> {
+        let explicit_whitelist_domains = policy
+            .sections
+            .effective_explicit_whitelist(!self.is_windows_policy_layout());
         CandidateInputs {
             whitelist_domains: &policy.sections.whitelist,
-            explicit_whitelist_domains: &policy.sections.explicit_whitelist,
+            explicit_whitelist_domains,
             blocked_subdomains: &policy.sections.blocked_subdomains,
             protected_hosts: &policy.snapshot.protected_hosts,
             overlay,

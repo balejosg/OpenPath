@@ -14,6 +14,8 @@ pub struct WhitelistSections {
     pub allowed_paths: Vec<String>,
     pub is_disabled: bool,
     pub read_succeeded: bool,
+    #[serde(skip)]
+    pub origin_recorded: bool,
 }
 
 impl Default for WhitelistSections {
@@ -26,6 +28,7 @@ impl Default for WhitelistSections {
             allowed_paths: Vec::new(),
             is_disabled: false,
             read_succeeded: true,
+            origin_recorded: false,
         }
     }
 }
@@ -35,6 +38,21 @@ impl WhitelistSections {
         Self {
             read_succeeded: false,
             ..Self::default()
+        }
+    }
+
+    /// Explicit whitelist rules for policy checks. Linux treats a file without
+    /// an origin record (no `IMPLICIT-DOMAINS` section) as all-explicit, like
+    /// `parse_whitelist_sections` in `linux/lib/common.sh`; Windows keeps the
+    /// C#/PowerShell behavior where a missing origin proves nothing.
+    pub fn effective_explicit_whitelist(
+        &self,
+        treat_missing_origin_as_explicit: bool,
+    ) -> &[String] {
+        if treat_missing_origin_as_explicit && !self.origin_recorded {
+            &self.whitelist
+        } else {
+            &self.explicit_whitelist
         }
     }
 }
@@ -80,6 +98,7 @@ where
                 section = name.to_ascii_uppercase();
                 if section == "IMPLICIT-DOMAINS" {
                     origin_recorded = true;
+                    result.origin_recorded = true;
                 }
                 continue;
             }
@@ -170,6 +189,34 @@ mod tests {
         let parsed = parse_whitelist_sections(text);
         assert_eq!(parsed.whitelist, vec!["rule.example", "implicit.example"]);
         assert_eq!(parsed.explicit_whitelist, vec!["rule.example"]);
+    }
+
+    #[test]
+    fn linux_effective_explicit_whitelist_treats_missing_origin_as_explicit() {
+        let without_origin = parse_whitelist_sections("## WHITELIST\ngithub.com\nrule.example\n");
+        assert!(without_origin.explicit_whitelist.is_empty());
+        assert!(without_origin
+            .effective_explicit_whitelist(false)
+            .is_empty());
+        assert_eq!(
+            without_origin.effective_explicit_whitelist(true),
+            vec!["github.com", "rule.example"]
+        );
+
+        let with_empty_origin =
+            parse_whitelist_sections("## WHITELIST\nrule.example\n## IMPLICIT-DOMAINS\n");
+        assert_eq!(
+            with_empty_origin.effective_explicit_whitelist(true),
+            vec!["rule.example"]
+        );
+
+        let with_implicit = parse_whitelist_sections(
+            "## WHITELIST\nrule.example\nimplicit.example\n## IMPLICIT-DOMAINS\nimplicit.example\n",
+        );
+        assert_eq!(
+            with_implicit.effective_explicit_whitelist(true),
+            vec!["rule.example"]
+        );
     }
 
     #[test]
