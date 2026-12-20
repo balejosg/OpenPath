@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/openpath-core",
+  "crates/openpath-native-host",
 ]
 
 [workspace.package]

@@ -1,0 +1,791 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use openpath_native_host::host::{encode_frame, parse_frames_for_test};
+use proptest::prelude::*;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Fixture {
+    root: PathBuf,
+    native: PathBuf,
+    data: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn unique_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "openpath-rust-parity-{}-{}-{}",
+        label,
+        std::process::id(),
+        nanos
+    ))
+}
+
+fn write_text(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, text.as_bytes()).unwrap();
+}
+
+fn build_fixture(label: &str, loopback_rule: bool, local_content_rule: bool) -> Fixture {
+    let root = unique_dir(label);
+    let native = root
+        .join("browser-extension")
+        .join("firefox")
+        .join("native");
+    let data = root.join("data");
+    for dir in [
+        native.clone(),
+        data.join("runtime-dependency-queue"),
+        data.join("captive-portal-recovery-queue"),
+        data.join("captive-portal-recovery-result"),
+        data.join("captive-portal-recovery-progress"),
+    ] {
+        fs::create_dir_all(&dir).unwrap();
+    }
+    write_text(
+        &native.join("native-state.json"),
+        &json!({
+            "machineName": "parity-machine",
+            "whitelistUrl": "https://api.parity.invalid/w/tok12345678/whitelist.txt",
+            "apiUrl": "https://api.parity.invalid",
+            "requestApiUrl": "https://api.parity.invalid",
+            "classroom": "parity-class",
+            "classroomId": "parity-class-id",
+            "version": "9.9.9",
+            "syncedAt": "2026-01-01T00:00:00.0000000Z",
+            "captivePortalDomains": ["portal.parity.invalid"],
+            "runtimeDependencyDomains": ["exactdep.parity.invalid"]
+        })
+        .to_string(),
+    );
+    let mut whitelist_lines = vec![
+        "## WHITELIST".to_string(),
+        "anchor1.parity.invalid".to_string(),
+        "depwhitelisted.parity.invalid".to_string(),
+    ];
+    if loopback_rule {
+        whitelist_lines.push("localhost".to_string());
+    }
+    if local_content_rule {
+        whitelist_lines.push("file://".to_string());
+    }
+    whitelist_lines.extend([
+        "## BLOCKED-SUBDOMAINS".to_string(),
+        "blocked9.parity.invalid".to_string(),
+        "## BLOCKED-PATHS".to_string(),
+        "anchor1.parity.invalid/blocked".to_string(),
+        "## ALLOWED-PATHS".to_string(),
+        "anchor1.parity.invalid/allowed".to_string(),
+    ]);
+    write_text(
+        &native.join("whitelist.txt"),
+        &format!("{}\r\n", whitelist_lines.join("\r\n")),
+    );
+    write_text(
+        &data.join("config.json"),
+        &json!({
+            "apiUrl": "https://api.parity.invalid",
+            "requestApiUrl": "https://api.parity.invalid",
+            "whitelistUrl": "https://api.parity.invalid/w/tok12345678/whitelist.txt",
+            "captivePortalDomains": [],
+            "runtimeDependencyPersistentTransportDisabled": false,
+            "extensionDiagnosticsDisabled": false
+        })
+        .to_string(),
+    );
+    write_text(
+        &data.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 2,
+            "appliedGeneration": 2,
+            "entries": [
+                {
+                    "dependencyHost": "overlaydep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 1,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                },
+                {
+                    "dependencyHost": "pendingdep.parity.invalid",
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": 3,
+                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                }
+            ]
+        })
+        .to_string(),
+    );
+    let future_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+        + 600_000;
+    write_text(
+        &data.join("runtime-dependency-worker-state.json"),
+        &json!({"heartbeatEpochMs": future_ms}).to_string(),
+    );
+    write_text(
+        &data.join("captive-portal-active.json"),
+        &json!({
+            "active": true,
+            "mode": "limited",
+            "limitedModeReady": true,
+            "allowedHosts": ["portal.parity.invalid"],
+            "expiresAt": "2099-01-01T00:00:00.0000000Z",
+            "state": "Portal"
+        })
+        .to_string(),
+    );
+    Fixture { root, native, data }
+}
+
+struct HostProcess {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: ChildStdout,
+}
+
+impl HostProcess {
+    fn spawn(fixture: &Fixture) -> Self {
+        let exe = env!("CARGO_BIN_EXE_openpath-native-host");
+        let mut child = Command::new(exe)
+            .env("OPENPATH_NATIVE_ROOT", &fixture.native)
+            .env(
+                "OPENPATH_BROWSER_ACTIVITY_PATH",
+                fixture.root.join("browser-activity.json"),
+            )
+            .env("OPENPATH_LOG_PATH", fixture.root.join("native-host.log"))
+            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        Self {
+            child,
+            stdin: Some(stdin),
+            stdout,
+        }
+    }
+
+    fn send_raw(&mut self, bytes: &[u8]) {
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        stdin.write_all(bytes).unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn close_stdin(&mut self) {
+        self.stdin.take();
+    }
+
+    fn send(&mut self, message: &Value) -> Value {
+        self.send_raw(&encode_frame(message).unwrap());
+        self.read_frame().expect("response frame")
+    }
+
+    fn read_frame(&mut self) -> Option<Value> {
+        let mut header = [0u8; 4];
+        if self.stdout.read_exact(&mut header).is_err() {
+            return None;
+        }
+        let length = i32::from_le_bytes(header);
+        if length <= 0 {
+            return None;
+        }
+        let mut payload = vec![0u8; length as usize];
+        self.stdout.read_exact(&mut payload).ok()?;
+        serde_json::from_slice(&payload).ok()
+    }
+
+    fn close_and_wait(mut self) -> Option<i32> {
+        self.stdin.take();
+        let status = self.child.wait().ok()?;
+        let mut stderr = String::new();
+        if let Some(mut handle) = self.child.stderr.take() {
+            let _ = handle.read_to_string(&mut stderr);
+        }
+        status.code()
+    }
+}
+
+#[test]
+fn parity_sequence_covers_all_actions_and_protocol_rules() {
+    let fixture = build_fixture("sequence", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+
+    // BOM-prefixed first frame.
+    let mut first = vec![0xEF, 0xBB, 0xBF];
+    first.extend(encode_frame(&json!({"action":"ping"})).unwrap());
+    host.send_raw(&first);
+    let pong = host.read_frame().unwrap();
+    assert_eq!(pong["success"], true);
+    assert_eq!(pong["message"], "pong");
+    assert_eq!(pong["version"], "9.9.9");
+    assert_eq!(pong["protocolVersion"], 2);
+    assert!(pong.get("id").is_none());
+    assert_eq!(
+        pong["capabilities"],
+        json!([
+            "runtime-dependency-enqueue",
+            "runtime-dependency-check-batch",
+            "message-id-echo",
+            "runtime-dependency-auto-reload",
+            "extension-diagnostics",
+            "browser-activity"
+        ])
+    );
+
+    let ping_number = host.send(&json!({"action": "ping", "id": 42}));
+    assert_eq!(ping_number["id"], 42);
+    let ping_string = host.send(&json!({"action": "ping", "id": "client-7"}));
+    assert_eq!(ping_string["id"], "client-7");
+
+    assert_eq!(
+        host.send(&json!({"action": "get-hostname"}))["hostname"],
+        "parity-machine"
+    );
+    assert_eq!(
+        host.send(&json!({"action": "get-machine-token"}))["token"],
+        "tok12345678"
+    );
+    let config = host.send(&json!({"action": "get-config"}));
+    assert_eq!(config["apiUrl"], "https://api.parity.invalid");
+    assert_eq!(config["machineToken"], "tok12345678");
+    assert_eq!(config["fallbackApiUrls"], json!([]));
+
+    let blocked_paths = host.send(&json!({"action": "get-blocked-paths"}));
+    assert_eq!(
+        blocked_paths["paths"],
+        json!(["anchor1.parity.invalid/blocked"])
+    );
+    assert_eq!(blocked_paths["count"], 1);
+    assert_eq!(blocked_paths["hash"].as_str().unwrap().len(), 64);
+    let allowed_paths = host.send(&json!({"action": "get-allowed-paths"}));
+    assert_eq!(
+        allowed_paths["paths"],
+        json!(["anchor1.parity.invalid/allowed"])
+    );
+    let blocked_subdomains = host.send(&json!({"action": "get-blocked-subdomains"}));
+    assert_eq!(
+        blocked_subdomains["subdomains"],
+        json!(["blocked9.parity.invalid"])
+    );
+
+    let policy_version = host.send(&json!({"action": "get-policy-version"}));
+    assert_eq!(policy_version["success"], true);
+    let version = policy_version["version"].as_str().unwrap().to_string();
+    assert_eq!(version.len(), 64);
+    let local_content = host.send(&json!({"action": "get-local-content-policy"}));
+    assert_eq!(local_content["policy_decision"], "blocked");
+    assert_eq!(local_content["policy_reason"], "local-content-not-allowed");
+    assert_eq!(local_content["policy_version"], version);
+
+    let check = host.send(&json!({
+        "action": "check",
+        "domains": [
+            "anchor1.parity.invalid",
+            "depwhitelisted.parity.invalid",
+            "blocked9.parity.invalid",
+            "exactdep.parity.invalid",
+            "portal.parity.invalid",
+            "unlisted1.parity.invalid",
+            "127.0.0.1",
+            "localhost",
+            "127.0.0.256"
+        ]
+    }));
+    assert_eq!(check["success"], true);
+    let results = check["results"].as_array().unwrap();
+    assert_eq!(results.len(), 9);
+    assert_eq!(results[0]["policy_reason"], "whitelist-domain");
+    assert_eq!(results[2]["policy_reason"], "blocked-subdomain");
+    assert_eq!(results[3]["policy_reason"], "runtime-dependency-exact");
+    assert_eq!(results[4]["policy_reason"], "captive-portal-domain");
+    assert_eq!(results[5]["policy_reason"], "default-deny");
+    assert_eq!(results[6]["policy_reason"], "loopback-not-allowed");
+    assert_eq!(results[8]["policy_reason"], "default-deny");
+    assert_eq!(results[5]["portal_recovery_signal"], "marker");
+    assert_eq!(results[5]["portal_recovery_eligible"], true);
+    for result in results {
+        assert_eq!(result["policy_version"], version);
+    }
+
+    let update_noop = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["depwhitelisted.parity.invalid"]
+    }));
+    assert_eq!(update_noop["success"], true);
+    assert_eq!(update_noop["message"], "OpenPath update task triggered");
+
+    let invalid = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid"
+    }));
+    assert_eq!(invalid["error"], "Invalid runtime dependency payload");
+    let same_host = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "anchor1.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(same_host["success"], true);
+    assert_eq!(same_host["reason"], "same-host");
+    assert!(same_host.get("anchorHost").is_none());
+    let unlisted = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "unlisted1.parity.invalid",
+        "dependencyHost": "dep2.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(unlisted["error"], "Anchor host is not locally whitelisted");
+    let protected = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "login.microsoftonline.com",
+        "requestType": "script"
+    }));
+    assert_eq!(
+        protected["error"],
+        "Protected hosts are not accepted as runtime dependencies"
+    );
+    let blocked = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "blocked9.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(
+        blocked["error"],
+        "Blocked hosts are not accepted as runtime dependencies"
+    );
+    let already = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "depwhitelisted.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(already["reason"], "dependency-already-whitelisted");
+    assert_eq!(already["ready"], true);
+    let overlay_ready = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "overlaydep.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(
+        overlay_ready["reason"],
+        "runtime-dependency-overlay-present"
+    );
+    assert_eq!(overlay_ready["ready"], true);
+    let overlay_pending = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "pendingdep.parity.invalid",
+        "requestType": "script"
+    }));
+    assert_eq!(overlay_pending["ready"], false);
+    assert_eq!(overlay_pending["runtimeDependencyState"], "pending");
+    let sensitive = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "dep3.parity.invalid",
+        "requestType": "script",
+        "url": "https://example.invalid/"
+    }));
+    assert_eq!(sensitive["error"], "Sensitive fields are not accepted");
+    let main_frame = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "dep4.parity.invalid",
+        "requestType": "main_frame"
+    }));
+    assert_eq!(
+        main_frame["error"],
+        "main_frame dependencies are not supported"
+    );
+    let bad_mode = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "dep5.parity.invalid",
+        "requestType": "script",
+        "mode": "weird"
+    }));
+    assert_eq!(bad_mode["error"], "Unsupported runtime dependency mode");
+
+    let enqueue_ready = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "overlaydep.parity.invalid",
+        "requestType": "script",
+        "mode": "enqueue"
+    }));
+    assert_eq!(enqueue_ready["queued"], false);
+    assert_eq!(enqueue_ready["ready"], true);
+    assert_eq!(enqueue_ready["mode"], "enqueue");
+    let enqueue_pending = host.send(&json!({
+        "action": "allow-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "newdep1.parity.invalid",
+        "requestType": "script",
+        "mode": "enqueue"
+    }));
+    assert_eq!(enqueue_pending["queued"], true);
+    assert_eq!(enqueue_pending["ready"], false);
+    assert_eq!(enqueue_pending["workerTriggered"], false);
+    assert!(Path::new(enqueue_pending["requestPath"].as_str().unwrap()).is_file());
+    let batch = host.send(&json!({
+        "action": "allow-local-runtime-dependency-batch",
+        "mode": "enqueue",
+        "entries": [
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"anchor1.parity.invalid","requestType":"script"},
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"depwhitelisted.parity.invalid","requestType":"script"},
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"blocked9.parity.invalid","requestType":"script"},
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"newdep2.parity.invalid","requestType":"script"}
+        ]
+    }));
+    assert_eq!(batch["success"], false);
+    assert_eq!(batch["queuedCount"], 1);
+    assert_eq!(batch["mode"], "enqueue");
+    assert_eq!(batch["workerTriggered"], false);
+    let batch_results = batch["results"].as_array().unwrap();
+    assert_eq!(batch_results.len(), 4);
+    assert_eq!(batch_results[0]["reason"], "same-host");
+    assert_eq!(batch_results[1]["reason"], "dependency-already-whitelisted");
+    assert_eq!(batch_results[2]["success"], false);
+    assert_eq!(batch_results[3]["queued"], true);
+    assert_eq!(batch_results[3]["workerTriggered"], false);
+    let empty_batch = host.send(&json!({
+        "action": "allow-local-runtime-dependency-batch",
+        "entries": []
+    }));
+    assert_eq!(
+        empty_batch["error"],
+        "Invalid runtime dependency batch payload"
+    );
+    assert_eq!(empty_batch["results"], json!([]));
+
+    let single_ready = host.send(&json!({
+        "action": "check-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "overlaydep.parity.invalid"
+    }));
+    assert_eq!(single_ready["ready"], true);
+    assert_eq!(single_ready["expiresAt"], "2099-01-01T00:00:00.0000000Z");
+    let single_pending = host.send(&json!({
+        "action": "check-local-runtime-dependency",
+        "anchorHost": "anchor1.parity.invalid",
+        "dependencyHost": "pendingdep.parity.invalid"
+    }));
+    assert_eq!(single_pending["ready"], false);
+    let batch_check = host.send(&json!({
+        "action": "check-local-runtime-dependency",
+        "entries": [
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"overlaydep.parity.invalid"},
+            {"anchorHost":"anchor1.parity.invalid","dependencyHost":"pendingdep.parity.invalid"},
+            {"anchorHost":"bad host","dependencyHost":"x"}
+        ]
+    }));
+    assert_eq!(batch_check["success"], false);
+    assert_eq!(batch_check["count"], 3);
+    assert_eq!(
+        batch_check["results"][2]["error"],
+        "Invalid runtime dependency payload"
+    );
+
+    let diagnostics = host.send(&json!({
+        "action": "report-extension-diagnostics",
+        "events": [
+            {"ts": 1791000000000_i64, "kind": "transport", "tabId": 7, "type": "script", "anchorHost": "anchor1.parity.invalid", "dependencyHost": "overlaydep.parity.invalid", "outcome": "released", "ms": 12.3456, "committed": true},
+            {"ts": 1791000000001_i64, "kind": "reload-decision", "reason": "reloaded", "url": "https://example.invalid/private"},
+            {"ts": 1791000000002_i64, "kind": "unknown-field", "secretField": "should-drop"},
+            {"ts": 1791000000003_i64, "kind": "k".repeat(200)}
+        ]
+    }));
+    assert_eq!(diagnostics["written"], 4);
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(log.contains("stage=extension-diagnostic "));
+    assert!(!log.contains("example.invalid"));
+    assert!(!log.contains("should-drop"));
+    assert!(log.contains("stage=extension-diagnostic-batch first=true received=4"));
+
+    for expected_count in [1, 2, 3] {
+        let message = if expected_count == 3 {
+            json!({"action": "record-browser-activity", "url": "https://example.invalid/private"})
+        } else {
+            json!({"action": "record-browser-activity"})
+        };
+        let activity = host.send(&message);
+        assert_eq!(activity["success"], true);
+        assert_eq!(activity["activityCount"], expected_count);
+        assert!(activity.get("url").is_none());
+    }
+    let stored_activity = fs::read_to_string(fixture.root.join("browser-activity.json")).unwrap();
+    assert!(!stored_activity.contains("example.invalid"));
+    let parsed_activity: Value = serde_json::from_str(&stored_activity).unwrap();
+    let mut keys: Vec<&String> = parsed_activity.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["activityCount", "lastActivityAt"]);
+
+    let unknown = host.send(&json!({"action": "not-a-real-action"}));
+    assert_eq!(unknown["success"], false);
+    assert_eq!(unknown["error"], "Unknown action: not-a-real-action");
+    assert!(unknown.get("action").is_none());
+
+    let invalid_recovery = host.send(&json!({
+        "action": "recover-captive-portal-navigation",
+        "operation": "open"
+    }));
+    assert_eq!(invalid_recovery["state"], "InvalidHost");
+    assert_eq!(invalid_recovery["success"], false);
+    let recent_recovery = host.send(&json!({
+        "action": "recover-captive-portal-navigation",
+        "operation": "open",
+        "triggerHost": "portal.parity.invalid"
+    }));
+    assert_eq!(recent_recovery["success"], true);
+    assert_eq!(recent_recovery["state"], "RecentSuccess");
+    assert_eq!(recent_recovery["recentSuccessSource"], "active-marker");
+
+    // Rewrite the active marker right before a repeated recent-success check to
+    // keep the 30s freshness window deterministic.
+    write_text(
+        &fixture.data.join("captive-portal-active.json"),
+        &fs::read_to_string(fixture.data.join("captive-portal-active.json")).unwrap(),
+    );
+    let recent_again = host.send(&json!({
+        "action": "recover-captive-portal-navigation",
+        "operation": "open",
+        "triggerHost": "portal.parity.invalid"
+    }));
+    assert_eq!(recent_again["state"], "RecentSuccess");
+
+    let log_after = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(log_after.contains("Native host initialization completed pid="));
+    assert!(log_after.contains("stage=startup-profile"));
+    assert!(!log_after.contains("token=tok12345678"));
+    assert!(!log_after.contains("/w/tok12345678/"));
+
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn loopback_and_local_content_rule_fixtures_match_contract() {
+    let fixture = build_fixture("loopback", true, true);
+    let mut host = HostProcess::spawn(&fixture);
+    let loopback_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/contracts/loopback-hosts.json");
+    let loopback_cases: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(loopback_path).unwrap()).unwrap();
+    let domains: Vec<String> = loopback_cases
+        .iter()
+        .filter_map(|case| {
+            let host = case["host"].as_str()?;
+            if host.starts_with('[') {
+                None
+            } else {
+                Some(host.to_string())
+            }
+        })
+        .collect();
+    let response = host.send(&json!({"action": "check", "domains": domains}));
+    let results = response["results"].as_array().unwrap();
+    let mut result_index = 0usize;
+    for case in &loopback_cases {
+        let host_name = case["host"].as_str().unwrap();
+        if host_name.starts_with('[') {
+            continue;
+        }
+        let result = &results[result_index];
+        result_index += 1;
+        if case["loopback"].as_bool().unwrap() {
+            assert_eq!(result["policy_decision"], "allowed", "{}", host_name);
+            assert_eq!(result["policy_reason"], "loopback", "{}", host_name);
+        } else {
+            assert_eq!(result["policy_decision"], "blocked", "{}", host_name);
+            assert_eq!(result["policy_reason"], "default-deny", "{}", host_name);
+        }
+    }
+    let local_content = host.send(&json!({"action": "get-local-content-policy"}));
+    assert_eq!(local_content["policy_decision"], "allowed");
+    assert_eq!(local_content["policy_reason"], "local-content");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn malformed_json_recovers_but_framing_errors_close_with_literal_log_reason() {
+    let fixture = build_fixture("errors", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+    let bad = b"{\"action\":\"ping\"";
+    let mut malformed = Vec::new();
+    malformed.extend_from_slice(&(bad.len() as u32).to_le_bytes());
+    malformed.extend_from_slice(bad);
+    host.send_raw(&malformed);
+    let error = host.read_frame().unwrap();
+    assert_eq!(error["success"], false);
+    assert!(!error["error"].as_str().unwrap().is_empty());
+    let pong = host.send(&json!({"action": "ping"}));
+    assert_eq!(pong["success"], true);
+    assert_eq!(pong["message"], "pong");
+
+    host.send_raw(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    assert!(host.read_frame().is_none());
+    assert_eq!(host.close_and_wait(), Some(0));
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(
+        log.contains("Native host stdin read stopped: reason=invalid-frame-length header=ffffffff")
+    );
+
+    let fixture = build_fixture("truncated", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+    host.send_raw(&64i32.to_le_bytes());
+    host.send_raw(b"{\"action\":");
+    host.close_stdin();
+    assert!(host.read_frame().is_none());
+    assert_eq!(host.close_and_wait(), Some(0));
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(log.contains("Native host stdin read stopped: reason=payload-eof"));
+
+    let fixture = build_fixture("oversized", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+    host.send_raw(&(2_000_000i32).to_le_bytes());
+    host.send_raw(b"{\"action\":\"ping\"}");
+    assert!(host.read_frame().is_none());
+    assert_eq!(host.close_and_wait(), Some(0));
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(log.contains("Native host stdin read stopped: reason=invalid-frame-length header="));
+
+    let fixture = build_fixture("clean-eof", false, false);
+    let host = HostProcess::spawn(&fixture);
+    assert_eq!(host.close_and_wait(), Some(0));
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(log.contains("Native host stdin read stopped: reason=stdin-eof"));
+}
+
+#[test]
+fn overlay_cli_round_trip_matches_linux_contract() {
+    let fixture = build_fixture("overlay-cli", false, false);
+    let overlay = fixture.root.join("overlay.json");
+    let requests = fixture.root.join("requests.jsonl");
+    write_text(
+        &requests,
+        "{\"anchorHost\":\"anchor1.parity.invalid\",\"dependencyHost\":\"cdn.parity.invalid\",\"requestType\":\"fetch\"}\n",
+    );
+    let exe = env!("CARGO_BIN_EXE_openpath-native-host");
+    let output = Command::new(exe)
+        .args([
+            "update",
+            "--overlay",
+            overlay.to_str().unwrap(),
+            "--requests",
+            requests.to_str().unwrap(),
+            "--whitelist",
+            "anchor1.parity.invalid",
+            "--protected-hosts",
+            "github.com",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("processed=1"));
+    assert!(stdout.contains("changed=true"));
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&overlay).unwrap()).unwrap();
+    assert_eq!(doc["generation"], 1);
+    assert_eq!(doc["appliedGeneration"], 0);
+    assert_eq!(doc["entries"][0]["generation"], 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&overlay).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+    }
+    let mark = Command::new(exe)
+        .args(["mark-applied", "--overlay", overlay.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(mark.status.success());
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&overlay).unwrap()).unwrap();
+    assert_eq!(doc["appliedGeneration"], 1);
+    let domains = Command::new(exe)
+        .args([
+            "domains",
+            "--overlay",
+            overlay.to_str().unwrap(),
+            "--prune",
+            "true",
+            "--whitelist",
+            "anchor1.parity.invalid",
+        ])
+        .output()
+        .unwrap();
+    assert!(domains.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&domains.stdout).trim(),
+        "cdn.parity.invalid"
+    );
+}
+
+proptest! {
+    #[test]
+    fn frame_reader_never_panics_on_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
+        let _ = parse_frames_for_test(&bytes);
+    }
+
+    #[test]
+    fn corrupt_json_frame_does_not_close_session(
+        corrupt in proptest::collection::vec(any::<u8>(), 1..200),
+        action in "[a-z-]{1,20}"
+    ) {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&(corrupt.len() as u32).to_le_bytes());
+        stream.extend_from_slice(&corrupt);
+        stream.extend_from_slice(&encode_frame(&json!({"action": action})).unwrap());
+        let messages = parse_frames_for_test(&stream);
+        // A corrupt frame is either ignored or rejected, but a subsequent valid
+        // frame must still be parsed unless the corrupt payload happened to be
+        // a valid JSON frame with the same length.
+        if !corrupt.is_empty() {
+            let parsed_as_json = std::str::from_utf8(&corrupt)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .is_some();
+            if !parsed_as_json {
+                prop_assert!(messages.iter().any(|value| value["action"] == action));
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_or_zero_length_headers_close_without_messages(length in prop_oneof![
+        Just(0i32),
+        Just(-1i32),
+        Just(i32::MIN),
+        1_048_577i32..=i32::MAX,
+    ]) {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&length.to_le_bytes());
+        stream.extend_from_slice(b"{\"action\":\"ping\"}");
+        let messages = parse_frames_for_test(&stream);
+        prop_assert!(messages.is_empty());
+    }
+}
