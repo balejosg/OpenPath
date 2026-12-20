@@ -1251,7 +1251,7 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         # signed candidate bypasses the backoff because no compilation is
         # involved. Phase 8b: the delay depends on the cause (health failures
         # grow 5 -> 15 -> 60 minutes; everything else keeps one hour).
-        if (-not $Force -and -not $signedUsable -and -not $rustUsable -and (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf)) {
+        if (-not $Force -and -not $signedUsable -and (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf)) {
             $previousFailure = $null
             try { $previousFailure = Get-Content -LiteralPath $diagnosticsPath -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $previousFailure = $null }
             if ($previousFailure -and ($failedDiagnosticStatuses -contains [string]$previousFailure.status)) {
@@ -1339,6 +1339,7 @@ function Build-OpenPathFirefoxNativeHostExecutable {
         if ($rustUsable) {
             # Unified Rust prebuilt host: same atomic swap and framed ping
             # health check as the signed channel; csc.exe is never involved.
+            $result.HostSource = 'rust-prebuilt'
             $temporaryExecutable = "$executablePath.$([guid]::NewGuid().ToString('N')).tmp"
             try {
                 Copy-Item -LiteralPath $rustCandidate.ExecutablePath -Destination $temporaryExecutable -Force

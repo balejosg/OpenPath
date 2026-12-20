@@ -342,6 +342,86 @@ Describe 'Prebuilt native host (Rust cutover)' {
             $third.HostSource | Should -Be 'rust-prebuilt'
             $third.SourceSha256 | Should -Be ('c' * 64)
         }
+
+        It 'Backs off rust-prebuilt health failures and skips the health ping while the window is active' {
+            $first = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:UnhealthyProcess
+            $first.Status | Should -Be 'Fallback'
+            $first.Error | Should -Be 'health-check-timeout'
+            $callsAfterFirst = $script:PingTracker.Calls
+            $callsAfterFirst | Should -BeGreaterThan 0
+            $diagnostics = Get-Content -LiteralPath $script:DiagnosticsPath -Raw | ConvertFrom-Json
+            $diagnostics.status | Should -Be 'HealthCheckFailed'
+            $diagnostics.hostSource | Should -Be 'rust-prebuilt'
+            $diagnostics.retryDelayMinutes | Should -Be 5
+            $attemptedAt = if ($diagnostics.attemptedAt -is [datetime]) {
+                ([datetime]$diagnostics.attemptedAt).ToUniversalTime()
+            }
+            else {
+                [datetime]::Parse([string]$diagnostics.attemptedAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+            }
+            $nextAttemptAt = if ($diagnostics.nextAttemptAt -is [datetime]) {
+                ([datetime]$diagnostics.nextAttemptAt).ToUniversalTime()
+            }
+            else {
+                [datetime]::Parse([string]$diagnostics.nextAttemptAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+            }
+            ($nextAttemptAt - $attemptedAt).TotalMinutes | Should -Be 5
+
+            $second = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:UnhealthyProcess
+            $second.Status | Should -Be 'Fallback'
+            $second.BackoffActive | Should -BeTrue
+            $second.Error | Should -Be 'native-host-health-backoff'
+            $script:PingTracker.Calls | Should -Be $callsAfterFirst
+        }
+
+        It 'Clears the rust-prebuilt health backoff when the prebuilt source hash changes' {
+            $first = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:UnhealthyProcess
+            $first.Status | Should -Be 'Fallback'
+            Write-TestOpenPathPrebuilt -PrebuiltRoot $script:PrebuiltRoot -ExecutableContent 'MZ-prebuilt-fixed' -SourceSha ('d' * 64) | Out-Null
+            $second = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:HealthyProcess
+            $second.Status | Should -Be 'Built'
+            $second.BackoffActive | Should -BeFalse
+            $second.HostSource | Should -Be 'rust-prebuilt'
+            $second.SourceSha256 | Should -Be ('d' * 64)
+        }
+
+        It 'Clears the rust-prebuilt health backoff on -Force' {
+            $first = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:UnhealthyProcess
+            $first.Status | Should -Be 'Fallback'
+            $second = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -Force -ProcessInvoker $script:HealthyProcess
+            $second.Status | Should -Be 'Built'
+            $second.BackoffActive | Should -BeFalse
+            $second.HostSource | Should -Be 'rust-prebuilt'
+        }
+
+        It 'Clears the rust-prebuilt health backoff when a valid signed prebuilt is available' {
+            $first = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -ProcessInvoker $script:UnhealthyProcess
+            $first.Status | Should -Be 'Fallback'
+            $signedRoot = Join-Path $script:Root 'native-host\signed'
+            New-Item -ItemType Directory -Path $signedRoot -Force | Out-Null
+            $signedExe = Join-Path $signedRoot 'OpenPath-NativeHost.exe'
+            [IO.File]::WriteAllText($signedExe, 'MZ-signed-prebuilt', [Text.UTF8Encoding]::new($false))
+            $signedSha = Get-TestOpenPathSha256 -Path $signedExe
+            @{ sourceSha256 = $script:SourceSha; executableSha256 = $signedSha } |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $signedRoot 'OpenPath-NativeHost.signing.json') -Encoding UTF8
+            $pin = [pscustomobject]@{ Subject = 'CN=SignPath Foundation'; Issuer = 'CN=SignPath Issuing CA'; Description = 'OpenPath native host' }
+            $signatureReader = {
+                param($path)
+                [pscustomobject]@{
+                    Status        = 'Valid'
+                    StatusMessage = 'ok'
+                    Subject       = 'CN=SignPath Foundation'
+                    Issuer        = 'CN=SignPath Issuing CA'
+                    Thumbprint    = 'ABCDEF'
+                    Timestamped   = $true
+                    Description   = 'OpenPath native host'
+                }
+            }
+            $second = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $script:NativeRoot -OpenPathRoot $script:Root -SignaturePin $pin -SignatureReader $signatureReader -ProcessInvoker $script:HealthyProcess
+            $second.Status | Should -Be 'Built'
+            $second.BackoffActive | Should -BeFalse
+            $second.HostSource | Should -Be 'signed-prebuilt'
+        }
     }
 
     Context 'Artifact catalog and offline staging' {
