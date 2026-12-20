@@ -764,6 +764,49 @@ void test('native host update-whitelist triggers the update script, waits for co
   assert.equal(noDomains.message, 'OpenPath update triggered');
 });
 
+void test('native host update-whitelist waits until localhost reaches the local whitelist', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-update-localhost-'));
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const updateScript = join(runtimeDir, 'openpath-update.sh');
+  const markerPath = join(runtimeDir, 'update-invocations.txt');
+  writeFileSync(
+    updateScript,
+    [
+      '#!/bin/sh',
+      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
+      '(sleep 0.2; printf "## WHITELIST\\nallowed.example\\nlocalhost\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      'exit 0',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+  chmodSync(updateScript, 0o755);
+  const env = {
+    ...baseEnv(runtimeDir),
+    OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
+    OPENPATH_NATIVE_HOST_UPDATE_LOCK: join(runtimeDir, 'update.lock'),
+    OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
+    OPENPATH_UPDATE_MARKER: markerPath,
+  };
+
+  const response = runNativeHostOnce(env, {
+    action: 'update-whitelist',
+    domains: ['localhost'],
+  }) as {
+    success?: boolean;
+    action?: string;
+    message?: string;
+    domains?: string[];
+    error?: string;
+  };
+  assert.equal(response.success, true);
+  assert.equal(response.action, 'update-whitelist');
+  assert.equal(response.message, 'OpenPath update wrote expected domains');
+  assert.deepEqual(response.domains, ['localhost']);
+  assert.match(readFileSync(join(runtimeDir, 'whitelist.txt'), 'utf8'), /^localhost$/m);
+  assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
+});
+
 void test('native host announces persistent transport capabilities and honours retirement switches', () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-capabilities-'));
   const env = baseEnv(runtimeDir);

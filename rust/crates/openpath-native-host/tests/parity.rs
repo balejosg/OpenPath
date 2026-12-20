@@ -169,8 +169,13 @@ impl HostProcess {
     }
 
     fn spawn_with_args(fixture: &Fixture, args: &[&str]) -> Self {
+        Self::spawn_with_env(fixture, args, &[])
+    }
+
+    fn spawn_with_env(fixture: &Fixture, args: &[&str], extra_env: &[(&str, &str)]) -> Self {
         let exe = env!("CARGO_BIN_EXE_openpath-native-host");
-        let mut child = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .args(args)
             .env("OPENPATH_NATIVE_ROOT", &fixture.native)
             .env(
@@ -178,7 +183,11 @@ impl HostProcess {
                 fixture.root.join("browser-activity.json"),
             )
             .env("OPENPATH_LOG_PATH", fixture.root.join("native-host.log"))
-            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1")
+            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1");
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -595,8 +604,8 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
 
 #[test]
 fn firefox_browser_launch_arguments_start_native_host() {
-    let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../firefox-extension/manifest.json");
+    let manifest_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../firefox-extension/manifest.json");
     let manifest: Value =
         serde_json::from_str(&fs::read_to_string(manifest_path).unwrap()).unwrap();
     let extension_id = manifest["browser_specific_settings"]["gecko"]["id"]
@@ -627,6 +636,29 @@ fn unknown_cli_flag_still_fails_closed() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn update_whitelist_accepts_localhost_rule_and_loopback_hosts() {
+    let fixture = build_fixture("update-localhost", true, false);
+    let mut host = HostProcess::spawn_with_env(
+        &fixture,
+        &[],
+        &[("OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS", "300")],
+    );
+    let localhost = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["localhost"]
+    }));
+    assert_eq!(localhost["success"], true);
+    assert_eq!(localhost["message"], "OpenPath update task triggered");
+    let loopback = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["127.0.0.1"]
+    }));
+    assert_eq!(loopback["success"], true);
+    assert_eq!(loopback["message"], "OpenPath update task triggered");
+    assert_eq!(host.close_and_wait(), Some(0));
 }
 
 #[test]

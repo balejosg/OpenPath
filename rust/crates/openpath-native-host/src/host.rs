@@ -30,7 +30,7 @@ use openpath_core::runtime_dependency::{
     RUNTIME_DEPENDENCY_BATCH_LIMIT, RUNTIME_DEPENDENCY_SOURCE,
 };
 use openpath_core::time_util::{current_unix_seconds, format_utc, parse_iso8601_utc};
-use openpath_core::whitelist::{section_hash, WhitelistSections};
+use openpath_core::whitelist::{has_loopback_rule, section_hash, WhitelistSections};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -721,10 +721,6 @@ impl Host {
         }
     }
 
-    fn runtime_whitelist_set(&self, sections: &WhitelistSections) -> Vec<String> {
-        openpath_core::domains::normalized_whitelist_set(&sections.whitelist)
-    }
-
     fn write_queue_request(
         &self,
         anchor_host: &str,
@@ -833,10 +829,25 @@ impl Host {
         let Some((sections, _)) = read_whitelist_sections(&self.paths.whitelist_path) else {
             return false;
         };
-        let set = self.runtime_whitelist_set(&sections);
-        domains
+        let entries: Vec<String> = sections
+            .whitelist
             .iter()
-            .all(|domain| openpath_core::domains::whitelist_set_covers(domain, &set))
+            .map(|entry| entry.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        let loopback_allowed = has_loopback_rule(&sections.whitelist);
+        domains.iter().all(|raw| {
+            let domain = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+            if domain.is_empty() {
+                return false;
+            }
+            if loopback_allowed && is_loopback_host(&domain) {
+                return true;
+            }
+            entries
+                .iter()
+                .any(|entry| entry == &domain || domain.ends_with(&format!(".{entry}")))
+        })
     }
 
     fn runtime_dependency_ready(&self, request_path: &str, domains: &[String]) -> bool {
