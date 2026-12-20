@@ -287,7 +287,7 @@ function Copy-OpenPathInstallerRuntime {
         Copy-Item -Path (Join-Path $nativeHostSourceDir '*') -Destination $installedNativeHostDir -Recurse -Force -ErrorAction Stop
         Write-InstallerVerbose "  Native host artifacts staged in $installedNativeHostDir"
     }
-    elseif ($RequireCompleteStaging -and -not (Test-Path (Join-Path $installedNativeHostDir 'prebuilt\OpenPath-NativeHost.exe'))) {
+    if ($RequireCompleteStaging -and -not (Test-Path (Join-Path $installedNativeHostDir 'prebuilt\OpenPath-NativeHost.exe'))) {
         throw 'Offline installs require the prebuilt Rust native host (native-host\prebuilt\OpenPath-NativeHost.exe missing)'
     }
 

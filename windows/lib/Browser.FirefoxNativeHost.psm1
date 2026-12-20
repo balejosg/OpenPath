@@ -518,6 +518,22 @@ function Get-OpenPathFirefoxNativeHostCompiledHealth {
         }
         catch { $health.CompiledHealthy = $false }
     }
+    if ($health.CompiledHealthy -and $health.HostSource -eq 'rust-prebuilt') {
+        $prebuiltRoot = Join-Path (Join-Path $OpenPathRoot 'native-host') 'prebuilt'
+        $prebuiltMetadataPath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.prebuilt.json'
+        if (Test-Path -LiteralPath $prebuiltMetadataPath -PathType Leaf) {
+            try {
+                $prebuiltMetadata = Get-Content -LiteralPath $prebuiltMetadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                $schemaValid = $prebuiltMetadata.PSObject.Properties['schemaVersion'] -and ([int]$prebuiltMetadata.schemaVersion -eq 1)
+                $prebuiltSource = if ($prebuiltMetadata.PSObject.Properties['sourceSha256']) { ([string]$prebuiltMetadata.sourceSha256).Trim().ToLowerInvariant() } else { '' }
+                $manifestSource = if ($buildManifest.PSObject.Properties['sourceSha256']) { ([string]$buildManifest.sourceSha256).Trim().ToLowerInvariant() } else { '' }
+                if ($schemaValid -and $prebuiltSource -and $manifestSource -and $prebuiltSource -ne $manifestSource) {
+                    $health.CompiledHealthy = $false
+                }
+            }
+            catch { }
+        }
+    }
     if (-not $boundaryActive) { return [pscustomobject]$health }
     if ($health.UsesCompiledHost -and $health.CompiledHealthy) { return [pscustomobject]$health }
     $status = if ($diagnostics) { [string]$diagnostics.status } else { '' }

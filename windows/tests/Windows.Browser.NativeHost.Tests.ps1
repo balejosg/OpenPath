@@ -3358,6 +3358,75 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         $health.ReasonCode | Should -Be ""
     }
 
+    It "Marks a healthy rust-prebuilt install unhealthy when a newer valid prebuilt is staged" {
+        $exePath = Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.exe"
+        Set-Content -LiteralPath $exePath -Value "MZ-fake" -Encoding ASCII
+        [ordered]@{
+            healthStatus     = "healthy"
+            hostSource       = "rust-prebuilt"
+            executableSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            sourceSha256     = ("1" * 64)
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.manifest.json") -Encoding UTF8
+        [ordered]@{ path = $exePath } | ConvertTo-Json | Set-Content -LiteralPath $script:NativeHealthManifest -Encoding UTF8
+        $prebuiltRoot = Join-Path (Join-Path $script:NativeHealthRoot "native-host") "prebuilt"
+        New-Item -ItemType Directory -Path $prebuiltRoot -Force | Out-Null
+        [ordered]@{
+            schemaVersion    = 1
+            sourceSha256     = ("2" * 64)
+            executableSha256 = ("3" * 64)
+            version          = "9.9.9"
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $prebuiltRoot "OpenPath-NativeHost.prebuilt.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.CompiledHealthy | Should -BeFalse
+        $health.ReasonCode | Should -Be "native_host_compiled_unavailable"
+    }
+
+    It "Keeps a healthy rust-prebuilt install healthy when the staged prebuilt source matches" {
+        $exePath = Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.exe"
+        Set-Content -LiteralPath $exePath -Value "MZ-fake" -Encoding ASCII
+        [ordered]@{
+            healthStatus     = "healthy"
+            hostSource       = "rust-prebuilt"
+            executableSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            sourceSha256     = ("1" * 64)
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.manifest.json") -Encoding UTF8
+        [ordered]@{ path = $exePath } | ConvertTo-Json | Set-Content -LiteralPath $script:NativeHealthManifest -Encoding UTF8
+        $prebuiltRoot = Join-Path (Join-Path $script:NativeHealthRoot "native-host") "prebuilt"
+        New-Item -ItemType Directory -Path $prebuiltRoot -Force | Out-Null
+        [ordered]@{
+            schemaVersion    = 1
+            sourceSha256     = ("1" * 64)
+            executableSha256 = ("3" * 64)
+            version          = "9.9.9"
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $prebuiltRoot "OpenPath-NativeHost.prebuilt.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.CompiledHealthy | Should -BeTrue
+        $health.ReasonCode | Should -Be ""
+    }
+
+    It "Does not invalidate a healthy signed-prebuilt install for a newer staged rust prebuilt" {
+        $exePath = Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.exe"
+        Set-Content -LiteralPath $exePath -Value "MZ-fake" -Encoding ASCII
+        [ordered]@{
+            healthStatus     = "healthy"
+            hostSource       = "signed-prebuilt"
+            executableSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            sourceSha256     = ("1" * 64)
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.manifest.json") -Encoding UTF8
+        [ordered]@{ path = $exePath } | ConvertTo-Json | Set-Content -LiteralPath $script:NativeHealthManifest -Encoding UTF8
+        $prebuiltRoot = Join-Path (Join-Path $script:NativeHealthRoot "native-host") "prebuilt"
+        New-Item -ItemType Directory -Path $prebuiltRoot -Force | Out-Null
+        [ordered]@{
+            schemaVersion    = 1
+            sourceSha256     = ("2" * 64)
+            executableSha256 = ("3" * 64)
+            version          = "9.9.9"
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $prebuiltRoot "OpenPath-NativeHost.prebuilt.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.CompiledHealthy | Should -BeTrue
+        $health.ReasonCode | Should -Be ""
+    }
+
     It "Names the compile failure and the health-ping failure from the diagnostics" {
         [ordered]@{ status = "CompilationFailed"; error = "error CS0000" } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.build.json") -Encoding UTF8
         $compileHealth = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
@@ -3459,6 +3528,18 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
             ($ensureEnd -gt $ensureStart) | Should -BeTrue
             $ensureBody = $moduleText.Substring($ensureStart, $ensureEnd - $ensureStart)
             $ensureBody | Should -Match 'Invoke-OpenPathFirefoxNativeHostEnsureWithLock'
+        }
+    }
+
+    Context "Installer native host staging guard" {
+        It "Requires the prebuilt Rust native host after copying even when the staging directory exists" {
+            $stagingPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "install") "Installer.Staging.ps1"
+            $content = Get-Content -LiteralPath $stagingPath -Raw
+            $content | Should -Not -Match 'elseif \(\$RequireCompleteStaging -and -not \(Test-Path \(Join-Path \$installedNativeHostDir ''prebuilt\\OpenPath-NativeHost\.exe''\)\)\)'
+            $copyIndex = $content.IndexOf("Copy-Item -Path (Join-Path `$nativeHostSourceDir '*'")
+            $guardIndex = $content.IndexOf("if (`$RequireCompleteStaging -and -not (Test-Path (Join-Path `$installedNativeHostDir 'prebuilt\OpenPath-NativeHost.exe')))")
+            $copyIndex | Should -BeGreaterThan -1
+            $guardIndex | Should -BeGreaterThan $copyIndex
         }
     }
 
