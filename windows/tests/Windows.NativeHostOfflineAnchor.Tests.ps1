@@ -1,0 +1,261 @@
+# Offline-installed PCs keep payload-manifest.json as the native-host trust
+# anchor. Verified agent self-updates replace native-host\prebuilt\* but used to
+# leave that anchor stale, so the newer prebuilt was rejected forever.
+
+Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+
+Describe 'Native host payload anchor after verified self-update' {
+    BeforeAll {
+        function Get-TestOpenPathSha256 {
+            param([Parameter(Mandatory = $true)][string]$Path)
+            $stream = [System.IO.File]::OpenRead($Path)
+            $algorithm = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $digest = $algorithm.ComputeHash($stream)
+                return ([System.BitConverter]::ToString($digest).Replace('-', '')).ToLowerInvariant()
+            }
+            finally {
+                $algorithm.Dispose()
+                $stream.Dispose()
+            }
+        }
+
+        function Write-TestPrebuilt {
+            param(
+                [Parameter(Mandatory = $true)][string]$Root,
+                [string]$ExecutableContent = 'MZ-rust-prebuilt-v2',
+                [string]$SourceSha = ('b' * 64),
+                [string]$Version = '2.0.0'
+            )
+            $prebuiltRoot = Join-Path $Root 'native-host\prebuilt'
+            New-Item -ItemType Directory -Path $prebuiltRoot -Force | Out-Null
+            $executablePath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.exe'
+            $metadataPath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.prebuilt.json'
+            [IO.File]::WriteAllText($executablePath, $ExecutableContent, [Text.UTF8Encoding]::new($false))
+            $executableSha = Get-TestOpenPathSha256 -Path $executablePath
+            @{
+                schemaVersion    = 1
+                sourceSha256     = $SourceSha
+                executableSha256 = $executableSha
+                version          = $Version
+            } | ConvertTo-Json | Set-Content -LiteralPath $metadataPath -Encoding UTF8
+            return [pscustomobject]@{
+                PrebuiltRoot = $prebuiltRoot
+                ExecutablePath = $executablePath
+                MetadataPath = $metadataPath
+                ExecutableSha256 = $executableSha
+                MetadataSha256 = Get-TestOpenPathSha256 -Path $metadataPath
+                SourceSha256 = $SourceSha
+                Version = $Version
+            }
+        }
+
+        function New-TestUpdateJournal {
+            param([Parameter(Mandatory = $true)][object]$Prebuilt)
+            return [pscustomobject]@{
+                schemaVersion = 2
+                phase         = 'committed'
+                targetVersion = $Prebuilt.Version
+                targetBuild   = 'build-v2'
+                files         = @(
+                    [pscustomobject]@{
+                        relativePath   = 'native-host\prebuilt\OpenPath-NativeHost.exe'
+                        existedBefore  = $true
+                        previousSha256 = ('1' * 64)
+                        sha256         = $Prebuilt.ExecutableSha256
+                        unchanged      = $false
+                    },
+                    [pscustomobject]@{
+                        relativePath   = 'native-host\prebuilt\OpenPath-NativeHost.prebuilt.json'
+                        existedBefore  = $true
+                        previousSha256 = ('2' * 64)
+                        sha256         = $Prebuilt.MetadataSha256
+                        unchanged      = $false
+                    }
+                )
+            }
+        }
+
+        function New-TestRoot {
+            param([Parameter(Mandatory = $true)][string]$Label)
+            $root = Join-Path $TestDrive ("native-offline-anchor-$Label-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            return $root
+        }
+
+        function New-TestHealthyProcess {
+            $tracker = [pscustomobject]@{ Calls = 0 }
+            $process = {
+                param($executablePath, $timeoutSeconds)
+                $tracker.Calls = $tracker.Calls + 1
+                [pscustomobject]@{
+                    Healthy         = $true
+                    Version         = '9.9.9'
+                    ProtocolVersion = 2
+                    Capabilities    = @()
+                    ElapsedMs       = 5
+                    Error           = ''
+                }
+            }.GetNewClosure()
+            return [pscustomobject]@{ Process = $process; Tracker = $tracker }
+        }
+
+        $script:BuildModulePath = Join-Path $PSScriptRoot '..\lib\internal\NativeHost.Build.ps1'
+        $script:UpdateSourcePath = Join-Path $PSScriptRoot '..\lib\internal\Common.Update.ps1'
+        Import-Module (Join-Path $PSScriptRoot '..\lib\Common.psm1') -Force -Global
+        . $script:BuildModulePath
+    }
+
+    It 'Refreshes a pre-Rust offline payload manifest so the newer prebuilt is accepted (Case A)' {
+        $root = New-TestRoot -Label 'case-a'
+        $prebuilt = Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha ('a' * 64) -Version '2.0.0'
+        $payloadManifestPath = Join-Path $root 'payload-manifest.json'
+        [ordered]@{
+            schemaVersion          = 1
+            nativeHostSigned       = $false
+            nativeHostSourceSha256 = ('c' * 64)
+            payloads               = @(
+                [ordered]@{
+                    path   = 'payloads/acrylic/Acrylic-Portable.zip'
+                    sha256 = ('d' * 64)
+                    origin = 'pinned:acrylic'
+                }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $payloadManifestPath -Encoding UTF8
+
+        $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestUpdateJournal -Prebuilt $prebuilt)
+        $result.Updated | Should -BeTrue
+        $result.Reason | Should -Be 'native-host-anchor-refreshed'
+
+        $updated = Get-Content -LiteralPath $payloadManifestPath -Raw | ConvertFrom-Json
+        $updated.nativeHostPrebuilt | Should -BeTrue
+        $updated.nativeHostPrebuiltSourceSha256 | Should -Be ('a' * 64)
+        @($updated.payloads | Where-Object { $_.path -eq 'native-host/prebuilt/OpenPath-NativeHost.exe' }).Count | Should -Be 1
+        @($updated.payloads | Where-Object { $_.path -eq 'native-host/prebuilt/OpenPath-NativeHost.exe' })[0].sha256 | Should -Be $prebuilt.ExecutableSha256
+        @($updated.payloads | Where-Object { $_.path -eq 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json' }).Count | Should -Be 1
+        @($updated.payloads | Where-Object { $_.path -eq 'payloads/acrylic/Acrylic-Portable.zip' }).Count | Should -Be 1
+        @($updated.payloads | Where-Object { $_.path -eq 'payloads/acrylic/Acrylic-Portable.zip' })[0].sha256 | Should -Be ('d' * 64)
+
+        $nativeRoot = Join-Path $root 'browser-extension\firefox\native'
+        New-Item -ItemType Directory -Path $nativeRoot -Force | Out-Null
+        $healthy = New-TestHealthyProcess
+        $build = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $nativeRoot -OpenPathRoot $root -ProcessInvoker $healthy.Process
+        $build.Status | Should -Be 'Built'
+        $build.HostSource | Should -Be 'rust-prebuilt'
+        $build.Error | Should -Be ''
+        $manifest = Get-Content -LiteralPath (Join-Path $nativeRoot 'OpenPath-NativeHost.manifest.json') -Raw | ConvertFrom-Json
+        $manifest.prebuiltVersion | Should -Be '2.0.0'
+        $manifest.anchorSource | Should -Be 'payload-manifest'
+    }
+
+    It 'Refreshes a Rust-era v1 anchor after self-update to v2 and keeps health green (Case B)' {
+        $root = New-TestRoot -Label 'case-b'
+        $v1 = Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v1' -SourceSha ('1' * 64) -Version '1.0.0'
+        $payloadManifestPath = Join-Path $root 'payload-manifest.json'
+        [ordered]@{
+            schemaVersion                    = 1
+            nativeHostPrebuilt               = $true
+            nativeHostPrebuiltSourceSha256   = $v1.SourceSha256
+            nativeHostPrebuiltExecutableSha256 = $v1.ExecutableSha256
+            nativeHostPrebuiltVersion        = $v1.Version
+            payloads                         = @(
+                [ordered]@{ path = 'native-host/prebuilt/OpenPath-NativeHost.exe'; sha256 = $v1.ExecutableSha256 },
+                [ordered]@{ path = 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'; sha256 = $v1.MetadataSha256 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $payloadManifestPath -Encoding UTF8
+
+        $v2 = Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha ('2' * 64) -Version '2.0.0'
+        $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestUpdateJournal -Prebuilt $v2)
+        $result.Updated | Should -BeTrue
+
+        $nativeRoot = Join-Path $root 'browser-extension\firefox\native'
+        New-Item -ItemType Directory -Path $nativeRoot -Force | Out-Null
+        $healthy = New-TestHealthyProcess
+        $build = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $nativeRoot -OpenPathRoot $root -ProcessInvoker $healthy.Process
+        $build.Status | Should -Be 'Built'
+        $build.HostSource | Should -Be 'rust-prebuilt'
+        $manifest = Get-Content -LiteralPath (Join-Path $nativeRoot 'OpenPath-NativeHost.manifest.json') -Raw | ConvertFrom-Json
+        $manifest.prebuiltVersion | Should -Be '2.0.0'
+        $manifest.sourceSha256 | Should -Be ('2' * 64)
+
+        Import-Module (Join-Path $PSScriptRoot '..\lib\Browser.FirefoxNativeHost.psm1') -Force -Global
+        $registered = Join-Path $nativeRoot 'whitelist_native_host.json'
+        [ordered]@{ path = (Join-Path $nativeRoot 'OpenPath-NativeHost.exe') } |
+            ConvertTo-Json | Set-Content -LiteralPath $registered -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth `
+            -Config ([pscustomobject]@{ enableNonAdminAppControl = $true }) `
+            -NativeRoot $nativeRoot -OpenPathRoot $root -ManifestPath $registered
+        $health.UsesCompiledHost | Should -BeTrue
+        $health.CompiledHealthy | Should -BeTrue
+        $health.HostSource | Should -Be 'rust-prebuilt'
+        $health.ReasonCode | Should -Be ''
+    }
+
+    It 'Keeps the metadata anchor working for an online install without a payload manifest (Control C)' {
+        $root = New-TestRoot -Label 'control-c'
+        Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha ('3' * 64) -Version '2.0.0' | Out-Null
+        $nativeRoot = Join-Path $root 'browser-extension\firefox\native'
+        New-Item -ItemType Directory -Path $nativeRoot -Force | Out-Null
+        $healthy = New-TestHealthyProcess
+        $build = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $nativeRoot -OpenPathRoot $root -ProcessInvoker $healthy.Process
+        $build.Status | Should -Be 'Built'
+        $build.HostSource | Should -Be 'rust-prebuilt'
+        $manifest = Get-Content -LiteralPath (Join-Path $nativeRoot 'OpenPath-NativeHost.manifest.json') -Raw | ConvertFrom-Json
+        $manifest.anchorSource | Should -Be 'prebuilt-metadata'
+        $manifest.prebuiltVersion | Should -Be '2.0.0'
+    }
+
+    It 'Still rejects a prebuilt without a trusted anchor' {
+        $root = New-TestRoot -Label 'untrusted'
+        $prebuilt = Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha ('4' * 64) -Version '2.0.0'
+        [ordered]@{
+            schemaVersion    = 1
+            nativeHostSigned = $false
+            payloads         = @(
+                [ordered]@{ path = 'payloads/acrylic/Acrylic-Portable.zip'; sha256 = ('d' * 64) }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $root 'payload-manifest.json') -Encoding UTF8
+        $nativeRoot = Join-Path $root 'browser-extension\firefox\native'
+        New-Item -ItemType Directory -Path $nativeRoot -Force | Out-Null
+        $healthy = New-TestHealthyProcess
+        $build = Build-OpenPathFirefoxNativeHostExecutable -NativeRoot $nativeRoot -OpenPathRoot $root -ProcessInvoker $healthy.Process
+        $build.Status | Should -Be 'Fallback'
+        $build.Error | Should -Be 'rust-prebuilt-payload-anchor-missing'
+        $healthy.Tracker.Calls | Should -Be 0
+        (Test-Path -LiteralPath (Join-Path $nativeRoot 'OpenPath-NativeHost.exe')) | Should -BeFalse
+        $prebuilt.ExecutablePath | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Refuses to refresh the anchor when installed bytes do not match the verified update journal' {
+        $root = New-TestRoot -Label 'tampered'
+        $prebuilt = Write-TestPrebuilt -Root $root -ExecutableContent 'MZ-rust-v2' -SourceSha ('5' * 64) -Version '2.0.0'
+        $payloadManifestPath = Join-Path $root 'payload-manifest.json'
+        $originalManifest = [ordered]@{
+            schemaVersion          = 1
+            nativeHostPrebuilt     = $false
+            nativeHostSourceSha256 = ('c' * 64)
+            payloads               = @()
+        } | ConvertTo-Json -Depth 6
+        Set-Content -LiteralPath $payloadManifestPath -Value $originalManifest -Encoding UTF8
+        [IO.File]::WriteAllText($prebuilt.ExecutablePath, 'MZ-tampered-after-verification', [Text.UTF8Encoding]::new($false))
+
+        $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestUpdateJournal -Prebuilt $prebuilt)
+        $result.Updated | Should -BeFalse
+        $result.Reason | Should -Be 'native-host-installed-hash-mismatch'
+        (Get-Content -LiteralPath $payloadManifestPath -Raw).TrimEnd() | Should -Be $originalManifest.TrimEnd()
+    }
+
+    It 'Runs the anchor refresh after target hash verification during self-update finalization' {
+        $content = Get-Content -LiteralPath $script:UpdateSourcePath -Raw
+        $finalizationStart = $content.IndexOf('function Complete-OpenPathAgentUpdateFinalization')
+        $finalizationEnd = $content.IndexOf("`nfunction ", $finalizationStart + 1)
+        if ($finalizationEnd -lt 0) { $finalizationEnd = $content.Length }
+        $finalizationBody = $content.Substring($finalizationStart, $finalizationEnd - $finalizationStart)
+        $targetCheckIndex = $finalizationBody.IndexOf('Test-OpenPathAgentUpdateJournalTargetHashes')
+        $anchorIndex = $finalizationBody.IndexOf('Update-OpenPathNativeHostPayloadAnchor')
+        $configIndex = $finalizationBody.IndexOf("`$step = 'config'")
+        $targetCheckIndex | Should -BeGreaterThan 0
+        $anchorIndex | Should -BeGreaterThan $targetCheckIndex
+        $configIndex | Should -BeGreaterThan $anchorIndex
+    }
+}

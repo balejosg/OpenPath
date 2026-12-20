@@ -101,6 +101,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAgentUpdateNeeded',
     'Resolve-OpenPathAgentUpdatePostLockDecision',
     'Invoke-OpenPathAgentSelfUpdate',
+    'Update-OpenPathNativeHostPayloadAnchor',
     'Read-OpenPathAgentUpdateJournal',
     'Test-OpenPathAgentUpdateFinalizationRetryDue',
     'Read-OpenPathAgentUpdateRecoveryState',
