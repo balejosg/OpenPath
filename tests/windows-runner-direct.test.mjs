@@ -362,6 +362,23 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     );
   });
 
+  test('local overlay builds the Rust native host prebuilt on the Windows runner', () => {
+    const script = readText('scripts/run-windows-runner-direct.mjs');
+
+    assert.match(script, /windows\\\\native-host\\\\prebuilt/);
+    assert.match(script, /OpenPath-NativeHost\.prebuilt\.json/);
+    assert.match(
+      script,
+      /cargoPath build --manifest-path Cargo\.toml --locked --release --target x86_64-pc-windows-msvc -p openpath-native-host/
+    );
+    assert.match(script, /native-host-source-hash\.mjs/);
+    assert.match(script, /--field sourceSha256/);
+    assert.match(script, /Get-FileHash -LiteralPath \$prebuiltExe -Algorithm SHA256/);
+    assert.match(script, /schemaVersion = 1/);
+    assert.match(script, /sourceSha256 = \$sourceSha/);
+    assert.match(script, /executableSha256 = \$exeSha/);
+  });
+
   test('direct diagnostic resets the runner before invoking isolated Pester', () => {
     const script = readText('scripts/run-windows-runner-direct.mjs');
 
