@@ -79,7 +79,7 @@ test.describe('Visual Regression - Register Page', () => {
     await page.waitForLoadState('networkidle');
 
     // Navigate to register
-    await page.getByRole('button', { name: /Solicitar acceso|Request access/i }).click();
+    await page.getByRole('button', { name: /Crear cuenta|Create account/i }).click();
     await page.waitForTimeout(500);
 
     await expect(page).toHaveScreenshot('register-desktop.png', {
@@ -91,7 +91,7 @@ test.describe('Visual Regression - Register Page', () => {
   test('register page mobile @visual', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('./');
-    await page.getByRole('button', { name: /Solicitar acceso|Request access/i }).click();
+    await page.getByRole('button', { name: /Crear cuenta|Create account/i }).click();
     await page.waitForTimeout(500);
 
     await expect(page).toHaveScreenshot('register-mobile.png', {

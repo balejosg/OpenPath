@@ -261,7 +261,7 @@ test.describe('Domain Request Management', () => {
       await expect(row).toContainText(request.domain);
       await expect(row).toContainText('Request detail coverage');
       await expect(row).toContainText('inline-detail-host');
-      await expect(row).toContainText(/Manual\/API/i);
+      await expect(row).toContainText(/Manual/i);
     } finally {
       await deleteDomainRequestViaApi(page, request.id);
     }

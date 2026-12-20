@@ -166,7 +166,7 @@ test.describe('Registration Flow', () => {
     await page.waitForLoadState('networkidle');
 
     // Navigate to register - look for the register button
-    const registerLink = page.getByRole('button', { name: /Solicitar acceso|Request access/i });
+    const registerLink = page.getByRole('button', { name: /Crear cuenta|Create account/i });
     await registerLink.click();
 
     // Wait for register form - use heading to be specific

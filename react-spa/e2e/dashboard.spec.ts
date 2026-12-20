@@ -128,7 +128,7 @@ test.describe('Dashboard Navigation', () => {
     await groupsButton.click();
 
     // Should show groups content - use heading to be specific
-    await expect(page.getByRole('heading', { name: /^(Groups|Grupos)$/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(Groups|Grupos)$/i }).first()).toBeVisible();
   });
 
   test('should navigate to requests from sidebar @dashboard @navigation', async ({ page }) => {

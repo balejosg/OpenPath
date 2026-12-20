@@ -29,7 +29,7 @@ test.describe('React App Smoke Tests', () => {
     await page.waitForLoadState('networkidle');
 
     // Click "Regístrate" button (accessible name contains "registro")
-    const registerButton = page.getByRole('button', { name: /Solicitar acceso|Request access/i });
+    const registerButton = page.getByRole('button', { name: /Crear cuenta|Create account/i });
     await expect(registerButton).toBeVisible();
     await registerButton.click();
 

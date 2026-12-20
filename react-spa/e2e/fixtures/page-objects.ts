@@ -47,9 +47,9 @@ export class LoginPage {
     this.page = page;
     this.emailInput = page.locator('input[type="email"]');
     this.passwordInput = page.locator('input[type="password"]');
-    this.loginButton = page.getByRole('button', { name: /Entrar|Sign in/i });
+    this.loginButton = page.getByRole('button', { name: /Entrar|Iniciar sesión|Sign in/i });
     this.googleLoginButton = page.getByRole('button', { name: /Google/i });
-    this.registerLink = page.getByRole('button', { name: /Solicitar acceso|Request access/i });
+    this.registerLink = page.getByRole('button', { name: /Crear cuenta|Create account/i });
     this.errorMessage = page.getByText(
       /Credenciales inv[aá]lidas|Invalid credentials|error de conexi[oó]n|connection error/i
     );
@@ -220,7 +220,9 @@ export class GroupsPage {
   }
 
   async expectLoaded() {
-    await expect(this.page.getByRole('heading', { name: /^(Groups|Grupos)$/i })).toBeVisible();
+    await expect(
+      this.page.getByRole('heading', { name: /^(Groups|Grupos)$/i }).first()
+    ).toBeVisible();
   }
 
   async getGroupCount(): Promise<number> {
