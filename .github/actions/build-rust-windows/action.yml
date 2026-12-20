@@ -10,6 +10,19 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    - name: Cache Cargo registry, binaries and target
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/bin
+          ~/.cargo/registry
+          ~/.cargo/git
+          rust/target
+          ~/.cache/xwin
+        key: ${{ runner.os }}-cargo-windows-msvc-${{ hashFiles('rust/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-windows-msvc-
+
     - name: Ensure Rust toolchain and Windows target
       shell: bash
       run: |
@@ -21,22 +34,28 @@ runs:
           export PATH="$HOME/.cargo/bin:$PATH"
         fi
         rustup target add x86_64-pc-windows-msvc
-        if [ "$RUNNER_OS" = "Linux" ] && ! command -v cargo-xwin >/dev/null 2>&1; then
-          cargo install cargo-xwin --locked
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          missing_tools=""
+          for tool in clang-cl lld-link llvm-rc llvm-lib llvm-ar; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              missing_tools="1"
+            fi
+          done
+          if [ -n "$missing_tools" ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang lld llvm
+            for tool in clang clang-cl lld-link llvm-rc llvm-lib llvm-ar; do
+              found="$(find /usr/lib/llvm-*/bin -maxdepth 1 -name "$tool" 2>/dev/null | head -n1 || true)"
+              if [ -n "$found" ]; then
+                sudo ln -sf "$found" "/usr/local/bin/$tool"
+              fi
+            done
+          fi
+          if ! command -v cargo-xwin >/dev/null 2>&1; then
+            cargo install cargo-xwin --locked
+          fi
         fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-    - name: Cache Cargo registry and target
-      uses: actions/cache@v5
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          rust/target
-          ~/.cache/xwin
-        key: ${{ runner.os }}-cargo-windows-msvc-${{ hashFiles('rust/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-windows-msvc-
 
     - name: Build openpath-native-host (x86_64-pc-windows-msvc)
       shell: bash
