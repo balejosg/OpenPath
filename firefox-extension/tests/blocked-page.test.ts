@@ -10,12 +10,17 @@ class MockElement {
   hidden = false;
   readonly style: { display: string } = { display: '' };
   readonly classes = new Set<string>();
+  readonly scrollIntoViewCalls: (ScrollIntoViewOptions | undefined)[] = [];
   private readonly listeners = new Map<string, (() => void)[]>();
 
   constructor(
     private readonly onTextContentSet: ((value: string) => void) | null = null,
     private readonly onListenerAdded: ((event: string) => void) | null = null
   ) {}
+
+  scrollIntoView(options?: ScrollIntoViewOptions): void {
+    this.scrollIntoViewCalls.push(options);
+  }
 
   get textContent(): string {
     return this.currentTextContent;
@@ -348,6 +353,24 @@ void describe('blocked page entrypoint', () => {
         value: originalFetch,
       });
     }
+  });
+
+  void test('scrolls the request outcome into view when the student submits', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements } = installSubmitFixture({
+      submitPayload: { success: true, status: 'pending' },
+    });
+    const status = elements.get('request-status');
+    assert.ok(status);
+
+    main();
+    status.scrollIntoViewCalls.length = 0;
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => status.textContent.includes('remains pending'));
+
+    assert.ok(status.scrollIntoViewCalls.length > 0);
+    assert.deepEqual(status.scrollIntoViewCalls.at(-1), { block: 'nearest' });
   });
 
   void test('shows the loopback message and submits localhost while restoring the original host URL', async () => {

@@ -104,6 +104,9 @@ function setRequestStatus(text: string, type?: RequestStatusType): void {
   if (type) {
     el.classList.add(type);
   }
+  if (text.trim().length > 0) {
+    el.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function buildRecentRequestStatusKey(domain: string): string {

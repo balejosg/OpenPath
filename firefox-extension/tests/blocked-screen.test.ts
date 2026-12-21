@@ -21,7 +21,12 @@ class MockElement {
   textContent = '';
   value = '';
 
+  readonly scrollIntoViewCalls: (ScrollIntoViewOptions | undefined)[] = [];
   private readonly listeners = new Map<string, (() => unknown)[]>();
+
+  scrollIntoView(options?: ScrollIntoViewOptions): void {
+    this.scrollIntoViewCalls.push(options);
+  }
 
   readonly classList = {
     add: (...classes: string[]): void => {
