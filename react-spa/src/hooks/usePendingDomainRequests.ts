@@ -6,6 +6,13 @@ import { trpc } from '../lib/trpc';
 const EMPTY_REQUESTS: DomainRequest[] = [];
 const EMPTY_APP_REQUESTS: ClassroomAppRequest[] = [];
 
+export const PENDING_DOMAIN_REQUESTS_QUERY_KEY = [
+  'domain-requests',
+  'requests',
+  'pending',
+  'own',
+] as const;
+
 export const PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY = [
   'classroom-apps',
   'requests',
@@ -13,22 +20,22 @@ export const PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY = [
 ] as const;
 
 /**
- * Pending domain requests visible to the current user (server-scoped by group access).
+ * Pending domain requests for the current user's own groups (server-scoped).
  *
- * Shares its query key with the pending query in useDomainRequestsData, so approving,
- * rejecting or deleting a request (which invalidates ['domain-requests', 'requests'])
- * refreshes every consumer, including the header notification bell.
+ * Uses a suffix of ['domain-requests', 'requests'] so approving, rejecting or
+ * deleting a request still refreshes the bell, without colliding with the full
+ * pending query in useDomainRequestsData.
  */
 interface ClassroomAppRequestsApi {
   listAppRequests?: {
-    query: (input: { status: 'pending' }) => Promise<ClassroomAppRequest[]>;
+    query: (input: { status: 'pending'; scope: 'own' }) => Promise<ClassroomAppRequest[]>;
   };
 }
 
 function listPendingAppRequests(): Promise<ClassroomAppRequest[]> {
   const classrooms = (trpc as unknown as { classrooms?: ClassroomAppRequestsApi }).classrooms;
   if (classrooms?.listAppRequests?.query) {
-    return classrooms.listAppRequests.query({ status: 'pending' });
+    return classrooms.listAppRequests.query({ status: 'pending', scope: 'own' });
   }
   return Promise.resolve(EMPTY_APP_REQUESTS);
 }
@@ -45,8 +52,8 @@ export function usePendingDomainRequests(enabled: boolean): PendingDomainRequest
   const shouldPoll = import.meta.env.MODE !== 'test';
 
   const query = useQuery({
-    queryKey: ['domain-requests', 'requests', 'pending'],
-    queryFn: () => trpc.requests.list.query({ status: 'pending' }),
+    queryKey: PENDING_DOMAIN_REQUESTS_QUERY_KEY,
+    queryFn: () => trpc.requests.list.query({ status: 'pending', scope: 'own' }),
     enabled,
     refetchInterval: enabled && shouldPoll ? 30000 : false,
     refetchOnWindowFocus: enabled,

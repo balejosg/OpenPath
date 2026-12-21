@@ -12,7 +12,7 @@ const RUN_ID = Math.random().toString(36).slice(2, 8);
 const GROUP_ID = `rqbc-${RUN_ID}`;
 const OWNED_GROUP_ID = `rqown-${RUN_ID}`;
 const OWNER_USER_ID = `rqowner-${RUN_ID}`;
-const REQUEST_IDS = [`rqp-${RUN_ID}`, `rqa-${RUN_ID}`];
+const REQUEST_IDS = [`rqp-${RUN_ID}`, `rqa-${RUN_ID}`, `rqo-${RUN_ID}`];
 
 const adminUser: JWTPayload = {
   sub: 'request-query-admin',
@@ -61,6 +61,13 @@ void describe('request-query block cause', () => {
         groupId: GROUP_ID,
         status: 'approved',
       },
+      {
+        id: REQUEST_IDS[2] ?? '',
+        domain: 'owned.example.test',
+        requesterEmail: 'student@example.test',
+        groupId: OWNED_GROUP_ID,
+        status: 'pending',
+      },
     ]);
   });
 
@@ -85,6 +92,16 @@ void describe('request-query block cause', () => {
 
     assert.ok(approved);
     assert.equal(approved.blockCause, undefined);
+  });
+
+  void test('listRequests own scope only returns requests from groups owned by the admin', async () => {
+    const ownerAdmin: JWTPayload = { ...adminUser, sub: OWNER_USER_ID };
+    const listed = await requestQueryService.listRequests('pending', ownerAdmin, 'own');
+
+    assert.deepEqual(
+      listed.map((request) => request.id),
+      [REQUEST_IDS[2]]
+    );
   });
 
   void test('getRequest attaches blockCause to a pending request', async () => {

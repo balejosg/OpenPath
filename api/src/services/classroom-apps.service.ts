@@ -21,7 +21,9 @@ import {
 } from '@openpath/shared';
 
 import { db } from '../db/index.js';
+import * as auth from '../lib/auth.js';
 import * as classroomStorage from '../lib/classroom-storage.js';
+import * as groupsStorage from '../lib/groups-storage.js';
 import { logger } from '../lib/logger.js';
 import { notifyMachinesRefresh } from '../lib/rule-events.js';
 import type { AuthenticatedMachine } from '../lib/server-request-auth.js';
@@ -222,6 +224,24 @@ export async function listClassroomApprovedAppsForUser(
 export interface ListClassroomAppRequestsInput {
   classroomId?: string | undefined;
   status?: ClassroomAppRequestStatus | undefined;
+  scope?: 'own' | 'all' | undefined;
+}
+
+async function filterOwnClassroomsForAdmin(
+  user: ClassroomUser,
+  classrooms: Awaited<ReturnType<typeof listClassrooms>>
+): Promise<Awaited<ReturnType<typeof listClassrooms>>> {
+  if (!auth.isAdminToken(user)) return classrooms;
+
+  const groups = await groupsStorage.getAllGroups();
+  const ownedGroupIds = new Set(
+    groups.filter((group) => group.ownerUserId === user.sub).map((group) => group.id)
+  );
+  return classrooms.filter((classroom) =>
+    [classroom.currentGroupId, classroom.defaultGroupId, classroom.activeGroupId].some(
+      (groupId) => groupId !== null && ownedGroupIds.has(groupId)
+    )
+  );
 }
 
 export async function listClassroomAppRequestsForUser(
@@ -236,7 +256,10 @@ export async function listClassroomAppRequestsForUser(
     }
     classroomIds = [input.classroomId];
   } else {
-    const accessible = await listClassrooms(user);
+    let accessible = await listClassrooms(user);
+    if (input.scope === 'own') {
+      accessible = await filterOwnClassroomsForAdmin(user, accessible);
+    }
     classroomIds = accessible.map((classroom) => classroom.id);
   }
   if (classroomIds.length === 0) {

@@ -87,13 +87,20 @@ async function attachClassDurationAvailability(
 
 export async function listRequests(
   status: RequestStatus | null,
-  user: JWTPayload
+  user: JWTPayload,
+  scope?: 'own' | 'all'
 ): Promise<DomainRequest[]> {
   let requests = await storage.getAllRequests(status);
 
   const groups = auth.getApprovalGroups(user);
   if (groups !== 'all') {
     requests = requests.filter((request) => groups.includes(request.groupId));
+  } else if (scope === 'own') {
+    const ownedGroups = await groupsStorage.getAllGroups();
+    const ownedGroupIds = new Set(
+      ownedGroups.filter((group) => group.ownerUserId === user.sub).map((group) => group.id)
+    );
+    requests = requests.filter((request) => ownedGroupIds.has(request.groupId));
   }
 
   const withCauses = await attachBlockCauses(requests);

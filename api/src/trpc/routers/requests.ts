@@ -80,9 +80,14 @@ export const requestsRouter = router({
    * Protected endpoint.
    */
   list: protectedProcedure
-    .input(z.object({ status: RequestStatusSchema.optional() }))
+    .input(
+      z.object({
+        status: RequestStatusSchema.optional(),
+        scope: z.enum(['own', 'all']).optional(),
+      })
+    )
     .query(async ({ input, ctx }) => {
-      return await RequestService.listRequests(input.status ?? null, ctx.user);
+      return await RequestService.listRequests(input.status ?? null, ctx.user, input.scope);
     }),
 
   /**

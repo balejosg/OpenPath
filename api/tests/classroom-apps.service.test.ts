@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, mock, test } from 'node:test';
 import { eq } from 'drizzle-orm';
 
-import { db, classroomApprovedApps, classrooms } from '../src/db/index.js';
+import { db, classroomApprovedApps, classrooms, users, whitelistGroups } from '../src/db/index.js';
 import { createFixtureClassroom } from './fixtures.js';
 import { resetDb } from './test-utils.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
@@ -45,12 +45,13 @@ function makeAdmin(overrides: Partial<JWTPayload> = {}): JWTPayload {
 
 async function createClassroomWithMachines(
   prefix: string,
-  hostnames: string[] = ['pc01', 'pc02']
+  hostnames: string[] = ['pc01', 'pc02'],
+  groupId: string | null = GROUP_ID
 ): Promise<string> {
   const suffix = `${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`;
   const classroomId = await createFixtureClassroom({
     name: `${prefix}-${suffix}`,
-    groupId: GROUP_ID,
+    groupId,
   });
   for (const hostname of hostnames) {
     await classroomStorage.registerMachine({
@@ -212,5 +213,41 @@ void describe('classroom apps user service', () => {
     const approved = await listClassroomApprovedAppsForUser(makeUser(), classroomId);
     assert.ok(approved.ok);
     assert.deepEqual(approved.data, []);
+  });
+
+  void test('listAppRequests own scope only returns classrooms in groups owned by the admin', async () => {
+    const admin = makeAdmin();
+    await db.insert(users).values({
+      id: admin.sub,
+      email: admin.email,
+      name: admin.name,
+      passwordHash: 'hashed-password',
+      isActive: true,
+    });
+
+    const ownedGroupId = `classroom-apps-owned-${Date.now().toString()}`;
+    const otherGroupId = `classroom-apps-other-${Date.now().toString()}`;
+    const ownedClassroomId = await createClassroomWithMachines('apps-owned', [], ownedGroupId);
+    const otherClassroomId = await createClassroomWithMachines('apps-other', [], otherGroupId);
+    await db
+      .update(whitelistGroups)
+      .set({ ownerUserId: admin.sub })
+      .where(eq(whitelistGroups.id, ownedGroupId));
+    await submitRequest(ownedClassroomId);
+    await submitRequest(otherClassroomId);
+
+    const allListed = await listClassroomAppRequestsForUser(admin, { status: 'pending' });
+    assert.ok(allListed.ok);
+    assert.equal(allListed.data.length, 2);
+
+    const ownListed = await listClassroomAppRequestsForUser(admin, {
+      status: 'pending',
+      scope: 'own',
+    });
+    assert.ok(ownListed.ok);
+    assert.deepEqual(
+      ownListed.data.map((request) => request.classroomId),
+      [ownedClassroomId]
+    );
   });
 });

@@ -90,6 +90,7 @@ export const listApprovedAppsInputSchema = z.object({
 export const listAppRequestsInputSchema = z.object({
   classroomId: z.string().min(1).optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  scope: z.enum(['own', 'all']).optional(),
 });
 
 export const approveAppRequestInputSchema = z.object({
