@@ -1,0 +1,3708 @@
+{
+  "schemaVersion": 1,
+  "source": "Acrylic DNS Proxy on Windows through the real OpenPath PowerShell modules",
+  "description": "Golden DNS policy resolution vectors captured by querying Acrylic on 127.0.0.1:53 with local mock upstream servers.",
+  "documentedDifferences": [
+    {
+      "name": "unmatched-name-rcode",
+      "observed": "Acrylic answered NOERROR/NODATA (RCODE=0, ANCOUNT=0, AA=1) for non-blocked names outside its positive policy/affinity mask (unlisted domains, truncated whitelist entries, runtime-dependency subdomains, exact-only captive portal hosts and unlisted sslip.io names). Explicit blocked_subdomains returned NXDOMAIN.",
+      "affectedQueries": [
+        "protected-normal/runtime-dependency-subdomain-rejected",
+        "protected-normal/unlisted-domain",
+        "protected-normal/control-probe-local",
+        "protected-max-domains-500/five-hundred-first-truncated",
+        "protected-runtime-dependency-sslip/runtime-sslip-subdomain-rejected",
+        "protected-runtime-dependency-sslip/runtime-exact-normal-subdomain-rejected",
+        "protected-unlisted-sslip/unlisted-sslip-203-0-113-55-sslip-io-a",
+        "protected-unlisted-sslip/unlisted-sslip-203-0-113-55-sslip-io-aaaa",
+        "protected-unlisted-sslip/unlisted-sslip-203-0-113-55-sslip-io-https",
+        "protected-unlisted-sslip/unlisted-sslip-203-0-113-55-sslip-io-any",
+        "protected-unlisted-sslip/unlisted-sslip-sub-198-51-100-55-sslip-io-a",
+        "protected-unlisted-sslip/unlisted-sslip-sub-198-51-100-55-sslip-io-aaaa",
+        "protected-unlisted-sslip/unlisted-sslip-sub-198-51-100-55-sslip-io-https",
+        "protected-unlisted-sslip/unlisted-sslip-sub-198-51-100-55-sslip-io-any",
+        "protected-unlisted-sslip/unlisted-sslip-prefix",
+        "protected-split-dns-portal-upstreams/unlisted-domain-nxdomain",
+        "captive-portal-limited/allowed-host-subdomain-nxdomain",
+        "captive-portal-limited/ordinary-whitelist-suspended",
+        "captive-portal-limited/unlisted-domain-nxdomain",
+        "stale-failsafe-control-domains/old-whitelist-suspended",
+        "stale-failsafe-control-domains/unlisted-domain-nxdomain",
+        "stale-failsafe-control-domains/unlisted-sslip-nxdomain"
+      ],
+      "decision": "The Phase 2A forwarder returns NXDOMAIN (RCODE=3) for all locally denied names as specified in Section 2.2, including unlisted names, runtime-dependency subdomains, exact-only captive portal hosts and the local openpath-control.local probe."
+    },
+    {
+      "name": "sslip-io-any-forwarded",
+      "observed": "Acrylic forwarded ANY (QTYPE=255) queries for synthesized sslip.io names to the configured upstream and returned its A answer (AA=0) instead of synthesizing the embedded IPv4 address.",
+      "affectedQueries": [
+        "protected-sslip-whitelisted/dotted-any",
+        "protected-sslip-whitelisted/dashed-subdomain-any",
+        "captive-portal-limited/configured-portal-sslip-any-synthesized"
+      ],
+      "decision": "The Phase 2A forwarder synthesizes the embedded IPv4 address for A and ANY per Section 2.2; AAAA, HTTPS and other types return NODATA without upstream traffic."
+    },
+    {
+      "name": "sslip-io-whitelisted-subdomain-forwarded",
+      "observed": "Acrylic forwarded child.203.0.113.10.sslip.io to the primary upstream because the whitelisted domain wildcard affinity mask allowed it.",
+      "affectedQueries": ["protected-sslip-whitelisted/whitelisted-sslip-subdomain-nxdomain"],
+      "decision": "The Phase 2A forwarder only synthesizes the exact whitelisted sslip.io name; its subdomains are denied with NXDOMAIN per Section 2.2."
+    },
+    {
+      "name": "upstream-race-all-fail-timeout",
+      "observed": "Acrylic returned no reply within 30000 ms when both upstreams returned failure responses (SERVFAIL/REFUSED) with IgnoreFailureResponsesFromPrimaryServer=Yes and IgnoreFailureResponsesFromSecondaryServer=Yes.",
+      "affectedQueries": ["upstream-race-all-fail/all-upstreams-fail"],
+      "decision": "The Phase 2A forwarder keeps the Section 2.2 contract: it returns SERVFAIL to the client after every upstream in the group has failed or exhausted its deadline."
+    }
+  ],
+  "cases": [
+    {
+      "name": "protected-normal",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["allowed.example.test", "blocked-parent.example.test"],
+        "blockedSubdomains": ["ads.blocked-parent.example.test"],
+        "runtimeDependencies": ["exact-dependency.example.test"],
+        "captivePortalDomains": ["portal.internal.test"],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.11",
+            "aaaa": "2001:db8::11",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "allowed-exact-a",
+          "qname": "allowed.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "allowed-subdomain-a",
+          "qname": "sub.allowed.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.allowed.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "blocked-parent-still-resolves",
+          "qname": "blocked-parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "blocked-parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "blocked-subdomain-exact",
+          "qname": "ads.blocked-parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 3,
+            "rcodeName": "NXDOMAIN",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "ads.blocked-parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "blocked-subdomain-child",
+          "qname": "child.ads.blocked-parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 3,
+            "rcodeName": "NXDOMAIN",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "child.ads.blocked-parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "runtime-dependency-exact",
+          "qname": "exact-dependency.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "exact-dependency.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-dependency-subdomain-rejected",
+          "qname": "sub.exact-dependency.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.exact-dependency.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "portal-domain-without-portal-upstreams-uses-primary",
+          "qname": "portal.internal.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.internal.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "unlisted-domain",
+          "qname": "unlisted.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "unlisted.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "control-probe-local",
+          "qname": "openpath-control.local",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "openpath-control.local",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "essential-domain",
+          "qname": "addons.mozilla.org",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "addons.mozilla.org",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        }
+      ]
+    },
+    {
+      "name": "protected-max-domains-500",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": [
+          "d001.trunc.test",
+          "d002.trunc.test",
+          "d003.trunc.test",
+          "d004.trunc.test",
+          "d005.trunc.test",
+          "d006.trunc.test",
+          "d007.trunc.test",
+          "d008.trunc.test",
+          "d009.trunc.test",
+          "d010.trunc.test",
+          "d011.trunc.test",
+          "d012.trunc.test",
+          "d013.trunc.test",
+          "d014.trunc.test",
+          "d015.trunc.test",
+          "d016.trunc.test",
+          "d017.trunc.test",
+          "d018.trunc.test",
+          "d019.trunc.test",
+          "d020.trunc.test",
+          "d021.trunc.test",
+          "d022.trunc.test",
+          "d023.trunc.test",
+          "d024.trunc.test",
+          "d025.trunc.test",
+          "d026.trunc.test",
+          "d027.trunc.test",
+          "d028.trunc.test",
+          "d029.trunc.test",
+          "d030.trunc.test",
+          "d031.trunc.test",
+          "d032.trunc.test",
+          "d033.trunc.test",
+          "d034.trunc.test",
+          "d035.trunc.test",
+          "d036.trunc.test",
+          "d037.trunc.test",
+          "d038.trunc.test",
+          "d039.trunc.test",
+          "d040.trunc.test",
+          "d041.trunc.test",
+          "d042.trunc.test",
+          "d043.trunc.test",
+          "d044.trunc.test",
+          "d045.trunc.test",
+          "d046.trunc.test",
+          "d047.trunc.test",
+          "d048.trunc.test",
+          "d049.trunc.test",
+          "d050.trunc.test",
+          "d051.trunc.test",
+          "d052.trunc.test",
+          "d053.trunc.test",
+          "d054.trunc.test",
+          "d055.trunc.test",
+          "d056.trunc.test",
+          "d057.trunc.test",
+          "d058.trunc.test",
+          "d059.trunc.test",
+          "d060.trunc.test",
+          "d061.trunc.test",
+          "d062.trunc.test",
+          "d063.trunc.test",
+          "d064.trunc.test",
+          "d065.trunc.test",
+          "d066.trunc.test",
+          "d067.trunc.test",
+          "d068.trunc.test",
+          "d069.trunc.test",
+          "d070.trunc.test",
+          "d071.trunc.test",
+          "d072.trunc.test",
+          "d073.trunc.test",
+          "d074.trunc.test",
+          "d075.trunc.test",
+          "d076.trunc.test",
+          "d077.trunc.test",
+          "d078.trunc.test",
+          "d079.trunc.test",
+          "d080.trunc.test",
+          "d081.trunc.test",
+          "d082.trunc.test",
+          "d083.trunc.test",
+          "d084.trunc.test",
+          "d085.trunc.test",
+          "d086.trunc.test",
+          "d087.trunc.test",
+          "d088.trunc.test",
+          "d089.trunc.test",
+          "d090.trunc.test",
+          "d091.trunc.test",
+          "d092.trunc.test",
+          "d093.trunc.test",
+          "d094.trunc.test",
+          "d095.trunc.test",
+          "d096.trunc.test",
+          "d097.trunc.test",
+          "d098.trunc.test",
+          "d099.trunc.test",
+          "d100.trunc.test",
+          "d101.trunc.test",
+          "d102.trunc.test",
+          "d103.trunc.test",
+          "d104.trunc.test",
+          "d105.trunc.test",
+          "d106.trunc.test",
+          "d107.trunc.test",
+          "d108.trunc.test",
+          "d109.trunc.test",
+          "d110.trunc.test",
+          "d111.trunc.test",
+          "d112.trunc.test",
+          "d113.trunc.test",
+          "d114.trunc.test",
+          "d115.trunc.test",
+          "d116.trunc.test",
+          "d117.trunc.test",
+          "d118.trunc.test",
+          "d119.trunc.test",
+          "d120.trunc.test",
+          "d121.trunc.test",
+          "d122.trunc.test",
+          "d123.trunc.test",
+          "d124.trunc.test",
+          "d125.trunc.test",
+          "d126.trunc.test",
+          "d127.trunc.test",
+          "d128.trunc.test",
+          "d129.trunc.test",
+          "d130.trunc.test",
+          "d131.trunc.test",
+          "d132.trunc.test",
+          "d133.trunc.test",
+          "d134.trunc.test",
+          "d135.trunc.test",
+          "d136.trunc.test",
+          "d137.trunc.test",
+          "d138.trunc.test",
+          "d139.trunc.test",
+          "d140.trunc.test",
+          "d141.trunc.test",
+          "d142.trunc.test",
+          "d143.trunc.test",
+          "d144.trunc.test",
+          "d145.trunc.test",
+          "d146.trunc.test",
+          "d147.trunc.test",
+          "d148.trunc.test",
+          "d149.trunc.test",
+          "d150.trunc.test",
+          "d151.trunc.test",
+          "d152.trunc.test",
+          "d153.trunc.test",
+          "d154.trunc.test",
+          "d155.trunc.test",
+          "d156.trunc.test",
+          "d157.trunc.test",
+          "d158.trunc.test",
+          "d159.trunc.test",
+          "d160.trunc.test",
+          "d161.trunc.test",
+          "d162.trunc.test",
+          "d163.trunc.test",
+          "d164.trunc.test",
+          "d165.trunc.test",
+          "d166.trunc.test",
+          "d167.trunc.test",
+          "d168.trunc.test",
+          "d169.trunc.test",
+          "d170.trunc.test",
+          "d171.trunc.test",
+          "d172.trunc.test",
+          "d173.trunc.test",
+          "d174.trunc.test",
+          "d175.trunc.test",
+          "d176.trunc.test",
+          "d177.trunc.test",
+          "d178.trunc.test",
+          "d179.trunc.test",
+          "d180.trunc.test",
+          "d181.trunc.test",
+          "d182.trunc.test",
+          "d183.trunc.test",
+          "d184.trunc.test",
+          "d185.trunc.test",
+          "d186.trunc.test",
+          "d187.trunc.test",
+          "d188.trunc.test",
+          "d189.trunc.test",
+          "d190.trunc.test",
+          "d191.trunc.test",
+          "d192.trunc.test",
+          "d193.trunc.test",
+          "d194.trunc.test",
+          "d195.trunc.test",
+          "d196.trunc.test",
+          "d197.trunc.test",
+          "d198.trunc.test",
+          "d199.trunc.test",
+          "d200.trunc.test",
+          "d201.trunc.test",
+          "d202.trunc.test",
+          "d203.trunc.test",
+          "d204.trunc.test",
+          "d205.trunc.test",
+          "d206.trunc.test",
+          "d207.trunc.test",
+          "d208.trunc.test",
+          "d209.trunc.test",
+          "d210.trunc.test",
+          "d211.trunc.test",
+          "d212.trunc.test",
+          "d213.trunc.test",
+          "d214.trunc.test",
+          "d215.trunc.test",
+          "d216.trunc.test",
+          "d217.trunc.test",
+          "d218.trunc.test",
+          "d219.trunc.test",
+          "d220.trunc.test",
+          "d221.trunc.test",
+          "d222.trunc.test",
+          "d223.trunc.test",
+          "d224.trunc.test",
+          "d225.trunc.test",
+          "d226.trunc.test",
+          "d227.trunc.test",
+          "d228.trunc.test",
+          "d229.trunc.test",
+          "d230.trunc.test",
+          "d231.trunc.test",
+          "d232.trunc.test",
+          "d233.trunc.test",
+          "d234.trunc.test",
+          "d235.trunc.test",
+          "d236.trunc.test",
+          "d237.trunc.test",
+          "d238.trunc.test",
+          "d239.trunc.test",
+          "d240.trunc.test",
+          "d241.trunc.test",
+          "d242.trunc.test",
+          "d243.trunc.test",
+          "d244.trunc.test",
+          "d245.trunc.test",
+          "d246.trunc.test",
+          "d247.trunc.test",
+          "d248.trunc.test",
+          "d249.trunc.test",
+          "d250.trunc.test",
+          "d251.trunc.test",
+          "d252.trunc.test",
+          "d253.trunc.test",
+          "d254.trunc.test",
+          "d255.trunc.test",
+          "d256.trunc.test",
+          "d257.trunc.test",
+          "d258.trunc.test",
+          "d259.trunc.test",
+          "d260.trunc.test",
+          "d261.trunc.test",
+          "d262.trunc.test",
+          "d263.trunc.test",
+          "d264.trunc.test",
+          "d265.trunc.test",
+          "d266.trunc.test",
+          "d267.trunc.test",
+          "d268.trunc.test",
+          "d269.trunc.test",
+          "d270.trunc.test",
+          "d271.trunc.test",
+          "d272.trunc.test",
+          "d273.trunc.test",
+          "d274.trunc.test",
+          "d275.trunc.test",
+          "d276.trunc.test",
+          "d277.trunc.test",
+          "d278.trunc.test",
+          "d279.trunc.test",
+          "d280.trunc.test",
+          "d281.trunc.test",
+          "d282.trunc.test",
+          "d283.trunc.test",
+          "d284.trunc.test",
+          "d285.trunc.test",
+          "d286.trunc.test",
+          "d287.trunc.test",
+          "d288.trunc.test",
+          "d289.trunc.test",
+          "d290.trunc.test",
+          "d291.trunc.test",
+          "d292.trunc.test",
+          "d293.trunc.test",
+          "d294.trunc.test",
+          "d295.trunc.test",
+          "d296.trunc.test",
+          "d297.trunc.test",
+          "d298.trunc.test",
+          "d299.trunc.test",
+          "d300.trunc.test",
+          "d301.trunc.test",
+          "d302.trunc.test",
+          "d303.trunc.test",
+          "d304.trunc.test",
+          "d305.trunc.test",
+          "d306.trunc.test",
+          "d307.trunc.test",
+          "d308.trunc.test",
+          "d309.trunc.test",
+          "d310.trunc.test",
+          "d311.trunc.test",
+          "d312.trunc.test",
+          "d313.trunc.test",
+          "d314.trunc.test",
+          "d315.trunc.test",
+          "d316.trunc.test",
+          "d317.trunc.test",
+          "d318.trunc.test",
+          "d319.trunc.test",
+          "d320.trunc.test",
+          "d321.trunc.test",
+          "d322.trunc.test",
+          "d323.trunc.test",
+          "d324.trunc.test",
+          "d325.trunc.test",
+          "d326.trunc.test",
+          "d327.trunc.test",
+          "d328.trunc.test",
+          "d329.trunc.test",
+          "d330.trunc.test",
+          "d331.trunc.test",
+          "d332.trunc.test",
+          "d333.trunc.test",
+          "d334.trunc.test",
+          "d335.trunc.test",
+          "d336.trunc.test",
+          "d337.trunc.test",
+          "d338.trunc.test",
+          "d339.trunc.test",
+          "d340.trunc.test",
+          "d341.trunc.test",
+          "d342.trunc.test",
+          "d343.trunc.test",
+          "d344.trunc.test",
+          "d345.trunc.test",
+          "d346.trunc.test",
+          "d347.trunc.test",
+          "d348.trunc.test",
+          "d349.trunc.test",
+          "d350.trunc.test",
+          "d351.trunc.test",
+          "d352.trunc.test",
+          "d353.trunc.test",
+          "d354.trunc.test",
+          "d355.trunc.test",
+          "d356.trunc.test",
+          "d357.trunc.test",
+          "d358.trunc.test",
+          "d359.trunc.test",
+          "d360.trunc.test",
+          "d361.trunc.test",
+          "d362.trunc.test",
+          "d363.trunc.test",
+          "d364.trunc.test",
+          "d365.trunc.test",
+          "d366.trunc.test",
+          "d367.trunc.test",
+          "d368.trunc.test",
+          "d369.trunc.test",
+          "d370.trunc.test",
+          "d371.trunc.test",
+          "d372.trunc.test",
+          "d373.trunc.test",
+          "d374.trunc.test",
+          "d375.trunc.test",
+          "d376.trunc.test",
+          "d377.trunc.test",
+          "d378.trunc.test",
+          "d379.trunc.test",
+          "d380.trunc.test",
+          "d381.trunc.test",
+          "d382.trunc.test",
+          "d383.trunc.test",
+          "d384.trunc.test",
+          "d385.trunc.test",
+          "d386.trunc.test",
+          "d387.trunc.test",
+          "d388.trunc.test",
+          "d389.trunc.test",
+          "d390.trunc.test",
+          "d391.trunc.test",
+          "d392.trunc.test",
+          "d393.trunc.test",
+          "d394.trunc.test",
+          "d395.trunc.test",
+          "d396.trunc.test",
+          "d397.trunc.test",
+          "d398.trunc.test",
+          "d399.trunc.test",
+          "d400.trunc.test",
+          "d401.trunc.test",
+          "d402.trunc.test",
+          "d403.trunc.test",
+          "d404.trunc.test",
+          "d405.trunc.test",
+          "d406.trunc.test",
+          "d407.trunc.test",
+          "d408.trunc.test",
+          "d409.trunc.test",
+          "d410.trunc.test",
+          "d411.trunc.test",
+          "d412.trunc.test",
+          "d413.trunc.test",
+          "d414.trunc.test",
+          "d415.trunc.test",
+          "d416.trunc.test",
+          "d417.trunc.test",
+          "d418.trunc.test",
+          "d419.trunc.test",
+          "d420.trunc.test",
+          "d421.trunc.test",
+          "d422.trunc.test",
+          "d423.trunc.test",
+          "d424.trunc.test",
+          "d425.trunc.test",
+          "d426.trunc.test",
+          "d427.trunc.test",
+          "d428.trunc.test",
+          "d429.trunc.test",
+          "d430.trunc.test",
+          "d431.trunc.test",
+          "d432.trunc.test",
+          "d433.trunc.test",
+          "d434.trunc.test",
+          "d435.trunc.test",
+          "d436.trunc.test",
+          "d437.trunc.test",
+          "d438.trunc.test",
+          "d439.trunc.test",
+          "d440.trunc.test",
+          "d441.trunc.test",
+          "d442.trunc.test",
+          "d443.trunc.test",
+          "d444.trunc.test",
+          "d445.trunc.test",
+          "d446.trunc.test",
+          "d447.trunc.test",
+          "d448.trunc.test",
+          "d449.trunc.test",
+          "d450.trunc.test",
+          "d451.trunc.test",
+          "d452.trunc.test",
+          "d453.trunc.test",
+          "d454.trunc.test",
+          "d455.trunc.test",
+          "d456.trunc.test",
+          "d457.trunc.test",
+          "d458.trunc.test",
+          "d459.trunc.test",
+          "d460.trunc.test",
+          "d461.trunc.test",
+          "d462.trunc.test",
+          "d463.trunc.test",
+          "d464.trunc.test",
+          "d465.trunc.test",
+          "d466.trunc.test",
+          "d467.trunc.test",
+          "d468.trunc.test",
+          "d469.trunc.test",
+          "d470.trunc.test",
+          "d471.trunc.test",
+          "d472.trunc.test",
+          "d473.trunc.test",
+          "d474.trunc.test",
+          "d475.trunc.test",
+          "d476.trunc.test",
+          "d477.trunc.test",
+          "d478.trunc.test",
+          "d479.trunc.test",
+          "d480.trunc.test",
+          "d481.trunc.test",
+          "d482.trunc.test",
+          "d483.trunc.test",
+          "d484.trunc.test",
+          "d485.trunc.test",
+          "d486.trunc.test",
+          "d487.trunc.test",
+          "d488.trunc.test",
+          "d489.trunc.test",
+          "d490.trunc.test",
+          "d491.trunc.test",
+          "d492.trunc.test",
+          "d493.trunc.test",
+          "d494.trunc.test",
+          "d495.trunc.test",
+          "d496.trunc.test",
+          "d497.trunc.test",
+          "d498.trunc.test",
+          "d499.trunc.test",
+          "d500.trunc.test",
+          "d501.trunc.test"
+        ],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.11",
+            "aaaa": "2001:db8::11",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "first-allowed",
+          "qname": "d001.trunc.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "d001.trunc.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "five-hundredth-allowed",
+          "qname": "d500.trunc.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "d500.trunc.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.11"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "five-hundred-first-truncated",
+          "qname": "d501.trunc.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "d501.trunc.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        }
+      ]
+    },
+    {
+      "name": "protected-sslip-whitelisted",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": [
+          "203.0.113.10.sslip.io",
+          "sub.198-51-100-20.sslip.io",
+          "prefix-203-0-113-30.sslip.io"
+        ],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.21",
+            "aaaa": "2001:db8::21",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "dotted-a",
+          "qname": "203.0.113.10.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.10.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 300,
+                "address": "203.0.113.10"
+              }
+            ]
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dotted-aaaa",
+          "qname": "203.0.113.10.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.10.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dotted-https",
+          "qname": "203.0.113.10.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.10.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dotted-any",
+          "qname": "203.0.113.10.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.10.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "dashed-subdomain-a",
+          "qname": "sub.198-51-100-20.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-20.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 300,
+                "address": "198.51.100.20"
+              }
+            ]
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dashed-subdomain-aaaa",
+          "qname": "sub.198-51-100-20.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-20.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dashed-subdomain-https",
+          "qname": "sub.198-51-100-20.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-20.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "dashed-subdomain-any",
+          "qname": "sub.198-51-100-20.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-20.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "dashed-prefix-not-ip-a",
+          "qname": "prefix-203-0-113-30.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "prefix-203-0-113-30.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "dashed-prefix-not-ip-aaaa",
+          "qname": "prefix-203-0-113-30.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "prefix-203-0-113-30.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "AAAA",
+                "ttl": 60,
+                "address": "2001:db8::21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "dashed-prefix-not-ip-https",
+          "qname": "prefix-203-0-113-30.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "prefix-203-0-113-30.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "HTTPS",
+                "ttl": 60,
+                "rdataHex": "000100"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "dashed-prefix-not-ip-any",
+          "qname": "prefix-203-0-113-30.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "prefix-203-0-113-30.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "whitelisted-sslip-subdomain-nxdomain",
+          "qname": "child.203.0.113.10.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "child.203.0.113.10.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "whitelisted-prefix-subdomain-forwarded",
+          "qname": "child.prefix-203-0-113-30.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "child.prefix-203-0-113-30.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.21"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        }
+      ]
+    },
+    {
+      "name": "protected-runtime-dependency-sslip",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["anchor.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": ["dep.192-0-2-10.sslip.io", "exact-dependency.example.test"],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.22",
+            "aaaa": "2001:db8::22",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "runtime-sslip-a",
+          "qname": "dep.192-0-2-10.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "dep.192-0-2-10.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.22"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-sslip-aaaa",
+          "qname": "dep.192-0-2-10.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "dep.192-0-2-10.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "AAAA",
+                "ttl": 60,
+                "address": "2001:db8::22"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-sslip-https",
+          "qname": "dep.192-0-2-10.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "dep.192-0-2-10.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "HTTPS",
+                "ttl": 60,
+                "rdataHex": "000100"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-sslip-any",
+          "qname": "dep.192-0-2-10.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "dep.192-0-2-10.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.22"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-sslip-subdomain-rejected",
+          "qname": "child.dep.192-0-2-10.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "child.dep.192-0-2-10.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "runtime-exact-normal",
+          "qname": "exact-dependency.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "exact-dependency.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.22"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "runtime-exact-normal-subdomain-rejected",
+          "qname": "sub.exact-dependency.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.exact-dependency.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        }
+      ]
+    },
+    {
+      "name": "protected-unlisted-sslip",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["allowed.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.23",
+            "aaaa": "2001:db8::23",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "unlisted-sslip-203-0-113-55-sslip-io-a",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-203-0-113-55-sslip-io-aaaa",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-203-0-113-55-sslip-io-https",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-203-0-113-55-sslip-io-any",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-sub-198-51-100-55-sslip-io-a",
+          "qname": "sub.198-51-100-55.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-55.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-sub-198-51-100-55-sslip-io-aaaa",
+          "qname": "sub.198-51-100-55.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-55.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-sub-198-51-100-55-sslip-io-https",
+          "qname": "sub.198-51-100-55.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-55.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-sub-198-51-100-55-sslip-io-any",
+          "qname": "sub.198-51-100-55.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.198-51-100-55.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-sslip-prefix",
+          "qname": "prefix-203-0-113-55.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "prefix-203-0-113-55.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "ordinary-allowed-domain-still-resolves",
+          "qname": "allowed.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.23"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        }
+      ]
+    },
+    {
+      "name": "protected-blocked-and-essential-precedence",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["parent.example.test"],
+        "blockedSubdomains": [
+          "ads.parent.example.test",
+          "www.microsoft.com",
+          "addons.mozilla.org",
+          "detectportal.firefox.com"
+        ],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.24",
+            "aaaa": "2001:db8::24",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "parent-allowed",
+          "qname": "parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.24"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "parent-subdomain-allowed",
+          "qname": "www.parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "www.parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.24"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "blocked-child-nxdomain",
+          "qname": "ads.parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 3,
+            "rcodeName": "NXDOMAIN",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "ads.parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "blocked-grandchild-nxdomain",
+          "qname": "child.ads.parent.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 3,
+            "rcodeName": "NXDOMAIN",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "child.ads.parent.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "essential-microsoft-protected",
+          "qname": "www.microsoft.com",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "www.microsoft.com",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.24"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "essential-firefox-amo-protected",
+          "qname": "addons.mozilla.org",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "addons.mozilla.org",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.24"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "essential-firefox-probe-protected",
+          "qname": "detectportal.firefox.com",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "detectportal.firefox.com",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.24"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        }
+      ]
+    },
+    {
+      "name": "protected-split-dns-portal-upstreams",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["allowed.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": ["portal.internal.test"],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": ["portal-1"],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.25",
+            "aaaa": "2001:db8::25",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          },
+          "portal-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "10.77.0.53",
+            "aaaa": "2001:db8:77::53",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "portal-domain-goes-to-portal-upstream",
+          "qname": "portal.internal.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.internal.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.53"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "portal-subdomain-goes-to-portal-upstream",
+          "qname": "sub.portal.internal.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.portal.internal.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.53"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "allowed-domain-stays-on-primary",
+          "qname": "allowed.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.25"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "probe-domain-stays-on-primary",
+          "qname": "detectportal.firefox.com",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "detectportal.firefox.com",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.25"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "unlisted-domain-nxdomain",
+          "qname": "unlisted.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "unlisted.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        }
+      ]
+    },
+    {
+      "name": "captive-portal-limited",
+      "mode": "CaptivePortalLimited",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["ordinary.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": ["portal.internal.test", "portal.127.0.0.1.sslip.io"],
+        "allowedHosts": ["recovery.exact.test", "allowed.198-51-100-77.sslip.io"],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "limited",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": ["portal-1"],
+        "portalMarkerUpstream": "portal-1",
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.26",
+            "aaaa": "2001:db8::26",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          },
+          "portal-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "10.77.0.54",
+            "aaaa": "2001:db8:77::54",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "configured-portal-domain",
+          "qname": "portal.internal.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.internal.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "configured-portal-subdomain",
+          "qname": "sub.portal.internal.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.portal.internal.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "configured-portal-sslip-a-synthesized",
+          "qname": "portal.127.0.0.1.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.127.0.0.1.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 300,
+                "address": "127.0.0.1"
+              }
+            ]
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "configured-portal-sslip-any-synthesized",
+          "qname": "portal.127.0.0.1.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.127.0.0.1.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "configured-portal-sslip-aaaa-nodata",
+          "qname": "portal.127.0.0.1.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.127.0.0.1.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "configured-portal-sslip-https-nodata",
+          "qname": "portal.127.0.0.1.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "portal.127.0.0.1.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "allowed-host-exact-forwarded",
+          "qname": "recovery.exact.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "recovery.exact.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "allowed-host-subdomain-nxdomain",
+          "qname": "sub.recovery.exact.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.recovery.exact.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "probe-domain-forwarded",
+          "qname": "detectportal.firefox.com",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "detectportal.firefox.com",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "ordinary-whitelist-suspended",
+          "qname": "ordinary.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "ordinary.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-domain-nxdomain",
+          "qname": "unlisted.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "unlisted.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "allowed-host-sslip-a-forwarded",
+          "qname": "allowed.198-51-100-77.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.198-51-100-77.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "allowed-host-sslip-aaaa-forwarded",
+          "qname": "allowed.198-51-100-77.sslip.io",
+          "qtype": "AAAA",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.198-51-100-77.sslip.io",
+              "qtype": "AAAA",
+              "qtypeValue": 28,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "AAAA",
+                "ttl": 60,
+                "address": "2001:db8:77::54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "allowed-host-sslip-https-forwarded",
+          "qname": "allowed.198-51-100-77.sslip.io",
+          "qtype": "HTTPS",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.198-51-100-77.sslip.io",
+              "qtype": "HTTPS",
+              "qtypeValue": 65,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "HTTPS",
+                "ttl": 60,
+                "rdataHex": "000100"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        },
+        {
+          "name": "allowed-host-sslip-any-forwarded",
+          "qname": "allowed.198-51-100-77.sslip.io",
+          "qtype": "ANY",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "allowed.198-51-100-77.sslip.io",
+              "qtype": "ANY",
+              "qtypeValue": 255,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "10.77.0.54"
+              }
+            ]
+          },
+          "upstreamHits": ["portal-1"]
+        }
+      ]
+    },
+    {
+      "name": "stale-failsafe-control-domains",
+      "mode": "StaleFailsafe",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["old.allowed.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": ["api.control.test", "whitelist.control.test"],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": true,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.27",
+            "aaaa": "2001:db8::27",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "api-control-domain",
+          "qname": "api.control.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "api.control.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.27"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "whitelist-control-domain",
+          "qname": "whitelist.control.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "whitelist.control.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.27"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "control-domain-subdomain",
+          "qname": "sub.api.control.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "sub.api.control.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.27"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "old-whitelist-suspended",
+          "qname": "old.allowed.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "old.allowed.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "unlisted-domain-nxdomain",
+          "qname": "unlisted.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "unlisted.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        },
+        {
+          "name": "essential-domain-resolves",
+          "qname": "addons.mozilla.org",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "addons.mozilla.org",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.27"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "unlisted-sslip-nxdomain",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": true,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": []
+        }
+      ]
+    },
+    {
+      "name": "fail-open-classroom-disabled",
+      "mode": "FailOpen",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["old.allowed.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": true,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "open"
+      },
+      "upstreams": {
+        "primary": ["primary-1"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "answer",
+            "delayMs": 0,
+            "a": "198.51.100.28",
+            "aaaa": "2001:db8::28",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "ordinary-domain-forwarded",
+          "qname": "ordinary.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "ordinary.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.28"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "unlisted-domain-forwarded",
+          "qname": "unlisted.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "unlisted.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.28"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "unlisted-sslip-forwarded",
+          "qname": "203.0.113.55.sslip.io",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "203.0.113.55.sslip.io",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.28"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        },
+        {
+          "name": "essential-domain-forwarded",
+          "qname": "addons.mozilla.org",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "addons.mozilla.org",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.28"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1"]
+        }
+      ]
+    },
+    {
+      "name": "upstream-race-servfail-vs-answer",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["race.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1", "primary-2"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "servfail",
+            "delayMs": 0
+          },
+          "primary-2": {
+            "kind": "answer",
+            "delayMs": 250,
+            "a": "198.51.100.42",
+            "aaaa": "2001:db8::10",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "servfail-fast-answer-slow",
+          "qname": "race.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "race.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.42"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1", "primary-2"]
+        }
+      ]
+    },
+    {
+      "name": "upstream-race-refused-vs-answer",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["race.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1", "primary-2"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "refused",
+            "delayMs": 0
+          },
+          "primary-2": {
+            "kind": "answer",
+            "delayMs": 250,
+            "a": "198.51.100.43",
+            "aaaa": "2001:db8::10",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "refused-fast-answer-slow",
+          "qname": "race.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "race.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.43"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1", "primary-2"]
+        }
+      ]
+    },
+    {
+      "name": "upstream-race-nxdomain-vs-answer",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["race.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1", "primary-2"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "nxdomain",
+            "delayMs": 0
+          },
+          "primary-2": {
+            "kind": "answer",
+            "delayMs": 250,
+            "a": "198.51.100.44",
+            "aaaa": "2001:db8::10",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "nxdomain-fast-answer-slow",
+          "qname": "race.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 3,
+            "rcodeName": "NXDOMAIN",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "race.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": []
+          },
+          "upstreamHits": ["primary-1", "primary-2"]
+        }
+      ]
+    },
+    {
+      "name": "upstream-race-silent-vs-answer",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["race.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1", "primary-2"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "silent",
+            "delayMs": 0
+          },
+          "primary-2": {
+            "kind": "answer",
+            "delayMs": 100,
+            "a": "198.51.100.45",
+            "aaaa": "2001:db8::10",
+            "httpsRdataHex": "000100",
+            "ttl": 60
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "silent-vs-answer",
+          "qname": "race.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": false,
+          "response": {
+            "rcode": 0,
+            "rcodeName": "NOERROR",
+            "flags": {
+              "qr": true,
+              "aa": false,
+              "tc": false,
+              "rd": true,
+              "ra": true
+            },
+            "question": {
+              "qname": "race.example.test",
+              "qtype": "A",
+              "qtypeValue": 1,
+              "qclass": "IN"
+            },
+            "answers": [
+              {
+                "type": "A",
+                "ttl": 60,
+                "address": "198.51.100.45"
+              }
+            ]
+          },
+          "upstreamHits": ["primary-1", "primary-2"]
+        }
+      ]
+    },
+    {
+      "name": "upstream-race-all-fail",
+      "mode": "Protected",
+      "policy": {
+        "maxDomains": 500,
+        "whitelistedDomains": ["race.example.test"],
+        "blockedSubdomains": [],
+        "runtimeDependencies": [],
+        "captivePortalDomains": [],
+        "allowedHosts": [],
+        "controlDomains": [],
+        "classroomDisabled": false,
+        "portalMarkerMode": "none",
+        "staleFailsafeActive": false,
+        "dnsFailureMode": "none"
+      },
+      "upstreams": {
+        "primary": ["primary-1", "primary-2"],
+        "portal": [],
+        "portalMarkerUpstream": null,
+        "behaviors": {
+          "primary-1": {
+            "kind": "servfail",
+            "delayMs": 0
+          },
+          "primary-2": {
+            "kind": "refused",
+            "delayMs": 50
+          }
+        }
+      },
+      "queries": [
+        {
+          "name": "all-upstreams-fail",
+          "qname": "race.example.test",
+          "qtype": "A",
+          "transport": "udp",
+          "timedOut": true,
+          "response": null,
+          "upstreamHits": ["primary-1", "primary-2"]
+        }
+      ]
+    }
+  ]
+}

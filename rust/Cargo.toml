@@ -10,11 +10,34 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/balejosg/openpath"
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.cargo]
+# Shared dependencies are staged here for the Phase 2 crates added in later slices.
+unused_workspace_dependencies = "allow"
+
 [workspace.lints.clippy]
 todo = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+arc-swap = "1.7"
+rustc-hash = "2"
+proptest = "1.5"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Services",
+  "Win32_System_Threading",
+] }
 
 [profile.release]
 strip = true

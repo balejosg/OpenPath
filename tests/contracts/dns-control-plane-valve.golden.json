@@ -1,0 +1,418 @@
+{
+  "schemaVersion": 1,
+  "source": "windows/lib/internal/DNS.ControlPlaneValve.ps1",
+  "description": "Golden vectors for the Windows control-plane hosts valve (Latin-1 byte preservation, CRLF/LF blocks, idempotence, 8-entry cap and 30-day cache freshness).",
+  "cases": [
+    {
+      "name": "set-block-add-lf-preserves-latin1-user-bytes",
+      "operation": "set-block",
+      "input": {
+        "hostsLatin1": "# user comment\n10.1.2.3 custom.example\n# café\n",
+        "lines": [
+          "203.0.113.10 api.openpath.example.invalid",
+          "203.0.113.11 whitelist.openpath.example.invalid"
+        ]
+      },
+      "expected": {
+        "changed": true,
+        "success": true,
+        "secondChanged": false,
+        "secondSuccess": true,
+        "blockCount": 1,
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMTAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KMjAzLjAuMTEzLjExIHdoaXRlbGlzdC5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCiMgRU5EIE9wZW5QYXRoIGNvbnRyb2wtcGxhbmUgdmFsdmUNCiMgdXNlciBjb21tZW50CjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlCiMgY2Fm6Qo=",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.10 api.openpath.example.invalid\r\n203.0.113.11 whitelist.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user comment\n10.1.2.3 custom.example\n# café\n",
+        "secondHostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMTAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KMjAzLjAuMTEzLjExIHdoaXRlbGlzdC5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCiMgRU5EIE9wZW5QYXRoIGNvbnRyb2wtcGxhbmUgdmFsdmUNCiMgdXNlciBjb21tZW50CjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlCiMgY2Fm6Qo="
+      }
+    },
+    {
+      "name": "set-block-add-crlf-preserves-latin1-user-bytes",
+      "operation": "set-block",
+      "input": {
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n# ÿ\r\n",
+        "lines": ["203.0.113.20 api.openpath.example.invalid"]
+      },
+      "expected": {
+        "changed": true,
+        "success": true,
+        "secondChanged": false,
+        "secondSuccess": true,
+        "blockCount": 1,
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMjAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCiMg/w0K",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.20 api.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n# ÿ\r\n",
+        "secondHostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMjAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCiMg/w0K"
+      }
+    },
+    {
+      "name": "set-block-replaces-existing-block-idempotently",
+      "operation": "set-block",
+      "input": {
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n198.51.100.9 old.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user entry\r\n10.1.2.3 custom.example\r\n",
+        "lines": ["203.0.113.30 api.openpath.example.invalid"],
+        "staleNeedle": "198.51.100.9"
+      },
+      "expected": {
+        "changed": true,
+        "success": true,
+        "secondChanged": false,
+        "secondSuccess": true,
+        "blockCount": 1,
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMzAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGVudHJ5DQoxMC4xLjIuMyBjdXN0b20uZXhhbXBsZQ0K",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.30 api.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user entry\r\n10.1.2.3 custom.example\r\n",
+        "secondHostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMzAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGVudHJ5DQoxMC4xLjIuMyBjdXN0b20uZXhhbXBsZQ0K",
+        "staleNeedlePresent": false
+      }
+    },
+    {
+      "name": "set-block-moves-midfile-block-to-top-preserving-user-bytes",
+      "operation": "set-block",
+      "input": {
+        "hostsLatin1": "# user before\r\n# BEGIN OpenPath control-plane valve\r\n198.51.100.10 old.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user after\n",
+        "lines": ["203.0.113.40 api.openpath.example.invalid"],
+        "staleNeedle": "198.51.100.10"
+      },
+      "expected": {
+        "changed": true,
+        "success": true,
+        "secondChanged": false,
+        "secondSuccess": true,
+        "blockCount": 1,
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuNDAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGJlZm9yZSMgdXNlciBhZnRlcgo=",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.40 api.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user before# user after\n",
+        "secondHostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuNDAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGJlZm9yZSMgdXNlciBhZnRlcgo=",
+        "staleNeedlePresent": false
+      }
+    },
+    {
+      "name": "remove-block-mixed-crlf-lf-and-latin1-idempotently",
+      "operation": "remove-block",
+      "input": {
+        "textLatin1": "# BEGIN OpenPath control-plane valve\n203.0.113.10 api.openpath.example.invalid\n# END OpenPath control-plane valve\n# user café\r\n# BEGIN OpenPath control-plane valve\r\n203.0.113.11 whitelist.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n10.1.2.3 custom.example\n"
+      },
+      "expected": {
+        "resultLatin1": "# user café10.1.2.3 custom.example\n",
+        "resultBase64": "IyB1c2VyIGNhZukxMC4xLjIuMyBjdXN0b20uZXhhbXBsZQo=",
+        "idempotent": true,
+        "blockCount": 0
+      }
+    },
+    {
+      "name": "ipv4-unicast-validation",
+      "operation": "test-ipv4",
+      "input": {
+        "addresses": [
+          "8.8.8.8",
+          "10.0.0.1",
+          "192.168.1.1",
+          "203.0.113.10",
+          " 203.0.113.11 ",
+          "0.0.0.0",
+          "127.0.0.1",
+          "224.0.0.1",
+          "239.255.255.255",
+          "::1",
+          "not-an-ip",
+          "999.1.1.1",
+          ""
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "address": "8.8.8.8",
+            "accepted": true
+          },
+          {
+            "address": "10.0.0.1",
+            "accepted": true
+          },
+          {
+            "address": "192.168.1.1",
+            "accepted": true
+          },
+          {
+            "address": "203.0.113.10",
+            "accepted": true
+          },
+          {
+            "address": " 203.0.113.11 ",
+            "accepted": true
+          },
+          {
+            "address": "0.0.0.0",
+            "accepted": false
+          },
+          {
+            "address": "127.0.0.1",
+            "accepted": false
+          },
+          {
+            "address": "224.0.0.1",
+            "accepted": false
+          },
+          {
+            "address": "239.255.255.255",
+            "accepted": false
+          },
+          {
+            "address": "::1",
+            "accepted": false
+          },
+          {
+            "address": "not-an-ip",
+            "accepted": false
+          },
+          {
+            "address": "999.1.1.1",
+            "accepted": false
+          },
+          {
+            "address": "",
+            "accepted": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "cache-freshness-30-days",
+      "operation": "cache-fresh",
+      "input": {
+        "maxAgeDays": 30,
+        "cases": [
+          {
+            "name": "fresh-now",
+            "ageHours": 0.0
+          },
+          {
+            "name": "fresh-29-days",
+            "ageHours": 696.0
+          },
+          {
+            "name": "expired-31-days",
+            "ageHours": 744.0
+          },
+          {
+            "name": "expired-30-days-1-hour",
+            "ageHours": 721.0
+          },
+          {
+            "name": "missing",
+            "capturedAt": ""
+          },
+          {
+            "name": "malformed",
+            "capturedAt": "not-a-timestamp"
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "name": "fresh-now",
+            "fresh": true
+          },
+          {
+            "name": "fresh-29-days",
+            "fresh": true
+          },
+          {
+            "name": "expired-31-days",
+            "fresh": false
+          },
+          {
+            "name": "expired-30-days-1-hour",
+            "fresh": false
+          },
+          {
+            "name": "missing",
+            "fresh": false
+          },
+          {
+            "name": "malformed",
+            "fresh": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "enable-selects-at-most-eight-unicast-ipv4-lines",
+      "operation": "enable-valve",
+      "input": {
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n",
+        "cacheHosts": {
+          "a.openpath.example.invalid": [
+            "203.0.113.10",
+            "0.0.0.0",
+            "127.0.0.1",
+            "224.0.0.1",
+            "203.0.113.11"
+          ],
+          "b.openpath.example.invalid": ["203.0.113.12", "203.0.113.13", "not-an-ip", "::1"],
+          "c.openpath.example.invalid": [
+            "203.0.113.14",
+            "203.0.113.15",
+            "203.0.113.16",
+            "203.0.113.17",
+            "203.0.113.18"
+          ]
+        },
+        "ageHours": 0,
+        "reason": "dns_proxy_down"
+      },
+      "expected": {
+        "activated": true,
+        "reasonCode": null,
+        "valveHosts": [
+          "a.openpath.example.invalid",
+          "b.openpath.example.invalid",
+          "c.openpath.example.invalid"
+        ],
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuMTAgYS5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCjIwMy4wLjExMy4xMSBhLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KMjAzLjAuMTEzLjEyIGIub3BlbnBhdGguZXhhbXBsZS5pbnZhbGlkDQoyMDMuMC4xMTMuMTMgYi5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCjIwMy4wLjExMy4xNCBjLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KMjAzLjAuMTEzLjE1IGMub3BlbnBhdGguZXhhbXBsZS5pbnZhbGlkDQoyMDMuMC4xMTMuMTYgYy5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCjIwMy4wLjExMy4xNyBjLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCg==",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.10 a.openpath.example.invalid\r\n203.0.113.11 a.openpath.example.invalid\r\n203.0.113.12 b.openpath.example.invalid\r\n203.0.113.13 b.openpath.example.invalid\r\n203.0.113.14 c.openpath.example.invalid\r\n203.0.113.15 c.openpath.example.invalid\r\n203.0.113.16 c.openpath.example.invalid\r\n203.0.113.17 c.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n",
+        "blockCount": 1,
+        "blockLineCount": 8,
+        "statePresent": true,
+        "stateMode": "protected",
+        "stateReason": "dns_proxy_down",
+        "stateValveHosts": [
+          "a.openpath.example.invalid",
+          "b.openpath.example.invalid",
+          "c.openpath.example.invalid"
+        ]
+      }
+    },
+    {
+      "name": "enable-accepts-29-day-old-cache",
+      "operation": "enable-valve",
+      "input": {
+        "hostsLatin1": "# user\n",
+        "cacheHostNames": ["api.openpath.example.invalid", "whitelist.openpath.example.invalid"],
+        "cacheAddresses": [["203.0.113.50"], ["203.0.113.51", "127.0.0.1"]],
+        "ageHours": 696.0,
+        "reason": "dns_proxy_down"
+      },
+      "expected": {
+        "activated": true,
+        "reasonCode": null,
+        "valveHosts": ["api.openpath.example.invalid"],
+        "hostsBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuNTAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyCg==",
+        "hostsLatin1": "# BEGIN OpenPath control-plane valve\r\n203.0.113.50 api.openpath.example.invalid\r\n# END OpenPath control-plane valve\r\n# user\n",
+        "blockCount": 1,
+        "blockLineCount": 1,
+        "statePresent": true,
+        "stateMode": "protected",
+        "stateReason": "dns_proxy_down",
+        "stateValveHosts": ["api.openpath.example.invalid"]
+      }
+    },
+    {
+      "name": "enable-rejects-31-day-old-cache",
+      "operation": "enable-valve",
+      "input": {
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n",
+        "cacheHosts": {
+          "api.openpath.example.invalid": ["203.0.113.60"]
+        },
+        "ageHours": 744.0,
+        "reason": "dns_proxy_down"
+      },
+      "expected": {
+        "activated": false,
+        "reasonCode": "control_plane_valve_unavailable",
+        "valveHosts": [],
+        "hostsBase64": "IyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQo=",
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n",
+        "blockCount": 0,
+        "blockLineCount": 0,
+        "statePresent": false,
+        "stateMode": null,
+        "stateReason": null,
+        "stateValveHosts": []
+      }
+    },
+    {
+      "name": "enable-rejects-cache-without-usable-ipv4",
+      "operation": "enable-valve",
+      "input": {
+        "hostsLatin1": "# user\n",
+        "cacheHosts": {
+          "api.openpath.example.invalid": ["127.0.0.1", "224.0.0.1", "::1"]
+        },
+        "ageHours": 0,
+        "reason": "dns_proxy_down"
+      },
+      "expected": {
+        "activated": false,
+        "reasonCode": "control_plane_valve_unavailable",
+        "valveHosts": [],
+        "hostsBase64": "IyB1c2VyCg==",
+        "hostsLatin1": "# user\n",
+        "blockCount": 0,
+        "blockLineCount": 0,
+        "statePresent": false,
+        "stateMode": null,
+        "stateReason": null,
+        "stateValveHosts": []
+      }
+    },
+    {
+      "name": "disable-removes-block-and-state-restores-bytes-idempotently",
+      "operation": "disable-valve",
+      "input": {
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n",
+        "cacheHosts": {
+          "api.openpath.example.invalid": ["203.0.113.70"],
+          "whitelist.openpath.example.invalid": ["203.0.113.71"]
+        },
+        "reason": "dns_proxy_down"
+      },
+      "expected": {
+        "enabledBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuNzAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KMjAzLjAuMTEzLjcxIHdoaXRlbGlzdC5vcGVucGF0aC5leGFtcGxlLmludmFsaWQNCiMgRU5EIE9wZW5QYXRoIGNvbnRyb2wtcGxhbmUgdmFsdmUNCiMgdXNlciBjb21tZW50DQoxMC4xLjIuMyBjdXN0b20uZXhhbXBsZQ0KIyBjYWbpDQo=",
+        "restoredBase64": "IyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCg==",
+        "restoredMatchesOriginal": true,
+        "firstSuccess": true,
+        "firstChanged": true,
+        "secondSuccess": true,
+        "secondChanged": false,
+        "statePresent": false
+      }
+    },
+    {
+      "name": "orphan-cleanup-without-failure-mode-marker",
+      "operation": "orphan-valve",
+      "input": {
+        "hostsLatin1": "# user comment\r\n10.1.2.3 custom.example\r\n# café\r\n",
+        "cacheHosts": {
+          "api.openpath.example.invalid": ["203.0.113.80"]
+        },
+        "keepState": false
+      },
+      "expected": {
+        "firstRemoved": true,
+        "secondRemoved": false,
+        "beforeBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuODAgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCg==",
+        "afterFirstBase64": "IyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCg==",
+        "afterSecondBase64": "IyB1c2VyIGNvbW1lbnQNCjEwLjEuMi4zIGN1c3RvbS5leGFtcGxlDQojIGNhZukNCg==",
+        "restoredMatchesOriginal": true
+      }
+    },
+    {
+      "name": "orphan-cleanup-leaves-active-marker-block",
+      "operation": "orphan-valve",
+      "input": {
+        "hostsLatin1": "# user comment\r\n",
+        "cacheHosts": {
+          "api.openpath.example.invalid": ["203.0.113.81"]
+        },
+        "keepState": true
+      },
+      "expected": {
+        "firstRemoved": false,
+        "secondRemoved": false,
+        "beforeBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuODEgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCg==",
+        "afterFirstBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuODEgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCg==",
+        "afterSecondBase64": "IyBCRUdJTiBPcGVuUGF0aCBjb250cm9sLXBsYW5lIHZhbHZlDQoyMDMuMC4xMTMuODEgYXBpLm9wZW5wYXRoLmV4YW1wbGUuaW52YWxpZA0KIyBFTkQgT3BlblBhdGggY29udHJvbC1wbGFuZSB2YWx2ZQ0KIyB1c2VyIGNvbW1lbnQNCg==",
+        "restoredMatchesOriginal": false
+      }
+    }
+  ]
+}
