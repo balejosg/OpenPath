@@ -109,8 +109,6 @@ const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-6">
-        <div className="h-6 w-[1px] bg-slate-200 hidden sm:block"></div>
-
         {/* User */}
         <div className="flex items-center gap-4">
           {canReviewRequests ? (
