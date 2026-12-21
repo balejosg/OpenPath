@@ -49,7 +49,7 @@ function createDeps(overrides: Partial<MachineRequestAdmissionDeps> = {}): {
       return Promise.resolve({ ok: true, data: { id: 'request-1', status: 'pending' } });
     },
     logger: { warn: (): void => undefined },
-    resolveEffectiveMachinePolicyContext: () =>
+    resolveMachinePolicyContext: () =>
       Promise.resolve({
         classroomId: 'classroom-1',
         classroomName: 'Classroom 1',
@@ -75,7 +75,7 @@ await describe('machine request admission service — submit path', async () => 
 
   await test('unrestricted classroom rejects manual submissions', async () => {
     const { deps } = createDeps({
-      resolveEffectiveMachinePolicyContext: () =>
+      resolveMachinePolicyContext: () =>
         Promise.resolve({
           classroomId: 'classroom-1',
           classroomName: 'Classroom 1',
@@ -97,6 +97,32 @@ await describe('machine request admission service — submit path', async () => 
         message: 'Machine classroom is unrestricted and does not require access requests',
       },
     });
+  });
+
+  await test('resolves policy for the authenticated machine and files into its group', async () => {
+    const seenMachines: { id: string; classroomId: string | null }[] = [];
+    const { deps, createdRequests } = createDeps({
+      resolveMachinePolicyContext: (machine) => {
+        seenMachines.push({ id: machine.id, classroomId: machine.classroomId });
+        return Promise.resolve({
+          classroomId: 'classroom-1',
+          classroomName: 'Classroom 1',
+          groupId: 'exemption-group',
+          mode: 'grouped',
+          reason: 'exemption',
+        });
+      },
+    });
+
+    const result = await createSubmittedMachineRequest(
+      { domainRaw: 'example.com', hostnameRaw: 'lab-host-01', token: 'token' },
+      deps
+    );
+
+    assert.ok(result.ok);
+    assert.deepEqual(seenMachines, [{ id: 'machine-1', classroomId: 'classroom-1' }]);
+    assert.equal(result.data.groupId, 'exemption-group');
+    assert.equal(createdRequests[0]?.groupId, 'exemption-group');
   });
 
   await test('accepts localhost submissions', async () => {

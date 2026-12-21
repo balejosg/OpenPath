@@ -8,6 +8,7 @@ import {
   db,
   getApiUrl,
   insertMachineAccessContext,
+  insertWhitelistGroup,
   registerRequestApiLifecycle,
 } from './request-api-test-harness.js';
 
@@ -177,6 +178,99 @@ void describe('Request API tests - public submit routes', async () => {
         success: boolean;
       };
 
+      assert.strictEqual(data.success, false);
+      assert.strictEqual(
+        data.error,
+        'Machine classroom is unrestricted and does not require access requests'
+      );
+    });
+
+    await test('should accept requests from a machine restricted only by its exemption group', async () => {
+      const suffix = `${Date.now().toString()}-submit-exemption-group`;
+      const exemptionGroupId = `grp-exemption-${suffix}`;
+      const classroomId = `cls-${suffix}`;
+      const machineId = `mach-${suffix}`;
+      const hostname = `host-${suffix}`;
+      const token = `machine-token-${suffix}`;
+      const domain = `exemption.${suffix}.test`;
+
+      await insertMachineAccessContext({
+        activeGroupId: null,
+        classroomId,
+        defaultGroupId: null,
+        hostname,
+        machineId,
+        token,
+      });
+      await insertWhitelistGroup(exemptionGroupId);
+      await db.execute(
+        sql.raw(
+          `INSERT INTO machine_exemptions (id, machine_id, classroom_id, source, reason, group_id, expires_at)
+           VALUES ('exempt-${suffix}', '${machineId}', '${classroomId}', 'operational', 'Pruebas',
+             '${exemptionGroupId}', NOW() + INTERVAL '1 hour')`
+        )
+      );
+
+      const response = await fetch(`${getApiUrl()}/api/requests/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain,
+          reason: 'Machine filtered by its own exemption group',
+          token,
+          hostname,
+        }),
+      });
+
+      assert.strictEqual(response.status, 200);
+      const data = (await response.json()) as { groupId?: string; success: boolean };
+      assert.strictEqual(data.success, true);
+      assert.strictEqual(data.groupId, exemptionGroupId);
+
+      const rows = getRows<{ group_id: string }>(
+        await db.execute(sql.raw(`SELECT group_id FROM requests WHERE domain = '${domain}'`))
+      );
+      assert.strictEqual(rows.length, 1);
+      assert.strictEqual(rows[0]?.group_id, exemptionGroupId);
+    });
+
+    await test('should return 400 when an exemption without group lifts the restriction', async () => {
+      const suffix = `${Date.now().toString()}-submit-exemption-open`;
+      const groupId = `grp-${suffix}`;
+      const classroomId = `cls-${suffix}`;
+      const machineId = `mach-${suffix}`;
+      const hostname = `host-${suffix}`;
+      const token = `machine-token-${suffix}`;
+
+      await insertMachineAccessContext({
+        activeGroupId: groupId,
+        classroomId,
+        defaultGroupId: groupId,
+        hostname,
+        machineId,
+        token,
+      });
+      await db.execute(
+        sql.raw(
+          `INSERT INTO machine_exemptions (id, machine_id, classroom_id, source, reason, expires_at)
+           VALUES ('exempt-${suffix}', '${machineId}', '${classroomId}', 'operational', 'Libre',
+             NOW() + INTERVAL '1 hour')`
+        )
+      );
+
+      const response = await fetch(`${getApiUrl()}/api/requests/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: `open-${suffix}.example.com`,
+          reason: 'Machine is unrestricted by its exemption',
+          token,
+          hostname,
+        }),
+      });
+
+      assert.strictEqual(response.status, 400);
+      const data = (await response.json()) as { error?: string; success: boolean };
       assert.strictEqual(data.success, false);
       assert.strictEqual(
         data.error,

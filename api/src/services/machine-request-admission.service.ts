@@ -66,8 +66,8 @@ export interface MachineRequestAdmissionDeps {
     input: RequestCreationInput
   ) => Promise<RequestResult<{ id: string; status: string }>>;
   logger: Pick<typeof logger, 'warn'>;
-  resolveEffectiveMachinePolicyContext: (
-    hostname: string
+  resolveMachinePolicyContext: (
+    machine: Pick<AuthenticatedMachine, 'id' | 'classroomId'>
   ) => Promise<EffectivePolicyContext | null>;
   resolveMachineTokenHostnameAccess: (params: {
     machineToken: string;
@@ -78,7 +78,11 @@ export interface MachineRequestAdmissionDeps {
 const defaultDeps: MachineRequestAdmissionDeps = {
   createRequest,
   logger,
-  resolveEffectiveMachinePolicyContext: classroomStorage.resolveEffectiveMachinePolicyContext,
+  // Same resolution as the machine's whitelist, so a per-machine exemption
+  // group (or an unrestricted exemption) decides admission exactly as it
+  // decides enforcement.
+  resolveMachinePolicyContext: (machine) =>
+    classroomStorage.resolveEffectiveMachineEnforcementPolicyContextForMachine(machine),
   resolveMachineTokenHostnameAccess,
 };
 
@@ -125,7 +129,7 @@ export async function resolveMachineRequestAdmission(
     };
   }
 
-  const policyContext = await deps.resolveEffectiveMachinePolicyContext(access.machine.hostname);
+  const policyContext = await deps.resolveMachinePolicyContext(access.machine);
   if (!policyContext) {
     return {
       ok: false,
