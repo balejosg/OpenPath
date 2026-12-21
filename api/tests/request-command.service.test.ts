@@ -117,6 +117,36 @@ void test('request-command approveRequest covers permission and validation failu
   );
 });
 
+for (const rule of ['file://', 'localhost']) {
+  void test(`request-command approveRequest turns a ${rule} request into that whitelist rule`, async () => {
+    const created = await requestCommandService.createRequest({
+      domain: rule,
+      reason: 'Local access coverage',
+      requesterEmail: 'student@example.test',
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.data.domain, rule);
+
+    const approved = await requestCommandService.approveRequest(
+      created.data.id,
+      undefined,
+      adminUser,
+      { scope: 'family', unblock: false, duration: '1h' }
+    );
+    assert.equal(approved.ok, true);
+
+    const rows = await db
+      .select()
+      .from(whitelistRules)
+      .where(
+        and(eq(whitelistRules.groupId, approved.data.groupId), eq(whitelistRules.value, rule))
+      );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.type, 'whitelist');
+    assert.ok(rows[0].expiresAt);
+  });
+}
+
 void test('request-command approveRequest creates a temporary 1h rule with a note', async () => {
   const suffix = randomUUID().slice(0, 12);
   const host = `one-hour-${suffix}.example.test`;

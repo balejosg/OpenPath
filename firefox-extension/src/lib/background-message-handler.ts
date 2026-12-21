@@ -111,6 +111,7 @@ export interface BackgroundMessageHandlerDeps {
   ) => Promise<SubmitBlockedDomainResult>;
   triggerWhitelistUpdate: (domains?: string[]) => Promise<NativeResponse>;
   verifyDomains: (domains: string[]) => Promise<VerifyResponse>;
+  verifyLocalContentAccess: () => Promise<{ success: boolean; allowed: boolean; error?: string }>;
 }
 
 export function buildSubmitBlockedDomainInput(
@@ -364,6 +365,13 @@ export function createBackgroundMessageHandler(
           return await deps.triggerWhitelistUpdate(Array.isArray(msg.domains) ? msg.domains : []);
         } catch (error) {
           return { success: false, error: deps.getErrorMessage(error) };
+        }
+
+      case 'verifyLocalContentAccess':
+        try {
+          return await deps.verifyLocalContentAccess();
+        } catch (error) {
+          return { success: false, allowed: false, error: deps.getErrorMessage(error) };
         }
 
       case 'refreshBlockedPathRules':

@@ -1,6 +1,7 @@
 import { CheckCircle, CheckCircle2, Clock, Search, Trash2, XCircle } from 'lucide-react';
 import type { DomainRequestsTableModel } from '../../hooks/useDomainRequestsViewModel';
 import { useT } from '../../i18n/product-i18n';
+import { getRequestDisplayName } from '../../lib/local-access-request';
 
 interface DomainRequestsTableProps {
   model: DomainRequestsTableModel;
@@ -93,7 +94,7 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
                         onChange={() => model.bulkSelection.onToggleRequest(request.id)}
                         className="rounded border-slate-300"
                         aria-label={t('domainRequests.table.selectDomain', {
-                          domain: request.domain,
+                          domain: getRequestDisplayName(request.domain, t),
                         })}
                       />
                     ) : null}
@@ -101,7 +102,7 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
                   <td className="px-4 py-3">
                     <div>
                       <div data-testid="domain-name" className="font-medium text-slate-800">
-                        {request.domain}
+                        {getRequestDisplayName(request.domain, t)}
                       </div>
                       {request.reason && (
                         <div className="text-xs text-slate-500 mt-0.5 truncate max-w-xs">

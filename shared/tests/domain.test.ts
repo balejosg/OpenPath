@@ -4,6 +4,7 @@ import {
   getRootDomain,
   groupByRootDomain,
   CC_SLDS,
+  getLocalAccessRule,
   normalizeRequestHost,
   ruleValueForApprovalScope,
   getBroaderBlockRuleBase,
@@ -145,9 +146,40 @@ describe('normalizeRequestHost', () => {
       'gemini.google.com'
     );
   });
+
+  it('keeps the canonical local rules', () => {
+    for (const value of ['file://', 'FILE:///', ' file: ']) {
+      assert.strictEqual(normalizeRequestHost(value), 'file://', value);
+    }
+    assert.strictEqual(normalizeRequestHost('http://localhost:8080/'), 'localhost');
+  });
+
+  it('never turns a local file path into the file:// rule', () => {
+    assert.notStrictEqual(normalizeRequestHost('file:///C:/aula/juego.html'), 'file://');
+  });
+});
+
+describe('getLocalAccessRule', () => {
+  it('identifies the two rules that open content from the computer itself', () => {
+    assert.strictEqual(getLocalAccessRule('file://'), 'file://');
+    assert.strictEqual(getLocalAccessRule(' LOCALHOST '), 'localhost');
+  });
+
+  it('returns null for ordinary domains and local paths', () => {
+    for (const value of ['example.com', 'localhost.example.com', 'file:///C:/aula/', '']) {
+      assert.strictEqual(getLocalAccessRule(value), null, value);
+    }
+  });
 });
 
 describe('ruleValueForApprovalScope', () => {
+  it('keeps local rules unchanged for both scopes', () => {
+    for (const rule of ['file://', 'localhost']) {
+      assert.strictEqual(ruleValueForApprovalScope(rule, 'host'), rule);
+      assert.strictEqual(ruleValueForApprovalScope(rule, 'family'), rule);
+    }
+  });
+
   it('returns the exact host for host scope', () => {
     assert.strictEqual(ruleValueForApprovalScope('gemini.google.com', 'host'), 'gemini.google.com');
   });

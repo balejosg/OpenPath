@@ -104,6 +104,7 @@ function createHandlerFixture(
         ...(input.domain !== undefined ? { domain: input.domain } : {}),
       }),
     triggerWhitelistUpdate: () => Promise.resolve({ success: true }),
+    verifyLocalContentAccess: () => Promise.resolve({ success: true, allowed: true }),
     verifyDomains: (domains) =>
       Promise.resolve({
         success: true,
@@ -495,6 +496,23 @@ await describe('background message handler', async () => {
         error: 'verify failed',
       }
     );
+  });
+
+  await test('reports whether local files are allowed now', async () => {
+    const handler = createHandlerFixture();
+    const failingHandler = createHandlerFixture({
+      verifyLocalContentAccess: () => Promise.reject(new Error('policy failed')),
+    });
+
+    assert.deepEqual(await handler({ action: 'verifyLocalContentAccess', tabId: 1 }, {}), {
+      success: true,
+      allowed: true,
+    });
+    assert.deepEqual(await failingHandler({ action: 'verifyLocalContentAccess', tabId: 1 }, {}), {
+      success: false,
+      allowed: false,
+      error: 'policy failed',
+    });
   });
 
   await test('checks native availability through both message aliases', async () => {

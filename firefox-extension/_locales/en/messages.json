@@ -88,6 +88,10 @@
   "blockedLocalContentMessage": {
     "message": "Files from this computer cannot be opened in this class"
   },
+  "blockedLocalContentApproved": { "message": "Request approved. Open the file again." },
+  "blockedLocalContentApprovedWaiting": {
+    "message": "Request approved, but the permission has not arrived at this computer yet. Try to open the file again in a few minutes."
+  },
   "blockedRequestedSiteAria": { "message": "Requested site" },
   "blockedRequestedSiteLabel": { "message": "Requested site" },
   "blockedReasonLabel": { "message": "Why do you need it?" },

@@ -126,9 +126,6 @@ export function parseWhitelistDomain(domainRaw: string): WhitelistDomainParseRes
   if (!normalizedDomain) {
     return { ok: false, error: 'Domain is required' };
   }
-  if (normalizedDomain.startsWith('file:')) {
-    return { ok: false, error: 'file:// is not allowed in domain requests' };
-  }
 
   const validation = validateRuleValue(normalizedDomain, 'whitelist');
   if (!validation.valid) {

@@ -19,10 +19,10 @@ import { fetchWithFallback } from './lib/request-api.js';
 import { localizeDocument, t } from './lib/i18n.js';
 import { withTimeoutOrThrow } from './lib/async-timeout.js';
 import {
-  isLoopbackHostname,
-  LOOPBACK_NOT_ALLOWED_REASON,
-} from './lib/background-loopback-policy.js';
-import { LOCAL_CONTENT_NOT_ALLOWED_REASON } from './lib/background-local-content-policy.js';
+  isLocalContentBlockedError,
+  isLoopbackBlockedError,
+  resolveUnblockRequestDomain,
+} from './lib/local-access-request.js';
 
 interface BlockedPageRuntime {
   sendMessage(message: unknown): Promise<unknown>;
@@ -50,6 +50,8 @@ const BACKGROUND_REQUEST_STATUS_RESTORE_INTERVAL_MS = 500;
 const SUBMIT_REQUEST_TIMEOUT_MS = 15_000;
 const REQUEST_STATUS_POLL_INTERVAL_MS = 1_000;
 const REQUEST_STATUS_POLL_TIMEOUT_MS = 30_000;
+const LOCAL_CONTENT_ACCESS_POLL_INTERVAL_MS = 2_000;
+const LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS = 60_000;
 const NATIVE_HOST_NAME = 'whitelist_native_host';
 const NATIVE_POLICY_BLOCKED_ERROR = 'OPENPATH_NATIVE_POLICY_BLOCKED';
 
@@ -74,23 +76,11 @@ function setFeedback(text: string): void {
   setText('copy-feedback', text);
 }
 
-function isLocalContentBlockedError(error: string): boolean {
-  const normalized = error.trim();
-  return (
-    normalized === LOCAL_CONTENT_NOT_ALLOWED_REASON ||
-    normalized.startsWith(`${LOCAL_CONTENT_NOT_ALLOWED_REASON}:`)
-  );
-}
-
 function applyBlockedReasonMessage(error: string): void {
-  const normalized = error.trim();
   let messageKey: string | null = null;
-  if (isLocalContentBlockedError(normalized)) {
+  if (isLocalContentBlockedError(error)) {
     messageKey = 'blockedLocalContentMessage';
-  } else if (
-    normalized === LOOPBACK_NOT_ALLOWED_REASON ||
-    normalized.startsWith(`${LOOPBACK_NOT_ALLOWED_REASON}:`)
-  ) {
+  } else if (isLoopbackBlockedError(error)) {
     messageKey = 'blockedLoopbackMessage';
   }
   if (!messageKey) {
@@ -104,10 +94,6 @@ function applyBlockedReasonMessage(error: string): void {
   if (message) {
     message.textContent = t(messageKey);
   }
-}
-
-function canonicalizeRequestDomain(domain: string): string {
-  return isLoopbackHostname(domain.trim()) ? 'localhost' : domain;
 }
 
 function setRequestStatus(text: string, type?: RequestStatusType): void {
@@ -472,6 +458,33 @@ async function refreshAndVerifyLocalAccess(input: {
     : { success: false, error: t('blockedLocalAllowlistStillBlocked') };
 }
 
+/**
+ * Wait until the local policy allows files. `file://` is not a host, so the native
+ * host cannot confirm it through `update-whitelist` or `check`: the approved rule
+ * arrives with the regular policy delivery and the local-content verdict shows it.
+ */
+async function waitForLocalContentAccess(): Promise<boolean> {
+  const runtime = getBrowserRuntime();
+  if (!runtime) {
+    return false;
+  }
+
+  const expiresAt = Date.now() + LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS;
+  await runtime.sendMessage({ action: 'triggerWhitelistUpdate' });
+  do {
+    const response = (await runtime.sendMessage({ action: 'verifyLocalContentAccess' })) as {
+      success?: boolean;
+      allowed?: boolean;
+    } | null;
+    if (response?.success === true && response.allowed === true) {
+      return true;
+    }
+    await delay(LOCAL_CONTENT_ACCESS_POLL_INTERVAL_MS);
+  } while (Date.now() < expiresAt);
+
+  return false;
+}
+
 async function submitUnblockRequestWithNativeRuntime(
   input: {
     domain: string;
@@ -558,22 +571,11 @@ export function main(): void {
     })();
   });
 
-  if (isLocalContentBlockedError(context.error)) {
-    setText('blocked-domain', context.blockedDomain);
-    const requestForm = getElement('request-form');
-    if (requestForm) {
-      requestForm.hidden = true;
-      const formStyle = (requestForm as unknown as { style?: { display?: string } }).style;
-      if (formStyle) {
-        formStyle.display = 'none';
-      }
-    }
-    return;
-  }
-
+  const isLocalContent = isLocalContentBlockedError(context.error);
   const reasonInput = getElement('request-reason') as HTMLInputElement | null;
   const submitBtn = getElement('submit-unblock-request') as HTMLButtonElement | null;
   if (!reasonInput || !submitBtn) {
+    setText('blocked-domain', context.blockedDomain);
     return;
   }
 
@@ -606,7 +608,7 @@ export function main(): void {
 
         setRequestStatus(t('blockedSendingRequest'), 'pending');
         const response = (await submitUnblockRequest({
-          domain: canonicalizeRequestDomain(context.blockedDomain),
+          domain: resolveUnblockRequestDomain(context.blockedDomain, [context.error]),
           reason,
           origin: context.origin,
           error: context.error,
@@ -630,7 +632,9 @@ export function main(): void {
             return;
           }
 
-          const originalUrl = await getBlockedPageOriginalUrl(context.blockedDomain);
+          const originalUrl = isLocalContent
+            ? null
+            : await getBlockedPageOriginalUrl(context.blockedDomain);
           setRequestStatus(t('blockedWaitingApproval'), 'pending');
           saveRecentRequestStatus(context.blockedDomain, t('blockedWaitingApproval'), 'pending');
           const status = await pollRequestStatus(response.id);
@@ -646,6 +650,19 @@ export function main(): void {
           }
 
           setRequestStatus(t('blockedRequestApprovedUpdating'), 'pending');
+          if (isLocalContent) {
+            // An extension page cannot navigate to a file: URL, so the student reopens it.
+            const allowed = await waitForLocalContentAccess();
+            const message = t(
+              allowed ? 'blockedLocalContentApproved' : 'blockedLocalContentApprovedWaiting'
+            );
+            const type = allowed ? 'success' : 'pending';
+            setRequestStatus(message, type);
+            saveRecentRequestStatus(context.blockedDomain, message, type);
+            reasonInput.value = '';
+            return;
+          }
+
           const approvedDomain = status.domain ?? response.domain ?? context.blockedDomain;
           const localAccess = await refreshAndVerifyLocalAccess({
             originalUrl,

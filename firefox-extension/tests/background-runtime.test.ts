@@ -1252,6 +1252,46 @@ void test('background runtime redirects already-open tabs when policy removes th
   }
 });
 
+void test('background runtime re-reads the local-content policy to verify access', async () => {
+  let decision = 'blocked';
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    nativeMessageResponder: (message) => {
+      if ((message as { action?: string }).action !== 'get-local-content-policy') {
+        return undefined;
+      }
+      return {
+        success: true,
+        action: 'get-local-content-policy',
+        policy_decision: decision,
+        policy_reason: decision === 'allowed' ? 'local-content' : 'local-content-not-allowed',
+        policy_version: `policy-${decision}`,
+      };
+    },
+  });
+  const verify = async (): Promise<unknown> => {
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage(
+      { action: 'verifyLocalContentAccess' },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    return harness.responses.at(-1);
+  };
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    assert.deepEqual(await verify(), { success: true, allowed: false });
+    decision = 'allowed';
+    assert.deepEqual(await verify(), { success: true, allowed: true });
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
 void test('background runtime refreshes the local-content verdict at startup and after update flows', async () => {
   const harness = createRuntimeHarnessWithOptions({
     captivePortalState: 'not_captive_portal',

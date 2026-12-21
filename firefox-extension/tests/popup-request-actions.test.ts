@@ -92,6 +92,51 @@ await describe('popup request actions', async () => {
     });
   });
 
+  await test('submits the rule instead of the blocked name for local content', async () => {
+    const cases = [
+      ['juego de Ana.html', 'LOCAL_CONTENT_NOT_ALLOWED', 'file://'],
+      ['127.0.0.1', 'LOOPBACK_NOT_ALLOWED:127.0.0.1', 'localhost'],
+      ['192.168.1.10', 'LOOPBACK_NOT_ALLOWED:192.168.1.10', 'localhost'],
+      ['[::1]', 'NS_ERROR_UNKNOWN_HOST', 'localhost'],
+    ] as const;
+
+    for (const [domain, error, expected] of cases) {
+      let captured: unknown;
+      const result = await submitPopupDomainRequest({
+        blockedDomainsData: { [domain]: { errors: [error], origin: null, timestamp: 1 } },
+        buildSubmitMessage: (payload) => payload,
+        domain,
+        isNativeAvailable: true,
+        isRequestConfigured: true,
+        requestBrowsingActivityConsent: () => Promise.resolve({ granted: true }),
+        reason: 'needed for class',
+        sendMessage: (message) => {
+          captured = message;
+          return Promise.resolve({ success: true, id: 'req-1' });
+        },
+      });
+
+      assert.deepEqual(captured, { domain: expected, error, reason: 'needed for class' });
+      assert.equal(result.success, true);
+    }
+  });
+
+  await test('reports an already pending request as sent', async () => {
+    const result = await submitPopupDomainRequest({
+      blockedDomainsData: { localhost: { errors: [], origin: null, timestamp: 1 } },
+      buildSubmitMessage: (payload) => payload,
+      domain: 'localhost',
+      isNativeAvailable: true,
+      isRequestConfigured: true,
+      requestBrowsingActivityConsent: () => Promise.resolve({ granted: true }),
+      reason: 'needed for class',
+      sendMessage: () => Promise.resolve({ success: true, status: 'pending', domain: 'localhost' }),
+    });
+
+    assert.equal(result.success, true);
+    assert.match(result.userMessage, /Request sent for localhost/);
+  });
+
   await test('does not contact the background script when browsing activity consent is denied', async () => {
     let called = false;
 

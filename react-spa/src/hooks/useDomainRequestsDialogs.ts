@@ -4,6 +4,7 @@ import type { ApprovalDuration, ApprovalScope } from '@openpath/shared/schemas';
 import { reportError } from '../lib/reportError';
 import { DEFAULT_APPROVAL_DURATION } from '../lib/approval-duration';
 import { DEFAULT_APPROVAL_SCOPE } from '../lib/approval-scope';
+import { getInitialApprovalDuration } from '../lib/local-access-request';
 
 interface RequestModalState {
   open: boolean;
@@ -51,6 +52,11 @@ export function useDomainRequestsDialogs({
       setApproveDuration(DEFAULT_APPROVAL_DURATION);
     }
   }, [approveModal.open]);
+
+  const openApproveModal = (request: DomainRequest | null) => {
+    setApproveModal({ open: true, request });
+    setApproveDuration(request ? getInitialApprovalDuration(request) : DEFAULT_APPROVAL_DURATION);
+  };
 
   const setApproveUnblock = (checked: boolean) => {
     setApproveUnblockState(checked);
@@ -101,6 +107,7 @@ export function useDomainRequestsDialogs({
   return {
     approveModal,
     setApproveModal,
+    openApproveModal,
     approveScope,
     setApproveScope,
     approveUnblock,

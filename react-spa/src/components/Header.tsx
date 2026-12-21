@@ -3,6 +3,7 @@ import { Bell, Menu, Search, ShieldCheck, Loader2 } from 'lucide-react';
 import { useCurrentUser, getRoleDisplayLabel } from '../hooks/useCurrentUser';
 import { usePendingDomainRequests } from '../hooks/usePendingDomainRequests';
 import { useT } from '../i18n/product-i18n';
+import { getRequestDisplayName } from '../lib/local-access-request';
 
 const MAX_LISTED_PENDING_DOMAIN_REQUESTS = 5;
 
@@ -81,7 +82,7 @@ const Header: React.FC<HeaderProps> = ({
     ...pendingRequests.slice(0, MAX_LISTED_PENDING_DOMAIN_REQUESTS).map((request) => ({
       key: `domain-${request.id}`,
       open: () => openPendingRequests(request.id),
-      title: request.domain,
+      title: getRequestDisplayName(request.domain, t),
       subtitle: request.requesterEmail,
     })),
     ...pendingAppRequests.map((request) => ({

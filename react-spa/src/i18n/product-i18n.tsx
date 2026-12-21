@@ -370,6 +370,14 @@ export const productI18nCatalogs = {
     'domainRequests.dialogs.rejectionReasonLabel': 'Rejection reason (optional)',
     'domainRequests.dialogs.rejectionReasonPlaceholder': 'Explain why this request is rejected...',
     'domainRequests.dialogs.deleteAccess': 'Delete the unblock request for {domain}?',
+    'domainRequests.local.files': 'Files on the computer',
+    'domainRequests.local.servers': 'Local servers (localhost)',
+    'domainRequests.local.filesWarning':
+      'Approving opens every file saved on the computers of this group, not only the requested one.',
+    'domainRequests.local.serversWarning':
+      'Approving opens every local server on the computers of this group, not only the requested one.',
+    'domainRequests.local.bulkWarning':
+      'The selection includes files on the computer or local servers. Approving here opens all of them permanently.',
     'settings.title': 'Settings',
     'settings.subtitle': 'Manage your essential preferences',
     'settings.notifications.title': 'Notifications',
@@ -1288,6 +1296,14 @@ export const productI18nCatalogs = {
     'domainRequests.dialogs.rejectionReasonPlaceholder':
       'Explica por qué se rechaza esta solicitud...',
     'domainRequests.dialogs.deleteAccess': '¿Eliminar la solicitud de desbloqueo de {domain}?',
+    'domainRequests.local.files': 'Archivos del equipo',
+    'domainRequests.local.servers': 'Servidores locales (localhost)',
+    'domainRequests.local.filesWarning':
+      'Al aprobar se podrán abrir todos los archivos guardados en los equipos de este grupo, no solo el solicitado.',
+    'domainRequests.local.serversWarning':
+      'Al aprobar se podrán abrir todos los servidores locales de los equipos de este grupo, no solo el solicitado.',
+    'domainRequests.local.bulkWarning':
+      'La selección incluye archivos del equipo o servidores locales. Al aprobar desde aquí se abrirán todos de forma permanente.',
     'settings.title': 'Ajustes',
     'settings.subtitle': 'Gestiona tus preferencias esenciales',
     'settings.notifications.title': 'Notificaciones',

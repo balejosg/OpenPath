@@ -3,6 +3,7 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
+import { getLocalAccessRule } from '@openpath/shared/domain';
 import { eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import webPush from 'web-push';
@@ -76,6 +77,17 @@ export async function deleteSubscriptionById(id: string): Promise<boolean> {
   return result.length > 0;
 }
 
+export function describeRequestTarget(domain: string): string {
+  switch (getLocalAccessRule(domain)) {
+    case 'file://':
+      return 'Files on the computer';
+    case 'localhost':
+      return 'Local servers (localhost)';
+    case null:
+      return `Domain: ${domain}`;
+  }
+}
+
 export async function notifyTeachersOfNewRequest(
   request: DomainRequest
 ): Promise<NotificationResult> {
@@ -108,7 +120,7 @@ export async function notifyTeachersOfNewRequest(
           : '📨 New request';
       const payload: NotificationPayload = {
         title,
-        body: `Domain: ${request.domain} · Group: ${groupName}`,
+        body: `${describeRequestTarget(request.domain)} · Group: ${groupName}`,
         icon: config.pushIconPath,
         badge: config.pushBadgePath,
         data: {

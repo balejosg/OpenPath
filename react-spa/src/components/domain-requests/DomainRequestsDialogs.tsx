@@ -1,7 +1,12 @@
-import { getBroaderBlockRuleBase, getRootDomain } from '@openpath/shared/domain';
+import {
+  getBroaderBlockRuleBase,
+  getLocalAccessRule,
+  getRootDomain,
+} from '@openpath/shared/domain';
 import type { ApprovalDuration } from '@openpath/shared/schemas';
 import type { DomainRequestsDialogsModel } from '../../hooks/useDomainRequestsViewModel';
 import { useT } from '../../i18n/product-i18n';
+import { getLocalApprovalWarning, getRequestDisplayName } from '../../lib/local-access-request';
 import { ConfirmDialog, DangerConfirmDialog } from '../ui/ConfirmDialog';
 
 const DURATION_OPTIONS: readonly {
@@ -38,6 +43,8 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
   const disabledWhitelistRule =
     blockCause?.kind === 'disabled_in_whitelist' ? blockCause.matchedRule : null;
   const approvalRoot = approveRequest ? getRootDomain(approveRequest.domain) : '';
+  const isLocalAccess = approveRequest ? getLocalAccessRule(approveRequest.domain) !== null : false;
+  const localWarning = approveRequest ? getLocalApprovalWarning(approveRequest.domain, t) : null;
   const disableApprove = blockedRule !== null && !model.approveUnblock;
 
   return (
@@ -63,6 +70,11 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
             <p className="text-xs text-slate-500">
               {t('domainRequests.dialogs.approveOriginalGroups')}
             </p>
+            {model.bulkIncludesLocalAccess ? (
+              <p className="text-sm font-medium text-amber-700">
+                {t('domainRequests.local.bulkWarning')}
+              </p>
+            ) : null}
           </ConfirmDialog>
         ) : (
           <DangerConfirmDialog
@@ -111,39 +123,46 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
         >
           <p className="text-sm text-slate-600">
             {t('domainRequests.dialogs.approveAccess', {
-              domain: approveRequest.domain,
+              domain: getRequestDisplayName(approveRequest.domain, t),
               machine: approveRequest.machineHostname,
             })}
           </p>
+          {localWarning ? (
+            <p className="text-sm font-medium text-amber-700">{localWarning}</p>
+          ) : null}
           <p className="text-sm text-slate-600">
             {t('domainRequests.dialogs.originalGroup', {
               group: approveRequest.groupName,
             })}
           </p>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-700">
-              {t('domainRequests.dialogs.approvalScope')}
-            </legend>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="radio"
-                name="approval-scope"
-                checked={model.approveScope === 'host'}
-                onChange={() => model.onApproveScopeChange('host')}
-              />
-              <span>{t('domainRequests.dialogs.scopeHost', { host: approveRequest.domain })}</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="radio"
-                name="approval-scope"
-                checked={model.approveScope === 'family'}
-                onChange={() => model.onApproveScopeChange('family')}
-              />
-              <span>{t('domainRequests.dialogs.scopeFamily', { root: approvalRoot })}</span>
-            </label>
-          </fieldset>
+          {isLocalAccess ? null : (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-slate-700">
+                {t('domainRequests.dialogs.approvalScope')}
+              </legend>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="radio"
+                  name="approval-scope"
+                  checked={model.approveScope === 'host'}
+                  onChange={() => model.onApproveScopeChange('host')}
+                />
+                <span>
+                  {t('domainRequests.dialogs.scopeHost', { host: approveRequest.domain })}
+                </span>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="radio"
+                  name="approval-scope"
+                  checked={model.approveScope === 'family'}
+                  onChange={() => model.onApproveScopeChange('family')}
+                />
+                <span>{t('domainRequests.dialogs.scopeFamily', { root: approvalRoot })}</span>
+              </label>
+            </fieldset>
+          )}
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-slate-700">
@@ -242,7 +261,7 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
         >
           <p className="text-sm text-slate-600">
             {t('domainRequests.dialogs.rejectAccess', {
-              domain: model.rejectModal.request.domain,
+              domain: getRequestDisplayName(model.rejectModal.request.domain, t),
               machine: model.rejectModal.request.machineHostname,
             })}
           </p>
@@ -274,7 +293,7 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
         >
           <p className="text-sm text-slate-600">
             {t('domainRequests.dialogs.deleteAccess', {
-              domain: model.deleteModal.request.domain,
+              domain: getRequestDisplayName(model.deleteModal.request.domain, t),
             })}
           </p>
           <p className="text-xs text-slate-500">

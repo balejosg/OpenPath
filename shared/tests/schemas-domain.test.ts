@@ -63,8 +63,9 @@ describe('DomainSchema', () => {
     }
   });
 
-  it('rejects the file:// rule and file:// paths in access requests', () => {
-    for (const domain of ['file://', 'file:', 'file:///C:/aula/', 'file://servidor/x']) {
+  it('accepts the file:// rule and rejects file:// paths in access requests', () => {
+    assert.doesNotThrow(() => DomainSchema.parse('file://'));
+    for (const domain of ['file:', 'file:///C:/aula/', 'file://servidor/x']) {
       assert.throws(() => DomainSchema.parse(domain), `Should reject: ${domain}`);
     }
   });

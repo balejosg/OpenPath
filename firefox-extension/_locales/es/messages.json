@@ -92,6 +92,10 @@
   "blockedLocalContentMessage": {
     "message": "No se pueden abrir archivos de este equipo en esta clase"
   },
+  "blockedLocalContentApproved": { "message": "Solicitud aprobada. Vuelve a abrir el archivo." },
+  "blockedLocalContentApprovedWaiting": {
+    "message": "Solicitud aprobada, pero el permiso aún no ha llegado a este equipo. Vuelve a abrir el archivo dentro de unos minutos."
+  },
   "blockedRequestedSiteAria": { "message": "Sitio solicitado" },
   "blockedRequestedSiteLabel": { "message": "Sitio solicitado" },
   "blockedReasonLabel": { "message": "¿Por qué lo necesitas?" },

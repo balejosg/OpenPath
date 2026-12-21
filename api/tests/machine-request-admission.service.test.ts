@@ -139,6 +139,36 @@ await describe('machine request admission service — submit path', async () => 
     assert.equal(createdRequests[0]?.domain, 'localhost');
   });
 
+  await test('accepts local-file submissions as the canonical file:// rule', async () => {
+    const { deps, createdRequests } = createDeps();
+
+    const result = await createSubmittedMachineRequest(
+      { domainRaw: 'file://', hostnameRaw: 'lab-host-01', token: 'token' },
+      deps
+    );
+
+    assert.ok(result.ok);
+    assert.equal(result.data.domain, 'file://');
+    assert.equal(createdRequests.length, 1);
+    assert.equal(createdRequests[0]?.domain, 'file://');
+  });
+
+  await test('rejects local-file submissions that carry a path', async () => {
+    const { deps, createdRequests } = createDeps();
+
+    const result = await createSubmittedMachineRequest(
+      {
+        domainRaw: 'file:///C:/Users/alumno/juego.html',
+        hostnameRaw: 'lab-host-01',
+        token: 'token',
+      },
+      deps
+    );
+
+    assert.equal(result.ok, false);
+    assert.equal(createdRequests.length, 0);
+  });
+
   await test('manual submissions return the exact request host', async () => {
     const { deps, createdRequests } = createDeps();
 

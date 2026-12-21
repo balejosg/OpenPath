@@ -84,6 +84,9 @@ const fallbackMessages: Record<string, string> = {
     'If it is part of your activity, you can request a review. The request will remain pending until it is approved.',
   blockedLoopbackMessage: 'Pages from this computer (localhost) are not allowed in this class',
   blockedLocalContentMessage: 'Files from this computer cannot be opened in this class',
+  blockedLocalContentApproved: 'Request approved. Open the file again.',
+  blockedLocalContentApprovedWaiting:
+    'Request approved, but the permission has not arrived at this computer yet. Try to open the file again in a few minutes.',
   blockedRequestedSiteAria: 'Requested site',
   blockedRequestedSiteLabel: 'Requested site',
   blockedReasonLabel: 'Why do you need it?',

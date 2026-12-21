@@ -548,6 +548,14 @@ export function createBackgroundRuntime(
       return response;
     },
     verifyDomains: checkDomainsWithNative,
+    verifyLocalContentAccess: async () => {
+      const refreshed = await localContentPolicyController.forceRefresh();
+      return {
+        ...refreshed,
+        allowed:
+          refreshed.success && localContentPolicyController.getVerdict()?.decision === 'allowed',
+      };
+    },
   });
 
   async function init(): Promise<void> {

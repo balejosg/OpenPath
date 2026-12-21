@@ -75,6 +75,32 @@ describe('useDomainRequestsDialogs', () => {
     });
   });
 
+  it('starts a local access approval limited to the class', async () => {
+    const approveRequest = vi.fn().mockResolvedValue({ success: true });
+    const { result } = renderHook(() =>
+      useDomainRequestsDialogs({
+        approveRequest,
+        rejectRequest: vi.fn(),
+        deleteRequest: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.openApproveModal({
+        ...request,
+        domain: 'file://',
+        classDurationAvailable: true,
+      });
+    });
+    expect(result.current.approveDuration).toBe('class');
+
+    await act(async () => {
+      await result.current.handleApprove();
+    });
+    expect(approveRequest).toHaveBeenCalledWith(expect.objectContaining({ duration: 'class' }));
+    expect(result.current.approveDuration).toBe('permanent');
+  });
+
   it('choosing host sends host scope', async () => {
     const approveRequest = vi.fn().mockResolvedValue({ success: true });
 

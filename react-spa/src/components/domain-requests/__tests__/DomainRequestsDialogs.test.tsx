@@ -15,6 +15,7 @@ function buildModel(
 ): DomainRequestsDialogsModel {
   return {
     bulkConfirm: null,
+    bulkIncludesLocalAccess: false,
     approveModal: { open: false, request: null },
     rejectModal: { open: false, request: null },
     deleteModal: { open: false, request: null },
@@ -67,6 +68,36 @@ describe('DomainRequestsDialogs', () => {
 
     expect(onBulkApproveConfirm).toHaveBeenCalledWith(['req-1', 'req-2']);
     expect(onRejectReasonChange).toHaveBeenCalledWith('No aplica');
+  });
+
+  it.each([
+    ['file://', 'Files on the computer', /opens every file/],
+    ['localhost', 'Local servers (localhost)', /opens every local server/],
+  ])('explains what approving a %s request opens', (domain, label, warning) => {
+    render(
+      <DomainRequestsDialogs
+        model={buildModel({ approveModal: { open: true, request: { ...request, domain } } })}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Approve request' });
+    expect(
+      within(dialog).getByText(`Approve access to ${label} requested by host-1`)
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(warning)).toBeInTheDocument();
+    expect(within(dialog).queryByText('Approval scope')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Approval duration')).toBeInTheDocument();
+  });
+
+  it('warns when a bulk approval includes local access', () => {
+    const bulkConfirm = { mode: 'approve' as const, requestIds: ['req-1'] };
+    const { rerender } = render(
+      <DomainRequestsDialogs model={buildModel({ bulkConfirm, bulkIncludesLocalAccess: true })} />
+    );
+    expect(screen.getByText(/opens all of them permanently/)).toBeInTheDocument();
+
+    rerender(<DomainRequestsDialogs model={buildModel({ bulkConfirm })} />);
+    expect(screen.queryByText(/opens all of them permanently/)).not.toBeInTheDocument();
   });
 
   it('disables empty bulk approvals and closes the confirmation dialog', () => {
@@ -222,7 +253,7 @@ describe('DomainRequestsDialogs', () => {
       />
     );
 
-    expect(screen.getByText(/Approve access to localhost/i)).toBeInTheDocument();
+    expect(screen.getByText(/Approve access to Local servers \(localhost\)/i)).toBeInTheDocument();
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Approve request' })).getByRole('button', {
         name: 'Confirm',

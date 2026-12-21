@@ -73,6 +73,15 @@ describe('DomainRequestsTable', () => {
     expect(screen.getByText('No unblock requests are pending review.')).toBeInTheDocument();
   });
 
+  it('names requests for files on the computer', () => {
+    render(
+      <DomainRequestsTable model={buildModel({ rows: [{ ...pendingRow, domain: 'file://' }] })} />
+    );
+
+    expect(screen.getByTestId('domain-name')).toHaveTextContent('Files on the computer');
+    expect(screen.getByLabelText('Select Files on the computer')).toBeInTheDocument();
+  });
+
   it('renders the filtered empty state and clears filters', () => {
     const onClearFilters = vi.fn();
 

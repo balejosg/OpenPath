@@ -464,7 +464,7 @@ void describe('blocked page entrypoint', () => {
     assert.equal(messageElement.textContent, 'localhost no está permitido en este grupo');
   });
 
-  void test('shows the localized local-content message and hides the request form', () => {
+  void test('shows the localized local-content message and keeps the request form', () => {
     for (const [locale, expected] of [
       ['en', 'Files from this computer cannot be opened in this class'],
       ['es', 'No se pueden abrir archivos de este equipo en esta clase'],
@@ -524,9 +524,121 @@ void describe('blocked page entrypoint', () => {
 
       assert.equal(messageElement.textContent, expected, locale);
       assert.equal(elements.get('blocked-domain')?.textContent, 'juego.html', locale);
-      assert.equal(elements.get('request-form')?.hidden, true, locale);
-      assert.equal(elements.get('request-form')?.style.display, 'none', locale);
+      assert.equal(elements.get('request-form')?.hidden, false, locale);
+      assert.equal(elements.get('request-form')?.style.display, '', locale);
     }
+  });
+
+  void test('requests the file:// rule for a local file without sending its name', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, navigations, runtimeMessages } = installSubmitFixture({
+      blockedDomain: 'juego de Ana.html',
+      error: 'LOCAL_CONTENT_NOT_ALLOWED',
+      statusPayloads: [{ success: true, status: 'approved', domain: 'file://' }],
+      localContentResponses: [
+        { success: true, allowed: false },
+        { success: true, allowed: true },
+      ],
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() =>
+      (elements.get('request-status')?.textContent ?? '').includes('Open the file again')
+    );
+
+    assert.deepEqual(runtimeMessages, [
+      {
+        action: 'submitBlockedDomainRequest',
+        domain: 'file://',
+        reason: 'needed for class',
+        error: 'LOCAL_CONTENT_NOT_ALLOWED',
+      },
+      { action: 'triggerWhitelistUpdate' },
+      { action: 'verifyLocalContentAccess' },
+      { action: 'verifyLocalContentAccess' },
+    ]);
+    assert.doesNotMatch(JSON.stringify(runtimeMessages), /juego/);
+    assert.ok(elements.get('request-status')?.classes.has('success'));
+    assert.deepEqual(navigations, []);
+  });
+
+  void test('sends the file:// rule through the direct native runtime branch', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, fetchBodies } = installSubmitFixture({
+      blockedDomain: 'juego.html',
+      error: 'LOCAL_CONTENT_NOT_ALLOWED',
+      nativeSubmit: true,
+      statusPayloads: [{ success: true, status: 'approved', domain: 'file://' }],
+      localContentResponses: [{ success: true, allowed: true }],
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() =>
+      (elements.get('request-status')?.textContent ?? '').includes('Open the file again')
+    );
+
+    assert.deepEqual(fetchBodies, [
+      {
+        client_version: '2.0.0-test',
+        domain: 'file://',
+        error_type: 'LOCAL_CONTENT_NOT_ALLOWED',
+        hostname: 'lab-pc-01',
+        reason: 'needed for class',
+        token: 'machine-token',
+      },
+    ]);
+  });
+
+  void test('tells the student to wait when an approved local-file permission has not arrived', async () => {
+    clearBlockedPageGlobals();
+
+    const originalDateNow = Date.now;
+    let now = 1_000;
+    Date.now = (): number => {
+      now += 31_000;
+      return now;
+    };
+
+    try {
+      const { elements, navigations } = installSubmitFixture({
+        blockedDomain: 'juego.html',
+        error: 'LOCAL_CONTENT_NOT_ALLOWED',
+        statusPayloads: [{ success: true, status: 'approved', domain: 'file://' }],
+        localContentResponses: [],
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      for (let i = 0; i < 20; i += 1) {
+        await waitForAsyncHandlers();
+      }
+
+      assert.match(elements.get('request-status')?.textContent ?? '', /has not arrived/);
+      assert.ok(elements.get('request-status')?.classes.has('pending'));
+      assert.deepEqual(navigations, []);
+    } finally {
+      Date.now = originalDateNow;
+    }
+  });
+
+  void test('requests localhost for a local-network address blocked by the localhost rule', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, runtimeMessages } = installSubmitFixture({
+      blockedDomain: '192.168.1.10',
+      error: 'LOOPBACK_NOT_ALLOWED:192.168.1.10',
+      submitPayload: { success: true, status: 'pending' },
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => runtimeMessages.length > 0);
+
+    assert.equal((runtimeMessages[0] as { domain?: string }).domain, 'localhost');
   });
 
   void test('keeps visible rejection state without navigation', async () => {
@@ -713,6 +825,7 @@ function installSubmitFixture(options: {
   submitPayload?: unknown;
   statusPayloads?: unknown[];
   verifyResponse?: unknown;
+  localContentResponses?: unknown[];
 }): {
   elements: Map<string, MockElement>;
   fetchBodies: unknown[];
@@ -749,6 +862,7 @@ function installSubmitFixture(options: {
   const navigations: string[] = [];
   const runtimeMessages: unknown[] = [];
   const statusPayloads = [...(options.statusPayloads ?? [])];
+  const localContentResponses = [...(options.localContentResponses ?? [])];
 
   Object.defineProperties(globalThis, {
     browser: {
@@ -806,6 +920,11 @@ function installSubmitFixture(options: {
                   success: true,
                   results: [{ domain: blockedDomain, inWhitelist: true }],
                 }
+              );
+            }
+            if (action === 'verifyLocalContentAccess') {
+              return Promise.resolve(
+                localContentResponses.shift() ?? { success: true, allowed: false }
               );
             }
             return Promise.resolve({ success: true });

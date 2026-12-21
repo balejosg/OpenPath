@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
+import { getLocalAccessRule } from '@openpath/shared/domain';
 import type { RequestBlockCause } from '@openpath/shared/schemas';
 import { STATUS_COLORS } from '../views/domain-requests.constants';
 import { useDomainRequestsBulkActions } from './useDomainRequestsBulkActions';
@@ -256,7 +257,7 @@ export function useDomainRequestsViewModel({
         onChangePage: setPage,
       },
       onOpenApprove: (requestId: string) => {
-        dialogs.setApproveModal({ open: true, request: getRequestById(requestId) });
+        dialogs.openApproveModal(getRequestById(requestId));
       },
       onOpenReject: (requestId: string) => {
         dialogs.setRejectModal({ open: true, request: getRequestById(requestId) });
@@ -283,6 +284,10 @@ export function useDomainRequestsViewModel({
     },
     dialogs: {
       bulkConfirm: bulkActions.bulkConfirm,
+      bulkIncludesLocalAccess: (bulkActions.bulkConfirm?.requestIds ?? []).some((requestId) => {
+        const request = getRequestById(requestId);
+        return request !== null && getLocalAccessRule(request.domain) !== null;
+      }),
       approveModal: {
         open: dialogs.approveModal.open,
         request: toDialogRequest(dialogs.approveModal.request),

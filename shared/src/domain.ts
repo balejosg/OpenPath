@@ -188,13 +188,28 @@ export const getRootDomain = (value: string): string => {
   }
 };
 
+export type LocalAccessRule = 'file://' | 'localhost';
+
+/**
+ * Whitelist rules that open content from the computer itself instead of a site.
+ * Neither names a domain, and each one opens everything of its kind.
+ */
+export const getLocalAccessRule = (value: string): LocalAccessRule | null => {
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'file://' || normalized === 'localhost' ? normalized : null;
+};
+
 /**
  * Normalize a host submitted in an unblock request.
  * Strips scheme, credentials, port, path, query, fragment and the final dot,
- * lowercases, but keeps the exact subdomain (no root reduction).
+ * lowercases, but keeps the exact subdomain (no root reduction). The local-files
+ * rule has no host, so it is kept in its canonical `file://` form.
  */
 export const normalizeRequestHost = (value: string): string => {
   let host = value.trim().toLowerCase();
+  if (/^file:\/{0,3}$/.test(host)) {
+    return 'file://';
+  }
   host = host.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
 
   const credentialsEnd = host.lastIndexOf('@');

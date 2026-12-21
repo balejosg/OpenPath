@@ -315,10 +315,10 @@ dependency observations or diagnostics.
 
 The exact whitelist rule `file://` governs local documents that can execute
 code. The panel/API canonicalize `file:`, `file:/`, `file://` and `file:///`
-to `file://`; any `file://` path is rejected with `LOCAL_CONTENT_PATH`, and
-`file://` is rejected by `DomainSchema` and `parseWhitelistDomain` so students
-cannot request it. Access requests remain limited to `localhost` and normal
-domains.
+to `file://`; any `file://` path is rejected with `LOCAL_CONTENT_PATH`. Access
+requests accept `localhost`, normal domains and the exact `file://` rule, never a
+path: `DomainSchema`, `parseWhitelistDomain` and `normalizeRequestHost` keep it
+canonical.
 
 The extension classifies local documents as `none`, `safe` or `governed`:
 
@@ -350,7 +350,12 @@ and `webNavigation.onCommitted` redirect the tab to the blocked screen with
 frame and `data:` documents in the main frame only, acting on every event
 without deduplication. A cold handler waits up to 2 s for a verdict. The
 blocked screen shows only the file name, localizes the message
-(`blockedLocalContentMessage`), and hides the request form completely. Tab
+(`blockedLocalContentMessage`), and keeps the request form. The request names the
+`file://` rule, so the file name is never sent. After approval the page polls the
+`verifyLocalContentAccess` background message, which re-reads
+`get-local-content-policy`, because `check` and `update-whitelist` only accept
+hosts; it then asks the student to reopen the file, since an extension page cannot
+navigate to a `file:` URL. Requests sent from the popup resolve the same way. Tab
 reconciliation applies the same verdict to already-open governed tabs at
 startup and whenever the verdict becomes `blocked`. Local paths and UNC server
 names are never included in blocked-domain origins, dependency observations,

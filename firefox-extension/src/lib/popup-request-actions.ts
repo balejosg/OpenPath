@@ -4,6 +4,7 @@ import {
   type DataCollectionConsentResult,
 } from './data-collection-consent.js';
 import { t } from './i18n.js';
+import { resolveUnblockRequestDomain } from './local-access-request.js';
 
 export interface SubmitRequestResult {
   success: boolean;
@@ -112,7 +113,7 @@ export async function submitPopupDomainRequest(input: {
 
     const payload = (await input.sendMessage(
       input.buildSubmitMessage({
-        domain: input.domain,
+        domain: resolveUnblockRequestDomain(input.domain, selectedInfo?.errors ?? []),
         reason,
         ...(selectedInfo?.origin !== undefined && selectedInfo.origin !== null
           ? { origin: selectedInfo.origin }
@@ -121,7 +122,8 @@ export async function submitPopupDomainRequest(input: {
       })
     )) as Partial<SubmitRequestResult>;
 
-    if (payload.success === true && payload.id) {
+    // A request already pending for the same rule comes back without an id.
+    if (payload.success === true && (payload.id || payload.status === 'pending')) {
       return {
         success: true,
         shouldReloadDomainStatuses: true,

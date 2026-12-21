@@ -102,8 +102,14 @@ void describe('public-request-input', () => {
     assert.ok(invalidParsed.error.length > 0);
   });
 
-  void test('parseWhitelistDomain rejects the file:// rule and file:// paths', () => {
-    for (const value of ['file://', 'FILE:///', 'file:///C:/aula/', 'file://servidor/x']) {
+  void test('parseWhitelistDomain accepts the file:// rule', () => {
+    for (const value of ['file://', 'FILE:///']) {
+      assert.deepStrictEqual(parseWhitelistDomain(value), { ok: true, domain: 'file://' }, value);
+    }
+  });
+
+  void test('parseWhitelistDomain rejects file:// paths', () => {
+    for (const value of ['file:///C:/aula/', 'file://servidor/x']) {
       const parsed = parseWhitelistDomain(value);
       assert.strictEqual(parsed.ok, false, value);
     }

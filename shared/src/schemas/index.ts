@@ -400,7 +400,10 @@ export const DomainSchema = z
   .string()
   .min(4, 'Domain too short')
   .max(253, 'Domain exceeds maximum length of 253 characters')
-  .refine((domain) => domain === 'localhost' || DOMAIN_REGEX.test(domain), 'Invalid domain format')
+  .refine(
+    (domain) => domain === 'localhost' || domain === 'file://' || DOMAIN_REGEX.test(domain),
+    'Invalid domain format'
+  )
   .refine((domain) => !domain.includes('..'), 'Domain cannot contain consecutive dots')
   .refine((domain) => {
     // Validate each label length (max 63 chars)
