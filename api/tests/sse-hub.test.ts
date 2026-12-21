@@ -89,7 +89,7 @@ await describe('SSE Hub', async () => {
     const hub = createSseHub({
       resolveClassroomGroupContext: () =>
         Promise.resolve({ mode: 'grouped', groupId: 'base-group' }),
-      resolveExemptHostnamesByClassroom: () => Promise.resolve(new Set(['host-a'])),
+      resolveExemptGroupIdsByClassroom: () => Promise.resolve(new Map([['host-a', null]])),
       unrestrictedGroupId: '__unrestricted__',
     });
 
@@ -131,6 +131,56 @@ await describe('SSE Hub', async () => {
 
     unsubA();
     unsubB();
+  });
+
+  await test('publishClassroomChangedLocal moves an exempt machine to its exemption group in an unrestricted classroom', async () => {
+    const writesExempt: string[] = [];
+    const writesOther: string[] = [];
+    const exemptGroups = new Map<string, string | null>();
+
+    const hub = createSseHub({
+      resolveClassroomGroupContext: () => Promise.resolve({ mode: 'unrestricted', groupId: null }),
+      resolveExemptGroupIdsByClassroom: () => Promise.resolve(exemptGroups),
+      unrestrictedGroupId: '__unrestricted__',
+    });
+
+    const register = (hostname: string, writes: string[]): (() => void) =>
+      hub.registerSseClient({
+        hostname,
+        classroomId: 'room-1',
+        groupId: '__unrestricted__',
+        stream: {
+          write: (chunk: string) => {
+            writes.push(chunk);
+            return true;
+          },
+        },
+      });
+    const unsubExempt = register('host-exempt', writesExempt);
+    const unsubOther = register('host-other', writesOther);
+
+    // The exemption starts: the machine is told to run a cycle.
+    exemptGroups.set('host-exempt', 'exemption-group');
+    await hub.publishClassroomChangedLocal('room-1');
+    const started = JSON.parse(firstSseDataPayload(writesExempt)) as { groupId?: string };
+    assert.strictEqual(started.groupId, 'exemption-group');
+
+    // Rules added to that group reach the machine.
+    writesExempt.length = 0;
+    hub.publishGroupChangedLocal('exemption-group');
+    assert.ok(writesExempt.join('').includes('"exemption-group"'));
+
+    // The exemption ends: the machine goes back to the classroom policy.
+    writesExempt.length = 0;
+    exemptGroups.clear();
+    await hub.publishClassroomChangedLocal('room-1');
+    const ended = JSON.parse(firstSseDataPayload(writesExempt)) as { groupId?: string };
+    assert.strictEqual(ended.groupId, '__unrestricted__');
+
+    assert.strictEqual(writesOther.length, 0);
+
+    unsubExempt();
+    unsubOther();
   });
 
   await test('publishAgentUpdateAvailableLocal targets only the named hostnames', () => {

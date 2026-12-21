@@ -3,7 +3,7 @@ import { getErrorMessage } from '@openpath/shared';
 import { listAgentRingHostnames } from '../services/agent-release.service.js';
 import { createDbEventBridge, type DbEventPayload } from './db-event-bridge.js';
 import { resolveEffectiveClassroomPolicyContext } from './classroom-storage.js';
-import { getActiveExemptHostnamesByClassroom, UNRESTRICTED_GROUP_ID } from './exemption-storage.js';
+import { getActiveExemptGroupIdsByClassroom, UNRESTRICTED_GROUP_ID } from './exemption-storage.js';
 import { touchGroupUpdatedAt } from './groups-storage.js';
 import { logger } from './logger.js';
 import { createScheduleBoundaryTicker } from './schedule-boundary-ticker.js';
@@ -13,7 +13,7 @@ const INSTANCE_ID = randomUUID();
 
 const sseHub = createSseHub({
   resolveClassroomGroupContext: resolveEffectiveClassroomPolicyContext,
-  resolveExemptHostnamesByClassroom: getActiveExemptHostnamesByClassroom,
+  resolveExemptGroupIdsByClassroom: getActiveExemptGroupIdsByClassroom,
   unrestrictedGroupId: UNRESTRICTED_GROUP_ID,
 });
 

@@ -1,5 +1,5 @@
 import {
-  getActiveExemptHostnamesByClassroom as getDomainActiveExemptHostnamesByClassroom,
+  getActiveExemptGroupIdsByClassroom as getDomainActiveExemptGroupIdsByClassroom,
   getActiveMachineExemption as getDomainActiveMachineExemption,
   getActiveMachineExemptionsByClassroom as getDomainActiveMachineExemptionsByClassroom,
   isMachineExempt as isDomainMachineExempt,
@@ -22,11 +22,11 @@ export async function getActiveMachineExemptionsByClassroom(
   return await getDomainActiveMachineExemptionsByClassroom(db, classroomId, now);
 }
 
-export async function getActiveExemptHostnamesByClassroom(
+export async function getActiveExemptGroupIdsByClassroom(
   classroomId: string,
   now: Date = new Date()
-): Promise<ReadonlySet<string>> {
-  return await getDomainActiveExemptHostnamesByClassroom(db, classroomId, now);
+): Promise<ReadonlyMap<string, string | null>> {
+  return await getDomainActiveExemptGroupIdsByClassroom(db, classroomId, now);
 }
 
 export async function getActiveMachineExemption(

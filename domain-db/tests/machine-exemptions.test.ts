@@ -9,7 +9,7 @@ import {
   createOperationalMachineExemption,
   createScheduleMachineExemption,
   deleteMachineExemption,
-  getActiveExemptHostnamesByClassroom,
+  getActiveExemptGroupIdsByClassroom,
   getActiveMachineExemption,
   getActiveMachineExemptionsByClassroom,
   getMachineExemptionById,
@@ -254,10 +254,15 @@ void describe('machine exemptions domain primitives', () => {
     ]);
   });
 
-  void test('hostname and single-machine exemption queries expose the chosen row', async () => {
+  void test('classroom group map and single-machine exemption queries choose the same row', async () => {
     const expiresAt = new Date('2026-12-04T10:00:00Z');
     const { executor } = fakeExecutor([
-      [{ hostname: 'host-1' }, { hostname: 'host-2' }],
+      [
+        { hostname: 'host-1', groupId: null },
+        { hostname: 'host-1', groupId: 'group-1' },
+        { hostname: 'host-1', groupId: 'group-older' },
+        { hostname: 'host-2', groupId: null },
+      ],
       [
         { id: 'exempt_null_group', groupId: null, source: 'schedule' },
         { id: 'exempt_group', groupId: 'group-1', source: 'operational' },
@@ -266,8 +271,14 @@ void describe('machine exemptions domain primitives', () => {
       [],
     ]);
 
-    const hostnames = await getActiveExemptHostnamesByClassroom(executor, 'classroom-1', expiresAt);
-    assert.deepEqual([...hostnames], ['host-1', 'host-2']);
+    const groupIds = await getActiveExemptGroupIdsByClassroom(executor, 'classroom-1', expiresAt);
+    assert.deepEqual(
+      [...groupIds],
+      [
+        ['host-1', 'group-1'],
+        ['host-2', null],
+      ]
+    );
 
     assert.deepEqual(await getActiveMachineExemption(executor, 'machine-1', 'classroom-1'), {
       id: 'exempt_group',

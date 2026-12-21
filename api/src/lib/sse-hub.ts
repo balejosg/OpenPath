@@ -15,10 +15,11 @@ export type ClassroomGroupContextResolver = (
   now: Date
 ) => Promise<ClassroomPolicyContextLike | null>;
 
-export type ClassroomExemptHostnamesResolver = (
+/** Exempt hostname -> exemption group, or null when the exemption is unrestricted. */
+export type ClassroomExemptGroupIdsResolver = (
   classroomId: string,
   now: Date
-) => Promise<ReadonlySet<string>>;
+) => Promise<ReadonlyMap<string, string | null>>;
 
 interface SseClient {
   id: string;
@@ -58,7 +59,7 @@ export interface SseHub {
 
 export function createSseHub(params: {
   resolveClassroomGroupContext: ClassroomGroupContextResolver;
-  resolveExemptHostnamesByClassroom?: ClassroomExemptHostnamesResolver;
+  resolveExemptGroupIdsByClassroom?: ClassroomExemptGroupIdsResolver;
   unrestrictedGroupId?: string;
 }): SseHub {
   const clientsById = new Map<string, SseClient>();
@@ -215,11 +216,11 @@ export function createSseHub(params: {
     if (!ids || ids.size === 0) return;
 
     const baseContext = await params.resolveClassroomGroupContext(classroomId, now);
-    const exemptHostnames = params.resolveExemptHostnamesByClassroom
-      ? await params.resolveExemptHostnamesByClassroom(classroomId, now)
+    const exemptGroupIds = params.resolveExemptGroupIdsByClassroom
+      ? await params.resolveExemptGroupIdsByClassroom(classroomId, now)
       : null;
 
-    if (!baseContext && (!exemptHostnames || exemptHostnames.size === 0)) return;
+    if (!baseContext && (!exemptGroupIds || exemptGroupIds.size === 0)) return;
 
     const unrestrictedGroupId = params.unrestrictedGroupId ?? '__unrestricted__';
     const baseGroupId = baseContext ? serializePolicyGroupId(baseContext) : null;
@@ -228,8 +229,9 @@ export function createSseHub(params: {
       const client = clientsById.get(id);
       if (!client) continue;
 
-      const isExempt = exemptHostnames ? exemptHostnames.has(client.hostname) : false;
-      const nextGroupId = isExempt ? unrestrictedGroupId : baseGroupId;
+      const nextGroupId = exemptGroupIds?.has(client.hostname)
+        ? (exemptGroupIds.get(client.hostname) ?? unrestrictedGroupId)
+        : baseGroupId;
       if (!nextGroupId) continue;
 
       if (client.groupId === nextGroupId) continue;

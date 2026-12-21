@@ -3,6 +3,8 @@ import assert from 'node:assert';
 
 import { sendPgNotification } from '../src/db/notify.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
+import { createOperationalMachineExemption } from '../src/lib/exemption-storage.js';
+import { emitClassroomChanged, emitWhitelistChanged } from '../src/lib/rule-events.js';
 import * as scheduleStorage from '../src/lib/schedule-storage.js';
 import { createSseTestClient } from './sse-test-utils.js';
 import type { SseTestHarness } from './sse-test-harness.js';
@@ -231,6 +233,55 @@ void describe('SSE Endpoint - real-time event propagation', { timeout: 30000 }, 
       }
       clientA.close();
       clientB.close();
+    }
+  });
+
+  void test('should notify a machine whose exemption group starts in an unrestricted classroom', async () => {
+    const defaultGroupId = await getHarness().createGroup('sse-exempt-default', 'SSE Exempt Base');
+    const exemptionGroupId = await getHarness().createGroup('sse-exempt', 'SSE Exemption Group');
+    const machine = await getHarness().createMachineForGroup(
+      defaultGroupId,
+      'sse-exempt',
+      'SSE Exemption Room'
+    );
+    await classroomStorage.setActiveGroup(machine.classroomId, null, { unrestricted: true });
+
+    const client = createSseTestClient({
+      url: `${getHarness().apiUrl}/api/machines/events`,
+      headers: { Authorization: `Bearer ${machine.token}` },
+    });
+
+    try {
+      await client.connect();
+      await client.waitFor((event) => event.event === 'connected', 5000, 'connected event');
+
+      const started = client.waitFor(
+        (event) => event.event === 'whitelist-changed',
+        3000,
+        'whitelist-changed event (exemption started)'
+      );
+      await createOperationalMachineExemption({
+        machineId: machine.id,
+        classroomId: machine.classroomId,
+        durationHours: 1,
+        reason: 'SSE exemption test',
+        createdBy: null,
+        groupId: exemptionGroupId,
+      });
+      emitClassroomChanged(machine.classroomId);
+      assert.strictEqual(((await started) as { groupId?: string }).groupId, exemptionGroupId);
+
+      // waitFor also scans past events, so accept only one that arrives from now on.
+      const seen = new Set(client.events);
+      const ruleChanged = client.waitFor(
+        (event) => event.event === 'whitelist-changed' && !seen.has(event),
+        3000,
+        'whitelist-changed event (rule in the exemption group)'
+      );
+      emitWhitelistChanged(exemptionGroupId);
+      assert.strictEqual(((await ruleChanged) as { groupId?: string }).groupId, exemptionGroupId);
+    } finally {
+      client.close();
     }
   });
 });

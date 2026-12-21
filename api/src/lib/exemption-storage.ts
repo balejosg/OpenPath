@@ -15,7 +15,7 @@ export {
 } from './exemption-storage-command.js';
 
 export {
-  getActiveExemptHostnamesByClassroom,
+  getActiveExemptGroupIdsByClassroom,
   getActiveMachineExemption,
   getActiveMachineExemptionsByClassroom,
   isMachineExempt,

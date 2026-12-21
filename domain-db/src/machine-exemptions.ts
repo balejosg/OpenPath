@@ -227,20 +227,31 @@ export async function getActiveMachineExemptionsByClassroom(
   }));
 }
 
-export async function getActiveExemptHostnamesByClassroom(
+/**
+ * Maps each exempt machine of a classroom to its exemption group, or to null
+ * when the exemption is unrestricted. A machine with several active exemptions
+ * gets the one getActiveMachineExemption chooses: the newest with a group, or
+ * the newest of all.
+ */
+export async function getActiveExemptGroupIdsByClassroom(
   executor: DbExecutor,
   classroomId: string,
   now: Date = new Date()
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, string | null>> {
   const rows = await executor
-    .select({ hostname: machines.hostname })
+    .select({ hostname: machines.hostname, groupId: machineExemptions.groupId })
     .from(machineExemptions)
     .innerJoin(machines, eq(machines.id, machineExemptions.machineId))
     .where(
       and(eq(machineExemptions.classroomId, classroomId), gt(machineExemptions.expiresAt, now))
-    );
+    )
+    .orderBy(desc(machineExemptions.createdAt));
 
-  return new Set(rows.map((r) => r.hostname));
+  const groupIds = new Map<string, string | null>();
+  for (const row of rows) {
+    groupIds.set(row.hostname, groupIds.get(row.hostname) ?? row.groupId);
+  }
+  return groupIds;
 }
 
 export async function getActiveMachineExemption(
