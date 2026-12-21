@@ -90,13 +90,6 @@ const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation */}
       <div className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
-        <div
-          className={`px-3 mb-2 text-xs font-semibold text-slate-500 uppercase tracking-wider ${
-            collapsed ? 'md:hidden' : ''
-          }`}
-        >
-          {t('sidebar.section.mainMenu')}
-        </div>
         {navItems.map((item) => (
           <button
             key={item.id}
