@@ -593,8 +593,38 @@ Describe 'PolicyStore module' {
         $global:PSTReg.Clear()
         $r = Set-OpenPathManagedPolicyValue -Key $script:FfKey -ValueName 'ExtensionSettings' -Type String -Value $script:OpenPathJson
         $r.Changed | Should -BeFalse
+        $r.RegistryChanged | Should -BeTrue
         $global:PSTReg["hklm:\$($script:FfKey.ToLowerInvariant())|ExtensionSettings"].Value | Should -Be $script:OpenPathJson
         $global:PSTReg["hklm:\$($script:FfKey.ToLowerInvariant())|ExtensionSettings"].Type | Should -Be 'String'
+    }
+
+    It 'Skips the registry mirror write when it already holds the value' {
+        Set-OpenPathManagedPolicyValue -Key $script:FfKey -ValueName 'ExtensionSettings' -Type String -Value $script:OpenPathJson | Out-Null
+        Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Multi' -Type MultiString -Value @('a', 'b') | Out-Null
+        Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Flag' -Type DWord -Value 1 | Out-Null
+        Mock New-ItemProperty { throw 'unexpected registry write' } -ModuleName PolicyStore
+
+        $string = Set-OpenPathManagedPolicyValue -Key $script:FfKey -ValueName 'ExtensionSettings' -Type String -Value $script:OpenPathJson
+        $multi = Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Multi' -Type MultiString -Value @('a', 'b')
+        $dword = Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Flag' -Type DWord -Value 1
+
+        foreach ($r in @($string, $multi, $dword)) {
+            $r.Applied | Should -BeTrue
+            $r.Changed | Should -BeFalse
+            $r.RegistryChanged | Should -BeFalse
+            $r.FailureCode | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'Rewrites the registry mirror when its value or type drifted' {
+        Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Multi' -Type MultiString -Value @('a', 'b') | Out-Null
+        $global:PSTReg['hklm:\software\policies\test|Multi'] = [pscustomobject]@{ Type = 'String'; Value = "a`0b" }
+
+        $r = Set-OpenPathManagedPolicyValue -Key 'Software\Policies\Test' -ValueName 'Multi' -Type MultiString -Value @('a', 'b')
+
+        $r.Changed | Should -BeFalse
+        $r.RegistryChanged | Should -BeTrue
+        $global:PSTReg['hklm:\software\policies\test|Multi'].Type | Should -Be 'MultiString'
     }
 
     It 'Mirrors DWord and MultiString with matching registry types' {

@@ -649,15 +649,28 @@ function Set-OpenPathFirefoxMachineExtensionPolicy {
     <#
     .SYNOPSIS
     Writes or updates the Firefox machine ExtensionSettings registry entry for the managed extension.
+    .DESCRIPTION
+    Returns $true when the entry is in place. With -PassThru returns an object with Applied and
+    Changed, where Changed is true only when Registry.pol or the registry value was actually written.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [object]$ManagedExtensionPolicy
+        [object]$ManagedExtensionPolicy,
+
+        [switch]$PassThru
     )
 
+    $outcome = [PSCustomObject]@{ Applied = $false; Changed = $false }
+    $complete = {
+        param([bool]$Applied)
+        $outcome.Applied = $Applied
+        if ($PassThru) { return $outcome }
+        return $Applied
+    }
+
     if (-not $ManagedExtensionPolicy.ExtensionId -or -not $ManagedExtensionPolicy.InstallUrl) {
-        return $false
+        return (& $complete $false)
     }
 
     try {
@@ -665,7 +678,7 @@ function Set-OpenPathFirefoxMachineExtensionPolicy {
         $state = Get-OpenPathFirefoxMachineExtensionSettingsState
         if (-not $state.Writable) {
             Write-OpenPathLog "Firefox machine ExtensionSettings policy left untouched (source: $($state.Source)): $($state.Reason)" -Level WARN
-            return $false
+            return (& $complete $false)
         }
 
         $settings = $state.Settings
@@ -685,25 +698,28 @@ function Set-OpenPathFirefoxMachineExtensionPolicy {
 
         if ($result.FailureCode -eq 'policy-externally-managed') {
             Write-OpenPathLog "Firefox machine ExtensionSettings policy is managed by $($result.Owner) ($($result.GpoName)); OpenPath cannot write it" -Level WARN
-            return $false
+            return (& $complete $false)
         }
 
         if ($result.FailureCode -eq 'gpt-ini-bump-failed') {
             Write-OpenPathLog 'Firefox machine ExtensionSettings policy was written but the local GPO version bump failed; Group Policy may not re-apply it' -Level WARN
-            return $false
+            return (& $complete $false)
         }
 
         if (-not $result.Applied) {
             Write-OpenPathLog "Failed to set Firefox machine ExtensionSettings policy: $($result.FailureCode)" -Level WARN
-            return $false
+            return (& $complete $false)
         }
 
-        Write-OpenPathLog "Firefox machine ExtensionSettings policy written to: $registryPath"
-        return $true
+        $outcome.Changed = [bool]$result.Changed -or [bool]$result.RegistryChanged
+        if ($outcome.Changed) {
+            Write-OpenPathLog "Firefox machine ExtensionSettings policy written to: $registryPath"
+        }
+        return (& $complete $true)
     }
     catch {
         Write-OpenPathLog "Failed to set Firefox machine ExtensionSettings policy: $_" -Level WARN
-        return $false
+        return (& $complete $false)
     }
 }
 
@@ -1837,6 +1853,33 @@ function Remove-OpenPathFirefoxMachineExtensionPolicy {
     }
 }
 
+function Test-OpenPathFirefoxPolicyFileCurrent {
+    # True when the policies.json file already holds exactly the expected text (UTF-8, no BOM).
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Expected
+    )
+
+    # Same .NET path handling as Write-OpenPathUtf8NoBomFile, so both look at the same file.
+    if (-not [System.IO.File]::Exists($Path)) {
+        return $false
+    }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+    }
+    catch {
+        return $false
+    }
+    $expectedBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Expected)
+    if ($bytes.Length -ne $expectedBytes.Length) {
+        return $false
+    }
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        if ($bytes[$i] -ne $expectedBytes[$i]) { return $false }
+    }
+    return $true
+}
+
 function Sync-OpenPathFirefoxManagedExtensionPolicy {
     <#
     .SYNOPSIS
@@ -1845,18 +1888,23 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
     Iterates over known Firefox installation directories. When a managed extension policy is resolved,
     writes the force-install entry to each valid Firefox distribution directory and to the machine registry.
     When no policy is resolved, removes stale policy files and logs a warning.
+    Returns $true when the policy is in place. With -PassThru returns an object with Applied and
+    Changed; Changed is true only when a policy file or registry value was actually written or removed,
+    so a periodic caller can tell a repair from an unchanged cycle. Unchanged targets are not rewritten.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [AllowNull()]
-        [object]$Config = $null
+        [object]$Config = $null,
+
+        [switch]$PassThru
     )
 
+    $outcome = [PSCustomObject]@{ Applied = $false; Changed = $false }
     if (-not $PSCmdlet.ShouldProcess("Firefox", "Configure managed extension policy")) {
+        if ($PassThru) { return $outcome }
         return $false
     }
-
-    Write-OpenPathLog "Configuring Firefox managed extension policy..."
 
     $firefoxPaths = @(
         "$env:ProgramFiles\Mozilla Firefox\distribution",
@@ -1873,12 +1921,18 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
     $signedExtensionWarningWritten = $false
 
     if ($managedExtensionPolicy) {
-        if (Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $managedExtensionPolicy) {
+        $machinePolicy = Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $managedExtensionPolicy -PassThru
+        if ($machinePolicy.Applied) {
             $policiesSet = $true
+        }
+        if ($machinePolicy.Changed) {
+            $outcome.Changed = $true
         }
     }
     else {
-        Remove-OpenPathFirefoxMachineExtensionPolicy | Out-Null
+        if (Remove-OpenPathFirefoxMachineExtensionPolicy) {
+            $outcome.Changed = $true
+        }
     }
 
     foreach ($firefoxPath in $firefoxPaths) {
@@ -1892,10 +1946,11 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
         }
 
         if ($managedExtensionPolicy) {
-            $policies = @{
-                policies = @{
-                    ExtensionSettings = @{
-                        $managedExtensionPolicy.ExtensionId = @{
+            # Ordered so the serialized file is byte-stable and an unchanged cycle can skip the write.
+            $policies = [ordered]@{
+                policies = [ordered]@{
+                    ExtensionSettings = [ordered]@{
+                        ([string]$managedExtensionPolicy.ExtensionId) = [ordered]@{
                             installation_mode = 'force_installed'
                             install_url = $managedExtensionPolicy.InstallUrl
                             private_browsing = $true
@@ -1910,6 +1965,7 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
             if (Test-Path $policiesPath) {
                 Remove-Item $policiesPath -Force -ErrorAction SilentlyContinue
                 Write-OpenPathLog "Removed stale Firefox policies from: $policiesPath"
+                $outcome.Changed = $true
             }
 
             if (-not $signedExtensionWarningWritten) {
@@ -1923,9 +1979,11 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
 
         $policiesPath = "$firefoxPath\policies.json"
         $policiesJson = $policies | ConvertTo-Json -Depth 10
-        Write-OpenPathUtf8NoBomFile -Path $policiesPath -Value $policiesJson
-
-        Write-OpenPathLog "Firefox managed extension policy written to: $policiesPath"
+        if (-not (Test-OpenPathFirefoxPolicyFileCurrent -Path $policiesPath -Expected $policiesJson)) {
+            Write-OpenPathUtf8NoBomFile -Path $policiesPath -Value $policiesJson
+            Write-OpenPathLog "Firefox managed extension policy written to: $policiesPath"
+            $outcome.Changed = $true
+        }
         $policiesSet = $true
     }
 
@@ -1933,6 +1991,8 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
         Write-OpenPathLog "Firefox not found or managed extension unavailable, skipping Firefox managed extension policy" -Level WARN
     }
 
+    $outcome.Applied = $policiesSet
+    if ($PassThru) { return $outcome }
     return $policiesSet
 }
 

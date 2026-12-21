@@ -7,13 +7,14 @@ if (-not (Get-Command -Name 'Write-OpenPathAtomicJsonFile' -ErrorAction Silently
 
 
 function Invoke-OpenPathWatchdogFirefoxPolicySync {
-    # Per-minute Firefox policy sync. The policy store only rewrites Registry.pol and bumps
-    # gpt.ini when the value changes, so an unchanged cycle causes no Group Policy churn.
+    # Per-minute Firefox policy sync. Unchanged targets are not rewritten (Registry.pol, gpt.ini,
+    # the registry mirror and policies.json), and only a cycle that actually repaired something logs.
     # Also tracks the owner of Firefox ExtensionSettings and warns once per owner change to a
     # domain GPO or MDM, which OpenPath cannot override. Never throws.
     $firefoxKey = 'Software\Policies\Mozilla\Firefox'
     try {
-        if (Sync-OpenPathFirefoxManagedExtensionPolicy) {
+        $firefoxPolicySync = Sync-OpenPathFirefoxManagedExtensionPolicy -PassThru
+        if ($firefoxPolicySync.Changed) {
             Write-OpenPathLog "Watchdog: refreshed Firefox managed extension policy"
         }
         if (Get-Command -Name 'Sync-OpenPathFirefoxNetworkAutoconfig' -ErrorAction SilentlyContinue) {

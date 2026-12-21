@@ -1374,6 +1374,43 @@ Describe "Browser Module - Firefox Policy" {
             $ours.private_browsing | Should -BeTrue
         }
 
+        It "PassThru reports an unchanged store write as applied without change and logs no write" {
+            Mock Set-OpenPathManagedPolicyValue {
+                [PSCustomObject]@{ Applied = $true; Changed = $false; RegistryChanged = $false; Owner = 'LocalGpo'; GpoName = $null; FailureCode = $null }
+            } -ModuleName Browser.FirefoxPolicy
+
+            $unchanged = Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy -PassThru
+
+            $unchanged.Applied | Should -BeTrue
+            $unchanged.Changed | Should -BeFalse
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly -ParameterFilter { $Message -like '*policy written to*' }
+            Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy | Should -BeTrue
+        }
+
+        It "PassThru reports a registry mirror repair as a change" {
+            Mock Set-OpenPathManagedPolicyValue {
+                [PSCustomObject]@{ Applied = $true; Changed = $false; RegistryChanged = $true; Owner = 'LocalGpo'; GpoName = $null; FailureCode = $null }
+            } -ModuleName Browser.FirefoxPolicy
+
+            $repaired = Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy -PassThru
+
+            $repaired.Applied | Should -BeTrue
+            $repaired.Changed | Should -BeTrue
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxPolicy -Times 1 -Exactly -ParameterFilter { $Message -like '*policy written to*' }
+        }
+
+        It "PassThru reports a refused write as not applied" {
+            Mock Set-OpenPathManagedPolicyValue {
+                [PSCustomObject]@{ Applied = $false; Changed = $false; RegistryChanged = $false; Owner = 'DomainGpo'; GpoName = 'School'; FailureCode = 'policy-externally-managed' }
+            } -ModuleName Browser.FirefoxPolicy
+
+            $refused = Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy -PassThru
+
+            $refused.Applied | Should -BeFalse
+            $refused.Changed | Should -BeFalse
+            Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy | Should -BeFalse
+        }
+
         It "Uses MultiString when no value exists" {
             Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $script:storePolicy | Should -BeTrue
 

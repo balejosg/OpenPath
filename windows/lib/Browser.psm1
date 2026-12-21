@@ -173,18 +173,21 @@ function Get-OpenPathBrowserEnforcementStatus {
 }
 
 function Sync-OpenPathFirefoxManagedExtensionPolicy {
-    # delegates to the firefox policy module to write the managed extension policy file
+    # delegates to the firefox policy module to write the managed extension policy file;
+    # -PassThru returns Applied/Changed so periodic callers can log only real changes
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [AllowNull()]
-        [object]$Config = $null
+        [object]$Config = $null,
+
+        [switch]$PassThru
     )
 
     if ($PSBoundParameters.ContainsKey('Config')) {
-        Browser.FirefoxPolicy\Sync-OpenPathFirefoxManagedExtensionPolicy -Config $Config
+        Browser.FirefoxPolicy\Sync-OpenPathFirefoxManagedExtensionPolicy -Config $Config -PassThru:$PassThru
     }
     else {
-        Browser.FirefoxPolicy\Sync-OpenPathFirefoxManagedExtensionPolicy
+        Browser.FirefoxPolicy\Sync-OpenPathFirefoxManagedExtensionPolicy -PassThru:$PassThru
     }
 }
 

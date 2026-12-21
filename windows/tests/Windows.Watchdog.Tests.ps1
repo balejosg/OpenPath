@@ -223,6 +223,47 @@ Describe "Watchdog Script" {
             Get-OpenPathPolicyStoreLastOwner -Key $script:WdKey -ValueName 'ExtensionSettings' | Should -Be 'DomainGpo'
         }
 
+        It "Logs a refresh only on cycles that rewrite something" {
+            $programFiles = Join-Path $script:WdRoot ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $programFiles 'Mozilla Firefox') -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $programFiles 'Mozilla Firefox') 'firefox.exe'), '')
+            # Built like the product path; .NET file APIs then resolve it identically on every platform.
+            $policiesPath = "$programFiles\Mozilla Firefox\distribution\policies.json"
+            $global:WdMirrorChanged = $false
+            Mock Set-OpenPathPolicyRegistryValue { $global:WdMirrorChanged } -ModuleName PolicyStore
+            $previousProgramFiles = $env:ProgramFiles
+            $previousProgramFilesX86 = ${env:ProgramFiles(x86)}
+            try {
+                $env:ProgramFiles = $programFiles
+                ${env:ProgramFiles(x86)} = Join-Path $script:WdRoot 'no-x86'
+                $refreshed = { @($global:WdLogs | Where-Object { $_ -like '*Watchdog: refreshed Firefox managed extension policy*' }).Count }
+
+                Invoke-OpenPathWatchdogFirefoxPolicySync
+                (& $refreshed) | Should -Be 1
+                $written = [System.IO.File]::ReadAllText($policiesPath)
+                $old = [datetime]::new(2020, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+                [System.IO.File]::SetLastWriteTimeUtc($policiesPath, $old)
+
+                Invoke-OpenPathWatchdogFirefoxPolicySync
+                (& $refreshed) | Should -Be 1
+                [System.IO.File]::GetLastWriteTimeUtc($policiesPath) | Should -Be $old
+
+                [System.IO.File]::WriteAllText($policiesPath, '{"policies":{}}')
+                Invoke-OpenPathWatchdogFirefoxPolicySync
+                (& $refreshed) | Should -Be 2
+                [System.IO.File]::ReadAllText($policiesPath) | Should -BeExactly $written
+
+                $global:WdMirrorChanged = $true
+                Invoke-OpenPathWatchdogFirefoxPolicySync
+                (& $refreshed) | Should -Be 3
+            }
+            finally {
+                $env:ProgramFiles = $previousProgramFiles
+                ${env:ProgramFiles(x86)} = $previousProgramFilesX86
+                Remove-Variable -Name WdMirrorChanged -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
         It "Does not throw out of the watchdog when the owner lookup fails" {
             Mock Get-OpenPathPolicyValueOwner { throw 'rsop unavailable' }
             { Invoke-OpenPathWatchdogFirefoxPolicySync } | Should -Not -Throw

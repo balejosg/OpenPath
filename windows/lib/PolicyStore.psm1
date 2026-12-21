@@ -176,7 +176,8 @@ function Test-OpenPathPolicyValueInSet {
 }
 
 function New-OpenPathPolicyStoreResult {
-    return [pscustomobject]@{ Applied = $false; Changed = $false; Owner = ''; GpoName = ''; FailureCode = '' }
+    # Changed: Registry.pol bytes changed. RegistryChanged: the HKLM mirror value was (re)written.
+    return [pscustomobject]@{ Applied = $false; Changed = $false; RegistryChanged = $false; Owner = ''; GpoName = ''; FailureCode = '' }
 }
 
 function Get-OpenPathPolicyStoreGate {
@@ -460,17 +461,42 @@ function Set-OpenPathPolicyStoreLastOwner {
     finally { Exit-OpenPathLocalGpoLock -Lock $lock }
 }
 
+function Test-OpenPathPolicyRegistryValueEqual {
+    # True when the registry already holds exactly this value with a matching value kind.
+    param([AllowNull()]$Current, [string]$Type, $Typed)
+
+    if ($null -eq $Current) { return $false }
+    switch ($Type) {
+        'DWord' { return (($Current -is [int] -or $Current -is [uint32]) -and [int64]$Current -eq [int64]$Typed) }
+        'MultiString' {
+            if ($Current -isnot [array]) { return $false }
+            $currentItems = [string[]]@($Current)
+            if ($currentItems.Count -ne $Typed.Count) { return $false }
+            for ($i = 0; $i -lt $Typed.Count; $i++) {
+                if (-not [string]::Equals($currentItems[$i], $Typed[$i], [System.StringComparison]::Ordinal)) { return $false }
+            }
+            return $true
+        }
+        default { return ($Current -is [string] -and [string]::Equals($Current, [string]$Typed, [System.StringComparison]::Ordinal)) }
+    }
+}
+
 function Set-OpenPathPolicyRegistryValue {
+    # Returns $true when the registry value was written, $false when it already held the value.
     param([string]$Key, [string]$ValueName, [string]$Type, $Value)
 
     $path = "HKLM:\$($Key.Trim('\'))"
-    if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
     switch ($Type) {
         'DWord' { $typed = [int]$Value }
         'MultiString' { $typed = [string[]]@($Value) }
         default { $typed = [string]$Value }
     }
+    $current = Get-OpenPathPolicyRegistryProperties -Key $Key | Where-Object { Test-OpenPathPolicyNameEqual $_.Name $ValueName } | Select-Object -First 1
+    if ($current -and (Test-OpenPathPolicyRegistryValueEqual -Current $current.Value -Type $Type -Typed $typed)) { return $false }
+
+    if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
     New-ItemProperty -Path $path -Name $ValueName -PropertyType $Type -Value $typed -Force -ErrorAction Stop | Out-Null
+    return $true
 }
 
 function Get-OpenPathPolicyRegistryProperties {
@@ -626,7 +652,7 @@ function Set-OpenPathManagedPolicyValue {
             return $result
         }
 
-        try { Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $ValueName -Type $Type -Value $Value }
+        try { $result.RegistryChanged = [bool](Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $ValueName -Type $Type -Value $Value) }
         catch {
             Write-OpenPathLog "Policy store: registry mirror failed for $Key|$ValueName ($($_.Exception.Message))" -Level ERROR
             $result.FailureCode = 'registry-write-failed'
@@ -721,7 +747,7 @@ function Remove-OpenPathManagedPolicyValue {
             if ($restore) { $typeName = Get-OpenPathPolicyTypeName -Type $original.Type }
             if ($typeName) {
                 $restoredValue = ConvertFrom-OpenPathRegistryPolData -Type $original.Type -Data $original.Data
-                Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $ValueName -Type $typeName -Value $restoredValue
+                Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $ValueName -Type $typeName -Value $restoredValue | Out-Null
                 $result.Restored = $true
             }
             else {
@@ -913,7 +939,7 @@ function Sync-OpenPathManagedPolicyList {
             foreach ($name in @($desired.Keys)) {
                 $want = $desired[$name]
                 if ($current.ContainsKey($name) -and ((@($current[$name]) -join "`n") -ceq (@($want.Value) -join "`n"))) { continue }
-                Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $name -Type $want.Type -Value $want.Value
+                Set-OpenPathPolicyRegistryValue -Key $Key -ValueName $name -Type $want.Type -Value $want.Value | Out-Null
             }
         }
         catch {
