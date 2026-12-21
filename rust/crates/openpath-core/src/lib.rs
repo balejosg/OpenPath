@@ -10,6 +10,7 @@ pub mod activity;
 pub mod app_control_catalog;
 pub mod captive_portal;
 pub mod contract_constants;
+pub mod control_plane_valve;
 pub mod diagnostics;
 pub mod domains;
 pub mod ipc_notify;
