@@ -8,6 +8,7 @@ use openpath_dns_forwarder::server::{handle_query, DnsServer};
 use openpath_dns_forwarder::wire::{
     parse_dns_query, parse_dns_response, RCODE_FORMERR, RCODE_NXDOMAIN, RCODE_SERVFAIL,
 };
+use std::io::ErrorKind;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -125,10 +126,38 @@ fn build_mock_response(query: &[u8], behavior: &MockBehavior, truncated: bool) -
     Some(out)
 }
 
+/// Attempts to find an ephemeral port that is free for both TCP and UDP. The
+/// kernel picks the TCP port only, so another socket may already own the same
+/// UDP port number.
+const PORT_PAIR_ATTEMPTS: usize = 50;
+
+async fn bind_port_pair() -> (TcpListener, UdpSocket) {
+    for _ in 0..PORT_PAIR_ATTEMPTS {
+        let tcp = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        match UdpSocket::bind(("127.0.0.1", port)).await {
+            Ok(udp) => return (tcp, udp),
+            Err(error) if error.kind() == ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("mock UDP bind failed: {error}"),
+        }
+    }
+    panic!("no port free for both TCP and UDP after {PORT_PAIR_ATTEMPTS} attempts");
+}
+
+async fn bind_server(slot: &Arc<ArcSwap<DnsPolicySnapshot>>) -> DnsServer {
+    for _ in 0..PORT_PAIR_ATTEMPTS {
+        match DnsServer::bind("127.0.0.1:0".parse().unwrap(), slot.clone()).await {
+            Ok(server) => return server,
+            Err(error) if error.kind() == ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("DNS server bind failed: {error}"),
+        }
+    }
+    panic!("no port free for both TCP and UDP after {PORT_PAIR_ATTEMPTS} attempts");
+}
+
 async fn start_mock(behavior: MockBehavior) -> MockUpstream {
-    let tcp = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = tcp.local_addr().unwrap().port();
-    let udp = Arc::new(UdpSocket::bind(("127.0.0.1", port)).await.unwrap());
+    let (tcp, udp) = bind_port_pair().await;
+    let udp = Arc::new(udp);
     let addr = udp.local_addr().unwrap();
     let udp_hits = Arc::new(AtomicUsize::new(0));
     let tcp_hits = Arc::new(AtomicUsize::new(0));
@@ -225,9 +254,7 @@ async fn start_mock(behavior: MockBehavior) -> MockUpstream {
 async fn start_server(config: DnsPolicyConfig) -> (SocketAddr, Arc<ArcSwap<DnsPolicySnapshot>>) {
     let snapshot = DnsPolicySnapshot::from_config(&config);
     let slot = Arc::new(ArcSwap::from_pointee(snapshot));
-    let server = DnsServer::bind("127.0.0.1:0".parse().unwrap(), slot.clone())
-        .await
-        .unwrap();
+    let server = bind_server(&slot).await;
     let addr = server.local_addr().unwrap();
     drop(server.spawn());
     (addr, slot)
