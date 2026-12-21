@@ -71,4 +71,57 @@ describe('useListDetailSelection', () => {
     expect(result.current.selectedId).toBe('b');
     expect(result.current.selectedItem?.id).toBe('b');
   });
+
+  it('applies a new initialSelectedId after mount', () => {
+    const { result, rerender } = renderHook(
+      ({ initialSelectedId }) => useListDetailSelection([A, B], { initialSelectedId }),
+      {
+        initialProps: { initialSelectedId: null as string | null },
+      }
+    );
+
+    expect(result.current.selectedId).toBe('a');
+
+    rerender({ initialSelectedId: 'b' });
+
+    expect(result.current.selectedId).toBe('b');
+    expect(result.current.selectedItem?.id).toBe('b');
+  });
+
+  it('keeps a requested selection that arrives before the list is populated', () => {
+    const { result, rerender } = renderHook(
+      ({ items, initialSelectedId }) => useListDetailSelection(items, { initialSelectedId }),
+      {
+        initialProps: {
+          items: [] as Item[],
+          initialSelectedId: null as string | null,
+        },
+      }
+    );
+
+    rerender({ items: [], initialSelectedId: 'b' });
+
+    expect(result.current.selectedId).toBe('b');
+
+    rerender({ items: [A, B], initialSelectedId: 'b' });
+
+    expect(result.current.selectedId).toBe('b');
+    expect(result.current.selectedItem?.id).toBe('b');
+  });
+
+  it('does not clear the selection when initialSelectedId is consumed back to null', () => {
+    const { result, rerender } = renderHook(
+      ({ initialSelectedId }) => useListDetailSelection([A, B], { initialSelectedId }),
+      {
+        initialProps: { initialSelectedId: 'b' as string | null },
+      }
+    );
+
+    expect(result.current.selectedId).toBe('b');
+
+    rerender({ initialSelectedId: null });
+
+    expect(result.current.selectedId).toBe('b');
+    expect(result.current.selectedItem?.id).toBe('b');
+  });
 });

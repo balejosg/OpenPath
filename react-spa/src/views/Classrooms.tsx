@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 
 import { useClassroomGroupControls } from '../hooks/useClassroomGroupControls';
@@ -58,6 +58,9 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       setRequestedDetailTab(initialDetailTab);
     }
   }, [initialDetailTab]);
+  const handleRequestedDetailTabApplied = useCallback(() => {
+    setRequestedDetailTab(null);
+  }, []);
   const {
     admin,
     allowedGroups,
@@ -214,6 +217,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
             appsPending && appsPending.classroomId === selectedClassroom?.id ? appsPending.count : 0
           }
           requestedTab={selectedClassroom ? requestedDetailTab : null}
+          onRequestedTabApplied={handleRequestedDetailTabApplied}
           enrollmentPinPanel={machinesPinPanel}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}

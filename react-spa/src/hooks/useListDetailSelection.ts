@@ -16,8 +16,18 @@ export function useListDetailSelection<T extends EntityWithId>(
   const { autoSelectFirst = true, initialSelectedId = null } = options;
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const pendingInitialSelectedIdRef = useRef<string | null>(initialSelectedId);
+  const previousInitialSelectedIdRef = useRef<string | null>(initialSelectedId);
 
   useEffect(() => {
+    if (initialSelectedId !== previousInitialSelectedIdRef.current) {
+      previousInitialSelectedIdRef.current = initialSelectedId;
+      if (initialSelectedId !== null) {
+        pendingInitialSelectedIdRef.current = initialSelectedId;
+        setSelectedId(initialSelectedId);
+        return;
+      }
+    }
+
     if (items.length === 0) {
       if (selectedId !== null && pendingInitialSelectedIdRef.current === null) {
         setSelectedId(null);
@@ -46,7 +56,7 @@ export function useListDetailSelection<T extends EntityWithId>(
     }
 
     setSelectedId(null);
-  }, [items, selectedId, autoSelectFirst]);
+  }, [items, selectedId, autoSelectFirst, initialSelectedId]);
 
   const selectedItem = useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,

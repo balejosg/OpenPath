@@ -6,6 +6,12 @@ import { trpc } from '../lib/trpc';
 const EMPTY_REQUESTS: DomainRequest[] = [];
 const EMPTY_APP_REQUESTS: ClassroomAppRequest[] = [];
 
+export const PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY = [
+  'classroom-apps',
+  'requests',
+  'pending',
+] as const;
+
 /**
  * Pending domain requests visible to the current user (server-scoped by group access).
  *
@@ -47,7 +53,7 @@ export function usePendingDomainRequests(enabled: boolean): PendingDomainRequest
   });
 
   const appQuery = useQuery({
-    queryKey: ['classroom-apps', 'requests', 'pending'],
+    queryKey: PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY,
     queryFn: listPendingAppRequests,
     enabled,
     refetchInterval: enabled && shouldPoll ? 30000 : false,

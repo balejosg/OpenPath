@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isAdmin } from '../lib/auth';
 import { toClassroomsFromModels } from '../lib/classrooms';
 import { selectFilteredClassroomsFromModels, sortFavoritesFirst } from '../lib/classroom-selectors';
@@ -25,6 +25,12 @@ export function useClassroomsViewModel({
   const t = useT();
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewModal, setShowNewModal] = useState(false);
+
+  useEffect(() => {
+    if (initialSelectedClassroomId !== null) {
+      setSearchQuery('');
+    }
+  }, [initialSelectedClassroomId]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newGroup, setNewGroup] = useState('');

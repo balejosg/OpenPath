@@ -594,6 +594,104 @@ describe('Classrooms', () => {
     expect(controls.setSelectedClassroomId).not.toHaveBeenCalled();
   });
 
+  it('applies a new external classroom selection and detail tab while already mounted', async () => {
+    mockClassroomsListQuery.mockResolvedValue([
+      {
+        id: 'classroom-1',
+        name: 'Aula A',
+        displayName: 'Aula A',
+        defaultGroupId: null,
+        activeGroupId: null,
+        currentGroupId: null,
+        status: 'operational',
+        machineCount: 0,
+        onlineMachineCount: 0,
+      },
+      {
+        id: 'classroom-2',
+        name: 'Aula B',
+        displayName: 'Aula B',
+        defaultGroupId: null,
+        activeGroupId: null,
+        currentGroupId: null,
+        status: 'operational',
+        machineCount: 0,
+        onlineMachineCount: 0,
+      },
+    ]);
+
+    const view = renderClassrooms({
+      initialSelectedClassroomId: null,
+      initialDetailTab: null,
+    });
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Aula A' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Search classroom...'), {
+      target: { value: 'Aula A' },
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Aula B')).not.toBeInTheDocument();
+    });
+
+    view.rerender(
+      <Classrooms initialSelectedClassroomId="classroom-2" initialDetailTab={{ tab: 'apps' }} />
+    );
+
+    await waitFor(() => {
+      const selectedRoom = screen
+        .getByTestId('classroom-favorite-toggle-classroom-2')
+        .closest('div.rounded-lg');
+      expect(selectedRoom).toHaveClass('bg-blue-50');
+    });
+    expect(screen.getByPlaceholderText('Search classroom...')).toHaveValue('');
+    expect(screen.getByRole('tab', { name: /Applications/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+  });
+
+  it('does not reapply a requested detail tab after the user switches tabs and selection reloads', async () => {
+    mockClassroomsListQuery.mockResolvedValue([
+      {
+        id: 'classroom-1',
+        name: 'Aula A',
+        displayName: 'Aula A',
+        defaultGroupId: null,
+        activeGroupId: null,
+        currentGroupId: null,
+        status: 'operational',
+        machineCount: 0,
+        onlineMachineCount: 0,
+      },
+    ]);
+
+    renderClassrooms({
+      initialSelectedClassroomId: 'classroom-1',
+      initialDetailTab: { tab: 'apps' },
+    });
+
+    const settingsTab = await screen.findByRole('tab', { name: /Settings/i });
+    const appsTab = screen.getByRole('tab', { name: /Applications/i });
+    expect(appsTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(settingsTab);
+    expect(settingsTab).toHaveAttribute('aria-selected', 'true');
+
+    const search = screen.getByPlaceholderText('Search classroom...');
+    fireEvent.change(search, { target: { value: 'no-match' } });
+    expect(await screen.findByText('No classrooms found')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '' } });
+
+    const restoredSettingsTab = await screen.findByRole('tab', { name: /Settings/i });
+    expect(restoredSettingsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /Applications/i })).toHaveAttribute(
+      'aria-selected',
+      'false'
+    );
+  });
+
   it('keeps the classrooms split view constrained so the detail pane can stay visible', async () => {
     mockClassroomsListQuery.mockResolvedValue([
       {

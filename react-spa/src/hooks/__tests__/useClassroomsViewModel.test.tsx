@@ -192,6 +192,56 @@ describe('useClassroomsViewModel', () => {
     expect(result.current.selectedClassroom?.id).toBe('classroom-2');
   });
 
+  it('applies a changed initial classroom selection and clears an active search filter', async () => {
+    const room = (id: string, name: string) => ({
+      id,
+      name,
+      displayName: name,
+      defaultGroupId: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      machineCount: 0,
+      onlineMachineCount: 0,
+      machines: [],
+    });
+    mockListClassrooms.mockResolvedValue([
+      room('classroom-1', 'Laboratorio Norte'),
+      room('classroom-2', 'South Classroom'),
+    ]);
+
+    let initialSelectedClassroomId: string | null = null;
+    const rendered = renderHookWithQueryClient(() =>
+      useClassroomsViewModel({ initialSelectedClassroomId })
+    );
+    queryClient = rendered.queryClient;
+    const { result, rerender } = rendered;
+
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+      expect(result.current.selectedClassroomId).toBe('classroom-1');
+    });
+
+    act(() => {
+      result.current.setSearchQuery('laboratorio norte');
+    });
+
+    await waitFor(() => {
+      expect(result.current.filteredClassrooms.map((c) => c.id)).toEqual(['classroom-1']);
+    });
+
+    initialSelectedClassroomId = 'classroom-2';
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.searchQuery).toBe('');
+      expect(result.current.filteredClassrooms).toHaveLength(2);
+      expect(result.current.selectedClassroomId).toBe('classroom-2');
+      expect(result.current.selectedClassroom?.id).toBe('classroom-2');
+    });
+  });
+
   it('creates a classroom, refreshes the list, and selects the created row', async () => {
     mockListClassrooms
       .mockResolvedValueOnce([

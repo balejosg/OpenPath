@@ -4,7 +4,7 @@ import { useCurrentUser, getRoleDisplayLabel } from '../hooks/useCurrentUser';
 import { usePendingDomainRequests } from '../hooks/usePendingDomainRequests';
 import { useT } from '../i18n/product-i18n';
 
-const MAX_LISTED_PENDING_REQUESTS = 5;
+const MAX_LISTED_PENDING_DOMAIN_REQUESTS = 5;
 
 interface HeaderProps {
   onMenuClick: () => void;
@@ -78,7 +78,7 @@ const Header: React.FC<HeaderProps> = ({
       ? t('header.pendingRequests.count', { count: pendingCount })
       : t('header.pendingRequests.none');
   const listedRequests = [
-    ...pendingRequests.map((request) => ({
+    ...pendingRequests.slice(0, MAX_LISTED_PENDING_DOMAIN_REQUESTS).map((request) => ({
       key: `domain-${request.id}`,
       open: () => openPendingRequests(request.id),
       title: request.domain,
@@ -90,7 +90,7 @@ const Header: React.FC<HeaderProps> = ({
       title: request.productName,
       subtitle: request.displayName,
     })),
-  ].slice(0, MAX_LISTED_PENDING_REQUESTS);
+  ];
 
   return (
     <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between shadow-sm">
@@ -185,13 +185,15 @@ const Header: React.FC<HeaderProps> = ({
                       ))}
                     </ul>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openPendingRequests()}
-                    className="w-full px-4 py-2.5 border-t border-slate-100 text-sm font-medium text-blue-600 hover:bg-blue-50 text-center"
-                  >
-                    {t('header.pendingRequests.viewAll')}
-                  </button>
+                  {pendingRequests.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openPendingRequests()}
+                      className="w-full px-4 py-2.5 border-t border-slate-100 text-sm font-medium text-blue-600 hover:bg-blue-50 text-center"
+                    >
+                      {t('header.pendingRequests.viewAll')}
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>

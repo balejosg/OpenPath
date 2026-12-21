@@ -30,6 +30,8 @@ interface ClassroomDetailPaneProps {
    * The user can still switch tabs afterwards.
    */
   requestedTab?: ClassroomDetailTabRequest | null;
+  /** Called once a requested tab has been applied so the host can clear that request. */
+  onRequestedTabApplied?: (requestedTab: ClassroomDetailTabRequest) => void;
   enrollmentPinPanel?: React.ReactNode;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
@@ -87,6 +89,7 @@ export default function ClassroomDetailPane({
   classroomAppsCard,
   classroomAppsPendingCount,
   requestedTab = null,
+  onRequestedTabApplied,
   enrollmentPinPanel,
   allowedGroups,
   calendarGroupsForDisplay,
@@ -141,7 +144,8 @@ export default function ClassroomDetailPane({
     if (requestedTab.tab === 'apps' && !hasAppsTab) return;
     // Each request is a new object, so the same tab can be requested again.
     setActiveTab(requestedTab.tab);
-  }, [hasAppsTab, requestedTab]);
+    onRequestedTabApplied?.(requestedTab);
+  }, [hasAppsTab, onRequestedTabApplied, requestedTab]);
 
   if (!selectedClassroom) {
     return (

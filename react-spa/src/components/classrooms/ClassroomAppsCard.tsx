@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
 import {
   normalizeAppIdentityKey,
@@ -7,6 +8,7 @@ import {
 } from '@openpath/shared';
 
 import { useT } from '../../i18n/product-i18n';
+import { PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY } from '../../hooks/usePendingDomainRequests';
 import { trpc } from '../../lib/trpc';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -47,6 +49,7 @@ export default function ClassroomAppsCard({
   onPendingCountChange,
 }: ClassroomAppsCardProps): React.ReactElement {
   const t = useT();
+  const queryClient = useQueryClient();
   const tRef = useRef(t);
   tRef.current = t;
   const onPendingCountChangeRef = useRef(onPendingCountChange);
@@ -99,7 +102,7 @@ export default function ClassroomAppsCard({
   }, [classroomId]);
 
   const runAction = useCallback(
-    async (action: () => Promise<unknown>) => {
+    async (action: () => Promise<unknown>, options?: { invalidatePendingRequests?: boolean }) => {
       if (busy) return;
       setBusy(true);
       setActionError(null);
@@ -109,6 +112,11 @@ export default function ClassroomAppsCard({
         setRejectTarget(null);
         setRemoveTarget(null);
         setRejectNote('');
+        if (options?.invalidatePendingRequests) {
+          await queryClient.invalidateQueries({
+            queryKey: PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY,
+          });
+        }
         await reload();
       } catch {
         setActionError(tRef.current('classroomApps.actionError'));
@@ -116,21 +124,25 @@ export default function ClassroomAppsCard({
         setBusy(false);
       }
     },
-    [busy, reload]
+    [busy, queryClient, reload]
   );
 
   const approve = useCallback(async () => {
     if (!approveTarget) return;
-    await runAction(() => client.approveAppRequest({ requestId: approveTarget.id }));
+    await runAction(() => client.approveAppRequest({ requestId: approveTarget.id }), {
+      invalidatePendingRequests: true,
+    });
   }, [approveTarget, client, runAction]);
 
   const reject = useCallback(async () => {
     if (!rejectTarget) return;
     const note = rejectNote.trim();
-    await runAction(() =>
-      client.rejectAppRequest(
-        note.length > 0 ? { requestId: rejectTarget.id, note } : { requestId: rejectTarget.id }
-      )
+    await runAction(
+      () =>
+        client.rejectAppRequest(
+          note.length > 0 ? { requestId: rejectTarget.id, note } : { requestId: rejectTarget.id }
+        ),
+      { invalidatePendingRequests: true }
     );
   }, [client, rejectNote, rejectTarget, runAction]);
 

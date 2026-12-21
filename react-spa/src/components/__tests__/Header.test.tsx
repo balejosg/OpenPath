@@ -291,6 +291,73 @@ describe('Header', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('lists pending app requests after more than five pending domain requests', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({
+      requests: Array.from({ length: 6 }, (_, index) => ({
+        id: `r${index + 1}`,
+        domain: `domain-${index + 1}.example`,
+        requesterEmail: `pc${index + 1}@aula`,
+      })),
+      appRequests: [
+        {
+          id: 'app-1',
+          classroomId: 'classroom-7',
+          productName: 'WINDOWS TERMINAL',
+          displayName: 'Windows Terminal',
+        },
+      ],
+      count: 7,
+      loading: false,
+    });
+    const onOpenAppRequest = vi.fn();
+
+    render(
+      <Header
+        onMenuClick={mockOnMenuClick}
+        title="Overview"
+        onOpenPendingRequests={vi.fn()}
+        onOpenAppRequest={onOpenAppRequest}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 7' }));
+
+    expect(screen.getByText('domain-1.example')).toBeInTheDocument();
+    expect(screen.getByText('domain-5.example')).toBeInTheDocument();
+    expect(screen.queryByText('domain-6.example')).not.toBeInTheDocument();
+    expect(screen.getByText('WINDOWS TERMINAL')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Windows Terminal'));
+    expect(onOpenAppRequest).toHaveBeenCalledWith('classroom-7');
+  });
+
+  it('lists all pending app requests beyond five without a domain-only "View all" link', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({
+      requests: [],
+      appRequests: Array.from({ length: 7 }, (_, index) => ({
+        id: `app-${index + 1}`,
+        classroomId: `classroom-${index + 1}`,
+        productName: `APP ${index + 1}`,
+        displayName: `Application ${index + 1}`,
+      })),
+      count: 7,
+      loading: false,
+    });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 7' }));
+
+    for (let index = 1; index <= 7; index += 1) {
+      expect(screen.getByText(`APP ${index}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: 'View all requests' })).not.toBeInTheDocument();
+  });
+
   it('opens the full request list from "View all requests"', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
     const onOpenPendingRequests = vi.fn();

@@ -121,6 +121,7 @@ const AppContent: React.FC = () => {
 
   const handleNavigateToClassroom = (classroom: { id: string; name: string }) => {
     setPendingSelectedClassroomId(classroom.id);
+    setPendingClassroomDetailTab(null);
     setActiveTab('classrooms');
   };
 

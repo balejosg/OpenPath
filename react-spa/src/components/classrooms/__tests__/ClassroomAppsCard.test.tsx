@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
 
 import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
+import { renderWithQueryClient } from '../../../test-utils/query';
 import ClassroomAppsCard, {
   defaultClassroomAppsClient,
   type ClassroomAppsClient,
@@ -99,7 +100,7 @@ function buildClient(
 }
 
 function renderCard(client: ClassroomAppsClient, locale: 'en' | 'es' = 'en') {
-  return render(
+  return renderWithQueryClient(
     <OpenPathI18nProvider locale={locale}>
       <ClassroomAppsCard classroomId="classroom-1" client={client} />
     </OpenPathI18nProvider>
@@ -117,7 +118,7 @@ describe('ClassroomAppsCard', () => {
       [buildRequest(), buildRequest({ id: 'req-2' })]
     );
     const onPendingCountChange = vi.fn();
-    render(
+    renderWithQueryClient(
       <OpenPathI18nProvider locale="en">
         <ClassroomAppsCard
           classroomId="classroom-1"
@@ -258,6 +259,35 @@ describe('ClassroomAppsCard', () => {
     expect(await screen.findAllByText('Could not load applications')).toHaveLength(2);
   });
 
+  it('invalidates the pending app requests query after approving or rejecting', async () => {
+    const user = userEvent.setup();
+    const { client, spies } = buildClient();
+    const { queryClient } = renderCard(client);
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const pending = await screen.findByTestId('pending-app-request');
+    await user.click(within(pending).getByRole('button', { name: /Approve/i }));
+    const approveDialog = await screen.findByRole('dialog');
+    await user.click(within(approveDialog).getByRole('button', { name: /^Approve$/i }));
+    await waitFor(() =>
+      expect(spies.approveAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' })
+    );
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['classroom-apps', 'requests', 'pending'],
+      })
+    );
+
+    const pendingAgain = await screen.findByTestId('pending-app-request');
+    await user.click(within(pendingAgain).getByRole('button', { name: /Reject/i }));
+    const rejectDialog = await screen.findByRole('dialog');
+    await user.click(within(rejectDialog).getByRole('button', { name: /Reject application/i }));
+    await waitFor(() =>
+      expect(spies.rejectAppRequest).toHaveBeenCalledWith({ requestId: 'req-1' })
+    );
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+  });
+
   it('keeps the dialog open with an error when the action fails', async () => {
     const user = userEvent.setup();
     const { client, spies } = buildClient();
@@ -341,7 +371,7 @@ describe('ClassroomAppsCard', () => {
         ),
     };
 
-    const view = render(
+    const view = renderWithQueryClient(
       <OpenPathI18nProvider locale="en">
         <ClassroomAppsCard classroomId="c1" client={client} />
       </OpenPathI18nProvider>

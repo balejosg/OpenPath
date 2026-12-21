@@ -402,4 +402,22 @@ describe('ClassroomDetailPane', () => {
     );
     expect(appsTab).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('notifies the host when a requested tab is applied', () => {
+    const card = <div data-testid="apps-card-stub">apps</div>;
+    const onRequestedTabApplied = vi.fn();
+    const requestedTab = { tab: 'apps' as const };
+    render(
+      <ClassroomDetailPane
+        {...buildProps({
+          classroomAppsCard: card,
+          requestedTab,
+          onRequestedTabApplied,
+        })}
+      />
+    );
+
+    expect(onRequestedTabApplied).toHaveBeenCalledTimes(1);
+    expect(onRequestedTabApplied).toHaveBeenCalledWith(requestedTab);
+  });
 });
