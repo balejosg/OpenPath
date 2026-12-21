@@ -17,7 +17,7 @@ import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import type { Rule, RuleType } from '../../lib/rules';
 import { categorizeRuleType } from '../../lib/rules';
-import { useT } from '../../i18n/product-i18n';
+import { useOpenPathI18n } from '../../i18n/product-i18n';
 
 interface RulesTableRowProps {
   rule: Rule;
@@ -83,7 +83,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
   readOnly,
   rule,
 }) => {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   return (
     <tr
       className={cn(
@@ -143,7 +143,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
             )}
           >
             {getTypeIcon(rule.type)}
-            {getRuleTypeBadge(rule.type)}
+            {getRuleTypeBadge(rule.type, locale)}
           </span>
           {rule.enabled === false && (
             <span className="inline-flex items-center px-2 py-0.5 text-xs rounded-full border font-medium bg-slate-100 text-slate-500 border-slate-200">

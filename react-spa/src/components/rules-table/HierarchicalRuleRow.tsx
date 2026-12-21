@@ -13,7 +13,7 @@ import {
 import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import { expiresAtMidnight, formatRuleExpiryTime, type Rule } from '../../lib/rules';
-import { useT } from '../../i18n/product-i18n';
+import { useOpenPathI18n } from '../../i18n/product-i18n';
 
 interface HierarchicalRuleRowProps {
   rule: Rule;
@@ -52,7 +52,7 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
   readOnly,
   rule,
 }) => {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   return (
     <tr
       className={cn(
@@ -112,7 +112,7 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
       <td className="px-4 py-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-            {getRuleTypeBadge(rule.type)}
+            {getRuleTypeBadge(rule.type, locale)}
           </span>
           {rule.enabled === false && (
             <span className="inline-flex items-center px-2 py-0.5 text-xs rounded-full border font-medium bg-slate-100 text-slate-500 border-slate-200">

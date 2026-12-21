@@ -1,7 +1,7 @@
 import { createElement, useCallback, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Ban, Check, PowerOff } from 'lucide-react';
-import { useT } from '../i18n/product-i18n';
+import { useOpenPathI18n, useT } from '../i18n/product-i18n';
 import { detectRuleType, validateRuleValue } from '../lib/ruleDetection';
 import { readMultipleFiles } from '../lib/fileReader';
 import {
@@ -52,7 +52,7 @@ export function useRulesManagerViewModel({
   onToast,
   onError,
 }: UseRulesManagerViewModelOptions) {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   const [newValue, setNewValue] = useState('');
   const [inputError, setInputError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -74,23 +74,23 @@ export function useRulesManagerViewModel({
 
   const detectedType = useMemo(() => {
     if (!newValue.trim()) return null;
-    return detectRuleType(newValue, whitelistDomains);
-  }, [newValue, whitelistDomains]);
+    return detectRuleType(newValue, whitelistDomains, locale);
+  }, [newValue, whitelistDomains, locale]);
 
   const validationError = useMemo(() => {
     if (!newValue.trim() || !detectedType) return '';
-    const result = validateRuleValue(newValue, detectedType.type);
+    const result = validateRuleValue(newValue, detectedType.type, locale);
     return result.valid ? '' : (result.error ?? '');
-  }, [newValue, detectedType]);
+  }, [newValue, detectedType, locale]);
 
   const handleAddRule = async (readOnly: boolean) => {
     if (readOnly) return;
     if (!newValue.trim() || adding) return;
 
     if (detectedType) {
-      const validation = validateRuleValue(newValue, detectedType.type);
+      const validation = validateRuleValue(newValue, detectedType.type, locale);
       if (!validation.valid) {
-        setInputError(validation.error ?? 'Invalid format');
+        setInputError(validation.error ?? t('rules.validation.invalidFormat'));
         return;
       }
     }

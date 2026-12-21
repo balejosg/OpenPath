@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BulkImportModal } from '../BulkImportModal';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 
 describe('BulkImportModal Component', () => {
   const mockOnClose = vi.fn();
@@ -42,6 +43,21 @@ describe('BulkImportModal Component', () => {
     await userEvent.type(textarea, 'google.com\nyoutube.com\nexample.org');
 
     expect(screen.getByText('3 valid')).toBeInTheDocument();
+  });
+
+  it('localizes validation errors for the active locale', async () => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <BulkImportModal isOpen={true} onClose={mockOnClose} onImport={mockOnImport} />
+      </OpenPathI18nProvider>
+    );
+
+    const textarea = screen.getByRole('textbox');
+    await userEvent.type(textarea, 'goo..com');
+
+    expect(
+      screen.getByText('El dominio no puede contener puntos consecutivos (..)')
+    ).toBeInTheDocument();
   });
 
   it('shows singular text for single domain', async () => {

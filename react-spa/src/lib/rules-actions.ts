@@ -80,7 +80,7 @@ export async function addRuleWithDetection(
   const whitelistDomains = existingWhitelist.map((r) => r.value);
 
   // Detect type
-  const detected = detectRuleType(trimmed, whitelistDomains);
+  const detected = detectRuleType(trimmed, whitelistDomains, params.locale);
 
   try {
     const result = await trpc.groups.createRule.mutate({

@@ -1,6 +1,38 @@
+import type { ComponentProps } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 import { RulesManagerToolbar } from '../RulesManagerToolbar';
+
+function renderToolbar(
+  overrides: Partial<ComponentProps<typeof RulesManagerToolbar>> = {},
+  locale?: 'en' | 'es'
+) {
+  const props: ComponentProps<typeof RulesManagerToolbar> = {
+    readOnly: false,
+    search: '',
+    countsAll: 3,
+    newValue: 'example.com',
+    adding: false,
+    loading: false,
+    inputError: '',
+    validationError: '',
+    rulesCount: 3,
+    detectedType: { type: 'whitelist', confidence: 'high' },
+    onSearchChange: vi.fn(),
+    onInputChange: vi.fn(),
+    onAddRule: vi.fn(),
+    onAddKeyDown: vi.fn(),
+    onOpenImport: vi.fn(),
+    onExport: vi.fn(),
+    ...overrides,
+  };
+
+  const toolbar = <RulesManagerToolbar {...props} />;
+  return render(
+    locale ? <OpenPathI18nProvider locale={locale}>{toolbar}</OpenPathI18nProvider> : toolbar
+  );
+}
 
 describe('RulesManagerToolbar', () => {
   it('forwards search and add-rule actions and renders type guidance', () => {
@@ -45,5 +77,20 @@ describe('RulesManagerToolbar', () => {
     expect(onAddRule).toHaveBeenCalled();
     expect(onOpenImport).toHaveBeenCalled();
     expect(screen.getByText(/Will be added as/i)).toBeInTheDocument();
+  });
+
+  it('localizes the detected rule type guidance in Spanish', () => {
+    renderToolbar(
+      {
+        newValue: 'ads.google.com',
+        detectedType: { type: 'blocked_subdomain', confidence: 'medium' },
+      },
+      'es'
+    );
+
+    expect(screen.getByText(/Se añadirá como:/)).toBeInTheDocument();
+    expect(screen.getByText('Subdominio bloqueado')).toBeInTheDocument();
+    expect(screen.getByText(/\(sugerido\)/)).toBeInTheDocument();
+    expect(screen.queryByText('Blocked subdomain')).not.toBeInTheDocument();
   });
 });

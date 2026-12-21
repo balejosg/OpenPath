@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { RulesTableRow } from '../../components/rules-table/RulesTableRow';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 
 const baseRule = {
   id: 'r1',
@@ -88,6 +89,21 @@ describe('RulesTableRow type badge color', () => {
     const badge = getBadgeSpan(container);
     expect(badge?.className).toMatch(/bg-red-100/);
     expect(badge?.className).not.toMatch(/bg-green-100/);
+  });
+
+  it('localizes the type badge for the active locale', () => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <table>
+          <tbody>
+            <RulesTableRow {...props} rule={{ ...baseRule, type: 'blocked_subdomain' as const }} />
+          </tbody>
+        </table>
+      </OpenPathI18nProvider>
+    );
+
+    expect(screen.getByText('Subdominio bloqueado')).toBeInTheDocument();
+    expect(screen.queryByText('Blocked subdomain')).not.toBeInTheDocument();
   });
 });
 

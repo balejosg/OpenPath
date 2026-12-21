@@ -5,7 +5,7 @@ import { ExportDropdown } from '../ExportDropdown';
 import { Button } from '../ui/Button';
 import { AlertCircle, Info, Plus, Search, Upload } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { useT } from '../../i18n/product-i18n';
+import { useOpenPathI18n } from '../../i18n/product-i18n';
 
 interface RulesManagerToolbarProps {
   readOnly: boolean;
@@ -44,7 +44,7 @@ export function RulesManagerToolbar({
   onOpenImport,
   onExport,
 }: RulesManagerToolbarProps) {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   return (
     <>
       <div className="flex flex-col sm:flex-row gap-4">
@@ -111,7 +111,7 @@ export function RulesManagerToolbar({
               detectedType.type === 'whitelist' ? 'text-green-600' : 'text-red-600'
             )}
           >
-            {getRuleTypeBadge(detectedType.type)}
+            {getRuleTypeBadge(detectedType.type, locale)}
           </span>
           {detectedType.confidence === 'medium' && (
             <span className="text-amber-600"> {t('rules.manager.suggested')}</span>

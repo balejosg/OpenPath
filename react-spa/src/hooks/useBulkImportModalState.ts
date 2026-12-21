@@ -3,7 +3,7 @@ import type { DragEvent } from 'react';
 
 import type { RuleType } from '@openpath/shared/rules-validation';
 
-import { useT } from '../i18n/product-i18n';
+import { useOpenPathI18n } from '../i18n/product-i18n';
 import { parseCSV, type CSVParseResult } from '../lib/csv-parser';
 import { validateRuleValue } from '../lib/ruleDetection';
 import { reportError } from '../lib/reportError';
@@ -23,7 +23,7 @@ export function useBulkImportModalState({
   onImport,
   emptyErrorByType,
 }: UseBulkImportModalStateOptions) {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   const [text, setText] = useState(initialText);
   const [ruleType, setRuleType] = useState<RuleType>('whitelist');
   const [isImporting, setIsImporting] = useState(false);
@@ -65,7 +65,7 @@ export function useBulkImportModalState({
     const invalid: { value: string; error: string }[] = [];
 
     for (const value of parseResult.values) {
-      const result = validateRuleValue(value, ruleType);
+      const result = validateRuleValue(value, ruleType, locale);
       if (result.valid) {
         valid.push(value);
       } else {
@@ -74,7 +74,7 @@ export function useBulkImportModalState({
     }
 
     return { valid, invalid };
-  }, [parseResult.values, ruleType, t]);
+  }, [parseResult.values, ruleType, t, locale]);
 
   const valueCount = parseResult.values.length;
   const validCount = validationResults.valid.length;

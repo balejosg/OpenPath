@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 import { useRulesManagerViewModel } from '../useRulesManagerViewModel';
 
 const flatRefetch = vi.fn().mockResolvedValue(undefined);
@@ -64,9 +65,21 @@ vi.mock('../useGroupedRulesManager', () => ({
   }),
 }));
 
+const detectRuleTypeMock = vi.hoisted(() =>
+  vi.fn((_value: string, _domains?: string[], _locale?: string) => ({
+    type: 'whitelist' as const,
+    confidence: 'high' as const,
+  }))
+);
+const validateRuleValueMock = vi.hoisted(() =>
+  vi.fn((_value: string, _type: string, _locale?: string): { valid: boolean; error?: string } => ({
+    valid: true,
+  }))
+);
+
 vi.mock('../../lib/ruleDetection', () => ({
-  detectRuleType: () => ({ type: 'whitelist', confidence: 'high' }),
-  validateRuleValue: () => ({ valid: true }),
+  detectRuleType: detectRuleTypeMock,
+  validateRuleValue: validateRuleValueMock,
 }));
 
 describe('useRulesManagerViewModel', () => {
@@ -96,5 +109,38 @@ describe('useRulesManagerViewModel', () => {
       expect(groupedRefetch).toHaveBeenCalled();
     });
     expect(result.current.viewMode).toBe('hierarchical');
+  });
+
+  it('passes the active locale to live detection and validation', () => {
+    detectRuleTypeMock.mockClear();
+    validateRuleValueMock.mockClear();
+    validateRuleValueMock.mockReturnValueOnce({
+      valid: false,
+      error: 'Formato de dominio inválido. Ejemplo válido: example.com',
+    });
+
+    const { result } = renderHook(
+      () =>
+        useRulesManagerViewModel({
+          groupId: 'group-1',
+          onToast: vi.fn(),
+          onError: vi.fn(),
+        }),
+      {
+        wrapper: ({ children }) => (
+          <OpenPathI18nProvider locale="es">{children}</OpenPathI18nProvider>
+        ),
+      }
+    );
+
+    act(() => {
+      result.current.handleInputChange('goo gle.com');
+    });
+
+    expect(detectRuleTypeMock).toHaveBeenCalledWith('goo gle.com', [], 'es');
+    expect(validateRuleValueMock).toHaveBeenCalledWith('goo gle.com', 'whitelist', 'es');
+    expect(result.current.validationError).toBe(
+      'Formato de dominio inválido. Ejemplo válido: example.com'
+    );
   });
 });

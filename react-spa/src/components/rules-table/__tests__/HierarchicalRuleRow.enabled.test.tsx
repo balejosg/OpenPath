@@ -109,4 +109,22 @@ describe('HierarchicalRuleRow temporary approval badges', () => {
     );
     expect(screen.getByText('Hasta fin de clase')).toBeInTheDocument();
   });
+
+  it('localizes the rule type badge', () => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <table>
+          <tbody>
+            <HierarchicalRuleRow
+              {...baseProps}
+              rule={{ ...baseRule, type: 'blocked_path' as const }}
+            />
+          </tbody>
+        </table>
+      </OpenPathI18nProvider>
+    );
+
+    expect(screen.getByText('Ruta bloqueada')).toBeInTheDocument();
+    expect(screen.queryByText('Blocked path')).not.toBeInTheDocument();
+  });
 });
