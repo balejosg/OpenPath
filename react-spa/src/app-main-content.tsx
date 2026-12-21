@@ -7,6 +7,7 @@ import UsersView from './views/Users';
 import Settings from './views/Settings';
 import DomainRequests from './views/DomainRequests';
 import RulesManager from './views/RulesManager';
+import type { ClassroomDetailTabRequest } from './components/classrooms/ClassroomDetailPane';
 import { translateProductText, type ProductLocale, type ProductT } from './i18n/product-i18n';
 
 export interface SelectedGroup {
@@ -19,6 +20,7 @@ interface AppMainContentProps {
   activeTab: string;
   admin: boolean;
   pendingSelectedClassroomId: string | null;
+  pendingClassroomDetailTab?: ClassroomDetailTabRequest | null;
   selectedGroup: SelectedGroup | null;
   onBackFromRules: () => void;
   onInitialSelectedClassroomIdConsumed: () => void;
@@ -69,6 +71,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
   activeTab,
   admin,
   pendingSelectedClassroomId,
+  pendingClassroomDetailTab = null,
   selectedGroup,
   onBackFromRules,
   onInitialSelectedClassroomIdConsumed,
@@ -90,6 +93,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <Classrooms
           initialSelectedClassroomId={pendingSelectedClassroomId}
           onInitialSelectedClassroomIdConsumed={onInitialSelectedClassroomIdConsumed}
+          initialDetailTab={pendingClassroomDetailTab}
         />
       );
     case 'groups':

@@ -20,7 +20,6 @@ export interface ClassroomAppsClient {
   approveAppRequest(input: { requestId: string }): Promise<ClassroomApprovedApp>;
   rejectAppRequest(input: { requestId: string; note?: string }): Promise<{ ok: true }>;
   removeApprovedApp(input: { approvedAppId: string }): Promise<{ ok: true }>;
-  listClassrooms?(): Promise<{ id: string; displayName?: string; name: string }[]>;
 }
 
 export const defaultClassroomAppsClient: ClassroomAppsClient = {
@@ -29,12 +28,13 @@ export const defaultClassroomAppsClient: ClassroomAppsClient = {
   approveAppRequest: (input) => trpc.classrooms.approveAppRequest.mutate(input),
   rejectAppRequest: (input) => trpc.classrooms.rejectAppRequest.mutate(input),
   removeApprovedApp: (input) => trpc.classrooms.removeApprovedApp.mutate(input),
-  listClassrooms: () => trpc.classrooms.list.query(),
 };
 
 export interface ClassroomAppsCardProps {
   classroomId: string;
   client?: ClassroomAppsClient;
+  /** Reports the number of pending requests after every load, for the tab counter. */
+  onPendingCountChange?: (count: number) => void;
 }
 
 function appIdentity(productName: string, publisherOrganization: string): string {
@@ -44,10 +44,13 @@ function appIdentity(productName: string, publisherOrganization: string): string
 export default function ClassroomAppsCard({
   classroomId,
   client = defaultClassroomAppsClient,
+  onPendingCountChange,
 }: ClassroomAppsCardProps): React.ReactElement {
   const t = useT();
   const tRef = useRef(t);
   tRef.current = t;
+  const onPendingCountChangeRef = useRef(onPendingCountChange);
+  onPendingCountChangeRef.current = onPendingCountChange;
   const [approved, setApproved] = useState<ClassroomApprovedApp[]>([]);
   const [requests, setRequests] = useState<ClassroomAppRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,6 +75,7 @@ export default function ClassroomAppsCard({
       if (seq !== reloadSeqRef.current) return;
       setApproved(approvedApps);
       setRequests(pendingRequests);
+      onPendingCountChangeRef.current?.(pendingRequests.length);
     } catch {
       if (seq !== reloadSeqRef.current) return;
       setError(tRef.current('classroomApps.error'));
@@ -136,7 +140,7 @@ export default function ClassroomAppsCard({
   }, [client, removeTarget, runAction]);
 
   return (
-    <section data-testid="classroom-apps-card" className="mt-6 space-y-4">
+    <section data-testid="classroom-apps-card" className="space-y-4">
       <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <h3 className="text-base font-semibold text-slate-900">
           {t('classroomApps.pending.title')}

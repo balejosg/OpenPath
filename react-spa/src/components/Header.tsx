@@ -15,9 +15,19 @@ interface HeaderProps {
    * no pending requests (the user cannot review them).
    */
   onOpenPendingRequests?: (requestId?: string) => void;
+  /**
+   * Opens a classroom's Applications tab for a pending application request picked from
+   * the bell. When omitted, those entries fall back to onOpenPendingRequests().
+   */
+  onOpenAppRequest?: (classroomId: string) => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingRequests }) => {
+const Header: React.FC<HeaderProps> = ({
+  onMenuClick,
+  title,
+  onOpenPendingRequests,
+  onOpenAppRequest,
+}) => {
   const { user, loading: userLoading } = useCurrentUser();
   const t = useT();
   const canReviewRequests = onOpenPendingRequests !== undefined;
@@ -54,6 +64,15 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
     onOpenPendingRequests?.(requestId);
   };
 
+  const openAppRequest = (classroomId: string) => {
+    setNotificationsOpen(false);
+    if (onOpenAppRequest) {
+      onOpenAppRequest(classroomId);
+    } else {
+      onOpenPendingRequests?.();
+    }
+  };
+
   const bellLabel =
     pendingCount > 0
       ? t('header.pendingRequests.count', { count: pendingCount })
@@ -61,13 +80,13 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
   const listedRequests = [
     ...pendingRequests.map((request) => ({
       key: `domain-${request.id}`,
-      requestId: request.id as string | undefined,
+      open: () => openPendingRequests(request.id),
       title: request.domain,
       subtitle: request.requesterEmail,
     })),
     ...pendingAppRequests.map((request) => ({
       key: `app-${request.id}`,
-      requestId: undefined as string | undefined,
+      open: () => openAppRequest(request.classroomId),
       title: request.productName,
       subtitle: request.displayName,
     })),
@@ -154,7 +173,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick, title, onOpenPendingReques
                         <li key={request.key}>
                           <button
                             type="button"
-                            onClick={() => openPendingRequests(request.requestId)}
+                            onClick={request.open}
                             className="w-full text-left px-4 py-2.5 hover:bg-slate-50 focus:bg-slate-50 outline-none"
                           >
                             <p className="text-sm font-medium text-slate-800 truncate">

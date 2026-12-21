@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 
 import { useClassroomGroupControls } from '../hooks/useClassroomGroupControls';
@@ -6,7 +6,9 @@ import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
-import ClassroomDetailPane from '../components/classrooms/ClassroomDetailPane';
+import ClassroomDetailPane, {
+  type ClassroomDetailTabRequest,
+} from '../components/classrooms/ClassroomDetailPane';
 import ClassroomListPane from '../components/classrooms/ClassroomListPane';
 import DeleteClassroomDialog from '../components/classrooms/DeleteClassroomDialog';
 import EnrollClassroomModal from '../components/classrooms/EnrollClassroomModal';
@@ -20,6 +22,11 @@ import { useT } from '../i18n/product-i18n';
 interface ClassroomsProps {
   initialSelectedClassroomId?: string | null;
   onInitialSelectedClassroomIdConsumed?: () => void;
+  /**
+   * Detail tab to open, delivered together with initialSelectedClassroomId. Pass a new
+   * object for every request (for example, each click on an application request in the bell).
+   */
+  initialDetailTab?: ClassroomDetailTabRequest | null;
   renderWindowsInstallAction?: (classroomId: string) => React.ReactNode;
   renderEnrollmentPinPanel?: (classroomId: string, variant: 'bar' | 'modal') => React.ReactNode;
   /**
@@ -33,11 +40,24 @@ interface ClassroomsProps {
 const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
+  initialDetailTab = null,
   renderWindowsInstallAction,
   renderEnrollmentPinPanel,
   canDeleteClassroom,
 }) => {
   const t = useT();
+  const [requestedDetailTab, setRequestedDetailTab] = useState<ClassroomDetailTabRequest | null>(
+    initialDetailTab
+  );
+  const [appsPending, setAppsPending] = useState<{ classroomId: string; count: number } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (initialDetailTab !== null) {
+      setRequestedDetailTab(initialDetailTab);
+    }
+  }, [initialDetailTab]);
   const {
     admin,
     allowedGroups,
@@ -181,8 +201,19 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
           classroomAppsCard={
-            selectedClassroom ? <ClassroomAppsCard classroomId={selectedClassroom.id} /> : undefined
+            selectedClassroom ? (
+              <ClassroomAppsCard
+                classroomId={selectedClassroom.id}
+                onPendingCountChange={(count) =>
+                  setAppsPending({ classroomId: selectedClassroom.id, count })
+                }
+              />
+            ) : undefined
           }
+          classroomAppsPendingCount={
+            appsPending && appsPending.classroomId === selectedClassroom?.id ? appsPending.count : 0
+          }
+          requestedTab={selectedClassroom ? requestedDetailTab : null}
           enrollmentPinPanel={machinesPinPanel}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}

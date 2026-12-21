@@ -14,7 +14,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 const mockUsePendingDomainRequests = vi.fn<
   (enabled: boolean) => {
     requests: { id: string; domain: string; requesterEmail: string }[];
-    appRequests?: { id: string; productName: string; displayName: string }[];
+    appRequests?: { id: string; classroomId: string; productName: string; displayName: string }[];
     count: number;
     loading: boolean;
   }
@@ -230,6 +230,7 @@ describe('Header', () => {
       appRequests: [
         {
           id: 'app-1',
+          classroomId: 'classroom-7',
           productName: 'WINDOWS TERMINAL',
           displayName: 'Windows Terminal',
         },
@@ -252,7 +253,42 @@ describe('Header', () => {
     expect(screen.getByText('WINDOWS TERMINAL')).toBeInTheDocument();
     expect(screen.getByText('Windows Terminal')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Windows Terminal'));
-    expect(onOpenPendingRequests).toHaveBeenCalledWith(undefined);
+    expect(onOpenPendingRequests).toHaveBeenCalledTimes(1);
+    expect(onOpenPendingRequests.mock.calls[0]?.[0]).toBeUndefined();
+  });
+
+  it("opens the request's classroom Applications tab when the host supports it", () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({
+      requests: [],
+      appRequests: [
+        {
+          id: 'app-1',
+          classroomId: 'classroom-7',
+          productName: 'VISUAL STUDIO CODE',
+          displayName: 'Visual Studio Code',
+        },
+      ],
+      count: 1,
+      loading: false,
+    });
+    const onOpenPendingRequests = vi.fn();
+    const onOpenAppRequest = vi.fn();
+
+    render(
+      <Header
+        onMenuClick={mockOnMenuClick}
+        title="Dashboard"
+        onOpenPendingRequests={onOpenPendingRequests}
+        onOpenAppRequest={onOpenAppRequest}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 1' }));
+    fireEvent.click(screen.getByText('Visual Studio Code'));
+    expect(onOpenAppRequest).toHaveBeenCalledWith('classroom-7');
+    expect(onOpenPendingRequests).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('opens the full request list from "View all requests"', () => {

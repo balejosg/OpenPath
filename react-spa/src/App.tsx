@@ -3,6 +3,7 @@ import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import { isAuthenticated, onAuthChange, isAdmin } from './lib/auth';
 import AppAuthContent from './app-auth-content';
+import type { ClassroomDetailTabRequest } from './components/classrooms/ClassroomDetailPane';
 import AppMainContent, { getTitleForTab, type SelectedGroup } from './app-main-content';
 import {
   type AuthView,
@@ -29,6 +30,8 @@ const AppContent: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [pendingSelectedClassroomId, setPendingSelectedClassroomId] = useState<string | null>(null);
+  const [pendingClassroomDetailTab, setPendingClassroomDetailTab] =
+    useState<ClassroomDetailTabRequest | null>(null);
   const isAuthRef = useRef(isAuth);
 
   useEffect(() => {
@@ -121,12 +124,20 @@ const AppContent: React.FC = () => {
     setActiveTab('classrooms');
   };
 
+  const handleOpenAppRequest = (classroomId: string) => {
+    setPendingSelectedClassroomId(classroomId);
+    setPendingClassroomDetailTab({ tab: 'apps' });
+    setActiveTab('classrooms');
+  };
+
   const handlePendingSelectedClassroomIdConsumed = () => {
     setPendingSelectedClassroomId(null);
+    setPendingClassroomDetailTab(null);
   };
 
   const handleSidebarTabChange = (tab: string) => {
     setPendingSelectedClassroomId(null);
+    setPendingClassroomDetailTab(null);
     setActiveTab(tab);
     setSidebarOpen(false);
   };
@@ -186,6 +197,7 @@ const AppContent: React.FC = () => {
           onMenuClick={() => setSidebarOpen(!sidebarOpen)}
           title={getTitleForTab(activeTab, admin, selectedGroup, t)}
           onOpenPendingRequests={admin ? () => handleSidebarTabChange('domains') : undefined}
+          onOpenAppRequest={admin ? handleOpenAppRequest : undefined}
         />
 
         <main data-testid="openpath-shell-main" className={mainClassName}>
@@ -194,6 +206,7 @@ const AppContent: React.FC = () => {
               activeTab={activeTab}
               admin={admin}
               pendingSelectedClassroomId={pendingSelectedClassroomId}
+              pendingClassroomDetailTab={pendingClassroomDetailTab}
               selectedGroup={selectedGroup}
               onBackFromRules={handleBackFromRules}
               onInitialSelectedClassroomIdConsumed={handlePendingSelectedClassroomIdConsumed}

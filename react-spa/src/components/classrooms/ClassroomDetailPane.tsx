@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Cog, Monitor, Plus } from 'lucide-react';
+import { AppWindow, Clock, Cog, Monitor, Plus } from 'lucide-react';
 import type {
   Classroom,
   ClassroomExemption,
@@ -23,6 +23,13 @@ interface ClassroomDetailPaneProps {
   admin: boolean;
   canDeleteClassroom?: boolean;
   classroomAppsCard?: React.ReactNode;
+  /** Pending application requests of the selected classroom, shown on the Applications tab. */
+  classroomAppsPendingCount?: number;
+  /**
+   * Opens a tab when a new request object arrives (for example, from the header bell).
+   * The user can still switch tabs afterwards.
+   */
+  requestedTab?: ClassroomDetailTabRequest | null;
   enrollmentPinPanel?: React.ReactNode;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
@@ -68,12 +75,18 @@ interface ClassroomDetailPaneProps {
   onRequestOneOffScheduleDelete: (schedule: OneOffScheduleWithPermissions) => void;
 }
 
-type ClassroomDetailTab = 'settings' | 'machines' | 'schedule';
+export type ClassroomDetailTab = 'settings' | 'machines' | 'schedule' | 'apps';
+
+export interface ClassroomDetailTabRequest {
+  tab: ClassroomDetailTab;
+}
 
 export default function ClassroomDetailPane({
   admin,
   canDeleteClassroom,
   classroomAppsCard,
+  classroomAppsPendingCount,
+  requestedTab = null,
   enrollmentPinPanel,
   allowedGroups,
   calendarGroupsForDisplay,
@@ -122,6 +135,14 @@ export default function ClassroomDetailPane({
     }
   }, [selectedClassroom]);
 
+  const hasAppsTab = classroomAppsCard !== undefined;
+  React.useEffect(() => {
+    if (requestedTab === null) return;
+    if (requestedTab.tab === 'apps' && !hasAppsTab) return;
+    // Each request is a new object, so the same tab can be requested again.
+    setActiveTab(requestedTab.tab);
+  }, [hasAppsTab, requestedTab]);
+
   if (!selectedClassroom) {
     return (
       <div
@@ -158,6 +179,16 @@ export default function ClassroomDetailPane({
       count: schedules.length + sortedOneOffSchedules.length,
       icon: <Clock size={16} />,
     },
+    ...(hasAppsTab
+      ? [
+          {
+            id: 'apps',
+            label: t('classrooms.tabs.apps'),
+            ...(classroomAppsPendingCount ? { count: classroomAppsPendingCount } : {}),
+            icon: <AppWindow size={16} />,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -193,7 +224,6 @@ export default function ClassroomDetailPane({
             onDefaultGroupChange={onDefaultGroupChange}
             onCaptivePortalDomainsChange={onCaptivePortalDomainsChange}
           />
-          {classroomAppsCard}
         </section>
 
         <section
@@ -249,6 +279,18 @@ export default function ClassroomDetailPane({
             fillAvailable={activeTab === 'schedule'}
           />
         </section>
+
+        {hasAppsTab ? (
+          <section
+            id="classroom-detail-panel-apps"
+            role="tabpanel"
+            aria-labelledby="classroom-detail-tab-apps"
+            hidden={activeTab !== 'apps'}
+            className="h-full min-h-0 lg:overflow-y-auto custom-scrollbar"
+          >
+            {classroomAppsCard}
+          </section>
+        ) : null}
       </div>
     </div>
   );

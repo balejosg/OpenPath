@@ -111,6 +111,25 @@ afterEach(() => {
 });
 
 describe('ClassroomAppsCard', () => {
+  it('reports the pending request count after each load', async () => {
+    const { client } = buildClient(
+      [buildApproved()],
+      [buildRequest(), buildRequest({ id: 'req-2' })]
+    );
+    const onPendingCountChange = vi.fn();
+    render(
+      <OpenPathI18nProvider locale="en">
+        <ClassroomAppsCard
+          classroomId="classroom-1"
+          client={client}
+          onPendingCountChange={onPendingCountChange}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    await waitFor(() => expect(onPendingCountChange).toHaveBeenCalledWith(2));
+  });
+
   it('shows product and publisher organization as the primary identity', async () => {
     const { client } = buildClient();
     renderCard(client);

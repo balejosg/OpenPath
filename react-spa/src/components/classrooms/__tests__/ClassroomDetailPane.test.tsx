@@ -347,4 +347,59 @@ describe('ClassroomDetailPane', () => {
       'true'
     );
   });
+
+  it('shows the classroom applications card in its own Applications tab', () => {
+    render(
+      <ClassroomDetailPane
+        {...buildProps({
+          classroomAppsCard: <div data-testid="apps-card-stub">apps</div>,
+          classroomAppsPendingCount: 3,
+        })}
+      />
+    );
+
+    const appsTab = screen.getByRole('tab', { name: /applications|aplicaciones/i });
+    expect(appsTab).toHaveTextContent('3');
+    const appsPanel = document.getElementById('classroom-detail-panel-apps');
+    expect(appsPanel).toHaveAttribute('hidden');
+    expect(appsPanel).toContainElement(screen.getByTestId('apps-card-stub'));
+    expect(document.getElementById('classroom-detail-panel-settings')).not.toContainElement(
+      screen.getByTestId('apps-card-stub')
+    );
+
+    fireEvent.click(appsTab);
+
+    expect(appsTab).toHaveAttribute('aria-selected', 'true');
+    expect(appsPanel).not.toHaveAttribute('hidden');
+  });
+
+  it('hides the Applications tab when the host provides no applications card', () => {
+    render(<ClassroomDetailPane {...buildProps()} />);
+
+    expect(
+      screen.queryByRole('tab', { name: /applications|aplicaciones/i })
+    ).not.toBeInTheDocument();
+    expect(document.getElementById('classroom-detail-panel-apps')).toBeNull();
+  });
+
+  it('opens the requested tab for every new request object', () => {
+    const card = <div data-testid="apps-card-stub">apps</div>;
+    const { rerender } = render(
+      <ClassroomDetailPane
+        {...buildProps({ classroomAppsCard: card, requestedTab: { tab: 'apps' } })}
+      />
+    );
+    const appsTab = screen.getByRole('tab', { name: /applications|aplicaciones/i });
+    expect(appsTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(screen.getByRole('tab', { name: /settings|ajustes/i }));
+    expect(appsTab).toHaveAttribute('aria-selected', 'false');
+
+    rerender(
+      <ClassroomDetailPane
+        {...buildProps({ classroomAppsCard: card, requestedTab: { tab: 'apps' } })}
+      />
+    );
+    expect(appsTab).toHaveAttribute('aria-selected', 'true');
+  });
 });
