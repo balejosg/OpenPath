@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Menu, Search, ShieldCheck, Loader2 } from 'lucide-react';
+import { Bell, Menu, Loader2 } from 'lucide-react';
 import { useCurrentUser, getRoleDisplayLabel } from '../hooks/useCurrentUser';
 import { usePendingDomainRequests } from '../hooks/usePendingDomainRequests';
 import { useT } from '../i18n/product-i18n';
@@ -109,26 +109,6 @@ const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-6">
-        {/* Search - Subtle & Functional */}
-        <div className="hidden md:flex items-center bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 focus-within:ring-2 focus-within:ring-blue-100 focus-within:border-blue-400 transition-all w-64">
-          <Search size={16} className="text-slate-400" />
-          <input
-            type="text"
-            placeholder={t('header.search')}
-            className="bg-transparent border-none outline-none text-sm text-slate-700 ml-2 w-full placeholder-slate-400"
-          />
-        </div>
-
-        {/* Security indicator: only claim a secure connection when the browser says so. */}
-        {window.isSecureContext ? (
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1 bg-green-50 border border-green-200 rounded-full">
-            <ShieldCheck size={14} className="text-green-600" />
-            <span className="text-xs font-medium text-green-700">
-              {t('header.secureConnection')}
-            </span>
-          </div>
-        ) : null}
-
         <div className="h-6 w-[1px] bg-slate-200 hidden sm:block"></div>
 
         {/* User */}

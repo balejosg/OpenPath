@@ -125,34 +125,19 @@ describe('Header', () => {
     expect(screen.getByText('No role')).toBeInTheDocument();
   });
 
-  it('renders the secure connection indicator in a secure context', () => {
+  it('does not render the removed search input or secure connection indicator', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
     Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 
     try {
       render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
 
-      expect(screen.getByText('Secure connection')).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('Search...')).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.queryByText('Secure connection')).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
     }
-  });
-
-  it('does not claim a secure connection outside a secure context', () => {
-    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
-    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
-
-    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
-
-    expect(screen.queryByText('Secure connection')).not.toBeInTheDocument();
-  });
-
-  it('renders the search input with placeholder', () => {
-    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
-
-    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
-
-    expect(screen.getByPlaceholderText('Search...')).toBeInTheDocument();
   });
 
   it('does not query or show pending requests when the user cannot review them', () => {
