@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { NavItem } from '../types';
 import { logout, isAdmin } from '../lib/auth';
+import { useBranding } from '../lib/branding';
+import BrandLogo from './BrandLogo';
 import { useT } from '../i18n/product-i18n';
 
 interface SidebarProps {
@@ -36,6 +38,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const admin = isAdmin();
   const showDomainRequests = admin || allowDomainRequestsForNonAdmins;
   const t = useT();
+  const branding = useBranding();
 
   const navItems: NavItem[] = [
     {
@@ -73,9 +76,21 @@ const Sidebar: React.FC<SidebarProps> = ({
           collapsed ? 'md:justify-center' : 'justify-between'
         }`}
       >
-        <div className={`flex items-center gap-3 ${collapsed ? 'md:hidden' : ''}`}>
-          <Shield className="text-blue-500" size={24} strokeWidth={2.5} />
-          <span className="text-lg font-semibold tracking-wide text-slate-100">OpenPath</span>
+        <div
+          data-testid="app-brand"
+          className={`flex min-w-0 items-center gap-2 ${collapsed ? 'md:hidden' : ''}`}
+        >
+          <BrandLogo
+            className="h-7 w-7 shrink-0 object-contain"
+            fallback={<Shield className="text-blue-500" size={24} strokeWidth={2.5} />}
+          />
+          <span
+            className={`truncate text-base font-semibold text-slate-100 ${
+              branding.ready ? '' : 'invisible'
+            }`}
+          >
+            {branding.name}
+          </span>
         </div>
         <button
           type="button"

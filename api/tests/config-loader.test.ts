@@ -108,4 +108,39 @@ void describe('config loader', () => {
       /PUBLIC_URL.*required.*offline installer/i
     );
   });
+
+  void test('leaves the brand unset unless BRAND_NAME and BRAND_LOGO_URL are configured', () => {
+    for (const env of [{}, { BRAND_NAME: '  ', BRAND_LOGO_URL: '' }]) {
+      const config = loadConfig({ NODE_ENV: 'test', ...env });
+      assert.equal(config.brandName, null);
+      assert.equal(config.brandLogoUrl, null);
+    }
+  });
+
+  void test('accepts a brand name with a root-relative or absolute logo', () => {
+    for (const logo of ['/brand/logo.svg', 'https://cdn.example.test/logo.png']) {
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        BRAND_NAME: ' Example School ',
+        BRAND_LOGO_URL: ` ${logo} `,
+      });
+      assert.equal(config.brandName, 'Example School');
+      assert.equal(config.brandLogoUrl, logo);
+    }
+  });
+
+  void test('rejects brand logos that are neither http(s) nor root-relative', () => {
+    for (const logo of [
+      'logo.svg',
+      '//cdn.example.test/logo.svg',
+      '/\\cdn.example.test',
+      'javascript:alert(1)',
+    ]) {
+      assert.throws(
+        () => loadConfig({ NODE_ENV: 'test', BRAND_LOGO_URL: logo }),
+        /BRAND_LOGO_URL/,
+        logo
+      );
+    }
+  });
 });

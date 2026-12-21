@@ -20,6 +20,7 @@ The OpenPath extension is designed to operate locally in the browser. It is used
 - Firefox Core includes an isolated-world page activity relay only; it does not use content scripts to observe AJAX/subresource URLs
 - Firefox runtime dependencies are reduced to `{ anchorHost, dependencyHost, requestType }` and sent only to the local native host for local overlay validation
 - Firefox Core does not include Android support, remote automatic AJAX/page-resource allowlisting, or live/automatic AMO upload
+- the blocked page reads the display name and logo from the public configuration of the configured OpenPath service; that request carries no browsing data
 - clipboard access is used only when the user copies a blocked-domain list
 - `nativeMessaging` communicates only with the local OpenPath native host on the same machine
 - throttled browser-activity heartbeats send no URLs, domains, or browsing content and write only a local timestamp/counter on the same machine

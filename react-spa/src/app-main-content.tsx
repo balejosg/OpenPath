@@ -8,6 +8,7 @@ import Settings from './views/Settings';
 import DomainRequests from './views/DomainRequests';
 import RulesManager from './views/RulesManager';
 import type { ClassroomDetailTabRequest } from './components/classrooms/ClassroomDetailPane';
+import { DEFAULT_BRANDING } from './lib/branding';
 import { translateProductText, type ProductLocale, type ProductT } from './i18n/product-i18n';
 
 export interface SelectedGroup {
@@ -32,7 +33,8 @@ export function getTitleForTab(
   activeTab: string,
   admin: boolean,
   selectedGroup: SelectedGroup | null,
-  t: ProductT = (key, params) => translateProductText('en', key, params)
+  t: ProductT = (key, params) => translateProductText('en', key, params),
+  brandName: string = DEFAULT_BRANDING.name
 ): string {
   switch (activeTab) {
     case 'dashboard':
@@ -52,7 +54,7 @@ export function getTitleForTab(
     case 'settings':
       return t('app.title.settings');
     default:
-      return 'OpenPath';
+      return brandName;
   }
 }
 

@@ -7,3 +7,4 @@ export { default as Groups } from '../views/Groups';
 export { RulesManager } from '../views/RulesManager';
 export { default as Settings } from '../views/Settings';
 export { default as TeacherDashboard } from '../views/TeacherDashboard';
+export { BrandingProvider, type Branding } from '../lib/branding';

@@ -1,6 +1,8 @@
 import React from 'react';
 import { Shield, ArrowLeft, Mail, AlertCircle } from 'lucide-react';
 import { useT } from '../i18n/product-i18n';
+import BrandLogo from '../components/BrandLogo';
+import { useBranding } from '../lib/branding';
 
 interface ForgotPasswordProps {
   onNavigateToLogin: () => void;
@@ -12,15 +14,23 @@ const ForgotPassword: React.FC<ForgotPasswordProps> = ({
   onNavigateToReset,
 }) => {
   const t = useT();
+  const branding = useBranding();
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-900/30">
-            <Shield className="text-white" size={32} />
-          </div>
-          <h1 className="text-2xl font-bold text-white">OpenPath</h1>
+          <BrandLogo
+            className="mx-auto mb-4 h-16 w-16 object-contain"
+            fallback={
+              <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-900/30">
+                <Shield className="text-white" size={32} />
+              </div>
+            }
+          />
+          <h1 className={`text-2xl font-bold text-white ${branding.ready ? '' : 'invisible'}`}>
+            {branding.name}
+          </h1>
           <p className="text-slate-400 mt-1">{t('forgotPassword.subtitle')}</p>
         </div>
 

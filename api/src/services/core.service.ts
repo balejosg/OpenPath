@@ -15,9 +15,16 @@ export interface PublicGroupExportResource {
   groupUpdatedAt: Date;
 }
 
-export function getPublicClientConfig(): { googleClientId: string | null } {
+export interface PublicClientConfig {
+  googleClientId: string | null;
+  /** `null` values mean "not configured": each client keeps its built-in brand. */
+  branding: { name: string | null; logoUrl: string | null };
+}
+
+export function getPublicClientConfig(): PublicClientConfig {
   return {
     googleClientId: config.googleClientId,
+    branding: { name: config.brandName, logoUrl: config.brandLogoUrl },
   };
 }
 

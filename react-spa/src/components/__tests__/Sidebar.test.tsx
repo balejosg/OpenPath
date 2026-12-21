@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import Sidebar from '../Sidebar';
 import { logout } from '../../lib/auth';
+import { BrandingProvider } from '../../lib/branding';
 
 const mockIsAdmin = vi.fn<() => boolean>();
 
@@ -16,6 +17,35 @@ describe('Sidebar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsAdmin.mockReturnValue(true);
+  });
+
+  it('shows the product brand by default', () => {
+    render(<Sidebar activeTab="dashboard" setActiveTab={setActiveTab} isOpen />);
+
+    expect(screen.getByTestId('app-brand')).toHaveTextContent('OpenPath');
+  });
+
+  it('shows the brand configured on the server', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({ branding: { name: 'Example School', logoUrl: '/logo.svg' } }),
+        })
+      )
+    );
+    render(
+      <BrandingProvider>
+        <Sidebar activeTab="dashboard" setActiveTab={setActiveTab} isOpen />
+      </BrandingProvider>
+    );
+
+    expect(await screen.findByText('Example School')).toBeVisible();
+    expect(screen.getByTestId('brand-logo')).toHaveAttribute('src', '/logo.svg');
+    expect(screen.queryByText('OpenPath')).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('marks selected navigation item as current page', () => {

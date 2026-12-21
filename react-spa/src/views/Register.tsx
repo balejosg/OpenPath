@@ -3,6 +3,7 @@ import { Mail, Lock, User, ArrowRight, Loader2, Shield, Briefcase } from 'lucide
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
 import { useT } from '../i18n/product-i18n';
+import BrandLogo from '../components/BrandLogo';
 
 interface RegisterProps {
   onRegister: () => void;
@@ -87,9 +88,14 @@ const Register: React.FC<RegisterProps> = ({ onRegister, onNavigateToLogin }) =>
         ></div>
 
         <div className="relative z-10 text-right">
-          <div className="inline-flex w-16 h-16 bg-emerald-600 rounded-2xl items-center justify-center mb-8 shadow-lg shadow-emerald-900/50">
-            <Shield size={32} className="text-white" />
-          </div>
+          <BrandLogo
+            className="mb-8 ml-auto h-16 w-16 object-contain"
+            fallback={
+              <div className="inline-flex w-16 h-16 bg-emerald-600 rounded-2xl items-center justify-center mb-8 shadow-lg shadow-emerald-900/50">
+                <Shield size={32} className="text-white" />
+              </div>
+            }
+          />
           <h1 className="text-4xl font-bold text-white mb-6 leading-tight">
             {t('auth.register.heroTitle')}
           </h1>

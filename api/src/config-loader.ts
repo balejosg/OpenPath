@@ -60,6 +60,25 @@ function parseScheduleTimeZone(value: string | undefined): string | undefined {
   return trimmed;
 }
 
+function parseBrandName(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return trimmed;
+}
+
+function parseBrandLogoUrl(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+
+  // Root-relative paths resolve against whichever origin serves the public config.
+  const isRootRelative = /^\/(?![/\\])/.test(trimmed);
+  const protocol = URL.canParse(trimmed) ? new URL(trimmed).protocol : '';
+  if (!isRootRelative && protocol !== 'https:' && protocol !== 'http:') {
+    throw new Error('BRAND_LOGO_URL must be an absolute http(s) URL or a path starting with "/"');
+  }
+  return trimmed;
+}
+
 export interface LoadedConfig {
   readonly port: number;
   readonly host: string;
@@ -101,6 +120,8 @@ export interface LoadedConfig {
   readonly logLevel: string;
   readonly enableSwagger: boolean;
   readonly scheduleTimeZone: string | undefined;
+  readonly brandName: string | null;
+  readonly brandLogoUrl: string | null;
 }
 
 export function loadConfig(
@@ -171,5 +192,7 @@ export function loadConfig(
     logLevel: env.LOG_LEVEL ?? 'info',
     enableSwagger: nodeEnv !== 'production' && env.ENABLE_SWAGGER !== 'false',
     scheduleTimeZone: parseScheduleTimeZone(env.SCHEDULE_TIMEZONE),
+    brandName: parseBrandName(env.BRAND_NAME),
+    brandLogoUrl: parseBrandLogoUrl(env.BRAND_LOGO_URL),
   } as const;
 }

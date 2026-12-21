@@ -18,6 +18,7 @@ import { submitBlockedDomainRequest as submitBlockedDomainRequestViaApi } from '
 import { fetchWithFallback } from './lib/request-api.js';
 import { localizeDocument, t } from './lib/i18n.js';
 import { withTimeoutOrThrow } from './lib/async-timeout.js';
+import { applyBranding, type BrandingStorage } from './lib/branding.js';
 import {
   isLocalContentBlockedError,
   isLoopbackBlockedError,
@@ -52,6 +53,7 @@ const REQUEST_STATUS_POLL_INTERVAL_MS = 1_000;
 const REQUEST_STATUS_POLL_TIMEOUT_MS = 30_000;
 const LOCAL_CONTENT_ACCESS_POLL_INTERVAL_MS = 2_000;
 const LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS = 60_000;
+const NATIVE_CONFIG_TIMEOUT_MS = 3_000;
 const NATIVE_HOST_NAME = 'whitelist_native_host';
 const NATIVE_POLICY_BLOCKED_ERROR = 'OPENPATH_NATIVE_POLICY_BLOCKED';
 
@@ -550,8 +552,45 @@ async function restoreRecentRequestStatusFromBackground(domain: string): Promise
   } while (Date.now() < expiresAt);
 }
 
+function getLocalStorageArea(): BrandingStorage | null {
+  const globalWithStorage = globalThis as {
+    browser?: { storage?: { local?: BrandingStorage } };
+  };
+  return globalWithStorage.browser?.storage?.local ?? null;
+}
+
+async function showBranding(): Promise<void> {
+  const row = getElement('brand-row');
+  const name = getElement('brand-name');
+  const logo = getElement('brand-logo') as HTMLImageElement | null;
+  const storage = getLocalStorageArea();
+  const nativeRuntime = getNativeRuntime();
+  if (!row || !name || !logo || !storage || !nativeRuntime?.sendNativeMessage) {
+    return;
+  }
+
+  const sendNativeMessage = nativeRuntime.sendNativeMessage.bind(nativeRuntime);
+  await applyBranding(
+    { row, name, logo },
+    {
+      storage,
+      loadEndpoints: () =>
+        withTimeoutOrThrow(
+          loadNativeRequestConfigWithSender((message) =>
+            sendNativeMessage(NATIVE_HOST_NAME, message)
+          )
+            .then(loadRequestConfigWithNativeFallback)
+            .then(getRequestApiEndpoints),
+          NATIVE_CONFIG_TIMEOUT_MS,
+          'Native request config timed out'
+        ),
+    }
+  );
+}
+
 export function main(): void {
   localizeDocument();
+  void showBranding();
   const context = buildBlockedScreenContextFromSearch(window.location.search);
 
   setText('blocked-error', context.error);

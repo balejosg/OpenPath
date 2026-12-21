@@ -4,6 +4,7 @@ import { login, loginWithGoogle } from '../lib/auth';
 import { reportError } from '../lib/reportError';
 import GoogleLoginButton from '../components/GoogleLoginButton';
 import { useT } from '../i18n/product-i18n';
+import BrandLogo from '../components/BrandLogo';
 
 interface LoginProps {
   onLogin: () => void;
@@ -63,9 +64,14 @@ const Login: React.FC<LoginProps> = ({ onLogin, onNavigateToRegister, onNavigate
         ></div>
 
         <div className="relative z-10">
-          <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mb-8 shadow-lg shadow-blue-900/50">
-            <ShieldCheck size={32} className="text-white" />
-          </div>
+          <BrandLogo
+            className="mb-8 h-16 w-16 object-contain"
+            fallback={
+              <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mb-8 shadow-lg shadow-blue-900/50">
+                <ShieldCheck size={32} className="text-white" />
+              </div>
+            }
+          />
           <h1 className="text-4xl font-bold text-white mb-6 leading-tight">
             {t('auth.login.heroTitle')}
           </h1>

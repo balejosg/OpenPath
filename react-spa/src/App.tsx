@@ -14,12 +14,14 @@ import {
   isAuthPath,
 } from './app-navigation';
 import { OpenPathI18nProvider, useT } from './i18n/product-i18n';
+import { BrandingProvider, useBranding } from './lib/branding';
 import { cn } from './lib/utils';
 
 const AppContent: React.FC = () => {
   const initialPathname = typeof window !== 'undefined' ? window.location.pathname : '/';
   const initialIsAuth = isAuthenticated();
   const t = useT();
+  const branding = useBranding();
 
   const [isAuth, setIsAuth] = useState(initialIsAuth);
   const [authView, setAuthView] = useState<AuthView>(() =>
@@ -33,6 +35,10 @@ const AppContent: React.FC = () => {
   const [pendingClassroomDetailTab, setPendingClassroomDetailTab] =
     useState<ClassroomDetailTabRequest | null>(null);
   const isAuthRef = useRef(isAuth);
+
+  useEffect(() => {
+    if (branding.ready) document.title = `${branding.name} Admin`;
+  }, [branding.ready, branding.name]);
 
   useEffect(() => {
     isAuthRef.current = isAuth;
@@ -196,7 +202,7 @@ const AppContent: React.FC = () => {
       <div data-testid="openpath-shell-content" className={contentShellClassName}>
         <Header
           onMenuClick={() => setSidebarOpen(!sidebarOpen)}
-          title={getTitleForTab(activeTab, admin, selectedGroup, t)}
+          title={getTitleForTab(activeTab, admin, selectedGroup, t, branding.name)}
           onOpenPendingRequests={admin ? () => handleSidebarTabChange('domains') : undefined}
           onOpenAppRequest={admin ? handleOpenAppRequest : undefined}
         />
@@ -223,7 +229,9 @@ const AppContent: React.FC = () => {
 
 const App: React.FC = () => (
   <OpenPathI18nProvider>
-    <AppContent />
+    <BrandingProvider>
+      <AppContent />
+    </BrandingProvider>
   </OpenPathI18nProvider>
 );
 

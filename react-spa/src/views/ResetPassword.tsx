@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { trpc } from '../lib/trpc';
 import { useT } from '../i18n/product-i18n';
+import BrandLogo from '../components/BrandLogo';
+import { useBranding } from '../lib/branding';
 
 interface ResetPasswordProps {
   onNavigateToLogin: () => void;
@@ -20,6 +22,7 @@ interface ResetPasswordProps {
 
 const ResetPassword: React.FC<ResetPasswordProps> = ({ onNavigateToLogin, onNavigateToForgot }) => {
   const t = useT();
+  const branding = useBranding();
   const [email, setEmail] = useState('');
   const [token, setToken] = useState('');
   const [password, setPassword] = useState('');
@@ -88,10 +91,17 @@ const ResetPassword: React.FC<ResetPasswordProps> = ({ onNavigateToLogin, onNavi
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-900/30">
-            <Shield className="text-white" size={32} />
-          </div>
-          <h1 className="text-2xl font-bold text-white">OpenPath</h1>
+          <BrandLogo
+            className="mx-auto mb-4 h-16 w-16 object-contain"
+            fallback={
+              <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-900/30">
+                <Shield className="text-white" size={32} />
+              </div>
+            }
+          />
+          <h1 className={`text-2xl font-bold text-white ${branding.ready ? '' : 'invisible'}`}>
+            {branding.name}
+          </h1>
           <p className="text-slate-400 mt-1">{t('resetPassword.subtitle')}</p>
         </div>
 

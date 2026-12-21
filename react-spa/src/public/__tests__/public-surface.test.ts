@@ -17,6 +17,7 @@ describe('public OpenPath SPA surface', () => {
     expect(typeof publicShell.RulesManager).toBe('function');
     expect(typeof publicShell.DomainRequests).toBe('function');
     expect(typeof publicShell.Settings).toBe('function');
+    expect(typeof publicShell.BrandingProvider).toBe('function');
 
     expect(typeof publicAuth.isAdmin).toBe('function');
     expect(typeof publicAuth.isAuthenticated).toBe('function');

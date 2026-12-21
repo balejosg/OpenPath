@@ -47,17 +47,21 @@ body {
   gap: 12px;
 }
 
-.brand-row img {
-  display: block;
+.brand-row.pending {
+  visibility: hidden;
 }
 
-.eyebrow {
+.brand-row img {
+  display: block;
+  object-fit: contain;
+}
+
+.brand-name {
   margin: 0;
-  text-transform: uppercase;
-  letter-spacing: 0;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.95rem;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 h1 {
