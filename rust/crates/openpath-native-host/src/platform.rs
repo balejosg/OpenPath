@@ -6,6 +6,7 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -303,6 +304,53 @@ pub struct UpdateScriptOutcome {
     pub timed_out: bool,
 }
 
+/// How long output is still collected after the script has exited or been killed.
+const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+struct PipeCapture {
+    buffer: Arc<Mutex<Vec<u8>>>,
+    closed: mpsc::Receiver<()>,
+}
+
+/// Reads a pipe on a detached thread: a grandchild may keep it open long after
+/// the script is gone, so the caller must never join the reader.
+fn capture_pipe(mut pipe: impl Read + Send + 'static) -> PipeCapture {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let (sender, closed) = mpsc::channel();
+    let target = Arc::downgrade(&buffer);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    // Keep draining once nobody listens, so the writer is not broken.
+                    if let Some(target) = target.upgrade() {
+                        target
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .extend_from_slice(&chunk[..read]);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        let _ = sender.send(());
+    });
+    PipeCapture { buffer, closed }
+}
+
+impl PipeCapture {
+    fn finish(self, deadline: Instant) -> String {
+        let _ = self
+            .closed
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        let buffer = self.buffer.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&buffer).to_string()
+    }
+}
+
 /// Runs the Linux `openpath-update.sh --update` helper with a bounded timeout.
 pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<UpdateScriptOutcome> {
     let mut child = Command::new(path)
@@ -311,20 +359,8 @@ pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<Update
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let stdout_handle = child.stdout.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = pipe.read_to_end(&mut buffer);
-            String::from_utf8_lossy(&buffer).to_string()
-        })
-    });
-    let stderr_handle = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = pipe.read_to_end(&mut buffer);
-            String::from_utf8_lossy(&buffer).to_string()
-        })
-    });
+    let stdout_capture = child.stdout.take().map(capture_pipe);
+    let stderr_capture = child.stderr.take().map(capture_pipe);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut timed_out = false;
     let exit_status = loop {
@@ -341,15 +377,17 @@ pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<Update
             }
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 break None;
             }
         }
     };
-    let stdout = stdout_handle
-        .and_then(|handle| handle.join().ok())
+    let drain_deadline = Instant::now() + PIPE_DRAIN_GRACE;
+    let stdout = stdout_capture
+        .map(|capture| capture.finish(drain_deadline))
         .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|handle| handle.join().ok())
+    let stderr = stderr_capture
+        .map(|capture| capture.finish(drain_deadline))
         .unwrap_or_default();
     Ok(UpdateScriptOutcome {
         exit_code: exit_status.and_then(|status| status.code()),
@@ -546,6 +584,7 @@ fn probe_portal_endpoint(
 pub fn probe_portal_state_from(
     endpoints: &[PortalProbeEndpoint],
     timeout: Duration,
+    potential_captive_network: impl FnOnce() -> bool,
 ) -> PortalProbeState {
     let total = endpoints.len();
     if total == 0 {
@@ -564,8 +603,13 @@ pub fn probe_portal_state_from(
             success += 1;
         }
     }
+    // A portal can drop every probe; a routed adapter tells it apart from no network.
     if transport_fail >= total {
-        return PortalProbeState::NoNetwork;
+        return if potential_captive_network() {
+            PortalProbeState::Portal
+        } else {
+            PortalProbeState::NoNetwork
+        };
     }
     let threshold = total / 2 + 1;
     if success >= threshold {
@@ -575,11 +619,24 @@ pub fn probe_portal_state_from(
     }
 }
 
+/// True when a non-loopback adapter is up and has a real gateway. The Linux
+/// host never had this check.
+fn potential_captive_network() -> bool {
+    #[cfg(windows)]
+    {
+        crate::windows_network::has_routed_adapter()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn probe_portal_state(timeout: Duration) -> PortalProbeState {
     if portal_probe_disabled() {
         return PortalProbeState::NoNetwork;
     }
-    probe_portal_state_from(&PORTAL_PROBE_ENDPOINTS, timeout)
+    probe_portal_state_from(&PORTAL_PROBE_ENDPOINTS, timeout, potential_captive_network)
 }
 
 pub fn parse_task_diagnostics_output(output: &str) -> serde_json::Value {
@@ -803,7 +860,9 @@ mod tests {
             "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
         ]);
         assert_eq!(
-            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2)),
+            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2), || {
+                unreachable!("network check only runs when every probe fails")
+            }),
             PortalProbeState::Authenticated
         );
         handle.join().unwrap();
@@ -814,7 +873,9 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: http://portal.test/login\r\nConnection: close\r\n\r\n",
         ]);
         assert_eq!(
-            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2)),
+            probe_portal_state_from(&loopback_endpoints(port), Duration::from_secs(2), || {
+                unreachable!("network check only runs when every probe fails")
+            }),
             PortalProbeState::Portal
         );
         handle.join().unwrap();
@@ -846,14 +907,69 @@ mod tests {
     }
 
     #[test]
-    fn probe_reports_no_network_when_every_endpoint_fails_transport() {
+    fn probe_classifies_total_transport_failure_by_local_network_evidence() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        assert_eq!(
-            probe_portal_state_from(&loopback_endpoints(port), Duration::from_millis(200)),
-            PortalProbeState::NoNetwork
-        );
+        for (has_gateway, expected) in [
+            (true, PortalProbeState::Portal),
+            (false, PortalProbeState::NoNetwork),
+        ] {
+            assert_eq!(
+                probe_portal_state_from(
+                    &loopback_endpoints(port),
+                    Duration::from_millis(200),
+                    || has_gateway
+                ),
+                expected
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_shell_update(body: &str, timeout_ms: u64) -> (UpdateScriptOutcome, Duration) {
+        use std::os::unix::fs::PermissionsExt;
+        static SCRIPT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "openpath-update-{}-{}.sh",
+            std::process::id(),
+            SCRIPT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (outcome, elapsed) = loop {
+            let started = Instant::now();
+            match run_update_script(&path, timeout_ms) {
+                Ok(outcome) => break (outcome, started.elapsed()),
+                // A sibling test may still hold the script open across its fork.
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
+        let _ = std::fs::remove_file(&path);
+        (outcome, elapsed)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_script_timeout_is_not_extended_by_a_grandchild_holding_the_pipes() {
+        let (outcome, elapsed) =
+            run_shell_update("echo partial; echo oops >&2; sleep 6; true", 500);
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+        assert!(outcome.timed_out);
+        assert_eq!(outcome.exit_code, None);
+        assert_eq!(outcome.stdout, "partial\n");
+        assert_eq!(outcome.stderr, "oops\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_script_exit_code_is_returned_while_a_grandchild_keeps_the_pipes() {
+        let (outcome, elapsed) = run_shell_update("echo done; sleep 6 & exit 3", 20_000);
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+        assert!(!outcome.timed_out);
+        assert_eq!(outcome.exit_code, Some(3));
+        assert_eq!(outcome.stdout, "done\n");
     }
 
     #[test]

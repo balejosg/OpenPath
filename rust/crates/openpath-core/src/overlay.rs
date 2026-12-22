@@ -5,6 +5,7 @@
 //! semantics used by the native host on both platforms.
 
 use crate::domains::{host_matches_any, normalize_runtime_dependency_host};
+use crate::runtime_dependency::normalize_request_type;
 use crate::time_util::{format_utc, parse_iso8601_utc};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -284,11 +285,9 @@ pub fn validate_candidate(
         .and_then(normalize_runtime_dependency_host);
     let request_type = entry
         .get("requestType")
-        .map(|value| {
-            value
-                .as_str()
-                .map(|text| text.trim().to_ascii_lowercase())
-                .unwrap_or_else(|| value.to_string().trim().to_ascii_lowercase())
+        .map(|value| match value.as_str() {
+            Some(text) => normalize_request_type(text),
+            None => normalize_request_type(&value.to_string()),
         })
         .unwrap_or_default();
     let (Some(anchor_host), Some(dependency_host)) = (anchor_host, dependency_host) else {
@@ -826,5 +825,43 @@ mod tests {
         let stamped = json!({"generation": 1});
         assert!(entry_is_ready(&stamped, 3, 1));
         assert!(!entry_is_ready(&stamped, 3, 0));
+    }
+
+    #[test]
+    fn bad_request_type_is_rejected_without_affecting_other_entries() {
+        let whitelist = vec!["anchor.example".to_string()];
+        let entry = |dependency: &str, request_type: &str| {
+            json!({
+                "anchorHost": "anchor.example",
+                "dependencyHost": dependency,
+                "requestTypes": [request_type],
+                "expiresAt": "2099-01-01T00:00:00Z",
+            })
+        };
+        let bad = json!({
+            "anchorHost": "anchor.example",
+            "dependencyHost": "bad.other.example",
+            "requestType": "script\nforged",
+        });
+        assert!(matches!(
+            validate_candidate(bad.as_object().unwrap(), &whitelist, &[], &[], &[]),
+            CandidateValidation::Rejected {
+                rejection: CandidateRejection::InvalidPayload,
+                ..
+            }
+        ));
+        let kept = prune_entries(
+            &[
+                entry("bad.other.example", "script\nforged"),
+                entry("good.other.example", "script"),
+            ],
+            0,
+            &whitelist,
+            &[],
+            &[],
+            &[],
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["dependencyHost"], "good.other.example");
     }
 }

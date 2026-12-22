@@ -376,7 +376,7 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
     let protected = host.send(&json!({
         "action": "allow-local-runtime-dependency",
         "anchorHost": "anchor1.parity.invalid",
-        "dependencyHost": "login.microsoftonline.com",
+        "dependencyHost": "download.mozilla.org",
         "requestType": "script"
     }));
     assert_eq!(
@@ -681,6 +681,144 @@ fn update_whitelist_accepts_localhost_rule_and_loopback_hosts() {
     assert_eq!(loopback["success"], true);
     assert_eq!(loopback["message"], "OpenPath update task triggered");
     assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn linux_layout_does_not_protect_microsoft_cdn_hosts() {
+    let fixture = build_fixture("microsoft-linux", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\nanchor1.parity.invalid\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let check = host.send(&json!({"action": "check", "domains": ["x.azureedge.net"]}));
+    if cfg!(not(windows)) {
+        assert_eq!(check["results"][0]["policy_decision"], "blocked", "{check}");
+        let response = host.send(&json!({
+            "action": "allow-local-runtime-dependency",
+            "anchorHost": "anchor1.parity.invalid",
+            "dependencyHost": "x.azureedge.net",
+            "requestType": "script",
+            "mode": "enqueue"
+        }));
+        assert_eq!(response["success"], true, "{response}");
+        assert_eq!(response["queued"], true, "{response}");
+    }
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+/// Spawns the host without fixture markers, so it takes the Linux update path.
+#[cfg(unix)]
+fn spawn_linux_update_host(
+    fixture: &Fixture,
+    script: &Path,
+    extra: &[(&str, &str)],
+) -> HostProcess {
+    let data = fixture.data.to_string_lossy().to_string();
+    let whitelist = fixture.native.join("whitelist.txt");
+    let whitelist = whitelist.to_string_lossy().to_string();
+    let script = script.to_string_lossy().to_string();
+    let lock = fixture.root.join("update.lock");
+    let lock = lock.to_string_lossy().to_string();
+    let mut env = vec![
+        ("OPENPATH_NATIVE_ROOT", ""),
+        ("OPENPATH_DATA_DIR", data.as_str()),
+        ("OPENPATH_ETC_DIR", data.as_str()),
+        ("OPENPATH_WHITELIST_FILE", whitelist.as_str()),
+        ("OPENPATH_NATIVE_HOST_UPDATE_SCRIPT", script.as_str()),
+        ("OPENPATH_NATIVE_HOST_UPDATE_LOCK", lock.as_str()),
+        ("OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS", "2000"),
+    ];
+    env.extend_from_slice(extra);
+    HostProcess::spawn_with_env(fixture, &[], &env)
+}
+
+#[cfg(unix)]
+#[test]
+fn update_whitelist_does_not_treat_a_blocked_subdomain_as_applied() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = build_fixture("update-blocked", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    write_text(
+        &fixture.native.join("whitelist.txt"),
+        "## WHITELIST\nparity.invalid\ngithub.com\n## BLOCKED-SUBDOMAINS\nbad.parity.invalid\ngithub.com\n",
+    );
+    let marker = fixture.root.join("update-ran");
+    let script = fixture.root.join("update.sh");
+    write_text(
+        &script,
+        &format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()),
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut host = spawn_linux_update_host(&fixture, &script, &[]);
+
+    // A plain subdomain of a listed parent and a protected host stay applied,
+    // which is what `check` reports for them.
+    let covered = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["sub.parity.invalid", "github.com"]
+    }));
+    assert_eq!(covered["success"], true, "{covered}");
+    assert!(!marker.exists());
+
+    let check = host.send(&json!({"action": "check", "domains": ["x.bad.parity.invalid"]}));
+    assert_eq!(check["results"][0]["policy_reason"], "blocked-subdomain");
+    let blocked = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["x.bad.parity.invalid"]
+    }));
+    assert!(marker.exists(), "{blocked}");
+    assert_eq!(blocked["success"], false, "{blocked}");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn update_whitelist_outcome_is_logged_once() {
+    let fixture = build_fixture("update-log", false, false);
+    let mut host = spawn_linux_update_host(&fixture, &fixture.root.join("missing.sh"), &[]);
+    let failed = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["new.other.invalid"]
+    }));
+    assert_eq!(failed["success"], false, "{failed}");
+    let applied = host.send(&json!({
+        "action": "update-whitelist",
+        "domains": ["anchor1.parity.invalid"]
+    }));
+    assert_eq!(applied["success"], true, "{applied}");
+    assert_eq!(host.close_and_wait(), Some(0));
+
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("Native host action=update-whitelist"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(lines[0].contains("success=false"), "{log}");
+    assert!(lines[0].contains("domains=new.other.invalid"), "{log}");
+    assert!(lines[0].contains("error=Update script not found"), "{log}");
+    assert!(lines[1].contains("success=true"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn log_timestamps_use_local_time() {
+    let fixture = build_fixture("log-local-time", false, false);
+    // POSIX TZ string (UTC+05:30) so the test does not depend on tzdata.
+    let host = HostProcess::spawn_with_env(&fixture, &[], &[("TZ", "XYZ-05:30")]);
+    assert_eq!(host.close_and_wait(), Some(0));
+    let now = openpath_core::time_util::current_unix_seconds();
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    let stamp = &log[1..24];
+    assert_eq!(&log[..1], "[");
+    assert_eq!(&log[24..25], "]");
+    let as_utc =
+        openpath_core::time_util::parse_iso8601_utc(&format!("{}Z", stamp.replacen(' ', "T", 1)))
+            .unwrap();
+    let offset = as_utc - now;
+    assert!((19_700..=19_900).contains(&offset), "{stamp} {offset}");
 }
 
 #[test]

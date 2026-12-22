@@ -291,6 +291,7 @@ dependencies = [
 name = "openpath-native-host"
 version = "4.2.1"
 dependencies = [
+ "libc",
  "openpath-core",
  "proptest",
  "serde",

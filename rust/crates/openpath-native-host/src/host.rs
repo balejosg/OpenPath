@@ -13,8 +13,9 @@ use openpath_core::diagnostics::{
     is_chatty_action, sanitize_diagnostic_events, ChattyAggregator, DiagnosticsRateLimiter,
 };
 use openpath_core::domains::{
-    is_loopback_host, normalize_runtime_dependency_host as normalize_host, protected_hosts_for,
-    url_host, valid_check_domains,
+    host_matches_any, is_loopback_host, normalize_runtime_dependency_host as normalize_host,
+    policy_blocked_subdomain_matches, protected_hosts_for, url_host, valid_check_domains,
+    whitelist_set_covers,
 };
 use openpath_core::overlay::{
     entry_is_ready, entry_state, entry_state as overlay_entry_state, OverlayDocument,
@@ -894,6 +895,15 @@ impl Host {
             .filter(|entry| !entry.is_empty())
             .collect();
         let loopback_allowed = has_loopback_rule(&sections.whitelist);
+        // Same precedence as `check`: a blocked subdomain beats parent coverage,
+        // unless it is protected infrastructure or the policy is inactive.
+        let blocked = if sections.is_disabled || self.disabled_flag_active() {
+            Vec::new()
+        } else {
+            policy_blocked_subdomain_matches(&sections, !self.is_windows_policy_layout())
+        };
+        let protected =
+            protected_hosts_for(cfg!(windows), &self.extra_protected_hosts(&self.state()));
         domains.iter().all(|raw| {
             let domain = raw.trim().trim_end_matches('.').to_ascii_lowercase();
             if domain.is_empty() {
@@ -901,6 +911,9 @@ impl Host {
             }
             if loopback_allowed && is_loopback_host(&domain) {
                 return true;
+            }
+            if whitelist_set_covers(&domain, &blocked) && !host_matches_any(&domain, &protected) {
+                return false;
             }
             entries
                 .iter()
@@ -1285,61 +1298,59 @@ impl Host {
         };
         let elapsed_ms = started.elapsed().as_millis() as i64;
 
-        if action != "update-whitelist" {
-            let log_message = result
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let log_error = result
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let domains = if action == "check" {
-                message_domains(&message_value)
-            } else if let Some(dependency) = result.get("dependencyHost").and_then(Value::as_str) {
-                vec![dependency.to_string()]
-            } else if let Some(items) = result.get("results").and_then(Value::as_array) {
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        item.get("dependencyHost")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if is_chatty_action(&action) {
-                // Aggregation happens in the main loop on response send.
-            } else {
-                let mut extra = Vec::new();
-                for key in [
-                    "queueWriteMs",
-                    "updateTriggerMs",
-                    "updateWaitMs",
-                    "updateElapsedMs",
-                ] {
-                    if let Some(value) = result.get(key).and_then(Value::as_i64) {
-                        extra.push((key.to_string(), value));
-                    }
+        let log_message = result
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let log_error = result
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let domains = if action == "check" || action == "update-whitelist" {
+            message_domains(&message_value)
+        } else if let Some(dependency) = result.get("dependencyHost").and_then(Value::as_str) {
+            vec![dependency.to_string()]
+        } else if let Some(items) = result.get("results").and_then(Value::as_array) {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.get("dependencyHost")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if is_chatty_action(&action) {
+            // Aggregation happens in the main loop on response send.
+        } else {
+            let mut extra = Vec::new();
+            for key in [
+                "queueWriteMs",
+                "updateTriggerMs",
+                "updateWaitMs",
+                "updateElapsedMs",
+            ] {
+                if let Some(value) = result.get(key).and_then(Value::as_i64) {
+                    extra.push((key.to_string(), value));
                 }
-                let success = result
-                    .get("success")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                self.logger.log_action(
-                    &action,
-                    &domains,
-                    success,
-                    &log_message,
-                    &log_error,
-                    elapsed_ms,
-                    &extra,
-                );
             }
+            let success = result
+                .get("success")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            self.logger.log_action(
+                &action,
+                &domains,
+                success,
+                &log_message,
+                &log_error,
+                elapsed_ms,
+                &extra,
+            );
         }
 
         if let Some(message_id) = object_message.get("id") {

@@ -61,11 +61,26 @@ pub fn has_sensitive_field(message: &Value) -> bool {
         .any(|field| object.contains_key(*field))
 }
 
+/// Request types end up in log lines, so only a short `[a-z0-9_]` token is
+/// accepted; anything else counts as missing.
+pub(crate) fn normalize_request_type(raw: &str) -> String {
+    let normalized = raw.trim().to_ascii_lowercase();
+    let valid = normalized.len() <= 32
+        && normalized
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    if valid {
+        normalized
+    } else {
+        String::new()
+    }
+}
+
 pub fn request_type_of(message: &Value) -> String {
     message
         .get("requestType")
         .and_then(Value::as_str)
-        .map(|text| text.trim().to_ascii_lowercase())
+        .map(normalize_request_type)
         .unwrap_or_default()
 }
 
@@ -433,6 +448,55 @@ mod tests {
                 assert_eq!(result["error"], "Sensitive fields are not accepted");
             }
             _ => panic!("expected rejected"),
+        }
+    }
+
+    #[test]
+    fn request_type_must_be_a_short_token() {
+        let whitelist = vec!["anchor.example".to_string()];
+        let overlay = OverlayDocument::default();
+        let inputs = CandidateInputs {
+            whitelist_domains: &whitelist,
+            explicit_whitelist_domains: &whitelist,
+            blocked_subdomains: &[],
+            protected_hosts: &[],
+            overlay: &overlay,
+            skip_overlay_check: true,
+        };
+        let resolve = |request_type: &str| {
+            resolve_candidate(
+                &json!({
+                    "anchorHost": "anchor.example",
+                    "dependencyHost": "cdn.other.example",
+                    "requestType": request_type,
+                }),
+                &inputs,
+            )
+        };
+        let too_long = "a".repeat(33);
+        for bad in [
+            "script\n[2099] forged",
+            "a b",
+            "main-frame",
+            "caf\u{e9}",
+            too_long.as_str(),
+        ] {
+            match resolve(bad) {
+                CandidateResolution::Rejected { result } => {
+                    assert_eq!(
+                        result["error"], "Invalid runtime dependency payload",
+                        "{bad}"
+                    )
+                }
+                other => panic!("{bad}: {other:?}"),
+            }
+        }
+        let longest = "a".repeat(32);
+        for good in [" XmlHttpRequest\r\n", "sub_frame", "h2", longest.as_str()] {
+            assert!(
+                matches!(resolve(good), CandidateResolution::Valid { .. }),
+                "{good}"
+            );
         }
     }
 }

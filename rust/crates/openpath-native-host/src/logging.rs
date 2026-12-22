@@ -1,4 +1,4 @@
-use openpath_core::time_util::format_log_timestamp;
+use crate::local_time::log_timestamp;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,7 @@ impl Logger {
 
     pub fn write(&self, message: &str) {
         let safe = redact_log_message(message);
-        let timestamp = format_log_timestamp(openpath_core::time_util::current_unix_millis());
+        let timestamp = log_timestamp(openpath_core::time_util::current_unix_millis());
         let script_ms = self.started.elapsed().as_millis();
         let process_ms = self.process_started.elapsed().as_millis();
         let line = format!(

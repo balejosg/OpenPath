@@ -8,10 +8,13 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod host;
+mod local_time;
 pub mod logging;
 pub mod overlay_cli;
 pub mod paths;
 pub mod platform;
+#[cfg(windows)]
+mod windows_network;
 #[cfg(windows)]
 pub mod windows_notify;
 

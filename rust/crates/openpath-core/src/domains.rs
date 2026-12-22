@@ -217,8 +217,11 @@ pub fn protected_hosts_for(windows: bool, extra_hosts: &[String]) -> Vec<String>
     for domain in probes {
         add(domain);
     }
-    for domain in MICROSOFT_SYSTEM_DOMAINS {
-        add(domain);
+    // The Linux DNS never allows these, so Linux must not report them as protected.
+    if windows {
+        for domain in MICROSOFT_SYSTEM_DOMAINS {
+            add(domain);
+        }
     }
     for domain in FIREFOX_SYSTEM_DOMAINS {
         add(domain);
@@ -443,5 +446,51 @@ mod tests {
             Some("api.parity.invalid".to_string())
         );
         assert_eq!(url_host("not a url"), None);
+    }
+
+    #[test]
+    fn linux_protected_hosts_match_the_linux_dns_allow_list() {
+        let mut expected = [
+            "raw.githubusercontent.com",
+            "github.com",
+            "githubusercontent.com",
+            "api.github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com",
+            "sourceforge.net",
+            "downloads.sourceforge.net",
+            "detectportal.firefox.com",
+            "firefox-portal-detection.com",
+            "connectivity-check.ubuntu.com",
+            "captive.apple.com",
+            "www.msftconnecttest.com",
+            "clients3.google.com",
+            "ntp.ubuntu.com",
+            "time.google.com",
+            "pool.ntp.org",
+            "security.ubuntu.com",
+            "archive.ubuntu.com",
+            "changelogs.ubuntu.com",
+            "aus5.mozilla.org",
+            "firefox.settings.services.mozilla.com",
+            "firefox-settings-attachments.cdn.mozilla.net",
+            "content-signature-2.cdn.mozilla.net",
+            "download.mozilla.org",
+            "download.cdn.mozilla.net",
+            "archive.mozilla.org",
+            "ftp.mozilla.org",
+            "safebrowsing.googleapis.com",
+            "addons.mozilla.org",
+            "versioncheck.addons.mozilla.org",
+            "services.addons.mozilla.org",
+            "ciscobinary.openh264.org",
+            "redirector.gvt1.com",
+            "clients2.googleusercontent.com",
+        ];
+        expected.sort_unstable();
+        let mut actual = protected_hosts_for(false, &[]);
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert!(protected_hosts_for(true, &[]).contains(&"azureedge.net".to_string()));
     }
 }
