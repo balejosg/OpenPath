@@ -494,6 +494,43 @@ Describe 'Runtime dependency overlay limits' {
             $logText | Should -Not -Match 'forged-name-marker'
             $logText | Should -Not -Match 'forged-content-marker'
         }
+
+        It 'Rejects a crafted request type and keeps it out of the log and overlay: <Kind>' -ForEach @(
+            @{ Kind = 'line feed'; Type = 'script\nFORGED-TYPE-MARKER' }
+            @{ Kind = 'CR LF'; Type = 'script\r\n[ERROR] FORGED-TYPE-MARKER' }
+            @{ Kind = 'space'; Type = 'script FORGED-TYPE-MARKER' }
+            @{ Kind = 'punctuation'; Type = 'forged-type-marker' }
+            @{ Kind = 'non-ASCII letter'; Type = 'forged_type_marker\u00e9' }
+            @{ Kind = '33 characters'; Type = ('forged_type_marker' + ('a' * 15)) }
+        ) {
+            $bad = New-TestQueueFile -Name 'bad.json' -Content ('{"anchorHost":"anchor-one.example.com","dependencyHost":"dep-crafted.example.net","requestType":"' + $Type + '"}') -AgeMinutes 2
+            $null = New-TestQueueFile -Name 'good.json' -Content $script:validQueueJson
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 1
+            $result.Rejected | Should -Be 1
+            @(Get-TestOverlayDependency) | Should -Be @('dep-valid.example.net')
+            Test-Path -LiteralPath $bad | Should -BeFalse
+            ($script:capturedLogs -join "`n") | Should -Not -Match 'forged.type.marker'
+            (Read-OpenPathRuntimeDependencyOverlay | ConvertTo-Json -Depth 5) | Should -Not -Match 'forged.type.marker'
+        }
+
+        It 'Accepts the browser request type <Type>' -ForEach @(
+            @{ Type = 'xmlhttprequest' }
+            @{ Type = 'sub_frame' }
+            @{ Type = 'csp_report' }
+            @{ Type = 'object_subrequest' }
+            @{ Type = ' Script ' }
+            @{ Type = ('a' * 32) }
+        ) {
+            $null = New-TestQueueFile -Name 'good.json' -Content $script:validQueueJson.Replace('"script"', ('"' + $Type + '"'))
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 1
+            $result.Rejected | Should -Be 0
+        }
     }
 
     Context 'Audit trail' {

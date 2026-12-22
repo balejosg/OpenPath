@@ -296,7 +296,9 @@ function Test-OpenPathRuntimeDependencyCandidate {
     $dependencyHost = Normalize-OpenPathRuntimeDependencyHost -Value $Message.dependencyHost
     $requestType = if ($Message.requestType -is [string]) { ([string]$Message.requestType).Trim().ToLowerInvariant() } else { '' }
 
-    if (-not $anchorHost -or -not $dependencyHost -or -not $requestType) {
+    # The type reaches the agent log and the queue is student-writable: no line breaks.
+    $validRequestType = [regex]::IsMatch($requestType, '\A[a-z0-9_]{1,32}\z', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    if (-not $anchorHost -or -not $dependencyHost -or -not $validRequestType) {
         return @{
             Valid = $false
             Result = @{ success = $false; action = $script:OpenPathRuntimeDependencyActionAllowLocal; error = 'Invalid runtime dependency payload' }
