@@ -291,6 +291,15 @@ function Copy-OpenPathInstallerRuntime {
         throw 'Offline installs require the prebuilt Rust native host (native-host\prebuilt\OpenPath-NativeHost.exe missing)'
     }
 
+    # The openpathd binary the engine step installs from, and the metadata that names it.
+    foreach ($agentFile in 'openpathd.exe', 'openpathd.prebuilt.json') {
+        $agentSource = Join-Path $ScriptDir "agent\prebuilt\$agentFile"
+        if (-not (Test-Path -LiteralPath $agentSource -PathType Leaf)) { continue }
+        $agentTargetDir = Join-Path $OpenPathRoot 'agent\prebuilt'
+        New-Item -ItemType Directory -Path $agentTargetDir -Force | Out-Null
+        Copy-Item -LiteralPath $agentSource -Destination (Join-Path $agentTargetDir $agentFile) -Force -ErrorAction Stop
+    }
+
     # Classroom tray source: staged in its canonical install-root directory
     # after the native host; the build step compiles it from here.
     $traySourceDir = Join-Path $ScriptDir 'tray'

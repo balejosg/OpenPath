@@ -324,6 +324,22 @@ function Reset-OpenPathDnsLoopbackResolverAddresses {
     return [int[]]@($resetIndexes)
 }
 
+function Test-OpenPathDnsLoopbackResolverPresent {
+    <#
+    .SYNOPSIS
+    True when an adapter still has a loopback resolver, which only a running local engine answers.
+    #>
+    if (-not (Get-Command -Name Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) { return $false }
+
+    foreach ($dnsEntry in @(Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
+        if ($null -eq $dnsEntry) { continue }
+        foreach ($address in @($dnsEntry.ServerAddresses)) {
+            if ($address -and (Test-OpenPathDnsLoopbackAddress -Address $address)) { return $true }
+        }
+    }
+    return $false
+}
+
 function Reset-OpenPathDnsUpAdapters {
     <#
     .SYNOPSIS

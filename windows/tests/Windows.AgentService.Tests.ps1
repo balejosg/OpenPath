@@ -445,6 +445,15 @@ Describe "DNS engine layer" {
             Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 1 -Exactly
         }
 
+        It "Stops Acrylic through Stop-AcrylicService" {
+            Mock Stop-AcrylicService { $true } -ModuleName DNS
+
+            Stop-OpenPathDnsEngine | Should -BeTrue
+            Stop-OpenPathDnsEngine -WhatIf | Should -BeFalse
+
+            Should -Invoke Stop-AcrylicService -ModuleName DNS -Times 1 -Exactly
+        }
+
         It "Changes nothing with -WhatIf" {
             Mock Get-AcrylicPath { $global:agentServiceTestRoot } -ModuleName DNS
             Mock Invoke-OpenPathPolicyStateLocked { $true } -ModuleName DNS
@@ -532,6 +541,16 @@ Describe "DNS engine layer" {
             Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
         }
 
+        It "Stops the openpathd service without waiting on it and leaves Acrylic alone" {
+            Mock Stop-AcrylicService { $true } -ModuleName DNS
+
+            Stop-OpenPathDnsEngine | Should -BeTrue
+
+            $global:agentServiceTestStatus | Should -Be 'Stopped'
+            Should -Invoke Stop-Service -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenPathAgentSvc' -and $NoWait }
+            Should -Invoke Stop-AcrylicService -ModuleName DNS -Times 0 -Exactly
+        }
+
         It "Returns false when the service is not registered" {
             Mock Get-Service { } -ModuleName DNS
 
@@ -612,9 +631,10 @@ Describe "DNS engine layer" {
             Set-TestEngine -Engine $Engine -Phase 'switching'
             $global:agentServiceTestStatus = 'Stopped'
             Mock Start-AcrylicService { $true } -ModuleName DNS
+            Mock Stop-AcrylicService { $true } -ModuleName DNS
             Mock Set-AcrylicServiceAutoStart { $true } -ModuleName DNS
 
-            foreach ($operation in @('Restart-OpenPathDnsEngine', 'Start-OpenPathDnsEngine', 'Set-OpenPathDnsEngineAutoStart')) {
+            foreach ($operation in @('Restart-OpenPathDnsEngine', 'Start-OpenPathDnsEngine', 'Stop-OpenPathDnsEngine', 'Set-OpenPathDnsEngineAutoStart')) {
                 $global:agentServiceTestLogs = @()
                 & $operation | Should -BeFalse
                 $global:agentServiceTestLogs.Count | Should -Be 1
@@ -626,6 +646,7 @@ Describe "DNS engine layer" {
             Should -Invoke Set-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Start-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-AcrylicService -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 0 -Exactly
         }
     }

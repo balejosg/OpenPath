@@ -66,7 +66,7 @@ function Show-OpenPathHelp {
     Write-Host '  self-update      Update Windows agent software from server'
     Write-Host '  enroll           Register machine in classroom mode'
     Write-Host '  rotate-token     Rotate tokenized whitelist URL'
-    Write-Host '  restart          Restart Acrylic + trigger update'
+    Write-Host '  restart          Restart the DNS engine + trigger update'
     Write-Host '  egress-report [hours]  Blocked student connections under the egress floor (default 24h)'
     Write-Host '  help             Show this help'
     Write-Host ''
@@ -162,8 +162,10 @@ function Show-OpenPathStatus {
         }
     }
 
-    $acrylicService = Get-Service -DisplayName '*Acrylic*' -ErrorAction SilentlyContinue | Select-Object -First 1
-    $acrylicState = if ($acrylicService) { [string]$acrylicService.Status } else { 'NotInstalled' }
+    $engine = Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot
+    $engineName = if ($engine.ActiveEngine -eq 'openpathd') { 'openpathd' } else { 'Acrylic' }
+    $engineService = Get-OpenPathDnsEngineService
+    $engineServiceState = if ($engineService) { [string]$engineService.Status } else { 'NotInstalled' }
 
     $dnsResolving = $false
     $sinkholeWorking = $false
@@ -263,7 +265,7 @@ function Show-OpenPathStatus {
         -StaleFailsafeStatePath $staleStatePath
     $healthFindings = Get-OpenPathEndpointHealthFindings `
         -PolicyState $modeState `
-        -AcrylicServiceRunning:($acrylicState -eq 'Running') `
+        -AcrylicServiceRunning:($engineServiceState -eq 'Running') `
         -DnsResolutionHealthy:$dnsResolving `
         -DnsSinkholeHealthy:$sinkholeWorking `
         -FirewallActive:$firewallActive `
@@ -284,7 +286,14 @@ function Show-OpenPathStatus {
     Write-Host '  OpenPath Windows Status' -ForegroundColor Cyan
     Write-Host '==========================================' -ForegroundColor Cyan
     Write-Host "Overall: $overallStatus"
-    Write-Host "Acrylic service: $acrylicState"
+    Write-Host "DNS engine: $engineName"
+    Write-Host "DNS engine service: $engineServiceState"
+    if ($engine.Phase -eq 'switching') {
+        Write-Host 'DNS engine switch: in progress'
+    }
+    if ($engine.LastFailure) {
+        Write-Host "Last failed engine switch: $($engine.LastFailure.reason) at $($engine.LastFailure.at)"
+    }
     Write-Host "DNS resolving: $dnsResolving"
     Write-Host "Sinkhole active: $sinkholeWorking"
     Write-Host "Firewall active: $firewallActive"
@@ -418,7 +427,9 @@ try {
             Invoke-OpenPathScript -ScriptPath "$openPathRoot\Rotate-Token.ps1" -ScriptArguments $Arguments
         }
         'restart' {
-            Restart-AcrylicService | Out-Null
+            if (-not (Restart-OpenPathDnsEngine)) {
+                Write-Host 'WARNING: Could not restart the DNS engine' -ForegroundColor Yellow
+            }
             Start-OpenPathTask -TaskType SSE | Out-Null
             Invoke-OpenPathScript -ScriptPath "$scriptsPath\Update-OpenPath.ps1"
         }
@@ -526,9 +537,8 @@ try {
                 Write-Host 'WARNING: Could not re-enable firewall rules' -ForegroundColor Yellow
             }
 
-            $enabledAcrylic = Start-AcrylicService
-            if (-not $enabledAcrylic) {
-                Write-Host 'WARNING: Could not start Acrylic DNS service' -ForegroundColor Yellow
+            if (-not (Start-OpenPathDnsEngine)) {
+                Write-Host 'WARNING: Could not start the DNS engine' -ForegroundColor Yellow
             }
 
             Invoke-OpenPathScript -ScriptPath "$scriptsPath\Update-OpenPath.ps1"
@@ -549,12 +559,14 @@ try {
                 Write-Host 'WARNING: Could not disable firewall rules' -ForegroundColor Yellow
             }
 
-            $stoppedAcrylic = Stop-AcrylicService
-            if (-not $stoppedAcrylic) {
-                Write-Host 'WARNING: Could not stop Acrylic DNS service' -ForegroundColor Yellow
-            }
-
+            # The adapters go back first: an engine is not stopped while one still points at it.
             Restore-OriginalDNS | Out-Null
+            if (Test-OpenPathDnsLoopbackResolverPresent) {
+                Write-Host 'WARNING: An adapter still points at 127.0.0.1; the DNS engine was left running' -ForegroundColor Yellow
+            }
+            elseif (-not (Stop-OpenPathDnsEngine)) {
+                Write-Host 'WARNING: Could not stop the DNS engine' -ForegroundColor Yellow
+            }
 
             Write-Host 'OpenPath enforcement suspended' -ForegroundColor Green
         }

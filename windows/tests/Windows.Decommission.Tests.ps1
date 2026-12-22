@@ -58,6 +58,16 @@ $ErrorActionPreference = 'Stop'
 $global:Cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 $global:E = [System.Collections.Generic.List[string]]::new()
 $global:AppLockerRules = [int]$global:Cfg.appLockerRules
+# Services with state (name -> status, start type) when a test sets them.
+$global:Services = @{}
+if ($global:Cfg.services) {
+    foreach ($property in $global:Cfg.services.PSObject.Properties) {
+        $global:Services[$property.Name] = @{ status = [string]$property.Value.status; startType = [string]$property.Value.startType }
+    }
+    function global:Get-Process { }
+    function global:Stop-Process { }
+    function global:Wait-Process { }
+}
 $global:GroupPresent = [bool]$global:Cfg.groupPresent
 
 # Keep the child away from the real machine wherever the environment allows it.
@@ -122,16 +132,51 @@ function global:Get-CimInstance { @() }
 # Acrylic is only reported for the -DisplayName lookup, never for the -Name lookup that
 # precedes `sc.exe delete`, so a test can never reach the real sc.exe.
 function global:Get-Service {
-    if ($global:Cfg.acrylic -and ([string[]]@($args | ForEach-Object { [string]$_ }) -contains '-DisplayName')) {
+    $byDisplayName = ([string[]]@($args | ForEach-Object { [string]$_ }) -contains '-DisplayName')
+    if ($global:Cfg.services) {
+        $key = [string](Get-StubArgument -Arguments $args -Name '-Name')
+        if ($byDisplayName) { $key = [string](@($global:Services.Keys | Where-Object { $_ -like 'Acrylic*' })[0]) }
+        if ($key -and $global:Services.ContainsKey($key)) {
+            [pscustomobject]@{ Name = $key; Status = $global:Services[$key].status; StartType = $global:Services[$key].startType }
+        }
+        return
+    }
+    if ($global:Cfg.acrylic -and $byDisplayName) {
         [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = [string]$global:Cfg.acrylicStatus }
     }
 }
-function global:Stop-Service { $global:E.Add('service-stop') }
-function global:Start-Service { $global:E.Add('service-start') }
+function global:Stop-Service {
+    $global:E.Add('service-stop')
+    $name = [string](Get-StubArgument -Arguments $args -Name '-Name')
+    if ($global:Services.ContainsKey($name)) {
+        $global:Services[$name].status = 'Stopped'
+        $global:E.Add("stopped:$name")
+    }
+}
+function global:Start-Service {
+    $global:E.Add('service-start')
+    $name = [string](Get-StubArgument -Arguments $args -Name '-Name')
+    if ($name -in @($global:Cfg.unstartableServices)) { throw "$name did not start" }
+    if ($global:Services.ContainsKey($name)) {
+        # Windows refuses to start a disabled service.
+        if ($global:Services[$name].startType -eq 'Disabled') { return }
+        $global:Services[$name].status = 'Running'
+        $global:E.Add("started:$name")
+    }
+}
+function global:Set-Service {
+    $name = [string](Get-StubArgument -Arguments $args -Name '-Name')
+    if ($global:Services.ContainsKey($name)) { $global:Services[$name].startType = [string](Get-StubArgument -Arguments $args -Name '-StartupType') }
+}
 # Never let the uninstaller reach the host sc.exe (or fail where it is absent).
 function global:sc.exe {
     param([Parameter(ValueFromRemainingArguments = $true)]$Arguments)
     $global:LASTEXITCODE = 0
+    if ($global:Cfg.services -and [string]$Arguments[0] -eq 'delete') {
+        $name = [string]$Arguments[1]
+        $global:E.Add("sc-delete:$name rootPresent=$(Test-Path -LiteralPath ([string]$global:Cfg.root))")
+        if ($name -in @($global:Cfg.undeletableServices)) { $global:LASTEXITCODE = 5 } else { $global:Services.Remove($name) }
+    }
 }
 function global:Start-Process {
     if ($global:Cfg.startProcessFails) { throw 'simulated Start-Process failure' }
@@ -227,6 +272,10 @@ catch {
     $global:E.Add('threw:' + $_.Exception.Message)
     $code = 99
 }
+foreach ($name in @($global:Services.Keys)) {
+    $global:E.Add("final:${name}:$($global:Services[$name].status)")
+    $global:E.Add("start-type:${name}:$($global:Services[$name].startType)")
+}
 Set-Content -LiteralPath ([string]$global:Cfg.events) -Value @($global:E) -Encoding UTF8
 exit $code
 '@
@@ -241,6 +290,7 @@ exit $code
 function Restore-OpenPathProtectedMode {
     [CmdletBinding()] param([object]$Config, [switch]$SkipAcrylicRestart, [switch]$PassThru)
     $global:E.Add('protected-mode-restore:' + [string]$Config.apiUrl)
+    if (Get-Command -Name Start-OpenPathDnsEngine -ErrorAction SilentlyContinue) { $null = Start-OpenPathDnsEngine }
     $ok = -not $global:Cfg.protectedModeFails
     return [pscustomobject]@{ Executed = $true; Restarted = $ok; Flushed = $ok; FirewallConfigured = $ok }
 }
@@ -326,6 +376,40 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl, Remove-OpenPath
                 Set-Content -LiteralPath (Join-Path $sandbox 'request.json') -Value '{}' -Encoding ASCII
             }
             return [pscustomobject]@{ Sandbox = $sandbox; Runner = $runner; Root = $root; Uninstaller = (Join-Path $runner 'Uninstall-OpenPath.ps1') }
+        }
+
+        # A machine with the engine record, openpathd and/or Acrylic services, and a DNS
+        # module that reads that record with the real leaf.
+        function script:New-EngineSandbox {
+            param([string]$Engine = 'openpathd', [string]$Phase = 'stable')
+            $sb = New-UninstallSandbox -ApiUrl 'https://10.0.0.9'
+            Set-Content -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'dns-engine.json') -Value ('{"activeEngine":"' + $Engine + '","phase":"' + $Phase + '"}') -Encoding ASCII
+            $agentLeaf = Join-Path $script:InternalLibPath 'DNS.AgentService.ps1'
+            $body = ". '$agentLeaf'`n" + @'
+function Get-AcrylicPath { if ($global:Cfg.noAcrylicPath) { return $null } return 'C:\Acrylic' }
+function Start-AcrylicService {
+    $global:E.Add('acrylic-start')
+    Start-Service -Name 'AcrylicDNSProxySvc'
+    return $true
+}
+function Start-OpenPathDnsEngine {
+    $global:E.Add('engine-start')
+    if ((Get-OpenPathDnsEngineState -OpenPathRoot ([string]$global:Cfg.root)).ActiveEngine -ne 'openpathd') { return (Start-AcrylicService) }
+    Start-Service -Name 'OpenPathAgentSvc'
+    return $true
+}
+function Invoke-OpenPathDnsEngineRecovery {
+    [CmdletBinding()] param($Config, [string]$OpenPathRoot)
+    $global:E.Add('engine-recovery')
+    if ($global:Cfg.recoveryFails) { return }
+    $record = Join-Path (Join-Path $OpenPathRoot 'data') 'dns-engine.json'
+    $engine = (Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot).ActiveEngine
+    Set-Content -LiteralPath $record -Value ('{"activeEngine":"' + $engine + '","phase":"stable"}') -Encoding ASCII
+}
+Export-ModuleMember -Function Get-OpenPathDnsEngineState, Get-AcrylicPath, Start-AcrylicService, Start-OpenPathDnsEngine, Invoke-OpenPathDnsEngineRecovery
+'@
+            Set-Content -LiteralPath (Join-Path (Join-Path $sb.Runner 'lib') 'DNS.psm1') -Value $body -Encoding UTF8
+            return $sb
         }
 
         function script:Set-SandboxUpdateLockBehavior {
@@ -652,6 +736,142 @@ function Enter-OpenPathEndpointLock {
                 if ($Last) { return $indexes[-1] }
                 return $indexes[0]
             }
+        }
+
+        It "gives openpathd back, not Acrylic, when the network check fails (<Case>)" -ForEach @(
+            @{ Case = 'stable'; Phase = 'stable' },
+            @{ Case = 'interrupted switch'; Phase = 'switching' }
+        ) -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox -Phase $Phase
+            $config = @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; dnsAnswers = @(); services = @{
+                    OpenPathAgentSvc   = @{ status = 'Running'; startType = 'Automatic' }
+                    AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.Output | Should -Match 'UNINSTALL ROLLED BACK'
+            $run.Events | Should -Contain 'stopped:OpenPathAgentSvc'
+            $run.Events | Should -Contain 'final:OpenPathAgentSvc:Running'
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Stopped'
+            $run.Events | Should -Not -Contain 'acrylic-start'
+            @($run.Events | Where-Object { $_ -like 'sc-delete:*' }).Count | Should -Be 0
+            if ($Phase -eq 'switching') {
+                (Get-EventIndex -Events $run.Events -Pattern 'engine-recovery') | Should -BeLessThan (Get-EventIndex -Events $run.Events -Pattern 'protected-mode-restore:*')
+            }
+            else {
+                $run.Events | Should -Not -Contain 'engine-recovery'
+            }
+        }
+
+        It "forces the open network when the interrupted switch cannot be undone" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox -Phase 'switching'
+            $config = @{ tasks = $script:AgentTasks; firewallRules = $script:FirewallRules; dnsAnswers = @(); recoveryFails = $true; services = @{
+                    OpenPathAgentSvc   = @{ status = 'Running'; startType = 'Automatic' }
+                    AcrylicDNSProxySvc = @{ status = 'Running'; startType = 'Automatic' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Output | Should -Match 'interrupted DNS engine switch'
+            $run.Events | Should -Contain 'final:OpenPathAgentSvc:Stopped'
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Stopped'
+            $run.Events | Should -Not -Contain 'protected-mode-restore:https://10.0.0.9'
+            Test-Path -LiteralPath $sb.Root | Should -BeTrue
+        }
+
+        It "removes both DNS services before the folder (<Case>)" -ForEach @(
+            @{ Case = 'openpathd active'; Services = @{ OpenPathAgentSvc = @{ status = 'Running'; startType = 'Automatic' }; AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } },
+            @{ Case = 'no Acrylic installed'; Services = @{ OpenPathAgentSvc = @{ status = 'Running'; startType = 'Automatic' } } }
+        ) -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config @{ services = $Services } -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'sc-delete:OpenPathAgentSvc rootPresent=True'
+            @($run.Events | Where-Object { $_ -like 'final:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
+        }
+
+        It "keeps the folder and the record when openpathd cannot be deleted" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ undeletableServices = @('OpenPathAgentSvc'); services = @{ OpenPathAgentSvc = @{ status = 'Running'; startType = 'Automatic' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Output | Should -Match 'UNINSTALL INCOMPLETE'
+            $run.Output | Should -Match 'openpathd service could not be deleted'
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'dns-engine.json') | Should -BeTrue
+        }
+
+        It "keeps openpathd <Before> and serving when the adapters cannot be restored" -ForEach @(
+            @{ Before = 'running'; Status = 'Running' },
+            @{ Before = 'stopped'; Status = 'Stopped' }
+        ) -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ dnsFail = $true; services = @{
+                    OpenPathAgentSvc   = @{ status = $Status; startType = 'Automatic' }
+                    AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Output | Should -Match 'openpathd kept running'
+            $run.Output | Should -Match 'openpathd kept installed'
+            $run.Events | Should -Contain 'final:OpenPathAgentSvc:Running'
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Stopped'
+            @($run.Events | Where-Object { $_ -like 'sc-delete:*' }).Count | Should -Be 0
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'dns-engine.json') | Should -BeTrue
+        }
+
+        It "starts Acrylic when openpathd cannot start and an adapter may still need it" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ dnsFail = $true; unstartableServices = @('OpenPathAgentSvc'); services = @{
+                    OpenPathAgentSvc   = @{ status = 'Stopped'; startType = 'Automatic' }
+                    AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Running'
+            $run.Output | Should -Match 'Acrylic kept running'
+        }
+
+        It "drops the engine record once openpathd is gone, even if the folder stays" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ appLockerRules = 2; appLockerRemovalFails = $true; services = @{ OpenPathAgentSvc = @{ status = 'Running'; startType = 'Automatic' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Events | Should -Contain 'sc-delete:OpenPathAgentSvc rootPresent=True'
+            Test-Path -LiteralPath $sb.Root | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path (Join-Path $sb.Root 'data') 'dns-engine.json') | Should -BeFalse
+        }
+
+        It "starts Acrylic, even when disabled, if the recorded openpathd has no service" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ dnsFail = $true; services = @{ AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ Decommission = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Running'
+        }
+
+        It "-KeepAcrylic keeps Acrylic and still removes openpathd" -Skip:$script:SkipEndToEnd {
+            $sb = New-EngineSandbox
+            $config = @{ services = @{
+                    OpenPathAgentSvc   = @{ status = 'Running'; startType = 'Automatic' }
+                    AcrylicDNSProxySvc = @{ status = 'Stopped'; startType = 'Disabled' } } }
+
+            $run = Invoke-Harness -Target $sb.Uninstaller -Arguments @{ KeepAcrylic = $true } -Config $config -Sandbox $sb.Sandbox -Root $sb.Root
+
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Events | Should -Contain 'sc-delete:OpenPathAgentSvc rootPresent=True'
+            $run.Events | Should -Contain 'final:AcrylicDNSProxySvc:Stopped'
+            $run.Events | Should -Contain 'start-type:AcrylicDNSProxySvc:Automatic'
+            Test-Path -LiteralPath $sb.Root | Should -BeFalse
         }
 
         It "agent tasks are disabled, not unregistered, before the firewall and DNS teardown" -Skip:$script:SkipEndToEnd {

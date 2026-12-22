@@ -382,7 +382,8 @@ A healthy `.\OpenPath.ps1 status` output shows:
 
 ```
 Overall: HEALTHY
-Acrylic service: Running
+DNS engine: Acrylic
+DNS engine service: Running
 DNS resolving: True
 Sinkhole active: True
 Firewall active: True

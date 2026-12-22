@@ -424,6 +424,184 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl
         }
     }
 
+    Context "DNS service removal" {
+        BeforeAll {
+            # Stubs with every parameter the leaf passes: on Linux these cmdlets do not exist.
+            if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
+                function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
+            }
+            if (-not (Get-Command -Name Stop-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
+                function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
+            }
+            # Replaces the narrower stub another context may have left behind.
+            $script:createdServiceCimStub = -not (Get-Command -Name Get-CimInstance -CommandType Cmdlet -ErrorAction SilentlyContinue)
+            if ($script:createdServiceCimStub) {
+                function global:Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Filter) }
+            }
+        }
+
+        AfterAll {
+            if ($script:createdServiceCimStub) {
+                Remove-Item -Path 'Function:\global:Get-CimInstance' -ErrorAction SilentlyContinue
+            }
+        }
+
+        BeforeEach {
+            $script:events = [System.Collections.Generic.List[string]]::new()
+            # A machine: registered services (name -> status, pid) and live processes (pid -> name).
+            $script:services = @{ 'OpenPathAgentSvc' = @{ Status = 'Running'; ProcessId = 4242 } }
+            $script:live = @{ 4242 = 'openpathd' }
+            $script:stopHangs = $false
+            $script:killFails = $false
+            $script:scExit = 0
+
+            Mock Get-Service {
+                if ($script:services.ContainsKey($Name)) {
+                    [pscustomobject]@{ Name = $Name; Status = $script:services[$Name].Status }
+                }
+            }
+            Mock Stop-Service {
+                $script:events.Add("stop:$Name nowait=$([bool]$NoWait)")
+                if ($script:services.ContainsKey($Name) -and -not $script:stopHangs) {
+                    $script:services[$Name].Status = 'Stopped'
+                    $script:live.Remove($script:services[$Name].ProcessId)
+                }
+            }
+            Mock Get-CimInstance {
+                if ([string]$Filter -match "Name = '(.+)'") {
+                    $serviceName = $Matches[1]
+                    if ($script:services.ContainsKey($serviceName)) {
+                        $row = $script:services[$serviceName]
+                        [pscustomobject]@{
+                            Name      = $serviceName
+                            ProcessId = $(if ($row.Status -eq 'Stopped') { 0 } else { $row.ProcessId })
+                        }
+                    }
+                }
+            }
+            Mock Invoke-OpenPathScDelete {
+                $script:events.Add("delete:$ServiceName")
+                if ($script:scExit -eq 0) { $script:services.Remove($ServiceName) }
+                [pscustomobject]@{ ExitCode = $script:scExit; Output = 'sc said so' }
+            }
+            Mock Get-Process {
+                $wanted = @()
+                if ($Id) { $wanted = @($Id | Where-Object { $script:live.ContainsKey([int]$_) }) }
+                elseif ($Name) { $wanted = @($script:live.Keys | Where-Object { $script:live[$_] -in $Name }) }
+                foreach ($processId in $wanted) {
+                    [pscustomobject]@{ Id = [int]$processId; ProcessName = $script:live[[int]$processId] }
+                }
+            }
+            Mock Stop-Process {
+                foreach ($processId in $Id) {
+                    $script:events.Add("kill:$processId")
+                    if (-not $script:killFails) { $script:live.Remove([int]$processId) }
+                }
+            }
+            Mock Wait-Process { }
+            Mock Start-Sleep { }
+        }
+
+        It "Stops and deletes the openpathd service and leaves no process behind" {
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeTrue
+            $script:services.ContainsKey('OpenPathAgentSvc') | Should -BeFalse
+            $script:live.Count | Should -Be 0
+            @($script:events) | Should -Be @('stop:OpenPathAgentSvc nowait=True', 'delete:OpenPathAgentSvc')
+        }
+
+        It "Deletes a service that does not stop before ending its process" {
+            $script:stopHangs = $true
+
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeTrue
+            $script:live.Count | Should -Be 0
+            # The service manager would restart a killed service that is still registered.
+            @($script:events) | Should -Be @('stop:OpenPathAgentSvc nowait=True', 'delete:OpenPathAgentSvc', 'kill:4242')
+        }
+
+        It "Treats a service that is already gone or marked for deletion (<ExitCode>) as removed" -ForEach @(
+            @{ ExitCode = 1060 }, @{ ExitCode = 1072 }
+        ) {
+            $script:scExit = $ExitCode
+
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeTrue
+            $script:live.Count | Should -Be 0
+        }
+
+        It "Fails when the service cannot be deleted" {
+            $script:scExit = 5
+
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeFalse
+            $result.ExitCode | Should -Be 5
+            $result.Detail | Should -Match 'sc said so'
+        }
+
+        It "Fails when the process outlives the deletion" {
+            $script:stopHangs = $true
+            $script:killFails = $true
+
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeFalse
+            $result.Detail | Should -Match '4242'
+        }
+
+        It "Succeeds without touching anything when the service is not registered" {
+            $script:services = @{}
+
+            $result = Remove-OpenPathAgentService
+
+            $result.Success | Should -BeTrue
+            $script:events.Count | Should -Be 0
+            $script:live.ContainsKey(4242) | Should -BeTrue -Because 'the rooted-process stop owns stray processes'
+        }
+
+        It "Reports a service that does not stop within the bound" {
+            $script:stopHangs = $true
+
+            Stop-OpenPathServiceBounded -ServiceName 'OpenPathAgentSvc' -TimeoutSeconds 2 | Should -BeFalse
+            Should -Invoke Start-Sleep -Times 8 -Exactly
+        }
+
+        It "Leaves the registered openpathd process alone and ends any other one" {
+            $script:live = @{ 4242 = 'openpathd'; 5555 = 'openpathd' }
+            Mock Get-Process {
+                foreach ($processId in @($script:live.Keys)) {
+                    [pscustomobject]@{ Id = [int]$processId; ProcessName = 'openpathd'; Path = 'C:\OpenPath\bin\openpathd.exe' }
+                }
+            }
+
+            $result = Stop-OpenPathRootedProcesses -OpenPathRoot 'C:\OpenPath'
+
+            @($result.StoppedIds) | Should -Be @(5555)
+            $result.StillRunning | Should -BeFalse
+            $script:live.ContainsKey(4242) | Should -BeTrue
+        }
+    }
+
+    Context "DNS engine record" {
+        It "Removes the engine record and the openpathd state, and nothing else" {
+            $root = Join-Path $TestDrive ('engine-record-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+            foreach ($name in 'dns-engine.json', 'openpathd-state.json', 'config.json') {
+                Set-Content -LiteralPath (Join-Path (Join-Path $root 'data') $name) -Value '{}' -Encoding ASCII
+            }
+
+            Remove-OpenPathDnsEngineRecord -OpenPathRoot $root
+
+            Test-Path -LiteralPath (Join-Path $root 'data\dns-engine.json') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $root 'data\openpathd-state.json') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $root 'data\config.json') | Should -BeTrue
+        }
+    }
+
     Context "Artifacts leaf" {
         It "Removes one or more valve blocks while preserving Latin-1 bytes, CRLF and user lines" {
             $encoding = [System.Text.Encoding]::GetEncoding(28591)

@@ -134,7 +134,7 @@ function Copy-OpenPathInstallerSourceForReinstall {
     $snapshotRoot = Join-Path ([System.IO.Path]::GetTempPath()) "openpath-reinstall-source-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $snapshotRoot -Force | Out-Null
 
-    foreach ($directoryName in @('lib', 'scripts', 'native-host', 'tray', 'browser-extension', 'runtime')) {
+    foreach ($directoryName in @('lib', 'scripts', 'native-host', 'tray', 'browser-extension', 'runtime', 'agent')) {
         $sourceDirectory = Join-Path $ScriptDir $directoryName
         if (Test-Path $sourceDirectory) {
             Copy-Item $sourceDirectory -Destination $snapshotRoot -Recurse -Force -ErrorAction Stop
@@ -330,13 +330,60 @@ function Stop-OpenPathInstallerAcrylicService {
     if (-not (Get-Command -Name Stop-Service -ErrorAction SilentlyContinue)) { return }
 
     $acrylicService = Get-Service -DisplayName '*Acrylic*' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($acrylicService) {
-        Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
+    if ($acrylicService -and -not (Stop-OpenPathServiceBounded -ServiceName $acrylicService.Name)) {
+        if (Get-Command -Name Write-InstallerWarning -ErrorAction SilentlyContinue) {
+            Write-InstallerWarning '  Acrylic did not stop in time'
+        }
     }
 
     if (-not $KeepAcrylic) {
         Write-InstallerWarning '  Acrylic removal is intentionally not performed by reinstall cleanup'
     }
+}
+
+function Remove-OpenPathInstallerAgentService {
+    <#
+    .SYNOPSIS
+        Removes the openpathd service; throws when it stays registered or running
+    #>
+    $removal = Remove-OpenPathAgentService
+    if (-not $removal.Success) {
+        throw "The OpenPath DNS service (OpenPathAgentSvc) could not be removed: $($removal.Detail). Restart the computer and run the installer again."
+    }
+}
+
+function Start-OpenPathInstallerDnsEngine {
+    <#
+    .SYNOPSIS
+        Starts one DNS engine service when neither runs, preferring the one set to
+        start at boot; throws when none starts
+    #>
+    if (-not (Get-Command -Name Get-Service -ErrorAction SilentlyContinue)) { return }
+
+    $engines = @(
+        @(Get-Service -DisplayName '*Acrylic*' -ErrorAction SilentlyContinue | Select-Object -First 1) +
+        @(Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue) |
+            Where-Object { $_ }
+    )
+    if (@($engines | Where-Object { [string]$_.Status -eq 'Running' }).Count -gt 0) { return }
+
+    $startFailure = $null
+    $ordered = @($engines | Where-Object { [string]$_.StartType -eq 'Automatic' }) +
+    @($engines | Where-Object { [string]$_.StartType -ne 'Automatic' })
+    foreach ($engine in $ordered) {
+        try {
+            # A machine that switched engines has Acrylic disabled.
+            if ([string]$engine.StartType -eq 'Disabled') {
+                Set-Service -Name $engine.Name -StartupType Automatic -ErrorAction Stop
+            }
+            Start-Service -Name $engine.Name -ErrorAction Stop
+            return
+        }
+        catch {
+            $startFailure = $_
+        }
+    }
+    if ($startFailure) { throw $startFailure }
 }
 
 function Remove-OpenPathInstallerDnsFailureArtifacts {
@@ -492,11 +539,24 @@ function Invoke-OpenPathInstallerExistingInstallCleanup {
 
     Stop-OpenPathInstallerScheduledTasks
     Restore-OpenPathInstallerDnsSettings
+    # An adapter still on 127.0.0.1 needs the engine that answers there. openpathd lives in
+    # the folder about to be emptied, so then nothing more can be removed.
+    $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent
+    if ($adaptersStillLocal -and (Get-Command -Name Get-Service -ErrorAction SilentlyContinue) -and
+        (Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue)) {
+        throw 'A network adapter still points at 127.0.0.1 after the DNS restore, so openpathd was left running. Set the adapter to the DNS of its network and run the installer again.'
+    }
     Remove-OpenPathInstallerFirewallRules
     Remove-OpenPathInstallerAppLockerRules -OpenPathRoot $OpenPathRoot
     Remove-OpenPathInstallerRestrictedGroup
     Invoke-OpenPathInstallerBrowserArtifactsCleanupWithOldModules -OpenPathRoot $OpenPathRoot
-    Stop-OpenPathInstallerAcrylicService -KeepAcrylic:$KeepAcrylic
+    if ($adaptersStillLocal) {
+        Write-InstallerWarning '  A network adapter still points at 127.0.0.1; Acrylic was left running'
+    }
+    else {
+        Stop-OpenPathInstallerAcrylicService -KeepAcrylic:$KeepAcrylic
+    }
+    Remove-OpenPathInstallerAgentService
     Remove-OpenPathInstallerDnsFailureArtifacts -OpenPathRoot $OpenPathRoot
     Remove-OpenPathInstallerInstallRoot -KeepLogs:$KeepLogs -OpenPathRoot $OpenPathRoot
 
@@ -529,7 +589,23 @@ function Invoke-OpenPathInstallRollback {
     try { Remove-OpenPathInstallerAppLockerRules -OpenPathRoot $OpenPathRoot } catch { $rollbackErrors += "applocker: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback AppLocker cleanup failed: $_" } }
     try { Remove-OpenPathInstallerRestrictedGroup } catch { $rollbackErrors += "restrictedGroup: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback restricted group cleanup failed: $_" } }
     try { Remove-OpenPathInstallerBrowserArtifacts } catch { $rollbackErrors += "browserArtifacts: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback browser artifacts cleanup failed: $_" } }
-    try { Stop-OpenPathInstallerAcrylicService -KeepAcrylic } catch { $rollbackErrors += "acrylic: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback Acrylic stop failed: $_" } }
+    # An adapter still on 127.0.0.1 needs a running engine: then neither engine is touched.
+    # Adapters that cannot be read count as still local.
+    $adaptersStillLocal = $true
+    try { $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent } catch { $rollbackErrors += "dns: $_" }
+    if ($adaptersStillLocal) {
+        $rollbackErrors += 'dns: an adapter still points at 127.0.0.1; the DNS engine was left running'
+        if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback left the DNS engine running: an adapter still points at 127.0.0.1' }
+        try { Start-OpenPathInstallerDnsEngine } catch { $rollbackErrors += "agentService: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback could not start the DNS engine: $_" } }
+    }
+    else {
+        try { Stop-OpenPathInstallerAcrylicService -KeepAcrylic } catch { $rollbackErrors += "acrylic: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback Acrylic stop failed: $_" } }
+        # The folder stays, so the engine record must not outlive the service it names.
+        try {
+            Remove-OpenPathInstallerAgentService
+            Remove-OpenPathDnsEngineRecord -OpenPathRoot $OpenPathRoot
+        } catch { $rollbackErrors += "agentService: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback openpathd removal failed: $_" } }
+    }
     try { Remove-OpenPathInstallerDnsFailureArtifacts -OpenPathRoot $OpenPathRoot } catch { $rollbackErrors += "dnsFailureArtifacts: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback DNS failure artifact cleanup failed: $_" } }
     try {
         $configPath = Join-Path $OpenPathRoot 'data\config.json'

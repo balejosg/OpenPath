@@ -164,6 +164,8 @@ Describe "Operational Command Script" {
             function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = (Test-Path $Path); Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
             function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
             function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = 'Running' } }
+            function global:Get-OpenPathDnsEngineState { param([string]$OpenPathRoot) [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable'; LastFailure = $null } }
+            function global:Get-OpenPathDnsEngineService { Get-Service -DisplayName '*Acrylic*' }
             function global:Test-DNSResolution { return $true }
             function global:Test-DNSSinkhole { param($Domain) return $true }
             function global:Test-FirewallActive { return $true }
@@ -199,6 +201,7 @@ Describe "Operational Command Script" {
             finally {
                 Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathDnsEngineState, Function:\Get-OpenPathDnsEngineService -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
@@ -231,6 +234,8 @@ Describe "Operational Command Script" {
             function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = (Test-Path $Path); Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
             function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
             function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = 'Running' } }
+            function global:Get-OpenPathDnsEngineState { param([string]$OpenPathRoot) [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable'; LastFailure = $null } }
+            function global:Get-OpenPathDnsEngineService { Get-Service -DisplayName '*Acrylic*' }
             function global:Test-DNSResolution { return $true }
             function global:Test-DNSSinkhole { param($Domain) return $true }
             function global:Test-FirewallActive { return $true }
@@ -273,6 +278,7 @@ Describe "Operational Command Script" {
             finally {
                 Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-OpenPathDnsEngineState, Function:\Get-OpenPathDnsEngineService -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
                 Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\ConvertTo-OpenPathRedactedValue, Function:\Write-OpenPathLog -ErrorAction SilentlyContinue
@@ -316,6 +322,8 @@ Describe "Operational Command Script" {
             function global:Read-OpenPathStaleFailsafeState { param([string]$Path) [pscustomobject]@{ Active = $false; Readable = $true; EnteredAt = $null; WhitelistAgeHours = $null; ControlDomains = @() } }
             function global:Read-OpenPathDnsFailureModeState { param([string]$OpenPathRoot) return $null }
             function global:Get-Service { param($DisplayName) [pscustomobject]@{ Status = $global:opCliVerdictAcrylic } }
+            function global:Get-OpenPathDnsEngineState { param([string]$OpenPathRoot) [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable'; LastFailure = $null } }
+            function global:Get-OpenPathDnsEngineService { Get-Service -DisplayName '*Acrylic*' }
             function global:Test-DNSResolution { return [bool]$global:opCliVerdictDns }
             function global:Test-DNSSinkhole { param($Domain) return [bool]$global:opCliVerdictSinkhole }
             function global:Test-FirewallActive { return [bool]$global:opCliVerdictFirewall }
@@ -446,6 +454,7 @@ Describe "Operational Command Script" {
         AfterAll {
             Remove-Item Function:\Get-OpenPathConfig, Function:\Get-OpenPathStaleFailsafeStatePath, Function:\Read-OpenPathStaleFailsafeState, Function:\Read-OpenPathDnsFailureModeState -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-Service, Function:\Test-DNSResolution, Function:\Test-DNSSinkhole, Function:\Test-FirewallActive -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-OpenPathDnsEngineState, Function:\Get-OpenPathDnsEngineService -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-OpenPathTaskStatus, Function:\Get-OpenPathWatchdogTaskHealth, Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-OpenPathNonAdminAppControlHealth -ErrorAction SilentlyContinue
             Remove-Item Function:\Get-OpenPathWhitelistSectionsFromFile, Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
@@ -505,7 +514,7 @@ Describe "Operational Command Script" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 "'enable'",
                 'Enable-OpenPathFirewall',
-                'Start-AcrylicService'
+                'Start-OpenPathDnsEngine'
             )
         }
     }
@@ -545,7 +554,7 @@ Describe "Operational Command Script" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 "'disable'",
                 'Disable-OpenPathFirewall',
-                'Stop-AcrylicService',
+                'Stop-OpenPathDnsEngine',
                 'Restore-OriginalDNS'
             )
         }
@@ -580,6 +589,112 @@ Describe "Operational Command Script" {
             foreach ($verb in @('domains', 'check', 'enable', 'disable')) {
                 $content.Contains("'  $verb") | Should -BeTrue -Because "Show-OpenPathHelp must document '$verb'"
             }
+        }
+    }
+
+    Context "Verbs act on the active DNS engine" {
+        BeforeAll {
+            $script:cliPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $script:cliAst = [System.Management.Automation.Language.Parser]::ParseFile($script:cliPath, [ref]$null, [ref]$null)
+
+            # The body of one verb of the dispatcher, without the script around it.
+            function script:Get-OpenPathCliVerb {
+                param([Parameter(Mandatory = $true)][string]$Verb)
+                $switches = $script:cliAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.SwitchStatementAst] }, $true)
+                foreach ($switch in $switches) {
+                    foreach ($clause in $switch.Clauses) {
+                        if ($clause.Item1.Extent.Text -eq "'$Verb'") {
+                            $body = $clause.Item2.Extent.Text
+                            return [scriptblock]::Create($body.Substring(1, $body.Length - 2))
+                        }
+                    }
+                }
+                throw "OpenPath.ps1 has no verb $Verb"
+            }
+        }
+
+        BeforeEach {
+            $script:events = [System.Collections.Generic.List[string]]::new()
+            $script:adaptersLocal = $true
+            $script:restoreClears = $true
+            function Write-Host { param($Object, $ForegroundColor) $script:events.Add("say:$Object") }
+            function Disable-OpenPathFirewall { $true }
+            function Enable-OpenPathFirewall { $true }
+            function Restore-OriginalDNS { $script:events.Add('restore'); if ($script:restoreClears) { $script:adaptersLocal = $false } }
+            function Test-OpenPathDnsLoopbackResolverPresent { $script:adaptersLocal }
+            function Stop-OpenPathDnsEngine { $script:events.Add('stop-engine'); $true }
+            function Start-OpenPathDnsEngine { $script:events.Add('start-engine'); $true }
+            function Restart-OpenPathDnsEngine { $script:events.Add('restart-engine'); $true }
+            function Start-OpenPathTask { param($TaskType) $true }
+            function Invoke-OpenPathScript { param($ScriptPath, $ScriptArguments) }
+            function Get-OpenPathConfig { }
+        }
+
+        It "disable gives the adapters back before it stops the engine" {
+            & (Get-OpenPathCliVerb -Verb 'disable')
+
+            @($script:events | Where-Object { $_ -notlike 'say:*' }) | Should -Be @('restore', 'stop-engine')
+        }
+
+        It "disable leaves the engine running when an adapter still points at 127.0.0.1" {
+            $script:restoreClears = $false
+
+            & (Get-OpenPathCliVerb -Verb 'disable')
+
+            $script:events | Should -Not -Contain 'stop-engine'
+            @($script:events | Where-Object { $_ -like 'say:*127.0.0.1*' }).Count | Should -Be 1
+        }
+
+        It "<Verb> acts on the active engine" -ForEach @(
+            @{ Verb = 'enable'; Expected = 'start-engine' },
+            @{ Verb = 'restart'; Expected = 'restart-engine' }
+        ) {
+            $scriptsPath = 'scripts'
+
+            & (Get-OpenPathCliVerb -Verb $Verb)
+
+            $script:events | Should -Contain $Expected
+        }
+
+        It "status reports the <Engine> engine, its service and the last failed switch" -ForEach @(
+            @{ Engine = 'openpathd'; Label = 'openpathd'; ServiceState = 'Running' },
+            @{ Engine = 'acrylic'; Label = 'Acrylic'; ServiceState = 'Stopped' }
+        ) {
+            $function = $script:cliAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Show-OpenPathStatus' }, $true)
+            . ([scriptblock]::Create($function.Extent.Text))
+
+            $script:statusEngine = $Engine
+            $script:statusService = $ServiceState
+            function Get-OpenPathDnsEngineState {
+                [pscustomobject]@{ ActiveEngine = $script:statusEngine; Phase = 'stable'; LastFailure = [pscustomobject]@{ reason = 'dns-engine-port53'; at = '2026-01-02T03:04:05Z' } }
+            }
+            function Get-OpenPathDnsEngineService { [pscustomobject]@{ Status = $script:statusService } }
+            function Get-OpenPathStaleFailsafeStatePath { param($OpenPathRoot) 'stale.json' }
+            function Read-OpenPathStaleFailsafeState { param($Path) [pscustomobject]@{ Active = $false } }
+            function Read-OpenPathDnsFailureModeState { param($OpenPathRoot) }
+            function Test-DNSResolution { $true }
+            function Test-DNSSinkhole { param($Domain) $true }
+            function Test-FirewallActive { $true }
+            function Get-OpenPathTaskStatus { }
+            function Get-OpenPathWatchdogTaskHealth { param($OpenPathRoot) [pscustomobject]@{ Healthy = $true; ReasonCodes = @() } }
+            function Get-OpenPathAppControlPosture {
+                param($Config, $OpenPathRoot)
+                [pscustomobject]@{ Required = $false; Healthy = $true; ReasonCodes = @(); Observation = $null; Intent = [pscustomobject]@{ Profile = 'none'; ActiveProfileRecorded = $false } }
+            }
+            function Get-OpenPathEndpointModeState { param($OpenPathRoot, $WhitelistSections, [switch]$PortalModeActive, $StaleFailsafeStatePath) [pscustomobject]@{ ReportedStatus = 'HEALTHY' } }
+            function Get-OpenPathEndpointHealthFindings {
+                param($PolicyState, [switch]$AcrylicServiceRunning, [switch]$DnsResolutionHealthy, [switch]$DnsSinkholeHealthy, [switch]$FirewallActive, $WatchdogTaskReasonCodes, $AppControlHealth, $ConfigurationReasonCodes)
+                $script:events.Add("engine-running:$([bool]$AcrylicServiceRunning)")
+                [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() }
+            }
+            function Resolve-OpenPathEndpointHealthStatus { param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, [switch]$PortalModeActive, $CurrentFailCount, $FailCountMode) [pscustomobject]@{ Status = 'HEALTHY' } }
+
+            Show-OpenPathStatus -OpenPathRoot $TestDrive
+
+            $script:events | Should -Contain "say:DNS engine: $Label"
+            $script:events | Should -Contain "say:DNS engine service: $ServiceState"
+            $script:events | Should -Contain 'say:Last failed engine switch: dns-engine-port53 at 2026-01-02T03:04:05Z'
+            $script:events | Should -Contain "engine-running:$($ServiceState -eq 'Running')"
         }
     }
 }

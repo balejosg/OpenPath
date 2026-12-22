@@ -144,10 +144,17 @@ function Initialize-OpenPathInstallerIntegrity {
 }
 
 function Get-OpenPathInstallerChecks {
-    # returns an array of name/status pairs probing acrylic, dns, firewall, and scheduled tasks.
+    # returns an array of name/status pairs probing the active dns engine, dns, firewall,
+    # and scheduled tasks.
     $checks = @()
 
-    if ((Get-Command -Name 'Test-AcrylicInstalled' -ErrorAction SilentlyContinue) -and (Test-AcrylicInstalled)) {
+    if ((Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue) -and
+        (Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+        $service = Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue
+        $status = if ($service -and [string]$service.Status -eq 'Running') { 'OK' } else { 'WARN' }
+        $checks += @{ Name = 'openpathd DNS'; Status = $status }
+    }
+    elseif ((Get-Command -Name 'Test-AcrylicInstalled' -ErrorAction SilentlyContinue) -and (Test-AcrylicInstalled)) {
         $checks += @{ Name = 'Acrylic DNS'; Status = 'OK' }
     }
     else {

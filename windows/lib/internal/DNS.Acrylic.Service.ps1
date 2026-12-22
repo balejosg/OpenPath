@@ -349,6 +349,10 @@ function Ensure-AcrylicService {
         }
 
         if ($Start -and $service.Status -ne 'Running') {
+            # A machine that moved to openpathd keeps Acrylic Disabled; it cannot start like that.
+            if ([string]$service.StartType -eq 'Disabled') {
+                Set-Service -Name $service.Name -StartupType Automatic -ErrorAction Stop
+            }
             Start-Service -Name $service.Name -ErrorAction Stop
             $service = Wait-AcrylicServiceStatus -Name $service.Name -Status 'Running' -TimeoutSeconds $TimeoutSeconds
         }
@@ -630,9 +634,14 @@ function Stop-AcrylicService {
     if (-not $PSCmdlet.ShouldProcess("Acrylic DNS Proxy service", "Stop")) { return $false }
     try {
         $service = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($service -and $service.Status -eq 'Running') {
-            Stop-Service -Name $service.Name -Force
-            Start-Sleep -Seconds 1
+        if ($service -and [string]$service.Status -ne 'Stopped') {
+            # Without -NoWait it waits without limit for a service that stays stopping.
+            Stop-Service -Name $service.Name -Force -NoWait -ErrorAction Stop
+            $service = Wait-AcrylicServiceStatus -Name $service.Name -Status 'Stopped' -TimeoutSeconds 20
+            if ($service -and [string]$service.Status -ne 'Stopped') {
+                Write-OpenPathLog 'Acrylic did not stop in time' -Level WARN
+                return $false
+            }
         }
         return $true
     }

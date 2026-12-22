@@ -645,6 +645,21 @@ function Start-OpenPathDnsEngine {
     return (Start-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)
 }
 
+function Stop-OpenPathDnsEngine {
+    <#
+    .SYNOPSIS
+    Stops the active DNS engine. Returns whether it stopped.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([int]$TimeoutSeconds = 20)
+
+    $engine = Get-OpenPathDnsEngineState
+    if (Test-OpenPathDnsEngineSwitching -EngineState $engine -Operation 'stop') { return $false }
+    if (-not $PSCmdlet.ShouldProcess('DNS engine service', 'Stop')) { return $false }
+    if ($engine.ActiveEngine -ne 'openpathd') { return (Stop-AcrylicService) }
+    return (Stop-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)
+}
+
 function Set-OpenPathDnsEngineAutoStart {
     <#
     .SYNOPSIS

@@ -44,6 +44,7 @@ Export-ModuleMember -Function @(
     'Set-OpenPathRuntimeDependencyOverlayApplied',
     'Set-LocalDNS',
     'Restore-OriginalDNS',
+    'Test-OpenPathDnsLoopbackResolverPresent',
     'Restore-OpenPathCaptivePortalDNS',
     'Update-OpenPathOriginalDnsSnapshotForCurrentNetwork',
     'Restart-AcrylicService',
@@ -98,6 +99,7 @@ Export-ModuleMember -Function @(
     'Restart-OpenPathAgentService',
     'Restart-OpenPathDnsEngine',
     'Start-OpenPathDnsEngine',
+    'Stop-OpenPathDnsEngine',
     'Set-OpenPathDnsEngineAutoStart',
     'Get-OpenPathDnsEngineService',
     'Test-OpenPathDnsControlQuery'

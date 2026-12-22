@@ -51,27 +51,27 @@ describe('T6: CLI surface parity — both platforms expose the canonical verb se
     );
   });
 
-  test('Windows OpenPath.ps1 enable uses Enable-OpenPathFirewall and Start-AcrylicService', () => {
+  test('Windows OpenPath.ps1 enable uses Enable-OpenPathFirewall and Start-OpenPathDnsEngine', () => {
     const openPathPs1 = readText('windows/OpenPath.ps1');
     assert.ok(
       openPathPs1.includes('Enable-OpenPathFirewall'),
       'windows/OpenPath.ps1 enable must call Enable-OpenPathFirewall'
     );
     assert.ok(
-      openPathPs1.includes('Start-AcrylicService'),
-      'windows/OpenPath.ps1 enable must call Start-AcrylicService'
+      openPathPs1.includes('Start-OpenPathDnsEngine'),
+      'windows/OpenPath.ps1 enable must call Start-OpenPathDnsEngine'
     );
   });
 
-  test('Windows OpenPath.ps1 disable uses Disable-OpenPathFirewall and Stop-AcrylicService', () => {
+  test('Windows OpenPath.ps1 disable uses Disable-OpenPathFirewall and Stop-OpenPathDnsEngine', () => {
     const openPathPs1 = readText('windows/OpenPath.ps1');
     assert.ok(
       openPathPs1.includes('Disable-OpenPathFirewall'),
       'windows/OpenPath.ps1 disable must call Disable-OpenPathFirewall'
     );
     assert.ok(
-      openPathPs1.includes('Stop-AcrylicService'),
-      'windows/OpenPath.ps1 disable must call Stop-AcrylicService'
+      openPathPs1.includes('Stop-OpenPathDnsEngine'),
+      'windows/OpenPath.ps1 disable must call Stop-OpenPathDnsEngine'
     );
   });
 

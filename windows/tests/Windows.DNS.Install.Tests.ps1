@@ -93,4 +93,60 @@ Describe "DNS Module - Install Contracts" {
             )
         }
     }
+
+    Context "Acrylic service on a machine that switched engines" {
+        BeforeAll {
+            if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
+                function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
+                function global:Start-Service { [CmdletBinding()] param([string]$Name) }
+                function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
+                function global:Set-Service { [CmdletBinding()] param([string]$Name, $StartupType) }
+                Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force
+            }
+        }
+
+        BeforeEach {
+            $global:acrylicTestService = [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Stopped'; StartType = 'Disabled' }
+            $global:acrylicTestEvents = [System.Collections.Generic.List[string]]::new()
+            Mock Get-AcrylicPath { 'C:\Acrylic' } -ModuleName DNS
+            Mock Get-AcrylicService { $global:acrylicTestService } -ModuleName DNS
+            Mock Get-Service { $global:acrylicTestService } -ModuleName DNS
+            Mock Set-Service {
+                $global:acrylicTestEvents.Add("set:$StartupType")
+                $global:acrylicTestService.StartType = [string]$StartupType
+            } -ModuleName DNS
+            Mock Start-Service {
+                if ($global:acrylicTestService.StartType -eq 'Disabled') { throw 'a disabled service cannot start' }
+                $global:acrylicTestEvents.Add('start')
+                $global:acrylicTestService.Status = 'Running'
+            } -ModuleName DNS
+            Mock Wait-AcrylicServiceStatus { $global:acrylicTestService } -ModuleName DNS
+            Mock Start-Sleep { } -ModuleName DNS
+        }
+
+        AfterAll {
+            Remove-Variable -Name acrylicTestService, acrylicTestEvents -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It "Enables a Disabled service before starting it" {
+            Ensure-AcrylicService -Start | Should -BeTrue
+
+            @($global:acrylicTestEvents) | Should -Be @('set:Automatic', 'start')
+        }
+
+        It "Leaves the start type alone when it does not start the service" {
+            Ensure-AcrylicService | Should -BeTrue
+
+            $global:acrylicTestEvents.Count | Should -Be 0
+        }
+
+        It "Does not wait without limit for a service that does not stop" {
+            $global:acrylicTestService.Status = 'Running'
+            Mock Stop-Service { $global:acrylicTestEvents.Add("stop nowait=$([bool]$NoWait)") } -ModuleName DNS
+
+            Stop-AcrylicService | Should -BeFalse
+
+            @($global:acrylicTestEvents) | Should -Be @('stop nowait=True')
+        }
+    }
 }

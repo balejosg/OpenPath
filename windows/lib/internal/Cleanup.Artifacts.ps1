@@ -63,6 +63,24 @@ function Remove-OpenPathControlPlaneHostsValveBlock {
     return $result
 }
 
+function Remove-OpenPathDnsEngineRecord {
+    <#
+    .SYNOPSIS
+        Removes the DNS engine record and the openpathd state file.
+    .DESCRIPTION
+        Without them the install reads as Acrylic. Only for callers that have removed
+        openpathd: a running engine needs both.
+    #>
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    foreach ($relativePath in @('data\dns-engine.json', 'data\openpathd-state.json')) {
+        $path = Join-Path $OpenPathRoot $relativePath
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        }
+    }
+}
+
 function Remove-OpenPathDnsFailureCleanupArtifacts {
     <#
     .SYNOPSIS

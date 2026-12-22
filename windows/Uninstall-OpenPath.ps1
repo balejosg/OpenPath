@@ -340,57 +340,103 @@ function Start-OpenPathUninstallAcrylic {
     }
 }
 
-function Invoke-OpenPathScDelete {
-    # sc.exe delete wrapped in a function so the uninstaller tests can mock the native
-    # call, and so its stderr never becomes a terminating error while the uninstaller
-    # runs with $ErrorActionPreference = 'Stop'.
-    param([Parameter(Mandatory = $true)][string]$ServiceName)
-
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $output = @(& sc.exe delete $ServiceName 2>&1) |
-            ForEach-Object { ([string]$_).Trim() } |
-            Where-Object { $_ }
-        return [pscustomobject]@{
-            ExitCode = [int]$LASTEXITCODE
-            Output = (@($output) -join ' ')
-        }
-    }
-    finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-    }
-}
-
 function Remove-OpenPathAcrylicService {
-    # Removes the Acrylic service registration without its blocking /UNINSTALL helper.
     # AcrylicService.exe /UNINSTALL only unregisters the service from the SCM, but it can
-    # stay alive until the caller's timeout (the uninstaller used to wait 120 s and then
-    # delete the service with sc.exe anyway). Stop the service, terminate a lingering
-    # AcrylicService.exe under a short bound, and delete the registration directly.
-    # 1060 (service does not exist) and 1072 (marked for deletion) are success: another
-    # removal or the SCM already retired it.
+    # stay alive until the caller's timeout: the registration is deleted directly instead.
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$ServiceName)
 
-    Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-    $stopDeadline = (Get-Date).AddSeconds(5)
-    do {
-        $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if (-not $service -or [string]$service.Status -eq 'Stopped') { break }
-        Start-Sleep -Milliseconds 100
-    } while ((Get-Date) -lt $stopDeadline)
-    if ($service -and [string]$service.Status -ne 'Stopped') {
-        Stop-Process -Name 'AcrylicService' -Force -ErrorAction SilentlyContinue
-    }
+    return (Remove-OpenPathWindowsService -ServiceName $ServiceName -ProcessName 'AcrylicService')
+}
 
-    $delete = Invoke-OpenPathScDelete -ServiceName $ServiceName
-    $success = $delete.ExitCode -in @(0, 1060, 1072)
-    return [pscustomobject]@{
-        Success = [bool]$success
-        ExitCode = [int]$delete.ExitCode
-        Detail = $(if ($success) { '' } else { "sc.exe delete $ServiceName exited with $($delete.ExitCode): $($delete.Output)" })
+function Get-OpenPathUninstallDnsEngine {
+    # The engine that serves DNS: from the engine record when the agent modules are loaded,
+    # else the one set to start at boot. Read on every call: a rollback can change it.
+    if (Get-Command -Name Get-OpenPathDnsEngineState -ErrorAction SilentlyContinue) {
+        try {
+            $state = Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot
+            return [pscustomobject]@{ Name = [string]$state.ActiveEngine; Switching = ([string]$state.Phase -eq 'switching') }
+        }
+        catch {
+            Write-Warning "Could not read the DNS engine record: $_"
+        }
     }
+    $agent = Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue
+    $name = if ($agent -and [string]$agent.StartType -eq 'Automatic') { 'openpathd' } else { 'acrylic' }
+    return [pscustomobject]@{ Name = $name; Switching = $false }
+}
+
+function Get-OpenPathUninstallDnsEngineLabel {
+    param([Parameter(Mandatory = $true)][string]$Engine)
+
+    if ($Engine -eq 'openpathd') { return 'openpathd' }
+    return 'Acrylic'
+}
+
+function Get-OpenPathUninstallDnsEngineService {
+    # The service of one engine, or nothing when it is not registered.
+    param([Parameter(Mandatory = $true)][string]$Engine)
+
+    if ($Engine -eq 'openpathd') { return (Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue) }
+    return (Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1)
+}
+
+function Start-OpenPathUninstallDnsEngine {
+    # Starts one engine again (it was only stopped). Returns an error, or ''.
+    param([Parameter(Mandatory = $true)][string]$Engine)
+
+    if ($Engine -ne 'openpathd') { return (Start-OpenPathUninstallAcrylic) }
+    $record = Get-OpenPathUninstallDnsEngine
+    try {
+        # The agent's start waits for DNS to answer, but only starts the recorded, settled engine.
+        if ((Get-Command -Name Start-OpenPathDnsEngine -ErrorAction SilentlyContinue) -and
+            $record.Name -eq 'openpathd' -and -not $record.Switching) {
+            if (Start-OpenPathDnsEngine) { return '' }
+            return 'openpathd could not be started'
+        }
+        Start-Service -Name 'OpenPathAgentSvc' -ErrorAction Stop
+        return ''
+    }
+    catch {
+        return "openpathd could not be started: $_"
+    }
+}
+
+function Restore-OpenPathUninstallResolver {
+    # After a failure an adapter may still point at 127.0.0.1: keep the engine that was
+    # active, or start it. Returns the name of the engine kept, or ''.
+    param([Parameter(Mandatory = $true)][object]$Engine)
+
+    $names = @($Engine.Name)
+    # Acrylic always answers when it runs; openpathd only when the record hands it the port,
+    # so it is no substitute for Acrylic outside a switch.
+    if ($Engine.Name -eq 'openpathd') { $names += 'acrylic' }
+    elseif ($Engine.Switching) { $names += 'openpathd' }
+    $names = @($names | Where-Object { Get-OpenPathUninstallDnsEngineService -Engine $_ })
+    if ($names.Count -eq 0) { return '' }
+    # During a switch either engine may be the one that serves.
+    $candidates = if ($Engine.Switching) { $names } else { @($names[0]) }
+    foreach ($name in $candidates) {
+        if ([string](Get-OpenPathUninstallDnsEngineService -Engine $name).Status -eq 'Running') { return $name }
+    }
+    foreach ($name in $names) {
+        if ($name -eq 'openpathd') {
+            $startError = Start-OpenPathUninstallDnsEngine -Engine 'openpathd'
+            if (-not $startError) { return $name }
+            # The next engine, if there is one, has to answer instead.
+            Write-Host "  $startError" -ForegroundColor Red
+        }
+        else {
+            $service = Get-OpenPathUninstallDnsEngineService -Engine 'acrylic'
+            # A machine that switched engines has Acrylic disabled.
+            if ([string]$service.StartType -eq 'Disabled') {
+                Set-Service -Name $service.Name -StartupType Automatic -ErrorAction SilentlyContinue
+            }
+            Start-Service -Name $service.Name -ErrorAction SilentlyContinue
+            return $name
+        }
+    }
+    return ''
 }
 
 function Read-OpenPathUninstallConfig {
@@ -552,11 +598,11 @@ function Set-OpenPathUninstallDhcpDns {
 }
 
 function Enter-OpenPathUninstallOpenNetworkState {
-    # Step 2, state B: no OpenPath firewall rules, the network's DNS on the adapters and
-    # Acrylic stopped (still installed, so a rollback can start it again). The firewall goes
+    # Step 2, state B: no OpenPath firewall rules, the network's DNS on the adapters and the
+    # DNS engine stopped (still installed, so a rollback can start it again). The firewall goes
     # first so DNS keeps working while the adapters change. Returns the failures. After a
-    # failure Acrylic is kept running: an adapter may still point at it, and without it the PC
-    # would have no resolver at all (nor a way to report the failure).
+    # failure the engine is kept running: an adapter may still point at it, and without it the
+    # PC would have no resolver at all (nor a way to report the failure).
     param([switch]$DhcpDns)
 
     $failures = [System.Collections.Generic.List[string]]::new()
@@ -595,17 +641,27 @@ function Enter-OpenPathUninstallOpenNetworkState {
         Write-Host "  DNS restore FAILED" -ForegroundColor Red
     }
 
-    $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($acrylicService) {
-        if ($failures.Count -gt 0) {
-            if ([string]$acrylicService.Status -ne 'Running') {
-                Start-Service -Name $acrylicService.Name -ErrorAction SilentlyContinue
-            }
-            Write-Host "  Acrylic kept running because the removal above did not complete" -ForegroundColor Yellow
+    $engine = Get-OpenPathUninstallDnsEngine
+    if ($failures.Count -gt 0) {
+        $kept = Restore-OpenPathUninstallResolver -Engine $engine
+        if ($kept) {
+            Write-Host "  $(Get-OpenPathUninstallDnsEngineLabel -Engine $kept) kept running because the removal above did not complete" -ForegroundColor Yellow
         }
-        else {
-            Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
-            Write-Host "  Acrylic stopped" -ForegroundColor Green
+    }
+    else {
+        # An interrupted switch can leave both engines running.
+        $other = if ($engine.Name -eq 'openpathd') { 'acrylic' } else { 'openpathd' }
+        $stopNames = if ($engine.Switching) { @($engine.Name, $other) } else { @($engine.Name) }
+        foreach ($name in $stopNames) {
+            $service = Get-OpenPathUninstallDnsEngineService -Engine $name
+            if (-not $service) { continue }
+            $label = Get-OpenPathUninstallDnsEngineLabel -Engine $name
+            if (Stop-OpenPathServiceBounded -ServiceName $service.Name) {
+                Write-Host "  $label stopped" -ForegroundColor Green
+            }
+            else {
+                Write-Host "  $label did not stop in time" -ForegroundColor Yellow
+            }
         }
     }
     return [string[]]@($failures)
@@ -613,21 +669,43 @@ function Enter-OpenPathUninstallOpenNetworkState {
 
 function Restore-OpenPathUninstallProtectedState {
     # Back to state A in the mode the agent was in, with the agent's own functions (loaded from
-    # the runner copy of lib first). Protected: Restore-OpenPathProtectedMode (Acrylic started,
-    # every Up adapter on 127.0.0.1, the DNS firewall applied), and the firewall must then verify
-    # as active: the restore's own flag says only that it tried. A disabled classroom gets its
-    # agent and Acrylic back but is not armed; in captive-portal mode the watchdog reconciles.
-    # Then the tasks are re-enabled. Returns {Errors, Mode}; no errors means A.
+    # the runner copy of lib first). Protected: Restore-OpenPathProtectedMode (the active DNS
+    # engine started, every Up adapter on 127.0.0.1, the DNS firewall applied), and the firewall
+    # must then verify as active: the restore's own flag says only that it tried. A disabled
+    # classroom gets its agent and DNS engine back but is not armed; in captive-portal mode the
+    # watchdog reconciles. Then the tasks are re-enabled. Returns {Errors, Mode}; no errors
+    # means A.
     param([AllowEmptyCollection()][object[]]$Tasks = @())
 
     $errors = [System.Collections.Generic.List[string]]::new()
     $mode = Get-OpenPathUninstallAgentMode
+    $engine = Get-OpenPathUninstallDnsEngine
+    if ($engine.Switching) {
+        # Only the switch may start or stop an engine until it is settled: undo it first.
+        if (Get-Command -Name Invoke-OpenPathDnsEngineRecovery -ErrorAction SilentlyContinue) {
+            try {
+                Invoke-OpenPathDnsEngineRecovery -Config (Read-OpenPathUninstallConfig) -OpenPathRoot $OpenPathRoot | Out-Null
+            }
+            catch {
+                Write-Warning "Could not undo the interrupted DNS engine switch: $_"
+            }
+            $engine = Get-OpenPathUninstallDnsEngine
+        }
+        if ($engine.Switching) {
+            $errors.Add('the interrupted DNS engine switch could not be undone')
+            return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode }
+        }
+    }
+    $label = Get-OpenPathUninstallDnsEngineLabel -Engine $engine.Name
     if ($mode -eq 'Protected') {
         $config = Read-OpenPathUninstallConfig
         # An agent configured without its DNS firewall (enableFirewall=false) is complete without one.
         $firewallEnabled = -not ($config -and $config.PSObject.Properties['enableFirewall'] -and -not [bool]$config.enableFirewall)
         $required = @('Restore-OpenPathProtectedMode')
-        if ($firewallEnabled) { $required += @('Set-OpenPathFirewall', 'Get-AcrylicPath', 'Test-FirewallActive') }
+        if ($firewallEnabled) {
+            $required += @('Set-OpenPathFirewall', 'Test-FirewallActive')
+            if ($engine.Name -ne 'openpathd') { $required += 'Get-AcrylicPath' }
+        }
         $missing = @($required | Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })
         if ($missing.Count -gt 0) {
             $errors.Add("the agent functions that restore the protection are unavailable: $($missing -join ', ')")
@@ -635,7 +713,7 @@ function Restore-OpenPathUninstallProtectedState {
         }
         try {
             $restore = Restore-OpenPathProtectedMode -Config $config -PassThru
-            if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add('Acrylic could not be started') }
+            if ($null -eq $restore -or $restore.Restarted -ne $true) { $errors.Add("$label could not be started") }
             if ($null -eq $restore -or $restore.Flushed -ne $true) { $errors.Add('the adapters could not be pointed at the local DNS') }
             if ($null -eq $restore -or $restore.FirewallConfigured -ne $true) { $errors.Add('the DNS firewall could not be applied') }
             if ($errors.Count -eq 0 -and $firewallEnabled -and -not (Test-FirewallActive)) {
@@ -647,9 +725,9 @@ function Restore-OpenPathUninstallProtectedState {
         }
     }
     else {
-        Write-Host "  The agent was in $mode mode: starting Acrylic and leaving the network to the agent" -ForegroundColor Yellow
-        $acrylicError = Start-OpenPathUninstallAcrylic
-        if ($acrylicError) { $errors.Add($acrylicError) }
+        Write-Host "  The agent was in $mode mode: starting $label and leaving the network to the agent" -ForegroundColor Yellow
+        $startError = Start-OpenPathUninstallDnsEngine -Engine $engine.Name
+        if ($startError) { $errors.Add($startError) }
     }
     if ($errors.Count -gt 0) { return [pscustomobject]@{ Errors = [string[]]@($errors); Mode = $mode } }
 
@@ -957,11 +1035,18 @@ function Remove-OpenPathFirewallRules {
 }
 
 function Remove-OpenPathUninstallDnsFailureArtifacts {
-    # Removes the control-plane hosts valve and the DNS failure-mode state/cache
-    # files via the shared cleanup leaf.
+    # Removes the control-plane hosts valve, the DNS failure-mode state/cache files and the
+    # DNS engine record via the shared cleanup leaves. Only reached once no engine of this
+    # install has to run any more.
     $result = Remove-OpenPathDnsFailureCleanupArtifacts -OpenPathRoot $OpenPathRoot
     if ($result.HostsError) {
         Write-Host "  WARNING: Could not remove the control-plane hosts valve: $($result.HostsError)" -ForegroundColor Yellow
+    }
+    try {
+        Remove-OpenPathDnsEngineRecord -OpenPathRoot $OpenPathRoot
+    }
+    catch {
+        Write-Host "  WARNING: Could not remove the DNS engine record: $_" -ForegroundColor Yellow
     }
 }
 
@@ -1127,7 +1212,7 @@ if ($updateLockDeferred) {
 }
 $uninstallLeftovers = @()
 
-# Step 2: Open the network: firewall rules, DNS, Acrylic (state B)
+# Step 2: Open the network: firewall rules, DNS, the DNS engine (state B)
 Write-Host "[2/6] Opening the network without OpenPath..." -ForegroundColor Yellow
 # A decommission returns every adapter to its DHCP DNS: on a split-DNS network that is the
 # only resolver that knows the captive portal. A manual uninstall restores the snapshot.
@@ -1329,39 +1414,64 @@ else {
     Write-Host "  Browser policies removed" -ForegroundColor Green
 }
 
-# Step 5: Remove Acrylic (already stopped in step 2)
-Write-Host "[5/6] Removing Acrylic DNS..." -ForegroundColor Yellow
-$acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
+# Step 5: Remove the DNS engines (the active one already stopped in step 2). openpathd is
+# inside the install root and restarts when killed, so its service goes before the files.
+Write-Host "[5/6] Removing the DNS services..." -ForegroundColor Yellow
+$agentService = Get-OpenPathUninstallDnsEngineService -Engine 'openpathd'
+$acrylicService = Get-OpenPathUninstallDnsEngineService -Engine 'acrylic'
 if ($openNetworkFailures.Count -gt 0) {
     # Only reachable without a network check (manual uninstall, or an agent already retired
     # by an earlier attempt): the DNS restore or the firewall teardown did not complete, an
-    # adapter may still point at the local resolver, and removing Acrylic could leave the PC
-    # without any working resolver. Step 2 kept it running; the retry removes it.
+    # adapter may still point at the local resolver, and removing the engine could leave the
+    # PC without any working resolver. Step 2 kept it running; the retry removes it.
+    if ($agentService) {
+        Write-Host "  openpathd kept installed because the network could not be fully opened" -ForegroundColor Yellow
+    }
     if ($acrylicService) {
         Write-Host "  Acrylic kept installed because the network could not be fully opened" -ForegroundColor Yellow
     }
-    else {
-        Write-Host "  Acrylic not found" -ForegroundColor Yellow
-    }
-}
-elseif ($acrylicService) {
-    if (-not $KeepAcrylic) {
-        # Do not invoke AcrylicService.exe /UNINSTALL: it only unregisters the SCM
-        # service and can block for minutes; remove the registration directly.
-        $acrylicRemoval = Remove-OpenPathAcrylicService -ServiceName $acrylicService.Name
-        if ($acrylicRemoval.Success) {
-            Write-Host "  Acrylic stopped and uninstalled" -ForegroundColor Green
-        }
-        else {
-            Write-Host "  Acrylic service could not be deleted: $($acrylicRemoval.Detail)" -ForegroundColor Yellow
-        }
-    }
-    else {
-        Stop-Service -Name $acrylicService.Name -Force -ErrorAction SilentlyContinue
-        Write-Host "  Acrylic stopped (kept installed)" -ForegroundColor Green
-    }
 }
 else {
+    if ($agentService) {
+        $agentRemoval = Remove-OpenPathAgentService
+        if ($agentRemoval.Success) {
+            Write-Host "  openpathd stopped and removed" -ForegroundColor Green
+            # A record that names a removed service must not outlive it in a kept folder.
+            try {
+                Remove-OpenPathDnsEngineRecord -OpenPathRoot $OpenPathRoot
+            }
+            catch {
+                Write-Host "  WARNING: Could not remove the DNS engine record: $_" -ForegroundColor Yellow
+            }
+        }
+        else {
+            # Its binary is in the install root: the root has to stay with it.
+            Add-OpenPathUninstallCriticalFailure "The openpathd service could not be deleted: $($agentRemoval.Detail)"
+        }
+    }
+    if ($acrylicService) {
+        if (-not $KeepAcrylic) {
+            # Do not invoke AcrylicService.exe /UNINSTALL: it only unregisters the SCM
+            # service and can block for minutes; remove the registration directly.
+            $acrylicRemoval = Remove-OpenPathAcrylicService -ServiceName $acrylicService.Name
+            if ($acrylicRemoval.Success) {
+                Write-Host "  Acrylic stopped and uninstalled" -ForegroundColor Green
+            }
+            else {
+                Write-Host "  Acrylic service could not be deleted: $($acrylicRemoval.Detail)" -ForegroundColor Yellow
+            }
+        }
+        else {
+            Stop-OpenPathServiceBounded -ServiceName $acrylicService.Name | Out-Null
+            # A machine that switched engines has it disabled: hand it back able to start.
+            if ([string]$acrylicService.StartType -eq 'Disabled') {
+                Set-Service -Name $acrylicService.Name -StartupType Automatic -ErrorAction SilentlyContinue
+            }
+            Write-Host "  Acrylic stopped (kept installed)" -ForegroundColor Green
+        }
+    }
+}
+if (-not $acrylicService) {
     Write-Host "  Acrylic not found" -ForegroundColor Yellow
 }
 

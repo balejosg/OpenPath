@@ -780,9 +780,10 @@ Describe "Installer cleanup helper" {
                     'Stop-OpenPathInstallerScheduledTasks', 'Restore-OpenPathInstallerDnsSettings',
                     'Remove-OpenPathInstallerAppLockerRules', 'Remove-OpenPathInstallerRestrictedGroup',
                     'Remove-OpenPathInstallerBrowserArtifacts', 'Stop-OpenPathInstallerAcrylicService',
-                    'Remove-OpenPathInstallerDnsFailureArtifacts')) {
+                    'Remove-OpenPathInstallerDnsFailureArtifacts', 'Remove-OpenPathInstallerAgentService')) {
                 Mock $name { }
             }
+            Mock Test-OpenPathDnsLoopbackResolverPresent { $false }
             Mock Get-Command { $null } -ParameterFilter { $Name -in @('Write-InstallerWarning', 'Get-ScheduledTask', 'Get-LocalGroup', 'Get-AppLockerPolicy') }
             $script:OpenPathInstallerRollingBack = $false
             $missingRoot = Join-Path $TestDrive 'removed-install-root'
@@ -843,14 +844,17 @@ Describe "Installer cleanup helper" {
             'lib\internal\Cleanup.Artifacts.ps1',
             'Get-OpenPathChromiumFallbackPolicyRegistryPaths',
             'function Remove-OpenPathAcrylicService',
-            '& sc.exe delete $ServiceName',
-            '$delete.ExitCode -in @(0, 1060, 1072)',
             "data\original-dns.json",
             "data\firewall-rules.json"
         )
         $artifactsLeaf = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.Artifacts.ps1") -Raw
         Assert-ContentContainsAll -Content $artifactsLeaf -Needles @(
             'ExtensionInstallForcelist'
+        )
+        $servicesLeaf = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1") -Raw
+        Assert-ContentContainsAll -Content $servicesLeaf -Needles @(
+            '& sc.exe delete $ServiceName',
+            '$delete.ExitCode -in @(0, 1060, 1072)'
         )
         # AcrylicService.exe /UNINSTALL only unregisters the SCM service, but it can
         # block until the caller's timeout; the uninstaller must delete the service
@@ -1368,6 +1372,8 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             function Remove-OpenPathInstallerRestrictedGroup { }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param($RegistryPath) }
             function Stop-OpenPathInstallerAcrylicService { param([switch]$KeepAcrylic) }
+            function Remove-OpenPathInstallerAgentService { }
+            function Test-OpenPathDnsLoopbackResolverPresent { $false }
             function Remove-OpenPathInstallerInstallRoot { param([switch]$KeepLogs, $OpenPathRoot) $script:reinstallTrace.Add('wipe-install-root') }
 
             Get-Command -Name Remove-BrowserPolicy -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
@@ -1392,6 +1398,8 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             function Remove-OpenPathInstallerRestrictedGroup { }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param($RegistryPath) $script:reinstallTrace.Add("key:$RegistryPath") }
             function Stop-OpenPathInstallerAcrylicService { param([switch]$KeepAcrylic) }
+            function Remove-OpenPathInstallerAgentService { }
+            function Test-OpenPathDnsLoopbackResolverPresent { $false }
             function Remove-OpenPathInstallerInstallRoot { param([switch]$KeepLogs, $OpenPathRoot) $script:reinstallTrace.Add('wipe-install-root') }
 
             Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $root -KeepLogs -Confirm:$false | Should -BeTrue
@@ -1642,6 +1650,275 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             $content | Should -Match 'Remove-OpenPathFirefoxManagedExtension -EntryRemovedByStore:\$browserPolicyStoreAvailable'
             $content | Should -Match '(?s)\$browserPolicyRemovedViaStore = \$true'
             $content | Should -Match 'if \(-not \$browserPolicyRemovedViaStore\)'
+        }
+    }
+}
+
+Describe "Installer cleanup with two DNS engines" {
+    BeforeAll {
+        # Stubs with every parameter the code passes: on Linux these cmdlets do not exist.
+        if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
+            function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
+            function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
+            function global:Start-Service { [CmdletBinding()] param([string]$Name) }
+            function global:Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Filter) }
+        }
+        if (-not (Get-Command -Name Set-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
+            function global:Set-Service { [CmdletBinding()] param([string]$Name, [string]$StartupType) }
+        }
+        if (-not (Get-Command -Name Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
+            function global:Get-DnsClientServerAddress { [CmdletBinding()] param() }
+        }
+
+        function script:New-DualEngineInstallRoot {
+            $root = Join-Path $TestDrive ('dual-' + [guid]::NewGuid().ToString('N'))
+            foreach ($relativePath in 'bin\openpathd.exe', 'data\dns-engine.json', 'data\openpathd-state.json', 'data\config.json', 'data\logs\openpath.log') {
+                $path = Join-Path $root $relativePath
+                New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $path -Value '{}' -Encoding ASCII
+            }
+            return $root
+        }
+
+        function script:New-FakeDnsService {
+            param([string]$Status = 'Running', [string]$StartType = 'Automatic', [int]$ProcessId = 0, [string]$Process = '')
+            if ($Process -and $Status -eq 'Running') { $script:live[$ProcessId] = $Process }
+            return @{ Status = $Status; StartType = $StartType; ProcessId = $ProcessId }
+        }
+    }
+
+    BeforeEach {
+        . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+        function Write-InstallerWarning { param($Message) }
+        function Write-InstallerVerbose { param($Message) }
+
+        $script:events = [System.Collections.Generic.List[string]]::new()
+        $script:services = @{}
+        $script:live = @{}
+        $script:scExit = 0
+        $script:loopback = $false
+        $script:root = New-DualEngineInstallRoot
+
+        Mock Get-Service {
+            $wanted = $Name
+            if ($DisplayName) { $wanted = @($script:services.Keys | Where-Object { $_ -like 'Acrylic*' }) | Select-Object -First 1 }
+            if ($wanted -and $script:services.ContainsKey($wanted)) {
+                $row = $script:services[$wanted]
+                [pscustomobject]@{ Name = $wanted; Status = $row.Status; StartType = $row.StartType }
+            }
+        }
+        Mock Stop-Service {
+            $script:events.Add("stop:$Name nowait=$([bool]$NoWait)")
+            if ($script:services.ContainsKey($Name)) {
+                $script:services[$Name].Status = 'Stopped'
+                $script:live.Remove($script:services[$Name].ProcessId)
+            }
+        }
+        Mock Start-Service {
+            $script:events.Add("start:$Name")
+            $script:services[$Name].Status = 'Running'
+        }
+        Mock Get-CimInstance {
+            if ([string]$Filter -match "Name = '(.+)'") {
+                $serviceName = $Matches[1]
+                if ($script:services.ContainsKey($serviceName)) {
+                    $row = $script:services[$serviceName]
+                    [pscustomobject]@{ Name = $serviceName; ProcessId = $(if ($row.Status -eq 'Running') { $row.ProcessId } else { 0 }) }
+                }
+            }
+        }
+        Mock Invoke-OpenPathScDelete {
+            $script:events.Add("delete:$ServiceName rootPresent=$(Test-Path (Join-Path $script:root 'bin\openpathd.exe'))")
+            if ($script:scExit -eq 0) { $script:services.Remove($ServiceName) }
+            [pscustomobject]@{ ExitCode = $script:scExit; Output = 'sc said so' }
+        }
+        Mock Get-Process {
+            foreach ($processId in @($Id | Where-Object { $script:live.ContainsKey([int]$_) })) {
+                [pscustomobject]@{ Id = [int]$processId; ProcessName = $script:live[[int]$processId] }
+            }
+        }
+        Mock Stop-Process { foreach ($processId in $Id) { $script:live.Remove([int]$processId) } }
+        Mock Wait-Process { }
+        Mock Start-Sleep { }
+        Mock Get-DnsClientServerAddress {
+            [pscustomobject]@{ InterfaceIndex = 7; ServerAddresses = @($(if ($script:loopback) { '127.0.0.1' } else { '192.0.2.53' })) }
+        }
+
+        Mock Remove-OpenPathDecommissionRunner { }
+        Mock Test-OpenPathExistingInstallation { $true }
+        Mock Stop-OpenPathInstallerScheduledTasks { }
+        Mock Restore-OpenPathInstallerDnsSettings { }
+        Mock Remove-OpenPathInstallerFirewallRules { }
+        Mock Remove-OpenPathInstallerAppLockerRules { }
+        Mock Remove-OpenPathInstallerRestrictedGroup { }
+        Mock Remove-OpenPathInstallerBrowserArtifacts { }
+        Mock Invoke-OpenPathInstallerBrowserArtifactsCleanupWithOldModules { }
+        Mock Remove-OpenPathInstallerDnsFailureArtifacts { }
+        Mock Test-OpenPathRestrictedLocalGroupPresent { $false }
+        Mock Get-OpenPathManagedAppLockerRuleCount { 0 }
+        $script:OpenPathInstallerRollingBack = $false
+        $script:OpenPathInstallRollbackResult = $null
+    }
+
+    Context "Reinstall" {
+        It "Removes openpathd before the folder is emptied when <Case>" -ForEach @(
+            @{ Case = 'openpathd is active and Acrylic is Disabled'; AcrylicStatus = 'Stopped'; AcrylicStartType = 'Disabled' },
+            @{ Case = 'a switch was interrupted with both running'; AcrylicStatus = 'Running'; AcrylicStartType = 'Automatic' },
+            @{ Case = 'Acrylic is not installed'; AcrylicStatus = ''; AcrylicStartType = '' }
+        ) {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            if ($AcrylicStatus) {
+                $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -Status $AcrylicStatus -StartType $AcrylicStartType -ProcessId 77 -Process 'AcrylicService'
+            }
+
+            Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false | Should -BeTrue
+
+            $script:services.ContainsKey('OpenPathAgentSvc') | Should -BeFalse
+            $script:live.ContainsKey(4242) | Should -BeFalse
+            @($script:events) | Should -Contain 'delete:OpenPathAgentSvc rootPresent=True'
+            Test-Path (Join-Path $script:root 'bin') | Should -BeFalse
+            Test-Path (Join-Path $script:root 'data\dns-engine.json') | Should -BeFalse
+            Test-Path (Join-Path $script:root 'data\logs\openpath.log') | Should -BeTrue
+            if ($AcrylicStatus) { $script:services['AcrylicDNSProxySvc'].Status | Should -Be 'Stopped' }
+        }
+
+        It "Stops the install and keeps the folder when openpathd cannot be deleted" {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            $script:scExit = 5
+
+            { Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false } |
+                Should -Throw '*OpenPathAgentSvc*could not be removed*'
+
+            $script:services.ContainsKey('OpenPathAgentSvc') | Should -BeTrue
+            Test-Path (Join-Path $script:root 'bin\openpathd.exe') | Should -BeTrue
+        }
+
+        It "Keeps openpathd serving when an adapter still points at 127.0.0.1" {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            $script:loopback = $true
+
+            { Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false } |
+                Should -Throw '*127.0.0.1*'
+
+            $script:services['OpenPathAgentSvc'].Status | Should -Be 'Running'
+            $script:events.Count | Should -Be 0
+            Test-Path (Join-Path $script:root 'bin\openpathd.exe') | Should -BeTrue
+        }
+
+        It "Keeps Acrylic running when an adapter still points at 127.0.0.1" {
+            $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -ProcessId 77 -Process 'AcrylicService'
+            $script:loopback = $true
+
+            Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false | Should -BeTrue
+
+            $script:services['AcrylicDNSProxySvc'].Status | Should -Be 'Running'
+        }
+
+        It "Stops Acrylic without waiting on it and calls no service deletion on a machine without openpathd" {
+            $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -ProcessId 77 -Process 'AcrylicService'
+
+            Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false | Should -BeTrue
+
+            @($script:events) | Should -Be @('stop:AcrylicDNSProxySvc nowait=True')
+            Test-Path (Join-Path $script:root 'bin') | Should -BeFalse
+        }
+
+        It "Carries the prebuilt openpathd into the snapshot of a reinstall from the install folder" {
+            $prebuilt = Join-Path $script:root 'agent\prebuilt'
+            New-Item -ItemType Directory -Path $prebuilt -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $prebuilt 'openpathd.exe') -Value 'binary' -Encoding ASCII
+            Set-Content -LiteralPath (Join-Path $prebuilt 'openpathd.prebuilt.json') -Value '{}' -Encoding ASCII
+
+            $snapshot = Copy-OpenPathInstallerSourceForReinstall -ScriptDir $script:root -OpenPathRoot $script:root
+            try {
+                Test-Path (Join-Path $snapshot 'agent\prebuilt\openpathd.exe') | Should -BeTrue
+                Test-Path (Join-Path $snapshot 'agent\prebuilt\openpathd.prebuilt.json') | Should -BeTrue
+            }
+            finally {
+                Remove-Item -LiteralPath $snapshot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    Context "Failed install" {
+        It "Removes openpathd and its record, and keeps the folder" {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -Status 'Stopped' -StartType 'Disabled'
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.Errors | Should -BeNullOrEmpty
+            $script:services.ContainsKey('OpenPathAgentSvc') | Should -BeFalse
+            $script:live.ContainsKey(4242) | Should -BeFalse
+            Test-Path (Join-Path $script:root 'bin\openpathd.exe') | Should -BeTrue
+            Test-Path (Join-Path $script:root 'data\dns-engine.json') | Should -BeFalse
+            Test-Path (Join-Path $script:root 'data\openpathd-state.json') | Should -BeFalse
+        }
+
+        It "Removes a record left without its service" {
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.Errors | Should -BeNullOrEmpty
+            Test-Path (Join-Path $script:root 'data\dns-engine.json') | Should -BeFalse
+        }
+
+        It "Reports a service it could not delete and keeps its record" {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            $script:scExit = 5
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            @($result.Errors | Where-Object { $_ -like 'agentService:*' }).Count | Should -Be 1
+            Test-Path (Join-Path $script:root 'data\dns-engine.json') | Should -BeTrue
+        }
+
+        It "Leaves the <Engine> engine running when an adapter still points at 127.0.0.1" -ForEach @(
+            @{ Engine = 'openpathd'; Active = 'OpenPathAgentSvc'; Other = 'AcrylicDNSProxySvc'; OtherStartType = 'Disabled' },
+            @{ Engine = 'Acrylic'; Active = 'AcrylicDNSProxySvc'; Other = 'OpenPathAgentSvc'; OtherStartType = 'Manual' }
+        ) {
+            $script:services[$Active] = New-FakeDnsService -Status 'Stopped' -ProcessId 4242
+            $script:services[$Other] = New-FakeDnsService -Status 'Stopped' -StartType $OtherStartType
+            $script:loopback = $true
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $script:services[$Active].Status | Should -Be 'Running'
+            $script:services[$Other].Status | Should -Be 'Stopped'
+            @($script:events | Where-Object { $_ -like 'delete:*' -or $_ -like 'stop:*' }).Count | Should -Be 0
+            Test-Path (Join-Path $script:root 'data\dns-engine.json') | Should -BeTrue
+            @($result.Errors | Where-Object { $_ -like 'dns:*127.0.0.1*' }).Count | Should -Be 1
+        }
+
+        It "Leaves the engine alone when the adapters cannot be read" {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -ProcessId 4242 -Process 'openpathd'
+            Mock Get-DnsClientServerAddress { throw 'the adapters cannot be read' }
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $script:services['OpenPathAgentSvc'].Status | Should -Be 'Running'
+            @($script:events | Where-Object { $_ -like 'delete:*' -or $_ -like 'stop:*' }).Count | Should -Be 0
+            @($result.Errors | Where-Object { $_ -like 'dns:*cannot be read*' }).Count | Should -Be 1
+        }
+
+        It "Enables a disabled Acrylic when an adapter needs an engine and <Case>" -ForEach @(
+            @{ Case = 'neither engine starts at boot'; AgentStartType = 'Manual'; AgentBroken = $false; Expected = 'AcrylicDNSProxySvc' },
+            @{ Case = 'openpathd cannot start'; AgentStartType = 'Automatic'; AgentBroken = $true; Expected = 'AcrylicDNSProxySvc' }
+        ) {
+            $script:services['OpenPathAgentSvc'] = New-FakeDnsService -Status 'Stopped' -StartType $AgentStartType
+            $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -Status 'Stopped' -StartType 'Disabled'
+            $script:loopback = $true
+            $script:agentBroken = $AgentBroken
+            Mock Start-Service {
+                if ($Name -eq 'OpenPathAgentSvc' -and $script:agentBroken) { throw 'the service did not start' }
+                if ($script:services[$Name].StartType -eq 'Disabled') { throw 'the service is disabled' }
+                $script:services[$Name].Status = 'Running'
+            }
+            Mock Set-Service { $script:services[$Name].StartType = [string]$StartupType }
+
+            Invoke-OpenPathInstallRollback -OpenPathRoot $script:root | Out-Null
+
+            $script:services[$Expected].Status | Should -Be 'Running'
+            $script:services[$Expected].StartType | Should -Be 'Automatic'
         }
     }
 }

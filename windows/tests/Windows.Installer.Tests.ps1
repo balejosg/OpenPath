@@ -331,6 +331,8 @@ Describe "Installer" {
             Mock Remove-OpenPathInstallerFirewallRules { }
             Mock Remove-OpenPathInstallerBrowserArtifacts { }
             Mock Stop-OpenPathInstallerAcrylicService { }
+            Mock Remove-OpenPathInstallerAgentService { }
+            Mock Test-OpenPathDnsLoopbackResolverPresent { $false }
 
             $script:OpenPathInstallerRollingBack = $false
             $script:OpenPathInstallRollbackResult = $null
@@ -745,6 +747,8 @@ Describe "Installer" {
             Mock Remove-OpenPathInstallerFirewallRules { }
             Mock Remove-OpenPathInstallerBrowserArtifacts { }
             Mock Stop-OpenPathInstallerAcrylicService { }
+            Mock Remove-OpenPathInstallerAgentService { }
+            Mock Test-OpenPathDnsLoopbackResolverPresent { $false }
         }
 
         AfterEach {
@@ -2802,6 +2806,52 @@ exit `$installerExitCode
             $content | Should -Match 'Copy-Item \$sourcePath -Destination \(Join-Path \$OpenPathRoot \$rootScript\)'
         }
 
+        It "Stages the prebuilt openpathd and its metadata into the installed root" {
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1")
+            function Write-InstallerVerbose { param($Message) }
+            function Write-InstallerWarning { param($Message) }
+
+            $package = Join-Path $TestDrive 'package'
+            $windows = Join-Path $package 'windows'
+            New-Item -ItemType Directory -Path $windows -Force | Out-Null
+            foreach ($name in 'lib', 'scripts') {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".." $name) -Destination $windows -Recurse -Force
+            }
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".." ".." "runtime") -Destination $package -Recurse -Force
+            $prebuilt = Join-Path $windows 'agent\prebuilt'
+            New-Item -ItemType Directory -Path $prebuilt -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $prebuilt 'openpathd.exe') -Value 'binary' -Encoding ASCII
+            Set-Content -LiteralPath (Join-Path $prebuilt 'openpathd.prebuilt.json') -Value '{}' -Encoding ASCII
+
+            $installed = Join-Path $TestDrive 'installed'
+            foreach ($name in 'lib\internal', 'scripts', 'browser-extension\firefox') {
+                New-Item -ItemType Directory -Path (Join-Path $installed $name) -Force | Out-Null
+            }
+
+            Copy-OpenPathInstallerRuntime -ScriptDir $windows -OpenPathRoot $installed
+
+            Test-Path -LiteralPath (Join-Path $installed 'agent\prebuilt\openpathd.exe') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $installed 'agent\prebuilt\openpathd.prebuilt.json') | Should -BeTrue
+        }
+
+        It "Names <Engine> in the final check list" -ForEach @(
+            @{ Engine = 'openpathd'; CheckName = 'openpathd DNS' },
+            @{ Engine = 'acrylic'; CheckName = 'Acrylic DNS' }
+        ) {
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+            $script:checkEngine = $Engine
+            function Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = $script:checkEngine } }
+            function Get-Service { param($Name, $ErrorAction) [pscustomobject]@{ Name = $Name; Status = 'Running' } }
+            function Test-AcrylicInstalled { return $true }
+            function Test-DNSResolution { return $true }
+            function Get-ScheduledTask { return @() }
+
+            $checks = @(Get-OpenPathInstallerChecks)
+
+            ($checks | Where-Object { $_.Name -eq $CheckName }).Status | Should -Be 'OK'
+            @($checks | Where-Object { $_.Name -in 'openpathd DNS', 'Acrylic DNS' }).Count | Should -Be 1
+        }
+
         It "Skips blank preflight validation lines before reporting installer errors" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
@@ -3093,32 +3143,53 @@ Describe "Uninstaller" {
         BeforeAll {
             if (-not (Get-Command -Name 'Stop-Service' -ErrorAction SilentlyContinue)) {
                 # non-Windows pwsh has no Stop-Service cmdlet; provide a mockable stub.
-                function global:Stop-Service { param([string]$Name, [switch]$Force) }
+                function global:Stop-Service { param([string]$Name, [switch]$Force, [switch]$NoWait) }
             }
+            if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param([string]$ClassName, [string]$Filter) }
+            }
+            $script:serviceLeafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1"
+            . $script:serviceLeafPath
             $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
-            foreach ($functionName in @('Invoke-OpenPathScDelete', 'Remove-OpenPathAcrylicService')) {
-                $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $functionName }, $true) | Select-Object -First 1
-                . ([scriptblock]::Create($fn.Extent.Text))
-            }
+            $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathAcrylicService' }, $true) | Select-Object -First 1
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+
+        BeforeEach {
+            # No test here may reach a process of the machine that runs it.
+            Mock Get-CimInstance { }
+            Mock Get-Process { }
+            Mock Stop-Process { }
+            Mock Start-Sleep { }
         }
 
         It "Deletes the Acrylic service without waiting for the /UNINSTALL helper" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
+            $leafContent = Get-Content $script:serviceLeafPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 'function Remove-OpenPathAcrylicService',
+                'Remove-OpenPathWindowsService -ServiceName $ServiceName'
+            )
+            Assert-ContentContainsAll -Content $leafContent -Needles @(
                 '& sc.exe delete $ServiceName',
                 '$delete.ExitCode -in @(0, 1060, 1072)'
             )
-            $content | Should -Not -Match "-ArgumentList\s+'/UNINSTALL'"
-            $content | Should -Not -Match 'Start-Process -FilePath .*AcrylicService'
-            $content | Should -Not -Match 'WaitForExit\(120000\)'
+            foreach ($text in @($content, $leafContent)) {
+                $text | Should -Not -Match "-ArgumentList\s+'/UNINSTALL'"
+                $text | Should -Not -Match 'Start-Process -FilePath .*AcrylicService'
+                $text | Should -Not -Match 'WaitForExit\(120000\)'
+            }
         }
 
         It "Stops the service and treats an already-removed service as success" {
-            Mock Get-Service { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Stopped' } }
+            $script:serviceReads = 0
+            Mock Get-Service {
+                $script:serviceReads++
+                if ($script:serviceReads -eq 1) { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Running' } }
+            }
             Mock Stop-Service { }
             Mock Invoke-OpenPathScDelete { [pscustomobject]@{ ExitCode = 1060; Output = '' } }
 
