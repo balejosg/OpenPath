@@ -51,7 +51,11 @@ function Set-AcrylicServiceAutoStart {
 }
 '@
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/lib/Services.psm1') @'
-function Register-OpenPathTask { param([string]$OpenPathRoot) $global:OpenPathFakeRunner.Calls.Add('register-tasks') }
+function Register-OpenPathTask {
+    param([string]$OpenPathRoot)
+    $global:OpenPathFakeRunner.Calls.Add('register-tasks')
+    $global:OpenPathFakeRunner.BaselineAtRegistration = Test-Path -LiteralPath (Join-Path $OpenPathRoot 'baseline.txt')
+}
 '@
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/lib/internal/NativeHost.ArtifactCatalog.ps1') @'
 function Get-OpenPathNativeHostArtifactNames { return @() }
@@ -62,8 +66,22 @@ function Get-OpenPathNativeHostArtifactNames { return @() }
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/agent/prebuilt/openpathd.exe') 'MZ-openpathd'
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/agent/prebuilt/openpathd.prebuilt.json') '{"schemaVersion":1}'
 
+        # The integrity writers of the installed tree; they run in a process of their own.
+        Write-FakeFile (Join-Path $script:FakeRepo 'windows/lib/Common.psm1') @'
+function Save-OpenPathIntegrityBackup {
+    Add-Content -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'baseline.txt') -Value 'backup'
+    return -not (Test-Path -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'lock-busy'))
+}
+function New-OpenPathIntegrityBaseline {
+    Add-Content -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'baseline.txt') -Value 'baseline'
+    return $true
+}
+'@
+
         Mock Invoke-OpenPathE2EDnsEngineSettle { $global:OpenPathFakeRunner.Calls.Add('settle') }
         Mock Write-Host { }
+        Mock Get-OpenPathE2EDnsEngineService { $null }
+        Mock Remove-OpenPathE2EDnsEngineService { $global:OpenPathFakeRunner.Calls.Add('remove-openpathd') }
     }
 
     AfterEach {
@@ -153,6 +171,82 @@ function Get-OpenPathNativeHostArtifactNames { return @() }
         Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
 
         $global:OpenPathFakeRunner.ServiceRegistered | Should -BeTrue
+    }
+
+    Context 'A lane that asks for Acrylic' {
+        BeforeEach {
+            function Add-SwitchedLeftovers {
+                Write-FakeFile (Join-Path $script:InstallRoot 'agent\prebuilt\openpathd.exe') 'MZ-old'
+                Write-FakeFile (Join-Path $script:InstallRoot 'agent\prebuilt\openpathd.prebuilt.json') '{}'
+                Write-FakeFile (Join-Path $script:InstallRoot 'data\dns-engine.json') '{"activeEngine":"openpathd","phase":"stable"}'
+                Write-FakeFile (Join-Path $script:InstallRoot 'data\openpathd-state.json') '{}'
+            }
+        }
+
+        It 'stages no openpathd, removes one that was left and switches nothing' {
+            Add-SwitchedLeftovers
+
+            Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot -DnsEngine acrylic
+
+            foreach ($leftover in 'agent\prebuilt\openpathd.exe', 'agent\prebuilt\openpathd.prebuilt.json', 'data\dns-engine.json', 'data\openpathd-state.json') {
+                Join-Path $script:InstallRoot $leftover | Should -Not -Exist
+            }
+            $global:OpenPathFakeRunner.Calls | Should -Contain 'remove-openpathd'
+            $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'settle'
+            $global:OpenPathFakeRunner.Calls.IndexOf('remove-openpathd') |
+                Should -BeLessThan $global:OpenPathFakeRunner.Calls.IndexOf('auto-start')
+        }
+
+        It 'does not need the openpathd build' {
+            Remove-Item -LiteralPath (Join-Path $script:FakeRepo 'windows/agent/prebuilt') -Recurse -Force
+
+            { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot -DnsEngine acrylic } |
+                Should -Not -Throw
+            $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'remove-openpathd'
+        }
+
+        It 'removes a registered openpathd service that left no record' {
+            Mock Get-OpenPathE2EDnsEngineService { [pscustomobject]@{ Name = 'OpenPathAgentSvc' } }
+
+            Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot -DnsEngine acrylic
+
+            $global:OpenPathFakeRunner.Calls | Should -Contain 'remove-openpathd'
+        }
+
+        It 'stops when openpathd cannot be removed' {
+            Add-SwitchedLeftovers
+            Mock Remove-OpenPathE2EDnsEngineService { 'openpathd service: access denied' }
+
+            { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot -DnsEngine acrylic } |
+                Should -Throw '*access denied*'
+            $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'register-tasks'
+        }
+    }
+
+    Context 'A machine that keeps an integrity baseline' {
+        It 'records the staged files as the installed ones before the watchdog can run' {
+            Write-FakeFile (Join-Path $script:InstallRoot 'data\integrity-baseline.json') '{}'
+
+            Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+            Get-Content -LiteralPath (Join-Path $script:InstallRoot 'baseline.txt') | Should -Be 'backup', 'baseline'
+            $global:OpenPathFakeRunner.BaselineAtRegistration | Should -BeTrue
+        }
+
+        It 'stops when the baseline cannot be written' {
+            Write-FakeFile (Join-Path $script:InstallRoot 'data\integrity-baseline.json') '{}'
+            Write-FakeFile (Join-Path $script:InstallRoot 'lock-busy')
+
+            { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot } |
+                Should -Throw '*integrity backup*'
+            $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'register-tasks'
+        }
+
+        It 'creates none on a machine that had none' {
+            Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+            Join-Path $script:InstallRoot 'baseline.txt' | Should -Not -Exist
+        }
     }
 
     It 'stops with the real reason when Acrylic cannot be installed' {

@@ -114,6 +114,10 @@ function Get-RedactedConfigSnapshot {
 }
 
 function Ensure-OpenPathDirectRunnerConfig {
+    # -DeclareFixtureHost: protected mode serves a declared portal domain, so the
+    # lane declares it after it has seen that protected mode blocks it.
+    param([switch]$DeclareFixtureHost)
+
     $configPath = Join-Path (Join-Path $script:InstalledOpenPathRoot 'data') 'config.json'
     $configDir = Split-Path $configPath -Parent
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
@@ -139,7 +143,9 @@ function Ensure-OpenPathDirectRunnerConfig {
     Ensure-ObjectProperty -InputObject $config -Name 'secondaryDNS' -Value '8.8.4.4'
     Ensure-ObjectProperty -InputObject $config -Name 'enableFirewall' -Value $true
     Ensure-ObjectProperty -InputObject $config -Name 'approvedStudentBrowsers' -Value @('Firefox')
-    Ensure-ObjectProperty -InputObject $config -Name 'captivePortalDomains' -Value @($script:FixtureHost)
+    if ($DeclareFixtureHost) {
+        Ensure-ObjectProperty -InputObject $config -Name 'captivePortalDomains' -Value @($script:FixtureHost)
+    }
 
     $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding UTF8
     Save-Json -Value (Get-RedactedConfigSnapshot -Config $config) -Path $script:ConfigSnapshotPath
@@ -163,28 +169,39 @@ function Copy-CaptivePortalEnvironmentSnapshots {
     }
 
     try {
-        $acrylicPath = $null
-        if (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue) {
-            $acrylicPath = Get-AcrylicPath
+        # A machine on openpathd keeps the old Acrylic files, which say nothing
+        # about what it serves.
+        if ((Get-OpenPathE2EDnsEngineRecord -OpenPathRoot $script:InstalledOpenPathRoot).ActiveEngine -eq 'openpathd') {
+            $diagnosticsRoot = Join-Path $script:ArtifactsRoot 'dns-engine'
+            Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:InstalledOpenPathRoot -OutputDirectory $diagnosticsRoot
+            if (Test-Path -LiteralPath (Join-Path $diagnosticsRoot 'dns-engine-summary.json')) {
+                $files += 'dns-engine/dns-engine-summary.json'
+            }
         }
-        if (-not $acrylicPath) {
-            $acrylicPath = 'C:\Program Files (x86)\Acrylic DNS Proxy'
-        }
+        else {
+            $acrylicPath = $null
+            if (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue) {
+                $acrylicPath = Get-AcrylicPath
+            }
+            if (-not $acrylicPath) {
+                $acrylicPath = 'C:\Program Files (x86)\Acrylic DNS Proxy'
+            }
 
-        $hostsPath = Join-Path $acrylicPath 'AcrylicHosts.txt'
-        if (Test-Path -LiteralPath $hostsPath) {
-            Copy-Item -LiteralPath $hostsPath -Destination $script:AcrylicHostsSnapshotPath -Force
-            $files += 'AcrylicHosts.txt.captive-portal-snapshot'
-        }
+            $hostsPath = Join-Path $acrylicPath 'AcrylicHosts.txt'
+            if (Test-Path -LiteralPath $hostsPath) {
+                Copy-Item -LiteralPath $hostsPath -Destination $script:AcrylicHostsSnapshotPath -Force
+                $files += 'AcrylicHosts.txt.captive-portal-snapshot'
+            }
 
-        $configurationPath = Join-Path $acrylicPath 'AcrylicConfiguration.ini'
-        if (Test-Path -LiteralPath $configurationPath) {
-            Copy-Item -LiteralPath $configurationPath -Destination $script:AcrylicConfigurationSnapshotPath -Force
-            $files += 'AcrylicConfiguration.ini.captive-portal-snapshot'
+            $configurationPath = Join-Path $acrylicPath 'AcrylicConfiguration.ini'
+            if (Test-Path -LiteralPath $configurationPath) {
+                Copy-Item -LiteralPath $configurationPath -Destination $script:AcrylicConfigurationSnapshotPath -Force
+                $files += 'AcrylicConfiguration.ini.captive-portal-snapshot'
+            }
         }
     }
     catch {
-        $errors += "acrylic: $_"
+        $errors += "dns engine: $_"
     }
 
     return [pscustomobject]@{
@@ -214,20 +231,33 @@ function Test-ProtectedModeBlocksFixtureHost {
         server = '127.0.0.1'
         blocked = $false
         addresses = @()
+        reply = ''
         error = ''
     }
 
     try {
         $answers = @(Resolve-DnsName -Name $script:FixtureHost -Server 127.0.0.1 -DnsOnly -Type A -ErrorAction Stop)
         $result.addresses = @($answers | Where-Object { $_.IPAddress } | ForEach-Object { [string]$_.IPAddress })
-        $result.blocked = $false
     }
     catch {
-        $result.blocked = $true
+        # NXDOMAIN lands here, and so does silence: the reply below tells them apart.
         $result.error = [string]$_
     }
 
+    $refusal = Get-OpenPathE2EDnsRefusal -Name $script:FixtureHost
+    $result.reply = $refusal.Reply
+    $result.blocked = [bool]($refusal.Refused -and $result.addresses.Count -eq 0)
     return $result
+}
+
+function Confirm-NavigationDnsEngine {
+    # The lane has no whitelist when it is staged, and openpathd needs one to
+    # serve: give it one and require the switch.
+    Initialize-OpenPathE2EWhitelist -OpenPathRoot $script:InstalledOpenPathRoot
+    $settle = Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:InstalledOpenPathRoot
+    if (-not $settle.Settled) {
+        throw "The captive portal navigation lane must end on openpathd and did not switch: $($settle.ReasonCode)"
+    }
 }
 
 function Find-NativeHostScriptPath {
@@ -563,9 +593,10 @@ function Get-PortalConcurrencyObservation {
             $latestPayload = [pscustomobject]@{ readError = [string]$_ }
         }
     }
+    $dnsEngine = Get-OpenPathE2EDnsEngineStatus -OpenPathRoot $script:InstalledOpenPathRoot -ExpectedEngine openpathd
     $hostsPath = 'C:\Program Files (x86)\Acrylic DNS Proxy\AcrylicHosts.txt'
     $hostsSnapshot = ''
-    if (Test-Path -LiteralPath $hostsPath) {
+    if ($dnsEngine.engine -eq 'acrylic' -and (Test-Path -LiteralPath $hostsPath)) {
         $hostsSnapshot = (Get-Content -LiteralPath $hostsPath -Raw -ErrorAction SilentlyContinue) `
             -replace '(?m)^(\s*\d{1,3}(?:\.\d{1,3}){3}\s+).+$', '$1<redacted-host>'
     }
@@ -590,6 +621,7 @@ function Get-PortalConcurrencyObservation {
         dnsResetAt = if ($activeMarker -and $activeMarker.PSObject.Properties['dnsResetAt']) { [string]$activeMarker.dnsResetAt } else { '' }
         upstreamCapturedAt = if ($activeMarker -and $activeMarker.PSObject.Properties['upstreamCapturedAt']) { [string]$activeMarker.upstreamCapturedAt } else { '' }
         passthroughEgress = if ($activeMarker -and $activeMarker.PSObject.Properties['passthroughEgress']) { $activeMarker.passthroughEgress } else { $null }
+        dnsEngine = $dnsEngine.engine
         acrylicHostsSnapshotRedacted = $hostsSnapshot
         noFailedTask = ($null -ne $taskLastResult) -and ($taskLastResult -eq 0)
         taskLastResult = $taskLastResult
@@ -845,19 +877,21 @@ function Invoke-FirefoxRetryObservation {
 
 function Test-BlockedDomainStillBlocked {
     $domain = 'this-should-be-blocked-test-12345.com'
+    $answers = @()
+    $resolveError = ''
     try {
-        $result = Resolve-DnsName -Name $domain -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue
-        return [pscustomobject]@{
-            domain = $domain
-            blocked = ($null -eq $result)
-        }
+        $answers = @(Resolve-DnsName -Name $domain -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue)
     }
     catch {
-        return [pscustomobject]@{
-            domain = $domain
-            blocked = $true
-            error = [string]$_
-        }
+        $resolveError = [string]$_
+    }
+
+    $refusal = Get-OpenPathE2EDnsRefusal -Name $domain
+    return [pscustomobject]@{
+        domain = $domain
+        blocked = [bool]($refusal.Refused -and $answers.Count -eq 0)
+        reply = $refusal.Reply
+        error = $resolveError
     }
 }
 
@@ -896,20 +930,25 @@ function Invoke-CaptivePortalNavigationRun {
     $dnsBefore = Get-DnsAddressSnapshot
     Save-Json -Value $dnsBefore -Path $script:DnsBeforePath
 
-    $protectedBlock = Test-ProtectedModeBlocksFixtureHost
+    $protectedBlock = $null
     $nativeResponse = $null
     $nativeReconcileResponse = $null
     $firefoxNavigation = $null
     $environmentSnapshots = $null
-    if (-not $protectedBlock.blocked) {
-        throw "Protected mode did not block fixture host $script:FixtureHost through 127.0.0.1."
-    }
 
     try {
         Stage-OpenPathDirectRunnerRuntime `
             -RepoRoot $script:RepoRoot `
             -InstalledOpenPathRoot $script:InstalledOpenPathRoot `
             -InstalledRecoveryScriptPath $script:InstalledRecoveryScriptPath
+        Confirm-NavigationDnsEngine
+
+        $protectedBlock = Test-ProtectedModeBlocksFixtureHost
+        if (-not $protectedBlock.blocked) {
+            throw "Protected mode did not block fixture host $script:FixtureHost through 127.0.0.1: $($protectedBlock.reply)."
+        }
+        $null = Ensure-OpenPathDirectRunnerConfig -DeclareFixtureHost
+        $null = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:InstalledOpenPathRoot -ExpectedEngine openpathd
         $environmentSnapshots = Copy-CaptivePortalEnvironmentSnapshots
         Install-LocalOnlyCaptivePortalRecoveryFixture
         Clear-LocalOnlyCaptivePortalRecoveryMarker
@@ -968,7 +1007,11 @@ function Invoke-CaptivePortalNavigationRun {
     else {
         ''
     }
+    # openpathd applied the cleared marker and serves the normal policy again.
+    $dnsEngineAfter = Get-OpenPathE2EDnsEngineStatus -OpenPathRoot $script:InstalledOpenPathRoot -ExpectedEngine openpathd -TimeoutSeconds 30
     $postAuthProtectedModeRestored = [bool](
+        $dnsEngineAfter.serving -and
+        $dnsEngineAfter.policyMode -eq 'Protected' -and
         $nativeReconcileResponse.success -and
         $nativeReconcileResponse.protectedModeRestored -and
         $nativeReconcileResponse.localDnsLoopbackRestored -and
@@ -990,6 +1033,8 @@ function Invoke-CaptivePortalNavigationRun {
 
     $result = [pscustomobject]@{
         profile = 'captive-portal-navigation'
+        dnsEngine = $dnsEngineAfter.engine
+        dnsEngineAfter = $dnsEngineAfter
         success = $targetPlatformSymptomCleared
         evidenceLevel = 'post-auth-recovery-direct-runner'
         nativeRecoveryVerified = $nativeRecoveryVerified

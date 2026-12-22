@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { assertWeduCaptivePortalResult } from '../scripts/assert-wedu-captive-portal-result.mjs';
+
+const validatorPath = fileURLToPath(
+  new URL('../scripts/assert-wedu-captive-portal-result.mjs', import.meta.url)
+);
 
 function writeJsonFile(artifactDir, name, payload, { bom = false } = {}) {
   const content = JSON.stringify(payload, null, 2);
@@ -25,6 +31,7 @@ function baseResult(overrides = {}) {
     profile: 'captive-portal-wedu-lab',
     evidenceLevel: 'wedu-lab-direct-runner',
     schemaVersion: 2,
+    dnsEngine: 'acrylic',
     labNetwork: {
       labNetworkVerified: true,
     },
@@ -142,6 +149,10 @@ function openPathProtectionAfter(overrides = {}) {
     server: '127.0.0.1',
     adapterLocalDnsRestored: true,
     adaptersUsingLocalDns: ['Ethernet'],
+    dnsEngine: 'acrylic',
+    dnsEngineServing: true,
+    dnsEnginePolicyMode: '',
+    acrylicHostsReadable: true,
     acrylicPrimaryServerAddress: '10.77.0.1',
     acrylicSecondaryServerAddress: '1.1.1.1',
     acrylicNxWildcardPresent: true,
@@ -535,5 +546,144 @@ describe('WEDU captive portal result validator', () => {
       () => assertWeduCaptivePortalResult({ artifactDir, evidenceMode: 'target-platform' }),
       /postAuthMarkerNeverPresent/
     );
+  });
+});
+
+// What the harness writes on openpathd: Acrylic is stopped, so its old files say nothing.
+function openPathdProtectionAfter(overrides = {}) {
+  return openPathProtectionAfter({
+    dnsEngine: 'openpathd',
+    dnsEnginePolicyMode: 'Protected',
+    acrylicHostsReadable: false,
+    ...overrides,
+  });
+}
+
+function assertLab({ result = {}, protection, dnsEngine, evidenceMode = 'target-platform' }) {
+  const files = targetPlatformFiles();
+  if (protection) {
+    files['wedu-lab-openpath-protection-after.json'] = protection;
+  }
+  const artifactDir = makeArtifactDir({
+    'direct-captive-portal-wedu-lab-result.json': baseResult(result),
+    'wedu-lab-browser-before.json': browserBefore(),
+    ...files,
+  });
+  return () => assertWeduCaptivePortalResult({ artifactDir, evidenceMode, dnsEngine });
+}
+
+describe('WEDU captive portal result validator: DNS engine', () => {
+  for (const evidenceMode of ['lab-direct', 'target-platform']) {
+    test(`rejects ${evidenceMode} evidence that does not say which engine it ran on`, () => {
+      assert.throws(
+        assertLab({ result: { dnsEngine: undefined }, evidenceMode }),
+        /validation failed: dnsEngine/
+      );
+      assert.throws(
+        assertLab({ result: { dnsEngine: '' }, evidenceMode }),
+        /validation failed: dnsEngine/
+      );
+    });
+  }
+
+  test('rejects a run on another engine than the one that was asked for', () => {
+    assert.doesNotThrow(assertLab({ dnsEngine: 'acrylic' }));
+    assert.throws(assertLab({ dnsEngine: 'openpathd' }), /dnsEngine must be openpathd/);
+  });
+
+  test('accepts openpathd that serves the protected policy', () => {
+    assert.doesNotThrow(
+      assertLab({
+        result: { dnsEngine: 'openpathd' },
+        protection: openPathdProtectionAfter(),
+        dnsEngine: 'openpathd',
+      })
+    );
+    assert.doesNotThrow(
+      assertLab({
+        result: { dnsEngine: 'openpathd' },
+        protection: openPathdProtectionAfter({ dnsEnginePolicyMode: 'StaleFailsafe' }),
+      })
+    );
+  });
+
+  for (const policyMode of ['FailOpen', 'CaptivePortalLimited', 'protected', '']) {
+    test(`rejects openpathd whose policy mode is "${policyMode}"`, () => {
+      assert.throws(
+        assertLab({
+          result: { dnsEngine: 'openpathd' },
+          protection: openPathdProtectionAfter({ dnsEnginePolicyMode: policyMode }),
+        }),
+        /wedu-lab-openpath-protection-after\.json dnsEnginePolicyMode/
+      );
+    });
+  }
+
+  for (const engine of ['acrylic', 'openpathd']) {
+    const protection = engine === 'acrylic' ? openPathProtectionAfter : openPathdProtectionAfter;
+
+    test(`rejects ${engine} without evidence that it serves`, () => {
+      for (const dnsEngineServing of [false, undefined]) {
+        assert.throws(
+          assertLab({
+            result: { dnsEngine: engine },
+            protection: protection({ dnsEngineServing }),
+          }),
+          /wedu-lab-openpath-protection-after\.json dnsEngineServing/
+        );
+      }
+    });
+
+    test(`rejects a protection artifact of ${engine} with another engine than the result`, () => {
+      const other = engine === 'acrylic' ? 'openpathd' : 'acrylic';
+      assert.throws(
+        assertLab({ result: { dnsEngine: other }, protection: protection() }),
+        /wedu-lab-openpath-protection-after\.json dnsEngine/
+      );
+    });
+  }
+
+  test('rejects Acrylic whose hosts file was not read, whatever openpathd published', () => {
+    assert.throws(
+      assertLab({
+        protection: openPathProtectionAfter({
+          acrylicHostsReadable: false,
+          dnsEnginePolicyMode: 'Protected',
+        }),
+      }),
+      /wedu-lab-openpath-protection-after\.json acrylicHostsReadable/
+    );
+  });
+
+  test('rejects openpathd that is not serving although the old Acrylic hosts file looks right', () => {
+    assert.throws(
+      assertLab({
+        result: { dnsEngine: 'openpathd' },
+        protection: openPathdProtectionAfter({
+          dnsEngineServing: false,
+          dnsEnginePolicyMode: '',
+          acrylicHostsReadable: true,
+          acrylicCaptivePortalSectionPresent: false,
+        }),
+      }),
+      /wedu-lab-openpath-protection-after\.json dnsEngineServing/
+    );
+  });
+
+  test('takes the asked engine from the command line', () => {
+    const artifactDir = makeArtifactDir({
+      'direct-captive-portal-wedu-lab-result.json': baseResult(),
+      'wedu-lab-browser-before.json': browserBefore(),
+    });
+    const run = (...args) =>
+      spawnSync(process.execPath, [validatorPath, artifactDir, ...args], { encoding: 'utf8' });
+
+    assert.equal(run('--dns-engine', 'acrylic').status, 0);
+    const mismatch = run('--dns-engine=openpathd');
+    assert.equal(mismatch.status, 1);
+    assert.match(mismatch.stderr, /dnsEngine must be openpathd/);
+    const unknown = run('--dns-engine', 'dnsmasq');
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /--dns-engine must be one of/);
   });
 });

@@ -268,3 +268,63 @@ SH
     [ "$status" -ne 0 ]
     [ "$(wc -l < "$CALLS")" -eq 3 ]
 }
+
+# The lab runs on either DNS engine, chosen by the operator; openpathd is the default.
+write_diagnostic_harness() {
+    HARNESS="$BATS_TEST_TMPDIR/diagnostic.sh"
+    export CALLS="$BATS_TEST_TMPDIR/calls"
+    {
+        echo 'set -euo pipefail'
+        grep '^DNS_ENGINE=' "$SCRIPT"
+        awk '/^run_wedu_direct_diagnostic\(\) \{/,/^}/' "$SCRIPT"
+        cat <<'SH'
+REPO_ROOT="$BATS_TEST_TMPDIR"
+ARTIFACT_DIR="$BATS_TEST_TMPDIR/artifacts"
+PROXMOX_HOST=proxmox WINDOWS_VMID=110 WINDOWS_REPO_ROOT=C:\\ci DIRECT_TIMEOUT_SECONDS=900
+GATEWAY_URL=http://gateway EXPECTED_DNS=10.77.0.53 EXPECTED_SUBNET=10.77.0.0/24
+read_gateway_token() { echo token; }
+fail() { echo "FAIL: $*"; exit 1; }
+npm() { echo "diagnostic engine=${OPENPATH_WEDU_LAB_DNS_ENGINE:-unset}" >>"$CALLS"; }
+node() { echo "assert ${*:2}" >>"$CALLS"; }
+run_wedu_direct_diagnostic
+SH
+    } >"$HARNESS"
+}
+
+@test "WEDU lab runs on openpathd by default and requires it of the result" {
+    write_diagnostic_harness
+
+    run env -u OPENPATH_WEDU_LAB_DNS_ENGINE bash "$HARNESS"
+
+    [ "$status" -eq 0 ]
+    grep -qx 'diagnostic engine=openpathd' "$CALLS"
+    grep -q -- '--evidence-mode target-platform --dns-engine openpathd$' "$CALLS"
+}
+
+@test "WEDU lab hands the engine the operator chose to the diagnostic and to the validator" {
+    write_diagnostic_harness
+
+    OPENPATH_WEDU_LAB_DNS_ENGINE=acrylic run bash "$HARNESS"
+
+    [ "$status" -eq 0 ]
+    grep -qx 'diagnostic engine=acrylic' "$CALLS"
+    grep -q -- '--dns-engine acrylic$' "$CALLS"
+}
+
+@test "WEDU lab refuses an unknown DNS engine before it touches anything" {
+    OPENPATH_WEDU_LAB_DNS_ENGINE=dnsmasq OPENPATH_WEDU_CI_DRY_RUN=1 \
+        OPENPATH_WEDU_CI_ARTIFACT_DIR="$BATS_TEST_TMPDIR/artifacts" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"OPENPATH_WEDU_LAB_DNS_ENGINE must be openpathd or acrylic"* ]]
+    [[ "$output" != *"would mutate"* ]]
+}
+
+@test "configure_windows_lab_network also stops a leftover openpathd before the convergence loop" {
+    local stop_line loop_line
+    stop_line="$(grep -n "Stop-Service -Name 'OpenPathAgentSvc'" "$SCRIPT" | head -1 | cut -d: -f1)"
+    loop_line="$(grep -Fn 'for (\$attempt = 1' "$SCRIPT" | head -1 | cut -d: -f1)"
+
+    [ -n "$stop_line" ]
+    [ "$stop_line" -lt "$loop_line" ]
+}

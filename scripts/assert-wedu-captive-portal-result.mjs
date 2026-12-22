@@ -11,6 +11,9 @@ const POST_AUTH_DNS_FILE = 'wedu-lab-dns-post-auth.json';
 const NETWORK_AFTER_FILE = 'wedu-lab-network-after.json';
 const OPENPATH_PROTECTION_AFTER_FILE = 'wedu-lab-openpath-protection-after.json';
 const VALID_MODES = new Set(['lab-direct', 'target-platform']);
+const DNS_ENGINES = ['acrylic', 'openpathd'];
+// A machine whose whitelist is old serves the stale fail-safe policy: also protected.
+const PROTECTED_POLICY_MODES = ['Protected', 'StaleFailsafe'];
 
 function readJson(path) {
   try {
@@ -58,7 +61,26 @@ function dnsServersForAdapters(adapters) {
   return arrayValue(adapters).flatMap((adapter) => arrayValue(adapter?.dnsServers));
 }
 
-function requirePostAuthProtectionAfter(protectionAfter) {
+// Each engine has its own proof: the other one's files may still be on disk.
+function requirePostAuthEnginePolicy(protectionAfter, dnsEngine) {
+  const field = (name) => `${OPENPATH_PROTECTION_AFTER_FILE} ${name}`;
+  requireField(protectionAfter.dnsEngine === dnsEngine, field('dnsEngine'));
+  requireField(protectionAfter.dnsEngineServing === true, field('dnsEngineServing'));
+  if (dnsEngine === 'openpathd') {
+    requireField(
+      PROTECTED_POLICY_MODES.includes(protectionAfter.dnsEnginePolicyMode),
+      field('dnsEnginePolicyMode')
+    );
+    return;
+  }
+  requireField(protectionAfter.acrylicHostsReadable === true, field('acrylicHostsReadable'));
+  requireField(
+    protectionAfter.acrylicCaptivePortalSectionPresent === false,
+    field('acrylicCaptivePortalSectionPresent')
+  );
+}
+
+function requirePostAuthProtectionAfter(protectionAfter, dnsEngine) {
   requireField(
     (protectionAfter.server ?? protectionAfter.resolverServer) === '127.0.0.1',
     `${OPENPATH_PROTECTION_AFTER_FILE} server`
@@ -91,10 +113,7 @@ function requirePostAuthProtectionAfter(protectionAfter) {
     arrayValue(protectionAfter.adaptersUsingLocalDns).length > 0,
     `${OPENPATH_PROTECTION_AFTER_FILE} adaptersUsingLocalDns`
   );
-  requireField(
-    protectionAfter.acrylicCaptivePortalSectionPresent === false,
-    `${OPENPATH_PROTECTION_AFTER_FILE} acrylicCaptivePortalSectionPresent`
-  );
+  requirePostAuthEnginePolicy(protectionAfter, dnsEngine);
 }
 
 function requirePostAuthDnsEvidence(postAuthDns) {
@@ -152,12 +171,19 @@ function requirePostAuthNetworkEvidence(networkAfter) {
   );
 }
 
-export function assertWeduCaptivePortalResult({ artifactDir, evidenceMode = 'lab-direct' }) {
+export function assertWeduCaptivePortalResult({
+  artifactDir,
+  evidenceMode = 'lab-direct',
+  dnsEngine,
+}) {
   if (!artifactDir) {
     fail('artifactDir is required');
   }
   if (!VALID_MODES.has(evidenceMode)) {
     fail(`evidenceMode must be one of ${[...VALID_MODES].join(', ')}`);
+  }
+  if (dnsEngine !== undefined && !DNS_ENGINES.includes(dnsEngine)) {
+    fail(`--dns-engine must be one of ${DNS_ENGINES.join(', ')}`);
   }
 
   const result = readJson(join(artifactDir, RESULT_FILE));
@@ -179,6 +205,10 @@ export function assertWeduCaptivePortalResult({ artifactDir, evidenceMode = 'lab
     ['openPathProtectionAfter.protectedModeRestored', true],
   ]) {
     requireResultField(result, path, expected);
+  }
+  requireField(DNS_ENGINES.includes(result.dnsEngine), 'dnsEngine');
+  if (dnsEngine !== undefined) {
+    requireField(result.dnsEngine === dnsEngine, `dnsEngine must be ${dnsEngine}`);
   }
 
   if (evidenceMode === 'lab-direct') {
@@ -205,7 +235,7 @@ export function assertWeduCaptivePortalResult({ artifactDir, evidenceMode = 'lab
   requireField(browserAfterFailureKind(browserAfter) === 'none', 'failureKind none');
   requirePostAuthDnsEvidence(postAuthDns);
   requirePostAuthNetworkEvidence(networkAfter);
-  requirePostAuthProtectionAfter(openPathProtectionAfter);
+  requirePostAuthProtectionAfter(openPathProtectionAfter, result.dnsEngine);
 
   return {
     result,
@@ -221,6 +251,7 @@ function parseCli(argv) {
   const args = [...argv];
   const artifactDir = args.shift();
   let evidenceMode = 'lab-direct';
+  let dnsEngine;
 
   while (args.length > 0) {
     const arg = args.shift();
@@ -232,10 +263,18 @@ function parseCli(argv) {
       evidenceMode = arg.slice('--evidence-mode='.length);
       continue;
     }
+    if (arg === '--dns-engine') {
+      dnsEngine = args.shift() ?? '';
+      continue;
+    }
+    if (arg?.startsWith('--dns-engine=')) {
+      dnsEngine = arg.slice('--dns-engine='.length);
+      continue;
+    }
     fail(`unknown argument ${arg}`);
   }
 
-  return { artifactDir, evidenceMode };
+  return { artifactDir, evidenceMode, dnsEngine };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

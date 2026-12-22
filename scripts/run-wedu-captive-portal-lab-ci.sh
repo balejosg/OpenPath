@@ -20,6 +20,8 @@ GATEWAY_URL="${OPENPATH_WEDU_LAB_GATEWAY_URL:-http://10.77.0.1}"
 # is what reproduces production, where only the DhcpNameServer resolves the portal.
 EXPECTED_DNS="${OPENPATH_WEDU_LAB_EXPECTED_DNS:-10.77.0.53}"
 EXPECTED_SUBNET="${OPENPATH_WEDU_LAB_EXPECTED_SUBNET:-10.77.0.0/24}"
+# DNS engine the run is on: openpathd (the default) or acrylic.
+DNS_ENGINE="${OPENPATH_WEDU_LAB_DNS_ENGINE:-openpathd}"
 DIRECT_TIMEOUT_SECONDS="${OPENPATH_WEDU_CI_DIRECT_TIMEOUT_SECONDS:-900}"
 ARTIFACT_DIR="${OPENPATH_WEDU_CI_ARTIFACT_DIR:-.opencode/tmp/wedu-captive-portal-lab-ci/$(date -u +%Y%m%dT%H%M%SZ)}"
 WINDOWS_REPO_ROOT="${OPENPATH_WEDU_CI_WINDOWS_REPO_ROOT:-C:\\Windows\\Temp\\openpath-wedu-ci}"
@@ -705,6 +707,7 @@ configure_windows_lab_network() {
   run_windows_ps 120 "
 \$ErrorActionPreference = 'Continue'
 Stop-Service -Name 'AcrylicDNSProxySvc' -Force -ErrorAction SilentlyContinue
+Stop-Service -Name 'OpenPathAgentSvc' -Force -ErrorAction SilentlyContinue
 Get-NetAdapter -ErrorAction SilentlyContinue |
   Where-Object { \$_.Status -eq 'Up' } |
   ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex \$_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
@@ -796,9 +799,10 @@ run_wedu_direct_diagnostic() {
       OPENPATH_WEDU_LAB_GATEWAY_URL="$GATEWAY_URL" \
       OPENPATH_WEDU_LAB_EXPECTED_DNS="$EXPECTED_DNS" \
       OPENPATH_WEDU_LAB_EXPECTED_SUBNET="$EXPECTED_SUBNET" \
+      OPENPATH_WEDU_LAB_DNS_ENGINE="$DNS_ENGINE" \
       npm run diagnostics:windows:direct -- "${direct_args[@]}"
   )
-  node "$REPO_ROOT/scripts/assert-wedu-captive-portal-result.mjs" "$ARTIFACT_DIR" --evidence-mode target-platform
+  node "$REPO_ROOT/scripts/assert-wedu-captive-portal-result.mjs" "$ARTIFACT_DIR" --evidence-mode target-platform --dns-engine "$DNS_ENGINE"
 }
 
 # Desktop Survival shares VM 110 and leaves it stopped on its own survival-pro-*
@@ -895,6 +899,10 @@ run_gateway_preflight() {
 }
 
 main() {
+  case "$DNS_ENGINE" in
+    openpathd | acrylic) ;;
+    *) fail "OPENPATH_WEDU_LAB_DNS_ENGINE must be openpathd or acrylic, got: $DNS_ENGINE" ;;
+  esac
   if [ "$DRY_RUN" = "1" ]; then
     log "dry-run: WEDU captive portal lab CI would mutate VM $WINDOWS_VMID through $PROXMOX_HOST"
     return 0

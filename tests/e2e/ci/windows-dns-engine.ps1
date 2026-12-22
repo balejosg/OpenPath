@@ -57,6 +57,16 @@ function Test-OpenPathE2EWhitelist {
     return (Test-Path -LiteralPath ([System.IO.Path]::Combine($OpenPathRoot, 'data', 'whitelist.txt')))
 }
 
+function Initialize-OpenPathE2EWhitelist {
+    # openpathd needs a whitelist to serve: a minimal one for a lane that stages
+    # the product on a machine that has none
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    if (Test-OpenPathE2EWhitelist -OpenPathRoot $OpenPathRoot) { return }
+    Set-Content -LiteralPath ([System.IO.Path]::Combine($OpenPathRoot, 'data', 'whitelist.txt')) `
+        -Value '## WHITELIST', 'www.msftconnecttest.com' -Encoding ASCII
+}
+
 function Get-OpenPathE2EDnsEngineService {
     # the service of an engine, or $null when it is not registered
     param([Parameter(Mandatory = $true)][ValidateSet('acrylic', 'openpathd')][string]$Engine)
@@ -205,6 +215,62 @@ function Wait-OpenPathE2EDnsPolicy {
     }
 }
 
+function Get-OpenPathE2EDnsEngineStatus {
+    <#
+    .SYNOPSIS
+    Get-OpenPathE2EDnsPolicyEvidence for a harness that records the outcome
+    instead of failing: serving is false and error says why.
+    .OUTPUTS
+    engine (from the record), serving, policyMode and upstreams (addresses, both
+    openpathd only) and error.
+    #>
+    param(
+        [string]$OpenPathRoot = 'C:\OpenPath',
+        [ValidateSet('', 'acrylic', 'openpathd')][string]$ExpectedEngine = '',
+        [int]$TimeoutSeconds = 0
+    )
+
+    $status = [ordered]@{ engine = ''; serving = $false; policyMode = ''; upstreams = @(); error = '' }
+    try {
+        $status.engine = (Get-OpenPathE2EDnsEngineRecord -OpenPathRoot $OpenPathRoot).ActiveEngine
+        # Without an expected engine the recorded one is asked: whether a machine
+        # should be on openpathd is for the caller to say.
+        $expected = if ($ExpectedEngine) { $ExpectedEngine } else { $status.engine }
+        $evidence = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $OpenPathRoot -ExpectedEngine $expected -TimeoutSeconds $TimeoutSeconds
+        if ($evidence.Engine -eq 'openpathd') {
+            $status.policyMode = [string]$evidence.PolicyMode
+            $status.upstreams = @($evidence.Upstreams | ForEach-Object { ([string]$_) -replace ':\d+$', '' })
+        }
+        $status.serving = $true
+    }
+    catch {
+        $status.error = [string]$_
+    }
+    return [pscustomobject]$status
+}
+
+function Get-OpenPathE2EDnsRefusal {
+    <#
+    .SYNOPSIS
+    Whether the resolver on 127.0.0.1 refuses Name: it replies, with no address.
+    .DESCRIPTION
+    Acrylic answers NODATA and openpathd NXDOMAIN. No reply and a failure code
+    are not a refusal: a resolver that answers nothing blocks nothing.
+    .OUTPUTS
+    Refused and Reply (what came back, for messages).
+    #>
+    param([Parameter(Mandatory = $true)][string]$Name)
+
+    $reply = Invoke-OpenPathE2EProduct -ArgumentList $Name -ScriptBlock {
+        param($Query)
+        Invoke-OpenPathDnsQuery -Name $Query
+    }
+    return [pscustomobject]@{
+        Refused = [bool]($reply -and $reply.Rcode -in 0, 3 -and $reply.Answers -eq 0)
+        Reply   = if ($reply) { "rcode=$($reply.Rcode) answers=$($reply.Answers)" } else { 'no reply' }
+    }
+}
+
 function Restart-OpenPathE2EDnsEngine {
     <#
     .SYNOPSIS
@@ -250,6 +316,54 @@ function Restart-OpenPathE2EDnsEngine {
     return (Wait-OpenPathE2EDnsPolicy -OpenPathRoot $OpenPathRoot -TimeoutSeconds $TimeoutSeconds)
 }
 
+function Invoke-OpenPathE2EInstalledScript {
+    <#
+    .SYNOPSIS
+    Runs Script against the modules of the installed tree in a process of its own,
+    under the PowerShell that the product runs on: the installed modules do not
+    replace the ones of the harness, and the script cannot hold the lane forever.
+    .OUTPUTS
+    Completed, ExitCode, Output and ErrorOutput. Script sees $Root and $Argument.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [Parameter(Mandatory = $true)][string[]]$Module,
+        [Parameter(Mandatory = $true)][string]$Script,
+        [string]$Argument = '',
+        [int]$TimeoutSeconds = 900
+    )
+
+    $shell = if (Get-Command -Name 'powershell.exe' -ErrorAction SilentlyContinue) { 'powershell.exe' } else { [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
+    # The runner reset stops a leftover process by this name.
+    $scriptPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "openpath-e2e-settle-$([guid]::NewGuid().ToString('N')).ps1")
+    Set-Content -LiteralPath $scriptPath -Encoding ASCII -Value (@'
+param([string]$Root, [string]$Modules, [string]$Argument = '')
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    # Started from pwsh it inherits its module path, where Get-FileHash does not load.
+    $env:PSModulePath = (@('Machine', 'User') |
+            ForEach-Object { [Environment]::GetEnvironmentVariable('PSModulePath', $_) } |
+            Where-Object { $_ }) -join ';'
+}
+$env:OPENPATH_WINDOWS_ROOT = $Root
+foreach ($name in $Modules -split ',') {
+    Import-Module (Join-Path $Root "lib\$name.psm1") -Force -DisableNameChecking
+}
+'@ + "`n" + $Script)
+
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, $OpenPathRoot, ($Module -join ','))
+    if ($Argument) { $arguments += $Argument }
+    try {
+        return Invoke-OpenPathE2EProduct -ArgumentList $shell, $arguments, $TimeoutSeconds -ScriptBlock {
+            param($FilePath, $Arguments, $Timeout)
+            Invoke-OpenPathAgentServiceCommand -FilePath $FilePath -Arguments $Arguments -TimeoutSeconds $Timeout
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-OpenPathE2EDnsEngineSettle {
     <#
     .SYNOPSIS
@@ -283,57 +397,32 @@ function Invoke-OpenPathE2EDnsEngineSettle {
         return [pscustomobject]@{ Settled = $false; Engine = $engine; Status = 'Skipped'; ReasonCode = $reason }
     }
 
-    # A process of its own, under the PowerShell that the product runs on: the
-    # installed modules do not replace the ones of the harness, and the step
-    # cannot hold the lane forever.
-    $shell = if (Get-Command -Name 'powershell.exe' -ErrorAction SilentlyContinue) { 'powershell.exe' } else { [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
-    $scriptPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "openpath-e2e-settle-$([guid]::NewGuid().ToString('N')).ps1")
-    Set-Content -LiteralPath $scriptPath -Encoding ASCII -Value @'
-param([string]$Root)
-$ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSEdition -ne 'Core') {
-    # Started from pwsh it inherits its module path, where Get-FileHash does not load.
-    $env:PSModulePath = (@('Machine', 'User') |
-            ForEach-Object { [Environment]::GetEnvironmentVariable('PSModulePath', $_) } |
-            Where-Object { $_ }) -join ';'
-}
-foreach ($name in 'Common', 'DNS', 'Firewall') {
-    Import-Module (Join-Path $Root "lib\$name.psm1") -Force -DisableNameChecking
-}
+    $script = @'
 $outcome = Invoke-OpenPathDnsEngineEnsure -OpenPathRoot $Root
 Write-Output ('OPENPATH-E2E-SETTLE ' + ($outcome | ConvertTo-Json -Compress))
 '@
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $postponed = 0
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, $OpenPathRoot)
-    try {
-        while ($true) {
-            $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds)
-            $run = Invoke-OpenPathE2EProduct -ArgumentList $shell, $arguments, $remaining -ScriptBlock {
-                param($FilePath, $Arguments, $Timeout)
-                Invoke-OpenPathAgentServiceCommand -FilePath $FilePath -Arguments $Arguments -TimeoutSeconds $Timeout
-            }
-            $outcome = $null
-            foreach ($line in @(([string]$run.Output) -split "`r?`n" | Where-Object { $_ })) {
-                if ($line -like 'OPENPATH-E2E-SETTLE *') { $outcome = $line.Substring(20) | ConvertFrom-Json }
-                else { Write-Host $line }
-            }
-            if ($null -eq $outcome) {
-                Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $OpenPathRoot
-                throw "The DNS engine step did not finish (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
-            }
-            # The network postpones a switch without judging the binary: the product
-            # tries again in its next cycle, and so does this, twice.
-            if ($outcome.Status -eq 'Postponed') { $postponed++ }
-            # Lock busy: a scheduled task of the lane holds the locks.
-            $again = $outcome.ReasonCode -eq 'dns-engine-lock-busy' -or ($outcome.Status -eq 'Postponed' -and $postponed -lt 3)
-            if (-not $again -or [DateTime]::UtcNow -ge $deadline) { break }
-            Start-Sleep -Seconds 10
+    while ($true) {
+        $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds)
+        $run = Invoke-OpenPathE2EInstalledScript -OpenPathRoot $OpenPathRoot -Module 'Common', 'DNS', 'Firewall' -Script $script -TimeoutSeconds $remaining
+        $outcome = $null
+        foreach ($line in @(([string]$run.Output) -split "`r?`n" | Where-Object { $_ })) {
+            if ($line -like 'OPENPATH-E2E-SETTLE *') { $outcome = $line.Substring(20) | ConvertFrom-Json }
+            else { Write-Host $line }
         }
-    }
-    finally {
-        Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+        if ($null -eq $outcome) {
+            Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $OpenPathRoot
+            throw "The DNS engine step did not finish (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
+        }
+        # The network postpones a switch without judging the binary: the product
+        # tries again in its next cycle, and so does this, twice.
+        if ($outcome.Status -eq 'Postponed') { $postponed++ }
+        # Lock busy: a scheduled task of the lane holds the locks.
+        $again = $outcome.ReasonCode -eq 'dns-engine-lock-busy' -or ($outcome.Status -eq 'Postponed' -and $postponed -lt 3)
+        if (-not $again -or [DateTime]::UtcNow -ge $deadline) { break }
+        Start-Sleep -Seconds 10
     }
 
     $record = Get-OpenPathE2EDnsEngineRecord -OpenPathRoot $OpenPathRoot

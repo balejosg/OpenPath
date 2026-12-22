@@ -1210,6 +1210,29 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     assert.doesNotMatch(weduScript, /\$browserBefore = \$browserLimited/);
   });
 
+  test('captive-portal-wedu-lab mode hands the chosen DNS engine to the Windows run', () => {
+    const script = readText('scripts/run-windows-runner-direct.mjs');
+    assert.match(script, /\$env:OPENPATH_WEDU_LAB_DNS_ENGINE = \$\{JSON\.stringify\(dnsEngine\)\}/);
+
+    for (const engine of ['', 'openpathd', 'acrylic']) {
+      const accepted = runDirectDiagnostic(['--mode', 'captive-portal-wedu-lab'], {
+        OPENPATH_WEDU_LAB_DNS_ENGINE: engine,
+      });
+      assert.equal(accepted.status, 0, accepted.stderr);
+    }
+    const rejected = runDirectDiagnostic(['--mode', 'captive-portal-wedu-lab'], {
+      OPENPATH_WEDU_LAB_DNS_ENGINE: 'acrylic"; Stop-Computer; "',
+    });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /OPENPATH_WEDU_LAB_DNS_ENGINE must be openpathd or acrylic/);
+  });
+
+  test('captive-portal-navigation collects the engine summary that replaces the Acrylic files', () => {
+    const script = readText('scripts/run-windows-runner-direct.mjs');
+    const list = script.match(/const CAPTIVE_PORTAL_NAVIGATION_ARTIFACTS = \[[\s\S]*?\];/)[0];
+    assert.match(list, /'dns-engine\\\\dns-engine-summary\.json'/);
+  });
+
   test('captive portal lanes share the direct-runner runtime staging helper', () => {
     const helper = readText('tests/e2e/ci/windows-direct-runtime-staging.ps1');
     const captiveScript = readText('tests/e2e/ci/run-windows-captive-portal-navigation.ps1');

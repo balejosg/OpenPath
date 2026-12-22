@@ -1,7 +1,8 @@
 # wedu lab captive-portal evidence harness.
 # runs against a physical lab network where only the dhcp-offered dns server
-# resolves the portal host. the runner configures acrylic split-dns so the dedicated
-# network resolver is placed as a third upstream while a stale public server stays first.
+# resolves the portal host. the dns engine of the run (openpathd by default, acrylic
+# with OPENPATH_WEDU_LAB_DNS_ENGINE=acrylic) must do split dns, with the dedicated
+# network resolver as a third upstream while a stale public server stays first.
 # it then exercises the watchdog and asserts that protected-mode resolution succeeds and
 # that autonomous limited-mode entry never occurs under split dns.
 # authentication is verified through the browser login path only; no gateway control endpoint.
@@ -45,13 +46,15 @@ $script:WeduLimitedHosts = @($script:WeduHost, $script:WeduLoginHost, $script:We
 # watchdog reads these (Get-OpenPathConfiguredCaptivePortalDomains) to decide it
 # may enter LIMITED mode; the declared portal host must be the lab portal host.
 $script:WeduConfiguredPortalDomains = @($script:WeduHost, $script:WeduLoginHost, $script:WeduAssetHost, $script:WeduCdnHost, $script:WeduAuthHost)
-# Stale/public upstream the runner's Acrylic forwards to (NOT the dedicated
+# The DNS engine this run is on, chosen by the operator; checked on the machine.
+$script:WeduDnsEngine = [string]$(if ($env:OPENPATH_WEDU_LAB_DNS_ENGINE) { $env:OPENPATH_WEDU_LAB_DNS_ENGINE } else { 'openpathd' })
+# Stale/public upstream the runner's DNS engine forwards to (NOT the dedicated
 # network DNS 10.77.0.53). It must NOT resolve the portal host, so protected-mode
 # resolution fails and the watchdog must recover the network resolver itself.
 $script:WeduStalePrimaryDns = '8.8.8.8'
 $script:WeduStaleSecondaryDns = '8.8.4.4'
 # The lab network's dedicated DNS (DHCP-offered) -- the ONLY resolver that knows
-# the internal portal host. Permanent split DNS must place this on Acrylic's
+# the internal portal host. Permanent split DNS must place this on the engine's
 # third upstream while the stale public primary above stays first.
 $script:WeduExpectedNetworkDns = [string]$(if ($env:OPENPATH_WEDU_LAB_NETWORK_DNS) { $env:OPENPATH_WEDU_LAB_NETWORK_DNS } else { '10.77.0.53' })
 $script:WatchdogTaskName = 'OpenPath-Watchdog'
@@ -271,6 +274,22 @@ function Get-WeduAcrylicDnsSnapshot {
     }
 }
 
+function Get-WeduDnsEngineSnapshot {
+    # The engine of the machine and whether it proves that it serves now, with
+    # the upstreams it serves with. A file on disk proves nothing by itself.
+    param(
+        [AllowNull()][object]$Acrylic,
+        [string]$ExpectedEngine = '',
+        [int]$TimeoutSeconds = 0
+    )
+
+    $status = Get-OpenPathE2EDnsEngineStatus -OpenPathRoot $script:InstalledOpenPathRoot -ExpectedEngine $ExpectedEngine -TimeoutSeconds $TimeoutSeconds
+    if ($status.serving -and $status.engine -eq 'acrylic' -and $Acrylic) {
+        $status.upstreams = @($Acrylic.serverAddresses)
+    }
+    return $status
+}
+
 function Get-WeduNetworkSnapshot {
     $adapters = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue |
         Where-Object { $_.InterfaceAlias } |
@@ -285,10 +304,12 @@ function Get-WeduNetworkSnapshot {
             }
         })
 
+    $acrylic = Get-WeduAcrylicDnsSnapshot
     return [pscustomobject]@{
         capturedAt = (Get-Date).ToString('o')
         adapters = $adapters
-        acrylic = Get-WeduAcrylicDnsSnapshot
+        acrylic = $acrylic
+        dnsEngine = Get-WeduDnsEngineSnapshot -Acrylic $acrylic
     }
 }
 
@@ -319,30 +340,33 @@ function Assert-WeduLabNetwork {
     }
 
     $acrylic = if ($Snapshot.PSObject.Properties['acrylic']) { $Snapshot.acrylic } else { Get-WeduAcrylicDnsSnapshot }
+    $engine = if ($Snapshot.PSObject.Properties['dnsEngine']) { $Snapshot.dnsEngine } else { Get-WeduDnsEngineSnapshot -Acrylic $acrylic }
+    # Behind a local resolver, only the upstreams of the engine that serves count.
     $acrylicDnsMatches = @()
-    if ($localResolverAdapters.Count -gt 0) {
-        foreach ($server in @($acrylic.serverAddresses)) {
-            if ($server -eq $ExpectedDns) {
-                $acrylicDnsMatches += $server
-            }
-        }
+    $agentServiceDnsMatches = @()
+    if ($localResolverAdapters.Count -gt 0 -and $engine.serving) {
+        $matching = @($engine.upstreams | Where-Object { $_ -eq $ExpectedDns })
+        if ($engine.engine -eq 'openpathd') { $agentServiceDnsMatches = $matching }
+        else { $acrylicDnsMatches = $matching }
     }
 
     if ($addressesInSubnet.Count -eq 0) {
         throw "Fail-closed: this Windows VM is not on WEDU lab subnet $ExpectedSubnet."
     }
-    if ($adapterDnsMatches.Count -eq 0 -and $acrylicDnsMatches.Count -eq 0) {
+    if ($adapterDnsMatches.Count -eq 0 -and $acrylicDnsMatches.Count -eq 0 -and $agentServiceDnsMatches.Count -eq 0) {
         throw "Fail-closed: this Windows VM is not using WEDU lab DNS $ExpectedDns."
     }
 
     return [pscustomobject]@{
         labNetworkVerified = $true
         addressesInSubnet = @($addressesInSubnet)
-        dnsMatches = @($adapterDnsMatches + $acrylicDnsMatches)
+        dnsMatches = @($adapterDnsMatches + $acrylicDnsMatches + $agentServiceDnsMatches)
         adapterDnsMatches = @($adapterDnsMatches)
         acrylicDnsMatches = @($acrylicDnsMatches)
+        agentServiceDnsMatches = @($agentServiceDnsMatches)
         localResolverAdapters = @($localResolverAdapters)
         acrylic = $acrylic
+        dnsEngine = $engine
         expectedSubnet = $ExpectedSubnet
         expectedDns = $ExpectedDns
     }
@@ -444,6 +468,7 @@ function Get-WeduDnsSnapshot {
         resolverServer = '127.0.0.1'
         adapters = @($network.adapters)
         acrylic = $network.acrylic
+        dnsEngine = $network.dnsEngine
         queries = @($queries)
     }
 }
@@ -1025,6 +1050,75 @@ function Copy-WeduRecoveryArtifacts {
     }
 }
 
+function Test-WeduBlockedName {
+    # Refused by the local resolver: a reply, with no address of any kind.
+    param([Parameter(Mandatory = $true)][string]$Name)
+
+    $answers = @()
+    $resolveError = ''
+    try {
+        $answers = @(Resolve-DnsName -Name $Name -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue)
+    }
+    catch {
+        # NXDOMAIN lands here, and so does silence: the reply below tells them apart.
+        $resolveError = [string]$_
+    }
+    $refusal = Get-OpenPathE2EDnsRefusal -Name $Name
+    $blocked = [bool]($refusal.Refused -and $answers.Count -eq 0)
+    return [pscustomobject]@{
+        Blocked = $blocked
+        Detail = if ($blocked) { $resolveError } else { "reply: $($refusal.Reply); answers=$($answers.Count) $resolveError".Trim() }
+    }
+}
+
+function Get-WeduAgentServiceFirewallAddress {
+    # the resolvers that the firewall lets openpathd reach
+    $rule = Get-NetFirewallRule -DisplayName 'OpenPath-DNS-Allow-AgentService-UDP' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $rule) { return @() }
+    $filter = $rule | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue
+    return @($filter.RemoteAddress | ForEach-Object { ([string]$_) -replace '/(32|255\.255\.255\.255)$', '' })
+}
+
+function Get-WeduSplitDnsTopology {
+    # Split DNS as the engine of this run serves it: the public resolver stays
+    # first and the network resolver is third. Limited mode would put the network
+    # resolver first.
+    $acrylic = Get-WeduAcrylicDnsSnapshot
+    $engine = Get-WeduDnsEngineSnapshot -Acrylic $acrylic -ExpectedEngine $script:WeduDnsEngine
+    $primary = ''
+    $tertiary = ''
+    $policyServes = $true
+    if ($script:WeduDnsEngine -eq 'openpathd') {
+        $upstreams = @($engine.upstreams)
+        if ($upstreams.Count -gt 0) { $primary = [string]$upstreams[0] }
+        if ($upstreams.Count -gt 2) { $tertiary = [string]$upstreams[2] }
+        # Both serve the declared portal; the update task that would refresh an old
+        # whitelist has no source here. A resolver that the firewall blocks is an
+        # upstream in name only.
+        $policyServes = [bool]($engine.policyMode -in 'Protected', 'StaleFailsafe' -and
+            @(Get-WeduAgentServiceFirewallAddress) -contains $script:WeduExpectedNetworkDns)
+    }
+    elseif ($acrylic.configPath) {
+        try {
+            $content = Get-Content -LiteralPath $acrylic.configPath -Raw -ErrorAction Stop
+            $primary = Get-WeduAcrylicIniValue -Content $content -Key 'PrimaryServerAddress'
+            $tertiary = Get-WeduAcrylicIniValue -Content $content -Key 'TertiaryServerAddress'
+        }
+        catch {
+            $engine.error = [string]$_
+        }
+    }
+
+    return [pscustomobject]@{
+        dnsEngine = $engine
+        primaryServerAddress = $primary
+        tertiaryServerAddress = $tertiary
+        active = [bool]($engine.serving -and $policyServes -and
+            $primary -eq $script:WeduStalePrimaryDns -and $tertiary -eq $script:WeduExpectedNetworkDns)
+    }
+}
+
 function Test-OpenPathProtectionAfter {
     $blockedDomain = 'this-should-be-blocked-test-12345.com'
     $allowedDomain = 'www.msftconnecttest.com'
@@ -1068,14 +1162,9 @@ function Test-OpenPathProtectionAfter {
         }
     }
 
-    try {
-        $blockedAnswers = @(Resolve-DnsName -Name $blockedDomain -Server $resolverServer -DnsOnly -ErrorAction SilentlyContinue)
-        $blocked = ($blockedAnswers.Count -eq 0)
-    }
-    catch {
-        $blocked = $true
-        $blockedError = [string]$_
-    }
+    $blockedName = Test-WeduBlockedName -Name $blockedDomain
+    $blocked = $blockedName.Blocked
+    $blockedError = $blockedName.Detail
 
     try {
         $allowedAnswers = @(Resolve-DnsName -Name $allowedDomain -Server $resolverServer -DnsOnly -Type A -ErrorAction Stop)
@@ -1083,6 +1172,18 @@ function Test-OpenPathProtectionAfter {
     }
     catch {
         $allowedError = [string]$_
+    }
+
+    $engine = Get-WeduDnsEngineSnapshot -Acrylic $network.acrylic -ExpectedEngine $script:WeduDnsEngine -TimeoutSeconds 30
+    # Each engine has its own proof of the normal policy: the files of the other
+    # one stay on disk.
+    $policyRestored = if ($script:WeduDnsEngine -eq 'openpathd') {
+        $staleStatePath = Join-Path (Join-Path $script:InstalledOpenPathRoot 'data') 'stale-failsafe-state.json'
+        $engine.policyMode -eq 'Protected' -or
+        ($engine.policyMode -eq 'StaleFailsafe' -and (Test-Path -LiteralPath $staleStatePath))
+    }
+    else {
+        $acrylicHostsReadable -and -not $acrylicCaptivePortalSectionPresent
     }
 
     return [pscustomobject]@{
@@ -1097,6 +1198,10 @@ function Test-OpenPathProtectionAfter {
         adapterLocalDnsRestored = $adapterLocalDnsRestored
         adaptersUsingLocalDns = @($adaptersUsingLocalDns)
         networkSnapshot = $network
+        dnsEngine = $engine.engine
+        dnsEngineServing = $engine.serving
+        dnsEnginePolicyMode = $engine.policyMode
+        dnsEngineError = $engine.error
         acrylicPrimaryServerAddress = $acrylicPrimaryServerAddress
         acrylicSecondaryServerAddress = $acrylicSecondaryServerAddress
         acrylicHostsPath = $acrylicHostsPath
@@ -1104,11 +1209,9 @@ function Test-OpenPathProtectionAfter {
         acrylicHostsError = $acrylicHostsError
         acrylicNxWildcardPresent = $acrylicNxWildcardPresent
         acrylicCaptivePortalSectionPresent = $acrylicCaptivePortalSectionPresent
-        # The product no longer emits the wildcard NX entry (Acrylic enforcement
-        # now relies on mapped hosts plus the firewall sinkhole), so the restored
-        # protected mode is proven by enforcement, local DNS, and the absence of
-        # the captive-portal recovery section.
-        protectedModeRestored = ($blocked -and $allowedFunctional -and $adapterLocalDnsRestored -and -not $acrylicCaptivePortalSectionPresent)
+        # Enforcement, local DNS, a serving engine, and its normal policy: on
+        # Acrylic a readable hosts file without the captive portal section.
+        protectedModeRestored = [bool]($blocked -and $allowedFunctional -and $adapterLocalDnsRestored -and $engine.serving -and $policyRestored)
     }
 }
 
@@ -1129,10 +1232,15 @@ function Set-WeduConfigProperty {
 
 function Ensure-WeduDirectRunnerConfig {
     # Declare the lab portal host as a captive-portal recovery domain and point
-    # Acrylic at a stale/public upstream. The autonomous watchdog reads
+    # the engine at a stale/public upstream. The autonomous watchdog reads
     # captivePortalDomains to know it may enter LIMITED mode, and the stale
     # primaryDNS reproduces the production condition where the configured upstream
     # cannot resolve the portal host.
+    param(
+        [string]$PrimaryDns = $script:WeduStalePrimaryDns,
+        [string]$SecondaryDns = $script:WeduStaleSecondaryDns
+    )
+
     $configPath = Join-Path (Join-Path $script:InstalledOpenPathRoot 'data') 'config.json'
     New-Item -ItemType Directory -Path (Split-Path $configPath -Parent) -Force | Out-Null
 
@@ -1148,8 +1256,8 @@ function Ensure-WeduDirectRunnerConfig {
         $config = [pscustomobject]@{}
     }
 
-    Set-WeduConfigProperty -Config $config -Name 'primaryDNS' -Value $script:WeduStalePrimaryDns
-    Set-WeduConfigProperty -Config $config -Name 'secondaryDNS' -Value $script:WeduStaleSecondaryDns
+    Set-WeduConfigProperty -Config $config -Name 'primaryDNS' -Value $PrimaryDns
+    Set-WeduConfigProperty -Config $config -Name 'secondaryDNS' -Value $SecondaryDns
     Set-WeduConfigProperty -Config $config -Name 'captivePortalDomains' -Value @($script:WeduConfiguredPortalDomains)
     Set-WeduConfigProperty -Config $config -Name 'enableFirewall' -Value $true
 
@@ -1161,8 +1269,23 @@ function Ensure-WeduDirectRunnerConfig {
     }
 }
 
+function Set-WeduAgentServiceFirewall {
+    # openpathd settled with a firewall for the upstreams of that moment, and
+    # nothing in this lab rebuilds a firewall that is already in place.
+    $run = Invoke-OpenPathE2EInstalledScript -OpenPathRoot $script:InstalledOpenPathRoot -Module 'Common', 'DNS', 'Firewall' `
+        -Argument $script:WeduStalePrimaryDns -TimeoutSeconds 300 -Script @'
+$parameters = @{ UpstreamDNS = $Argument }
+$acrylicPath = Get-AcrylicPath
+if ($acrylicPath) { $parameters.AcrylicPath = $acrylicPath }
+if (-not (Set-OpenPathFirewall @parameters)) { throw 'the firewall was not applied' }
+'@
+    if (-not $run.Completed -or $run.ExitCode -ne 0) {
+        throw "The firewall for the stale upstreams was not applied (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
+    }
+}
+
 function Test-WeduConfiguredUpstreamPortalResolution {
-    # Probe the portal host against the configured (stale/public) Acrylic upstream.
+    # Probe the portal host against the configured (stale/public) upstream.
     # In a production-faithful lab this must FAIL: the configured upstream does not
     # know the internal portal host, so the agent has to recover the network DNS.
     param([AllowNull()][string]$ConfiguredUpstream)
@@ -1196,15 +1319,16 @@ function Invoke-WeduSplitDnsProtectedCheck {
     # permanent split DNS is active. With the watchdog ENABLED and running normally
     # the captive-portal marker must NEVER appear across multiple watchdog cycles
     # (markerNeverPresent), while the portal host resolves in protected mode via
-    # the third Acrylic upstream (the network DHCP DNS). The distinguishing split
+    # the third upstream (the network DHCP DNS). The distinguishing split
     # signal: network DNS on TERTIARY, configured public resolver stays PRIMARY.
     # Two independent proofs, each in the environment it needs:
     #  Phase 1 (SUPPRESSION): watchdog ENABLED, driven past the legacy entry
     #    threshold -- the captive-portal marker must NEVER appear.
     #  Phase 2 (SPLIT DNS RESOLVES): watchdog AND update tasks DISABLED so nothing
-    #    races the Acrylic config, then apply split DNS via the real product path
+    #    races the engine config or switches the engine (only the Update task
+    #    does, and every phase names the engine it expects), then apply split DNS via the real product path
     #    (Test-DNSHealth.ps1 once) and confirm the portal resolves through the
-    #    third upstream. The lab runs several Acrylic-mutating tasks concurrently
+    #    third upstream. The lab runs several engine-mutating tasks concurrently
     #    (the update task always fails here for lack of a whitelist URL, and the
     #    scheduled watchdog overlaps our triggered runs), which intermittently
     #    blanks the third upstream right after the drift refresh applies it; none
@@ -1220,6 +1344,8 @@ function Invoke-WeduSplitDnsProtectedCheck {
     $applied = $false
     $primaryServerAddress = ''
     $tertiaryServerAddress = ''
+    $splitTopologyActive = $false
+    $engine = $null
     $portalAddresses = @()
     $portalResolveError = ''
     $resolvedAtLeastOnce = $false
@@ -1292,15 +1418,11 @@ function Invoke-WeduSplitDnsProtectedCheck {
                 $markerNeverPresent = $false
             }
 
-            $acrylic = Get-WeduAcrylicDnsSnapshot
-            if ($acrylic.configPath) {
-                try {
-                    $iniContent = Get-Content -LiteralPath $acrylic.configPath -Raw -ErrorAction Stop
-                    $primaryServerAddress = Get-WeduAcrylicIniValue -Content $iniContent -Key 'PrimaryServerAddress'
-                    $tertiaryServerAddress = Get-WeduAcrylicIniValue -Content $iniContent -Key 'TertiaryServerAddress'
-                }
-                catch { }
-            }
+            $topology = Get-WeduSplitDnsTopology
+            $primaryServerAddress = $topology.primaryServerAddress
+            $tertiaryServerAddress = $topology.tertiaryServerAddress
+            $splitTopologyActive = $topology.active
+            $engine = $topology.dnsEngine
             try {
                 $answers = @(Resolve-DnsName -Name $script:WeduHost -Server 127.0.0.1 -DnsOnly -Type A -ErrorAction Stop)
                 $cycleAddresses = @($answers | Where-Object { $_.IPAddress } | ForEach-Object { [string]$_.IPAddress })
@@ -1313,7 +1435,7 @@ function Invoke-WeduSplitDnsProtectedCheck {
             catch {
                 $portalResolveError = [string]$_
             }
-            if ($tertiaryServerAddress -eq $script:WeduExpectedNetworkDns -and $resolvedAtLeastOnce) {
+            if ($splitTopologyActive -and $resolvedAtLeastOnce) {
                 break
             }
             if ($attempt -lt $ResolveAttempts) {
@@ -1321,33 +1443,20 @@ function Invoke-WeduSplitDnsProtectedCheck {
             }
         }
 
-        try {
-            $blockedAnswers = @(Resolve-DnsName -Name 'this-should-be-blocked-test-12345.com' -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue)
-            $blockedDomainStillBlocked = ($blockedAnswers.Count -eq 0)
-        }
-        catch {
-            $blockedDomainStillBlocked = $true
-            $blockedError = [string]$_
-        }
+        $blockedName = Test-WeduBlockedName -Name 'this-should-be-blocked-test-12345.com'
+        $blockedDomainStillBlocked = $blockedName.Blocked
+        $blockedError = $blockedName.Detail
     }
     finally {
         # Keep the update writer quiesced, but restore the product's watchdog and
         # SSE surfaces for the final protected-mode assertion. No competing task
-        # can rewrite Acrylic, and the controller rolls the VM back afterward.
+        # can rewrite the engine config, and the controller rolls the VM back afterward.
         Stop-WeduConcurrentOpenPathTasks
         Enable-ScheduledTask -TaskName $script:WatchdogTaskName -ErrorAction Stop | Out-Null
         Enable-ScheduledTask -TaskName 'OpenPath-SSE' -ErrorAction Stop | Out-Null
     }
 
     $portalResolvesInProtectedMode = [bool]$resolvedAtLeastOnce
-    # The split-DNS signal that distinguishes it from limited mode: the network
-    # resolver is the THIRD upstream while the configured public resolver stays
-    # PRIMARY. Limited mode would put the network resolver on Primary/Secondary.
-    $splitTopologyActive = [bool](
-        $tertiaryServerAddress -eq $script:WeduExpectedNetworkDns -and
-        $primaryServerAddress -eq $script:WeduStalePrimaryDns
-    )
-
     return [pscustomobject]@{
         portalHost = $script:WeduHost
         portalResolvesInProtectedMode = $portalResolvesInProtectedMode
@@ -1359,6 +1468,7 @@ function Invoke-WeduSplitDnsProtectedCheck {
         splitTopologyActive = $splitTopologyActive
         primaryServerAddress = $primaryServerAddress
         tertiaryServerAddress = $tertiaryServerAddress
+        dnsEngine = $engine
         appliedViaProductPath = $applied
         watchdogRunError = $runError
     }
@@ -1542,6 +1652,9 @@ function Stop-WeduConcurrentOpenPathTasks {
 }
 
 function Invoke-WeduLabRun {
+    if ($script:WeduDnsEngine -notin 'acrylic', 'openpathd') {
+        throw "OPENPATH_WEDU_LAB_DNS_ENGINE must be acrylic or openpathd, got: $($script:WeduDnsEngine)"
+    }
     Ensure-ArtifactRoot
     $config = Get-WeduLabConfig
 
@@ -1608,13 +1721,20 @@ function Invoke-WeduLabRun {
     }
     Save-Json -Value $browserBeforePayload -Path $script:BrowserBeforePath
 
+    # openpathd switches inside the staging, before authentication, when only the
+    # network resolver answers. The stale upstreams follow.
+    if ($script:WeduDnsEngine -eq 'openpathd') {
+        $null = Ensure-WeduDirectRunnerConfig -PrimaryDns $script:WeduExpectedNetworkDns -SecondaryDns $script:WeduExpectedNetworkDns
+        Initialize-OpenPathE2EWhitelist -OpenPathRoot $script:InstalledOpenPathRoot
+    }
     Stage-OpenPathDirectRunnerRuntime `
         -RepoRoot $script:RepoRoot `
         -InstalledOpenPathRoot $script:InstalledOpenPathRoot `
         -InstalledRecoveryScriptPath $script:InstalledRecoveryScriptPath `
-        -MissingArtifactContext 'WEDU direct-runner checkout'
+        -MissingArtifactContext 'WEDU direct-runner checkout' `
+        -DnsEngine $script:WeduDnsEngine
 
-    # Declare the portal host as a recovery domain and force a stale/public Acrylic
+    # Declare the portal host as a recovery domain and force a stale/public
     # upstream so the watchdog has captivePortalDomains declared and a configured
     # upstream that cannot resolve the portal host.
     $runnerConfig = Ensure-WeduDirectRunnerConfig
@@ -1623,6 +1743,10 @@ function Invoke-WeduLabRun {
     # including any watchdog left alive by that replacement, before enabling the
     # staged watchdog for its suppression proof.
     Stop-WeduConcurrentOpenPathTasks
+    if ($script:WeduDnsEngine -eq 'openpathd') { Set-WeduAgentServiceFirewall }
+    # Acrylic may still be stopped here; the watchdog starts it, and the checks
+    # below require the engine to serve.
+    $null = Get-OpenPathE2EDnsEngine -OpenPathRoot $script:InstalledOpenPathRoot -ExpectedEngine $script:WeduDnsEngine
     Enable-ScheduledTask -TaskName $script:WatchdogTaskName -ErrorAction Stop | Out-Null
 
     # Stage C2 invariant: with split DNS active the watchdog SUPPRESSES autonomous
@@ -1635,13 +1759,16 @@ function Invoke-WeduLabRun {
     # portal host -- otherwise the lab is not reproducing the production condition.
     # Probe only after the split-DNS check applied the configured topology through
     # the real product path: while the captive portal is still active the agent
-    # legitimately pins the network resolver as the Acrylic primary, so the
+    # legitimately pins the network resolver as the primary upstream, so the
     # effective upstream only reads as the configured one once the product path has
-    # applied it (phase 2 also leaves the rival Acrylic writers quiesced, which
+    # applied it (phase 2 also leaves the rival engine writers quiesced, which
     # keeps this measurement deterministic).
     $networkForUpstream = Get-WeduNetworkSnapshot
     $configuredUpstream = ''
-    if ($networkForUpstream.acrylic -and $networkForUpstream.acrylic.primaryServerAddress) {
+    if ($script:WeduDnsEngine -eq 'openpathd') {
+        $configuredUpstream = [string](@($networkForUpstream.dnsEngine.upstreams) | Select-Object -First 1)
+    }
+    elseif ($networkForUpstream.acrylic -and $networkForUpstream.acrylic.primaryServerAddress) {
         $configuredUpstream = [string]$networkForUpstream.acrylic.primaryServerAddress
     }
     if ([string]::IsNullOrWhiteSpace($configuredUpstream)) {
@@ -1662,7 +1789,7 @@ function Invoke-WeduLabRun {
     # handler flips the gateway firewall to authenticated mode, exactly as a real
     # user sign-in does. The harness must NEVER flip the gateway through the
     # control endpoint. With split DNS active the portal resolves in protected mode
-    # (no limited-mode entry), so the browser reaches it via Acrylic's third upstream.
+    # (no limited-mode entry), so the browser reaches it via the third upstream.
     $browserLimited = Invoke-WeduBrowserProbe -Config $config
 
     # Diagnostic fields retained for the evidence contract (diagnostic-only,
@@ -1726,6 +1853,8 @@ function Invoke-WeduLabRun {
     return [pscustomobject]@{
         schemaVersion = 2
         profile = 'captive-portal-wedu-lab'
+        # The engine found at the end of the run, not the one that was asked for.
+        dnsEngine = [string]$openPathProtectionAfter.dnsEngine
         success = $success
         evidenceLevel = 'wedu-lab-direct-runner'
         targetPlatformSymptomCleared = [bool]$targetPlatformSymptomCleared
@@ -1787,6 +1916,7 @@ catch {
         $errorPayload = [pscustomobject]@{
             schemaVersion = 2
             profile = 'captive-portal-wedu-lab'
+            requestedDnsEngine = $script:WeduDnsEngine
             success = $false
             evidenceLevel = 'wedu-lab-direct-runner'
             targetPlatformSymptomCleared = $false

@@ -236,6 +236,8 @@ const CAPTIVE_PORTAL_NAVIGATION_ARTIFACTS = [
   'captive-portal-config-snapshot.json',
   'AcrylicHosts.txt.captive-portal-snapshot',
   'AcrylicConfiguration.ini.captive-portal-snapshot',
+  // What the lane saves instead of the two Acrylic files on openpathd.
+  'dns-engine\\dns-engine-summary.json',
   'captive-portal-geckodriver.out.log',
   'captive-portal-geckodriver.err.log',
   'captive-portal-task-state.json',
@@ -2459,6 +2461,11 @@ function runWindowsCaptivePortalWeduLab(options, runnerRepoRoot) {
   const gatewayUrl = process.env.OPENPATH_WEDU_LAB_GATEWAY_URL ?? 'http://10.77.0.1';
   const expectedDns = process.env.OPENPATH_WEDU_LAB_EXPECTED_DNS ?? '10.77.0.1';
   const expectedSubnet = process.env.OPENPATH_WEDU_LAB_EXPECTED_SUBNET ?? '10.77.0.0/24';
+  // Empty leaves the harness on its default engine.
+  const dnsEngine = process.env.OPENPATH_WEDU_LAB_DNS_ENGINE ?? '';
+  if (!['', 'openpathd', 'acrylic'].includes(dnsEngine)) {
+    throw new Error(`OPENPATH_WEDU_LAB_DNS_ENGINE must be openpathd or acrylic, got: ${dnsEngine}`);
+  }
 
   if (!DRY_RUN && !gatewayToken) {
     throw new Error('OPENPATH_WEDU_LAB_GATEWAY_TOKEN is required for captive-portal-wedu-lab.');
@@ -2523,6 +2530,7 @@ try {
   $env:OPENPATH_WEDU_LAB_GATEWAY_URL = ${JSON.stringify(gatewayUrl)}
   $env:OPENPATH_WEDU_LAB_EXPECTED_DNS = ${JSON.stringify(expectedDns)}
   $env:OPENPATH_WEDU_LAB_EXPECTED_SUBNET = ${JSON.stringify(expectedSubnet)}
+  $env:OPENPATH_WEDU_LAB_DNS_ENGINE = ${JSON.stringify(dnsEngine)}
   Set-Location $repoRoot
   Invoke-OpenPathDirectChildPowerShell -ScriptPath $weduScriptPath -ExtraArguments @('-Mode', 'Run', '-ArtifactsRoot', $artifactsRoot) -LogName 'direct-captive-portal-wedu-lab' -TimeoutSeconds ${timeoutSeconds}
   $resultPath = Join-Path $artifactsRoot 'direct-captive-portal-wedu-lab-result.json'

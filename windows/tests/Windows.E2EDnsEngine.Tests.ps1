@@ -722,6 +722,465 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
         }
     }
 
+    Context 'Refusal of a name' {
+        It '<Verdict> <Case>' -ForEach @(
+            @{ Case = 'NXDOMAIN'; Answer = @(3, 0); Verdict = 'accepts'; Refused = $true }
+            @{ Case = 'NODATA'; Answer = @(0, 0); Verdict = 'accepts'; Refused = $true }
+            @{ Case = 'an address'; Answer = @(0, 1); Verdict = 'rejects'; Refused = $false }
+            @{ Case = 'a server failure'; Answer = @(2, 0); Verdict = 'rejects'; Refused = $false }
+            @{ Case = 'no reply'; Answer = $null; Verdict = 'rejects'; Refused = $false }
+        ) {
+            Mock Invoke-OpenPathDnsQuery -ModuleName OpenPathE2EProduct {
+                if ($Answer) { [pscustomobject]@{ Rcode = $Answer[0]; Answers = $Answer[1] } }
+            }
+
+            (Get-OpenPathE2EDnsRefusal -Name 'blocked.example.net').Refused | Should -Be $Refused
+        }
+
+        It 'says what was received' {
+            Mock Invoke-OpenPathDnsQuery -ModuleName OpenPathE2EProduct { }
+
+            (Get-OpenPathE2EDnsRefusal -Name 'blocked.example.net').Reply | Should -Be 'no reply'
+        }
+    }
+
+    Context 'Checks of the captive portal lanes' {
+        BeforeAll {
+            foreach ($command in 'Get-NetIPConfiguration', 'Get-NetFirewallRule') {
+                if (-not (Get-Command -Name $command -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "function:global:$command" -Value { [CmdletBinding()] param($DisplayName) }
+                }
+            }
+            if (-not (Get-Command -Name 'Get-NetFirewallAddressFilter' -ErrorAction SilentlyContinue)) {
+                function global:Get-NetFirewallAddressFilter { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject) process { } }
+            }
+
+            function Set-CaptiveMachine {
+                # openpathd in split DNS, with the files that Acrylic left behind.
+                param([string]$State = 'openpathd', [string]$PolicyMode = 'Protected',
+                    [string[]]$Upstreams = @('8.8.8.8:53', '8.8.4.4:53', '10.77.0.53:53'))
+
+                Add-SwitchableMachine
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') 'FW >github.com'
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') `
+                    "PrimaryServerAddress=8.8.8.8`nSecondaryServerAddress=8.8.4.4`nTertiaryServerAddress=10.77.0.53"
+                Write-EngineRecord
+                Write-AgentState
+                $statePath = Join-Path $script:Root 'data\openpathd-state.json'
+                $published = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+                $published.policyMode = $PolicyMode
+                $published.upstreams = @($Upstreams)
+                Write-FakeFile $statePath ($published | ConvertTo-Json -Depth 4)
+                $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+                $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped -StartType Disabled
+                $script:Processes[4242] = 'openpathd'
+                $script:Processes[55] = 'AcrylicService'
+                $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 4242 })
+
+                if ($State -eq 'dead openpathd') {
+                    $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+                    $script:Processes.Remove(4242)
+                    $script:Endpoints = @()
+                }
+                elseif ($State -in 'acrylic', 'stopped acrylic') {
+                    # The openpathd state file stays, and says Protected.
+                    Write-EngineRecord -Engine acrylic
+                    $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+                    $script:Processes.Remove(4242)
+                    $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc'
+                    $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 55 })
+                    if ($State -eq 'stopped acrylic') {
+                        $script:Services['AcrylicDNSProxySvc'].Status = 'Stopped'
+                        $script:Endpoints = @()
+                    }
+                }
+            }
+        }
+
+        BeforeEach {
+            $script:InstalledOpenPathRoot = $script:Root
+            $script:Reply = @(3, 0)
+            $script:Adapters = @('127.0.0.1')
+            $script:AllowedByFirewall = @('8.8.8.8', '10.77.0.53/32')
+
+            Mock Wait-OpenPathE2EDnsPolicy {
+                Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $OpenPathRoot -ExpectedEngine $ExpectedEngine
+            }
+            Mock Get-AcrylicPath -ModuleName OpenPathE2EProduct { $script:AcrylicRoot }
+            Mock Invoke-OpenPathDnsQuery -ModuleName OpenPathE2EProduct {
+                if ($script:Reply) { [pscustomobject]@{ Rcode = $script:Reply[0]; Answers = $script:Reply[1] } }
+            }
+            Mock Resolve-DnsName {
+                if ($Name -eq 'www.msftconnecttest.com') { return [pscustomobject]@{ IPAddress = '192.0.2.7' } }
+                throw 'DNS name does not exist'
+            }
+            Mock Get-NetIPConfiguration {
+                [pscustomobject]@{
+                    InterfaceAlias = 'Ethernet'; InterfaceIndex = 7
+                    IPv4Address = @([pscustomobject]@{ IPAddress = '10.77.0.50' })
+                    IPv4DefaultGateway = @([pscustomobject]@{ NextHop = '10.77.0.1' })
+                    DNSServer = [pscustomobject]@{ ServerAddresses = $script:Adapters }
+                }
+            }
+            Mock Get-NetFirewallRule { [pscustomobject]@{ DisplayName = $DisplayName } }
+            Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ RemoteAddress = $script:AllowedByFirewall } }
+        }
+
+        Context 'WEDU lab' {
+            BeforeEach {
+                . (Get-LaneFunctionScript 'run-windows-captive-portal-wedu-lab.ps1' 'ConvertTo-IPv4Number', 'Test-IPv4InSubnet',
+                    'Get-WeduAcrylicIniValue', 'Get-WeduDnsEngineSnapshot', 'Get-WeduNetworkSnapshot', 'Assert-WeduLabNetwork',
+                    'Test-WeduBlockedName', 'Get-WeduAgentServiceFirewallAddress', 'Get-WeduSplitDnsTopology',
+                    'Test-OpenPathProtectionAfter', 'Set-WeduConfigProperty', 'Ensure-WeduDirectRunnerConfig')
+
+                function Get-WeduAcrylicDnsSnapshot {
+                    $path = Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini'
+                    $content = Get-Content -LiteralPath $path -Raw
+                    $primary = Get-WeduAcrylicIniValue -Content $content -Key 'PrimaryServerAddress'
+                    $secondary = Get-WeduAcrylicIniValue -Content $content -Key 'SecondaryServerAddress'
+                    [pscustomobject]@{
+                        configPath = $path; configRead = $true; primaryServerAddress = $primary
+                        secondaryServerAddress = $secondary; serverAddresses = @($primary, $secondary); error = ''
+                    }
+                }
+
+                $script:WeduDnsEngine = 'openpathd'
+                $script:WeduStalePrimaryDns = '8.8.8.8'
+                $script:WeduStaleSecondaryDns = '8.8.4.4'
+                $script:WeduExpectedNetworkDns = '10.77.0.53'
+                $script:WeduConfiguredPortalDomains = @('nce.wedu.comunidad.madrid')
+            }
+
+            It 'finds protected mode restored on openpathd, whatever the old Acrylic files say' {
+                Set-CaptiveMachine
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') '# CAPTIVE PORTAL RECOVERY'
+
+                $after = Test-OpenPathProtectionAfter
+
+                $after.dnsEngine | Should -Be 'openpathd'
+                $after.dnsEngineServing | Should -BeTrue
+                $after.dnsEnginePolicyMode | Should -Be 'Protected'
+                $after.protectedModeRestored | Should -BeTrue
+            }
+
+            It 'finds protected mode restored on Acrylic, whatever the old openpathd state says' {
+                Set-CaptiveMachine -State 'acrylic' -PolicyMode 'CaptivePortalLimited'
+                $script:WeduDnsEngine = 'acrylic'
+
+                $after = Test-OpenPathProtectionAfter
+
+                $after.dnsEngine | Should -Be 'acrylic'
+                $after.dnsEngineServing | Should -BeTrue
+                $after.acrylicHostsReadable | Should -BeTrue
+                $after.protectedModeRestored | Should -BeTrue
+            }
+
+            It 'does not on <Engine> with <Case>' -ForEach @(
+                @{ Engine = 'openpathd'; Case = 'openpathd stopped and the old Acrylic files'; State = 'dead openpathd' }
+                @{ Engine = 'openpathd'; Case = 'the machine back on Acrylic'; State = 'acrylic' }
+                @{ Engine = 'openpathd'; Case = 'the portal policy'; PolicyMode = 'CaptivePortalLimited' }
+                @{ Engine = 'openpathd'; Case = 'an open policy'; PolicyMode = 'FailOpen' }
+                @{ Engine = 'openpathd'; Case = 'a stale fail-safe nobody recorded'; PolicyMode = 'StaleFailsafe' }
+                @{ Engine = 'openpathd'; Case = 'a blocked name that gets no reply'; Reply = 'none' }
+                @{ Engine = 'openpathd'; Case = 'a blocked name that gets an address'; Reply = 'address' }
+                @{ Engine = 'acrylic'; Case = 'Acrylic stopped'; State = 'stopped acrylic' }
+                @{ Engine = 'acrylic'; Case = 'the machine on openpathd'; State = 'openpathd' }
+                @{ Engine = 'acrylic'; Case = 'no hosts file'; State = 'acrylic'; Hosts = 'missing' }
+                @{ Engine = 'acrylic'; Case = 'the portal section left'; State = 'acrylic'; Hosts = 'portal' }
+                @{ Engine = 'acrylic'; Case = 'a blocked name that gets no reply'; State = 'acrylic'; Reply = 'none' }
+            ) {
+                $machine = @{}
+                $case = $_
+                if ($case.ContainsKey('State')) { $machine.State = $case.State }
+                if ($case.ContainsKey('PolicyMode')) { $machine.PolicyMode = $case.PolicyMode }
+                Set-CaptiveMachine @machine
+                $script:WeduDnsEngine = $Engine
+                if ($case.ContainsKey('Reply')) { $script:Reply = if ($case.Reply -eq 'address') { @(0, 1) } else { $null } }
+                if ($case.ContainsKey('Hosts')) {
+                    $hostsPath = Join-Path $script:AcrylicRoot 'AcrylicHosts.txt'
+                    if ($case.Hosts -eq 'missing') { Remove-Item -LiteralPath $hostsPath }
+                    else { Write-FakeFile $hostsPath '# CAPTIVE PORTAL RECOVERY' }
+                }
+
+                (Test-OpenPathProtectionAfter).protectedModeRestored | Should -BeFalse
+            }
+
+            It 'accepts a stale fail-safe that the agent recorded' {
+                Set-CaptiveMachine -PolicyMode 'StaleFailsafe'
+                Write-FakeFile (Join-Path $script:Root 'data\stale-failsafe-state.json') '{}'
+                # openpathd applied that file too.
+                Write-AgentState
+                $statePath = Join-Path $script:Root 'data\openpathd-state.json'
+                $published = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+                $published.policyMode = 'StaleFailsafe'
+                Write-FakeFile $statePath ($published | ConvertTo-Json -Depth 4)
+
+                (Test-OpenPathProtectionAfter).protectedModeRestored | Should -BeTrue
+            }
+
+            It 'sees split DNS on openpathd in the upstreams it published' {
+                Set-CaptiveMachine
+
+                $topology = Get-WeduSplitDnsTopology
+
+                $topology.primaryServerAddress | Should -Be '8.8.8.8'
+                $topology.tertiaryServerAddress | Should -Be '10.77.0.53'
+                $topology.active | Should -BeTrue
+            }
+
+            It 'sees split DNS on a machine whose whitelist is stale' {
+                Set-CaptiveMachine -PolicyMode 'StaleFailsafe'
+
+                (Get-WeduSplitDnsTopology).active | Should -BeTrue
+            }
+
+            It 'sees split DNS on Acrylic in its configuration' {
+                Set-CaptiveMachine -State 'acrylic'
+                $script:WeduDnsEngine = 'acrylic'
+
+                $topology = Get-WeduSplitDnsTopology
+
+                $topology.tertiaryServerAddress | Should -Be '10.77.0.53'
+                $topology.active | Should -BeTrue
+            }
+
+            It 'sees no split DNS on <Engine> with <Case>' -ForEach @(
+                @{ Engine = 'openpathd'; Case = 'openpathd stopped'; State = 'dead openpathd' }
+                @{ Engine = 'openpathd'; Case = 'the machine on Acrylic with that configuration'; State = 'acrylic' }
+                @{ Engine = 'openpathd'; Case = 'no network resolver among its upstreams'; Upstreams = @('8.8.8.8:53', '8.8.4.4:53') }
+                @{ Engine = 'openpathd'; Case = 'the network resolver first'; Upstreams = @('10.77.0.53:53', '8.8.4.4:53', '8.8.8.8:53') }
+                @{ Engine = 'openpathd'; Case = 'a firewall that does not allow the network resolver'; Allowed = @('8.8.8.8') }
+                @{ Engine = 'openpathd'; Case = 'the portal policy'; PolicyMode = 'CaptivePortalLimited' }
+                @{ Engine = 'acrylic'; Case = 'Acrylic stopped with that configuration'; State = 'stopped acrylic' }
+                @{ Engine = 'acrylic'; Case = 'the machine on openpathd'; State = 'openpathd' }
+            ) {
+                $machine = @{}
+                $case = $_
+                foreach ($key in 'State', 'PolicyMode', 'Upstreams') {
+                    if ($case.ContainsKey($key)) { $machine[$key] = $case[$key] }
+                }
+                Set-CaptiveMachine @machine
+                $script:WeduDnsEngine = $Engine
+                if ($case.ContainsKey('Allowed')) { $script:AllowedByFirewall = $case.Allowed }
+
+                (Get-WeduSplitDnsTopology).active | Should -BeFalse
+            }
+
+            It 'finds the lab resolver behind a local <Engine> that serves' -ForEach @(
+                @{ Engine = 'openpathd'; State = 'openpathd'; Field = 'agentServiceDnsMatches' }
+                @{ Engine = 'acrylic'; State = 'acrylic'; Field = 'acrylicDnsMatches' }
+            ) {
+                Set-CaptiveMachine -State $State -Upstreams @('10.77.0.53:53')
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') 'PrimaryServerAddress=10.77.0.53'
+
+                $network = Assert-WeduLabNetwork -Snapshot (Get-WeduNetworkSnapshot) -ExpectedSubnet '10.77.0.0/24' -ExpectedDns '10.77.0.53'
+
+                $network.$Field | Should -Be '10.77.0.53'
+            }
+
+            It 'does not take the lab resolver from <Case>' -ForEach @(
+                @{ Case = 'the configuration that a stopped Acrylic left'; State = 'stopped acrylic' }
+                @{ Case = 'the Acrylic configuration of a machine whose openpathd is down'; State = 'dead openpathd' }
+                @{ Case = 'the Acrylic configuration of a machine on openpathd'; State = 'openpathd' }
+            ) {
+                Set-CaptiveMachine -State $State -Upstreams @('8.8.8.8:53')
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') 'PrimaryServerAddress=10.77.0.53'
+
+                { Assert-WeduLabNetwork -Snapshot (Get-WeduNetworkSnapshot) -ExpectedSubnet '10.77.0.0/24' -ExpectedDns '10.77.0.53' } |
+                    Should -Throw '*not using WEDU lab DNS*'
+            }
+
+            It 'applies the firewall for the stale upstream in the installed tree' {
+                . (Get-LaneFunctionScript 'run-windows-captive-portal-wedu-lab.ps1' 'Set-WeduAgentServiceFirewall')
+                $lib = Join-Path $script:Root 'lib'
+                Write-FakeFile (Join-Path $lib 'Common.psm1') ''
+                Write-FakeFile (Join-Path $lib 'DNS.psm1') 'function Get-AcrylicPath { "C:\Acrylic" }'
+                Write-FakeFile (Join-Path $lib 'Firewall.psm1') @'
+function Set-OpenPathFirewall {
+    param([string]$UpstreamDNS, [string]$AcrylicPath)
+    Set-Content -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'firewall.txt') -Value "$UpstreamDNS $AcrylicPath"
+    return -not (Test-Path -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'refuse'))
+}
+'@
+
+                Set-WeduAgentServiceFirewall
+
+                Get-Content -LiteralPath (Join-Path $script:Root 'firewall.txt') | Should -Be '8.8.8.8 C:\Acrylic'
+                Write-FakeFile (Join-Path $script:Root 'refuse')
+                { Set-WeduAgentServiceFirewall } | Should -Throw '*firewall was not applied*'
+            }
+
+            Context 'Order of a run' {
+                BeforeEach {
+                    . (Get-LaneFunctionScript 'run-windows-captive-portal-wedu-lab.ps1' 'Invoke-WeduLabRun')
+                    foreach ($name in 'Ensure-ArtifactRoot', 'Get-WeduLabConfig', 'Stop-WeduConcurrentOpenPathTasks',
+                        'Invoke-WeduSplitDnsPrime', 'Invoke-GatewayControl', 'Invoke-WeduNegativeControls', 'Invoke-HttpProbe',
+                        'Test-CaptivePortalEvidence', 'Save-Json', 'Stage-OpenPathDirectRunnerRuntime', 'Set-WeduAgentServiceFirewall',
+                        'Enable-ScheduledTask', 'Invoke-WeduSplitDnsProtectedCheck', 'Test-WeduConfiguredUpstreamPortalResolution',
+                        'Get-WeduDnsSnapshot', 'Invoke-WeduBrowserProbe', 'Test-WeduPostAuthNetworkFidelity',
+                        'Invoke-WeduPostAuthBrowserProbeWithRetry', 'Assert-WeduPostconditions', 'Copy-WeduRecoveryArtifacts',
+                        'Copy-Item') {
+                        Set-Item -Path "function:$name" -Value { }
+                    }
+                    $script:Steps = [System.Collections.Generic.List[string]]::new()
+                    $script:EngineAtEnd = $null
+                    function Get-WeduLabConfig { [pscustomobject]@{ expectedSubnet = 's'; expectedDns = 'd'; gatewayUrl = 'http://gateway' } }
+                    function Invoke-GatewayControl { [pscustomobject]@{ success = $true } }
+                    function Invoke-WeduNegativeControls { [pscustomobject]@{ success = $true } }
+                    function Invoke-HttpProbe { [pscustomobject]@{ location = '' } }
+                    function Test-CaptivePortalEvidence { $true }
+                    function Stage-OpenPathDirectRunnerRuntime {
+                        param($RepoRoot, $InstalledOpenPathRoot, $InstalledRecoveryScriptPath, $MissingArtifactContext, $DnsEngine)
+                        $script:Steps.Add("stage $DnsEngine")
+                    }
+                    function Ensure-WeduDirectRunnerConfig {
+                        param($PrimaryDns = 'stale', $SecondaryDns = 'stale')
+                        $script:Steps.Add("config $PrimaryDns")
+                        [pscustomobject]@{ primaryDNS = $PrimaryDns }
+                    }
+                    function Initialize-OpenPathE2EWhitelist { param($OpenPathRoot) $script:Steps.Add('whitelist') }
+                    function Set-WeduAgentServiceFirewall { $script:Steps.Add('firewall') }
+                    function Get-OpenPathE2EDnsEngine { param($OpenPathRoot, $ExpectedEngine) $script:Steps.Add("require $ExpectedEngine") }
+                    function Invoke-WeduSplitDnsProtectedCheck {
+                        [pscustomobject]@{ portalResolvesInProtectedMode = $true; markerNeverPresent = $true; splitTopologyActive = $true; blockedDomainStillBlocked = $true }
+                    }
+                    function Assert-WeduLabNetwork { [pscustomobject]@{ labNetworkVerified = $true } }
+                    function Get-WeduNetworkSnapshot { [pscustomobject]@{ acrylic = $null; dnsEngine = [pscustomobject]@{ upstreams = @('8.8.8.8') } } }
+                    function Test-WeduConfiguredUpstreamPortalResolution {
+                        param($ConfiguredUpstream)
+                        $script:Steps.Add("probe $ConfiguredUpstream")
+                        [pscustomobject]@{ resolves = $false }
+                    }
+                    function Invoke-WeduBrowserProbe { [pscustomobject]@{ portalReady = $true; finalLoginHost = 'login'; loginSubmitted = $true } }
+                    function Test-WeduPostAuthNetworkFidelity { [pscustomobject]@{ postAuthExternalNetworkOpen = $true; postAuthPortalHostStillNetworkOnly = $true } }
+                    function Invoke-WeduPostAuthBrowserProbeWithRetry { [pscustomobject]@{ postAuthBrowserNavigationVerified = $true; postAuthFailureKind = 'none' } }
+                    function Test-OpenPathProtectionAfter { [pscustomobject]@{ protectedModeRestored = $true; dnsEngine = $script:EngineAtEnd } }
+                    function Assert-WeduPostconditions { [pscustomobject]@{ success = $true } }
+
+                    $script:RepoRoot = $script:Root
+                    $script:WeduHost = 'nce.wedu.comunidad.madrid'
+                    $script:WeduLoginHost = 'login'
+                    $script:WatchdogTaskName = 'OpenPath-Watchdog'
+                    $script:CaptiveMarkerPath = Join-Path $script:Root 'data\captive-portal-active.json'
+                    foreach ($variable in 'NetworkBeforePath', 'BrowserBeforePath', 'SplitDnsProtectedPath', 'ArtifactsRoot', 'DnsBeforePath',
+                        'PostAuthNetworkFidelityPath', 'BrowserAfterAuthPath', 'DnsPostAuthPath', 'NetworkAfterPath', 'OpenPathProtectionAfterPath',
+                        'WeduAssetHost', 'WeduCdnHost', 'WeduAuthHost', 'InstalledRecoveryScriptPath', 'DetectionUrl') {
+                        Set-Variable -Scope Script -Name $variable -Value $script:Root
+                    }
+                }
+
+                It 'settles openpathd on the network resolver, then forces the stale upstreams and the firewall' {
+                    $script:EngineAtEnd = 'openpathd'
+
+                    $result = Invoke-WeduLabRun
+
+                    $script:Steps | Should -Be 'config 10.77.0.53', 'whitelist', 'stage openpathd', 'config stale', 'firewall', 'require openpathd', 'probe 8.8.8.8'
+                    $result.dnsEngine | Should -Be 'openpathd'
+                    $result.success | Should -BeTrue
+                }
+
+                It 'leaves the upstream order of an Acrylic run as it was' {
+                    $script:WeduDnsEngine = 'acrylic'
+                    $script:EngineAtEnd = 'acrylic'
+
+                    $result = Invoke-WeduLabRun
+
+                    $script:Steps | Should -Be 'stage acrylic', 'config stale', 'require acrylic', 'probe stale'
+                    $result.dnsEngine | Should -Be 'acrylic'
+                    $result.success | Should -BeTrue
+                }
+
+                It 'refuses an engine it does not know before it touches the machine' {
+                    $script:WeduDnsEngine = 'dnsmasq'
+
+                    { Invoke-WeduLabRun } | Should -Throw '*acrylic or openpathd*'
+                    $script:Steps.Count | Should -Be 0
+                }
+            }
+
+            It 'writes the upstreams it is given, and the stale ones without them' {
+                $path = Join-Path $script:Root 'data\config.json'
+
+                $null = Ensure-WeduDirectRunnerConfig -PrimaryDns '10.77.0.53' -SecondaryDns '10.77.0.53'
+                (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).primaryDNS | Should -Be '10.77.0.53'
+
+                (Ensure-WeduDirectRunnerConfig).primaryDNS | Should -Be '8.8.8.8'
+                (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).secondaryDNS | Should -Be '8.8.4.4'
+            }
+        }
+
+        Context 'Captive portal navigation' {
+            BeforeEach {
+                . (Get-LaneFunctionScript 'run-windows-captive-portal-navigation.ps1' 'Test-ProtectedModeBlocksFixtureHost',
+                    'Test-BlockedDomainStillBlocked', 'Confirm-NavigationDnsEngine', 'Copy-CaptivePortalEnvironmentSnapshots',
+                    'Get-RedactedConfigSnapshot', 'Save-Json')
+
+                $script:FixtureHost = 'nce.127.0.0.1.sslip.io'
+                $script:ArtifactsRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path $script:ArtifactsRoot -Force | Out-Null
+                $script:ConfigSnapshotPath = Join-Path $script:ArtifactsRoot 'captive-portal-config-snapshot.json'
+                $script:AcrylicHostsSnapshotPath = Join-Path $script:ArtifactsRoot 'AcrylicHosts.txt.captive-portal-snapshot'
+                $script:AcrylicConfigurationSnapshotPath = Join-Path $script:ArtifactsRoot 'AcrylicConfiguration.ini.captive-portal-snapshot'
+                function Get-AcrylicPath { $script:AcrylicRoot }
+                Mock Write-OpenPathE2EDnsEngineDiagnostics { }
+                Mock Invoke-OpenPathE2EDnsEngineSettle { [pscustomobject]@{ Settled = $true; Engine = 'openpathd' } }
+            }
+
+            It '<Verdict> the fixture host and the unlisted name with <Case>' -ForEach @(
+                @{ Case = 'NXDOMAIN'; Answer = @(3, 0); Verdict = 'blocks'; Blocked = $true }
+                @{ Case = 'NODATA'; Answer = @(0, 0); Verdict = 'blocks'; Blocked = $true }
+                @{ Case = 'an address'; Answer = @(0, 1); Verdict = 'does not block'; Blocked = $false }
+                @{ Case = 'no reply'; Answer = $null; Verdict = 'does not block'; Blocked = $false }
+            ) {
+                $script:Reply = $Answer
+
+                (Test-ProtectedModeBlocksFixtureHost).blocked | Should -Be $Blocked
+                (Test-BlockedDomainStillBlocked).blocked | Should -Be $Blocked
+            }
+
+            It 'gives the lane a whitelist and settles on openpathd' {
+                Confirm-NavigationDnsEngine
+
+                Get-Content -LiteralPath (Join-Path $script:Root 'data\whitelist.txt') | Should -Be '## WHITELIST', 'www.msftconnecttest.com'
+                Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 1 -Exactly -ParameterFilter { $OpenPathRoot -eq $script:Root }
+            }
+
+            It 'keeps the whitelist of a machine that has one' {
+                $path = Join-Path $script:Root 'data\whitelist.txt'
+                Write-FakeFile $path 'kept'
+
+                Confirm-NavigationDnsEngine
+
+                Get-Content -LiteralPath $path | Should -Be 'kept'
+            }
+
+            It 'fails when the lane does not end on openpathd' {
+                Mock Invoke-OpenPathE2EDnsEngineSettle { [pscustomobject]@{ Settled = $false; ReasonCode = 'dns-engine-no-staged-binary' } }
+
+                { Confirm-NavigationDnsEngine } | Should -Throw '*dns-engine-no-staged-binary*'
+            }
+
+            It 'does not take the files of a stopped Acrylic as evidence of openpathd' {
+                Set-CaptiveMachine
+
+                $snapshots = Copy-CaptivePortalEnvironmentSnapshots
+
+                $script:AcrylicHostsSnapshotPath | Should -Not -Exist
+                @($snapshots.files) | Should -Not -Contain 'AcrylicHosts.txt.captive-portal-snapshot'
+                Should -Invoke Write-OpenPathE2EDnsEngineDiagnostics -Times 1 -Exactly
+            }
+
+            It 'keeps the Acrylic files of a machine on Acrylic' {
+                Set-CaptiveMachine -State 'acrylic'
+
+                $snapshots = Copy-CaptivePortalEnvironmentSnapshots
+
+                @($snapshots.files) | Should -Contain 'AcrylicHosts.txt.captive-portal-snapshot'
+                @($snapshots.files) | Should -Contain 'AcrylicConfiguration.ini.captive-portal-snapshot'
+            }
+        }
+    }
+
     Context 'Diagnostics' {
         It 'collects the record, the state, the log and the service states' {
             Write-EngineRecord -Engine acrylic -Failure 'dns-engine-gate-port53'

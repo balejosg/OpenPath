@@ -406,3 +406,7 @@ tests/e2e/ci/run-windows-e2e.ps1|windows/tests/Windows.E2EDnsEngine.Tests.ps1
 tests/e2e/ci/Invoke-OpenPathForcedUpdate.ps1|windows/tests/Windows.StudentFlowArtifacts.Tests.ps1
 tests/e2e/ci/run-windows-offline-installer-exe.ps1|windows/tests/Windows.OfflineInstaller.Tests.ps1
 tests/e2e/ci/windows-direct-runtime-staging.ps1|windows/tests/Windows.DirectRunnerStaging.Tests.ps1
+tests/e2e/ci/run-windows-captive-portal-wedu-lab.ps1|windows/tests/Windows.E2EDnsEngine.Tests.ps1,tests/wedu-captive-portal-harness-contract.test.mjs,tests/windows-runner-direct.test.mjs
+tests/e2e/ci/run-windows-captive-portal-navigation.ps1|windows/tests/Windows.E2EDnsEngine.Tests.ps1,tests/windows-runner-direct.test.mjs
+scripts/assert-wedu-captive-portal-result.mjs|tests/wedu-captive-portal-result.test.mjs
+scripts/run-wedu-captive-portal-lab-ci.sh|tests/wedu-captive-portal-lab-ci.bats,tests/windows-runner-direct.test.mjs

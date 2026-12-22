@@ -77,12 +77,64 @@ function Install-OpenPathDirectRunnerAcrylic {
     }
 }
 
+function Remove-OpenPathDirectRunnerAgent {
+    # Leaves nothing that could switch the machine to openpathd: no service, no
+    # engine record and no binary to switch to.
+    param([Parameter(Mandatory = $true)][string]$InstalledOpenPathRoot)
+
+    $dataRoot = Join-Path $InstalledOpenPathRoot 'data'
+    $record = Get-OpenPathE2EDnsEngineRecord -OpenPathRoot $InstalledOpenPathRoot
+    if ($record.ActiveEngine -eq 'openpathd' -or (Get-OpenPathE2EDnsEngineService -Engine openpathd)) {
+        $failures = @(Remove-OpenPathE2EDnsEngineService)
+        if ($failures.Count -gt 0) {
+            throw "openpathd could not be removed: $($failures -join '; ')"
+        }
+    }
+
+    $agentRoot = Join-Path (Join-Path $InstalledOpenPathRoot 'agent') 'prebuilt'
+    $leftovers = @(
+        (Join-Path $dataRoot 'dns-engine.json'),
+        (Join-Path $dataRoot 'openpathd-state.json'),
+        (Join-Path $agentRoot 'openpathd.exe'),
+        (Join-Path $agentRoot 'openpathd.prebuilt.json')
+    )
+    foreach ($path in $leftovers) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+    }
+}
+
+function Update-OpenPathDirectRunnerIntegrityBaseline {
+    <#
+    .SYNOPSIS
+    Records the staged tree as the installed one on a machine that keeps an
+    integrity baseline.
+    .DESCRIPTION
+    These lanes stage instead of installing, so the checkout is their trusted
+    source. With the old baseline the watchdog would restore the previous files,
+    and the DNS engine step refuses a script that no anchor covers.
+    #>
+    param([Parameter(Mandatory = $true)][string]$InstalledOpenPathRoot)
+
+    $baselinePath = Join-Path (Join-Path $InstalledOpenPathRoot 'data') 'integrity-baseline.json'
+    if (-not (Test-Path -LiteralPath $baselinePath)) { return }
+
+    $run = Invoke-OpenPathE2EInstalledScript -OpenPathRoot $InstalledOpenPathRoot -Module 'Common' -TimeoutSeconds 300 -Script @'
+if (-not (Save-OpenPathIntegrityBackup)) { throw 'the integrity backup was not saved' }
+if (-not (New-OpenPathIntegrityBaseline)) { throw 'the integrity baseline was not generated' }
+'@
+    if (-not $run.Completed -or $run.ExitCode -ne 0) {
+        throw "The integrity baseline of the staged tree could not be recorded (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
+    }
+}
+
 function Stage-OpenPathDirectRunnerRuntime {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [string]$InstalledOpenPathRoot = 'C:\OpenPath',
         [string]$InstalledRecoveryScriptPath = '',
-        [string]$MissingArtifactContext = 'direct-runner overlay'
+        [string]$MissingArtifactContext = 'direct-runner overlay',
+        # acrylic stages no openpathd, so the machine stays on Acrylic.
+        [ValidateSet('openpathd', 'acrylic')][string]$DnsEngine = 'openpathd'
     )
 
     if ([string]::IsNullOrWhiteSpace($InstalledRecoveryScriptPath)) {
@@ -138,16 +190,28 @@ function Stage-OpenPathDirectRunnerRuntime {
     Copy-Item -LiteralPath $prebuiltExecutable -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.exe') -Force
     Copy-Item -LiteralPath $prebuiltMetadata -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.prebuilt.json') -Force
 
-    Copy-OpenPathDirectRunnerAgentPrebuilt `
-        -RepoRoot $RepoRoot `
-        -InstalledOpenPathRoot $InstalledOpenPathRoot `
-        -MissingArtifactContext $MissingArtifactContext
+    if ($DnsEngine -eq 'openpathd') {
+        Copy-OpenPathDirectRunnerAgentPrebuilt `
+            -RepoRoot $RepoRoot `
+            -InstalledOpenPathRoot $InstalledOpenPathRoot `
+            -MissingArtifactContext $MissingArtifactContext
+    }
+    else {
+        Remove-OpenPathDirectRunnerAgent -InstalledOpenPathRoot $InstalledOpenPathRoot
+    }
 
     # Before the tasks: the watchdog runs every minute and must find it in place.
     Install-OpenPathDirectRunnerAcrylic -RepoRoot $RepoRoot
 
+    Update-OpenPathDirectRunnerIntegrityBaseline -InstalledOpenPathRoot $InstalledOpenPathRoot
+
     Import-Module (Join-Path $RepoRoot 'windows\lib\Services.psm1') -Force
     Register-OpenPathTask -OpenPathRoot $InstalledOpenPathRoot | Out-Null
+
+    if ($DnsEngine -eq 'acrylic') {
+        Write-Host 'Staged without openpathd: the machine stays on Acrylic.'
+        return
+    }
 
     # A staged machine serves DNS with Acrylic until something runs the engine
     # step, and the Update task does so after a successful cycle. Run it now so
