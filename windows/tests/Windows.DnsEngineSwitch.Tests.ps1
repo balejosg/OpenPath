@@ -13,6 +13,7 @@ Describe "DNS engine switch" {
                 'Get-CimInstance'                         = { param($ClassName, $Filter) }
                 'Set-Service'                             = { param($Name, $StartupType) }
                 'Get-NetUDPEndpoint'                      = { param($LocalAddress, $LocalPort) }
+                'Get-NetTCPConnection'                    = { param($LocalAddress, $LocalPort, $State) }
                 'Resolve-DnsName'                         = { param($Name, [switch]$DnsOnly) }
                 'Start-ScheduledTask'                     = { param($TaskName) }
                 'Stop-ScheduledTask'                      = { param($TaskName) }
@@ -399,10 +400,14 @@ Describe "DNS engine switch" {
         } -ModuleName DNS
         # Windows raises when nothing listens; it does not answer with an empty list.
         Mock Get-NetUDPEndpoint { Get-EngineTestListener } -ModuleName DNS
-        Mock Get-Process { [pscustomobject]@{ ProcessName = $global:machine.Port } } -ModuleName DNS
+        Mock Get-Process { [pscustomobject]@{ ProcessName = if ("$Id" -eq '54') { $global:machine.Tcp53Holder } else { $global:machine.Port } } } -ModuleName DNS
         Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name $(if ($QueryType) { $QueryType } else { 1 }) } -ModuleName DNS
-        # openpathd listens on TCP 53 too; Acrylic does not.
-        Mock Test-OpenPathDnsEngineTcpPortFree { -not $global:machine.Tcp53Holder -and $global:machine.Port -ne 'openpathd' } -ModuleName DNS
+        # Both engines listen on TCP 53 too, unless another program had it first.
+        Mock Get-NetTCPConnection {
+            if ($global:machine.Tcp53Holder) { return [pscustomobject]@{ OwningProcess = 54 } }
+            if (-not $global:machine.Port) { throw (New-OpenPathTestNoUdpEndpointError) }
+            [pscustomobject]@{ OwningProcess = 53 }
+        } -ModuleName DNS
         Mock Test-OpenPathDnsControlQuery { $null -ne (Get-EngineTestAnswer 'openpath-control.local') } -ModuleName DNS
         # The Windows DNS client answers from its cache with the network down.
         Mock Resolve-DnsName { if ($global:machine.Network -or $global:machine.ClientCached -contains "$Name") { [pscustomobject]@{ IPAddress = '192.0.2.1' } } else { throw 'no network' } } -ModuleName DNS
@@ -839,6 +844,26 @@ Describe "DNS engine switch" {
             $global:machine.Tcp53Holder = ''
             (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
             Assert-EngineTestOn openpathd
+        }
+
+        It "Does not take Acrylic for another program" {
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+
+            Should -Invoke Get-NetTCPConnection -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $LocalAddress -eq '127.0.0.1' -and $LocalPort -eq 53 -and "$State" -eq 'Listen'
+            }
+        }
+
+        It "Goes on when <Case>" -TestCases @(
+            @{ Case = 'nobody listens on TCP'; Lookup = { throw (New-OpenPathTestNoUdpEndpointError) } }
+            @{ Case = 'the connections cannot be read'; Lookup = { throw 'access denied' } }
+            @{ Case = 'the process has just ended'; Lookup = { [pscustomobject]@{ OwningProcess = 55 } } }
+        ) {
+            param($Case, $Lookup)
+            Mock Get-NetTCPConnection $Lookup -ModuleName DNS
+            Mock Get-Process { throw 'no process with that id' } -ModuleName DNS -ParameterFilter { "$Id" -eq '55' }
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
         }
 
         It "Is not checked while openpathd itself holds the port" {
@@ -1555,21 +1580,6 @@ Describe "DNS engine switch probes" {
             ($received.Result.Buffer -join ',') | Should -Be ($expected -join ',')
         }
         finally { $server.Dispose() }
-    }
-
-    It "Says whether the TCP port can be listened on" {
-        $holder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-        $holder.Start()
-        $port = $holder.LocalEndpoint.Port
-        $probe = { param($Port) Test-OpenPathDnsEngineTcpPortFree -Port $Port }
-        try {
-            InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeFalse
-        }
-        finally { $holder.Stop() }
-
-        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
-        # The probe must not keep the port.
-        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
     }
 
     It "Returns nothing when no one answers" {

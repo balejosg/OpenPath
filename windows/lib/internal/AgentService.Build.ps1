@@ -549,22 +549,20 @@ function Test-OpenPathDnsEngineServing {
     return ''
 }
 
-function Test-OpenPathDnsEngineTcpPortFree {
-    # openpathd also listens on TCP 53, which Acrylic does not use and any program can take
-    param([int]$Port = 53)
-
-    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+function Get-OpenPathDnsEngineTcpPortHolder {
+    # the program that keeps openpathd off TCP 127.0.0.1:53, or ''
     try {
-        $listener.Start()
-        return $true
+        # Acrylic listens there too, and frees it when it stops. Windows raises when nothing listens.
+        foreach ($listener in @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort 53 -State Listen -ErrorAction Stop)) {
+            $name = [string](Get-Process -Id ([int]$listener.OwningProcess) -ErrorAction Stop).ProcessName
+            if ($name -and $name -ne 'AcrylicService') { return $name }
+        }
     }
     catch {
-        Write-OpenPathLog "TCP 127.0.0.1:$Port cannot be listened on: $_" -Level WARN
-        return $false
+        # Only a holder that was seen stops the switch; the gate decides the rest.
+        Write-Verbose "No other listener on TCP 127.0.0.1:53 was found: $_"
     }
-    finally {
-        $listener.Stop()
-    }
+    return ''
 }
 
 function Test-OpenPathDnsEngineNetwork {
@@ -1156,7 +1154,8 @@ function Invoke-OpenPathDnsEngineEnsureStep {
     if (Test-OpenPathAgentServiceDeletePending) {
         return (Register-OpenPathDnsEngineRetry -Root $Root -Reason 'dns-engine-service-delete-pending' -PreviousFailure $state.LastFailure)
     }
-    if ($state.ActiveEngine -eq 'acrylic' -and -not (Test-OpenPathDnsEngineTcpPortFree)) {
+    if ($state.ActiveEngine -eq 'acrylic' -and ($holder = Get-OpenPathDnsEngineTcpPortHolder)) {
+        Write-OpenPathLog "TCP 127.0.0.1:53 is held by $holder, so openpathd cannot start" -Level WARN
         return (Register-OpenPathDnsEngineRetry -Root $Root -Reason 'dns-engine-tcp53-busy' -PreviousFailure $state.LastFailure)
     }
 
