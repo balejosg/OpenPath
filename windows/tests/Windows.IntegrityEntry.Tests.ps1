@@ -230,6 +230,29 @@ Describe "Integrity backup restore" {
         (Get-Content -LiteralPath $path -Raw).Trim() | Should -Be 'tampered'
     }
 
+    It "Does not bless a file it could not restore when it restores another one" {
+        $pending = Join-Path $script:Root 'lib/b.ps1'
+        Set-Content -LiteralPath $pending -Value 'tampered' -Encoding ASCII
+        [PSCustomObject]@{
+            generatedAt = '2026-01-01T00:00:00Z'
+            entryCount = 2
+            entries = @(
+                [PSCustomObject]@{ path = $script:FileA; hash = $script:GoodHash },
+                [PSCustomObject]@{ path = $pending; hash = $script:GoodHash }
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:BaselinePath -Encoding UTF8
+
+        $result = InModuleScope Common -Parameters @{ Files = @($script:FileA, $pending) } {
+            Mock Get-OpenPathCriticalFiles { $Files }
+            Restore-OpenPathIntegrity
+        }
+
+        $result.RestoredFiles | Should -Contain $script:FileA
+        $result.PendingFiles | Should -Contain $pending
+        $result.Healthy | Should -BeFalse
+        @((InModuleScope Common { Test-OpenPathIntegrity }).TamperedFiles) | Should -Be @($pending)
+    }
+
     It "Leaves a missing backup pending without touching the file" {
         Remove-Item -LiteralPath $script:BackupA -Force
         $path = $script:FileA

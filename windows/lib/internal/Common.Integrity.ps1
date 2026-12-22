@@ -524,10 +524,8 @@ function Restore-OpenPathIntegrity {
         }
     }
 
-    if ($restoredFiles.Count -gt 0) {
-        New-OpenPathIntegrityBaseline | Out-Null
-    }
-
+    # The baseline already describes the restored files. Rebuilding it from disk
+    # would bless the ones that are still tampered.
     $postCheck = Test-OpenPathIntegrity
     return [PSCustomObject]@{
         RestoredFiles = $restoredFiles
