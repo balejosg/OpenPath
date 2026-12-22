@@ -1039,6 +1039,8 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'summary' -Action {
         }
     }
     $config.installState = 'complete'
+    # Needs the complete state and the integrity baseline; the check list below shows the result.
+    Invoke-OpenPathInstallerDnsEngineStep -WhatIf:$WhatIfPreference
     Write-OpenPathInstallerSummary `
         -ClassroomModeRequested:$classroomModeRequested `
         -Classroom $Classroom `

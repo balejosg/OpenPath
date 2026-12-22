@@ -126,6 +126,13 @@ catch {
     Write-OpenPathLog "Watchdog: Could not remove an orphaned control-plane valve block: $_" -Level WARN
 }
 
+# An interrupted DNS engine switch can leave nothing on port 53, so it is undone before
+# anything that needs DNS, or that could end the run. A running switch holds the locks and
+# recovery never waits for them.
+if (Get-Command -Name 'Invoke-OpenPathDnsEngineRecovery' -ErrorAction SilentlyContinue) {
+    $null = Invoke-OpenPathDnsEngineRecovery -Config $config
+}
+
 $precheckResult = Invoke-OpenPathWatchdogPrechecks -Config $config -OpenPathRoot $OpenPathRoot
 $portalModeActive = $precheckResult.PortalModeActive
 if ($portalModeActive) {

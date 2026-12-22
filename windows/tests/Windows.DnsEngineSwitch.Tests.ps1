@@ -218,6 +218,9 @@ Describe "DNS engine switch" {
                     if ([System.IO.Path]::GetFileName($FilePath) -ne 'openpathd.exe' -or (Split-Path (Split-Path $FilePath) -Leaf) -ne 'bin') {
                         throw "engine-test: the service would be registered from $FilePath"
                     }
+                    if ($global:machine.InstallError) {
+                        return [pscustomobject]@{ Completed = $true; ExitCode = 1; Output = ''; ErrorOutput = $global:machine.InstallError }
+                    }
                     Invoke-EngineTestStep 'register' {
                         $global:machine.Services['OpenPathAgentSvc'] = @{ Status = 'Stopped'; StartType = 'Manual' }
                     }
@@ -250,6 +253,7 @@ Describe "DNS engine switch" {
                 CrashRestart   = $false
                 RestoreFails   = $false
                 RefuseEntry    = $false
+                InstallError   = ''
                 ScriptAnchor   = $true
                 Hosts          = $null
                 Reports        = [System.Collections.Generic.List[string]]::new()
@@ -492,6 +496,37 @@ Describe "DNS engine switch" {
         }
     }
 
+    Context "First update that brings openpathd" {
+        It "Waits out the previous release's self-update and switches on the next cycle" {
+            # What that updater leaves: a baseline of its own file list and the manifest of its run.
+            Set-EngineTestBaseline -Relative @('lib/DNS.psm1')
+            $metadata = Read-EngineTestFile 'agent/prebuilt/openpathd.prebuilt.json'
+            Set-EngineTestFile 'data/agent-update/backups/run-1/manifest.json' (@{ files = @(
+                        @{ path = 'agent/prebuilt/openpathd.exe'; sha256 = Get-EngineTestHash $global:engineTestNew }
+                        @{ path = 'agent/prebuilt/openpathd.prebuilt.json'; sha256 = Get-EngineTestHash $metadata }
+                    )
+                } | ConvertTo-Json -Depth 5)
+            foreach ($relative in 'lib/internal/AgentService.Build.ps1', 'lib/internal/DNS.AgentService.ps1') {
+                Set-EngineTestFile $relative "content of $relative"
+            }
+            $unfinished = 'data/agent-update/update-journal.json', 'data/agent-update/backups/run-1/journal-intent.json'
+            foreach ($file in $unfinished) { Set-EngineTestFile $file '{}' }
+
+            (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-update-pending'
+            @($global:machine.Ops).Count | Should -Be 0
+            Assert-EngineTestOn acrylic
+
+            foreach ($file in $unfinished) { Remove-Item -LiteralPath (Get-EngineTestPath $file) }
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+
+            Assert-EngineTestOn openpathd
+            Get-EngineTestBaselineHash 'bin/openpathd.exe' | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            foreach ($relative in 'lib/DNS.psm1', 'lib/internal/AgentService.Build.ps1', 'lib/internal/DNS.AgentService.ps1') {
+                Get-EngineTestBaselineHash $relative | Should -Be (Get-EngineTestHash "content of $relative")
+            }
+        }
+    }
+
     Context "Update of openpathd" {
         It "Replaces the binary and keeps the previous one" {
             New-EngineTestMachine -Engine openpathd
@@ -546,15 +581,34 @@ Describe "DNS engine switch" {
             @{ Case = 'an update recovery is recorded'; File = 'data/agent-update/recovery-state.json'; Reason = 'dns-engine-update-pending' }
             @{ Case = 'an update run is unfinished'; File = 'data/agent-update/backups/run-1/journal-intent.json'; Reason = 'dns-engine-update-pending' }
             @{ Case = 'a captive portal is active'; File = 'data/captive-portal-active.json'; Reason = 'dns-engine-captive-portal' }
+            @{ Case = 'the installer has not finished'; File = 'data/config.json'; Content = '{"installState":"installing"}'; Reason = 'dns-engine-install-pending' }
+            @{ Case = 'the installation failed'; File = 'data/config.json'; Content = '{"installState":"failed"}'; Reason = 'dns-engine-install-pending' }
         ) {
-            param($Case, $File, $Reason)
-            Set-EngineTestFile $File '{}'
+            param($Case, $File, $Content, $Reason)
+            Set-EngineTestFile $File $(if ($Content) { $Content } else { '{}' })
 
             $result = Invoke-OpenPathDnsEngineEnsure
 
             $result.Status | Should -Be 'Skipped'
             $result.ReasonCode | Should -Be $Reason
             @($global:machine.Ops).Count | Should -Be 0
+        }
+
+        It "Skips a machine that has no whitelist yet" {
+            Remove-Item -LiteralPath (Get-EngineTestPath 'data/whitelist.txt')
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Skipped'
+            $result.ReasonCode | Should -Be 'dns-engine-no-whitelist'
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+
+        It "Switches once the installer has finished" {
+            Set-EngineTestFile 'data/config.json' '{"installState":"complete"}'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+            Assert-EngineTestOn openpathd
         }
 
         It "Skips without a staged binary" {
@@ -597,6 +651,59 @@ Describe "DNS engine switch" {
             Mock Invoke-OpenPathEndpointLockScope { throw 'no lock expected' } -ModuleName DNS
 
             (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Unchanged'
+        }
+    }
+
+    Context "A service that Windows is still deleting" {
+        It "Retries a refused registration without holding it against the binary" {
+            $global:machine.InstallError = 'openpathd: The specified service has been marked for deletion. (os error 1072)'
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+
+            foreach ($result in $first, $second) {
+                $result.Status | Should -Be 'Failed'
+                $result.ReasonCode | Should -Be 'dns-engine-service-delete-pending'
+            }
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+            (Get-EngineTestRecord).lastFailure.reason | Should -Be 'dns-engine-service-delete-pending'
+            Assert-EngineTestOn acrylic
+
+            $global:machine.InstallError = ''
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Leaves Acrylic running while the old registration is marked for deletion" {
+            $global:machine.Services['OpenPathAgentSvc'] = @{ Status = 'Stopped'; StartType = 'Manual' }
+            Mock Test-OpenPathAgentServiceDeletePending { $true } -ModuleName DNS
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+
+            $first.ReasonCode | Should -Be 'dns-engine-service-delete-pending'
+            $second.ReasonCode | Should -Be 'dns-engine-service-delete-pending'
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Keeps a day's wait for any other registration failure" {
+            $global:machine.InstallError = 'openpathd: Access is denied. (os error 5)'
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+
+            $first.ReasonCode | Should -Be 'dns-engine-install-failed'
+            $second.ReasonCode | Should -Be 'dns-engine-recent-failure'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Reads the deletion mark from the service registry key" {
+            Mock Get-ItemProperty { [pscustomobject]@{ DeleteFlag = 1 } } -ModuleName DNS -ParameterFilter { "$Path" -like '*\Services\OpenPathAgentSvc' }
+            (& (Get-Module DNS) { Test-OpenPathAgentServiceDeletePending }) | Should -BeTrue
+
+            Mock Get-ItemProperty { $null } -ModuleName DNS -ParameterFilter { "$Path" -like '*\Services\OpenPathAgentSvc' }
+            (& (Get-Module DNS) { Test-OpenPathAgentServiceDeletePending }) | Should -BeFalse
         }
     }
 

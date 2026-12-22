@@ -143,6 +143,22 @@ function Initialize-OpenPathInstallerIntegrity {
     }
 }
 
+function Invoke-OpenPathInstallerDnsEngineStep {
+    # the installer's last change to the machine. The switch takes its own locks and undoes
+    # itself; nothing here may reach the installer trap, which would roll the install back.
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    if (-not $PSCmdlet.ShouldProcess('OpenPath DNS engine', 'Apply the engine of this release')) { return }
+    try {
+        $outcome = Invoke-OpenPathDnsEngineEnsure
+        Write-Host "  DNS engine: $($outcome.Engine) ($($outcome.ReasonCode))"
+    }
+    catch {
+        Write-Host "  DNS engine: unchanged, the switch could not run: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 function Get-OpenPathInstallerChecks {
     # returns an array of name/status pairs probing the active dns engine, dns, firewall,
     # and scheduled tasks.

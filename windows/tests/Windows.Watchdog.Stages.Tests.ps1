@@ -978,4 +978,35 @@ Describe "Watchdog check stages" {
             )
         }
     }
+
+    Context "Entry script" {
+        It "undoes an interrupted DNS engine switch before anything that needs DNS" {
+            $root = Join-Path $TestDrive ('watchdog-entry-' + [guid]::NewGuid().ToString('N'))
+            $internal = Join-Path $root 'lib/internal'
+            $scripts = Join-Path $root 'scripts'
+            $null = New-Item -ItemType Directory -Path $internal, $scripts, (Join-Path $root 'data') -Force
+            $windowsRoot = Split-Path $PSScriptRoot -Parent
+            Copy-Item -LiteralPath (Join-Path $windowsRoot 'scripts/Test-DNSHealth.ps1') -Destination $scripts
+            Copy-Item -LiteralPath (Join-Path $windowsRoot 'lib/internal/WindowsRoot.ps1') -Destination $internal
+            Set-Content -LiteralPath (Join-Path $root 'lib/ScriptBootstrap.psm1') -Encoding ASCII -Value @(
+                'function Initialize-OpenPathScriptSession { param($OpenPathRoot, $DependentModules, $RequiredCommands, $ScriptName) }'
+            )
+            Set-Content -LiteralPath (Join-Path $internal 'Watchdog.FailCount.ps1') -Encoding ASCII -Value ''
+            $trace = Join-Path $root 'trace.log'
+            # The prechecks probe the network; here they end the run, as any earlier failure would.
+            Set-Content -LiteralPath (Join-Path $internal 'Watchdog.Runtime.ps1') -Encoding ASCII -Value @(
+                'function Write-OpenPathLog { param($Message, $Level) }'
+                'function Get-OpenPathStaleFailsafeStatePath { param($OpenPathRoot) Join-Path $OpenPathRoot ''data/stale.json'' }'
+                'function Get-OpenPathConfig { [pscustomobject]@{ apiUrl = ''https://api.example'' } }'
+                'function Invoke-OpenPathWatchdogEgressFloorInvariantCheck { param($Config, $OpenPathRoot) }'
+                'function Remove-OpenPathOrphanControlPlaneValve { param($OpenPathRoot) }'
+                "function Invoke-OpenPathDnsEngineRecovery { param(`$Config) Add-Content -LiteralPath '$trace' -Value `"recovery `$(`$Config.apiUrl)`" }"
+                "function Invoke-OpenPathWatchdogPrechecks { param(`$Config, `$OpenPathRoot) Add-Content -LiteralPath '$trace' -Value 'prechecks'; throw 'precheck broke' }"
+            )
+
+            $null = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $scripts 'Test-DNSHealth.ps1') -OpenPathRoot $root 2>&1
+
+            @(Get-Content -LiteralPath $trace) | Should -Be @('recovery https://api.example', 'prechecks')
+        }
+    }
 }

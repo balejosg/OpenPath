@@ -222,6 +222,41 @@ Describe "Services Module" {
             }
         }
 
+        It "Ends a hung update run long before the Windows default of three days" {
+            foreach ($name in 'New-ScheduledTaskPrincipal', 'New-ScheduledTaskTrigger', 'New-ScheduledTaskAction') {
+                if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "Function:global:$name" -Value { [PSCustomObject]@{} }
+                }
+            }
+            InModuleScope Services {
+                $script:settings = @{}
+                function New-ScheduledTaskPrincipal { param($UserId, $RunLevel) [PSCustomObject]@{} }
+                function New-ScheduledTaskTrigger { param([switch]$Once, $At) [PSCustomObject]@{} }
+                function New-ScheduledTaskSettingsSet {
+                    param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, [switch]$StartWhenAvailable,
+                        $RestartCount, $RestartInterval, $ExecutionTimeLimit, [string]$MultipleInstances)
+                    [PSCustomObject]@{ ExecutionTimeLimit = $ExecutionTimeLimit }
+                }
+                foreach ($builder in 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'Sse', 'AgentUpdate', 'AppGrace') {
+                    Mock "New-OpenPath${builder}TaskDefinition" { [PSCustomObject]@{ TaskName = 'other' } }
+                }
+                Mock New-OpenPathTaskAction { [PSCustomObject]@{} }
+                Mock New-OpenPathTaskDefinition { [PSCustomObject]@{ TaskName = $TaskName } }
+                Mock Register-OpenPathTaskDefinition { }
+                Mock Grant-OpenPathTaskRunAccessToUsers { $true }
+                Mock Write-OpenPathLog { }
+                Mock New-OpenPathUpdateTaskDefinition { $script:settings.Update = $DefaultSettings; [PSCustomObject]@{ TaskName = 'other' } }
+                Mock New-OpenPathStartupTaskDefinition { $script:settings.Startup = $DefaultSettings; [PSCustomObject]@{ TaskName = 'other' } }
+                Mock New-OpenPathWatchdogTaskDefinition { $script:settings.Watchdog = $DefaultSettings; [PSCustomObject]@{ TaskName = 'other' } }
+
+                Register-OpenPathTask -OpenPathRoot 'C:\OpenPath' | Out-Null
+
+                $script:settings.Update.ExecutionTimeLimit.TotalMinutes | Should -Be 30
+                $script:settings.Startup.ExecutionTimeLimit.TotalMinutes | Should -Be 30
+                $script:settings.Watchdog.ExecutionTimeLimit | Should -BeNullOrEmpty
+            }
+        }
+
         # Register-OpenPathTask is always defined by Services.psm1, and -WhatIf short-circuits
         # via $PSCmdlet.ShouldProcess() before any privileged Task Scheduler cmdlet runs, so
         # neither a Test-FunctionExists nor a Test-IsAdmin gate is needed (verified: runs clean,

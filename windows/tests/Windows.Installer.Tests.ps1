@@ -615,6 +615,55 @@ Describe "Installer" {
         }
     }
 
+    Context "Installer DNS engine step" {
+        BeforeAll {
+            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+        }
+
+        BeforeEach {
+            $script:engineCalls = 0
+            function Invoke-OpenPathDnsEngineEnsure {
+                $script:engineCalls++
+                [pscustomobject]@{ Status = 'Skipped'; Engine = 'acrylic'; ReasonCode = 'dns-engine-no-whitelist' }
+            }
+            Mock Write-Host { }
+        }
+
+        It "shows the result of the switch in one line" {
+            Invoke-OpenPathInstallerDnsEngineStep
+
+            $script:engineCalls | Should -Be 1
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq '  DNS engine: acrylic (dns-engine-no-whitelist)' }
+        }
+
+        It "does nothing with -WhatIf" {
+            Invoke-OpenPathInstallerDnsEngineStep -WhatIf
+
+            $script:engineCalls | Should -Be 0
+        }
+
+        It "does not fail the installation when the switch throws" {
+            function Invoke-OpenPathDnsEngineEnsure { throw 'engine step broke' }
+
+            { Invoke-OpenPathInstallerDnsEngineStep } | Should -Not -Throw
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+                "$Object" -eq '  DNS engine: unchanged, the switch could not run: engine step broke'
+            }
+        }
+
+        It "runs after the installation is marked complete and before the check list" {
+            $content = Get-Content (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1") -Raw
+            $summary = $content.Substring($content.IndexOf("Invoke-OpenPathPlannedPhase -Name 'summary'"))
+
+            $step = $summary.IndexOf('Invoke-OpenPathInstallerDnsEngineStep')
+            $step | Should -BeGreaterThan $summary.IndexOf('$config.installState = ''complete''')
+            $step | Should -BeLessThan $summary.IndexOf('Write-OpenPathInstallerSummary')
+            $content.IndexOf("Invoke-OpenPathPlannedPhase -Name 'integrity'") |
+                Should -BeLessThan $content.IndexOf('Invoke-OpenPathInstallerDnsEngineStep')
+        }
+    }
+
     Context "Installer AppControl intent after the first update" {
         BeforeAll {
             # Same loading as Install-OpenPath.ps1: the AppControl module plus the
@@ -1747,6 +1796,27 @@ exit `$installerExitCode
             $proc = Start-Process $pwshExe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScriptPath -RedirectStandardOutput (Join-Path $evidenceDir 'child.stdout.log') -RedirectStandardError (Join-Path $evidenceDir 'child.stderr.log') -PassThru -Wait
             $proc.ExitCode | Should -Not -Be 0
             Assert-OpenPathRealInstallerRollbackEvidence -TestDir $testDir -FailureStatus $failureStatus -EvidenceDir $evidenceDir -ExpectedPhase 'post-app-control' -RequireCommittedAppControl | Out-Null
+        }
+
+        It "Applies the DNS engine as the real installer's last change to the machine" {
+            $testDir = Join-Path $TestDrive "real-trap-summary-$([guid]::NewGuid().ToString('N'))"
+            $evidenceDir = Join-Path $TestDrive "real-trap-summary-evidence-$([guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1")).Path
+            $failureStatus = Join-Path $testDir "data" "failure-status"
+            $childScript = New-OpenPathRealInstallerFailureChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatus $failureStatus -EvidenceDir $evidenceDir -FailureAfterPhase 'summary'
+            $childScriptPath = Join-Path $evidenceDir 'run-installer-test.ps1'
+            Set-Content -LiteralPath $childScriptPath -Value $childScript -Encoding utf8
+
+            $pwshExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell.exe' }
+            $null = Start-Process $pwshExe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScriptPath -RedirectStandardOutput (Join-Path $evidenceDir 'child.stdout.log') -RedirectStandardError (Join-Path $evidenceDir 'child.stderr.log') -PassThru -Wait
+
+            $stdout = Get-Content -LiteralPath (Join-Path $evidenceDir 'child.stdout.log') -Raw
+            # A real run of the step: it is past the unfinished-install guard, and the package
+            # of a checkout stages no openpathd binary.
+            $stdout | Should -Match 'DNS engine: acrylic \(dns-engine-no-staged-binary\)'
+            $status = Get-Content -LiteralPath "$failureStatus.json" -Raw | ConvertFrom-Json
+            $status.Phase | Should -Be 'post-summary'
         }
 
         It "Executes AppControl before the real Firefox-readiness trap rollback" {

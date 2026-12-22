@@ -2431,7 +2431,8 @@ Describe "Decommission directive on the agent" {
                 foreach ($name in @('Handle-OpenPathWhitelistApply', 'Handle-OpenPathDownloadFailure', 'Handle-OpenPathNotModified', 'Handle-OpenPathDisabledWhitelist',
                         'Get-OpenPathWhitelistDownloadResult', 'Backup-OpenPathWhitelistState', 'Get-OpenPathUpdatePolicySettings', 'Invoke-OpenPathUpdateRollback',
                         'Send-OpenPathUpdateFailureHealth', 'Write-UpdateCatchLog', 'Write-OpenPathUpdatePortalActiveState', 'Invoke-OpenPathStartupLocalReconcile',
-                        'Invoke-OpenPathNativeHostPostCycleEnsure', 'Sync-OpenPathMachineClientConfig', 'Get-OpenPathConfig', 'Initialize-OpenPathUpdateRuntimeSession')) {
+                        'Invoke-OpenPathNativeHostPostCycleEnsure', 'Invoke-OpenPathDnsEnginePostCycleEnsure', 'Sync-OpenPathMachineClientConfig',
+                        'Get-OpenPathConfig', 'Initialize-OpenPathUpdateRuntimeSession')) {
                     if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
                         Set-Item -Path "function:script:$name" -Value { param() }
                     }
@@ -2453,6 +2454,7 @@ Describe "Decommission directive on the agent" {
                 Mock Get-OpenPathWhitelistDownloadResult { [pscustomobject]@{ DownloadFailed = $false; Whitelist = [pscustomobject]@{ IsDisabled = $false } } }
                 Mock Handle-OpenPathWhitelistApply { $true }
                 Mock Invoke-OpenPathNativeHostPostCycleEnsure {}
+                Mock Invoke-OpenPathDnsEnginePostCycleEnsure {}
 
                 # Runs counts the full cycles so far (Should -Invoke counts across the whole It).
                 foreach ($case in @(
@@ -2468,6 +2470,7 @@ Describe "Decommission directive on the agent" {
                     Should -Invoke Get-OpenPathWhitelistDownloadResult -Times $case.Runs -Exactly -Because $case.Outcome
                     Should -Invoke Handle-OpenPathWhitelistApply -Times $case.Runs -Exactly -Because $case.Outcome
                     Should -Invoke Invoke-OpenPathStartupLocalReconcile -Times $case.Runs -Exactly -Because $case.Outcome
+                    Should -Invoke Invoke-OpenPathDnsEnginePostCycleEnsure -Times $case.Runs -Exactly -Because $case.Outcome
                 }
             }
         }

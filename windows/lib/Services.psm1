@@ -139,11 +139,21 @@ function Register-OpenPathTask {
         -RestartCount 3 `
         -RestartInterval (New-TimeSpan -Minutes 1)
 
+    # A run that hangs blocks the next ones (IgnoreNew), by default for three days. A DNS
+    # engine switch with its undo adds about 11 minutes to the slowest legitimate run.
+    $updateCycleSettings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -RestartCount 3 `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+
     $updateDefinition = New-OpenPathUpdateTaskDefinition `
         -OpenPathRoot $OpenPathRoot `
         -UpdateIntervalMinutes $UpdateIntervalMinutes `
         -Principal $updatePrincipal `
-        -DefaultSettings $updateSettings
+        -DefaultSettings $updateCycleSettings
     Register-OpenPathTaskDefinition -Definition $updateDefinition
     Grant-OpenPathTaskRunAccessToUsers -TaskName $updateDefinition.TaskName | Out-Null
     Write-OpenPathLog "Registered: $($updateDefinition.TaskName) (every $UpdateIntervalMinutes min)"
@@ -193,7 +203,7 @@ function Register-OpenPathTask {
     $startupDefinition = New-OpenPathStartupTaskDefinition `
         -OpenPathRoot $OpenPathRoot `
         -Principal $updatePrincipal `
-        -DefaultSettings $updateSettings
+        -DefaultSettings $updateCycleSettings
     Register-OpenPathTaskDefinition -Definition $startupDefinition
     Write-OpenPathLog "Registered: $($startupDefinition.TaskName) (at boot)"
 

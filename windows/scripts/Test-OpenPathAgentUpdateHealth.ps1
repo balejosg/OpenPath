@@ -83,7 +83,10 @@ $requiredCommands = @(
     'Merge-OpenPathReasonCodes',
     'Invoke-OpenPathOpenClassroomPostureRepair',
     'Clear-OpenPathOpenClassroomPostureState',
-    'Test-OpenPathAdapterDnsPinnedToLocalResolver'
+    'Test-OpenPathAdapterDnsPinnedToLocalResolver',
+    # The service itself is not required: machines still on Acrylic do not have it.
+    'Invoke-OpenPathDnsEngineEnsure',
+    'Invoke-OpenPathDnsEngineRecovery'
 )
 
 try {

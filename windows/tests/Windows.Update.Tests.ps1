@@ -148,6 +148,34 @@ public static class OpenPathAbandonedMutexHolder {
 
                 function script:Handle-OpenPathNotModified {
                     param($Config, $WhitelistPath, $StaleFailsafeStatePath, $DownloadFailureStatePath, $HealthActionSuffix)
+                    if ($script:cycleState.ApplyThrows) { throw 'apply failed' }
+                }
+
+                function script:Write-UpdateCatchLog {
+                    param([string]$Message, [string]$Level = 'INFO')
+                }
+
+                function script:Send-OpenPathUpdateFailureHealth {
+                    param($RollbackSucceeded, $RollbackMethod)
+                }
+
+                # The real DNS engine step must never be reached from a cycle test.
+                function script:Invoke-OpenPathDnsEngineEnsure {
+                    param($Config)
+                    $script:cycleState.EngineCalls++
+                    # Probed from another thread: a mutex is reentrant on the owning one.
+                    $probe = [powershell]::Create().AddScript({
+                            param($MutexName)
+                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
+                            $free = $mutex.WaitOne(0)
+                            if ($free) { $mutex.ReleaseMutex() }
+                            $mutex.Dispose()
+                            $free
+                        }).AddArgument($script:cycleState.Name)
+                    try { $script:cycleState.LockFreeAtEngineStep = [bool]@($probe.Invoke())[-1] }
+                    finally { $probe.Dispose() }
+                    if ($script:cycleState.EngineThrows) { throw 'engine step broke' }
+                    return [pscustomobject]@{ Status = 'Switched'; Engine = 'openpathd'; ReasonCode = 'dns-engine-switched' }
                 }
 
                 function script:Invoke-OpenPathNativeHostPostCycleEnsure {
@@ -178,8 +206,65 @@ public static class OpenPathAbandonedMutexHolder {
                     DownloadCalls = 0
                     RollbackCalls = 0
                     Logs          = [System.Collections.Generic.List[string]]::new()
+                    ApplyThrows   = $false
+                    EngineCalls   = 0
+                    EngineThrows  = $false
+                    LockFreeAtEngineStep = $null
                 }
             }
+        }
+
+        It "applies the DNS engine once after a <TriggerSource> cycle released the update lock" -TestCases @(
+            @{ TriggerSource = 'Update'; Calls = 1 }
+            @{ TriggerSource = 'SSE'; Calls = 0 }
+        ) {
+            param($TriggerSource, $Calls)
+            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName; Source = $TriggerSource } {
+                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1 -TriggerSource $Source
+                [pscustomobject]@{ ExitCode = $exitCode; State = $script:cycleState }
+            }
+
+            $observed.ExitCode | Should -Be 0
+            $observed.State.EngineCalls | Should -Be $Calls
+            if ($Calls) {
+                $observed.State.LockFreeAtEngineStep | Should -BeTrue
+                ($observed.State.Logs -join "`n") |
+                    Should -Match 'stage=dns-engine ms=\d+ lock=released status=Switched engine=openpathd reason=dns-engine-switched'
+            }
+        }
+
+        It "leaves the DNS engine alone after a <Case> cycle" -TestCases @(
+            @{ Case = 'failed'; Held = $false; Fails = $true; ExitCode = 1 }
+            @{ Case = 'skipped'; Held = $true; Fails = $false; ExitCode = 0 }
+        ) {
+            param($Case, $Held, $Fails, $ExitCode)
+            $holder = if ($Held) { Start-CycleMutexHolder -Name $script:cycleLockName } else { $null }
+            try {
+                $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName; Fails = $Fails } {
+                    $script:cycleState.ApplyThrows = $Fails
+                    $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                    [pscustomobject]@{ ExitCode = $exitCode; EngineCalls = $script:cycleState.EngineCalls }
+                }
+
+                $observed.ExitCode | Should -Be $ExitCode
+                $observed.EngineCalls | Should -Be 0
+            }
+            finally {
+                Stop-CycleMutexHolder -Holder $holder
+            }
+        }
+
+        It "keeps the cycle result when the DNS engine step throws" {
+            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                $script:cycleState.EngineThrows = $true
+                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                [pscustomobject]@{ ExitCode = $exitCode; State = $script:cycleState }
+            }
+
+            $observed.ExitCode | Should -Be 0
+            $observed.State.EngineCalls | Should -Be 1
+            $observed.State.RollbackCalls | Should -Be 0
+            ($observed.State.Logs -join "`n") | Should -Match 'DNS engine step after the update cycle failed: engine step broke'
         }
 
         It "skips the cycle when the lock stays busy" {

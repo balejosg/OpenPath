@@ -351,6 +351,8 @@ function Get-AcrylicPath { }
 function Test-DNSResolution { }
 function Set-LocalDNS { }
 function Restart-AcrylicService { }
+function Invoke-OpenPathDnsEngineEnsure { }
+function Invoke-OpenPathDnsEngineRecovery { }
 Export-ModuleMember -Function *
 '@
                 'Network.psm1' = @'
@@ -1447,6 +1449,18 @@ Export-ModuleMember -Function *
 
             $result.ExitCode | Should -Not -Be 0
             $result.Output | Should -Match 'Get-OpenPathOpenClassroomPosture'
+        }
+
+        It "Exits non-zero when the new tree lost the DNS engine step" {
+            $root = New-FakeAgentRoot
+            $dnsModule = Join-Path $root 'lib/DNS.psm1'
+            (Get-Content -LiteralPath $dnsModule -Raw).Replace('function Invoke-OpenPathDnsEngineEnsure { }', '') |
+                Set-Content -LiteralPath $dnsModule -Encoding ASCII
+
+            $result = Invoke-GateScript -Root $root
+
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match 'Invoke-OpenPathDnsEngineEnsure'
         }
 
         It "Exits non-zero when a required module cannot be loaded" {

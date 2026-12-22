@@ -815,12 +815,22 @@ function Get-OpenPathDnsEngineDecision {
     if ((Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $Root).PortalModeActive) {
         return (& $stay 'Skipped' 'dns-engine-captive-portal')
     }
+    # An unfinished installer owns the machine; its own last step applies the engine.
+    $installed = Read-OpenPathAgentServiceJson -Path (Get-OpenPathAgentServiceDataPath -Name 'config.json' -OpenPathRoot $Root)
+    if ($installed -and $installed.PSObject.Properties['installState'] -and $installed.installState -in @('installing', 'failed')) {
+        return (& $stay 'Skipped' 'dns-engine-install-pending')
+    }
 
     if ($script:OpenPathDesiredDnsEngine -eq 'openpathd') {
         $target = Get-OpenPathDnsEngineFileHash -Root $Root -RelativePath $script:OpenPathAgentServiceExecutableEntry
         if (-not $target) { return (& $stay 'Skipped' 'dns-engine-no-staged-binary') }
         if ($State.ActiveEngine -eq 'openpathd' -and $target -eq $State.BinarySha256) {
             return (& $stay 'Unchanged' 'dns-engine-current')
+        }
+        # No downloaded whitelist means no policy to serve: a first install or a pending enrollment.
+        if ($State.ActiveEngine -eq 'acrylic' -and
+            -not [System.IO.File]::Exists((Get-OpenPathAgentServiceDataPath -Name 'whitelist.txt' -OpenPathRoot $Root))) {
+            return (& $stay 'Skipped' 'dns-engine-no-whitelist')
         }
     }
     else {
@@ -855,6 +865,31 @@ function Register-OpenPathDnsEngineFailure {
     }
     $report = if ($known) { '' } else { 'dns_engine_switch_failed' }
     return (New-OpenPathDnsEngineOutcome -Status Failed -ReasonCode $Reason -Report $report)
+}
+
+function Register-OpenPathDnsEngineRetry {
+    # a condition of Windows, not of the binary: tried again next cycle, reported once
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Reason,
+        [AllowNull()][object]$PreviousFailure
+    )
+
+    $state = Get-OpenPathDnsEngineState -OpenPathRoot $Root
+    Set-OpenPathDnsEngineRecord -Root $Root -State $state -Change @{
+        lastFailure         = New-OpenPathDnsEngineFailure -BinarySha256 '' -Reason $Reason
+        postponedSince      = ''
+        postponedReportedAt = ''
+    }
+    $report = if ($PreviousFailure -and $PreviousFailure.reason -eq $Reason) { '' } else { 'dns_engine_switch_failed' }
+    return (New-OpenPathDnsEngineOutcome -Status Failed -ReasonCode $Reason -Report $report)
+}
+
+function Test-OpenPathAgentServiceDeletePending {
+    # a deleted service stays listed while a handle is open, and neither starts nor registers
+    $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$script:OpenPathAgentServiceName"
+    $mark = Get-ItemProperty -Path $key -Name DeleteFlag -ErrorAction SilentlyContinue
+    return [bool]($mark -and $mark.DeleteFlag -eq 1)
 }
 
 function Register-OpenPathDnsEnginePostponement {
@@ -946,6 +981,8 @@ function Start-OpenPathDnsEngineCandidate {
         # It registers the executable that runs.
         $run = Invoke-OpenPathAgentServiceCommand -FilePath $binary -Arguments @('--install-service', '--root', $Root)
         if (-not $run.Completed -or $run.ExitCode -ne 0 -or -not (Get-OpenPathDnsEngineServiceObject -Engine openpathd)) {
+            # The number, not the message: Windows localizes the message.
+            if ([string]$run.ErrorOutput -match 'os error 1072\b') { return 'dns-engine-service-delete-pending' }
             return 'dns-engine-install-failed'
         }
     }
@@ -1042,6 +1079,9 @@ function Switch-OpenPathDnsEngine {
 
     Write-OpenPathLog "Returning to the $($State.ActiveEngine) DNS engine reason=$failure" -Level WARN
     $null = Undo-OpenPathDnsEngineSwitch -Root $Root -State (Get-OpenPathDnsEngineState -OpenPathRoot $Root) -Config $Config
+    if ($failure -eq 'dns-engine-service-delete-pending') {
+        return (Register-OpenPathDnsEngineRetry -Root $Root -Reason $failure -PreviousFailure $State.LastFailure)
+    }
     # The same names through the old engine tell an outage from an engine failure.
     if ($failure -eq 'dns-engine-gate-network' -and
         -not (Test-OpenPathDnsEngineNetwork -Name $NetworkName -SystemResolver:$open)) {
@@ -1074,6 +1114,11 @@ function Invoke-OpenPathDnsEngineEnsureStep {
     if ($script:OpenPathDesiredDnsEngine -ne 'openpathd') {
         return (Switch-OpenPathDnsEngine -Root $Root -State $state -Engine acrylic -TargetSha256 $decision.TargetSha256 `
                 -NetworkName @(Get-OpenPathDnsEngineModeDomain -Root $Root -Config $Config) -Config $Config)
+    }
+
+    # Seen before anything is stopped: Acrylic, or the running openpathd, keeps serving.
+    if (Test-OpenPathAgentServiceDeletePending) {
+        return (Register-OpenPathDnsEngineRetry -Root $Root -Reason 'dns-engine-service-delete-pending' -PreviousFailure $state.LastFailure)
     }
 
     $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $Root

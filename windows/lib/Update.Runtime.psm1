@@ -1152,6 +1152,39 @@ function Invoke-OpenPathTrayPostCycleEnsure {
     return $true
 }
 
+function Invoke-OpenPathDnsEnginePostCycleEnsure {
+    <#
+    .SYNOPSIS
+    Puts the machine on the release DNS engine after a periodic cycle, once
+    Global\OpenPathUpdateLock is free. Never changes the cycle outcome.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$TriggerSource,
+
+        [AllowNull()]
+        [object]$Config
+    )
+
+    if ($TriggerSource -ne 'Update') {
+        return $false
+    }
+    if (-not (Get-Command -Name 'Invoke-OpenPathDnsEngineEnsure' -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        $outcome = Invoke-OpenPathDnsEngineEnsure -Config $Config
+        $stopwatch.Stop()
+        Write-OpenPathLog "OpenPath update stage=dns-engine ms=$($stopwatch.ElapsedMilliseconds) lock=released status=$($outcome.Status) engine=$($outcome.Engine) reason=$($outcome.ReasonCode)"
+        return $true
+    }
+    catch {
+        Write-OpenPathLog "DNS engine step after the update cycle failed: $_" -Level WARN
+        return $false
+    }
+}
+
 function Invoke-OpenPathUpdateCycle {
     <#
     .SYNOPSIS
@@ -1410,6 +1443,10 @@ function Invoke-OpenPathUpdateCycle {
     if ($shouldRunUpdate) {
         Invoke-OpenPathNativeHostPostCycleEnsure -TriggerSource $TriggerSource -Config $config | Out-Null
         Invoke-OpenPathTrayPostCycleEnsure -TriggerSource $TriggerSource -Config $config | Out-Null
+        # Changes the DNS engine, so only on top of a cycle that succeeded.
+        if ($exitCode -eq 0) {
+            Invoke-OpenPathDnsEnginePostCycleEnsure -TriggerSource $TriggerSource -Config $config | Out-Null
+        }
     }
 
     return [int]$exitCode
