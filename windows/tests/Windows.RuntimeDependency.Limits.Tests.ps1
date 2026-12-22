@@ -326,6 +326,176 @@ Describe 'Runtime dependency overlay limits' {
         }
     }
 
+    Context 'Hostile queue files' {
+        BeforeAll {
+            $script:validQueueJson = '{"anchorHost":"anchor-one.example.com","dependencyHost":"dep-valid.example.net","requestType":"script"}'
+
+            function New-TestQueueFile {
+                param([string]$Name, [AllowEmptyString()][string]$Content, [int]$AgeMinutes = 0)
+                $path = Join-Path $script:hostileQueue $Name
+                [System.IO.File]::WriteAllText($path, $Content)
+                [System.IO.File]::SetLastWriteTimeUtc($path, [DateTime]::UtcNow.AddMinutes(-$AgeMinutes))
+                return $path
+            }
+
+            function Invoke-TestQueueDrain {
+                return (Invoke-OpenPathRuntimeDependencyQueue `
+                        -WhitelistedDomains @('anchor-one.example.com') `
+                        -BlockedSubdomains @() `
+                        -QueuePath $script:hostileQueue)
+            }
+
+            function Get-TestOverlayDependency {
+                return @(Read-OpenPathRuntimeDependencyOverlay | ForEach-Object { $_.dependencyHost })
+            }
+        }
+
+        BeforeEach {
+            $script:hostileQueue = Join-Path $TestDrive ('queue-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $script:hostileQueue -Force | Out-Null
+            $env:OPENPATH_RUNTIME_DEPENDENCY_AUDIT_PATH = Join-Path $script:OpenPathRoot 'audit.log'
+        }
+
+        It 'Processes the valid request and removes a truncated file next to it' {
+            $bad = New-TestQueueFile -Name 'bad.json' -Content '{"anchorHost":"a.example"' -AgeMinutes 2
+            $good = New-TestQueueFile -Name 'good.json' -Content $script:validQueueJson
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 1
+            $result.Rejected | Should -Be 1
+            Get-TestOverlayDependency | Should -Contain 'dep-valid.example.net'
+            Test-Path -LiteralPath $bad | Should -BeFalse
+            Test-Path -LiteralPath $good | Should -BeFalse
+            @($script:capturedLogs | Where-Object { $_ -match 'Rejected runtime dependency queue request' }).Count | Should -Be 1
+        }
+
+        It 'Rejects and deletes <Kind> content without blocking the valid request' -ForEach @(
+            @{ Kind = 'empty'; Content = '' }
+            @{ Kind = 'whitespace'; Content = "  `r`n`t " }
+            @{ Kind = 'invalid JSON'; Content = 'not json' }
+            @{ Kind = 'unterminated object'; Content = '{"anchorHost":}' }
+            @{ Kind = 'two objects'; Content = '{"a":1}{"b":2}' }
+            @{ Kind = 'null'; Content = 'null' }
+            @{ Kind = 'number'; Content = '123' }
+            @{ Kind = 'string'; Content = '"text"' }
+            @{ Kind = 'empty array'; Content = '[]' }
+            @{ Kind = 'array of one object'; Content = '[{"anchorHost":"anchor-one.example.com","dependencyHost":"dep-array.example.net","requestType":"script"}]' }
+            @{ Kind = 'oversized'; Content = ('{"anchorHost":"anchor-one.example.com","dependencyHost":"dep-big.example.net","requestType":"script"}' + (' ' * 16384)) }
+        ) {
+            $bad = New-TestQueueFile -Name 'bad.json' -Content $Content -AgeMinutes 2
+            $null = New-TestQueueFile -Name 'good.json' -Content $script:validQueueJson
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 1
+            $result.Rejected | Should -Be 1
+            @(Get-TestOverlayDependency) | Should -Be @('dep-valid.example.net')
+            Test-Path -LiteralPath $bad | Should -BeFalse
+            @($script:capturedLogs | Where-Object { $_ -match 'Rejected runtime dependency queue request' }).Count | Should -Be 1
+        }
+
+        It 'Accepts a request of exactly 16 KiB' {
+            $content = $script:validQueueJson + (' ' * (16384 - $script:validQueueJson.Length))
+            $null = New-TestQueueFile -Name 'limit.json' -Content $content
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 1
+            $result.Rejected | Should -Be 0
+        }
+
+        It 'Returns valid requests oldest first with their File and Request' {
+            $newer = New-TestQueueFile -Name 'a-newer.json' -Content $script:validQueueJson
+            $older = New-TestQueueFile -Name 'b-older.json' -Content $script:validQueueJson -AgeMinutes 5
+
+            $envelopes = @(Read-OpenPathRuntimeDependencyQueueRequests -QueuePath $script:hostileQueue)
+
+            @($envelopes.File) | Should -Be @($older, $newer)
+            $envelopes[0].Request.dependencyHost | Should -Be 'dep-valid.example.net'
+        }
+
+        It 'Leaves an unreadable file on disk and processes the rest' {
+            $locked = New-TestQueueFile -Name 'locked.json' -Content $script:validQueueJson.Replace('dep-valid', 'dep-locked') -AgeMinutes 2
+            $null = New-TestQueueFile -Name 'good.json' -Content $script:validQueueJson
+            # A real exclusive handle: a sharing violation on Windows, an advisory lock .NET honours on Linux.
+            $handle = [System.IO.File]::Open($locked, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            try {
+                $result = Invoke-TestQueueDrain
+
+                $result.Processed | Should -Be 1
+                $result.Rejected | Should -Be 0
+                @(Get-TestOverlayDependency) | Should -Be @('dep-valid.example.net')
+                Test-Path -LiteralPath $locked | Should -BeTrue
+            }
+            finally {
+                $handle.Dispose()
+            }
+
+            (Invoke-TestQueueDrain).Processed | Should -Be 1
+            Get-TestOverlayDependency | Should -Contain 'dep-locked.example.net'
+        }
+
+        It 'Rejects wrong field types and missing fields without throwing: <Json>' -ForEach @(
+            @{ Json = '{}' }
+            @{ Json = '{"dependencyHost":"dep.example.net","requestType":"script"}' }
+            @{ Json = '{"anchorHost":["anchor-one.example.com"],"dependencyHost":"dep.example.net","requestType":"script"}' }
+            @{ Json = '{"anchorHost":{"host":"anchor-one.example.com"},"dependencyHost":"dep.example.net","requestType":"script"}' }
+            @{ Json = '{"anchorHost":42,"dependencyHost":"dep.example.net","requestType":"script"}' }
+            @{ Json = '{"anchorHost":"anchor-one.example.com","dependencyHost":null,"requestType":"script"}' }
+            @{ Json = '{"anchorHost":"anchor-one.example.com","dependencyHost":"dep.example.net","requestType":["script"]}' }
+            @{ Json = '{"psobject":1,"anchorHost":true}' }
+        ) {
+            $null = New-TestQueueFile -Name 'odd.json' -Content $Json
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Processed | Should -Be 0
+            $result.Rejected | Should -Be 1
+        }
+
+        It 'Reads and deletes a bracketed file name literally' {
+            # As a wildcard pattern, req[1].json matches req1.json and not itself.
+            $neighbour = New-TestQueueFile -Name 'req1.json' -Content $script:validQueueJson.Replace('dep-valid', 'dep-neighbour')
+            $bracketed = New-TestQueueFile -Name 'req[1].json' -Content $script:validQueueJson -AgeMinutes 2
+            $handle = [System.IO.File]::Open($neighbour, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            try {
+                $result = Invoke-TestQueueDrain
+            }
+            finally {
+                $handle.Dispose()
+            }
+
+            $result.Processed | Should -Be 1
+            @(Get-TestOverlayDependency) | Should -Be @('dep-valid.example.net')
+            Test-Path -LiteralPath $bracketed | Should -BeFalse
+            Test-Path -LiteralPath $neighbour | Should -BeTrue
+        }
+
+        It 'Never deletes the wildcard neighbour of a bracketed path' {
+            $neighbour = New-TestQueueFile -Name 'req1.json' -Content $script:validQueueJson
+            $bracketed = New-TestQueueFile -Name 'req[1].json' -Content $script:validQueueJson
+
+            Remove-OpenPathRuntimeDependencyQueueRequest -Path $bracketed
+
+            Test-Path -LiteralPath $bracketed | Should -BeFalse
+            Test-Path -LiteralPath $neighbour | Should -BeTrue
+        }
+
+        It 'Keeps crafted file names and content out of the log' {
+            $null = New-TestQueueFile -Name 'x [ERROR] forged-name-marker.json' -Content "forged-content-marker`n[ERROR] second line"
+            $null = New-TestQueueFile -Name 'forged-name-marker-2.json' -Content '{"forged-content-marker":'
+            $null = New-TestQueueFile -Name 'forged-name-marker-3.json' -Content '"forged-content-marker"'
+
+            $result = Invoke-TestQueueDrain
+
+            $result.Rejected | Should -Be 3
+            $logText = $script:capturedLogs -join "`n"
+            $logText | Should -Not -Match 'forged-name-marker'
+            $logText | Should -Not -Match 'forged-content-marker'
+        }
+    }
+
     Context 'Audit trail' {
         It 'Writes UTC timestamps that parse with invariant culture and requests the restricted ACL profile' {
             $auditPath = Join-Path $TestDrive 'audit-format.log'

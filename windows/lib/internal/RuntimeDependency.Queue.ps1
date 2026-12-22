@@ -90,8 +90,33 @@ function Write-OpenPathRuntimeDependencyQueueRequest {
     return $requestPath
 }
 
+function Read-OpenPathRuntimeDependencyQueueRequestText {
+    # returns the text of one queue file, or $null when it is larger than $MaxBytes; throws when the file cannot be read
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [int]$MaxBytes = 16384
+    )
+
+    # Write sharing is not granted, so a file somebody is still writing is not judged half written.
+    $share = [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Delete
+    $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    try {
+        if ($stream.Length -gt $MaxBytes) { return $null }
+
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8, $true)
+        $buffer = New-Object char[] $MaxBytes
+        $length = $reader.ReadBlock($buffer, 0, $MaxBytes)
+        return (New-Object string($buffer, 0, $length))
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
 function Read-OpenPathRuntimeDependencyQueueRequests {
-    # reads all json files from the queue directory sorted by write time; returns an array of File/Request pairs
+    # reads all json files from the queue directory sorted by write time; returns File/Request/RejectReason envelopes.
+    # RejectReason is set (and Request is $null) for content that can never become valid; unreadable files are omitted and stay on disk.
     [CmdletBinding()]
     param([string]$QueuePath = (Get-OpenPathRuntimeDependencyQueuePath))
 
@@ -99,9 +124,40 @@ function Read-OpenPathRuntimeDependencyQueueRequests {
 
     return @(
         foreach ($requestFile in @(Get-ChildItem -Path $QueuePath -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc)) {
+            try {
+                $text = Read-OpenPathRuntimeDependencyQueueRequestText -Path $requestFile.FullName
+            }
+            catch {
+                # Locked, denied or already gone: temporary, so a later batch retries it.
+                continue
+            }
+
+            $request = $null
+            $rejectReason = ''
+            if ($null -eq $text) {
+                $rejectReason = 'too-large'
+            }
+            elseif (-not $text.Trim().StartsWith('{')) {
+                # Checked on the text because PowerShell 7 unrolls a one-element array into its object.
+                $rejectReason = 'not-an-object'
+            }
+            else {
+                try {
+                    $request = $text | ConvertFrom-Json -ErrorAction Stop
+                    if ($request -isnot [System.Management.Automation.PSCustomObject]) {
+                        $request = $null
+                        $rejectReason = 'not-an-object'
+                    }
+                }
+                catch {
+                    $rejectReason = 'invalid-json'
+                }
+            }
+
             [PSCustomObject]@{
                 File = $requestFile.FullName
-                Request = (Get-Content $requestFile.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+                Request = $request
+                RejectReason = $rejectReason
             }
         }
     )
@@ -112,7 +168,7 @@ function Remove-OpenPathRuntimeDependencyQueueRequest {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Path)
 
-    Remove-Item $Path -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
 }
 
 function Invoke-OpenPathRuntimeDependencyQueue {
@@ -141,18 +197,15 @@ function Invoke-OpenPathRuntimeDependencyQueue {
 
     $requests = @()
     foreach ($requestEnvelope in @(Read-OpenPathRuntimeDependencyQueueRequests -QueuePath $QueuePath)) {
-        try {
+        if ($requestEnvelope.RejectReason) {
+            $result['Rejected'] = [int]$result['Rejected'] + 1
+            # Neither the file name nor its content is logged: both are chosen by the user.
+            Write-OpenPathLog "Rejected runtime dependency queue request: reason=$($requestEnvelope.RejectReason)" -Level WARN
+        }
+        else {
             $requests += $requestEnvelope.Request
         }
-        catch {
-            $result['Rejected'] = [int]$result['Rejected'] + 1
-            Write-OpenPathLog "Rejected runtime dependency queue request: $_" -Level WARN
-        }
-        finally {
-            if ($requestEnvelope.PSObject.Properties['File']) {
-                Remove-OpenPathRuntimeDependencyQueueRequest -Path $requestEnvelope.File
-            }
-        }
+        Remove-OpenPathRuntimeDependencyQueueRequest -Path $requestEnvelope.File
     }
 
     $settings = Get-OpenPathRuntimeDependencyOverlaySettings
