@@ -1222,6 +1222,17 @@ function Add-OpenPathCaptivePortalUpstreamFirewallAllow {
     return $true
 }
 
+function Get-OpenPathFirewallSecondaryDns {
+    # the secondary upstream that the DNS engines use, or the default one when it is not a valid address
+    param([AllowNull()][object]$Config)
+
+    if ($Config -and $Config.PSObject.Properties['secondaryDNS'] -and
+        (Test-OpenPathFirewallIpAddress -Address ([string]$Config.secondaryDNS))) {
+        return ([string]$Config.secondaryDNS).Trim()
+    }
+    return '8.8.4.4'
+}
+
 function Get-OpenPathAgentServiceFirewallPrograms {
     # The active openpathd first, then the staged one: a new binary is rehearsed from there.
     $root = if (Get-Command -Name 'Resolve-OpenPathWindowsRoot' -ErrorAction SilentlyContinue) { Resolve-OpenPathWindowsRoot } else { 'C:\OpenPath' }
@@ -1289,8 +1300,11 @@ function Add-OpenPathAgentServiceFirewallAllow {
         return $false
     }
 
+    $config = $null
+    try { $config = Get-OpenPathConfig } catch { Write-OpenPathLog "openpathd firewall allow: config unreadable, using the default secondary DNS: $_" -Level WARN }
+
     try {
-        New-OpenPathAgentServiceFirewallRules -Address @($UpstreamDNS, '8.8.4.4') -OnlyMissing
+        New-OpenPathAgentServiceFirewallRules -Address @($UpstreamDNS, (Get-OpenPathFirewallSecondaryDns -Config $config)) -OnlyMissing
     }
     catch {
         Write-OpenPathLog "Failed to add the openpathd firewall allow: $_" -Level WARN
@@ -1378,7 +1392,7 @@ function Set-OpenPathFirewall {
     # while this batch is active, and the finally writes the sorted names once.
     $ownsFirewallManifestBatch = Start-OpenPathFirewallManifestBatch
     try {
-        $secondaryDns = '8.8.4.4'
+        $secondaryDns = Get-OpenPathFirewallSecondaryDns
         $declaredPortalDomains = @()
         $enableKnownDnsIpBlocking = $true
         $enableDohIpBlocking = $true
@@ -1394,6 +1408,7 @@ function Set-OpenPathFirewall {
 
         try {
             $config = Get-OpenPathConfig
+            $secondaryDns = Get-OpenPathFirewallSecondaryDns -Config $config
             if ($config.PSObject.Properties['enableKnownDnsIpBlocking']) {
                 $enableKnownDnsIpBlocking = [bool]$config.enableKnownDnsIpBlocking
             }

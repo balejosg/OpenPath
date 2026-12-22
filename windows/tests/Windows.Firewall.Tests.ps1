@@ -727,6 +727,46 @@ Describe "Firewall Module" {
             (@($rules | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS-*' })).Count | Should -Be 2
         }
 
+        It "Uses the configured secondary upstream (<Configured>)" -TestCases @(
+            @{ Configured = '10.20.30.41'; Expected = '10.20.30.41'; Other = '8.8.4.4' }
+            @{ Configured = 'not-an-ip'; Expected = '8.8.4.4'; Other = 'not-an-ip' }
+            @{ Configured = ''; Expected = '8.8.4.4'; Other = '10.20.30.41' }
+        ) {
+            param($Configured, $Expected, $Other)
+
+            $global:firewallTestSecondary = $Configured
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{ secondaryDNS = $global:firewallTestSecondary; captivePortalDomains = @('portal.example') }
+            } -ModuleName Firewall
+            Set-FirewallAcrylicServicePresent -Present $true
+
+            try {
+                Set-OpenPathFirewall -UpstreamDNS '9.9.9.9' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy' | Should -BeTrue
+                $built = @(Get-CapturedFirewallRules)
+                Initialize-FirewallRuleCaptureMocks
+                Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '9.9.9.9' | Should -BeTrue
+                $added = @(Get-CapturedFirewallRules)
+            }
+            finally {
+                Remove-Variable -Name firewallTestSecondary -Scope Global -ErrorAction SilentlyContinue
+            }
+
+            $allow = @($built | Where-Object { $_.DisplayName -like '*-Allow-Secondary-*' -or $_.DisplayName -like '*-Allow-AgentService*' }) + $added
+            $allow.Count | Should -Be 10
+            foreach ($rule in $allow) {
+                Test-FirewallRuleTargetsAddress $rule $Expected | Should -BeTrue
+                Test-FirewallRuleTargetsAddress $rule $Other | Should -BeFalse
+            }
+            Should -Invoke Get-OpenPathSplitDnsPortalUpstreams -ModuleName Firewall -Times 1 -Exactly -ParameterFilter {
+                $ExcludeAddresses -contains $Expected
+            }
+            # Block beats Allow: the default-deny ranges must leave the upstream out.
+            $deny = @($built | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS-UDP-53' })
+            $deny.Count | Should -Be 1
+            $ranges = @(Get-OpenPathDnsEgressBlockRanges -AllowIps @('127.0.0.1', '9.9.9.9', $Expected, '172.23.136.5', '172.23.136.6'))
+            $deny[0].RemoteAddress | Should -Be ([string]$ranges)
+        }
+
         It "Adds only the missing openpathd rules without rebuilding the firewall" {
             Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '8.8.8.8' | Should -BeTrue
             Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '8.8.8.8' | Should -BeTrue
