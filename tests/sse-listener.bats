@@ -25,7 +25,8 @@ load 'test_helper'
         UPDATE_SCRIPT="$tmpdir/openpath-update.sh"
         LAST_UPDATE_FILE="$OPENPATH_RUN/sse-last-update"
         PENDING_UPDATE_FILE="$OPENPATH_RUN/sse-pending-update"
-        SSE_UPDATE_COOLDOWN=1
+        # Whole seconds: with 1 the cooldown is over as soon as the clock ticks.
+        SSE_UPDATE_COOLDOWN=2
         export SSE_UPDATE_COOLDOWN
 
         cat > "$UPDATE_SCRIPT" <<EOF
@@ -40,7 +41,7 @@ EOF
         trigger_update
 
         [ -f "$PENDING_UPDATE_FILE" ]
-        sleep 2
+        sleep 3
 
         [ ! -f "$PENDING_UPDATE_FILE" ]
         [ "$(wc -l < "$tmpdir/update-calls")" -eq 1 ]

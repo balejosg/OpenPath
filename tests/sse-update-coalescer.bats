@@ -51,12 +51,14 @@ EOF
 
 @test "sse coalescer clears pending marker after deferred update runs" {
     setup_coalescer_fixture
+    # Whole seconds: with 1 the cooldown is over as soon as the clock ticks.
+    SSE_UPDATE_COOLDOWN=2
     echo "$(date +%s)" > "$OPENPATH_RUN/sse-last-update"
 
     sse_trigger_update "$UPDATE_SCRIPT"
     [ -f "$OPENPATH_RUN/sse-pending-update" ]
 
-    sleep 2
+    sleep 3
 
     [ ! -f "$OPENPATH_RUN/sse-pending-update" ]
     [ "$(wc -l < "$TEST_TMP_DIR/update-calls")" -eq 1 ]
