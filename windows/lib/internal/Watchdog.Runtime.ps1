@@ -1708,7 +1708,13 @@ function Invoke-OpenPathWatchdogAcrylicServiceStage {
     $engineName = 'Acrylic'
     try {
         $engine = Get-OpenPathEndpointDnsEngine
-        if ($engine.Switching) { return New-OpenPathWatchdogStageResult }
+        if ($engine.Switching) {
+            # Only an interrupted switch is left here: recovery takes no lock that a running one holds.
+            if (Get-Command -Name 'Invoke-OpenPathDnsEngineRecovery' -ErrorAction SilentlyContinue) {
+                $null = Invoke-OpenPathDnsEngineRecovery -Config $Config
+            }
+            return New-OpenPathWatchdogStageResult
+        }
         $engineName = $engine.Name
         $dnsService = $null
         if ($ShouldRunProtectedModeChecks) {
@@ -2158,6 +2164,26 @@ function Invoke-OpenPathWatchdogResidentTaskStage {
     return New-OpenPathWatchdogStageResult -Issues $issues
 }
 
+function Restart-OpenPathWatchdogRestoredService {
+    # a running openpathd still executes the image the integrity restore replaced
+    param([Parameter(Mandatory = $true)][object]$RestoreResult)
+
+    if (-not $RestoreResult.PSObject.Properties['RestoredFiles'] -or
+        -not (@($RestoreResult.RestoredFiles) -match '[\\/]bin[\\/]openpathd\.exe$')) {
+        return
+    }
+    try {
+        if (-not (Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue)) { return }
+        $engine = Get-OpenPathDnsEngineState
+        if ($engine.ActiveEngine -ne 'openpathd' -or $engine.Phase -ne 'stable') { return }
+        $restarted = [bool](Restart-OpenPathAgentService)
+        Write-OpenPathLog "Watchdog: restarted openpathd after restoring its binary running=$restarted" -Level WARN
+    }
+    catch {
+        Write-OpenPathLog "Watchdog: could not restart openpathd after restoring its binary: $_" -Level ERROR
+    }
+}
+
 function Invoke-OpenPathWatchdogIntegrityStage {
     # defers, verifies and restores the agent tree under the update lock
     [CmdletBinding()]
@@ -2288,6 +2314,7 @@ function Invoke-OpenPathWatchdogIntegrityStage {
                     elseif (-not $integrityResult.Healthy) {
                         Write-OpenPathLog "Watchdog: Integrity mismatch detected, attempting restore" -Level WARN
                         $restoreResult = Restore-OpenPathIntegrity -IntegrityResult $integrityResult
+                        Restart-OpenPathWatchdogRestoredService -RestoreResult $restoreResult
                         if (-not $restoreResult.Healthy) {
                             $integrityState.Tampered = $true
                             [void]$issues.Add('Integrity tampering detected')

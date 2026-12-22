@@ -21,6 +21,7 @@ Describe "Watchdog check stages" {
         function global:Update-AcrylicHost { param($WhitelistedDomains, $BlockedSubdomains) return $true }
         function global:Restart-AcrylicService { }
         function global:Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
+        function global:Restart-OpenPathAgentService { }
         function global:Get-OpenPathDnsEngineService { $null }
         function global:Start-OpenPathDnsEngine { return $true }
         function global:Set-OpenPathDnsEngineAutoStart { return $true }
@@ -571,6 +572,8 @@ Describe "Watchdog check stages" {
             Mock Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $true; Reason = 'dhcp changed' } }
             Mock Update-OpenPathDnsPolicy { $true }
             Mock Set-OpenPathFirewall { }
+            function global:Invoke-OpenPathDnsEngineRecovery { }
+            Mock Invoke-OpenPathDnsEngineRecovery { }
 
             $stages = @(
                 Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState $script:eligible -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
@@ -589,6 +592,9 @@ Describe "Watchdog check stages" {
             Should -Invoke Invoke-OpenPathDnsProxyRepair -Times 0 -Exactly
             Should -Invoke Update-OpenPathDnsPolicy -Times 0 -Exactly
             Should -Invoke Set-OpenPathFirewall -Times 0 -Exactly
+            # The service stage is the one that takes the machine out of it.
+            Should -Invoke Invoke-OpenPathDnsEngineRecovery -Times 1 -Exactly
+            Remove-Item Function:\Invoke-OpenPathDnsEngineRecovery
         }
     }
 
@@ -660,6 +666,34 @@ Describe "Watchdog check stages" {
             $result.Issues | Should -Contain 'Integrity tampering detected'
             $result.Facts.IntegrityTampered | Should -BeTrue
             $result.Facts.StaleFailsafeActive | Should -BeTrue
+        }
+    }
+
+    Context "Integrity stage with openpathd" {
+        BeforeEach {
+            $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.IntegrityEngine.$([guid]::NewGuid().ToString('N'))"
+            Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return '' }
+            Mock Test-OpenPathIntegrity { [pscustomobject]@{ BaselinePresent = $true; Healthy = $false } }
+            Mock Restart-OpenPathAgentService { $true }
+        }
+
+        It "restarts openpathd <Times> time(s) with <Engine>/<Phase> after restoring <File>" -TestCases @(
+            @{ Engine = 'openpathd'; Phase = 'stable'; File = 'C:\OpenPath\bin\openpathd.exe'; Times = 1 }
+            @{ Engine = 'openpathd'; Phase = 'stable'; File = 'C:\OpenPath\lib\Common.psm1'; Times = 0 }
+            @{ Engine = 'acrylic'; Phase = 'stable'; File = 'C:\OpenPath\bin\openpathd.exe'; Times = 0 }
+            @{ Engine = 'openpathd'; Phase = 'switching'; File = 'C:\OpenPath\bin\openpathd.exe'; Times = 0 }
+        ) {
+            param($Engine, $Phase, $File, $Times)
+
+            $script:restoredFile = $File
+            $script:restoreEngine = $Engine
+            $script:restorePhase = $Phase
+            Mock Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = $script:restoreEngine; Phase = $script:restorePhase } }
+            Mock Restore-OpenPathIntegrity { [pscustomobject]@{ Healthy = $true; RestoredFiles = @($script:restoredFile) } }
+
+            Invoke-OpenPathWatchdogIntegrityStage -Config ([pscustomobject]@{ enableIntegrityChecks = $true }) -OpenPathRoot $TestDrive -StaleFailsafeStatePath (Join-Path $TestDrive 'stale.json') | Out-Null
+
+            Should -Invoke Restart-OpenPathAgentService -Times $Times -Exactly
         }
     }
 

@@ -139,11 +139,14 @@ function Get-OpenPathDnsEngineState {
     }
 
     return [pscustomobject]@{
-        ActiveEngine  = $activeEngine
-        Phase         = $phase
-        BinarySha256  = Get-OpenPathAgentServiceRecordValue -Record $record -Name 'binarySha256'
-        LastFailure   = $lastFailure
-        RecordPresent = ($null -ne $record)
+        ActiveEngine        = $activeEngine
+        Phase               = $phase
+        BinarySha256        = Get-OpenPathAgentServiceRecordValue -Record $record -Name 'binarySha256'
+        LastFailure         = $lastFailure
+        RecordPresent       = ($null -ne $record)
+        PreviousSha256      = [string](Get-OpenPathAgentServiceRecordValue -Record $record -Name 'previousSha256')
+        PostponedSince      = ConvertTo-OpenPathIsoTimestamp -Value (Get-OpenPathAgentServiceRecordValue -Record $record -Name 'postponedSince')
+        PostponedReportedAt = ConvertTo-OpenPathIsoTimestamp -Value (Get-OpenPathAgentServiceRecordValue -Record $record -Name 'postponedReportedAt')
     }
 }
 
@@ -312,6 +315,51 @@ function Invoke-OpenPathAgentServicePolicyReload {
     return $result
 }
 
+function Invoke-OpenPathDnsQuery {
+    <#
+    .SYNOPSIS
+    Sends one A query over UDP and returns the response code and answer count, or $null.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Server = '127.0.0.1',
+        [int]$Port = 53,
+        [int]$TimeoutSeconds = 3
+    )
+
+    $udp = $null
+    try {
+        $bytes = New-Object System.Collections.Generic.List[byte]
+        # DNS header: id 0x4F50, flags RD=1, QDCOUNT=1, AN/NS/AR=0.
+        $bytes.AddRange([byte[]]@(0x4F, 0x50, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        foreach ($label in @($Name -split '\.')) {
+            $bytes.Add([byte]$label.Length)
+            $bytes.AddRange([System.Text.Encoding]::ASCII.GetBytes($label))
+        }
+        $bytes.Add(0x00)
+        $bytes.AddRange([byte[]]@(0x00, 0x01, 0x00, 0x01))  # QTYPE A, QCLASS IN
+
+        $udp = [System.Net.Sockets.UdpClient]::new()
+        $udp.Client.ReceiveTimeout = [Math]::Max(1, $TimeoutSeconds) * 1000
+        $udp.Connect($Server, [int]$Port)
+        $null = $udp.Send($bytes.ToArray(), $bytes.Count)
+        $remote = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+        $reply = $udp.Receive([ref]$remote)
+        if ($reply.Length -lt 12 -or $reply[0] -ne 0x4F -or $reply[1] -ne 0x50) { return $null }
+        return [pscustomobject]@{
+            Rcode   = $reply[3] -band 0x0F
+            Answers = ([int]$reply[6] -shl 8) -bor [int]$reply[7]
+        }
+    }
+    catch {
+        return $null
+    }
+    finally {
+        if ($udp) { $udp.Dispose() }
+    }
+}
+
 function Test-OpenPathDnsControlQuery {
     <#
     .SYNOPSIS
@@ -335,34 +383,7 @@ function Test-OpenPathDnsControlQuery {
 
     if ([System.Environment]::OSVersion.Platform -ne 'Win32NT') { return $true }
 
-    $udp = $null
-    try {
-        $queryName = 'openpath-control.local'
-        $labels = @($queryName -split '\.')
-        $bytes = New-Object System.Collections.Generic.List[byte]
-        # DNS header: id 0x4F50, flags RD=1, QDCOUNT=1, AN/NS/AR=0.
-        $bytes.AddRange([byte[]]@(0x4F, 0x50, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
-        foreach ($label in $labels) {
-            $bytes.Add([byte]$label.Length)
-            $bytes.AddRange([System.Text.Encoding]::ASCII.GetBytes($label))
-        }
-        $bytes.Add(0x00)
-        $bytes.AddRange([byte[]]@(0x00, 0x01, 0x00, 0x01))  # QTYPE A, QCLASS IN
-
-        $udp = [System.Net.Sockets.UdpClient]::new()
-        $udp.Client.ReceiveTimeout = [Math]::Max(1, $TimeoutSeconds) * 1000
-        $udp.Connect($Server, [int]$Port)
-        $null = $udp.Send($bytes.ToArray(), $bytes.Count)
-        $remote = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
-        $null = $udp.Receive([ref]$remote)
-        return $true
-    }
-    catch {
-        return $false
-    }
-    finally {
-        if ($udp) { $udp.Dispose() }
-    }
+    return ($null -ne (Invoke-OpenPathDnsQuery -Name 'openpath-control.local' -Server $Server -Port $Port -TimeoutSeconds $TimeoutSeconds))
 }
 
 function Set-OpenPathServiceAutomaticStart {
@@ -424,7 +445,18 @@ function Start-OpenPathAgentService {
 
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         if ([string]$service.Status -ne 'Running') {
-            Start-Service -Name $service.Name -ErrorAction Stop
+            if ($service.PSObject.Methods.Name -contains 'Start') {
+                # Start-Service waits without limit for a service that stays starting.
+                try { $service.Start() }
+                catch {
+                    # The service manager may have restarted it first.
+                    $service = Get-Service -Name $script:OpenPathAgentServiceName -ErrorAction Stop
+                    if ([string]$service.Status -notin 'Running', 'StartPending') { throw }
+                }
+            }
+            else {
+                Start-Service -Name $service.Name -ErrorAction Stop
+            }
             $service = Wait-AcrylicServiceStatus -Name $service.Name -Status 'Running' -TimeoutSeconds $TimeoutSeconds
         }
         if (-not $service -or [string]$service.Status -ne 'Running') {
@@ -445,6 +477,65 @@ function Start-OpenPathAgentService {
         Write-OpenPathLog "Failed to start the openpathd service: $_" -Level WARN
         return $false
     }
+}
+
+function Stop-OpenPathAgentService {
+    <#
+    .SYNOPSIS
+    Stops openpathd, ending its process if it hangs. Returns whether it stopped.
+    .DESCRIPTION
+    Stop-Service without -NoWait, and Restart-Service, wait without limit for a service
+    that stays stopping. The callers hold the update locks, so that would also keep the
+    watchdog from repairing DNS.
+    #>
+    [CmdletBinding()]
+    param([int]$TimeoutSeconds = 20)
+
+    $name = $script:OpenPathAgentServiceName
+    $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+    if (-not $service -or [string]$service.Status -eq 'Stopped') { return $true }
+
+    foreach ($attempt in 1..2) {
+        try {
+            Stop-Service -Name $name -Force -NoWait -ErrorAction Stop
+        }
+        catch {
+            # Also when it is already stopping.
+            Write-OpenPathLog "openpathd did not take the stop request: $_" -Level WARN
+        }
+        $service = Wait-AcrylicServiceStatus -Name $name -Status 'Stopped' -TimeoutSeconds $TimeoutSeconds
+        if (-not $service -or [string]$service.Status -eq 'Stopped') { return $true }
+        if ($attempt -eq 2) { break }
+
+        try {
+            $processId = [int](Get-CimInstance -ClassName Win32_Service -Filter "Name = '$name'" -ErrorAction Stop).ProcessId
+            if ($processId -le 0) { continue }
+            Write-OpenPathLog "openpathd does not stop; ending its process pid=$processId" -Level WARN
+            Stop-Process -Id $processId -Force -ErrorAction Stop
+        }
+        catch {
+            Write-OpenPathLog "Could not end the openpathd process: $_" -Level WARN
+            return $false
+        }
+        # The service manager takes this for a crash and restarts it within 5 seconds.
+        Start-Sleep -Seconds 6
+        $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+        if (-not $service -or [string]$service.Status -eq 'Stopped') { return $true }
+    }
+    return $false
+}
+
+function Restart-OpenPathAgentService {
+    <#
+    .SYNOPSIS
+    Restarts the openpathd process. Returns whether it runs and answers afterwards.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([int]$TimeoutSeconds = 20)
+
+    if (-not $PSCmdlet.ShouldProcess('openpathd service', 'Restart')) { return $false }
+    if (-not (Stop-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)) { return $false }
+    return (Start-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)
 }
 
 function Update-OpenPathDnsPolicy {
@@ -498,14 +589,7 @@ function Restart-OpenPathDnsEngine {
     if (Test-OpenPathDnsControlQuery) { return [bool]$reload.Confirmed }
 
     Write-OpenPathLog 'openpathd does not answer the control query; restarting it' -Level WARN
-    try {
-        Restart-Service -Name $service.Name -Force -ErrorAction Stop
-    }
-    catch {
-        Write-OpenPathLog "Failed to restart the openpathd service: $_" -Level WARN
-        return $false
-    }
-    if (-not (Start-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)) { return $false }
+    if (-not (Restart-OpenPathAgentService -TimeoutSeconds $TimeoutSeconds)) { return $false }
     return [bool](Invoke-OpenPathAgentServicePolicyReload).Confirmed
 }
 

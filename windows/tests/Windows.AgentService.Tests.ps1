@@ -8,8 +8,8 @@ Describe "DNS engine layer" {
         if (-not (Get-Command -Name Start-Service -ErrorAction SilentlyContinue)) {
             function global:Start-Service { param($Name) }
         }
-        if (-not (Get-Command -Name Restart-Service -ErrorAction SilentlyContinue)) {
-            function global:Restart-Service { param($Name, [switch]$Force) }
+        if (-not (Get-Command -Name Stop-Service -ErrorAction SilentlyContinue)) {
+            function global:Stop-Service { param($Name, [switch]$Force, [switch]$NoWait) }
         }
         if (-not (Get-Command -Name Set-Service -ErrorAction SilentlyContinue)) {
             function global:Set-Service { param($Name, $StartupType) }
@@ -472,7 +472,7 @@ Describe "DNS engine layer" {
                 [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus; StartType = 'Manual' }
             } -ModuleName DNS
             Mock Start-Service { $global:agentServiceTestStatus = 'Running' } -ModuleName DNS
-            Mock Restart-Service { $global:agentServiceTestStatus = 'Running' } -ModuleName DNS
+            Mock Stop-Service { $global:agentServiceTestStatus = 'Stopped' } -ModuleName DNS
             Mock Set-Service { } -ModuleName DNS
             Mock Test-OpenPathDnsControlQuery { $true } -ModuleName DNS
             Mock Invoke-OpenPathAgentServicePolicyReload { [pscustomobject]@{ Confirmed = $true; Reason = 'confirmed'; ElapsedMs = 1 } } -ModuleName DNS
@@ -491,7 +491,7 @@ Describe "DNS engine layer" {
 
             Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 1 -Exactly
             Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
-            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 0 -Exactly
         }
 
@@ -501,7 +501,7 @@ Describe "DNS engine layer" {
             Restart-OpenPathDnsEngine | Should -BeTrue
 
             Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
-            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
         }
 
         It "Restarts once when the control query gets no answer" {
@@ -510,7 +510,8 @@ Describe "DNS engine layer" {
 
             Restart-OpenPathDnsEngine -TimeoutSeconds 2 | Should -BeTrue
 
-            Should -Invoke Restart-Service -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $NoWait }
+            Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
             Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 2 -Exactly
         }
 
@@ -519,7 +520,8 @@ Describe "DNS engine layer" {
 
             Restart-OpenPathDnsEngine -TimeoutSeconds 0 | Should -BeFalse
 
-            Should -Invoke Restart-Service -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $NoWait }
+            Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
         }
 
         It "Does not restart for a policy that was not confirmed" {
@@ -527,7 +529,7 @@ Describe "DNS engine layer" {
 
             Restart-OpenPathDnsEngine | Should -BeFalse
 
-            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
         }
 
         It "Returns false when the service is not registered" {
@@ -549,6 +551,29 @@ Describe "DNS engine layer" {
 
             Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
             $global:agentServiceTestPolls | Should -Be 3
+        }
+
+        It "Does not wait without limit for a service that stays starting" {
+            $global:agentServiceTestStatus = 'Stopped'
+            Mock Get-Service {
+                $service = [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus; StartType = 'Manual' }
+                $service | Add-Member -MemberType ScriptMethod -Name Start -Value { $global:agentServiceTestStatus = 'StartPending' } -PassThru
+            } -ModuleName DNS
+
+            Start-OpenPathDnsEngine -TimeoutSeconds 0 | Should -BeFalse
+
+            $global:agentServiceTestStatus | Should -Be 'StartPending'
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Accepts a service that the service manager started first" {
+            $global:agentServiceTestStatus = 'Stopped'
+            Mock Get-Service {
+                $service = [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus; StartType = 'Manual' }
+                $service | Add-Member -MemberType ScriptMethod -Name Start -Value { $global:agentServiceTestStatus = 'Running'; throw 'already running' } -PassThru
+            } -ModuleName DNS
+
+            Start-OpenPathDnsEngine -TimeoutSeconds 1 | Should -BeTrue
         }
 
         It "Fails the start when the control query never answers" {
@@ -575,7 +600,7 @@ Describe "DNS engine layer" {
             Set-OpenPathDnsEngineAutoStart -WhatIf | Should -BeFalse
 
             Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
-            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Set-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 0 -Exactly
         }
@@ -597,7 +622,7 @@ Describe "DNS engine layer" {
             }
 
             Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
-            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Stop-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Set-Service -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Start-AcrylicService -ModuleName DNS -Times 0 -Exactly
@@ -707,26 +732,64 @@ Describe "DNS engine layer" {
             Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 0 -Exactly
         }
 
+        It "Falls back to another engine when a restart does not bring openpathd back" {
+            Mock Restart-OpenPathDnsEngine { $false } -ModuleName DNS
+            Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = 'Stopped' } } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { [pscustomobject]@{ Status = 'Switched'; Engine = 'acrylic'; ReasonCode = 'dns-engine-returned-to-acrylic' } } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down'
+
+            $result.Repaired | Should -BeTrue
+            $result.Detail | Should -Be 'dns-engine-returned-to-acrylic'
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $Reason -eq 'dns_proxy_down' }
+        }
+
+        It "Counts openpathd serving again during the fallback as repaired" {
+            Mock Restart-OpenPathDnsEngine { $false } -ModuleName DNS
+            Mock Get-Service { $null } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { [pscustomobject]@{ Status = 'Unchanged'; Engine = 'openpathd'; ReasonCode = 'dns-engine-serving' } } -ModuleName DNS
+
+            (Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down').Repaired | Should -BeTrue
+        }
+
         It "Says what failed when openpathd cannot be repaired" {
             Mock Restart-OpenPathDnsEngine { $false } -ModuleName DNS
+            Mock Get-Service { $null } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { [pscustomobject]@{ Status = 'Failed'; Engine = 'openpathd'; ReasonCode = 'dns-engine-fallback-failed' } } -ModuleName DNS
 
             $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down'
 
             $result.Repaired | Should -BeFalse
-            $result.Detail | Should -Be 'openpathd service did not recover'
+            $result.Detail | Should -Be 'openpathd service did not recover: dns-engine-fallback-failed'
         }
 
-        It "Attempts nothing for a missing openpathd and leaves Acrylic alone" {
+        It "Keeps the engine when openpathd answers and only the policy is unconfirmed" {
+            Mock Restart-OpenPathDnsEngine { $false } -ModuleName DNS
+            Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = 'Running' } } -ModuleName DNS
+            Mock Test-OpenPathDnsControlQuery { $true } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down'
+
+            $result.Repaired | Should -BeFalse
+            Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Falls back for a missing openpathd without reinstalling Acrylic from the cache" {
             $cachePath = Get-OpenPathAcrylicCachePath -OpenPathRoot $global:agentServiceTestRoot
             New-Item -ItemType Directory -Path (Split-Path -Parent $cachePath) -Force | Out-Null
             Set-Content -LiteralPath $cachePath -Value 'payload' -Encoding ASCII
+            Mock Invoke-OpenPathDnsEngineFallback { [pscustomobject]@{ Status = 'Failed'; Engine = 'openpathd'; ReasonCode = 'dns-engine-fallback-failed' } } -ModuleName DNS
 
             $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_missing'
 
-            $result.Attempted | Should -BeFalse
+            $result.Attempted | Should -BeTrue
             $result.Repaired | Should -BeFalse
             $result.Detail | Should -Match 'openpathd'
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 0 -Exactly
             Should -Invoke Install-OpenPathAcrylicFromVerifiedArchive -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 1 -Exactly
         }
 
         It "Repairs nothing with <Engine> while switching, for <FailureClass>" -TestCases @(

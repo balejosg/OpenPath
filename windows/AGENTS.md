@@ -50,7 +50,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AcrylicHostsModel.ps1`
 - `internal/AcrylicHostsRenderer.ps1`
 - `internal/AgentReleaseSignature.ps1`: signed canary agent release verification (leaf helper, no module state).
-- `internal/AgentService.Build.ps1`: trust checks for the staged `openpathd` binary and its scripts.
+- `internal/AgentService.Build.ps1`: the switch between the Acrylic and `openpathd` DNS engines (ensure, recovery, fallback) and the trust checks for the staged binary and its scripts.
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
 - `internal/AppControl.Catalog.ps1`: AppControl catalog normalization, never-approvable filtering, and classroom list hash.
 - `internal/AppControl.ClassroomState.ps1`: classroom free/class state file and desired-state resolution.

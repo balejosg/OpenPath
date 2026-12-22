@@ -177,6 +177,7 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Get-OpenPathCurrentEndpointPolicyState',
         'Resolve-OpenPathProtectedModeRestoreEligibility',
         'Get-OpenPathStaleFailsafeStatePath',
+        'Get-OpenPathStaleFailsafeControlDomains',
         'Test-OpenPathStaleFailsafeEntryDue'
     )
     Import-OpenPathUpdateRuntimeHelper `
@@ -1434,20 +1435,7 @@ function Enter-StaleWhitelistFailsafe {
         return
     }
 
-    $controlDomains = @()
-    $whitelistHost = Get-HostFromUrl -Url $Config.whitelistUrl
-    if ($whitelistHost) {
-        $controlDomains += $whitelistHost
-    }
-
-    if ($Config.PSObject.Properties['apiUrl']) {
-        $apiHost = Get-HostFromUrl -Url $Config.apiUrl
-        if ($apiHost) {
-            $controlDomains += $apiHost
-        }
-    }
-
-    $controlDomains = @($controlDomains | Where-Object { $_ } | Sort-Object -Unique)
+    $controlDomains = @(Get-OpenPathStaleFailsafeControlDomains -Config $Config)
 
     Write-OpenPathLog "Entering stale-whitelist fail-safe mode (age=$WhitelistAgeHours h)" -Level WARN
     Update-AcrylicHost -WhitelistedDomains $controlDomains -BlockedSubdomains @()

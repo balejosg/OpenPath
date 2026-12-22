@@ -1,0 +1,1181 @@
+Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
+
+# The switch is tested against a fake machine: services, port 53, files and the
+# openpathd command line live in one object that the mocks read and change, so
+# the tests assert who serves DNS at the end, not which functions ran.
+
+Describe "DNS engine switch" {
+    BeforeAll {
+        foreach ($stub in @{
+                'Get-Service'                             = { param($Name, $DisplayName) }
+                'Start-Service'                           = { param($Name) }
+                'Stop-Service'                            = { param($Name, [switch]$Force, [switch]$NoWait) }
+                'Get-CimInstance'                         = { param($ClassName, $Filter) }
+                'Set-Service'                             = { param($Name, $StartupType) }
+                'Get-NetUDPEndpoint'                      = { param($LocalAddress, $LocalPort) }
+                'Resolve-DnsName'                         = { param($Name, [switch]$DnsOnly) }
+                'Start-ScheduledTask'                     = { param($TaskName) }
+                'Stop-ScheduledTask'                      = { param($TaskName) }
+                'Test-FirewallActive'                     = { }
+                'Add-OpenPathAgentServiceFirewallAllow'   = { param($UpstreamDNS) }
+            }.GetEnumerator()) {
+            if (-not (Get-Command -Name $stub.Key -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "Function:global:$($stub.Key)" -Value $stub.Value
+            }
+        }
+
+        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+        & (Get-Module DNS) { $script:OpenPathDnsEngineStartTimeoutSeconds = 0 }
+        $global:engineTestRealWrite = & (Get-Module DNS) { Get-Command -Name Write-OpenPathAtomicJsonFile }
+
+        $global:engineTestOld = 'MZ-openpathd-old'
+        $global:engineTestNew = 'MZ-openpathd-new'
+
+        function global:Get-EngineTestHash {
+            param([string]$Content)
+            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                return [BitConverter]::ToString($sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Content))).Replace('-', '').ToLowerInvariant()
+            }
+            finally { $sha256.Dispose() }
+        }
+
+        function global:Get-EngineTestPath {
+            param([string]$Relative)
+            return [System.IO.Path]::Combine($global:machine.Root, $Relative.Replace('\', '/'))
+        }
+
+        function global:Set-EngineTestFile {
+            param([string]$Relative, [string]$Content)
+            $path = Get-EngineTestPath $Relative
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+            [System.IO.File]::WriteAllText($path, $Content)
+        }
+
+        function global:Read-EngineTestFile {
+            param([string]$Relative)
+            $path = Get-EngineTestPath $Relative
+            if (-not [System.IO.File]::Exists($path)) { return $null }
+            return [System.IO.File]::ReadAllText($path)
+        }
+
+        function global:Get-EngineTestRecord {
+            $raw = Read-EngineTestFile 'data/dns-engine.json'
+            if ($null -eq $raw) { return $null }
+            return ($raw | ConvertFrom-Json)
+        }
+
+        function global:Set-EngineTestStaged {
+            param([string]$Content)
+            Set-EngineTestFile 'agent/prebuilt/openpathd.exe' $Content
+            Set-EngineTestFile 'agent/prebuilt/openpathd.prebuilt.json' (@{
+                    schemaVersion = 1; sourceSha256 = ('a' * 64); version = '1.0.0'
+                    executableSha256 = Get-EngineTestHash $Content
+                } | ConvertTo-Json)
+        }
+
+        # Every change to the machine goes through here: after the chosen one the
+        # process is dead and nothing else changes until it is revived.
+        function global:Invoke-EngineTestStep {
+            param([string]$Label, [scriptblock]$Change)
+            if ($global:machine.Dead) { throw 'engine-test: the process is dead' }
+            & $Change
+            $global:machine.Ops.Add($Label)
+            if ($global:machine.KillAt -gt 0 -and $global:machine.Ops.Count -eq $global:machine.KillAt) {
+                $global:machine.Dead = $true
+                throw 'engine-test: killed'
+            }
+        }
+
+        function global:Get-EngineTestService {
+            param([string]$Name)
+            $service = $global:machine.Services[$Name]
+            if ($service) { [pscustomobject]@{ Name = $Name; DisplayName = $Name; Status = $service.Status; StartType = $service.StartType } }
+        }
+
+        function global:Test-EngineTestOpenPathdServes {
+            $record = Get-EngineTestRecord
+            return [bool]($record -and ($record.activeEngine -ceq 'openpathd' -or $record.phase -ceq 'switching'))
+        }
+
+        function global:Start-EngineTestService {
+            param([string]$Name)
+            $service = $global:machine.Services[$Name]
+            if (-not $service -or $service.StartType -eq 'Disabled') { throw "engine-test: cannot start $Name" }
+            if ($service.Status -eq 'Running') { return }
+            if ($service.Status -ne 'Stopped') { throw "engine-test: $Name is still stopping" }
+            if ($Name -eq 'OpenPathAgentSvc') {
+                $binary = Read-EngineTestFile 'bin/openpathd.exe'
+                if ($null -eq $binary -or -not $global:machine.Behaviour[$binary].Start) { return }
+                if (Test-EngineTestOpenPathdServes) {
+                    # openpathd exits when it cannot bind port 53.
+                    if ($global:machine.Port) { return }
+                    $global:machine.Port = 'openpathd'
+                }
+                $global:machine.RunningBinary = $binary
+            }
+            elseif (-not $global:machine.Port) {
+                $global:machine.Port = 'AcrylicService'
+            }
+            $service.Status = 'Running'
+        }
+
+        function global:Stop-EngineTestService {
+            param([string]$Name)
+            $service = $global:machine.Services[$Name]
+            if (-not $service -or $global:machine.Unstoppable -contains $Name) { return }
+            if ($Name -eq 'OpenPathAgentSvc' -and $global:machine.Hung) {
+                $service.Status = 'StopPending'
+                return
+            }
+            $service.Status = 'Stopped'
+            $owner = if ($Name -eq 'OpenPathAgentSvc') { 'openpathd' } else { 'AcrylicService' }
+            if ($global:machine.Port -eq $owner) { $global:machine.Port = '' }
+        }
+
+        function global:Stop-EngineTestProcess {
+            param([int]$Id)
+            if ($Id -ne 53 -or $global:machine.Unstoppable -contains 'OpenPathAgentSvc') { throw 'engine-test: cannot end the process' }
+            $global:machine.Hung = $false
+            Stop-EngineTestService 'OpenPathAgentSvc'
+            $global:machine.CrashRestart = $true
+        }
+
+        function global:Wait-EngineTestSecond {
+            # The service manager restarts a service that ended without saying so.
+            param([double]$Seconds)
+            if (-not $global:machine.CrashRestart -or $Seconds -lt 5) { return }
+            $global:machine.CrashRestart = $false
+            Start-EngineTestService 'OpenPathAgentSvc'
+        }
+
+        function global:Restart-EngineTestMachine {
+            # A power cut: everything stops, then the Automatic services start.
+            foreach ($service in @($global:machine.Services.Values) -ne $null) { $service.Status = 'Stopped' }
+            $global:machine.Port = ''
+            foreach ($name in 'AcrylicDNSProxySvc', 'OpenPathAgentSvc') {
+                if ($global:machine.Services[$name] -and $global:machine.Services[$name].StartType -eq 'Automatic') {
+                    Start-EngineTestService $name
+                }
+            }
+        }
+
+        function global:Get-EngineTestAnswer {
+            param([string]$Name)
+            $none = $null
+            if ($global:machine.Port -eq 'openpathd') {
+                $behaviour = $global:machine.Behaviour[$global:machine.RunningBinary]
+                if (-not $behaviour.Answers) { return $none }
+                if ($Name -eq 'openpath-control.local') { return [pscustomobject]@{ Rcode = 3; Answers = 0 } }
+                if ($Name -like '*unlisted*') {
+                    if ($behaviour.RefusesUnlisted) { return [pscustomobject]@{ Rcode = 3; Answers = 0 } }
+                    return [pscustomobject]@{ Rcode = 0; Answers = 1 }
+                }
+                if ($global:machine.Network -and $behaviour.Allowed) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
+                return [pscustomobject]@{ Rcode = 2; Answers = 0 }
+            }
+            if ($global:machine.Port -eq 'AcrylicService') {
+                if (-not $global:machine.AcrylicAnswers) { return $none }
+                if ($Name -eq 'openpath-control.local' -or $Name -like '*unlisted*') { return [pscustomobject]@{ Rcode = 0; Answers = 0 } }
+                if ($global:machine.Network) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
+                return [pscustomobject]@{ Rcode = 2; Answers = 0 }
+            }
+            return $none
+        }
+
+        function global:Invoke-EngineTestCommand {
+            param([string]$FilePath, [string[]]$Arguments)
+            if (-not [System.IO.File]::Exists($FilePath)) { throw "engine-test: no executable at $FilePath" }
+            $binary = [System.IO.File]::ReadAllText($FilePath)
+            $behaviour = $global:machine.Behaviour[$binary]
+            if (-not $behaviour) { throw "engine-test: an unknown binary was run from $FilePath" }
+            $done = [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = '' }
+            switch ($Arguments[0]) {
+                '--health-check' {
+                    $report = [ordered]@{ ok = $true; probe = $true; allowed = $true; unlisted = $true; allowedDomain = 'allowed.example' }
+                    if ($behaviour.Rehearsal -eq 'allowed-false') { $report.ok = $false; $report.allowed = $false }
+                    if ($behaviour.Rehearsal -eq 'broken') { $report.ok = $false; $report.probe = $false }
+                    if ($behaviour.Rehearsal -eq 'timeout') { return [pscustomobject]@{ Completed = $false; ExitCode = -1; Output = '' } }
+                    if (-not $report.ok) { $done.ExitCode = 10 }
+                    $done.Output = ($report | ConvertTo-Json)
+                }
+                '--swap-service-binary' {
+                    $active = $Arguments[[array]::IndexOf($Arguments, '--active') + 1]
+                    $previous = [System.IO.Path]::ChangeExtension($active, 'prev.exe')
+                    if ($Arguments -contains '--restore') {
+                        if ($global:machine.RestoreFails -or -not [System.IO.File]::Exists($previous)) { $done.ExitCode = 1; return $done }
+                        Invoke-EngineTestStep 'swap-restore' { [System.IO.File]::Move($previous, $active, $true) }
+                    }
+                    else {
+                        $staged = $Arguments[[array]::IndexOf($Arguments, '--staged') + 1]
+                        Invoke-EngineTestStep 'swap-in' {
+                            if ([System.IO.File]::Exists($active)) { [System.IO.File]::Move($active, $previous, $true) }
+                            [System.IO.File]::Copy($staged, $active, $true)
+                        }
+                    }
+                }
+                '--install-service' {
+                    if ([System.IO.Path]::GetFileName($FilePath) -ne 'openpathd.exe' -or (Split-Path (Split-Path $FilePath) -Leaf) -ne 'bin') {
+                        throw "engine-test: the service would be registered from $FilePath"
+                    }
+                    Invoke-EngineTestStep 'register' {
+                        $global:machine.Services['OpenPathAgentSvc'] = @{ Status = 'Stopped'; StartType = 'Manual' }
+                    }
+                }
+                default { throw "engine-test: unexpected command $($Arguments[0])" }
+            }
+            return $done
+        }
+
+        function global:New-EngineTestMachine {
+            param([ValidateSet('acrylic', 'openpathd')][string]$Engine = 'acrylic', [string]$Staged = $global:engineTestNew)
+
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $behaviour = @{}
+            foreach ($content in $global:engineTestOld, $global:engineTestNew) {
+                $behaviour[$content] = @{ Start = $true; Answers = $true; RefusesUnlisted = $true; Allowed = $true; Reload = $true; Policy = $true; Rehearsal = 'ok' }
+            }
+            $global:machine = [pscustomobject]@{
+                Root           = $root
+                Behaviour      = $behaviour
+                Services       = @{ AcrylicDNSProxySvc = @{ Status = 'Running'; StartType = 'Automatic' }; OpenPathAgentSvc = $null }
+                Port           = 'AcrylicService'
+                RunningBinary  = ''
+                AcrylicAnswers = $true
+                Network        = $true
+                Firewall       = $true
+                Worker         = 'Running'
+                Unstoppable    = @()
+                Hung           = $false
+                CrashRestart   = $false
+                RestoreFails   = $false
+                RefuseEntry    = $false
+                ScriptAnchor   = $true
+                Hosts          = $null
+                Reports        = [System.Collections.Generic.List[string]]::new()
+                Ops            = [System.Collections.Generic.List[string]]::new()
+                Logs           = [System.Collections.Generic.List[string]]::new()
+                KillAt         = 0
+                Dead           = $false
+            }
+            foreach ($directory in 'data', 'bin', 'agent/prebuilt', 'Acrylic') {
+                $null = New-Item -ItemType Directory -Path (Get-EngineTestPath $directory) -Force
+            }
+            Set-EngineTestFile 'data/whitelist.txt' "allowed.example`n"
+            if ($Staged) { Set-EngineTestStaged $Staged }
+            if ($Engine -eq 'openpathd') {
+                Set-EngineTestFile 'bin/openpathd.exe' $global:engineTestOld
+                Set-EngineTestFile 'data/dns-engine.json' (@{
+                        activeEngine = 'openpathd'; phase = 'stable'; binarySha256 = Get-EngineTestHash $global:engineTestOld
+                    } | ConvertTo-Json)
+                $global:machine.Services = @{
+                    AcrylicDNSProxySvc = @{ Status = 'Stopped'; StartType = 'Disabled' }
+                    OpenPathAgentSvc   = @{ Status = 'Running'; StartType = 'Automatic' }
+                }
+                $global:machine.Port = 'openpathd'
+                $global:machine.RunningBinary = $global:engineTestOld
+                $global:machine.Worker = 'Stopped'
+            }
+        }
+
+        function global:Set-EngineTestBaseline {
+            param([string[]]$Relative = @('lib/internal/AgentService.Build.ps1', 'lib/internal/DNS.AgentService.ps1'))
+            $entries = @(foreach ($item in $Relative) {
+                    Set-EngineTestFile $item "content of $item"
+                    @{ path = (Get-EngineTestPath $item); hash = (Get-EngineTestHash "content of $item") }
+                })
+            Set-EngineTestFile 'data/integrity-baseline.json' (@{ entries = $entries } | ConvertTo-Json -Depth 5)
+        }
+
+        function global:Get-EngineTestBaselineHash {
+            param([string]$Relative)
+            $baseline = Read-EngineTestFile 'data/integrity-baseline.json' | ConvertFrom-Json
+            $path = (Get-EngineTestPath $Relative).Replace('\', '/')
+            return [string](@($baseline.entries | Where-Object { $_.path.Replace('\', '/') -eq $path }).hash | Select-Object -First 1)
+        }
+
+        function Revive-EngineTestMachine {
+            $global:machine.Dead = $false
+            $global:machine.KillAt = 0
+        }
+
+        function Get-EngineTestSummary {
+            $record = Get-EngineTestRecord
+            $acrylic = $global:machine.Services.AcrylicDNSProxySvc
+            $agent = $global:machine.Services.OpenPathAgentSvc
+            $binary = Read-EngineTestFile 'bin/openpathd.exe'
+            $agentText = if ($agent) { "$($agent.Status)/$($agent.StartType)" } else { 'unregistered' }
+            $recordText = if ($record) { "$($record.activeEngine)/$($record.phase)" } else { 'none' }
+            $binaryText = if ($null -eq $binary) { 'none' } else { $binary -replace 'MZ-openpathd-', '' }
+            return "record=$recordText acrylic=$($acrylic.Status)/$($acrylic.StartType) openpathd=$agentText port53=$($global:machine.Port) bin=$binaryText"
+        }
+
+        # One engine serves port 53, matching the record; the other cannot take it at boot.
+        function Assert-EngineTestOn {
+            param([ValidateSet('acrylic', 'openpathd')][string]$Engine)
+            $summary = Get-EngineTestSummary
+            $record = Get-EngineTestRecord
+            $acrylic = $global:machine.Services.AcrylicDNSProxySvc
+            $agent = $global:machine.Services.OpenPathAgentSvc
+            if ($record) {
+                $record.activeEngine | Should -BeExactly $Engine -Because $summary
+                $record.phase | Should -BeExactly 'stable' -Because $summary
+            }
+            else { $Engine | Should -Be 'acrylic' -Because $summary }
+            if ($Engine -eq 'openpathd') {
+                $global:machine.Port | Should -Be 'openpathd' -Because $summary
+                "$($agent.Status)/$($agent.StartType)" | Should -Be 'Running/Automatic' -Because $summary
+                "$($acrylic.Status)/$($acrylic.StartType)" | Should -Be 'Stopped/Disabled' -Because $summary
+            }
+            else {
+                $global:machine.Port | Should -Be 'AcrylicService' -Because $summary
+                "$($acrylic.Status)/$($acrylic.StartType)" | Should -Be 'Running/Automatic' -Because $summary
+                if ($agent) { "$($agent.Status)/$($agent.StartType)" | Should -Be 'Stopped/Manual' -Because $summary }
+            }
+        }
+
+        function Set-EngineTestFailureAge {
+            param([double]$Hours)
+            $record = Get-EngineTestRecord
+            $record.lastFailure.at = [DateTime]::UtcNow.AddHours(-$Hours).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            Set-EngineTestFile 'data/dns-engine.json' ($record | ConvertTo-Json -Depth 5)
+        }
+    }
+
+    BeforeEach {
+        New-EngineTestMachine
+
+        Mock Resolve-OpenPathWindowsRoot { if ($OpenPathRoot) { $OpenPathRoot } else { $global:machine.Root } } -ModuleName DNS
+        Mock Write-OpenPathLog { $global:machine.Logs.Add("$Level $Message") } -ModuleName DNS
+        Mock Get-OpenPathConfig {
+            [pscustomobject]@{ primaryDNS = '9.9.9.9'; whitelistUrl = 'https://control.example/w/token/whitelist.txt'; apiUrl = 'https://api.example' }
+        } -ModuleName DNS
+        Mock Start-Sleep { Wait-EngineTestSecond $Seconds } -ModuleName DNS
+        Mock Get-Service { Get-EngineTestService $(if ($Name) { "$Name" } else { 'AcrylicDNSProxySvc' }) } -ModuleName DNS
+        Mock Wait-AcrylicServiceStatus { Get-EngineTestService "$Name" } -ModuleName DNS
+        Mock Start-Service { Invoke-EngineTestStep "start:$Name" { Start-EngineTestService "$Name" } } -ModuleName DNS
+        Mock Stop-Service {
+            if (-not $NoWait) { throw 'engine-test: this waits without limit for a service that hangs' }
+            Invoke-EngineTestStep "stop:$Name" { Stop-EngineTestService "$Name" }
+        } -ModuleName DNS
+        Mock Get-CimInstance { [pscustomobject]@{ ProcessId = 53 } } -ModuleName DNS -ParameterFilter { $ClassName -eq 'Win32_Service' }
+        Mock Stop-Process { Invoke-EngineTestStep 'kill:openpathd' { Stop-EngineTestProcess -Id ([int]"$Id") } } -ModuleName DNS
+        Mock Set-Service {
+            Invoke-EngineTestStep "starttype:$Name=$StartupType" { $global:machine.Services["$Name"].StartType = "$StartupType" }
+        } -ModuleName DNS
+        Mock Get-NetUDPEndpoint { if ($global:machine.Port) { [pscustomobject]@{ OwningProcess = 53 } } } -ModuleName DNS
+        Mock Get-Process { [pscustomobject]@{ ProcessName = $global:machine.Port } } -ModuleName DNS
+        Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name } -ModuleName DNS
+        Mock Test-OpenPathDnsControlQuery { $null -ne (Get-EngineTestAnswer 'openpath-control.local') } -ModuleName DNS
+        Mock Resolve-DnsName { if ($global:machine.Network) { [pscustomobject]@{ IPAddress = '192.0.2.1' } } else { throw 'no network' } } -ModuleName DNS
+        Mock Send-OpenPathAgentServiceReload { [bool]($global:machine.Port -eq 'openpathd' -and $global:machine.Behaviour[$global:machine.RunningBinary].Reload) } -ModuleName DNS
+        Mock Wait-OpenPathAgentServicePolicy {
+            [pscustomobject]@{ Confirmed = [bool]$global:machine.Behaviour[$global:machine.RunningBinary].Policy; Reason = 'stale-input:whitelist.txt'; ElapsedMs = 1 }
+        } -ModuleName DNS
+        Mock Invoke-OpenPathAgentServiceCommand { Invoke-EngineTestCommand -FilePath $FilePath -Arguments $Arguments } -ModuleName DNS
+        Mock Get-AcrylicPath { Get-EngineTestPath 'Acrylic' } -ModuleName DNS
+        Mock Update-AcrylicHost {
+            Invoke-EngineTestStep 'render-hosts' { $global:machine.Hosts = @($WhitelistedDomains) }
+            $true
+        } -ModuleName DNS
+        Mock Stop-ScheduledTask { Invoke-EngineTestStep 'worker-task-stop' { $global:machine.Worker = 'Stopped' } } -ModuleName DNS
+        Mock Start-ScheduledTask { Invoke-EngineTestStep 'worker-task-start' { $global:machine.Worker = 'Running' } } -ModuleName DNS
+        Mock Restart-OpenPathResidentAgentProcesses { @() } -ModuleName DNS
+        Mock Clear-OpenPathDnsClientCache { } -ModuleName DNS
+        Mock Test-FirewallActive { $global:machine.Firewall } -ModuleName DNS
+        Mock Add-OpenPathAgentServiceFirewallAllow { Invoke-EngineTestStep 'firewall-allow' { }; $true } -ModuleName DNS
+        Mock Get-OpenPathRuntimeHealth { [pscustomobject]@{ DnsServiceRunning = $true; DnsResolving = $true } } -ModuleName DNS
+        Mock Send-OpenPathHealthReport { foreach ($code in $ReasonCodes) { $global:machine.Reports.Add($code) }; $true } -ModuleName DNS
+        Mock Get-OpenPathAgentServiceScriptAnchor {
+            if ($global:machine.ScriptAnchor) { Get-EngineTestHash (Read-EngineTestFile $RelativePath) } else { '' }
+        } -ModuleName DNS
+        Mock Write-OpenPathAtomicJsonFile {
+            $label = if ((Split-Path $Path -Leaf) -eq 'dns-engine.json') { "record:$($Data.activeEngine)/$($Data.phase)" } else { 'write' }
+            Invoke-EngineTestStep $label { & $global:engineTestRealWrite -Path $Path -Data $Data -Depth 8 }
+        } -ModuleName DNS
+        Mock Update-OpenPathIntegrityEntry {
+            $baselinePath = Get-EngineTestPath 'data/integrity-baseline.json'
+            if (-not (Test-Path -LiteralPath $baselinePath) -or $global:machine.RefuseEntry -or -not (Test-Path -LiteralPath $Path)) { return $false }
+            $hash = Get-EngineTestHash ([System.IO.File]::ReadAllText($Path))
+            if ($hash -ne $ExpectedSha256) { return $false }
+            Invoke-EngineTestStep 'integrity-entry' {
+                $baseline = [System.IO.File]::ReadAllText($baselinePath) | ConvertFrom-Json
+                $kept = @($baseline.entries | Where-Object { $_.path.Replace('\', '/') -ne $Path.Replace('\', '/') })
+                [System.IO.File]::WriteAllText($baselinePath, (@{ entries = $kept + @{ path = $Path; hash = $hash } } | ConvertTo-Json -Depth 5))
+            }
+            $true
+        } -ModuleName DNS
+    }
+
+    AfterAll {
+        Remove-Variable -Name machine, engineTestRealWrite, engineTestOld, engineTestNew -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    Context "First switch from Acrylic" {
+        It "Ends with openpathd serving and Acrylic disabled" {
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            $result.Engine | Should -Be 'openpathd'
+            Assert-EngineTestOn openpathd
+            Read-EngineTestFile 'bin/openpathd.exe' | Should -Be $global:engineTestNew
+            $record = Get-EngineTestRecord
+            $record.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            $record.lastFailure | Should -BeNullOrEmpty
+            $global:machine.Worker | Should -Be 'Stopped'
+            $global:machine.Ops | Should -Contain 'firewall-allow'
+            @($global:machine.Reports).Count | Should -Be 0
+            Should -Invoke Clear-OpenPathDnsClientCache -ModuleName DNS -Times 1 -Exactly
+        }
+
+        It "Keeps Acrylic able to boot until the gate has passed" {
+            $null = Invoke-OpenPathDnsEngineEnsure
+
+            $ops = @($global:machine.Ops)
+            [array]::IndexOf($ops, 'starttype:AcrylicDNSProxySvc=Disabled') | Should -BeGreaterThan ([array]::IndexOf($ops, 'record:openpathd/stable'))
+            [array]::IndexOf($ops, 'starttype:OpenPathAgentSvc=Automatic') | Should -BeLessThan ([array]::IndexOf($ops, 'starttype:AcrylicDNSProxySvc=Disabled'))
+        }
+
+        It "Records the integrity of the binary and of the scripts before the record" {
+            Set-EngineTestBaseline -Relative @('lib/internal/AgentService.Build.ps1')
+            Set-EngineTestFile 'lib/internal/DNS.AgentService.ps1' 'untracked'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+
+            Get-EngineTestBaselineHash 'lib/internal/DNS.AgentService.ps1' | Should -Be (Get-EngineTestHash 'untracked')
+            Get-EngineTestBaselineHash 'bin/openpathd.exe' | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            $ops = @($global:machine.Ops)
+            [array]::LastIndexOf($ops, 'integrity-entry') | Should -BeLessThan ([array]::IndexOf($ops, 'record:openpathd/stable'))
+        }
+
+        It "Does not switch when no anchor vouches for an untracked script" {
+            Set-EngineTestBaseline -Relative @()
+            Set-EngineTestFile 'lib/internal/AgentService.Build.ps1' 'a'
+            Set-EngineTestFile 'lib/internal/DNS.AgentService.ps1' 'b'
+            $global:machine.ScriptAnchor = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-script-anchor-missing'
+            Assert-EngineTestOn acrylic
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Treats a refused integrity entry as a failed gate" {
+            Set-EngineTestBaseline
+            $global:machine.RefuseEntry = $true
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-integrity-refused'
+            Assert-EngineTestOn acrylic
+        }
+    }
+
+    Context "Update of openpathd" {
+        It "Replaces the binary and keeps the previous one" {
+            New-EngineTestMachine -Engine openpathd
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn openpathd
+            $global:machine.RunningBinary | Should -Be $global:engineTestNew
+            Read-EngineTestFile 'bin/openpathd.prev.exe' | Should -Be $global:engineTestOld
+            $record = Get-EngineTestRecord
+            $record.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            $record.previousSha256 | Should -Be (Get-EngineTestHash $global:engineTestOld)
+            $global:machine.Ops | Should -Not -Contain 'starttype:OpenPathAgentSvc=Manual'
+        }
+
+        It "Changes nothing when the staged binary is the active one" {
+            New-EngineTestMachine -Engine openpathd -Staged $global:engineTestOld
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Unchanged'
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+    }
+
+    Context "Start types" {
+        It "Converges a record that was committed before the start types" {
+            New-EngineTestMachine -Engine openpathd -Staged $global:engineTestOld
+            $global:machine.Services.AcrylicDNSProxySvc = @{ Status = 'Running'; StartType = 'Automatic' }
+            $global:machine.Services.OpenPathAgentSvc = @{ Status = 'Stopped'; StartType = 'Manual' }
+            $global:machine.Port = 'AcrylicService'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Unchanged'
+
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Leaves a machine that never used openpathd alone" {
+            New-EngineTestMachine -Staged ''
+            $global:machine.Services.AcrylicDNSProxySvc.StartType = 'Manual'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Skipped'
+
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+    }
+
+    Context "Skips" {
+        It "Skips while <Case>" -TestCases @(
+            @{ Case = 'an update journal exists'; File = 'data/agent-update/update-journal.json'; Reason = 'dns-engine-update-pending' }
+            @{ Case = 'an update recovery is recorded'; File = 'data/agent-update/recovery-state.json'; Reason = 'dns-engine-update-pending' }
+            @{ Case = 'an update run is unfinished'; File = 'data/agent-update/backups/run-1/journal-intent.json'; Reason = 'dns-engine-update-pending' }
+            @{ Case = 'a captive portal is active'; File = 'data/captive-portal-active.json'; Reason = 'dns-engine-captive-portal' }
+        ) {
+            param($Case, $File, $Reason)
+            Set-EngineTestFile $File '{}'
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Skipped'
+            $result.ReasonCode | Should -Be $Reason
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+
+        It "Skips without a staged binary" {
+            New-EngineTestMachine -Staged ''
+
+            (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-no-staged-binary'
+        }
+
+        It "Reports an unverified binary once and tries it again a day later" {
+            Set-EngineTestFile 'agent/prebuilt/openpathd.prebuilt.json' '{"schemaVersion":1}'
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+            Set-EngineTestFailureAge -Hours 25
+            $third = Invoke-OpenPathDnsEngineEnsure
+
+            $first.Status | Should -Be 'Failed'
+            $first.ReasonCode | Should -Be 'agent-service-metadata-incomplete'
+            $second.ReasonCode | Should -Be 'dns-engine-recent-failure'
+            $third.Status | Should -Be 'Failed'
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+            Assert-EngineTestOn acrylic
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+        }
+
+        It "Is skipped when the locks are busy" {
+            Mock Invoke-OpenPathEndpointLockScope { [pscustomobject]@{ Ran = $false; Outcome = 'lock_busy'; Result = $null } } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Skipped'
+            $result.ReasonCode | Should -Be 'dns-engine-lock-busy'
+            Should -Invoke Invoke-OpenPathEndpointLockScope -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                ($Lock -join ',') -eq 'AgentUpdate,UpdateCycle' -and $TimeoutMilliseconds -eq 60000
+            }
+        }
+
+        It "Takes no lock when there is nothing to do" {
+            New-EngineTestMachine -Engine openpathd -Staged $global:engineTestOld
+            Mock Invoke-OpenPathEndpointLockScope { throw 'no lock expected' } -ModuleName DNS
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Unchanged'
+        }
+    }
+
+    Context "Rehearsal" {
+        It "Fails without stopping Acrylic when the rehearsal is <Rehearsal>" -TestCases @(
+            @{ Rehearsal = 'broken' }
+            @{ Rehearsal = 'timeout' }
+            @{ Rehearsal = 'allowed-false' }
+        ) {
+            param($Rehearsal)
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = $Rehearsal
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-rehearsal-failed'
+            Assert-EngineTestOn acrylic
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+            (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Postpones when the current engine cannot resolve the name either" {
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+            $global:machine.Network = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Postponed'
+            $result.ReasonCode | Should -Be 'dns-engine-network-unavailable'
+            $record = Get-EngineTestRecord
+            $record.lastFailure | Should -BeNullOrEmpty
+            $record.postponedSince | Should -Not -BeNullOrEmpty
+            @($global:machine.Reports).Count | Should -Be 0
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+        }
+
+        It "Asks the system resolver when the classroom is disabled" {
+            Set-EngineTestFile 'data/whitelist.txt' "# DESACTIVADO`n"
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Failed'
+
+            Should -Invoke Resolve-DnsName -ModuleName DNS -ParameterFilter { $Name -eq 'allowed.example' }
+        }
+
+        It "Reports a postponement of more than a day, once a day" {
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+            $global:machine.Network = $false
+            $null = Invoke-OpenPathDnsEngineEnsure
+            $record = Get-EngineTestRecord
+            $record.postponedSince = [DateTime]::UtcNow.AddHours(-25).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            Set-EngineTestFile 'data/dns-engine.json' ($record | ConvertTo-Json -Depth 5)
+
+            $null = Invoke-OpenPathDnsEngineEnsure
+            $null = Invoke-OpenPathDnsEngineEnsure
+
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_postponed')
+        }
+    }
+
+    Context "Gate" {
+        It "Returns to Acrylic when <Case>" -TestCases @(
+            @{ Case = 'the service does not start'; Property = 'Start'; Reason = 'dns-engine-start-failed' }
+            @{ Case = 'the control query is not answered'; Property = 'Answers'; Reason = 'dns-engine-start-failed' }
+            @{ Case = 'an unlisted name is answered'; Property = 'RefusesUnlisted'; Reason = 'dns-engine-gate-unlisted' }
+            @{ Case = 'the reload pipe is unreachable'; Property = 'Reload'; Reason = 'dns-engine-gate-reload' }
+            @{ Case = 'the policy is not confirmed'; Property = 'Policy'; Reason = 'dns-engine-gate-policy' }
+        ) {
+            param($Case, $Property, $Reason)
+            $global:machine.Behaviour[$global:engineTestNew][$Property] = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be $Reason
+            Assert-EngineTestOn acrylic
+            $global:machine.Worker | Should -Be 'Running'
+            (Get-EngineTestRecord).lastFailure.reason | Should -Be $Reason
+            (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Returns to Acrylic when openpathd runs but another process owns port 53" {
+            Mock Get-Process {
+                [pscustomobject]@{ ProcessName = if ($global:machine.Port -eq 'openpathd') { 'dns' } else { $global:machine.Port } }
+            } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.ReasonCode | Should -Be 'dns-engine-gate-port53'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Fails when Acrylic does not stop and keeps port 53" {
+            $global:machine.Unstoppable = @('AcrylicDNSProxySvc')
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-stop-failed'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Does not require the unlisted check in a disabled classroom" {
+            Set-EngineTestFile 'data/whitelist.txt' "# DESACTIVADO`n"
+            $global:machine.Behaviour[$global:engineTestNew].RefusesUnlisted = $false
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+        }
+
+        It "Does not require the unlisted check while the DNS failure mode is open" {
+            Set-EngineTestFile 'data/dns-failure-mode.json' '{"mode":"open"}'
+            $global:machine.Behaviour[$global:engineTestNew].RefusesUnlisted = $false
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+        }
+
+        It "Returns an update to the previous binary when the new one fails" {
+            New-EngineTestMachine -Engine openpathd
+            Set-EngineTestBaseline
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            Assert-EngineTestOn openpathd
+            $global:machine.RunningBinary | Should -Be $global:engineTestOld
+            (Get-EngineTestRecord).binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestOld)
+            Get-EngineTestBaselineHash 'bin/openpathd.exe' | Should -Be (Get-EngineTestHash $global:engineTestOld)
+        }
+
+        It "Counts a network that only fails through openpathd as a failure" {
+            $global:machine.Behaviour[$global:engineTestNew].Allowed = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-gate-network'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Postpones when the network is lost after the cut" {
+            Mock Invoke-OpenPathAgentServiceCommand {
+                Invoke-EngineTestCommand -FilePath $FilePath -Arguments $Arguments
+                if ($Arguments[0] -eq '--swap-service-binary') { $global:machine.Network = $false }
+            } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Postponed'
+            Assert-EngineTestOn acrylic
+            (Get-EngineTestRecord).lastFailure | Should -BeNullOrEmpty
+            @($global:machine.Reports).Count | Should -Be 0
+        }
+    }
+
+    Context "Return to Acrylic" {
+        BeforeEach {
+            New-EngineTestMachine -Engine openpathd -Staged ''
+            & (Get-Module DNS) { $script:OpenPathDesiredDnsEngine = 'acrylic' }
+        }
+        AfterEach { & (Get-Module DNS) { $script:OpenPathDesiredDnsEngine = 'openpathd' } }
+
+        It "Switches back and reports it" {
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn acrylic
+            $global:machine.Hosts | Should -Be @('allowed.example')
+            $global:machine.Worker | Should -Be 'Running'
+            @($global:machine.Reports) | Should -Be @('dns_engine_returned_to_acrylic')
+        }
+
+        It "Renders only the control domains in stale fail-safe" {
+            Set-EngineTestFile 'data/stale-failsafe-state.json' '{}'
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+
+            $global:machine.Hosts | Should -Be @('api.example', 'control.example')
+        }
+
+        It "Keeps the Acrylic hosts in a disabled classroom" {
+            Set-EngineTestFile 'data/whitelist.txt' "# DESACTIVADO`n"
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+
+            $global:machine.Ops | Should -Not -Contain 'render-hosts'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Stays on openpathd when Acrylic does not answer" {
+            $global:machine.AcrylicAnswers = $false
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            Assert-EngineTestOn openpathd
+            (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be 'acrylic'
+        }
+    }
+
+    Context "Interrupted switch" {
+        It "Keeps DNS and converges after a <Cut> at every step: <Scenario>" -TestCases @(
+            foreach ($scenario in 'first switch', 'openpathd update', 'return to Acrylic',
+                'failed first switch', 'failed openpathd update', 'failed return to Acrylic', 'half-committed switch') {
+                foreach ($cut in 'killed process', 'power cut') { @{ Scenario = $scenario; Cut = $cut } }
+            }
+        ) {
+            param($Scenario, $Cut)
+
+            $newMachine = {
+                switch -Wildcard ($Scenario) {
+                    '*first switch' { New-EngineTestMachine; Set-EngineTestBaseline }
+                    '*openpathd update' { New-EngineTestMachine -Engine openpathd; Set-EngineTestBaseline }
+                    '*return to Acrylic' { New-EngineTestMachine -Engine openpathd -Staged ''; Set-EngineTestBaseline }
+                    'half-committed switch' {
+                        New-EngineTestMachine -Engine openpathd -Staged $global:engineTestOld
+                        $global:machine.Services.AcrylicDNSProxySvc = @{ Status = 'Running'; StartType = 'Automatic' }
+                        $global:machine.Services.OpenPathAgentSvc = @{ Status = 'Stopped'; StartType = 'Manual' }
+                        $global:machine.Port = 'AcrylicService'
+                    }
+                }
+                # The failing runs also cut every step of the way back.
+                if ($Scenario -eq 'failed return to Acrylic') { $global:machine.AcrylicAnswers = $false }
+                elseif ($Scenario -like 'failed *') { $global:machine.Behaviour[$global:engineTestNew].Policy = $false }
+            }
+            if ($Scenario -like '*return to Acrylic') { & (Get-Module DNS) { $script:OpenPathDesiredDnsEngine = 'acrylic' } }
+            try {
+                . $newMachine
+                $expected = if ($Scenario -like 'failed *') { 'Failed' } elseif ($Scenario -eq 'half-committed switch') { 'Unchanged' } else { 'Switched' }
+                (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be $expected
+                $steps = $global:machine.Ops.Count
+                $newEngine = (Get-EngineTestRecord).activeEngine
+                $oldEngine = if ($Scenario -like '*first switch') { 'acrylic' } else { 'openpathd' }
+
+                foreach ($step in 1..$steps) {
+                    foreach ($resume in 'ensure', 'recovery') {
+                        . $newMachine
+                        $global:machine.KillAt = $step
+                        $null = Invoke-OpenPathDnsEngineEnsure
+                        $at = "step $step ($($global:machine.Ops[$step - 1]))"
+                        $interrupted = Get-EngineTestSummary
+                        if ($env:OPENPATH_ENGINE_STEP_TABLE -and $resume -eq 'ensure' -and $Cut -eq 'killed process') {
+                            Add-Content -LiteralPath $env:OPENPATH_ENGINE_STEP_TABLE -Value "| $Scenario | $step | $($global:machine.Ops[$step - 1]) | $interrupted |"
+                        }
+                        Revive-EngineTestMachine
+                        if ($Cut -eq 'power cut') {
+                            Restart-EngineTestMachine
+                            $global:machine.Port | Should -Not -BeNullOrEmpty -Because "DNS must be served after a reboot at $at : $interrupted"
+                        }
+
+                        if ($resume -eq 'recovery') {
+                            $null = Invoke-OpenPathDnsEngineRecovery
+                            (Get-EngineTestRecord).phase | Should -Not -Be 'switching' -Because "$at : $interrupted"
+                        }
+                        $null = Invoke-OpenPathDnsEngineEnsure
+
+                        $record = Get-EngineTestRecord
+                        $engine = if ($record) { $record.activeEngine } else { 'acrylic' }
+                        $engine | Should -BeIn @($oldEngine, $newEngine) -Because "$at : $interrupted"
+                        try { Assert-EngineTestOn $engine }
+                        catch { throw "$Scenario, $Cut, $resume after $at ($interrupted) ended as $(Get-EngineTestSummary): $_" }
+                        if ($engine -eq 'openpathd') {
+                            $running = Get-EngineTestHash $global:machine.RunningBinary
+                            $running | Should -Be $record.binarySha256 -Because "$at : the record names the running binary"
+                        }
+                    }
+                }
+            }
+            finally {
+                & (Get-Module DNS) { $script:OpenPathDesiredDnsEngine = 'openpathd' }
+            }
+        }
+
+        It "Counts the interrupted switch as a failure of that binary" {
+            $global:machine.KillAt = 0
+            $null = Invoke-OpenPathDnsEngineEnsure
+            $killAt = [array]::IndexOf(@($global:machine.Ops), 'stop:AcrylicDNSProxySvc') + 1
+            New-EngineTestMachine
+            $global:machine.KillAt = $killAt
+            $null = Invoke-OpenPathDnsEngineEnsure
+            Revive-EngineTestMachine
+
+            $recovery = Invoke-OpenPathDnsEngineRecovery
+            $again = Invoke-OpenPathDnsEngineEnsure
+
+            $recovery.Engine | Should -Be 'acrylic'
+            $again.ReasonCode | Should -Be 'dns-engine-recent-failure'
+            (Get-EngineTestRecord).lastFailure.reason | Should -Be 'switch_interrupted'
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Recovers with a configuration that cannot be read" {
+            Set-EngineTestFile 'data/dns-engine.json' '{"activeEngine":"acrylic","phase":"switching"}'
+            Mock Get-OpenPathConfig { throw 'corrupt config' } -ModuleName DNS
+
+            $null = Invoke-OpenPathDnsEngineRecovery
+
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Starts Acrylic again even when openpathd does not stop" {
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+            $global:machine.Unstoppable = @('OpenPathAgentSvc')
+
+            $null = Invoke-OpenPathDnsEngineEnsure
+
+            $global:machine.Services.AcrylicDNSProxySvc.Status | Should -Be 'Running'
+            $global:machine.Services.AcrylicDNSProxySvc.StartType | Should -Be 'Automatic'
+            $global:machine.Services.OpenPathAgentSvc.StartType | Should -Be 'Manual'
+        }
+
+        It "Ends an openpathd that hangs while stopping" {
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+            $global:machine.Hung = $true
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.ReasonCode | Should -Be 'dns-engine-gate-policy'
+            $global:machine.Ops | Should -Contain 'kill:openpathd'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Recovery does nothing while no switch is in progress" {
+            $result = Invoke-OpenPathDnsEngineRecovery
+
+            $result.Status | Should -Be 'Unchanged'
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+
+        It "Recovery does not wait for a lock" {
+            Set-EngineTestFile 'data/dns-engine.json' '{"activeEngine":"acrylic","phase":"switching"}'
+            Mock Invoke-OpenPathEndpointLockScope { [pscustomobject]@{ Ran = $false; Outcome = 'lock_busy'; Result = $null } } -ModuleName DNS
+
+            (Invoke-OpenPathDnsEngineRecovery).ReasonCode | Should -Be 'dns-engine-lock-busy'
+
+            Should -Invoke Invoke-OpenPathEndpointLockScope -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $TimeoutMilliseconds -eq 0 }
+        }
+
+        It "Recovers a swap cut between its two renames" {
+            New-EngineTestMachine -Engine openpathd
+            [System.IO.File]::Move((Get-EngineTestPath 'bin/openpathd.exe'), (Get-EngineTestPath 'bin/openpathd.prev.exe'), $true)
+            Set-EngineTestFile 'data/dns-engine.json' (@{
+                    activeEngine = 'openpathd'; phase = 'switching'; binarySha256 = Get-EngineTestHash $global:engineTestOld
+                } | ConvertTo-Json)
+            Restart-EngineTestMachine
+
+            $null = Invoke-OpenPathDnsEngineRecovery
+
+            Assert-EngineTestOn openpathd
+            $global:machine.RunningBinary | Should -Be $global:engineTestOld
+        }
+
+        It "Still starts openpathd when the restore command cannot run" {
+            New-EngineTestMachine -Engine openpathd
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+            Mock Invoke-OpenPathAgentServiceCommand {
+                if ($Arguments -contains '--restore') { throw 'blocked by policy' }
+                Invoke-EngineTestCommand -FilePath $FilePath -Arguments $Arguments
+            } -ModuleName DNS
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Failed'
+
+            "$($global:machine.Services.OpenPathAgentSvc.Status)/$($global:machine.Services.OpenPathAgentSvc.StartType)" | Should -Be 'Running/Automatic'
+            (Get-EngineTestRecord).phase | Should -Be 'stable'
+            $global:machine.Port | Should -Be 'openpathd'
+        }
+
+        It "Never runs a previous binary with an unknown hash" {
+            New-EngineTestMachine -Engine openpathd
+            Set-EngineTestFile 'bin/openpathd.exe' $global:engineTestNew
+            Set-EngineTestFile 'bin/openpathd.prev.exe' 'MZ-something-else'
+            Set-EngineTestFile 'data/dns-engine.json' (@{
+                    activeEngine = 'openpathd'; phase = 'switching'; binarySha256 = Get-EngineTestHash $global:engineTestOld
+                } | ConvertTo-Json)
+
+            $result = Invoke-OpenPathDnsEngineRecovery
+
+            $result.Status | Should -Be 'Failed'
+            Read-EngineTestFile 'bin/openpathd.exe' | Should -Be $global:engineTestNew
+            $record = Get-EngineTestRecord
+            "$($record.activeEngine)/$($record.phase)" | Should -Be 'openpathd/stable'
+            $global:machine.Services.OpenPathAgentSvc.StartType | Should -Be 'Automatic'
+            @($global:machine.Logs | Where-Object { $_ -like 'ERROR*' }).Count | Should -BeGreaterThan 0
+        }
+
+        It "Writes the old engine even when the undo fails" {
+            New-EngineTestMachine -Engine openpathd
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+            $global:machine.RestoreFails = $true
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $record = Get-EngineTestRecord
+            "$($record.activeEngine)/$($record.phase)" | Should -Be 'openpathd/stable'
+            $global:machine.Services.OpenPathAgentSvc.StartType | Should -Be 'Automatic'
+            @($global:machine.Logs | Where-Object { $_ -like 'ERROR*' }).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    Context "Fallback" {
+        BeforeEach {
+            New-EngineTestMachine -Engine openpathd -Staged $global:engineTestNew
+            Set-EngineTestFile 'bin/openpathd.exe' $global:engineTestNew
+            Set-EngineTestFile 'bin/openpathd.prev.exe' $global:engineTestOld
+            Set-EngineTestFile 'data/dns-engine.json' (@{
+                    activeEngine = 'openpathd'; phase = 'stable'
+                    binarySha256 = Get-EngineTestHash $global:engineTestNew
+                    previousSha256 = Get-EngineTestHash $global:engineTestOld
+                } | ConvertTo-Json)
+            $global:machine.Services.OpenPathAgentSvc.Status = 'Stopped'
+            $global:machine.Port = ''
+            $global:machine.Behaviour[$global:engineTestNew].Start = $false
+        }
+
+        It "Goes back to the previous binary first" {
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn openpathd
+            $global:machine.RunningBinary | Should -Be $global:engineTestOld
+            $record = Get-EngineTestRecord
+            $record.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestOld)
+            $record.lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-recent-failure'
+        }
+
+        It "Replaces an openpathd that hangs with port 53" {
+            $global:machine.Behaviour[$global:engineTestNew].Start = $true
+            $global:machine.Behaviour[$global:engineTestNew].Answers = $false
+            Start-EngineTestService 'OpenPathAgentSvc'
+            $global:machine.Hung = $true
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn openpathd
+            $global:machine.RunningBinary | Should -Be $global:engineTestOld
+        }
+
+        It "Goes to Acrylic when <Case>" -TestCases @(
+            @{ Case = 'the previous binary does not start either'; Broken = $true }
+            @{ Case = 'the previous binary is not the recorded one'; Broken = $false }
+        ) {
+            param($Case, $Broken)
+            if ($Broken) { $global:machine.Behaviour[$global:engineTestOld].Start = $false }
+            else { Set-EngineTestFile 'bin/openpathd.prev.exe' 'MZ-something-else' }
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+
+            $result.Status | Should -Be 'Switched'
+            $result.Engine | Should -Be 'acrylic'
+            Assert-EngineTestOn acrylic
+            (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
+            @($global:machine.Reports) | Should -Be @('dns_engine_returned_to_acrylic')
+        }
+
+        It "Reports failure when there is no way back" {
+            $global:machine.Behaviour[$global:engineTestOld].Start = $false
+            $global:machine.Services.AcrylicDNSProxySvc = $null
+            Mock Get-AcrylicPath { $null } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+
+            $result.Status | Should -Be 'Failed'
+            $record = Get-EngineTestRecord
+            "$($record.activeEngine)/$($record.phase)" | Should -Be 'openpathd/stable'
+            $global:machine.Services.OpenPathAgentSvc.StartType | Should -Be 'Automatic'
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Changes no engine for a process that took port 53" {
+            $global:machine.Port = 'dns'
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_port_conflict'
+
+            $result.Status | Should -Be 'Skipped'
+            @($global:machine.Ops).Count | Should -Be 0
+        }
+
+        It "Stops a stray Acrylic instead of changing engine" {
+            $global:machine.Behaviour[$global:engineTestNew].Start = $true
+            $global:machine.Services.AcrylicDNSProxySvc = @{ Status = 'Running'; StartType = 'Automatic' }
+            $global:machine.Port = 'AcrylicService'
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_port_conflict'
+
+            $result.Status | Should -Be 'Unchanged'
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Keeps DNS and converges after a cut at every step" {
+            (Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down').Status | Should -Be 'Switched'
+            $steps = $global:machine.Ops.Count
+            foreach ($step in 1..$steps) {
+                New-EngineTestMachine -Engine openpathd -Staged ''
+                Set-EngineTestFile 'bin/openpathd.exe' $global:engineTestNew
+                Set-EngineTestFile 'bin/openpathd.prev.exe' $global:engineTestOld
+                Set-EngineTestFile 'data/dns-engine.json' (@{
+                        activeEngine = 'openpathd'; phase = 'stable'
+                        binarySha256 = Get-EngineTestHash $global:engineTestNew
+                        previousSha256 = Get-EngineTestHash $global:engineTestOld
+                    } | ConvertTo-Json)
+                $global:machine.Services.OpenPathAgentSvc.Status = 'Stopped'
+                $global:machine.Port = ''
+                $global:machine.Behaviour[$global:engineTestNew].Start = $false
+                $global:machine.KillAt = $step
+                $null = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+                $interrupted = "step $step ($($global:machine.Ops[$step - 1])): $(Get-EngineTestSummary)"
+                if ($env:OPENPATH_ENGINE_STEP_TABLE) {
+                    Add-Content -LiteralPath $env:OPENPATH_ENGINE_STEP_TABLE -Value "| fallback | $step | $($global:machine.Ops[$step - 1]) | $(Get-EngineTestSummary) |"
+                }
+                Revive-EngineTestMachine
+
+                $null = Invoke-OpenPathDnsEngineRecovery
+                (Get-EngineTestRecord).phase | Should -Be 'stable' -Because $interrupted
+                # The watchdog asks again while the service does not run.
+                if (-not $global:machine.Port) { $null = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down' }
+
+                $global:machine.Port | Should -Not -BeNullOrEmpty -Because $interrupted
+                Assert-EngineTestOn (Get-EngineTestRecord).activeEngine
+            }
+        }
+    }
+}
+
+Describe "DNS engine switch probes" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+    }
+
+    It "Returns the response code and answer count of a DNS reply" {
+        $server = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, 0))
+        $port = $server.Client.LocalEndPoint.Port
+        $reply = $server.ReceiveAsync()
+        $job = [powershell]::Create()
+        $null = $job.AddScript({
+                param($server, $reply)
+                if (-not $reply.Wait(5000)) { return }
+                $packet = $reply.Result.Buffer
+                $packet[2] = 0x81; $packet[3] = 0x83; $packet[7] = 0x02
+                $null = $server.Send($packet, $packet.Length, $reply.Result.RemoteEndPoint)
+            }).AddArgument($server).AddArgument($reply)
+        $handle = $job.BeginInvoke()
+        try {
+            $answer = InModuleScope DNS -Parameters @{ Port = $port } {
+                param($Port)
+                Invoke-OpenPathDnsQuery -Name 'a.example' -Port $Port -TimeoutSeconds 3
+            }
+
+            $answer.Rcode | Should -Be 3
+            $answer.Answers | Should -Be 2
+        }
+        finally {
+            $null = $job.EndInvoke($handle)
+            $job.Dispose()
+            $server.Dispose()
+        }
+    }
+
+    It "Returns nothing when no one answers" {
+        $silent = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, 0))
+        try {
+            InModuleScope DNS -Parameters @{ Port = $silent.Client.LocalEndPoint.Port } {
+                param($Port)
+                Invoke-OpenPathDnsQuery -Name 'a.example' -Port $Port -TimeoutSeconds 1
+            } | Should -BeNullOrEmpty
+        }
+        finally { $silent.Dispose() }
+    }
+
+    It "Captures the output and exit code of the openpathd command" {
+        $shell = (Get-Process -Id $PID).Path
+
+        $result = InModuleScope DNS -Parameters @{ Shell = $shell } {
+            param($Shell)
+            Invoke-OpenPathAgentServiceCommand -FilePath $Shell -Arguments @('-NoProfile', '-Command', '"out put"; exit 10') -TimeoutSeconds 60
+        }
+
+        $result.Completed | Should -BeTrue
+        $result.ExitCode | Should -Be 10
+        $result.Output.Trim() | Should -Be 'out put'
+    }
+
+    It "Kills a command that exceeds its time limit" {
+        $shell = (Get-Process -Id $PID).Path
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+
+        $result = InModuleScope DNS -Parameters @{ Shell = $shell } {
+            param($Shell)
+            Invoke-OpenPathAgentServiceCommand -FilePath $Shell -Arguments @('-NoProfile', '-Command', 'Start-Sleep -Seconds 60') -TimeoutSeconds 2
+        }
+
+        $result.Completed | Should -BeFalse
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
+    }
+}

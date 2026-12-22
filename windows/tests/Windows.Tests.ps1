@@ -13,6 +13,7 @@ $suiteFiles = @(
     "Windows.Common.Tests.ps1",
     "Windows.DNS.Tests.ps1",
     "Windows.AgentService.Tests.ps1",
+    "Windows.DnsEngineSwitch.Tests.ps1",
     "Windows.Network.Tests.ps1",
     "Windows.Firewall.Tests.ps1",
     "Windows.AppControl.Tests.ps1",

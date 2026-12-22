@@ -128,6 +128,23 @@ function Read-OpenPathStaleFailsafeState {
     return $state
 }
 
+function Get-OpenPathStaleFailsafeControlDomains {
+    # the only domains a stale-whitelist fail-safe leaves open: the hosts of the configured whitelist and API URLs.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config
+    )
+
+    $domains = @()
+    foreach ($name in 'whitelistUrl', 'apiUrl') {
+        if ($null -eq $Config -or -not $Config.PSObject.Properties[$name]) { continue }
+        $hostName = Get-HostFromUrl -Url $Config.$name
+        if ($hostName) { $domains += $hostName }
+    }
+    return @($domains | Sort-Object -Unique)
+}
+
 function Get-OpenPathFailureModeSetting {
     # normalizes the configured failureMode; only a case-insensitive open selects the escape hatch.
     [CmdletBinding()]

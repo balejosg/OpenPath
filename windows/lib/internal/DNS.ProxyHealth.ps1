@@ -397,21 +397,30 @@ function Invoke-OpenPathDnsProxyRepair {
             return $result
         }
         if ($engine.ActiveEngine -eq 'openpathd') {
-            # Acrylic is never reinstalled because openpathd failed.
-            if ($FailureClass -eq 'dns_proxy_missing') {
-                $result.Detail = 'No repair is available for a missing openpathd service'
-                return $result
+            # A missing openpathd has nothing to restart.
+            if ($FailureClass -ne 'dns_proxy_missing') {
+                $result.Attempted = $true
+                $restarted = [bool](Restart-OpenPathDnsEngine)
+                $autoStart = [bool](Set-OpenPathDnsEngineAutoStart)
+                $result.Repaired = [bool]($restarted -and $autoStart)
+                if ($result.Repaired) { return $result }
+                if ($restarted) {
+                    $result.Detail = 'openpathd service auto-start could not be set'
+                    return $result
+                }
+                # A rejected or unconfirmed policy also fails the restart: only a
+                # service that does not run or answer is a reason to change engine.
+                $service = Get-Service -Name $script:OpenPathAgentServiceName -ErrorAction SilentlyContinue
+                if ($service -and [string]$service.Status -eq 'Running' -and (Test-OpenPathDnsControlQuery)) {
+                    $result.Detail = 'openpathd service did not recover'
+                    return $result
+                }
             }
+            $fallback = Invoke-OpenPathDnsEngineFallback -Reason $FailureClass -Config $Config -OpenPathRoot $OpenPathRoot
             $result.Attempted = $true
-            $restarted = [bool](Restart-OpenPathDnsEngine)
-            $autoStart = [bool](Set-OpenPathDnsEngineAutoStart)
-            $result.Repaired = [bool]($restarted -and $autoStart)
-            if (-not $restarted) {
-                $result.Detail = 'openpathd service did not recover'
-            }
-            elseif (-not $autoStart) {
-                $result.Detail = 'openpathd service auto-start could not be set'
-            }
+            # Unchanged: openpathd serves again, so there was nothing to change.
+            $result.Repaired = ($fallback.Status -in 'Switched', 'Unchanged')
+            $result.Detail = if ($result.Repaired) { $fallback.ReasonCode } else { "openpathd service did not recover: $($fallback.ReasonCode)" }
             return $result
         }
     }
