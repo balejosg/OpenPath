@@ -19,7 +19,7 @@ WebExtension for detecting blocked resources, showing operator-facing diagnostic
 - host permissions: `<all_urls>`
 - optional native host: unified Rust `openpath-native-host` (Linux/Windows); `native/` holds the manifest template and installers
 
-Use `manifest.json` and the build scripts as source of truth instead of older assumptions about MV2 or removed content-script layouts.
+Use `manifest.json` and the build scripts as source of truth.
 
 ## Conventions
 
@@ -33,7 +33,7 @@ Use `manifest.json` and the build scripts as source of truth instead of older as
 
 ```bash
 npm test
-npx tsx --test tests/background.test.ts
+npx tsx --test tests/background-listeners.test.ts
 ```
 
 ## Build And Release
@@ -47,6 +47,6 @@ npm run sign:firefox-release --workspace=@openpath/firefox-extension
 
 ## Anti-Patterns
 
-- reintroducing deep assumptions about MV2-only behavior
+- relying on MV2-only behavior; the manifest is version 3
 - changing extension IDs, native-host names, or artifact contracts without updating tests and release docs
 - storing sensitive data in sync storage or remote telemetry paths

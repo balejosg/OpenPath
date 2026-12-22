@@ -177,11 +177,9 @@ GRAPHIFY_OUT=../graphify-out graphify update OpenPath
 
 ### God Nodes (highest cross-community coupling -- change with care)
 
-`parseTRPC()` and `bearerAuth()` (`api/src/`), `db` (`api/src/db/`), `useT()` (`react-spa/src/`), `Write-OpenPathLog()` (`windows/lib/internal/Common.System.ps1`), `StudentPolicyDriver` and `ScheduleWithPermissions` (`windows/`). Current edge counts are in `GRAPH_REPORT.md`.
+`parseTRPC()` and `bearerAuth()` (test helpers in `api/tests/runtime/trpc.ts`), `db` (`api/src/db/`), `useT()` (`react-spa/src/`), `Write-OpenPathLog()` (`windows/lib/internal/Common.System.ps1`), `StudentPolicyDriver` (`tests/selenium/student-policy-driver.ts`), `ScheduleWithPermissions` (`api/src/services/schedule-service-shared.ts` and `react-spa/src/types.ts`). Current edge counts are in `GRAPH_REPORT.md`.
 
 ### Known Import Cycles
-
-No known import cycles remain. The three `import type` cycles in `react-spa/src/` (`groupsViewModel*`, `useGroupedRules*`, and `HierarchicalRulesTable`/`HierarchicalGroupRow`) were resolved by moving shared types to dedicated modules.
 
 `import-x/no-cycle` is enabled at error level for `react-spa/src` and `firefox-extension/src` in `eslint.config.js`. The rule skips `import type`; any new runtime (non-type) import that closes a cycle fails `npm run lint`.
 

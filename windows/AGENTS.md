@@ -63,9 +63,11 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AgentReleaseSignature.ps1`: signed canary agent release verification (leaf helper, no module state).
 - `internal/AgentService.Build.ps1`: the switch between the Acrylic and `openpathd` DNS engines (ensure, recovery, fallback) and the trust checks for the staged binary and its scripts.
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
+- `internal/AppControl.Catalog.Generated.ps1`: generated catalog data; do not edit by hand, run `npm run contract:constants`.
 - `internal/AppControl.Catalog.ps1`: AppControl catalog normalization, never-approvable filtering, and classroom list hash.
 - `internal/AppControl.Channel.ps1`: AppControl delivery channel selection (GroupPolicy, Mdm or None) and MDM switch parsing.
 - `internal/AppControl.ClassroomState.ps1`: classroom free/class state file and desired-state resolution.
+- `internal/AppControl.Grace.ps1`: per-process grace ledger, per-student status files, and PID-verified forced close.
 - `internal/AppControl.MdmChannel.ps1`: local MDM WMI bridge (AppLocker Exe/Script/Appx instances) and the one-use SYSTEM executor helper.
 - `internal/AppControl.Posture.ps1`: AppControl posture: intent, observation, verdict, and profile match; leaf helper, never writes.
 - `internal/CapabilityStorage.ps1`
@@ -95,7 +97,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/Common.Whitelist.ps1`
 - `internal/DNS.Acrylic.Config.ps1`
 - `internal/DNS.Acrylic.Install.ps1`
-- `internal/DNS.Acrylic.Restart.ps1`: Phase 8f Acrylic restart entry point (logging, change detection, restart lock).
+- `internal/DNS.Acrylic.Restart.ps1`: Acrylic restart entry point (logging, change detection, restart lock).
 - `internal/DNS.Acrylic.Service.ps1`
 - `internal/DNS.AdapterSnapshot.ps1`: single owner of adapter DNS snapshot and restore logic.
 - `internal/DNS.AgentService.ps1`: active DNS engine record, `openpathd` client and engine-neutral DNS operations.
@@ -139,6 +141,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/SessionProcess.ps1`: runs one executable from SYSTEM as the user of an interactive session, or shows that user a message (C# compiled on first use).
 - `internal/Sse.Coalescer.ps1`: SSE update coalescer mirroring `linux/lib/sse-update-coalescer.sh`.
 - `internal/TaskRunner.ps1`
+- `internal/Tray.Build.ps1`: tray executable build and lifecycle; optional for enforcement.
 - `internal/Update.Script.Apply.ps1`
 - `internal/Update.Script.Config.ps1`
 - `internal/Update.Script.Rollback.ps1`
@@ -151,12 +154,12 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 
 Run from the OpenPath repo root; each command exists in `OpenPath/package.json` or the referenced script.
 
-- `npm run check:ps-culture` -- after editing any `.ps1`/`.psm1`; flags unsafe `[DateTime]::Parse` calls (trap (g)).
+- `npm run check:ps-culture` -- after editing any `.ps1`/`.psm1`; flags unsafe `[DateTime]::Parse` calls, which swap day and month on `d/M` locales.
 - `npm run windows:recovery-core:check` -- after editing `windows/lib/internal/EndpointLocks.ps1`, `windows/lib/internal/AgentUpdate.Transaction.ps1`, or the embedded copy in `windows/scripts/Recover-OpenPathAgentUpdate.ps1`; run `npm run windows:recovery-core` to resync.
 - `npm run contract:constants:check` -- after editing `shared/contracts/whitelist-format.contract.json` or the generated constants (`shared/src/contract-constants.ts`, `linux/lib/common-contract-constants.sh`); run `npm run contract:constants` to resync.
 - `pwsh -NoProfile -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root .` -- after editing Windows PowerShell sources; parses under PowerShell 7 without executing them. On Windows also run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/test-windows-powershell-syntax.ps1 -Root .` for PowerShell 5.1 compatibility (Windows CI runs both).
 - `pwsh -NoProfile -Command "Invoke-Pester -Path windows/tests/Windows.<Suite>.Tests.ps1"` -- validate each changed Pester test file in its own isolated process, one file at a time and never in parallel. Do not treat a single-process full-suite run on Linux as authoritative: earlier files leak Windows-only globals and named mutexes collide across parallel files. CI runs the six isolated shards on Windows via `run-windows-pester-isolated.ps1`.
-- `npm run diagnostics:windows:direct -- --dirty` -- Windows-targeted endpoint, browser-policy, or runtime hypotheses; requires the self-hosted Windows runner and is remote/slow (10+ min). `--dirty` ships the uncommitted tree and is not evidence for a commit (trap (c)).
+- `npm run diagnostics:windows:direct -- --source-mode local-overlay --dirty` -- Windows-targeted endpoint, browser-policy, or runtime hypotheses; requires the self-hosted Windows runner and is remote/slow (10+ min). `--dirty` ships the uncommitted tree and is not evidence for a commit.
 
 ## Conventions
 
@@ -171,7 +174,7 @@ Run from the OpenPath repo root; each command exists in `OpenPath/package.json` 
 
 ```powershell
 .\scripts\Pre-Install-Validation.ps1
-Invoke-Pester -Path tests\
+Invoke-Pester -Path tests\Windows.<Suite>.Tests.ps1   # one file per process
 ```
 
 Use targeted browser and rollout tests under `windows/tests/` when touching Firefox/Chromium policy paths, scheduled tasks, or enrollment/self-update behavior.
