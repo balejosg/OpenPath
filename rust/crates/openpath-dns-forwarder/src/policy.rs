@@ -175,6 +175,8 @@ pub struct DnsPolicySnapshot {
     marker_upstreams: Vec<SocketAddr>,
     open_upstreams: Vec<SocketAddr>,
     blocked: FxHashSet<String>,
+    /// `x` of every `*.x` rule: its subdomains are blocked, `x` is not.
+    blocked_below: FxHashSet<String>,
     essential: FxHashSet<String>,
     whitelisted: FxHashSet<String>,
     runtime_exact: FxHashSet<String>,
@@ -286,6 +288,9 @@ impl DnsPolicySnapshot {
         let essential: FxHashSet<String> = protected_hosts_for(true, &control_domain_values)
             .into_iter()
             .collect();
+        let blocked_below = normalized_set(&config.blocked_subdomains, |rule| {
+            normalize_runtime_host(rule.trim().strip_prefix("*.")?)
+        });
         let blocked = normalized_set(&config.blocked_subdomains, normalize_runtime_host)
             .into_iter()
             .filter(|domain| !essential.contains(domain))
@@ -346,6 +351,7 @@ impl DnsPolicySnapshot {
             marker_upstreams,
             open_upstreams,
             blocked,
+            blocked_below,
             essential,
             whitelisted,
             runtime_exact,
@@ -388,8 +394,25 @@ impl DnsPolicySnapshot {
         }
     }
 
+    /// The closest rule decides, so that a block never cuts an essential or a
+    /// control host below it: without them the machine cannot get the next list.
     fn is_blocked(&self, qname: &str) -> bool {
-        domain_in_set(qname, &self.blocked)
+        let mut candidate = qname;
+        loop {
+            if self.blocked.contains(candidate) {
+                return true;
+            }
+            if self.essential.contains(candidate) {
+                return false;
+            }
+            let Some((_, parent)) = candidate.split_once('.') else {
+                return false;
+            };
+            if self.blocked_below.contains(parent) {
+                return true;
+            }
+            candidate = parent;
+        }
     }
 
     fn sslip_decision(qtype: u16, ip: Ipv4Addr) -> Decision {
@@ -526,6 +549,62 @@ mod tests {
             DnsPolicySnapshot::from_config(&cfg).mode(),
             PolicyMode::FailOpen
         );
+    }
+
+    #[test]
+    fn a_wildcard_block_covers_the_subdomains_and_not_the_domain() {
+        let mut cfg = config();
+        cfg.whitelisted_domains = vec!["example.test".to_string()];
+        cfg.runtime_dependencies = vec!["cdn.ads.example.test".to_string()];
+        cfg.blocked_subdomains = vec!["*.ads.example.test".to_string()];
+        let snapshot = DnsPolicySnapshot::from_config(&cfg);
+        for name in [
+            "x.ads.example.test",
+            "y.x.ads.example.test",
+            "cdn.ads.example.test",
+        ] {
+            assert_eq!(snapshot.decide(name, TYPE_A), Decision::NxDomain, "{name}");
+        }
+        for name in ["ads.example.test", "www.example.test", "xads.example.test"] {
+            assert_eq!(
+                snapshot.decide(name, TYPE_A),
+                Decision::Forward(UpstreamGroup::Primary),
+                "{name}"
+            );
+        }
+
+        cfg.stale_failsafe_active = true;
+        cfg.control_domains = vec!["example.test".to_string()];
+        assert_eq!(
+            DnsPolicySnapshot::from_config(&cfg).decide("x.ads.example.test", TYPE_A),
+            Decision::NxDomain
+        );
+    }
+
+    #[test]
+    fn no_block_cuts_a_control_host_below_it() {
+        // Without its control host the machine could never download the fix.
+        for rule in ["school.test", "*.school.test"] {
+            let mut cfg = config();
+            cfg.control_domains = vec!["api.school.test".to_string()];
+            cfg.whitelisted_domains = vec!["school.test".to_string()];
+            cfg.blocked_subdomains = vec![rule.to_string(), "bad.api.school.test".to_string()];
+            for stale in [false, true] {
+                cfg.stale_failsafe_active = stale;
+                let snapshot = DnsPolicySnapshot::from_config(&cfg);
+                for (name, expected) in [
+                    ("api.school.test", Decision::Forward(UpstreamGroup::Primary)),
+                    ("bad.api.school.test", Decision::NxDomain),
+                    ("other.school.test", Decision::NxDomain),
+                ] {
+                    assert_eq!(
+                        snapshot.decide(name, TYPE_A),
+                        expected,
+                        "{rule} {name} stale={stale}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
