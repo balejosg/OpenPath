@@ -497,6 +497,9 @@ Changes behind the deltas:
 dependencies` measured `0.05`-`2.5 s`.
   Every other Windows job that can land on `win11-pro-full` preserves the
   same two trees.
+- The Windows Pester entry points import Pester `5.x` only: `win11-pro-full`
+  also has `6.2.0` installed for `SYSTEM`, where the parameter-filtered mocks
+  of `Windows.AppControl.Tests.ps1` fail.
 - `windows/Uninstall-OpenPath.ps1` removes the Acrylic service with
   `sc.exe delete` (1060/1072 tolerated) after a 5 s stop bound instead of
   waiting `WaitForExit(120000)` on the blocking `AcrylicService.exe

@@ -30,14 +30,17 @@ if ($resultsDirectory -and -not (Test-Path $resultsDirectory)) {
     New-Item -ItemType Directory -Path $resultsDirectory -Force | Out-Null
 }
 
+# Pester 6 breaks the suite's parameter-filtered mocks, and a runner may have it installed.
 $minimumPesterVersion = [version]'5.0.0'
+$maximumPesterVersion = [version]'5.99.99'
 $availablePester = Get-Module -ListAvailable -Name Pester |
+    Where-Object { $_.Version -le $maximumPesterVersion } |
     Sort-Object Version -Descending |
     Select-Object -First 1
 if ($null -eq $availablePester -or $availablePester.Version -lt $minimumPesterVersion) {
-    Install-Module -Name Pester -MinimumVersion $minimumPesterVersion.ToString() -Force -Scope CurrentUser -SkipPublisherCheck
+    Install-Module -Name Pester -MinimumVersion $minimumPesterVersion.ToString() -MaximumVersion $maximumPesterVersion.ToString() -Force -Scope CurrentUser -SkipPublisherCheck
 }
-Import-Module Pester -MinimumVersion $minimumPesterVersion -ErrorAction Stop
+Import-Module Pester -MinimumVersion $minimumPesterVersion -MaximumVersion $maximumPesterVersion -ErrorAction Stop
 
 $config = New-PesterConfiguration
 $config.Run.Path = @((Join-Path $repoRoot 'tests' 'e2e' 'Windows-ContractScenarios.Tests.ps1'))

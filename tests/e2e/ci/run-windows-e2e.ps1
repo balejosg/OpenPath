@@ -43,10 +43,15 @@ function Get-OpenPathUninstallArgs {
 function Ensure-Pester {
     Write-Step "Installing/Importing Pester..."
     try {
-        if (-not (Get-Module -ListAvailable -Name Pester)) {
-            Install-Module -Name Pester -Force -SkipPublisherCheck -ErrorAction Stop
+        # Pester 6 breaks the suite's parameter-filtered mocks, and a runner may have it installed.
+        $minimumPesterVersion = [version]'5.0.0'
+        $maximumPesterVersion = [version]'5.99.99'
+        $availablePester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge $minimumPesterVersion -and $_.Version -le $maximumPesterVersion }
+        if (-not $availablePester) {
+            Install-Module -Name Pester -MinimumVersion $minimumPesterVersion.ToString() -MaximumVersion $maximumPesterVersion.ToString() -Force -SkipPublisherCheck -ErrorAction Stop
         }
-        Import-Module Pester -PassThru -ErrorAction Stop | Out-Null
+        Import-Module Pester -MinimumVersion $minimumPesterVersion -MaximumVersion $maximumPesterVersion -PassThru -ErrorAction Stop | Out-Null
         Write-Host "OK: Pester ready"
     }
     catch {

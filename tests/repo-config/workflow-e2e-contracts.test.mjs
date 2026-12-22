@@ -17,6 +17,7 @@ import {
   readWorkflow,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
+import { readText } from './support.mjs';
 
 test('Windows browser-boundary probes run under Windows PowerShell', () => {
   for (const relativePath of [
@@ -758,5 +759,21 @@ test('every Windows job that can land on win11-pro-full keeps the dependency cac
       /git reset --hard HEAD[\s\S]*git clean -fdx -e node_modules -e tests\/selenium\/node_modules/,
       `${file}:${jobId} must reset the worktree right after checkout`
     );
+  }
+});
+
+test('Windows Pester entry points stay on Pester 5 even when a runner also has a newer major', () => {
+  for (const script of [
+    'run-windows-pester-isolated.ps1',
+    'run-windows-e2e.ps1',
+    'run-windows-contract-scenarios.ps1',
+  ]) {
+    const source = readText(`tests/e2e/ci/${script}`);
+    const imports = source.match(/^.*Import-Module (?:-Name )?Pester\b.*$/gmu) ?? [];
+    assert.ok(imports.length > 0, `${script} should import Pester explicitly`);
+    for (const line of imports) {
+      assert.match(line, /-MaximumVersion/u, `${script} must not import Pester 6`);
+    }
+    assert.match(source, /\[version\]'5\.99\.99'/u, `${script} should cap Pester below 6`);
   }
 });
