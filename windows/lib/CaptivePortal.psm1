@@ -29,6 +29,14 @@ $script:CaptivePortalLimitedModeDnsDelayMilliseconds = 500
 $script:CaptivePortalLimitedModeDnsAttemptTimeoutSeconds = 1
 $script:CaptivePortalBootstrapMaxIterations = 3
 
+function Get-OpenPathCaptivePortalDnsEngine {
+    # DNS.psm1 is not loaded by every host of this module; without it the engine is Acrylic.
+    if (Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue) {
+        return (Get-OpenPathDnsEngineState -OpenPathRoot $script:OpenPathRoot)
+    }
+    return [PSCustomObject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' }
+}
+
 function Test-OpenPathCaptivePortalModeActive {
     <#
     .SYNOPSIS
@@ -59,6 +67,11 @@ function Test-OpenPathCaptivePortalModeActive {
 
     if (Test-OpenPathCaptivePortalMarkerExpired -Marker $marker) {
         if ($SkipExpiredRestore) { return $true }
+        # Mid switch nothing may move; the marker stays for the next cycle.
+        if ((Get-OpenPathCaptivePortalDnsEngine).Phase -eq 'switching') {
+            Write-OpenPathLog 'Watchdog: expired captive portal marker left for the next cycle (reason=engine-switching)' -Level WARN
+            return $true
+        }
         $markerMode = Get-OpenPathCaptivePortalMarkerMode -Marker $marker
         $markerModeLabel = if ($markerMode) { $markerMode } else { 'unknown' }
         if ($markerMode -eq 'passthrough') {
@@ -337,7 +350,8 @@ function Set-OpenPathCaptivePortalMarker {
             updatedAt = (Get-Date).ToString('o')
         } | ConvertTo-Json -Depth 8
 
-        $payload | Set-Content -Path $script:CaptivePortalStatePath -Encoding UTF8 -Force
+        # openpathd takes its policy from this file: a torn write must not be possible.
+        Write-OpenPathAtomicTextFile -Path $script:CaptivePortalStatePath -Content $payload
         return $true
     }
     catch {
@@ -509,6 +523,33 @@ function Test-OpenPathCaptivePortalAdaptersUseLocalDns {
     return $true
 }
 
+function Test-OpenPathCaptivePortalAgentServiceNormalState {
+    # True when a live openpathd has taken the current marker file and serves the
+    # normal policy from the configured upstreams.
+    try {
+        $confirmation = Wait-OpenPathAgentServicePolicy -InputName 'captive-portal-active.json' -TimeoutMs 500 -OpenPathRoot $script:OpenPathRoot
+        if (-not [bool]$confirmation.Confirmed) { return $false }
+        $service = Get-OpenPathAgentServiceState -OpenPathRoot $script:OpenPathRoot
+        if (-not $service) { return $false }
+
+        # A stale fail-safe machine is not Protected, and must still be able to leave the portal.
+        $policyMode = [string]$service.policyMode
+        $staleStatePath = Join-Path $script:OpenPathRoot 'data\stale-failsafe-state.json'
+        if ($policyMode -ne 'Protected' -and
+            -not ($policyMode -eq 'StaleFailsafe' -and (Test-Path -LiteralPath $staleStatePath))) {
+            return $false
+        }
+
+        $served = @($service.upstreams | ForEach-Object { ([string]$_) -replace ':\d+$', '' })
+        $dnsSettings = Get-OpenPathDnsSettings
+        return (($served -contains [string]$dnsSettings.PrimaryDNS) -and ($served -contains [string]$dnsSettings.SecondaryDNS))
+    }
+    catch {
+        Write-OpenPathLog "Watchdog: could not read the openpathd policy after captive portal mode: $_" -Level WARN
+        return $false
+    }
+}
+
 function Test-OpenPathCaptivePortalAcrylicNormalState {
     <#
     .SYNOPSIS
@@ -523,6 +564,10 @@ function Test-OpenPathCaptivePortalAcrylicNormalState {
     #>
     [CmdletBinding()]
     param()
+
+    if ((Get-OpenPathCaptivePortalDnsEngine).ActiveEngine -eq 'openpathd') {
+        return (Test-OpenPathCaptivePortalAgentServiceNormalState)
+    }
 
     $acrylicPath = $null
     if (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue) {
@@ -941,6 +986,42 @@ function Enable-OpenPathCaptivePortalPassthroughMode {
     return $true
 }
 
+function Test-OpenPathCaptivePortalAgentServiceEntry {
+    # openpathd serves what the marker says, so the marker goes first (not ready)
+    # and the answers it produces are verified afterwards.
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Marker,
+        [string[]]$RecoveryHosts = @()
+    )
+
+    try {
+        if (-not (Set-OpenPathCaptivePortalMarker @Marker -LimitedModeReady $false)) { return $false }
+        if (Get-Command -Name 'Set-LocalDNS' -ErrorAction SilentlyContinue) {
+            Set-LocalDNS | Out-Null
+        }
+
+        $reload = Invoke-OpenPathAgentServicePolicyReload -InputName 'captive-portal-active.json' `
+            -TimeoutMs ($script:CaptivePortalLimitedModeServiceRestartTimeoutSeconds * 1000) -OpenPathRoot $script:OpenPathRoot
+        if (-not [bool]$reload.Confirmed) { return $false }
+        $service = Get-OpenPathAgentServiceState -OpenPathRoot $script:OpenPathRoot
+        if (-not $service -or [string]$service.policyMode -ne 'CaptivePortalLimited') { return $false }
+
+        foreach ($recoveryHost in $RecoveryHosts) {
+            if (-not (Test-OpenPathLimitedCaptivePortalDnsResolution -Domain $recoveryHost `
+                    -DnsMaxAttempts $script:CaptivePortalLimitedModeDnsMaxAttempts `
+                    -DnsDelayMilliseconds $script:CaptivePortalLimitedModeDnsDelayMilliseconds `
+                    -DnsAttemptTimeoutSeconds $script:CaptivePortalLimitedModeDnsAttemptTimeoutSeconds)) {
+                return $false
+            }
+        }
+        return [bool](Test-OpenPathCaptivePortalAdaptersUseLocalDns)
+    }
+    catch {
+        Write-OpenPathLog "Watchdog: captive portal limited mode could not be applied to openpathd: $_" -Level WARN
+        return $false
+    }
+}
+
 function Enable-OpenPathCaptivePortalLimitedMode {
     <#
     .SYNOPSIS
@@ -953,7 +1034,8 @@ function Enable-OpenPathCaptivePortalLimitedMode {
         and adjusts AcrylicConfiguration.ini upstream/affinity settings, then restarts
         the Acrylic service. Verifies DNS resolution for every recovery host before
         committing the marker; fails closed via Restore-OpenPathLimitedCaptivePortalAttempt
-        on any failure. Adds a Windows Firewall allow rule for the upstream DNS IP via
+        on any failure. With openpathd active no Acrylic file is involved: the marker is
+        written first, and the service's answers to it are verified. Adds a Windows Firewall allow rule for the upstream DNS IP via
         Add-OpenPathCaptivePortalUpstreamFirewallAllow.
     .PARAMETER State
         State label to record in the marker.
@@ -1028,9 +1110,6 @@ function Enable-OpenPathCaptivePortalLimitedMode {
         catch { Write-OpenPathLog "Watchdog: captive portal upstream firewall allow failed: $_" -Level WARN }
     }
 
-    $acrylicPath = Get-AcrylicPath
-    if (-not $acrylicPath) { return $false }
-    $hostsPath = Join-Path $acrylicPath 'AcrylicHosts.txt'
     $allBootstrapHosts = [System.Collections.Generic.List[string]]::new()
     foreach ($hostName in @($baseRecoveryHosts)) {
         if ($hostName -and -not $allBootstrapHosts.Contains($hostName)) { $allBootstrapHosts.Add($hostName) }
@@ -1039,87 +1118,94 @@ function Enable-OpenPathCaptivePortalLimitedMode {
     $allResourceHosts = [System.Collections.Generic.List[string]]::new()
     $observedRuntimeHosts = @()
     $renderedHosts = @($baseRecoveryHosts)
-    $definition = New-OpenPathLimitedCaptivePortalHostsDefinition -PortalRecoveryDomains $renderedHosts -UpstreamDns ([string]$upstream.Address)
-    $content = ConvertTo-AcrylicHostsContent -Definition $definition
-    $limitedAcrylicUpdated = [bool](Invoke-OpenPathCaptivePortalAcrylicPolicyTransaction -State limitedRecovery -Action {
-        Write-AcrylicHostsFile -Path $hostsPath -Content $content
-        return (Set-OpenPathLimitedCaptivePortalAcrylicConfiguration -UpstreamDns ([string]$upstream.Address) -PortalRecoveryDomains $renderedHosts -SkipPolicyStateLock)
-    } -Rollback {
-        Restore-OpenPathLimitedCaptivePortalAttempt
-    })
-    if (-not $limitedAcrylicUpdated) {
-        Restore-OpenPathLimitedCaptivePortalAttempt
-        return $false
+    $openPathAgent = (Get-OpenPathCaptivePortalDnsEngine).ActiveEngine -eq 'openpathd'
+    $markerArguments = @{
+        AllowedHosts = @($renderedHosts)
+        ConfiguredCaptivePortalDomains = @($configuredCaptivePortalDomains)
+        UpstreamDns = [string]$upstream.Address
+        UpstreamDnsSource = [string]$upstream.Source
+        UpstreamUsableForLimited = [bool]$upstream.UsableForLimited
+        UpstreamVerified = [bool]$upstream.Verified
     }
 
-    if (Get-Command -Name 'Set-LocalDNS' -ErrorAction SilentlyContinue) {
-        Set-LocalDNS | Out-Null
+    if ($openPathAgent) {
+        $verified = Test-OpenPathCaptivePortalAgentServiceEntry -Marker ($markerArguments + @{ State = $State; Mode = 'limited'; TtlSeconds = $limitedModeTtlSeconds }) -RecoveryHosts @($renderedHosts)
     }
-    if (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
-        $restartSucceeded = Restart-AcrylicService -TimeoutSeconds $script:CaptivePortalLimitedModeServiceRestartTimeoutSeconds -SkipBatchFallback
-        if (-not ([bool]$restartSucceeded)) {
-            Write-OpenPathLog 'Watchdog: captive portal limited mode failed because Acrylic service restart did not complete within the native host budget' -Level WARN
+    else {
+        $acrylicPath = Get-AcrylicPath
+        if (-not $acrylicPath) { return $false }
+        $hostsPath = Join-Path $acrylicPath 'AcrylicHosts.txt'
+        $definition = New-OpenPathLimitedCaptivePortalHostsDefinition -PortalRecoveryDomains $renderedHosts -UpstreamDns ([string]$upstream.Address)
+        $content = ConvertTo-AcrylicHostsContent -Definition $definition
+        $limitedAcrylicUpdated = [bool](Invoke-OpenPathCaptivePortalAcrylicPolicyTransaction -State limitedRecovery -Action {
+            Write-AcrylicHostsFile -Path $hostsPath -Content $content
+            return (Set-OpenPathLimitedCaptivePortalAcrylicConfiguration -UpstreamDns ([string]$upstream.Address) -PortalRecoveryDomains $renderedHosts -SkipPolicyStateLock)
+        } -Rollback {
+            Restore-OpenPathLimitedCaptivePortalAttempt
+        })
+        if (-not $limitedAcrylicUpdated) {
             Restore-OpenPathLimitedCaptivePortalAttempt
             return $false
         }
-    }
 
-    if (-not (Test-OpenPathLimitedCaptivePortalProtection -PortalRecoveryDomains $renderedHosts -DnsMaxAttempts $script:CaptivePortalLimitedModeDnsMaxAttempts -DnsDelayMilliseconds $script:CaptivePortalLimitedModeDnsDelayMilliseconds -DnsAttemptTimeoutSeconds $script:CaptivePortalLimitedModeDnsAttemptTimeoutSeconds)) {
-        # Fail closed: a failed limited-mode verification must never trade
-        # enforcement for connectivity. Return to the protected posture and leave
-        # a short-lived not-ready marker so the next watchdog cycle retries
-        # limited entry (keepLimited reuses the marker's allowedHosts). The
-        # portal stays unreachable for one cycle instead of the whole machine
-        # opening up, which is what the old bounded-passthrough downgrade did.
-        Write-OpenPathLog 'Watchdog: captive portal limited mode verification failed; staying protected and retrying next cycle' -Level WARN
-        Restore-OpenPathLimitedCaptivePortalAttempt
-        Set-OpenPathCaptivePortalMarker -State $State -Mode limited `
-            -AllowedHosts @($renderedHosts) `
-            -ConfiguredCaptivePortalDomains @($configuredCaptivePortalDomains) `
-            -LimitedModeReady $false `
-            -UpstreamDns ([string]$upstream.Address) `
-            -UpstreamDnsSource ([string]$upstream.Source) `
-            -UpstreamUsableForLimited ([bool]$upstream.UsableForLimited) `
-            -UpstreamVerified ([bool]$upstream.Verified) `
-            -TtlSeconds 60 | Out-Null
-        return $false
-    }
-
-    $allowedMarkerHosts = @($renderedHosts)
-    $configuredCaptivePortalDomainsApplied = $true
-    foreach ($configuredDomain in @($configuredCaptivePortalDomains)) {
-        if ($allowedMarkerHosts -notcontains $configuredDomain) {
-            $configuredCaptivePortalDomainsApplied = $false
-            break
+        if (Get-Command -Name 'Set-LocalDNS' -ErrorAction SilentlyContinue) {
+            Set-LocalDNS | Out-Null
         }
-    }
-    $declaredRecoveryHostsApplied = ($baseRecoveryHosts.Count -gt 0)
-    foreach ($hostName in @($baseRecoveryHosts)) {
-        if ($allowedMarkerHosts -notcontains $hostName) {
-            $declaredRecoveryHostsApplied = $false
-            break
+        if (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
+            $restartSucceeded = Restart-AcrylicService -TimeoutSeconds $script:CaptivePortalLimitedModeServiceRestartTimeoutSeconds -SkipBatchFallback
+            if (-not ([bool]$restartSucceeded)) {
+                Write-OpenPathLog 'Watchdog: captive portal limited mode failed because Acrylic service restart did not complete within the native host budget' -Level WARN
+                Restore-OpenPathLimitedCaptivePortalAttempt
+                return $false
+            }
         }
-    }
-    $limitedModeReady = ($declaredRecoveryHostsApplied -and $configuredCaptivePortalDomainsApplied)
 
-    Set-OpenPathCaptivePortalMarker -State $State -Mode limited `
-        -AllowedHosts $allowedMarkerHosts `
-        -ConfiguredCaptivePortalDomains @($configuredCaptivePortalDomains) `
-        -ConfiguredCaptivePortalDomainsApplied $configuredCaptivePortalDomainsApplied `
-        -BootstrapHosts @($allBootstrapHosts) `
-        -RedirectHosts @($allRedirectHosts) `
-        -ResourceHosts @($allResourceHosts) `
-        -ObservedRuntimeHosts @($observedRuntimeHosts) `
-        -PendingRuntimeHosts @() `
-        -DiscoveryTruncated $false `
-        -FallbackMode 'none' `
-        -LimitedModeReady $limitedModeReady `
-        -UpstreamDns ([string]$upstream.Address) `
-        -UpstreamDnsSource ([string]$upstream.Source) `
-        -UpstreamUsableForLimited ([bool]$upstream.UsableForLimited) `
-        -UpstreamVerified ([bool]$upstream.Verified) `
-        -TtlSeconds $limitedModeTtlSeconds | Out-Null
-    return $true
+        $verified = Test-OpenPathLimitedCaptivePortalProtection -PortalRecoveryDomains $renderedHosts -DnsMaxAttempts $script:CaptivePortalLimitedModeDnsMaxAttempts -DnsDelayMilliseconds $script:CaptivePortalLimitedModeDnsDelayMilliseconds -DnsAttemptTimeoutSeconds $script:CaptivePortalLimitedModeDnsAttemptTimeoutSeconds
+    }
+
+    if ($verified) {
+        $allowedMarkerHosts = @($renderedHosts)
+        $configuredCaptivePortalDomainsApplied = $true
+        foreach ($configuredDomain in @($configuredCaptivePortalDomains)) {
+            if ($allowedMarkerHosts -notcontains $configuredDomain) {
+                $configuredCaptivePortalDomainsApplied = $false
+                break
+            }
+        }
+        $declaredRecoveryHostsApplied = ($baseRecoveryHosts.Count -gt 0)
+        foreach ($hostName in @($baseRecoveryHosts)) {
+            if ($allowedMarkerHosts -notcontains $hostName) {
+                $declaredRecoveryHostsApplied = $false
+                break
+            }
+        }
+        $limitedModeReady = ($declaredRecoveryHostsApplied -and $configuredCaptivePortalDomainsApplied)
+
+        $markerWritten = Set-OpenPathCaptivePortalMarker -State $State -Mode limited @markerArguments `
+            -ConfiguredCaptivePortalDomainsApplied $configuredCaptivePortalDomainsApplied `
+            -BootstrapHosts @($allBootstrapHosts) `
+            -RedirectHosts @($allRedirectHosts) `
+            -ResourceHosts @($allResourceHosts) `
+            -ObservedRuntimeHosts @($observedRuntimeHosts) `
+            -PendingRuntimeHosts @() `
+            -DiscoveryTruncated $false `
+            -FallbackMode 'none' `
+            -LimitedModeReady $limitedModeReady `
+            -TtlSeconds $limitedModeTtlSeconds
+        # With openpathd the marker is the policy, so an unwritten one is a failed entry.
+        if ($markerWritten -or -not $openPathAgent) { return $true }
+    }
+
+    # Fail closed: a failed limited-mode verification must never trade
+    # enforcement for connectivity. Return to the protected posture and leave
+    # a short-lived not-ready marker so the next watchdog cycle retries
+    # limited entry (keepLimited reuses the marker's allowedHosts). The
+    # portal stays unreachable for one cycle instead of the whole machine
+    # opening up, which is what the old bounded-passthrough downgrade did.
+    Write-OpenPathLog 'Watchdog: captive portal limited mode verification failed; staying protected and retrying next cycle' -Level WARN
+    Restore-OpenPathLimitedCaptivePortalAttempt
+    Set-OpenPathCaptivePortalMarker -State $State -Mode limited @markerArguments -LimitedModeReady $false -TtlSeconds 60 | Out-Null
+    return $false
 }
 
 function New-OpenPathLimitedCaptivePortalHostsDefinition {
@@ -1492,8 +1578,9 @@ function Test-OpenPathLimitedCaptivePortalProtection {
 function Restore-OpenPathCaptivePortalAcrylicHostState {
     <#
     .SYNOPSIS
-        Restores AcrylicHosts.txt to the normal protected-mode whitelist content.
+        Takes the active DNS engine out of the portal policy.
     .DESCRIPTION
+        With openpathd, removes the marker and confirms the service took it. With Acrylic:
         Reads the current whitelist from C:\OpenPath\data\whitelist.txt and calls
         Update-AcrylicHost inside an Acrylic policy transaction (state: restoredProtected).
         Logs a WARN entry and returns false on failure.
@@ -1502,6 +1589,13 @@ function Restore-OpenPathCaptivePortalAcrylicHostState {
     #>
     [CmdletBinding()]
     param()
+
+    # The marker is openpathd's policy, so the way back is to remove it first (the
+    # reverse of Acrylic's order) and see it taken. It is never written back.
+    if ((Get-OpenPathCaptivePortalDnsEngine).ActiveEngine -eq 'openpathd') {
+        if (-not (Clear-OpenPathCaptivePortalMarker)) { return $false }
+        return [bool](Invoke-OpenPathAgentServicePolicyReload -InputName 'captive-portal-active.json' -OpenPathRoot $script:OpenPathRoot).Confirmed
+    }
 
     try {
         return [bool](Invoke-OpenPathCaptivePortalAcrylicPolicyTransaction -State restoredProtected -Action {
@@ -2100,6 +2194,11 @@ function Enable-OpenPathCaptivePortalMode {
         return $false
     }
 
+    if ((Get-OpenPathCaptivePortalDnsEngine).Phase -eq 'switching') {
+        Write-OpenPathLog 'Watchdog: captive portal entry deferred to the next cycle (reason=engine-switching)' -Level WARN
+        return $false
+    }
+
     if ((Get-Command -Name 'Test-OpenPathCaptivePortalClassroomDisabled' -ErrorAction SilentlyContinue) -and
         (Test-OpenPathCaptivePortalClassroomDisabled)) {
         Write-OpenPathLog 'Watchdog: captive portal mode was not entered because the classroom is disabled' -Level WARN
@@ -2136,10 +2235,11 @@ function Disable-OpenPathCaptivePortalMode {
         Calls Restore-OpenPathCaptivePortalAcrylicHostState and Restore-OpenPathProtectedMode
         up to three times, then verifies local enforcement posture via
         Get-OpenPathCaptivePortalProtectedModeExitEvidence. Closes on localPostureRestored
-        (adapter loopback, normal Acrylic policy, sinkhole, firewall) only — never on
+        (adapter loopback, normal DNS engine policy, sinkhole, firewall) only - never on
         upstream DNS health, to avoid pinning the machine in portal mode when the
-        configured upstream is temporarily blocked. Deletes the portal marker file
-        (marker-clear helper) only after posture is confirmed. Supports
+        configured upstream is temporarily blocked. With Acrylic the portal marker file
+        is deleted (marker-clear helper) only after posture is confirmed; with openpathd
+        it is deleted first, because it is the policy being left. Supports
         -WhatIf via SupportsShouldProcess.
     .PARAMETER Config
         OpenPath config object used to determine firewall expectation; fetched automatically when null.
@@ -2163,6 +2263,13 @@ function Disable-OpenPathCaptivePortalMode {
     if (-not $PSCmdlet.ShouldProcess('OpenPath', 'Disable captive portal mode')) {
         return $false
     }
+
+    $engine = Get-OpenPathCaptivePortalDnsEngine
+    if ($engine.Phase -eq 'switching') {
+        Write-OpenPathLog 'Watchdog: captive portal exit deferred to the next cycle (reason=engine-switching)' -Level WARN
+        return $false
+    }
+    $openPathAgent = $engine.ActiveEngine -eq 'openpathd'
 
     if (Test-OpenPathCaptivePortalClassroomDisabled) {
         return (Close-OpenPathCaptivePortalForDisabledClassroom)
@@ -2200,19 +2307,35 @@ function Disable-OpenPathCaptivePortalMode {
         }
     }
 
+    $markerNote = 'keeping captive portal marker active'
     $maxRestoreAttempts = 3
     $restoreSucceeded = $false
     $restoreEvidence = $null
     for ($attempt = 1; $attempt -le $maxRestoreAttempts; $attempt++) {
+        # Each attempt waits for openpathd to start. One that did not is left to the
+        # engine repair: the caller holds the update cycle lock meanwhile.
+        if ($attempt -gt 1 -and $openPathAgent -and -not $markerPresentAtStart -and
+            -not (Get-OpenPathAgentServiceState -OpenPathRoot $script:OpenPathRoot)) {
+            Write-OpenPathLog "Watchdog: openpathd is not running; protected mode restore stops after attempt $($attempt - 1)" -Level WARN
+            break
+        }
         try {
-            if (-not (Restore-OpenPathCaptivePortalAcrylicHostState)) {
+            $hostStateRestored = [bool](Restore-OpenPathCaptivePortalAcrylicHostState)
+            if ($openPathAgent -and -not (Test-Path $script:CaptivePortalStatePath)) {
+                # The marker-absent path owns whatever fails from here on.
+                $markerPresentAtStart = $false
+                $markerNote = 'the captive portal marker is already removed'
+            }
+            # An unconfirmed openpathd still gets the protected-mode restore, which
+            # starts or restarts it; the evidence below decides.
+            if (-not $hostStateRestored -and -not $openPathAgent) {
                 Write-OpenPathLog "Watchdog: Acrylic host restore failed on attempt $attempt; keeping captive portal marker active" -Level WARN
                 continue
             }
 
             $restored = Restore-OpenPathProtectedMode -Config $Config -Transition ExitCaptivePortal -OpenPathRoot $script:OpenPathRoot
             if (-not $restored) {
-                Write-OpenPathLog "Watchdog: protected mode restore failed on attempt $attempt; keeping captive portal marker active" -Level WARN
+                Write-OpenPathLog "Watchdog: protected mode restore failed on attempt $attempt; $markerNote" -Level WARN
                 continue
             }
 
@@ -2228,10 +2351,10 @@ function Disable-OpenPathCaptivePortalMode {
                 break
             }
 
-            Write-OpenPathLog "Watchdog: protected mode verification failed on attempt $attempt; keeping captive portal marker active" -Level WARN
+            Write-OpenPathLog "Watchdog: protected mode verification failed on attempt $attempt; $markerNote" -Level WARN
         }
         catch {
-            Write-OpenPathLog "Watchdog: protected mode restore failed on attempt $attempt; keeping captive portal marker active: $_" -Level WARN
+            Write-OpenPathLog "Watchdog: protected mode restore failed on attempt $attempt; ${markerNote}: $_" -Level WARN
             $restoreSucceeded = $false
         }
     }

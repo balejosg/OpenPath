@@ -190,6 +190,38 @@ Describe "Services Module" {
             }
         }
 
+        # The watchdog and the native host both start the recovery task: a second
+        # start while one runs must not queue behind it or run next to it.
+        It "Never runs two captive portal recoveries at once" {
+            foreach ($name in 'New-ScheduledTaskPrincipal', 'New-ScheduledTaskTrigger', 'New-ScheduledTaskAction') {
+                if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "Function:global:$name" -Value { [PSCustomObject]@{} }
+                }
+            }
+            InModuleScope Services {
+                $script:registered = @{}
+                function New-ScheduledTaskPrincipal { param($UserId, $RunLevel) [PSCustomObject]@{} }
+                function New-ScheduledTaskTrigger { param([switch]$Once, $At) [PSCustomObject]@{} }
+                function New-ScheduledTaskSettingsSet {
+                    param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, [switch]$StartWhenAvailable,
+                        $RestartCount, $RestartInterval, $ExecutionTimeLimit, [string]$MultipleInstances)
+                    [PSCustomObject]@{ MultipleInstances = $MultipleInstances }
+                }
+                foreach ($builder in 'Update', 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'Watchdog', 'Startup', 'Sse', 'AgentUpdate', 'AppGrace') {
+                    Mock "New-OpenPath${builder}TaskDefinition" { [PSCustomObject]@{ TaskName = 'other' } }
+                }
+                Mock New-OpenPathTaskAction { [PSCustomObject]@{} }
+                Mock New-OpenPathTaskDefinition { [PSCustomObject]@{ TaskName = $TaskName; Settings = $Settings } }
+                Mock Register-OpenPathTaskDefinition { $script:registered[$Definition.TaskName] = $Definition }
+                Mock Grant-OpenPathTaskRunAccessToUsers { $true }
+                Mock Write-OpenPathLog { }
+
+                Register-OpenPathTask -OpenPathRoot 'C:\OpenPath' | Out-Null
+
+                $script:registered['OpenPath-CaptivePortalRecovery'].Settings.MultipleInstances | Should -Be 'IgnoreNew'
+            }
+        }
+
         # Register-OpenPathTask is always defined by Services.psm1, and -WhatIf short-circuits
         # via $PSCmdlet.ShouldProcess() before any privileged Task Scheduler cmdlet runs, so
         # neither a Test-FunctionExists nor a Test-IsAdmin gate is needed (verified: runs clean,

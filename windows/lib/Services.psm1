@@ -170,7 +170,8 @@ function Register-OpenPathTask {
         -StartWhenAvailable `
         -RestartCount 1 `
         -RestartInterval (New-TimeSpan -Minutes 1) `
-        -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 1) `
+        -MultipleInstances IgnoreNew
     $captivePortalRecoveryDefinition = New-OpenPathTaskDefinition `
         -TaskName $captivePortalRecoverySpec.Name `
         -Action $captivePortalRecoveryAction `
