@@ -522,11 +522,15 @@ function Test-OpenPathDnsEngineServing {
     $service = Get-OpenPathDnsEngineServiceObject -Engine $Engine
     if (-not $service -or [string]$service.Status -ne 'Running') { return 'service' }
     $processName = if ($Engine -eq 'openpathd') { 'openpathd' } else { 'AcrylicService' }
-    $listener = Get-OpenPathDnsListenerProxyState -Engine $Engine -ProcessName $processName -ServiceStatus 'Running'
-    if ($listener.State -ne 'listening') { return 'port53' }
-
-    for ($attempt = 1; -not (Invoke-OpenPathDnsQuery -Name 'openpath-control.local'); $attempt++) {
-        if ($attempt -ge 10) { return 'control-query' }
+    # A service may report Running before its resolver holds port 53.
+    $missing = 'port53'
+    for ($attempt = 1; ; $attempt++) {
+        $listener = Get-OpenPathDnsListenerProxyState -Engine $Engine -ProcessName $processName -ServiceStatus 'Running'
+        if ($listener.State -eq 'listening') {
+            if (Invoke-OpenPathDnsQuery -Name 'openpath-control.local') { break }
+            $missing = 'control-query'
+        }
+        if ($attempt -ge 10) { return $missing }
         Start-Sleep -Milliseconds 500
     }
     if ($Unlisted) {
@@ -536,18 +540,48 @@ function Test-OpenPathDnsEngineServing {
         if (-not $refused) { return 'unlisted' }
     }
     if ($Policy) {
-        if (-not (Send-OpenPathAgentServiceReload -TimeoutMs 2000)) { return 'reload' }
+        # The service also watches the files, and any local process can hold the pipe name.
+        if (-not (Send-OpenPathAgentServiceReload -TimeoutMs 2000)) {
+            Write-OpenPathLog 'The openpathd reload pipe is unreachable; waiting for the published policy' -Level WARN
+        }
         if (-not (Wait-OpenPathAgentServicePolicy -TimeoutMs 10000 -OpenPathRoot $Root).Confirmed) { return 'policy' }
     }
     return ''
+}
+
+function Test-OpenPathDnsEngineTcpPortFree {
+    # openpathd also listens on TCP 53, which Acrylic does not use and any program can take
+    param([int]$Port = 53)
+
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+    try {
+        $listener.Start()
+        return $true
+    }
+    catch {
+        Write-OpenPathLog "TCP 127.0.0.1:$Port cannot be listened on: $_" -Level WARN
+        return $false
+    }
+    finally {
+        $listener.Stop()
+    }
 }
 
 function Test-OpenPathDnsEngineNetwork {
     # true when one of the names resolves through 127.0.0.1, or the system resolver
     param(
         [Parameter(Mandatory = $true)][string[]]$Name,
-        [switch]$SystemResolver
+        [switch]$SystemResolver,
+        # Asks 127.0.0.1 for something that only the network can answer.
+        [switch]$Uncached
     )
+
+    # Acrylic serves cached names with the network down. It does not cache type 65
+    # (HTTPS, see AddressCacheQueryTypeAffinityMask), which browsers ask for, so
+    # school resolvers know it. Most names have no such record: no answer is needed.
+    $type = if ($Uncached) { 65 } else { 1 }
+    # The Windows client cache answers with the network down too.
+    if ($SystemResolver) { $null = Clear-OpenPathDnsClientCache }
 
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         foreach ($domain in $Name) {
@@ -560,8 +594,8 @@ function Test-OpenPathDnsEngineNetwork {
                 }
             }
             else {
-                $reply = Invoke-OpenPathDnsQuery -Name $domain
-                if ($reply -and $reply.Rcode -eq 0 -and $reply.Answers -gt 0) { return $true }
+                $reply = Invoke-OpenPathDnsQuery -Name $domain -QueryType $type
+                if ($reply -and $reply.Rcode -eq 0 -and ($Uncached -or $reply.Answers -gt 0)) { return $true }
             }
         }
         if ($attempt -lt 3) { Start-Sleep -Seconds 1 }
@@ -1122,6 +1156,9 @@ function Invoke-OpenPathDnsEngineEnsureStep {
     if (Test-OpenPathAgentServiceDeletePending) {
         return (Register-OpenPathDnsEngineRetry -Root $Root -Reason 'dns-engine-service-delete-pending' -PreviousFailure $state.LastFailure)
     }
+    if ($state.ActiveEngine -eq 'acrylic' -and -not (Test-OpenPathDnsEngineTcpPortFree)) {
+        return (Register-OpenPathDnsEngineRetry -Root $Root -Reason 'dns-engine-tcp53-busy' -PreviousFailure $state.LastFailure)
+    }
 
     $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $Root
     if (-not $candidate.Verified) {
@@ -1145,7 +1182,7 @@ function Invoke-OpenPathDnsEngineEnsureStep {
     $rehearsal = Test-OpenPathDnsEngineRehearsal -Root $Root -ExecutablePath $candidate.ExecutablePath
     if (-not $rehearsal.Passed) {
         if ($rehearsal.NetworkName -and
-            -not (Test-OpenPathDnsEngineNetwork -Name $rehearsal.NetworkName -SystemResolver:(Test-OpenPathDnsEngineOpenPosture -Root $Root))) {
+            -not (Test-OpenPathDnsEngineNetwork -Name $rehearsal.NetworkName -Uncached -SystemResolver:(Test-OpenPathDnsEngineOpenPosture -Root $Root))) {
             return (Register-OpenPathDnsEnginePostponement -Root $Root)
         }
         return (Register-OpenPathDnsEngineFailure -Root $Root -TargetSha256 $target -Reason 'dns-engine-rehearsal-failed' -ReportOnce)

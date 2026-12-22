@@ -355,14 +355,15 @@ function Invoke-OpenPathAgentServicePolicyReload {
 function Invoke-OpenPathDnsQuery {
     <#
     .SYNOPSIS
-    Sends one A query over UDP and returns the response code and answer count, or $null.
+    Sends one query over UDP and returns the response code and answer count, or $null.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Name,
         [string]$Server = '127.0.0.1',
         [int]$Port = 53,
-        [int]$TimeoutSeconds = 3
+        [int]$TimeoutSeconds = 3,
+        [ValidateRange(1, 65535)][int]$QueryType = 1
     )
 
     $udp = $null
@@ -375,7 +376,7 @@ function Invoke-OpenPathDnsQuery {
             $bytes.AddRange([System.Text.Encoding]::ASCII.GetBytes($label))
         }
         $bytes.Add(0x00)
-        $bytes.AddRange([byte[]]@(0x00, 0x01, 0x00, 0x01))  # QTYPE A, QCLASS IN
+        $bytes.AddRange([byte[]]@(($QueryType -shr 8), ($QueryType -band 0xFF), 0x00, 0x01))  # QTYPE, QCLASS IN
 
         $udp = [System.Net.Sockets.UdpClient]::new()
         $udp.Client.ReceiveTimeout = [Math]::Max(1, $TimeoutSeconds) * 1000

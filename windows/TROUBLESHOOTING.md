@@ -123,8 +123,11 @@ OpenPath update stage=dns-engine ms=<n> lock=released status=<status> engine=<en
   `-switch-error`. Before anything is stopped: `dns-engine-rehearsal-failed`
   (see `openpathd health check failed: ...` in the log),
   `dns-engine-script-anchor-missing`, an `agent-service-*` reason when the staged
-  binary is not accepted, or `dns-engine-service-delete-pending` (Windows still
-  holds the deleted service; retried every cycle, a reboot normally clears it).
+  binary is not accepted, `dns-engine-service-delete-pending` (Windows still
+  holds the deleted service; retried every cycle, a reboot normally clears it),
+  or `dns-engine-tcp53-busy` (another program listens on TCP 127.0.0.1:53, which
+  `openpathd` needs; retried every cycle, find it with
+  `Get-NetTCPConnection -LocalPort 53 -State Listen`).
 - A switch cut by a power-off is undone by the next watchdog run. The record
   keeps `switch_interrupted`, and the health report carries
   `dns_engine_switch_failed`.

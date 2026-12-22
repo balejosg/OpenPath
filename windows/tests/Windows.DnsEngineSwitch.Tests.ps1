@@ -108,14 +108,15 @@ Describe "DNS engine switch" {
                 $binary = Read-EngineTestFile 'bin/openpathd.exe'
                 if ($null -eq $binary -or -not $global:machine.Behaviour[$binary].Start) { return }
                 if (Test-EngineTestOpenPathdServes) {
-                    # openpathd exits when it cannot bind port 53.
-                    if ($global:machine.Port) { return }
+                    # openpathd binds TCP and UDP 53 and exits when either is taken.
+                    if ($global:machine.Port -or $global:machine.Tcp53Holder) { return }
                     $global:machine.Port = 'openpathd'
                 }
                 $global:machine.RunningBinary = $binary
             }
             elseif (-not $global:machine.Port) {
-                $global:machine.Port = 'AcrylicService'
+                if ($global:machine.AcrylicBindsAtLook -gt 1) { $global:machine.PendingLooks = $global:machine.AcrylicBindsAtLook }
+                else { $global:machine.Port = 'AcrylicService' }
             }
             $service.Status = 'Running'
         }
@@ -160,8 +161,17 @@ Describe "DNS engine switch" {
             }
         }
 
+        function global:Get-EngineTestListener {
+            $acrylic = $global:machine.Services.AcrylicDNSProxySvc
+            if ($global:machine.PendingLooks -gt 0 -and -not $global:machine.Port -and $acrylic.Status -eq 'Running') {
+                if (--$global:machine.PendingLooks -eq 0) { $global:machine.Port = 'AcrylicService' }
+            }
+            if (-not $global:machine.Port) { throw (New-OpenPathTestNoUdpEndpointError) }
+            [pscustomobject]@{ OwningProcess = 53 }
+        }
+
         function global:Get-EngineTestAnswer {
-            param([string]$Name)
+            param([string]$Name, [int]$QueryType = 1)
             $none = $null
             if ($global:machine.Port -eq 'openpathd') {
                 $behaviour = $global:machine.Behaviour[$global:machine.RunningBinary]
@@ -172,13 +182,16 @@ Describe "DNS engine switch" {
                     if ($behaviour.RefusesUnlisted) { return [pscustomobject]@{ Rcode = 3; Answers = 0 } }
                     return [pscustomobject]@{ Rcode = 0; Answers = 1 }
                 }
-                if ($global:machine.Network -and $behaviour.Allowed) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
+                # openpathd has no cache: every type goes upstream.
+                if ($global:machine.Network -and $behaviour.Allowed) { return [pscustomobject]@{ Rcode = 0; Answers = [int]($QueryType -eq 1) } }
                 return [pscustomobject]@{ Rcode = 2; Answers = 0 }
             }
             if ($global:machine.Port -eq 'AcrylicService') {
                 if (-not $global:machine.AcrylicAnswers) { return $none }
                 if ($Name -eq 'openpath-control.local' -or $Name -like '*unlisted*.invalid') { return [pscustomobject]@{ Rcode = 0; Answers = 0 } }
-                if ($global:machine.Network) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
+                # Acrylic caches A but not HTTPS (65), and most names have no HTTPS record.
+                if ($QueryType -eq 1 -and $global:machine.Cached -contains $Name) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
+                if ($global:machine.Network) { return [pscustomobject]@{ Rcode = 0; Answers = [int]($QueryType -eq 1) } }
                 return [pscustomobject]@{ Rcode = 2; Answers = 0 }
             }
             return $none
@@ -247,6 +260,11 @@ Describe "DNS engine switch" {
                 RunningBinary  = ''
                 AcrylicAnswers = $true
                 Network        = $true
+                Cached         = @()
+                ClientCached   = @()
+                Tcp53Holder    = ''
+                AcrylicBindsAtLook = 0
+                PendingLooks   = 0
                 Firewall       = $true
                 Worker         = 'Running'
                 Unstoppable    = @()
@@ -380,14 +398,14 @@ Describe "DNS engine switch" {
             Invoke-EngineTestStep "starttype:$Name=$StartupType" { $global:machine.Services["$Name"].StartType = "$StartupType" }
         } -ModuleName DNS
         # Windows raises when nothing listens; it does not answer with an empty list.
-        Mock Get-NetUDPEndpoint {
-            if (-not $global:machine.Port) { throw (New-OpenPathTestNoUdpEndpointError) }
-            [pscustomobject]@{ OwningProcess = 53 }
-        } -ModuleName DNS
+        Mock Get-NetUDPEndpoint { Get-EngineTestListener } -ModuleName DNS
         Mock Get-Process { [pscustomobject]@{ ProcessName = $global:machine.Port } } -ModuleName DNS
-        Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name } -ModuleName DNS
+        Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name $(if ($QueryType) { $QueryType } else { 1 }) } -ModuleName DNS
+        # openpathd listens on TCP 53 too; Acrylic does not.
+        Mock Test-OpenPathDnsEngineTcpPortFree { -not $global:machine.Tcp53Holder -and $global:machine.Port -ne 'openpathd' } -ModuleName DNS
         Mock Test-OpenPathDnsControlQuery { $null -ne (Get-EngineTestAnswer 'openpath-control.local') } -ModuleName DNS
-        Mock Resolve-DnsName { if ($global:machine.Network) { [pscustomobject]@{ IPAddress = '192.0.2.1' } } else { throw 'no network' } } -ModuleName DNS
+        # The Windows DNS client answers from its cache with the network down.
+        Mock Resolve-DnsName { if ($global:machine.Network -or $global:machine.ClientCached -contains "$Name") { [pscustomobject]@{ IPAddress = '192.0.2.1' } } else { throw 'no network' } } -ModuleName DNS
         Mock Send-OpenPathAgentServiceReload { [bool]($global:machine.Port -eq 'openpathd' -and $global:machine.Behaviour[$global:machine.RunningBinary].Reload) } -ModuleName DNS
         Mock Wait-OpenPathAgentServicePolicy {
             [pscustomobject]@{ Confirmed = [bool]$global:machine.Behaviour[$global:machine.RunningBinary].Policy; Reason = 'stale-input:whitelist.txt'; ElapsedMs = 1 }
@@ -408,7 +426,7 @@ Describe "DNS engine switch" {
             }
         } -ModuleName DNS
         Mock Restart-OpenPathResidentAgentProcesses { @() } -ModuleName DNS
-        Mock Clear-OpenPathDnsClientCache { } -ModuleName DNS
+        Mock Clear-OpenPathDnsClientCache { $global:machine.ClientCached = @() } -ModuleName DNS
         Mock Test-FirewallActive { $global:machine.Firewall } -ModuleName DNS
         Mock Add-OpenPathAgentServiceFirewallAllow { Invoke-EngineTestStep 'firewall-allow' { }; $true } -ModuleName DNS
         Mock Get-OpenPathRuntimeHealth { [pscustomobject]@{ DnsServiceRunning = $true; DnsResolving = $true } } -ModuleName DNS
@@ -746,6 +764,39 @@ Describe "DNS engine switch" {
             $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
         }
 
+        It "Postpones an outage that Acrylic hides behind its cache" {
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+            $global:machine.Network = $false
+            $global:machine.Cached = @('allowed.example')
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Postponed' -Because ($global:machine.Logs -join "`n")
+            (Get-EngineTestRecord).lastFailure | Should -BeNullOrEmpty
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+        }
+
+        It "Still blames a bad binary when the network answers" {
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+            $global:machine.Cached = @('allowed.example')
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+
+            $first.ReasonCode | Should -Be 'dns-engine-rehearsal-failed'
+            $second.ReasonCode | Should -Be 'dns-engine-recent-failure'
+        }
+
+        It "Does not count an answer of the Windows client cache as network" {
+            Set-EngineTestFile 'data/whitelist.txt' "# DESACTIVADO`n"
+            $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
+            $global:machine.Network = $false
+            $global:machine.ClientCached = @('allowed.example')
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Postponed'
+            Should -Invoke Clear-OpenPathDnsClientCache -ModuleName DNS -Times 1 -Exactly
+        }
+
         It "Asks the system resolver when the classroom is disabled" {
             Set-EngineTestFile 'data/whitelist.txt' "# DESACTIVADO`n"
             $global:machine.Behaviour[$global:engineTestNew].Rehearsal = 'allowed-false'
@@ -770,12 +821,87 @@ Describe "DNS engine switch" {
         }
     }
 
+    Context "Another program on TCP port 53" {
+        It "Stops nothing, reports once and switches when the port is free" {
+            $global:machine.Tcp53Holder = 'dns-tool'
+
+            $first = Invoke-OpenPathDnsEngineEnsure
+            $second = Invoke-OpenPathDnsEngineEnsure
+
+            foreach ($result in $first, $second) {
+                $result.Status | Should -Be 'Failed'
+                $result.ReasonCode | Should -Be 'dns-engine-tcp53-busy'
+            }
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+            $global:machine.Ops | Should -Not -Contain 'stop:AcrylicDNSProxySvc'
+            Assert-EngineTestOn acrylic
+
+            $global:machine.Tcp53Holder = ''
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Is not checked while openpathd itself holds the port" {
+            New-EngineTestMachine -Engine openpathd
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+
+            $global:machine.RunningBinary | Should -Be $global:engineTestNew
+        }
+    }
+
+    Context "Acrylic that is Running before it holds port 53" {
+        It "Completes the undo and starts the worker" {
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+            $global:machine.AcrylicBindsAtLook = 3
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.ReasonCode | Should -Be 'dns-engine-gate-policy'
+            Assert-EngineTestOn acrylic
+            Assert-EngineTestWorkerStartedAfterRecord
+            @($global:machine.Logs | Where-Object { $_ -like 'ERROR*' }).Count | Should -Be 0
+        }
+
+        It "Falls back to it instead of to a broken openpathd" {
+            New-EngineTestMachine -Engine openpathd -Staged ''
+            $global:machine.Services.OpenPathAgentSvc.Status = 'Stopped'
+            $global:machine.Port = ''
+            $global:machine.Behaviour[$global:engineTestOld].Start = $false
+            $global:machine.AcrylicBindsAtLook = 3
+
+            $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_proxy_down'
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Fails the check <Reason> after ten looks when <Case>" -TestCases @(
+            @{ Case = 'it never binds'; Binds = 1000; Answers = $true; Reason = 'port53' }
+            @{ Case = 'it binds and never answers'; Binds = 3; Answers = $false; Reason = 'control-query' }
+        ) {
+            param($Case, $Binds, $Answers, $Reason)
+            $global:machine.AcrylicBindsAtLook = $Binds
+            $global:machine.AcrylicAnswers = $Answers
+            $global:machine.Services.AcrylicDNSProxySvc.Status = 'Stopped'
+            $global:machine.Port = ''
+            Start-EngineTestService 'AcrylicDNSProxySvc'
+
+            $check = InModuleScope DNS -Parameters @{ Root = $global:machine.Root } {
+                param($Root)
+                Test-OpenPathDnsEngineServing -Root $Root -Engine acrylic
+            }
+
+            $check | Should -Be $Reason
+            Should -Invoke Get-NetUDPEndpoint -ModuleName DNS -Times 10 -Exactly
+        }
+    }
+
     Context "Gate" {
         It "Returns to Acrylic when <Case>" -TestCases @(
             @{ Case = 'the service does not start'; Property = 'Start'; Reason = 'dns-engine-start-failed' }
             @{ Case = 'the control query is not answered'; Property = 'Answers'; Reason = 'dns-engine-start-failed' }
             @{ Case = 'an unlisted name is answered'; Property = 'RefusesUnlisted'; Reason = 'dns-engine-gate-unlisted' }
-            @{ Case = 'the reload pipe is unreachable'; Property = 'Reload'; Reason = 'dns-engine-gate-reload' }
             @{ Case = 'the policy is not confirmed'; Property = 'Policy'; Reason = 'dns-engine-gate-policy' }
         ) {
             param($Case, $Property, $Reason)
@@ -790,6 +916,24 @@ Describe "DNS engine switch" {
             (Get-EngineTestRecord).lastFailure.reason | Should -Be $Reason
             (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
             @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Switches with an unreachable reload pipe when the policy is confirmed" {
+            $global:machine.Behaviour[$global:engineTestNew].Reload = $false
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+
+            Assert-EngineTestOn openpathd
+            @($global:machine.Logs | Where-Object { $_ -like 'WARN*reload*' }).Count | Should -Be 1
+        }
+
+        It "Undoes the switch when neither the pipe nor the state file confirms the policy" {
+            $global:machine.Behaviour[$global:engineTestNew].Reload = $false
+            $global:machine.Behaviour[$global:engineTestNew].Policy = $false
+
+            (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-gate-policy'
+
+            Assert-EngineTestOn acrylic
         }
 
         It "Returns to Acrylic when openpathd runs but another process owns port 53" {
@@ -1388,6 +1532,44 @@ Describe "DNS engine switch probes" {
             $job.Dispose()
             $server.Dispose()
         }
+    }
+
+    It "Asks for the record type <Type>" -TestCases @(
+        @{ Type = 1; Parameters = @{}; Bytes = @(0, 1) }
+        @{ Type = 65; Parameters = @{ QueryType = 65 }; Bytes = @(0, 65) }
+        @{ Type = 257; Parameters = @{ QueryType = 257 }; Bytes = @(1, 1) }
+    ) {
+        param($Type, $Parameters, $Bytes)
+        $server = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, 0))
+        try {
+            $received = $server.ReceiveAsync()
+
+            $null = InModuleScope DNS -Parameters @{ Port = $server.Client.LocalEndPoint.Port; Extra = $Parameters } {
+                param($Port, $Extra)
+                Invoke-OpenPathDnsQuery -Name 'a.example' -Port $Port -TimeoutSeconds 1 @Extra
+            }
+
+            $received.Wait(5000) | Should -BeTrue
+            $expected = [byte[]](@(0x4F, 0x50, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1) + [byte[]][char[]]'a' +
+                @(7) + [byte[]][char[]]'example' + @(0) + $Bytes + @(0, 1))
+            ($received.Result.Buffer -join ',') | Should -Be ($expected -join ',')
+        }
+        finally { $server.Dispose() }
+    }
+
+    It "Says whether the TCP port can be listened on" {
+        $holder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $holder.Start()
+        $port = $holder.LocalEndpoint.Port
+        $probe = { param($Port) Test-OpenPathDnsEngineTcpPortFree -Port $Port }
+        try {
+            InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeFalse
+        }
+        finally { $holder.Stop() }
+
+        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
+        # The probe must not keep the port.
+        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
     }
 
     It "Returns nothing when no one answers" {
