@@ -189,12 +189,8 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: |
-          Push-Location rust
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p openpathd
-          if ($LASTEXITCODE -ne 0) { throw 'openpathd build failed' }
-          Pop-Location
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/test-openpathd-windows.ps1 `
-            -BinaryPath rust/target/x86_64-pc-windows-msvc/release/openpathd.exe
+            -BinaryPath windows/agent/prebuilt/openpathd.exe
           if ($LASTEXITCODE -ne 0) { throw 'openpathd Windows checks failed' }
 
       - name: Run Windows Unit Tests

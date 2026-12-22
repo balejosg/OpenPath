@@ -79,4 +79,6 @@ __pycache__/
 # Rust build outputs
 rust/target/
 windows/native-host/prebuilt/
+windows/agent/prebuilt/
+windows/agent/signed/
 linux/build-rust/

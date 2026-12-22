@@ -88,3 +88,38 @@ void test('the Windows agent manifest publishes only the Rust prebuilt native ho
     fs.rmSync(windowsRoot, { recursive: true, force: true });
   }
 });
+
+void test('the Windows agent manifest publishes only the openpathd prebuilt pair from agent/', () => {
+  const windowsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-win-agent-service-'));
+  const previous = process.env.OPENPATH_WINDOWS_AGENT_ROOT;
+  try {
+    for (const relativePath of [
+      'agent/prebuilt/openpathd.exe',
+      'agent/prebuilt/openpathd.prebuilt.json',
+      'agent/prebuilt/notes.txt',
+      'agent/prebuilt/not-openpathd.exe',
+      'agent/signed/openpathd.exe',
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(windowsRoot, relativePath)), { recursive: true });
+      fs.writeFileSync(path.join(windowsRoot, relativePath), relativePath);
+    }
+    process.env.OPENPATH_WINDOWS_AGENT_ROOT = windowsRoot;
+
+    for (const includeBootstrapFiles of [false, true]) {
+      const paths = buildWindowsAgentFileManifest({ includeBootstrapFiles })
+        .map((file) => file.relativePath)
+        .filter((entry) => entry.startsWith('agent/'));
+      assert.deepEqual(paths, [
+        'agent/prebuilt/openpathd.exe',
+        'agent/prebuilt/openpathd.prebuilt.json',
+      ]);
+    }
+  } finally {
+    if (previous === undefined) {
+      delete process.env.OPENPATH_WINDOWS_AGENT_ROOT;
+    } else {
+      process.env.OPENPATH_WINDOWS_AGENT_ROOT = previous;
+    }
+    fs.rmSync(windowsRoot, { recursive: true, force: true });
+  }
+});

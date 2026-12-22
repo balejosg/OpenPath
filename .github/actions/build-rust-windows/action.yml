@@ -1,16 +1,15 @@
 name: 'Build Rust Windows Native Host'
-description: 'Build the unified openpath-native-host executable for x86_64-pc-windows-msvc (+crt-static) and stage prebuilt metadata'
+description: >-
+  Build openpath-native-host and openpathd for x86_64-pc-windows-msvc (+crt-static) and stage
+  them with their prebuilt metadata in windows/native-host/prebuilt and windows/agent/prebuilt
 
 inputs:
-  output-dir:
-    description: 'Directory where OpenPath-NativeHost.exe and its metadata are deposited'
-    required: false
-    default: 'windows/native-host/prebuilt'
   executable-artifact:
     description: >-
-      Name of an artifact of this workflow run that holds OpenPath-NativeHost.exe built from the
-      same commit. When set, the action downloads it instead of compiling (self-hosted Windows
-      runners have no MSVC toolchain or Windows SDK) and writes the metadata from this checkout.
+      Name of an artifact of this workflow run that holds OpenPath-NativeHost.exe and
+      openpathd.exe built from the same commit, uploaded from their paths under windows/. When
+      set, the action downloads it instead of compiling (self-hosted Windows runners have no
+      MSVC toolchain or Windows SDK) and writes the metadata from this checkout.
     required: false
     default: ''
 
@@ -66,11 +65,9 @@ runs:
         fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-    - name: Build openpath-native-host (x86_64-pc-windows-msvc)
+    - name: Build openpath-native-host and openpathd (x86_64-pc-windows-msvc)
       if: inputs.executable-artifact == ''
       shell: bash
-      env:
-        OUTPUT_DIR: ${{ inputs.output-dir }}
       run: |
         set -euo pipefail
         export PATH="$HOME/.cargo/bin:$PATH"
@@ -79,55 +76,69 @@ runs:
         # target feature to every x86_64-pc-windows-msvc build.
         if [ "$RUNNER_OS" = "Linux" ]; then
           (cd rust && cargo xwin build --manifest-path Cargo.toml --locked --release \
-            --target x86_64-pc-windows-msvc -p openpath-native-host)
+            --target x86_64-pc-windows-msvc -p openpath-native-host -p openpathd)
         else
           (cd rust && cargo build --manifest-path Cargo.toml --locked --release \
-            --target x86_64-pc-windows-msvc -p openpath-native-host)
+            --target x86_64-pc-windows-msvc -p openpath-native-host -p openpathd)
         fi
-        mkdir -p "$OUTPUT_DIR"
+        mkdir -p windows/native-host/prebuilt windows/agent/prebuilt
         cp rust/target/x86_64-pc-windows-msvc/release/openpath-native-host.exe \
-          "$OUTPUT_DIR/OpenPath-NativeHost.exe"
+          windows/native-host/prebuilt/OpenPath-NativeHost.exe
+        cp rust/target/x86_64-pc-windows-msvc/release/openpathd.exe \
+          windows/agent/prebuilt/openpathd.exe
 
-    - name: Download prebuilt openpath-native-host executable
+    # The artifact holds both files relative to their common ancestor, windows/.
+    - name: Download prebuilt Rust executables
       if: inputs.executable-artifact != ''
       uses: actions/download-artifact@v7
       with:
         name: ${{ inputs.executable-artifact }}
-        path: ${{ inputs.output-dir }}
+        path: windows
 
     - name: Stage prebuilt metadata
       shell: bash
-      env:
-        OUTPUT_DIR: ${{ inputs.output-dir }}
       run: |
         set -euo pipefail
-        test -f "$OUTPUT_DIR/OpenPath-NativeHost.exe"
-        # The source hash is computed from this checkout, so a runner whose line endings differ
-        # from the runner that compiled the executable still gets metadata matching its sources.
+        # The source hashes are computed from this checkout, so a runner whose line endings differ
+        # from the runner that compiled the executables still gets metadata matching its sources.
         node <<'NODE'
         const { createHash } = require('node:crypto');
-        const { readFileSync, writeFileSync } = require('node:fs');
-        const { join } = require('node:path');
+        const { existsSync, readFileSync, writeFileSync } = require('node:fs');
         const { execFileSync } = require('node:child_process');
-        const outputDir = process.env.OUTPUT_DIR;
-        const hashPayload = JSON.parse(
-          execFileSync(
-            process.execPath,
-            ['windows/offline-installer/scripts/native-host-source-hash.mjs', '--repo-root', '.'],
-            { encoding: 'utf8' }
-          )
-        );
-        const executable = readFileSync(join(outputDir, 'OpenPath-NativeHost.exe'));
-        const metadata = {
-          schemaVersion: 1,
-          sourceSha256: hashPayload.sourceSha256,
-          executableSha256: createHash('sha256').update(executable).digest('hex'),
-          version: hashPayload.version,
-        };
-        writeFileSync(
-          join(outputDir, 'OpenPath-NativeHost.prebuilt.json'),
-          `${JSON.stringify(metadata, null, 2)}\n`
-        );
+        const prebuilts = [
+          {
+            executable: 'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
+            metadata: 'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
+            hashScript: 'native-host-source-hash.mjs',
+          },
+          {
+            executable: 'windows/agent/prebuilt/openpathd.exe',
+            metadata: 'windows/agent/prebuilt/openpathd.prebuilt.json',
+            hashScript: 'openpathd-source-hash.mjs',
+          },
+        ];
+        for (const { executable, metadata, hashScript } of prebuilts) {
+          if (!existsSync(executable)) {
+            console.error(`missing staged executable: ${executable}`);
+            process.exit(1);
+          }
+          const hashPayload = JSON.parse(
+            execFileSync(
+              process.execPath,
+              [`windows/offline-installer/scripts/${hashScript}`, '--repo-root', '.'],
+              { encoding: 'utf8' }
+            )
+          );
+          const executableSha256 = createHash('sha256')
+            .update(readFileSync(executable))
+            .digest('hex');
+          const payload = {
+            schemaVersion: 1,
+            sourceSha256: hashPayload.sourceSha256,
+            executableSha256,
+            version: hashPayload.version,
+          };
+          writeFileSync(metadata, `${JSON.stringify(payload, null, 2)}\n`);
+          console.log(`${executable} sha256 ${executableSha256}`);
+        }
         NODE
-        ls -l "$OUTPUT_DIR/OpenPath-NativeHost.exe" "$OUTPUT_DIR/OpenPath-NativeHost.prebuilt.json"
-        sha256sum "$OUTPUT_DIR/OpenPath-NativeHost.exe"

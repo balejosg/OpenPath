@@ -17,7 +17,7 @@ import {
   readWorkflow,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
-import { readText } from './support.mjs';
+import { assertUploadsBothRustExecutables, readText } from './support.mjs';
 
 test('Windows browser-boundary probes run under Windows PowerShell', () => {
   for (const relativePath of [
@@ -776,4 +776,19 @@ test('Windows Pester entry points stay on Pester 5 even when a runner also has a
     }
     assert.match(source, /\[version\]'5\.99\.99'/u, `${script} should cap Pester below 6`);
   }
+});
+
+test('the hosted E2E build job hands both Rust executables to the self-hosted runner', () => {
+  const job = getJob(
+    readWorkflow('.github/workflows/e2e-tests.yml'),
+    'build-rust-windows-native-host',
+    'e2e-tests.yml'
+  );
+  assertUploadsBothRustExecutables(
+    requireStep(
+      job,
+      (step) => step?.uses === 'actions/upload-artifact@v7',
+      'the hosted job should upload the Rust executables'
+    )
+  );
 });

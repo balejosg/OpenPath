@@ -1,6 +1,10 @@
 // Structured YAML contract tests for WEDU captive portal lab workflows and
 // source-text contracts for WEDU controller scripts and documentation.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   assertAnyStepRunIncludes,
@@ -17,7 +21,7 @@ import {
   readWorkflow,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
-import { readText } from './support.mjs';
+import { assertUploadsBothRustExecutables, projectRoot, readText } from './support.mjs';
 
 const FORBIDDEN_DOWNSTREAM_LOWER = ['class', 'room', 'path'].join('');
 const FORBIDDEN_DOWNSTREAM_PASCAL = ['Class', 'room', 'Path'].join('');
@@ -54,6 +58,9 @@ test('WEDU captive portal lab workflow is manual or nightly and restores the sha
     ),
     'the hosted job should upload the Rust native host executable'
   );
+  assertUploadsBothRustExecutables(
+    getSteps(nativeHostJob).find((step) => step?.uses === 'actions/upload-artifact@v7')
+  );
   assert.ok(getJobNeeds(job).includes('build-rust-windows-native-host'));
   assertStepOrder(
     job,
@@ -62,12 +69,6 @@ test('WEDU captive portal lab workflow is manual or nightly and restores the sha
       step.with?.['executable-artifact'] === 'rust-windows-native-host-exe',
     (step) => step?.name === 'Run WEDU captive portal lab',
     'WEDU lab should stage the hosted Rust native host before running the lab'
-  );
-  assert.ok(
-    controller.includes("'windows/native-host/prebuilt/OpenPath-NativeHost.exe'") &&
-      controller.includes("'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'") &&
-      controller.includes('if name not in written and os.path.isfile(path):'),
-    'the checkout archive should carry the staged (gitignored) Rust native host prebuilt'
   );
   assert.deepEqual(
     getRunsOn(job),
@@ -351,4 +352,52 @@ test('WEDU cheap captive portal lanes are manual-only and cannot satisfy the ful
     docs.includes('optional preflight only') && docs.includes('do not satisfy the promotion gate'),
     'docs should state cheap lanes are not release evidence'
   );
+});
+
+test('the WEDU checkout archive carries the staged (gitignored) Rust prebuilts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'openpath-wedu-archive-'));
+  const archive = join(root, '..', `${root.split('/').pop()}.zip`);
+  const staged = [
+    'windows/agent/prebuilt/openpathd.exe',
+    'windows/agent/prebuilt/openpathd.prebuilt.json',
+    'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
+    'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
+  ];
+  // A git hook exports GIT_DIR/GIT_INDEX_FILE; inherited, they would point at the real repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
+  );
+  try {
+    for (const name of ['tracked.txt', ...staged, 'untracked.txt']) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), name);
+    }
+    execFileSync('git', ['init', '--quiet'], { cwd: root, env });
+    execFileSync('git', ['add', 'tracked.txt'], { cwd: root, env });
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        'source "$1" && openpath_wedu_create_tracked_checkout_archive "$2" "$3"',
+        'bash',
+        join(projectRoot, 'scripts/lib/wedu-captive-portal-lab-controller.sh'),
+        root,
+        archive,
+      ],
+      { env }
+    );
+    const names = execFileSync(
+      'python3',
+      [
+        '-c',
+        'import sys, zipfile; print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))',
+        archive,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.deepEqual(names.trim().split('\n').sort(), ['tracked.txt', ...staged].sort());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(archive, { force: true });
+  }
 });

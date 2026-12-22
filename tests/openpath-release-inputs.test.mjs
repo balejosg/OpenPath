@@ -95,6 +95,8 @@ describe('canonical OpenPath release input fingerprints', () => {
       [...RELEASE_INPUT_DEFINITIONS.windowsOfflineInstaller.excludes],
       [
         'rust/target',
+        'windows/agent/prebuilt',
+        'windows/agent/signed',
         'windows/native-host/prebuilt',
         'windows/native-host/signed',
         'windows/offline-installer/build',
@@ -106,6 +108,9 @@ describe('canonical OpenPath release input fingerprints', () => {
       'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
       'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
       'windows/native-host/signed/OpenPath-NativeHost.exe',
+      'windows/agent/prebuilt/openpathd.exe',
+      'windows/agent/prebuilt/openpathd.prebuilt.json',
+      'windows/agent/signed/openpathd.exe',
     ]) {
       const absolutePath = join(repoRoot, relativePath);
       mkdirSync(join(absolutePath, '..'), { recursive: true });
@@ -117,6 +122,8 @@ describe('canonical OpenPath release input fingerprints', () => {
     assert.ok(!files.some((path) => path.startsWith('windows/offline-installer/tests/')));
     assert.ok(!files.some((path) => path.startsWith('windows/native-host/prebuilt/')));
     assert.ok(!files.some((path) => path.startsWith('windows/native-host/signed/')));
+    assert.ok(!files.some((path) => path.startsWith('windows/agent/prebuilt/')));
+    assert.ok(!files.some((path) => path.startsWith('windows/agent/signed/')));
   });
 
   test('unknown components and missing canonical inputs fail closed', () => {

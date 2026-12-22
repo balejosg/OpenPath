@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -8,6 +9,15 @@ import { DOCKER_MANIFEST_CASES } from '../../scripts/generate-docker-manifests.m
 const currentFilePath = fileURLToPath(import.meta.url);
 const currentDir = dirname(currentFilePath);
 export const projectRoot = resolve(currentDir, '..', '..');
+
+// The hosted job builds the Windows executables once for runners that cannot compile them.
+export function assertUploadsBothRustExecutables(uploadStep) {
+  assert.deepEqual(String(uploadStep?.with?.path).trim().split('\n'), [
+    'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
+    'windows/agent/prebuilt/openpathd.exe',
+  ]);
+  assert.equal(uploadStep.with['if-no-files-found'], 'error');
+}
 
 export function readPackageJson() {
   return JSON.parse(readFileSync(resolve(projectRoot, 'package.json'), 'utf8'));

@@ -94,7 +94,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: rust-windows-native-host-exe
-          path: windows/native-host/prebuilt/OpenPath-NativeHost.exe
+          path: |
+            windows/native-host/prebuilt/OpenPath-NativeHost.exe
+            windows/agent/prebuilt/openpathd.exe
           if-no-files-found: error
           retention-days: 3
 

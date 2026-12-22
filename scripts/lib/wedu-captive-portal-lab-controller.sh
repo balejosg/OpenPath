@@ -35,9 +35,11 @@ import sys
 import zipfile
 
 root, archive = sys.argv[1], sys.argv[2]
-# The Rust native host prebuilt is a gitignored build output staged by the workflow; the
-# Windows VM cannot compile it, so it travels with the tracked files when present.
+# The Rust prebuilts are gitignored build outputs staged by the workflow; the
+# Windows VM cannot compile them, so they travel with the tracked files when present.
 staged_build_outputs = (
+    'windows/agent/prebuilt/openpathd.exe',
+    'windows/agent/prebuilt/openpathd.prebuilt.json',
     'windows/native-host/prebuilt/OpenPath-NativeHost.exe',
     'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json',
 )

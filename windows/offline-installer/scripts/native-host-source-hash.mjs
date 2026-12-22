@@ -2,6 +2,8 @@
 // Deterministic source hash for the unified Rust native host (openpath-core +
 // openpath-native-host). Shared by the signed/prebuilt staging scripts and the
 // Windows signing workflow so one source revision maps to one artifact set.
+// The other Rust executables reuse the helpers below. Image builds copy this
+// file on its own, so it must not import sibling files.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -48,16 +50,16 @@ function collectTree(rootDir, treePath, files) {
   }
 }
 
-export function listNativeHostSourceFiles(repoRoot) {
+export function listRustSourceFiles(repoRoot, { sourceFiles, sourceTrees }) {
   const files = [];
-  for (const file of NATIVE_HOST_SOURCE_FILES) {
+  for (const file of sourceFiles) {
     const absolutePath = join(repoRoot, file);
     if (!existsSync(absolutePath) || !statSync(absolutePath).isFile()) {
       return [];
     }
     files.push(file);
   }
-  for (const tree of NATIVE_HOST_SOURCE_TREES) {
+  for (const tree of sourceTrees) {
     if (!existsSync(join(repoRoot, tree))) {
       return [];
     }
@@ -66,13 +68,13 @@ export function listNativeHostSourceFiles(repoRoot) {
   return [...new Set(files)].sort();
 }
 
-export function computeNativeHostSourceSha256(repoRoot) {
-  const files = listNativeHostSourceFiles(repoRoot);
+export function computeRustSourceSha256(repoRoot, { sourceFiles, sourceTrees, hashPrefix }) {
+  const files = listRustSourceFiles(repoRoot, { sourceFiles, sourceTrees });
   if (files.length === 0) {
     return '';
   }
   const hash = createHash('sha256');
-  hash.update('openpath-native-host-source-v1\0');
+  hash.update(hashPrefix);
   for (const relativePath of files) {
     const bytes = readFileSync(join(repoRoot, relativePath));
     hash.update(`${relativePath}\0${bytes.length}\0`);
@@ -80,6 +82,20 @@ export function computeNativeHostSourceSha256(repoRoot) {
     hash.update('\0');
   }
   return hash.digest('hex');
+}
+
+const NATIVE_HOST_SOURCES = {
+  sourceFiles: NATIVE_HOST_SOURCE_FILES,
+  sourceTrees: NATIVE_HOST_SOURCE_TREES,
+  hashPrefix: 'openpath-native-host-source-v1\0',
+};
+
+export function listNativeHostSourceFiles(repoRoot) {
+  return listRustSourceFiles(repoRoot, NATIVE_HOST_SOURCES);
+}
+
+export function computeNativeHostSourceSha256(repoRoot) {
+  return computeRustSourceSha256(repoRoot, NATIVE_HOST_SOURCES);
 }
 
 export function readNativeHostVersion(repoRoot) {
@@ -90,7 +106,7 @@ export function readNativeHostVersion(repoRoot) {
   return readFileSync(versionPath, 'utf8').trim();
 }
 
-function main() {
+export function runSourceHashCli(computeSourceSha256) {
   const args = process.argv.slice(2);
   let repoRoot = '.';
   let field = '';
@@ -105,7 +121,7 @@ function main() {
   }
   const resolvedRoot = resolve(repoRoot);
   const result = {
-    sourceSha256: computeNativeHostSourceSha256(resolvedRoot),
+    sourceSha256: computeSourceSha256(resolvedRoot),
     version: readNativeHostVersion(resolvedRoot),
   };
   if (field) {
@@ -121,5 +137,5 @@ function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  runSourceHashCli(computeNativeHostSourceSha256);
 }

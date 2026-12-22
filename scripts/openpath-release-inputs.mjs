@@ -77,6 +77,8 @@ const RELEASE_INPUT_DEFINITIONS_MUTABLE = {
     ],
     trees: ['windows', 'runtime', 'rust', ...FIREFOX_RUNTIME_TREES],
     excludes: [
+      'windows/agent/prebuilt',
+      'windows/agent/signed',
       'windows/native-host/prebuilt',
       'windows/native-host/signed',
       'windows/offline-installer/build',

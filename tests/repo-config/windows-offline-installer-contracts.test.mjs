@@ -13,6 +13,7 @@ import {
   readWorkflow,
   readYamlFile,
   requireStep,
+  readAction,
 } from './helpers/workflow-yaml.mjs';
 import { readText } from './support.mjs';
 
@@ -1524,6 +1525,28 @@ test('Rust Windows native host builds apply the static CRT config and stage the 
   assert.match(windowsAction, /\(cd rust && cargo xwin build/u);
   assert.match(windowsAction, /\(cd rust && cargo build/u);
   assert.match(windowsAction, /OpenPath-NativeHost\.prebuilt\.json/u);
+  assert.match(windowsAction, /openpathd\.prebuilt\.json/u);
+  for (const source of [windowsAction, dockerfile]) {
+    assert.match(source, /-p openpath-native-host -p openpathd\b/u);
+    assert.match(source, /openpathd-source-hash\.mjs/u);
+  }
+  // With two files in the artifact its root is windows/, so that is the download target.
+  const download = readAction('.github/actions/build-rust-windows/action.yml').runs.steps.find(
+    (step) => step.uses?.startsWith('actions/download-artifact@')
+  );
+  assert.equal(download.with.path, 'windows');
+  assert.match(
+    dockerfile,
+    /COPY --from=rust-builder \/src\/windows\/agent\/prebuilt \.\/windows\/agent\/prebuilt/u
+  );
+  assert.match(
+    dockerfile,
+    /COPY windows\/offline-installer\/scripts\/openpathd-source-hash\.mjs /u
+  );
+  for (const ignoreFile of ['.gitignore', '.dockerignore']) {
+    assert.match(readText(ignoreFile), /^windows\/agent\/prebuilt\/?$/mu, ignoreFile);
+  }
+  assert.match(readText('.gitignore'), /^windows\/agent\/signed\/$/mu);
   assert.match(linuxAction, /\(cd rust && cargo build/u);
   assert.match(dockerfile, /FROM (?:--platform=\S+ )?rust:[^\s]+ AS rust-builder/u);
   assert.match(dockerfile, /cargo xwin build/u);

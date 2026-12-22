@@ -22,7 +22,7 @@ import {
   readWorkflow,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
-import { projectRoot, readText } from './support.mjs';
+import { assertUploadsBothRustExecutables, projectRoot, readText } from './support.mjs';
 
 test('delivery contracts run public request regressions before reporting success', () => {
   const ciWorkflow = readWorkflow('.github/workflows/ci.yml');
@@ -702,6 +702,7 @@ test('required Windows CI runs Pester in an untracked child host without success
   );
   assert.equal(nativeHostUploadSteps.length, 1, 'the hosted job uploads only the native host');
   assert.equal(nativeHostUploadSteps[0].with?.name, 'rust-windows-native-host-exe');
+  assertUploadsBothRustExecutables(nativeHostUploadSteps[0]);
   assert.ok(getJobNeeds(runnerPesterJob).includes('build-rust-windows-native-host'));
   const runnerStageStep = getSteps(runnerPesterJob).find(
     (step) => step?.uses === './.github/actions/build-rust-windows'
@@ -1088,4 +1089,16 @@ test('every self-hosted Windows workflow job that resets the runner holds the sh
       checkedJobs.includes('e2e-tests.yml:windows-captive-portal-navigation'),
     'expected e2e-tests.yml Windows jobs to be guarded by the shared Windows runner lock contract'
   );
+});
+
+test('hosted Windows CI checks the openpathd executable that the build action staged', () => {
+  const job = getJob(readWorkflow('.github/workflows/ci.yml'), 'test-windows-hosted', 'ci.yml');
+  const step = requireStep(
+    job,
+    (candidate) => candidate?.name === 'Verify openpathd on Windows',
+    'ci.yml should verify openpathd on a real Windows'
+  );
+  assert.match(step.run, /-BinaryPath windows\/agent\/prebuilt\/openpathd\.exe/u);
+  assert.doesNotMatch(step.run, /cargo/u, 'a second build would test a binary that never ships');
+  assert.equal(step.if, 'matrix.shard == 1');
 });

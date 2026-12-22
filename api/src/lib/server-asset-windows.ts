@@ -14,6 +14,9 @@ const WINDOWS_AGENT_DIRECTORIES = ['lib', 'scripts'] as const;
 // prebuilt metadata; the retired C# source is no longer shipped.
 const WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY = 'native-host/prebuilt';
 const WINDOWS_AGENT_NATIVE_HOST_PREBUILT_EXTENSIONS = /OpenPath-NativeHost\.(exe|prebuilt\.json)$/i;
+// The openpathd service travels the same way.
+const WINDOWS_AGENT_SERVICE_PREBUILT_DIRECTORY = 'agent/prebuilt';
+const WINDOWS_AGENT_SERVICE_PREBUILT_FILES = /[\\/]openpathd\.(exe|prebuilt\.json)$/i;
 // The classroom tray source compiles on the endpoint like the native host;
 // publish only .cs files from tray/.
 const WINDOWS_AGENT_TRAY_DIRECTORY = 'tray';
@@ -134,6 +137,11 @@ export function buildWindowsAgentFileManifest(options?: {
     path.join(roots.windowsAgentRoot, WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY),
     WINDOWS_AGENT_NATIVE_HOST_PREBUILT_DIRECTORY,
     WINDOWS_AGENT_NATIVE_HOST_PREBUILT_EXTENSIONS
+  );
+  addManifestDirectory(
+    path.join(roots.windowsAgentRoot, WINDOWS_AGENT_SERVICE_PREBUILT_DIRECTORY),
+    WINDOWS_AGENT_SERVICE_PREBUILT_DIRECTORY,
+    WINDOWS_AGENT_SERVICE_PREBUILT_FILES
   );
   addManifestDirectory(
     path.join(roots.windowsAgentRoot, WINDOWS_AGENT_TRAY_DIRECTORY),

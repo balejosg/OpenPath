@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeNativeHostSourceSha256 } from './native-host-source-hash.mjs';
+import { computeOpenpathdSourceSha256 } from './openpathd-source-hash.mjs';
 
 const REQUIRED_REPO_PATHS = ['VERSION'];
 const REQUIRED_EXTENSION_ARTIFACTS = [
@@ -74,57 +75,72 @@ export function resolveNativeHostSigning(repoRoot) {
   };
 }
 
-export function resolveNativeHostPrebuilt(repoRoot) {
-  const prebuiltRoot = join(repoRoot, 'windows', 'native-host', 'prebuilt');
-  const executablePath = join(prebuiltRoot, 'OpenPath-NativeHost.exe');
-  const metadataPath = join(prebuiltRoot, 'OpenPath-NativeHost.prebuilt.json');
+// One set of rules for every Rust executable staged with its prebuilt metadata:
+// neither file is fine, anything inconsistent is an error.
+function resolveRustPrebuilt(repoRoot, prebuilt) {
+  const { keyPrefix, name, directory, baseName, computeSourceSha256 } = prebuilt;
+  const executableName = `${baseName}.exe`;
+  const metadataName = `${baseName}.prebuilt.json`;
+  const executablePath = join(repoRoot, ...directory, executableName);
+  const metadataPath = join(repoRoot, ...directory, metadataName);
+  const failed = (error) => ({ [keyPrefix]: false, error });
   if (!existsSync(executablePath) && !existsSync(metadataPath)) {
-    return { nativeHostPrebuilt: false, nativeHostPrebuiltSourceSha256: '' };
+    return { [keyPrefix]: false, [`${keyPrefix}SourceSha256`]: '' };
   }
   if (!existsSync(executablePath) || !existsSync(metadataPath)) {
-    return {
-      nativeHostPrebuilt: false,
-      error:
-        'staged Rust prebuilt native host is incomplete: OpenPath-NativeHost.exe and OpenPath-NativeHost.prebuilt.json must be staged together',
-    };
+    return failed(
+      `staged Rust prebuilt ${name} is incomplete: ${executableName} and ${metadataName} must be staged together`
+    );
   }
   let metadata;
   try {
     metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
   } catch (error) {
-    return {
-      nativeHostPrebuilt: false,
-      error: `unreadable native host prebuilt metadata: ${error.message}`,
-    };
+    return failed(`unreadable ${name} prebuilt metadata: ${error.message}`);
   }
   const executableSha256 = sha256File(executablePath);
   const metadataExecutable = String(metadata.executableSha256 ?? '').toLowerCase();
   const metadataSource = String(metadata.sourceSha256 ?? '').toLowerCase();
-  const sourceSha256 = computeNativeHostSourceSha256(repoRoot);
+  const sourceSha256 = computeSourceSha256(repoRoot);
   if (metadata.schemaVersion !== 1) {
-    return {
-      nativeHostPrebuilt: false,
-      error: 'native host prebuilt metadata schemaVersion must be 1',
-    };
+    return failed(`${name} prebuilt metadata schemaVersion must be 1`);
   }
   if (!metadataSource || (sourceSha256 && metadataSource !== sourceSha256)) {
-    return {
-      nativeHostPrebuilt: false,
-      error: `staged Rust prebuilt native host source ${metadataSource || '<missing>'} does not match current source ${sourceSha256}`,
-    };
+    return failed(
+      `staged Rust prebuilt ${name} source ${metadataSource || '<missing>'} does not match current source ${sourceSha256}`
+    );
   }
   if (metadataExecutable !== executableSha256) {
-    return {
-      nativeHostPrebuilt: false,
-      error: `staged Rust prebuilt native host sha256 ${executableSha256} does not match its metadata ${metadataExecutable || '<missing>'}`,
-    };
+    return failed(
+      `staged Rust prebuilt ${name} sha256 ${executableSha256} does not match its metadata ${metadataExecutable || '<missing>'}`
+    );
   }
   return {
-    nativeHostPrebuilt: true,
-    nativeHostPrebuiltSourceSha256: metadataSource,
-    nativeHostPrebuiltExecutableSha256: executableSha256,
-    nativeHostPrebuiltVersion: String(metadata.version ?? ''),
+    [keyPrefix]: true,
+    [`${keyPrefix}SourceSha256`]: metadataSource,
+    [`${keyPrefix}ExecutableSha256`]: executableSha256,
+    [`${keyPrefix}Version`]: String(metadata.version ?? ''),
   };
+}
+
+export function resolveNativeHostPrebuilt(repoRoot) {
+  return resolveRustPrebuilt(repoRoot, {
+    keyPrefix: 'nativeHostPrebuilt',
+    name: 'native host',
+    directory: ['windows', 'native-host', 'prebuilt'],
+    baseName: 'OpenPath-NativeHost',
+    computeSourceSha256: computeNativeHostSourceSha256,
+  });
+}
+
+export function resolveAgentServicePrebuilt(repoRoot) {
+  return resolveRustPrebuilt(repoRoot, {
+    keyPrefix: 'agentServicePrebuilt',
+    name: 'agent service',
+    directory: ['windows', 'agent', 'prebuilt'],
+    baseName: 'openpathd',
+    computeSourceSha256: computeOpenpathdSourceSha256,
+  });
 }
 
 function listFilesRecursive(root, excludedPaths = new Set()) {
@@ -298,6 +314,10 @@ function main() {
   if (nativeHostPrebuilt.error) {
     errors.push(nativeHostPrebuilt.error);
   }
+  const agentServicePrebuilt = resolveAgentServicePrebuilt(repoRoot);
+  if (agentServicePrebuilt.error) {
+    errors.push(agentServicePrebuilt.error);
+  }
   if (errors.length > 0) {
     console.error('Offline installer payload inventory incomplete:');
     for (const error of errors) {
@@ -325,6 +345,8 @@ function main() {
           nativeHostPrebuiltVersion: nativeHostPrebuilt.nativeHostPrebuiltVersion,
         }
       : {}),
+    agentServicePrebuilt: agentServicePrebuilt.agentServicePrebuilt,
+    ...(agentServicePrebuilt.agentServicePrebuilt ? agentServicePrebuilt : {}),
     ...(nativeHostSigning.nativeHostSigned
       ? {
           nativeHostExecutableSha256: nativeHostSigning.nativeHostExecutableSha256,

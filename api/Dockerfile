@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-# Build the unified Rust Windows native host prebuilt before the API image so
-# the self-update manifest can serve it from the production image.
+# Build the Rust Windows prebuilts (native host and openpathd service) before the
+# API image so the self-update manifest can serve them from the production image.
 FROM --platform=$BUILDPLATFORM rust:1.100.1-bookworm AS rust-builder
 
 WORKDIR /src
@@ -19,6 +19,7 @@ RUN apt-get update \
 COPY rust ./rust
 COPY VERSION ./VERSION
 COPY windows/offline-installer/scripts/native-host-source-hash.mjs ./windows/offline-installer/scripts/native-host-source-hash.mjs
+COPY windows/offline-installer/scripts/openpathd-source-hash.mjs ./windows/offline-installer/scripts/openpathd-source-hash.mjs
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/rust/target \
@@ -27,16 +28,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     export XWIN_CACHE_DIR=/root/.cache/xwin; \
     cd /src/rust; \
     cargo xwin build --manifest-path Cargo.toml --locked --release \
-      --target x86_64-pc-windows-msvc -p openpath-native-host; \
-    mkdir -p /src/windows/native-host/prebuilt; \
-    cp target/x86_64-pc-windows-msvc/release/openpath-native-host.exe \
-      /src/windows/native-host/prebuilt/OpenPath-NativeHost.exe; \
-    source_sha="$(node /src/windows/offline-installer/scripts/native-host-source-hash.mjs --repo-root /src --field sourceSha256)"; \
-    exe_sha="$(sha256sum /src/windows/native-host/prebuilt/OpenPath-NativeHost.exe | cut -d' ' -f1)"; \
-    version="$(tr -d '\r\n' < /src/VERSION)"; \
-    printf '{"schemaVersion":1,"sourceSha256":"%s","executableSha256":"%s","version":"%s"}\n' \
-      "$source_sha" "$exe_sha" "$version" \
-      > /src/windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json
+      --target x86_64-pc-windows-msvc -p openpath-native-host -p openpathd; \
+    stage_prebuilt() { \
+      mkdir -p "/src/$2"; \
+      cp "target/x86_64-pc-windows-msvc/release/$1.exe" "/src/$2/$3.exe"; \
+      source_sha="$(node "/src/windows/offline-installer/scripts/$4" --repo-root /src --field sourceSha256)"; \
+      exe_sha="$(sha256sum "/src/$2/$3.exe" | cut -d' ' -f1)"; \
+      version="$(tr -d '\r\n' < /src/VERSION)"; \
+      printf '{"schemaVersion":1,"sourceSha256":"%s","executableSha256":"%s","version":"%s"}\n' \
+        "$source_sha" "$exe_sha" "$version" > "/src/$2/$3.prebuilt.json"; \
+    }; \
+    stage_prebuilt openpath-native-host windows/native-host/prebuilt OpenPath-NativeHost \
+      native-host-source-hash.mjs; \
+    stage_prebuilt openpathd windows/agent/prebuilt openpathd openpathd-source-hash.mjs
 
 FROM node:20-alpine AS builder
 
@@ -114,6 +118,7 @@ COPY --from=builder /app/react-spa/dist ./react-spa/dist
 COPY --from=builder /app/api/data ./api/data
 COPY --from=builder /app/windows ./windows
 COPY --from=rust-builder /src/windows/native-host/prebuilt ./windows/native-host/prebuilt
+COPY --from=rust-builder /src/windows/agent/prebuilt ./windows/agent/prebuilt
 COPY --from=builder /app/runtime ./runtime
 COPY --from=builder /app/VERSION ./VERSION
 

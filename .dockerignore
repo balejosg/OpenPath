@@ -11,6 +11,7 @@
 rust/target
 linux/build-rust
 windows/native-host/prebuilt
+windows/agent/prebuilt
 
 # Test artifacts
 **/test-results
