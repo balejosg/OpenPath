@@ -92,12 +92,17 @@ $env:OPENPATH_POLICY_CONVERTER_MODE = ''
 # The template artifact ships the payload manifest with the exact signed xpi
 # digest the fixture must serve on the managed API path (Phase 3A.2 K1).
 $templateXpiSha = ''
+# The same manifest says whether the template ships openpathd: older builds have
+# no such field and stay on Acrylic. '' when there is no manifest.
+$templateDnsEngine = ''
 try {
     $manifestPath = Join-Path (Split-Path -Parent $TemplatePath) 'payload-manifest.json'
     if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
         $xpiEntry = @($manifest.payloads | Where-Object { [string]$_.path -like '*openpath-firefox-extension.xpi' }) | Select-Object -First 1
         if ($xpiEntry) { $templateXpiSha = [string]$xpiEntry.sha256 }
+        $shipsAgent = $manifest.PSObject.Properties['agentServicePrebuilt']
+        $templateDnsEngine = if ($shipsAgent -and [bool]$shipsAgent.Value) { 'openpathd' } else { 'acrylic' }
     }
 }
 catch { $templateXpiSha = '' }
@@ -135,6 +140,7 @@ function Invoke-FirstVisitScene {
             repetition        = $Repetition
             labScenario       = $labScenario
             templateXpiSha256 = $templateXpiSha
+            templateDnsEngine = $templateDnsEngine
             # Phase 6 B/C: only dispatch inputs reach the guest; they travel
             # inside the per-scenario payload so no site ever lands in the
             # repo or in the nightly/auto-run plans.

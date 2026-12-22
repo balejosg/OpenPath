@@ -708,6 +708,23 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
             }
         }
 
+        It 'fails the policy readiness when the unlisted name gets <Address>' -ForEach @(
+            @{ Address = '127.0.0.1' }
+            @{ Address = '203.0.113.9' }
+        ) {
+            Set-LaneMachine
+            Mock Resolve-DnsName { [pscustomobject]@{ IPAddress = $(if ($Name -like 'blocked.*') { $Address } else { '127.0.0.1' }) } }
+
+            { Assert-WindowsDnsPolicyReady } | Should -Throw "*blocked.127.0.0.1.sslip.io resolved to $Address*"
+        }
+
+        It 'accepts an empty reply for the unlisted name' {
+            Set-LaneMachine
+            Mock Resolve-DnsName { if ($Name -notlike 'blocked.*') { [pscustomobject]@{ IPAddress = '127.0.0.1' } } }
+
+            { Assert-WindowsDnsPolicyReady } | Should -Not -Throw
+        }
+
         It 'runs the update again when the block did not reach the installed whitelist' {
             Set-LaneMachine
             $script:Updates = 0

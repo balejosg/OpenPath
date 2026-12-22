@@ -119,7 +119,7 @@ The Windows agent transfers data only to the OpenPath server the administrator c
         v
 +-----------------------+   +-----------------------+
 |  Linux Agent          |   |  Windows Agent         |
-|  dnsmasq + iptables   |   |  Acrylic DNS + FW      |
+|  dnsmasq + iptables   |   |  openpathd DNS + FW    |
 |  local enforcement    |   |  local enforcement     |
 +-----------+-----------+   +-----------+-----------+
             |                           |
@@ -138,15 +138,15 @@ The Windows agent transfers data only to the OpenPath server the administrator c
 
 ## What Ships Today
 
-| Package                                             | Purpose                                                                                |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`api/`](api/README.md)                             | Express + tRPC service, setup flow, agent delivery, and public request endpoints       |
-| [`react-spa/`](react-spa/README.md)                 | Administration UI for managing classrooms, domains, and policy                         |
-| [`linux/`](linux/README.md)                         | Debian/Ubuntu agent: dnsmasq, iptables, SSE updates, self-update                       |
-| [`windows/`](windows/README.md)                     | PowerShell agent: Acrylic DNS Proxy, Windows Firewall, scheduled tasks, browser policy |
-| [`firefox-extension/`](firefox-extension/README.md) | Browser extension with managed distribution for Firefox and Chromium                   |
-| [`shared/`](shared/README.md)                       | Shared schemas, domain helpers, validation, and role definitions                       |
-| [`dashboard/`](dashboard/README.md)                 | Compatibility layer bridging legacy REST flows to the tRPC API                         |
+| Package                                             | Purpose                                                                                         |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [`api/`](api/README.md)                             | Express + tRPC service, setup flow, agent delivery, and public request endpoints                |
+| [`react-spa/`](react-spa/README.md)                 | Administration UI for managing classrooms, domains, and policy                                  |
+| [`linux/`](linux/README.md)                         | Debian/Ubuntu agent: dnsmasq, iptables, SSE updates, self-update                                |
+| [`windows/`](windows/README.md)                     | PowerShell agent: `openpathd` or Acrylic DNS, Windows Firewall, scheduled tasks, browser policy |
+| [`firefox-extension/`](firefox-extension/README.md) | Browser extension with managed distribution for Firefox and Chromium                            |
+| [`shared/`](shared/README.md)                       | Shared schemas, domain helpers, validation, and role definitions                                |
+| [`dashboard/`](dashboard/README.md)                 | Compatibility layer bridging legacy REST flows to the tRPC API                                  |
 
 ## Getting Started
 

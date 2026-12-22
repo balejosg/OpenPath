@@ -98,7 +98,7 @@ From the shared workspace the same lanes are `../scripts/validate-hypothesis.sh 
 ## Repo Map
 
 - `linux/`: Bash endpoint agent (`dnsmasq`, firewall rules, systemd, browser policy helpers); instructions: [`linux/AGENTS.md`](linux/AGENTS.md)
-- `windows/`: PowerShell endpoint agent (Acrylic DNS Proxy, Windows Firewall, Task Scheduler, browser rollout); module map and required checks: [`windows/AGENTS.md`](windows/AGENTS.md)
+- `windows/`: PowerShell endpoint agent (`openpathd` or Acrylic DNS engine, Windows Firewall, Task Scheduler, browser rollout); module map and required checks: [`windows/AGENTS.md`](windows/AGENTS.md)
 - `api/`: Express + tRPC service with PostgreSQL/Drizzle; instructions: [`api/AGENTS.md`](api/AGENTS.md)
 - `dashboard/`: REST compatibility proxy over API tRPC routes
 - `react-spa/`: React SPA and Playwright/Vitest coverage

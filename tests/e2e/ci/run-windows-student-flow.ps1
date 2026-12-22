@@ -1699,6 +1699,10 @@ function Assert-WindowsDnsPolicyReady {
         if ($blockedAddresses -contains $blockedFixtureIp) {
             $dnsErrors += "$blockedProbeHost resolved to $blockedFixtureIp through $($script:DnsEngine), expected default deny"
         }
+        elseif ($blockedAddresses.Count -gt 0) {
+            # Any address is an answer, not only the one the name asks for.
+            $dnsErrors += "$blockedProbeHost resolved to $($blockedAddresses -join ',') through $($script:DnsEngine), expected default deny"
+        }
     }
     catch {
         Write-DiagnosticNote "$blockedProbeHost returned DNS error through $($script:DnsEngine), treating as blocked: $($_.Exception.Message)"

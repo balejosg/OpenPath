@@ -41,10 +41,11 @@ are `<role><n>-<token>.<ip>.sslip.io`, unique per run:
 The page self-reports to `POST /__report`: computed style, executed scripts,
 painted API, font/image load, navigation type, in-page reload counter and
 per-wave times from `navigationStart`. The server records every request and
-report as JSONL. The product's AcrylicHosts renderer maps **whitelisted** sslip names
-(the anchors) to a static `<ip> <domain>` line (`Get-AcrylicForwardRules`), so
-anchor queries never reach the DNS fixture; **learned runtime dependencies** use
-an exact forward rule (`Get-AcrylicExactForwardRule`) and _are_ forwarded to the
+report as JSONL. The product's DNS engine answers **whitelisted** sslip names
+(the anchors) itself with the embedded IPv4 (Acrylic: a static `<ip> <domain>`
+line from `Get-AcrylicForwardRules`; `openpathd` synthesizes the address), so
+anchor queries never reach the DNS fixture; **learned runtime dependencies** are
+exact forward rules and _are_ forwarded to the
 fixture (visible as `sslip-answer` in `dns.jsonl`). A dependency therefore
 resolves **only after the product learns it** (Phase 5.3 P5; see the fixture
 docstring for the exact path).
@@ -127,6 +128,39 @@ Known fixture difference: the fixture does not emulate
 `/api/machines/client-config` or `/trpc/healthReports.submit` (both 404). It is
 inert for this lane (client-config only syncs `captivePortalDomains` into the
 runtime dependency worker), but it is a documented difference from production.
+
+## DNS engine of a scene
+
+A scene knows which DNS engine serves it before it measures:
+
+- the suite reads `agentServicePrebuilt` from the template's
+  `payload-manifest.json` and passes it to each scene as `templateDnsEngine`
+  (`openpathd`, or `acrylic` for a template without it);
+- right after `configure`, whose update may already have switched, the guest step
+  `dns-engine-settle` settles `openpathd` with `windows-dns-engine.ps1` (staged
+  next to the harness with the product files it reads). A product version without
+  `openpathd` stays on Acrylic and says so. When `openpathd` does not settle, the
+  scene still measures the engine the product returned to and is red with
+  `dns-engine-not-settled`;
+- after the visit, `dns-engine-state` reads the engine again.
+
+A scene is red without the evidence (`dns-engine-evidence-missing`, INFRA), when
+the network postponed the switch (`dns-engine-network-unavailable`, INFRA), and
+when the engine changed, was switching or did not serve
+(`dns-engine-changed-during-scene`, `dns-engine-switching`,
+`dns-engine-not-serving`). These three and `dns-engine-not-settled` are PRODUCT,
+except in the `floor` and `site` scenes, where they are INFRA. A blocking Code
+Integrity event that names `openpathd.exe` adds the product reason
+`dns-engine-blocked-by-smart-app-control`.
+
+`metrics.json` records `dnsEngine`, `acrylicLines` and `openpathdLines`;
+`observe-verdict.json` has a `dnsEngine` section with both readings. The summary
+has the engine of each row and baseline, `dnsEngines` and `mixedDnsEngines`, and
+a warning when the visits of a run were served by different engines.
+
+`openpathd` writes no PowerShell worker lines, so `overlayStamps`,
+`workerApplyMs`, the stamp gaps and the worker gaps of the stall diagnosis are
+empty with it. Sampler gaps are classified as before.
 
 ## Verdict
 
@@ -284,11 +318,18 @@ launch:
   an update run was still in course when the first dependency retention arrived
   (`Get-OpenPathFirstVisitUpdateContention`);
 - the acceptance counters are the canary retention metrics: enqueue->ready
-  p95 <= 3 s and zero `cancelled-budget` holds (`CONTENTION-PASS`).
+  p95 <= 3 s and zero `cancelled-budget` holds (`CONTENTION-PASS`);
+- the engine that served must not restart for unchanged content, restart again
+  before the previous start ends, or restart next to a `ready`. With Acrylic the
+  restarts are its log lines (`acrylic-restart-*`). `openpathd` applies a policy
+  without restarting, so every new `openpathd` process since the boot counts
+  (`openpathd-restart-*`, from the PIDs in `openpath.log` and the serving PID). A
+  log that does not reach back to the boot, or has no line of the engine, is
+  `dns-engine-evidence-missing`, not zero restarts.
 
 Phase 7 P1 adds the stall diagnosis to every scene. The guest runs a 50 ms
 sampler (high-resolution counter + UTC clock) with a per-second CPU census
-(firefox, the worker powershell, MsMpEng, Acrylic and system CPU); the
+(firefox, the worker powershell, MsMpEng, Acrylic, `openpathd` and system CPU); the
 controller samples the Proxmox host (`/proc/pressure/{cpu,io,memory}`, load,
 the VM's kvm CPU) and classifies every >2 s worker/fast-apply gap:
 

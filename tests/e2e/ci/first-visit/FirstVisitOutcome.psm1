@@ -19,6 +19,46 @@ function Get-OpenPathFirstVisitOutcomeField {
     return $property.Value
 }
 
+function Get-OpenPathFirstVisitDnsEngineSection {
+    <#
+    .SYNOPSIS
+    Which DNS engine served one scene, and why it cannot be trusted.
+    .DESCRIPTION
+    Prepared is the evidence from the settle before the warm-up, Observed the
+    evidence after the visit. `engine` is `mixed` when they differ; `reasons` is
+    empty only when the same engine served both times and it is the one the
+    product version should be on.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Prepared = $null,
+        [AllowNull()][object]$Observed = $null
+    )
+    $before = [string](Get-OpenPathFirstVisitOutcomeField -InputObject $Prepared -Name 'engine')
+    $after = [string](Get-OpenPathFirstVisitOutcomeField -InputObject $Observed -Name 'engine')
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $engine = if ($after) { $after } else { $before }
+    if (-not $before -or -not $after) { $reasons.Add('dns-engine-evidence-missing') | Out-Null }
+    else {
+        $notSettled = [string](Get-OpenPathFirstVisitOutcomeField -InputObject $Prepared -Name 'notSettled')
+        # The product postpones a switch when the network fails, without judging
+        # the binary: that is the lab, not the product.
+        if ($notSettled -match 'reason=dns-engine-network-unavailable') { $reasons.Add('dns-engine-network-unavailable') | Out-Null }
+        elseif ($notSettled) { $reasons.Add('dns-engine-not-settled') | Out-Null }
+        if ($before -ne $after) {
+            $engine = 'mixed'
+            $reasons.Add('dns-engine-changed-during-scene') | Out-Null
+        }
+        if ([string](Get-OpenPathFirstVisitOutcomeField -InputObject $Observed -Name 'phase') -eq 'switching') {
+            $reasons.Add('dns-engine-switching') | Out-Null
+        }
+        elseif (-not [bool](Get-OpenPathFirstVisitOutcomeField -InputObject $Observed -Name 'serving')) {
+            $reasons.Add('dns-engine-not-serving') | Out-Null
+        }
+    }
+    return [ordered]@{ engine = $engine; reasons = @($reasons.ToArray()); prepared = $Prepared; observed = $Observed }
+}
+
 function Get-OpenPathFirstVisitSceneOutcome {
     <#
     .SYNOPSIS
@@ -78,6 +118,18 @@ function Get-OpenPathFirstVisitSceneOutcome {
         if ($null -ne $blockedPath) { $outcome.blockedPathEnforced = [bool]$blockedPath }
         $hostStarted = Get-OpenPathFirstVisitOutcomeField -InputObject $VerdictFile -Name 'hostStarted'
         if ($null -ne $hostStarted) { $outcome.hostStarted = [bool]$hostStarted }
+        # Every kind of scene: a visit without a known, serving engine that did
+        # not change proves nothing about the product.
+        $dnsEngine = Get-OpenPathFirstVisitOutcomeField -InputObject $VerdictFile -Name 'dnsEngine'
+        $engineReasons = @(Get-OpenPathFirstVisitOutcomeField -InputObject $dnsEngine -Name 'reasons' | Where-Object { $_ })
+        if ($engineReasons.Count -gt 0) {
+            $environment = $isSite -or $isFloor -or ($engineReasons -contains 'dns-engine-evidence-missing') -or
+                ($engineReasons -contains 'dns-engine-network-unavailable')
+            $outcome.category = if ($environment) { 'INFRA' } else { 'PRODUCT' }
+            $outcome.reasons = @(@($outcome.reasons | Where-Object { $_ }) + $engineReasons)
+            $outcome.error = $engineReasons -join ','
+            return [pscustomobject]$outcome
+        }
         if ($isSite) {
             # Canary classification: the document was written by the controller
             # after the collect; evidence incompleteness (or an observe error
@@ -298,4 +350,4 @@ function Get-OpenPathFirstVisitSceneRetryReason {
     return Get-OpenPathFirstVisitRetryReason -Category $outcome.category -Metrics $evidence['metrics']
 }
 
-Export-ModuleMember -Function Get-OpenPathFirstVisitSceneOutcome, Get-OpenPathFirstVisitOutcomeField, Get-OpenPathFirstVisitRetryReason, Get-OpenPathFirstVisitSceneRetryReason
+Export-ModuleMember -Function Get-OpenPathFirstVisitDnsEngineSection, Get-OpenPathFirstVisitSceneOutcome, Get-OpenPathFirstVisitOutcomeField, Get-OpenPathFirstVisitRetryReason, Get-OpenPathFirstVisitSceneRetryReason

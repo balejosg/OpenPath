@@ -18,6 +18,7 @@ Import-Module (Join-Path $PSScriptRoot '..\first-visit\FirstVisitHostRecovery.ps
 Import-Module (Join-Path $PSScriptRoot '..\first-visit\FirstVisitStall.psm1') -Force
 # Phase 8e: SAC scene verdict (pure, tested).
 Import-Module (Join-Path $PSScriptRoot '..\first-visit\FirstVisitSacScene.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\first-visit\FirstVisitOutcome.psm1') -Force
 
 $script:OpenPathFirstVisitCaptureOffsets = @(5, 10, 15, 20, 30, 60)
 $script:OpenPathFirstVisitRefreshSettleSeconds = 30
@@ -122,8 +123,13 @@ function Get-OpenPathFirstVisitSettings {
         }
         if ($siteDomains.Count -eq 0) { throw 'first-visit-site-whitelist-required' }
     }
+    # What the template ships, from its payload manifest; '' when unknown and
+    # the guest decides from the installed tree.
+    $templateDnsEngine = if ($firstVisit) { [string](Get-OpenPathLabField -InputObject $firstVisit -Name 'templateDnsEngine') } else { '' }
+    if ($templateDnsEngine -notin @('', 'acrylic', 'openpathd')) { throw "first-visit-dns-engine-invalid:$templateDnsEngine" }
     return [pscustomobject]@{
         Scenario        = $scenario
+        TemplateDnsEngine = $templateDnsEngine
         FixtureUrl      = "http://$hostAddress"
         DnsIp           = $hostAddress
         DnsUpstream     = $upstream
@@ -510,6 +516,8 @@ function Send-OpenPathFirstVisitStep {
         [string]$PersonalizedGuestPath = '',
         [string]$Capabilities = '',
         [string]$FixtureBaselineJson = '',
+        # The DNS engine the scene expects (settle) or settled on (state).
+        [string]$DnsEngine = '',
         # Phase 8e: only the SAC scenes pass /DisableSmartAppControl to the
         # offline setup (which forwards it to the installer child).
         [switch]$DisableSmartAppControlInstall,
@@ -560,6 +568,7 @@ function Send-OpenPathFirstVisitStep {
     if ($DisableSmartAppControlInstall) { $arguments += '-DisableSmartAppControlInstall' }
     if ($Capabilities) { $arguments += '-Capabilities ' + (ConvertTo-OpenPathLabPowerShellLiteral -Value $Capabilities) }
     if ($FixtureBaselineJson) { $arguments += '-FixtureBaselineJson ' + (ConvertTo-OpenPathLabPowerShellLiteral -Value $FixtureBaselineJson) }
+    if ($DnsEngine) { $arguments += '-DnsEngine ' + (ConvertTo-OpenPathLabPowerShellLiteral -Value $DnsEngine) }
     # Phase 6.1 C: every step of the scene shares the prepare start mark so the
     # CodeIntegrity XML queries are bounded to the scene.
     $sceneStartedAtArgument = [string](Get-OpenPathLabField -InputObject $Settings -Name 'SceneStartedAt')
@@ -887,7 +896,9 @@ function Get-OpenPathFirstVisitMetrics {
         # Phase 7 P1: stall classification (sampler + host pressure + log gaps).
         [AllowNull()][object]$Stall = $null,
         # Phase 7 L2: smart_app_control=on-before-install evidence.
-        [AllowNull()][object]$OnBeforeInstall = $null
+        [AllowNull()][object]$OnBeforeInstall = $null,
+        # Which DNS engine served the visit (Get-OpenPathFirstVisitDnsEngineSection).
+        [AllowNull()][object]$DnsEngine = $null
     )
     $hostProfile = @()
     foreach ($line in $StartupProfiles) {
@@ -908,9 +919,11 @@ function Get-OpenPathFirstVisitMetrics {
     $workerApplyMs = -1
     $overlayStamps = 0
     $acrylicLines = 0
+    $openpathdLines = 0
     if ($LogLines) {
         $overlayStamps = @($LogLines | Where-Object { $_ -match 'stamped' }).Count
         $acrylicLines = @($LogLines | Where-Object { $_ -match '(?i)acrylic' }).Count
+        $openpathdLines = @($LogLines | Where-Object { $_ -match '(?i)openpathd' }).Count
     }
     if ($FixtureState -and (Get-OpenPathLabField -InputObject $FixtureState -Name 'workerStateJson')) {
         try {
@@ -1008,6 +1021,8 @@ function Get-OpenPathFirstVisitMetrics {
         workerApplyMs  = $workerApplyMs
         overlayStamps  = $overlayStamps
         acrylicLines   = $acrylicLines
+        openpathdLines = $openpathdLines
+        dnsEngine      = [string](Get-OpenPathLabField -InputObject $DnsEngine -Name 'engine')
         warmup         = [ordered]@{
             xpiFetchAfterArmSeconds = $xpiFetchAfterArmSeconds
             verificationStatus   = $verificationStatus
@@ -1127,6 +1142,30 @@ Write-Output 'launcher-staged'
         $localHash = (Get-FileHash -LiteralPath $localModule -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($guestHash -and ($guestHash.ToLowerInvariant() -ne $localHash)) { throw "first-visit-helper-hash-mismatch-$moduleName" }
     }
+    # The end-to-end DNS engine helper and the product files it reads, laid out
+    # as in the checkout so that its relative paths resolve.
+    $repoRoot = [System.IO.Path]::Combine($PSScriptRoot, '..', '..', '..', '..')
+    foreach ($relative in @(
+            'tests/e2e/ci/windows-dns-engine.ps1',
+            'windows/lib/internal/Cleanup.ProcessesAndTasks.ps1',
+            'windows/lib/internal/DNS.AgentService.ps1',
+            'windows/lib/internal/CapabilityStorage.ps1',
+            'windows/lib/internal/WindowsRoot.ps1',
+            'windows/lib/internal/AgentService.Build.ps1',
+            'windows/lib/internal/DNS.Acrylic.Install.ps1',
+            'windows/lib/internal/Common.Redaction.ps1'
+        )) {
+        $localFile = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([string[]](@($repoRoot) + $relative.Split('/'))))
+        if (-not (Test-Path -LiteralPath $localFile -PathType Leaf)) { throw "first-visit-helper-missing-$relative" }
+        $published = & $Transport.PublishArtifact $Paths.StagingDir $localFile
+        $url = [string](Get-OpenPathLabField -InputObject $published -Name 'url')
+        if ([string]::IsNullOrWhiteSpace($url)) { throw "first-visit-helper-publish-failed-$relative" }
+        $guestFile = $Paths.GuestDir.TrimEnd('\') + '\dns-engine\' + $relative.Replace('/', '\')
+        & $Transport.DownloadGuestArtifact $Vmid $url $guestFile | Out-Null
+        $guestHash = [string](& $Transport.GetGuestFileSha256 $Vmid $guestFile)
+        $localHash = (Get-FileHash -LiteralPath $localFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($guestHash -and ($guestHash.ToLowerInvariant() -ne $localHash)) { throw "first-visit-helper-hash-mismatch-$relative" }
+    }
     try { & $Transport.RemoveHostStaging $Paths.StagingDir | Out-Null } catch { }
     $fixture = Start-OpenPathFirstVisitFixture -Config $Config -Transport $Transport -RunId ([string](Get-OpenPathLabField -InputObject $Payload -Name 'runId')) -ArtifactsRoot ([string](Get-OpenPathLabField -InputObject $Payload -Name 'artifactsRoot')) -Scenario $scenarioNormalized -SiteUrl $firstVisit.SiteUrl -SiteDomains $firstVisit.SiteDomains
     Write-OpenPathFirstVisitGuestFixtureInfo -Transport $Transport -Vmid $Vmid -Settings $fixture.Settings -Plan $fixture.Plan
@@ -1190,6 +1229,12 @@ Write-Output 'launcher-staged'
         $sacPrepSample = [ordered]@{ label = 'install-end'; state = $sacPrepState; control = $sacPrepControl }
     }
     $configure = Send-OpenPathFirstVisitStep -Payload $Payload -Transport $Transport -Vmid $Vmid -Paths $Paths -Settings $settings -Phase 'prepare' -Step 'configure' -HarnessGuestPath $setup.HarnessGuestPath -TimeoutSeconds 900
+    # The update of the configure step may have switched the engine. Settle it
+    # now: nothing is measured on an unknown engine, and no switch may happen
+    # during the visit.
+    $settleStep = Send-OpenPathFirstVisitStep -Payload $Payload -Transport $Transport -Vmid $Vmid -Paths $Paths -Settings $settings -Phase 'prepare' -Step 'dns-engine-settle' -HarnessGuestPath $setup.HarnessGuestPath -DnsEngine $firstVisit.TemplateDnsEngine -TimeoutSeconds 600
+    $dnsEngine = Get-OpenPathLabField -InputObject (Get-OpenPathLabField -InputObject (Get-OpenPathLabField -InputObject $settleStep -Name 'body') -Name 'state') -Name 'dnsEngine'
+    Write-Host "first-visit DNS engine: $([string](Get-OpenPathLabField -InputObject $dnsEngine -Name 'engine')) template=$($firstVisit.TemplateDnsEngine)"
     # Phase 7 L2: with SAC already enforced, capture the compiled native host
     # state and run the product's own compile/ensure entrypoint.
     $hostCompile = $null
@@ -1410,6 +1455,7 @@ Write-Output 'autologon-on'
         dnsIp               = $firstVisit.DnsIp
         plan                = $fixture.Plan
         dnsTopology         = $dnsTopology
+        dnsEngine           = $dnsEngine
         install             = $install.body.state.install
         configured          = [bool]$configure.body.state.registered
         passwordReset       = ($passwordReset -match 'done')
@@ -1810,6 +1856,17 @@ function Invoke-OpenPathFirstVisitObserve {
         $repairReloads = $reloadCount
     }
     $browserRequests = if ($fixtureState) { [int](Get-OpenPathLabField -InputObject $fixtureState -Name 'browserRequests') } else { 0 }
+    # Which engine served the visit: the same one as after the settle, or the
+    # scene proves nothing.
+    $preparedDnsEngine = Get-OpenPathLabField -InputObject $state -Name 'dnsEngine'
+    $observedDnsEngine = $null
+    try {
+        $engineStep = Send-OpenPathFirstVisitStep -Payload $Payload -Transport $Transport -Vmid $Vmid -Paths $Paths -Settings $settings -Phase 'observe' -Step 'dns-engine-state' -HarnessGuestPath $harnessGuestPath -DnsEngine ([string](Get-OpenPathLabField -InputObject $preparedDnsEngine -Name 'engine')) -TimeoutSeconds 180 -AllowRetry -AllowFailed
+        $observedDnsEngine = Get-OpenPathLabField -InputObject (Get-OpenPathLabField -InputObject (Get-OpenPathLabField -InputObject $engineStep -Name 'body') -Name 'state') -Name 'dnsEngine'
+    }
+    catch { Write-Warning "first-visit DNS engine evidence failed: $($_.Exception.Message)" }
+    $dnsEngineSection = Get-OpenPathFirstVisitDnsEngineSection -Prepared $preparedDnsEngine -Observed $observedDnsEngine
+    Write-Host "first-visit DNS engine after the visit: $($dnsEngineSection.engine) reasons=$(@($dnsEngineSection.reasons) -join ',')"
     $plan = $state.plan
     $verdict = $null
     $verdictDocument = $null
@@ -1827,6 +1884,7 @@ function Invoke-OpenPathFirstVisitObserve {
             schemaVersion       = 1
             scenario            = $scenario
             source              = 'host-recovery'
+            dnsEngine           = $dnsEngineSection
             verdict             = $verdict
             reportPresent       = ($null -ne $report)
             browserRequests     = $browserRequests
@@ -1857,6 +1915,7 @@ function Invoke-OpenPathFirstVisitObserve {
             schemaVersion       = 1
             scenario            = $scenario
             source              = 'self-report+prepare'
+            dnsEngine           = $dnsEngineSection
             verdict             = $verdict
             reportPresent       = ($null -ne $report)
             browserRequests     = $browserRequests
@@ -2103,7 +2162,7 @@ function Invoke-OpenPathFirstVisitObserve {
                     Write-Warning "first-visit update-contention full log unreadable: $($_.Exception.Message)"
                 }
             }
-            $contentionAnalysis = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $contentionLines -DiagnosticLines $canaryDiagnostics -CanaryMetrics $canaryMetrics -TriggerEvidence $updateTrigger
+            $contentionAnalysis = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $contentionLines -DiagnosticLines $canaryDiagnostics -CanaryMetrics $canaryMetrics -TriggerEvidence $updateTrigger -DnsEngine $observedDnsEngine
             $canary['contention'] = $contentionAnalysis
             $canary['updateTrigger'] = $updateTrigger
         }
@@ -2113,6 +2172,7 @@ function Invoke-OpenPathFirstVisitObserve {
                 schemaVersion       = 1
                 scenario            = $scenario
                 source              = 'canary'
+                dnsEngine           = $dnsEngineSection
                 canary              = $true
                 canaryStatus        = [string]$canaryVerdict.status
                 canaryReasons       = @($canaryVerdict.reasons)
@@ -2144,13 +2204,17 @@ function Invoke-OpenPathFirstVisitObserve {
             $verdictDocument.canaryReasons = @($canaryVerdict.reasons)
             $verdictDocument.contention = $canary['contention']
             $verdictDocument.updateTrigger = $updateTrigger
-            # Phase 8f F5: the Acrylic restart invariants are product acceptance,
+            # Phase 8f F5: the DNS engine restart invariants are product acceptance,
             # not page-wave evidence: their codes join productReasons so the
             # scene files as PRODUCT red even when the waves pass.
-            $restartInvariantReasons = @($canary['contention'].reasons | Where-Object { [string]$_ -like 'acrylic-restart-*' })
+            $restartInvariantReasons = @($canary['contention'].reasons | Where-Object { [string]$_ -like 'acrylic-restart-*' -or [string]$_ -like 'openpathd-restart-*' })
             if ($restartInvariantReasons.Count -gt 0) {
                 $verdictDocument.productReasons = @(@($verdictDocument.productReasons) + $restartInvariantReasons | Select-Object -Unique)
-                Write-Host ("first-visit update-contention restart invariants: " + ($restartInvariantReasons -join ',') + " (red=" + [string]($canary['contention'].acrylicRestarts.unchangedCycleRestarts) + " overlap=" + [string]($canary['contention'].acrylicRestarts.overlapCount) + " nearReady=" + [string]($canary['contention'].acrylicRestarts.nearReadyCount) + ")")
+                Write-Host ("first-visit update-contention restart invariants: " + ($restartInvariantReasons -join ',') + " (red=" + [string]($canary['contention'].dnsRestarts.unchangedCycleRestarts) + " overlap=" + [string]($canary['contention'].dnsRestarts.overlapCount) + " nearReady=" + [string]($canary['contention'].dnsRestarts.nearReadyCount) + ")")
+            }
+            # Restarts that cannot be counted are not zero restarts.
+            if (@($canary['contention'].reasons) -contains 'dns-engine-evidence-missing') {
+                $dnsEngineSection.reasons = @(@($dnsEngineSection.reasons) + 'dns-engine-evidence-missing' | Select-Object -Unique)
             }
             [IO.File]::WriteAllText($verdictPath, ($verdictDocument | ConvertTo-Json -Depth 14), [Text.UTF8Encoding]::new($false))
         }
@@ -2249,7 +2313,7 @@ function Invoke-OpenPathFirstVisitObserve {
             probe              = $hostProbeResult
         }
     }
-    $metrics = Get-OpenPathFirstVisitMetrics -Plan $plan -Scenario $scenario -Report $report -DiagnosticLines $diagnosticLines -StartupProfiles $startupProfiles -FixtureState $metricsFixture -Verdict $verdict -LogLines $openpathTail -Diagnostics $collectDiagnostics -PrepareState $state -EvidenceIncomplete ([bool]$collectError) -CollectError $collectError -CollectTimings $collectTimings -HostProbe $hostProbeResult -HostProbeError $hostProbeError -Canary $canary -SacState $sacStateInfo -SacControl $sacControlInfo -PostHostEvents $postEvents -PostHostVerdict $postHostVerdict -VisitDiagnostics $visitDiagnostics -Stall $stall -OnBeforeInstall $sacOnBeforeInstall
+    $metrics = Get-OpenPathFirstVisitMetrics -Plan $plan -Scenario $scenario -Report $report -DiagnosticLines $diagnosticLines -StartupProfiles $startupProfiles -FixtureState $metricsFixture -Verdict $verdict -LogLines $openpathTail -Diagnostics $collectDiagnostics -PrepareState $state -EvidenceIncomplete ([bool]$collectError) -CollectError $collectError -CollectTimings $collectTimings -HostProbe $hostProbeResult -HostProbeError $hostProbeError -Canary $canary -SacState $sacStateInfo -SacControl $sacControlInfo -PostHostEvents $postEvents -PostHostVerdict $postHostVerdict -VisitDiagnostics $visitDiagnostics -Stall $stall -OnBeforeInstall $sacOnBeforeInstall -DnsEngine $dnsEngineSection
     if ($collectError) {
         # Same file, added fields only: the verdict written before the collect
         # is never replaced, the incompleteness is.

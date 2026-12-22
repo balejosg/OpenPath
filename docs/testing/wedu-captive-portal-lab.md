@@ -64,10 +64,19 @@ The default stale-lock TTL is 7200 seconds via
 `OPENPATH_WEDU_CI_FORCE_STALE_LOCK=1` is set. Forced stale-lock replacement
 writes the same metadata schema as normal acquisition.
 
+## DNS Engine
+
+`OPENPATH_WEDU_LAB_DNS_ENGINE` says which DNS engine the Windows client must be
+on: `openpathd` (the default) or `acrylic`. The lab fails when the machine is on
+the other one; the engine record and `openpath.log` say why it did not switch.
+`openpathd` needs a `data\whitelist.txt` to switch; the harness writes a minimal
+one when the lab image has none.
+
 ## Validator Modes
 
 `scripts/assert-wedu-captive-portal-result.mjs` validates artifacts emitted by
-the full lab harness.
+the full lab harness. `--dns-engine openpathd|acrylic` also requires that engine;
+without it any known engine passes.
 
 `lab-direct` mode accepts direct lab evidence from the captive-network harness.
 It requires:
@@ -91,7 +100,7 @@ portal but is not final target-platform clearance.
   `limitedModeReady: true`, `activeMarkerMode: limited`, recovery hosts applied,
   and no `passthrough` fallback
 - the declared WEDU portal host must be present in the limited-mode exact-host
-  set and must resolve through Acrylic on `127.0.0.1`; dynamic login, asset,
+  set and must resolve through the DNS engine on `127.0.0.1`; dynamic login, asset,
   CDN, auth, redirect, resource, runtime, pending-host, and truncation fields are
   diagnostic only
 - `browserAfterAuthPath: wedu-lab-browser-post-auth.json`
@@ -101,8 +110,9 @@ portal but is not final target-platform clearance.
 - post-auth OpenPath protection evidence in
   `wedu-lab-openpath-protection-after.json`, proving the blocked-domain
   negative control is still blocked, the allowed-domain positive control still
-  resolves, Acrylic has returned to the normal `NX *` catch-all without the
-  captive-portal recovery section, and `protectedModeRestored: true`
+  resolves, the engine is back to protected mode (Acrylic: the normal `NX *`
+  catch-all without the captive-portal recovery section; `openpathd`:
+  `policyMode` is `Protected` or `StaleFailsafe`), and `protectedModeRestored: true`
 - post-auth browser evidence with `portalMarkerAbsent: true`
 - post-auth external navigation with `externalNavigationFunctional: true`
 - `failureKind: none`

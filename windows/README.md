@@ -2,10 +2,10 @@
 
 > Status: maintained
 > Applies to: `windows/`
-> Last verified: 2026-04-13
+> Last verified: 2026-12-22
 > Source of truth: `windows/README.md`
 
-The Windows agent enforces OpenPath policy with Acrylic DNS Proxy, Windows Firewall, scheduled tasks, browser policy rollout, and an operator CLI entrypoint at `OpenPath.ps1`.
+The Windows agent enforces OpenPath policy with a local DNS engine (the `openpathd` service, or Acrylic DNS Proxy where the machine has not switched), Windows Firewall, scheduled tasks, browser policy rollout, and an operator CLI entrypoint at `OpenPath.ps1`.
 
 ## Installation
 

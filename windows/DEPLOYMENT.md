@@ -200,6 +200,12 @@ Acrylic DNS Proxy is installed to `C:\Program Files (x86)\Acrylic DNS Proxy\`. I
 - `%ProgramFiles(x86)%\Acrylic DNS Proxy\AcrylicConfiguration.ini`
 - `%ProgramFiles(x86)%\Acrylic DNS Proxy\AcrylicHosts.txt`
 
+The installer sets Acrylic up first. When the release ships `openpathd` and a
+whitelist has been downloaded, the machine then switches to the `openpathd`
+service (`C:\OpenPath\bin\openpathd.exe`) and Acrylic stays installed, stopped
+and Disabled. `data\dns-engine.json` records the engine; see
+[Which DNS engine is active](TROUBLESHOOTING.md#which-dns-engine-is-active).
+
 ## Scheduled Tasks
 
 The installer registers the following Task Scheduler tasks under the `OpenPath` prefix (verified from `windows/lib/internal/ScheduledTaskCatalog.ps1`):
@@ -368,7 +374,7 @@ Get-ScheduledTask -TaskName "OpenPath-*"
 # Check firewall rules
 Get-NetFirewallRule -DisplayName "OpenPath-DNS-*"
 
-# Confirm Acrylic is intercepting DNS
+# Confirm the local DNS engine answers
 nslookup example.com 127.0.0.1
 
 # Check agent status
@@ -378,11 +384,11 @@ nslookup example.com 127.0.0.1
 Get-Content C:\OpenPath\data\logs\openpath.log -Tail 100
 ```
 
-A healthy `.\OpenPath.ps1 status` output shows:
+A healthy `.\OpenPath.ps1 status` output shows (`DNS engine: Acrylic` on a machine that has not switched):
 
 ```
 Overall: HEALTHY
-DNS engine: Acrylic
+DNS engine: openpathd
 DNS engine service: Running
 DNS resolving: True
 Sinkhole active: True

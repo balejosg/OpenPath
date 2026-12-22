@@ -1,10 +1,10 @@
 # Windows AGENTS.md
 
-PowerShell endpoint agent: Acrylic DNS Proxy, Windows Firewall, Task Scheduler automation, browser-extension rollout, and a unified CLI in `OpenPath.ps1`.
+PowerShell endpoint agent: local DNS engine (`openpathd` service or Acrylic DNS Proxy), Windows Firewall, Task Scheduler automation, browser-extension rollout, and a unified CLI in `OpenPath.ps1`.
 
 ## Structure
 
-- `lib/DNS.psm1`: Acrylic install/config/runtime helpers
+- `lib/DNS.psm1`: DNS engine operations (engine record, switch, Acrylic install/config/runtime)
 - `lib/Firewall.psm1`: outbound DNS firewall policy
 - `lib/Browser*.psm1`: Firefox/Chromium policy and staged artifact handling
 - `lib/Services.psm1`: scheduled task registration and status
@@ -14,6 +14,17 @@ PowerShell endpoint agent: Acrylic DNS Proxy, Windows Firewall, Task Scheduler a
 - `Uninstall-OpenPath.ps1`: cleanup/removal flow
 - `scripts/Pre-Install-Validation.ps1`: machine readiness checks
 - `scripts/Enroll-Machine.ps1`: classroom enrollment helper
+
+## DNS Engine
+
+`data\dns-engine.json` says which engine serves DNS; missing or unreadable means
+Acrylic. Read it on every call, because resident processes outlive a switch, and
+use the engine-neutral operations in `lib/internal/DNS.AgentService.ps1`. While
+`phase` is `switching` only the switch step (`internal/AgentService.Build.ps1`)
+may start, stop or restart an engine. A switched machine keeps Acrylic's files,
+so no check may treat them as evidence of the policy. End-to-end harnesses use
+`tests/e2e/ci/windows-dns-engine.ps1` for the same rules. Operator view:
+`TROUBLESHOOTING.md`.
 
 ## Module Map
 
@@ -35,7 +46,7 @@ Modules in `lib/`:
 - `lib/Browser.RequestReadiness.psm1`: OpenPath browser request readiness facts for Windows.
 - `lib/CaptivePortal.psm1`: detects captive portals and manages temporary fail-open mode.
 - `lib/Common.psm1`: shared functions for all OpenPath components and configuration paths.
-- `lib/DNS.psm1`: manages Acrylic DNS Proxy configuration and service.
+- `lib/DNS.psm1`: manages the local DNS engine and the Acrylic DNS Proxy configuration and service.
 - `lib/Firewall.psm1`: manages Windows Firewall rules to prevent DNS bypass.
 - `lib/Network.psm1`: host network-adapter controls complementary to DNS sinkhole and firewall policy.
 - `lib/PolicyStore.psm1`: single write path for OpenPath values under HKLM\SOFTWARE\Policies (local GPO merge, registry mirror, owner refusal).

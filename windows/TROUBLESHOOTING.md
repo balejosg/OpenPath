@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: `windows/`
-> Last verified: 2026-11-12
+> Last verified: 2026-12-22
 > Source of truth: `windows/TROUBLESHOOTING.md`
 
 ## First Checks
@@ -18,7 +18,7 @@ Get-Content C:\OpenPath\data\logs\openpath.log -Tail 100
 
 `.\OpenPath.ps1 status` prints an `Overall:` line of `HEALTHY`, `DEGRADED`, `CRITICAL`, `STALE_FAILSAFE`, `PROTECTED`, or `FAIL_OPEN`. It uses the same verdict as the watchdog: `FAIL_OPEN` wins when the whitelist policy is disabled or the DNS failure mode is open; then `TAMPERED` (the CLI does not run the integrity check, so it does not print it); then `PROTECTED` and `STALE_FAILSAFE` from the failure-mode markers; then `DEGRADED` when any issue or reason code remains; otherwise `HEALTHY`.
 
-`CRITICAL` is not an immediate probe failure. It means the watchdog has stored three consecutive `DEGRADED` cycles with a recovery-eligible issue. A stopped Acrylic service or inactive firewall rules therefore show `DEGRADED` in `status` until that threshold is reached. The CLI reads the stored fail count and never increments it, so it observes the same verdict the watchdog reports instead of creating a second one.
+`CRITICAL` is not an immediate probe failure. It means the watchdog has stored three consecutive `DEGRADED` cycles with a recovery-eligible issue. A stopped DNS engine service or inactive firewall rules therefore show `DEGRADED` in `status` until that threshold is reached. The CLI reads the stored fail count and never increments it, so it observes the same verdict the watchdog reports instead of creating a second one.
 
 ## Important Scheduled Tasks
 
@@ -64,9 +64,90 @@ The script checks and reports `[PASS]`, `[WARN]`, or `[FAIL]` for each requireme
 
 Exit code 1 means at least one FAIL; exit code 0 with warnings means installation can proceed but optional components need attention.
 
+### Which DNS engine is active
+
+The agent serves `127.0.0.1:53` with one of two engines: the `openpathd`
+service (`OpenPathAgentSvc`, process `openpathd`) or Acrylic DNS Proxy
+(`AcrylicDNSProxySvc`, process `AcrylicService`). A release that ships
+`openpathd` moves the machine to it. A machine without an engine record is on
+Acrylic. Acrylic stays installed on a switched machine, stopped and Disabled,
+with its old files on disk; they say nothing about the current policy.
+
+```powershell
+.\OpenPath.ps1 status   # engine, its service, a switch in progress, the last failed switch
+Get-Content C:\OpenPath\data\dns-engine.json -Raw
+Get-Content C:\OpenPath\data\openpathd-state.json -Raw
+```
+
+`data\dns-engine.json` is the engine record. Do not edit it.
+
+- `activeEngine`: `acrylic` or `openpathd`. A missing or unreadable record means
+  `acrylic` and `stable`.
+- `phase`: `stable`, or `switching`. While `switching`, only the switch step may
+  start or stop an engine.
+- `binarySha256`: the `openpathd` binary in service.
+- `lastFailure`: `binarySha256`, `reason` and `at` (UTC) of the last switch that
+  did not complete. `status` prints the last two.
+
+`data\openpathd-state.json` is what the service says about itself: `pid`,
+`version`, `startedAtUtc`, `dnsListening`, `policyMode` (`Protected`,
+`FailOpen`, `CaptivePortalLimited` or `StaleFailsafe`), `upstreams`,
+`appliedInputs` and `rejectedInputs` (the policy files it loaded or refused) and
+`appliedOverlayGeneration`. An `openpathd` that is running while Acrylic is the
+engine writes only `pid`, `version`, `dnsListening: false` and `functions`. A
+stopped service leaves the file behind, so check that the `pid` is alive.
+
+#### When the switch happens
+
+At the end of the installer and after each successful periodic update cycle (not
+after an SSE-triggered one). It needs a completed installation and a downloaded
+whitelist. Each cycle logs one line:
+
+```
+OpenPath update stage=dns-engine ms=<n> lock=released status=<status> engine=<engine> reason=<reason>
+```
+
+- `status=Skipped`, nothing changed: `dns-engine-install-pending`,
+  `dns-engine-no-whitelist`, `dns-engine-no-staged-binary`,
+  `dns-engine-update-pending` (a self-update is unfinished),
+  `dns-engine-captive-portal`, `dns-engine-lock-busy`, or
+  `dns-engine-recent-failure` (this binary failed in the last 24 h).
+- `status=Postponed`, `dns-engine-network-unavailable`: the network failed, not
+  the engine. The next cycle tries again. After 24 h the health report carries
+  `dns_engine_switch_postponed`.
+- `status=Failed`: the previous engine serves again and the health report carries
+  `dns_engine_switch_failed`. The same binary is tried again after 24 h. A switch
+  that had already started logs `Returning to the <engine> DNS engine reason=<reason>`
+  (WARN): a `dns-engine-gate-<check>` check, or `dns-engine-swap-failed`,
+  `-install-failed`, `-stop-failed`, `-start-failed`, `-integrity-refused` or
+  `-switch-error`. Before anything is stopped: `dns-engine-rehearsal-failed`
+  (see `openpathd health check failed: ...` in the log),
+  `dns-engine-script-anchor-missing`, an `agent-service-*` reason when the staged
+  binary is not accepted, or `dns-engine-service-delete-pending` (Windows still
+  holds the deleted service; retried every cycle, a reboot normally clears it).
+- A switch cut by a power-off is undone by the next watchdog run. The record
+  keeps `switch_interrupted`, and the health report carries
+  `dns_engine_switch_failed`.
+
+#### When `openpathd` stops answering
+
+The watchdog restarts the service. If that does not bring DNS back, it returns to
+the previous binary (`bin\openpathd.prev.exe`), then to Acrylic
+(`dns_engine_returned_to_acrylic`), and leaves `lastFailure` set so that the
+failed binary waits 24 h.
+
+#### Going back to Acrylic
+
+There is no command or setting that pins one machine to Acrylic: apart from the
+automatic returns above, a machine with a shipped `openpathd` goes back to it.
+To move a fleet back, publish a release whose desired engine
+(`$script:OpenPathDesiredDnsEngine` in `lib\internal\AgentService.Build.ps1`) is
+`acrylic`; each machine switches back after it has updated itself.
+
 ### Acrylic Service Issues
 
-Acrylic DNS Proxy is the core DNS component. If it is not running, DNS will fail for all clients on the machine.
+This section applies while Acrylic is the active engine. If Acrylic is not
+running then, DNS fails for every client on the machine.
 
 ```powershell
 # Check Acrylic service state
@@ -94,6 +175,8 @@ An oversized or malformed `AcrylicHosts.txt` can prevent Acrylic from loading. I
 ```
 
 ### Acrylic restarts: when and why (Phase 8f)
+
+Only with Acrylic: `openpathd` loads a new policy without restarting.
 
 Acrylic reloads `AcrylicHosts.txt` and `AcrylicConfiguration.ini` when the
 service starts, so OpenPath normally restarts it only when the running service
@@ -183,9 +266,9 @@ outage) is not fixed by restarting Acrylic; the health report keeps it
 DEGRADED and the next cycle re-evaluates. `.\OpenPath.ps1 restart` follows the
 same rule and then triggers a normal update cycle.
 
-### Acrylic down: PROTECTED / FAIL_OPEN
+### DNS engine down: PROTECTED / FAIL_OPEN
 
-When Acrylic stops serving `127.0.0.1:53` and the watchdog reaches `CRITICAL`
+When the active engine stops serving `127.0.0.1:53` and the watchdog reaches `CRITICAL`
 after a failed checkpoint rollback, the agent keeps the machine closed and
 enters a DNS failure mode instead of leaving it without name resolution:
 
@@ -212,7 +295,7 @@ Get-Content C:\Windows\System32\drivers\etc\hosts | Select-String -Pattern 'Open
 
 The valve block starts with `# BEGIN OpenPath control-plane valve` and ends
 with `# END OpenPath control-plane valve`. The agent removes it automatically
-after Acrylic listens again and a protected domain resolves through
+after the engine listens again and a protected domain resolves through
 `127.0.0.1`.
 
 The mode has a single owner: `lib/internal/EndpointPolicyState.ps1` resolves
@@ -229,8 +312,8 @@ Vocabulary: policy disabled (whitelist `IsDisabled` sentinel), portal mode
 Manual recovery:
 
 ```powershell
-# Start/repair Acrylic and let the next watchdog cycle exit the mode
-Restart-Service -DisplayName '*Acrylic*'
+# Restart the active engine and let the next watchdog cycle exit the mode
+.\OpenPath.ps1 restart
 .\OpenPath.ps1 health
 
 # If the agent is gone, remove the block manually and delete the marker:
@@ -249,17 +332,17 @@ once every 24 hours (or the installer writes it during installation).
 ### DNS Does Not Resolve
 
 ```powershell
-# Check Acrylic service
-Get-Service -DisplayName '*Acrylic*'
+# Which engine, and is its service running
+.\OpenPath.ps1 status
 
-# Confirm Acrylic is listening on loopback port 53
+# Confirm it answers on loopback port 53
 nslookup microsoft.com 127.0.0.1
 
-# Restart Acrylic and refresh the whitelist
+# Restart the active engine and refresh the whitelist
 .\OpenPath.ps1 restart
 ```
 
-If `nslookup` to `127.0.0.1` fails but Acrylic is running, the DNS client adapter may not be pointing to loopback. Check adapter DNS server addresses:
+If `nslookup` to `127.0.0.1` fails but the engine's service is running, the DNS client adapter may not be pointing to loopback. Check adapter DNS server addresses:
 
 ```powershell
 Get-DnsClientServerAddress -AddressFamily IPv4
@@ -940,6 +1023,8 @@ Get-ChildItem "C:\OpenPath\data\agent-update\update-journal.quarantine-*.json"
 - `C:\OpenPath\data\agent-update\recovery-state.json` - bounded `retrying` or `blocked` recovery state; its presence defers the integrity check
 - `C:\OpenPath\data\agent-update\failed-update.json` - target build rejected by validation or the health gate
 - `C:\OpenPath\data\agent-update\recovery-report.json` - pending recovery health report, removed after it is sent
+- `C:\OpenPath\data\dns-engine.json` - which DNS engine is active and the last failed switch
+- `C:\OpenPath\data\openpathd-state.json` - what the `openpathd` service serves
 - `C:\OpenPath\data\captive-portal-active.json` - present when captive portal mode is active
 - `C:\OpenPath\data\captive-portal-observation.json` - captive portal state observation log
 - `C:\OpenPath\data\runtime-dependency-queue\` - queued browser-requested dependency hosts

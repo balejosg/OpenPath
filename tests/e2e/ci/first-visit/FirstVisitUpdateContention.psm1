@@ -200,10 +200,66 @@ function Get-OpenPathFirstVisitAcrylicRestarts {
     return @($restarts.ToArray())
 }
 
+function Get-OpenPathFirstVisitOpenPathdRestarts {
+    <#
+    .SYNOPSIS
+        openpathd restart intervals of the current boot, one per new process.
+    .DESCRIPTION
+        openpathd logs no restart lines: a restart is a change of its PID in the
+        log since the boot, or a serving PID that the log never named. It starts
+        at the `openpathd stopped` line of the old process, else the 5 s the
+        service manager takes to restart a crashed one, and ends at the first
+        line of the new one.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][string[]]$OpenPathLines = @(),
+        [Parameter(Mandatory = $true)][long]$BootMs,
+        [int]$ServingPid = 0
+    )
+
+    $processes = New-Object System.Collections.Generic.List[object]
+    $lastMs = [long]$BootMs
+    foreach ($line in @($OpenPathLines)) {
+        $text = [string]$line
+        $ts = Get-OpenPathFirstVisitLogTimestampMs -Line $text
+        if ($null -eq $ts -or [long]$ts -lt $BootMs) { continue }
+        $lastMs = [long]$ts
+        $match = [regex]::Match($text, '\[openpathd\] \[PID:(\d+)\]')
+        # A process that started while Acrylic was the engine serves nothing.
+        if (-not $match.Success -or $text -match 'openpathd is idle') { continue }
+        $processId = [int]$match.Groups[1].Value
+        if ($processes.Count -eq 0 -or [int]$processes[$processes.Count - 1].pid -ne $processId) {
+            $processes.Add([ordered]@{ pid = $processId; startMs = [long]$ts; stoppedMs = $null; startLine = $text }) | Out-Null
+        }
+        if ($text -match 'openpathd stopped') { $processes[$processes.Count - 1].stoppedMs = [long]$ts }
+    }
+    if ($processes.Count -gt 0 -and $ServingPid -gt 0 -and
+        @($processes | Where-Object { [int]$_.pid -eq $ServingPid }).Count -eq 0) {
+        $processes.Add([ordered]@{ pid = $ServingPid; startMs = $lastMs; stoppedMs = $null; startLine = '' }) | Out-Null
+    }
+
+    $restarts = New-Object System.Collections.Generic.List[object]
+    for ($index = 1; $index -lt $processes.Count; $index++) {
+        $current = $processes[$index]
+        $stopped = $processes[$index - 1].stoppedMs
+        $restarts.Add([ordered]@{
+                startMs   = if ($null -ne $stopped) { [long]$stopped } else { [long]$current.startMs - 5000 }
+                endMs     = [long]$current.startMs
+                failed    = $false
+                pid       = [int]$current.pid
+                reason    = ''
+                startLine = [string]$current.startLine
+            }) | Out-Null
+    }
+    return [pscustomobject]@{ processCount = $processes.Count; restarts = @($restarts.ToArray()) }
+}
+
 function Get-OpenPathFirstVisitAcrylicRestartInvariants {
     <#
     .SYNOPSIS
-        Phase 8f F5 invariants over the update-contention evidence.
+        Phase 8f F5 restart invariants of the DNS engine over the
+        update-contention evidence.
     .DESCRIPTION
         (i) `acrylic-restart-unchanged`: 0 restarts inside an Update cycle whose
             hosts file and INI were both unchanged (the cycle shows the
@@ -220,18 +276,48 @@ function Get-OpenPathFirstVisitAcrylicRestartInvariants {
             reason line have no exemption).
         The Update cycle windows come from Get-OpenPathFirstVisitUpdateRuns and
         the ready events from the extension diagnostics (`ts` is epoch ms).
+
+        -Engine selects the engine whose restarts count. openpathd applies a new
+        policy without restarting, so any restart inside an Update cycle counts
+        as (i) and none is exempt; its reason codes are `openpathd-restart-*`
+        and its evidence starts at -BootAt. Without an engine, without a log,
+        or with an openpathd log that does not cover the boot, the reason is
+        `dns-engine-evidence-missing`: no evidence is not zero restarts.
     #>
     [CmdletBinding()]
     param(
         [AllowNull()][string[]]$OpenPathLines = @(),
         [AllowNull()][string[]]$DiagnosticLines = @(),
-        [int]$ReadyProximityMs = 2000
+        [int]$ReadyProximityMs = 2000,
+        [AllowEmptyString()][string]$Engine = 'acrylic',
+        # Last boot of the guest in the clock and format of the log.
+        [AllowEmptyString()][string]$BootAt = '',
+        [int]$ServingPid = 0
     )
 
-    $restarts = @(Get-OpenPathFirstVisitAcrylicRestarts -OpenPathLines $OpenPathLines)
     $runs = @(Get-OpenPathFirstVisitUpdateRuns -OpenPathLines $OpenPathLines)
     $reasons = New-Object System.Collections.Generic.List[string]
     $violations = New-Object System.Collections.Generic.List[object]
+    $restarts = @()
+    $hasEvidence = (@($OpenPathLines | Where-Object { $_ }).Count -gt 0)
+    if ($Engine -eq 'acrylic') {
+        $restarts = @(Get-OpenPathFirstVisitAcrylicRestarts -OpenPathLines $OpenPathLines)
+    }
+    elseif ($Engine -eq 'openpathd' -and $null -ne (Get-OpenPathFirstVisitLogTimestampMs -Line $BootAt)) {
+        # Read like a log stamp, so the guest's time zone does not matter.
+        $bootMs = [long](Get-OpenPathFirstVisitLogTimestampMs -Line $BootAt)
+        $agent = Get-OpenPathFirstVisitOpenPathdRestarts -OpenPathLines $OpenPathLines -BootMs $bootMs -ServingPid $ServingPid
+        $restarts = @($agent.restarts)
+        $runs = @($runs | Where-Object { [long]$_.startMs -ge $bootMs })
+        # A copy that starts after the boot may have lost the first process.
+        $reachesBoot = @($OpenPathLines | Where-Object {
+                $stamp = Get-OpenPathFirstVisitLogTimestampMs -Line ([string]$_)
+                $null -ne $stamp -and [long]$stamp -lt $bootMs
+            }).Count -gt 0
+        $hasEvidence = ($reachesBoot -and $agent.processCount -gt 0)
+    }
+    else { $hasEvidence = $false }
+    if (-not $hasEvidence) { $reasons.Add('dns-engine-evidence-missing') | Out-Null }
 
     # (i) restarts inside unchanged Update cycles
     $unchangedCycleCount = 0
@@ -257,7 +343,9 @@ function Get-OpenPathFirstVisitAcrylicRestartInvariants {
             if ($text -match 'Acrylic configuration unchanged; skipping rewrite') { $iniUnchanged = $true }
             if ($text -match 'Acrylic configuration updated') { $iniWritten = $true }
         }
-        $contentUnchanged = ((-not $hostsRendered -or $hostsUnchanged) -and (-not $iniWritten -or $iniUnchanged))
+        # openpathd never has a content reason to restart.
+        $contentUnchanged = $Engine -eq 'openpathd' -or
+            ((-not $hostsRendered -or $hostsUnchanged) -and (-not $iniWritten -or $iniUnchanged))
         if (-not $contentUnchanged) { continue }
         $unchangedCycleCount += 1
         foreach ($restart in $restarts) {
@@ -269,13 +357,13 @@ function Get-OpenPathFirstVisitAcrylicRestartInvariants {
             if ([long]$restart.startMs -ge $cycleStart -and [long]$restart.startMs -le $cycleEnd) {
                 $unchangedCycleRestarts += 1
                 $violations.Add([pscustomobject]@{
-                        code = 'acrylic-restart-unchanged'
+                        code = "$Engine-restart-unchanged"
                         detail = "restart pid=$($restart.pid) at=$($restart.startMs) in unchanged cycle start=$cycleStart end=$cycleEnd reason='$($restart.reason)'"
                     }) | Out-Null
             }
         }
     }
-    if ($unchangedCycleRestarts -gt 0) { $reasons.Add('acrylic-restart-unchanged') | Out-Null }
+    if ($unchangedCycleRestarts -gt 0) { $reasons.Add("$Engine-restart-unchanged") | Out-Null }
 
     # (ii) overlapping restart intervals between distinct PIDs
     $overlapCount = 0
@@ -287,13 +375,13 @@ function Get-OpenPathFirstVisitAcrylicRestartInvariants {
             if ([long]$a.startMs -lt [long]$b.endMs -and [long]$b.startMs -lt [long]$a.endMs) {
                 $overlapCount += 1
                 $violations.Add([pscustomobject]@{
-                        code = 'acrylic-restart-overlap'
+                        code = "$Engine-restart-overlap"
                         detail = "pid=$($a.pid) [$($a.startMs),$($a.endMs)] overlaps pid=$($b.pid) [$($b.startMs),$($b.endMs)]"
                     }) | Out-Null
             }
         }
     }
-    if ($overlapCount -gt 0) { $reasons.Add('acrylic-restart-overlap') | Out-Null }
+    if ($overlapCount -gt 0) { $reasons.Add("$Engine-restart-overlap") | Out-Null }
 
     # (iii) restarts within +/-ReadyProximityMs of a ready event.
     # Phase 8f F4: a restart the log identifies as a real content change
@@ -319,15 +407,16 @@ function Get-OpenPathFirstVisitAcrylicRestartInvariants {
                 if ($restartReason -eq 'content-changed') { continue }
                 $unjustifiedNearReadyCount += 1
                 $violations.Add([pscustomobject]@{
-                        code = 'acrylic-restart-near-ready'
+                        code = "$Engine-restart-near-ready"
                         detail = "ready ts=$ready within +/-${ReadyProximityMs}ms of unjustified restart pid=$($restart.pid) [$($restart.startMs),$($restart.endMs)] reason='$restartReason'"
                     }) | Out-Null
             }
         }
     }
-    if ($unjustifiedNearReadyCount -gt 0) { $reasons.Add('acrylic-restart-near-ready') | Out-Null }
+    if ($unjustifiedNearReadyCount -gt 0) { $reasons.Add("$Engine-restart-near-ready") | Out-Null }
 
     return [ordered]@{
+        engine                    = $Engine
         restarts                  = @($restarts)
         restartCount              = $restarts.Count
         updateCycles              = $runs.Count
@@ -361,7 +450,10 @@ function Get-OpenPathFirstVisitUpdateContention {
         # before navigating the anchor. It is the authoritative precondition
         # evidence when the collected log tail no longer carries the run start.
         [AllowNull()][object]$TriggerEvidence = $null,
-        [int]$MaxReadyP95Ms = 3000
+        [int]$MaxReadyP95Ms = 3000,
+        # What the guest says about the engine after the visit: engine,
+        # bootAt and servingPid.
+        [AllowNull()][object]$DnsEngine = $null
     )
 
     $runs = Get-OpenPathFirstVisitUpdateRuns -OpenPathLines $OpenPathLines
@@ -412,10 +504,15 @@ function Get-OpenPathFirstVisitUpdateContention {
     if ($readyP95 -gt $MaxReadyP95Ms) { $reasons.Add("ready-p95-over-budget:$readyP95") | Out-Null }
 
     # Phase 8f F5: the restart invariants (see the function's doc) join the
-    # verdict; the controller merges these three codes into productReasons so
+    # verdict; the controller merges the restart codes into productReasons so
     # the scene files as PRODUCT red even when the page waves pass.
+    $engine = [string](Get-OpenPathFirstVisitContentionField -InputObject $DnsEngine -Name 'engine')
     $restartInvariants = Get-OpenPathFirstVisitAcrylicRestartInvariants -OpenPathLines $OpenPathLines -DiagnosticLines $DiagnosticLines
-    foreach ($restartReason in @($restartInvariants.reasons)) { $reasons.Add([string]$restartReason) | Out-Null }
+    $dnsRestarts = Get-OpenPathFirstVisitAcrylicRestartInvariants -OpenPathLines $OpenPathLines -DiagnosticLines $DiagnosticLines `
+        -Engine $engine `
+        -BootAt ([string](Get-OpenPathFirstVisitContentionField -InputObject $DnsEngine -Name 'bootAt')) `
+        -ServingPid ([int](Get-OpenPathFirstVisitContentionField -InputObject $DnsEngine -Name 'servingPid'))
+    foreach ($restartReason in @($dnsRestarts.reasons)) { $reasons.Add([string]$restartReason) | Out-Null }
 
     $passed = ($reasons.Count -eq 0)
     return [ordered]@{
@@ -431,7 +528,10 @@ function Get-OpenPathFirstVisitUpdateContention {
         readyMaxMs          = $readyMax
         cancelledBudget     = $cancelledBudget
         maxReadyP95Ms       = $MaxReadyP95Ms
+        # What the log says about Acrylic, whichever engine served.
         acrylicRestarts     = $restartInvariants
+        # The engine that served: these decide the verdict.
+        dnsRestarts         = $dnsRestarts
         verdict             = if ($passed) { 'CONTENTION-PASS' } else { 'CONTENTION-RED' }
         reasons             = @($reasons.ToArray())
     }
@@ -443,5 +543,6 @@ Export-ModuleMember -Function `
     Get-OpenPathFirstVisitUpdateRuns, `
     Get-OpenPathFirstVisitFirstRetentionMs, `
     Get-OpenPathFirstVisitAcrylicRestarts, `
+    Get-OpenPathFirstVisitOpenPathdRestarts, `
     Get-OpenPathFirstVisitAcrylicRestartInvariants, `
     Get-OpenPathFirstVisitUpdateContention

@@ -31,6 +31,9 @@ param(
     # Phase 6.1 C: ISO-8601 UTC scene start (prepare began). Every CodeIntegrity
     # XML query is bounded to the scene from this mark.
     [string]$SceneStartedAt = '',
+    # The DNS engine of the scene: what the template ships (settle), then what
+    # it settled on (state). '' when the controller does not know.
+    [string]$DnsEngine = '',
     # Phase 8e: the SAC scenes pass /DisableSmartAppControl to the offline
     # setup, which forwards -DisableSmartAppControl to the installer child.
     [switch]$DisableSmartAppControlInstall
@@ -84,6 +87,8 @@ if (Test-Path -LiteralPath $stallModulePath) {
     catch { $script:ModuleLoadError = (($script:ModuleLoadError + " stall: $($_.Exception.Message)").Trim()) }
 }
 $OpenPathRoot = 'C:\OpenPath'
+# The end-to-end DNS engine helper, staged with the product files it reads.
+$script:DnsEngineHelperPath = Join-Path $PSScriptRoot 'dns-engine\tests\e2e\ci\windows-dns-engine.ps1'
 $LabRoot = 'C:\OpenPathLab'
 $script:VisitRoot = 'C:\OpenPath\lab\first-visit'
 $script:Failures = New-Object System.Collections.Generic.List[string]
@@ -778,6 +783,96 @@ function Get-FileTextSafe {
     catch { return '' }
 }
 
+function Get-GuestDnsEngineEvidence {
+    # The recorded engine, whether Engine (or else the recorded one) serves now,
+    # and what the restart invariants need: the boot and the serving process.
+    param([string]$Engine = '')
+
+    $status = Get-OpenPathE2EDnsEngineStatus -OpenPathRoot $OpenPathRoot -ExpectedEngine $Engine -TimeoutSeconds 30
+    $record = $null
+    try { $record = Get-OpenPathE2EDnsEngineRecord -OpenPathRoot $OpenPathRoot } catch { }
+    $servingPid = 0
+    if ($status.serving) {
+        try { $servingPid = [int](@(Get-OpenPathE2EDnsPortOwner)[0]).ProcessId } catch { }
+    }
+    # In the log's own clock and format: the restarts are counted from its lines.
+    $bootAt = ''
+    try { $bootAt = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    return [ordered]@{
+        engine      = [string]$status.engine
+        phase       = if ($record) { [string]$record.Phase } else { '' }
+        serving     = [bool]$status.serving
+        error       = [string]$status.error
+        policyMode  = [string]$status.policyMode
+        upstreams   = @($status.upstreams)
+        lastFailure = if ($record) { $record.LastFailure } else { $null }
+        servingPid  = $servingPid
+        bootAt      = $bootAt
+        notSettled  = ''
+    }
+}
+
+function Invoke-GuestDnsEngineSettle {
+    # A scene knows its engine before it measures. A product version without
+    # openpathd stays on Acrylic. One with it that could not switch is measured
+    # on the engine it returned to and carries `notSettled`, so the verdict is
+    # red with the rest of the product evidence (a blocked binary, say).
+    param([string]$Expected = '')
+
+    $engine = 'acrylic'
+    $notSettled = ''
+    if ($Expected -eq 'openpathd' -or
+        ($Expected -ne 'acrylic' -and (Test-OpenPathE2EStagedBinary -OpenPathRoot $OpenPathRoot))) {
+        $engine = 'openpathd'
+        try {
+            $settle = Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $OpenPathRoot -TimeoutSeconds 420
+            if (-not $settle.Settled) { $notSettled = [string]$settle.ReasonCode }
+        }
+        catch { $notSettled = [string]$_.Exception.Message }
+        # Ask whatever the record says now.
+        if ($notSettled) { $engine = '' }
+    }
+    else {
+        Write-Host 'DNS-ENGINE acrylic: this product version does not ship openpathd'
+    }
+    $evidence = Get-GuestDnsEngineEvidence -Engine $engine
+    $failures = @()
+    if ($notSettled) {
+        $evidence.notSettled = $notSettled
+        Write-Host "DNS-ENGINE openpathd did not settle: $notSettled"
+    }
+    if (-not $evidence.serving) { $failures += "dns-engine-not-serving: $($evidence.error) $notSettled" }
+    return [pscustomobject]@{ evidence = $evidence; failures = @($failures) }
+}
+
+function Get-GuestOpenPathdTopology {
+    # The openpathd side of the DNS topology: the engine record and what the
+    # service published. Acrylic's files stay on disk after a switch.
+    $topology = [ordered]@{
+        recordEngine = ''; statePresent = $false; pid = 0; version = ''; policyMode = ''
+        upstreams = @(); dnsListening = $false; appliedOverlayGeneration = 0; error = ''
+    }
+    try {
+        $recordPath = Join-Path $OpenPathRoot 'data\dns-engine.json'
+        if (Test-Path -LiteralPath $recordPath) {
+            $topology.recordEngine = [string](Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json).activeEngine
+        }
+        $statePath = Join-Path $OpenPathRoot 'data\openpathd-state.json'
+        if (Test-Path -LiteralPath $statePath) {
+            $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+            $topology.statePresent = $true
+            $topology.pid = [int]$state.pid
+            $topology.version = [string]$state.version
+            $topology.policyMode = [string]$state.policyMode
+            $topology.upstreams = @($state.upstreams | ForEach-Object { [string]$_ })
+            $topology.dnsListening = [bool]$state.dnsListening
+            $topology.appliedOverlayGeneration = [long]$state.appliedOverlayGeneration
+        }
+    }
+    catch { $topology.error = [string]$_.Exception.Message }
+    return $topology
+}
+
 function Resolve-Probe {
     param([string]$HostName)
     try {
@@ -943,6 +1038,7 @@ switch ($Step) {
                 ready            = $ready
                 uninstaller      = (Test-Path -LiteralPath "$OpenPathRoot\Uninstall-OpenPath.ps1")
                 acrylicService   = [string](Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue).Status
+                openpathdService = [string](Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue).Status
                 tasks            = @($tasks)
                 firefoxInstalled = [bool](Get-FirefoxInstallPath)
             }
@@ -1095,6 +1191,23 @@ switch ($Step) {
         }
         Complete-Step
     }
+    'dns-engine-settle' {
+        # Right after configure: its update may already have switched.
+        Save-PartialResult
+        . $script:DnsEngineHelperPath
+        $settled = Invoke-GuestDnsEngineSettle -Expected $DnsEngine
+        foreach ($failure in @($settled.failures)) { $script:Failures.Add($failure) }
+        $script:Body.dnsEngine = $settled.evidence
+        Complete-Step
+    }
+    'dns-engine-state' {
+        # After the visit, evidence only: the controller compares it with the
+        # engine the scene settled on.
+        Save-PartialResult
+        . $script:DnsEngineHelperPath
+        $script:Body.dnsEngine = Get-GuestDnsEngineEvidence -Engine $DnsEngine
+        Complete-Step
+    }
     'session' {
         $sessionUser = ''
         $logonAt = ''
@@ -1196,7 +1309,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
             $perf = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction Stop)
             $total = @($perf | Where-Object { $_.Name -eq '_Total' } | Select-Object -First 1)
             if ($total.Count -gt 0) { $system = [math]::Round([double]$total[0].PercentProcessorTime / $logical, 1) }
-            foreach ($name in @('firefox', 'MsMpEng', 'AcrylicService')) {
+            foreach ($name in @('firefox', 'MsMpEng', 'AcrylicService', 'openpathd')) {
                 foreach ($entry in $perf) {
                     if ([string]$entry.Name -eq $name) {
                         $value = [math]::Round([double]$entry.PercentProcessorTime / $logical, 1)
@@ -2342,7 +2455,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
         # a short timeout and never lets its failure abort the run.
         Save-PartialResult
         # Phase 5.3 B5: DNS topology evidence. Where does the guest resolve the
-        # fixture names through, and which upstreams does Acrylic use? The
+        # fixture names through, and which upstreams does the DNS engine use? The
         # controller correlates the fresh-probe name with the host dns.jsonl.
         $dnsTopology = [ordered]@{}
         try {
@@ -2388,6 +2501,9 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
             }
         }
         catch { }
+        # Which of the two engines is live, and the openpathd side of it.
+        $dnsTopology.openpathd = Get-GuestOpenPathdTopology
+        $dnsTopology.engine = if ($dnsTopology.openpathd.recordEngine) { $dnsTopology.openpathd.recordEngine } else { 'acrylic' }
         try {
             $dnsIp = ''
             $infoFile = 'C:\OpenPathLab\first-visit\fixture.json'
@@ -2411,7 +2527,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
                 $dnsTopology.correlateHost = $correlateHost
                 # Direct query to the fixture (the only path that must appear in
                 # dns.jsonl); the system-resolver result is recorded separately
-                # and is expected to stay unresolved (not in the affinity mask).
+                # and is expected to stay unresolved (not a whitelisted name).
                 $direct = [ordered]@{ resolves = $false; ips = @() }
                 try {
                     $answers = @(Resolve-DnsName -Name $correlateHost -Server $dnsIp -Type A -DnsOnly -ErrorAction Stop | Where-Object { $_.Type -eq 'A' })
@@ -2531,6 +2647,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
         # anchor, watchdog/worker tasks).
         $agentState = [ordered]@{}
         try { $agentState.acrylicService = [string](Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue).Status } catch { $agentState.acrylicService = 'query-failed' }
+        try { $agentState.openpathdService = [string](Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue).Status } catch { $agentState.openpathdService = 'query-failed' }
         try { $agentState.tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OpenPath-*' } | ForEach-Object { [ordered]@{ name = $_.TaskName; state = [string]$_.State } }) } catch { }
         try {
             $planForState = Get-FixturePlan
@@ -2822,6 +2939,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
         $ciXml = Get-CodeIntegrityXmlEvents -SinceIso $SceneStartedAt -MaxEvents 200 -MaxBytes 524288
         $agentState = [ordered]@{}
         try { $agentState.acrylicService = [string](Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue).Status } catch { $agentState.acrylicService = 'query-failed' }
+        try { $agentState.openpathdService = [string](Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue).Status } catch { $agentState.openpathdService = 'query-failed' }
         try { $agentState.tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OpenPath-*' } | ForEach-Object { [ordered]@{ name = $_.TaskName; state = [string]$_.State } }) } catch { }
         try {
             $planForState = Get-FixturePlan
@@ -2874,6 +2992,7 @@ while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $stopFile)) {
             uninstallGone  = -not (Test-Path -LiteralPath "$OpenPathRoot\Uninstall-OpenPath.ps1")
             tasks          = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OpenPath-*' } | ForEach-Object { $_.TaskName })
             service        = [string](Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue).Status
+            openpathdService = [string](Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue).Status
             firefox        = @(Get-FirefoxProcesses).Count
         }
         Complete-Step

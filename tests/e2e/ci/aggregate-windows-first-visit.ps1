@@ -87,6 +87,10 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
         workerApplyMs = -1
         overlayStamps = 0
         acrylicLines  = 0
+        openpathdLines = 0
+        # The DNS engine that served the visit: acrylic, openpathd, mixed or
+        # unknown.
+        dnsEngine     = 'unknown'
         # Phase 5.2: verdict-before-collect evidence.
         evidenceIncomplete = $false
         collectError = ''
@@ -158,6 +162,7 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
         $row.workerApplyMs = [int](Get-FirstVisitProperty -InputObject $metricsObject -Name 'workerApplyMs' -Default -1)
         $row.overlayStamps = [int](Get-FirstVisitProperty -InputObject $metricsObject -Name 'overlayStamps' -Default 0)
         $row.acrylicLines = [int](Get-FirstVisitProperty -InputObject $metricsObject -Name 'acrylicLines' -Default 0)
+        $row.openpathdLines = [int](Get-FirstVisitProperty -InputObject $metricsObject -Name 'openpathdLines' -Default 0)
         $row.productReasons = @(Get-FirstVisitProperty -InputObject $row.warmup -Name 'productReasons' -Default @())
         $hostSignals = Get-FirstVisitProperty -InputObject $row.warmup -Name 'hostSignals'
         if ($hostSignals) { $row.appControlBlocked = [bool](Get-FirstVisitProperty -InputObject $hostSignals -Name 'blockedByAppControl') }
@@ -196,6 +201,9 @@ foreach ($scenarioDir in @(Get-ChildItem -LiteralPath $attemptRoot -Directory | 
     if (Test-Path -LiteralPath $verdictFilePath) {
         try { $verdictFile = Get-Content -LiteralPath $verdictFilePath -Raw | ConvertFrom-Json } catch { $verdictFile = $null }
     }
+    $engineName = [string](Get-FirstVisitProperty -InputObject (Get-FirstVisitProperty -InputObject $verdictFile -Name 'dnsEngine') -Name 'engine' -Default '')
+    if (-not $engineName) { $engineName = [string](Get-FirstVisitProperty -InputObject $metricsObject -Name 'dnsEngine' -Default '') }
+    if ($engineName) { $row.dnsEngine = $engineName }
     $outcome = Get-OpenPathFirstVisitSceneOutcome -VerdictFile $verdictFile -Metrics $metricsObject `
         -ObserveStatus ([string]$row.observeStatus) -ObserveError ([string]$row.error) `
         -ObserveReasonCode ([string]$row.observeReasonCode) -PrepareError $prepareError `
@@ -273,6 +281,8 @@ foreach ($group in @($rows | Where-Object { $_.category -ne 'RETRIED' } | Group-
     }
     $baselines[$group.Name] = [ordered]@{
         runs     = $group.Count
+        # More than one engine here means the measures below mix them.
+        dnsEngines = @($group.Group | Where-Object { $_.status -eq 'observed' } | ForEach-Object { $_.dnsEngine } | Sort-Object -Unique)
         passed   = @($statuses | Where-Object { $_ -eq 'passed' }).Count
         failed   = @($statuses | Where-Object { $_ -ne 'passed' }).Count
         categories = @($group.Group | Group-Object category | ForEach-Object { "$($_.Name)=$($_.Count)" })
@@ -289,6 +299,9 @@ foreach ($group in @($rows | Where-Object { $_.category -ne 'RETRIED' } | Group-
     }
 }
 
+$dnsEngines = @($rows | Where-Object { $_.status -eq 'observed' } | ForEach-Object { $_.dnsEngine } | Sort-Object -Unique)
+$mixedDnsEngines = ($dnsEngines -contains 'mixed') -or @($dnsEngines | Where-Object { $_ -ne 'unknown' }).Count -gt 1
+
 $summary = [ordered]@{
     schemaVersion = 1
     runId         = $RunId
@@ -296,6 +309,8 @@ $summary = [ordered]@{
     generatedAt   = [DateTime]::UtcNow.ToString('o')
     templateSha   = $templateSha
     templateLag   = $templateLag
+    dnsEngines    = $dnsEngines
+    mixedDnsEngines = $mixedDnsEngines
     scenarios     = $rows
     baselines     = $baselines
 }
@@ -309,9 +324,16 @@ $lines = @(
     "Run: $RunId attempt $RunAttempt - overall: $statusOverall",
     '',
     "- Template: $templateSha (lag $templateLag successful main RELs)",
-    '',
-    '| scenario | verdict | category | canary | observe | evidence | blocked path | probe | reasons | error | product reasons | reloads | wave1 ms | visit delay s |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+    "- DNS engine: $($dnsEngines -join ', ')",
+    ''
+)
+if ($mixedDnsEngines) {
+    $lines += 'WARNING: visits of this run were served by different DNS engines; do not compare or combine their measures without the engine column.'
+    $lines += ''
+}
+$lines += @(
+    '| scenario | verdict | category | canary | observe | evidence | blocked path | probe | reasons | error | product reasons | reloads | wave1 ms | visit delay s | dns engine |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
 )
 foreach ($row in $rows) {
     $wave1 = if ($row.waveTimesMs) { [string]$row.waveTimesMs.wave1 } else { '' }
@@ -324,16 +346,16 @@ foreach ($row in $rows) {
         elseif ($row.status -eq 'observed') { "no-exe deny=$([int]$row.hostProbeDeniedPowershell)" }
         else { '' }
     $canaryText = if ($row.canaryStatus) { "$($row.canaryStatus) $($row.canarySummary)" } else { '' }
-    $lines += "| $($row.scenario) | $($row.verdict) | $($row.category) | $canaryText | $($row.observeStatus) | $evidenceText | $blockedPathText | $probeText | $(@($row.reasons) -join ',') | $errorText | $(@($row.productReasons) -join ',') | $($row.reloads) | $wave1 | $($row.visitDelaySeconds) |"
+    $lines += "| $($row.scenario) | $($row.verdict) | $($row.category) | $canaryText | $($row.observeStatus) | $evidenceText | $blockedPathText | $probeText | $(@($row.reasons) -join ',') | $errorText | $(@($row.productReasons) -join ',') | $($row.reloads) | $wave1 | $($row.visitDelaySeconds) | $($row.dnsEngine) |"
 }
 $lines += ''
 $lines += '## Baselines (median / max, one clock per segment)'
 $lines += ''
-$lines += '| scenario | runs | passed | failed | wave1 | wave2 | wave3 | xpi fetch s | host ping ms | process->script ms | reloads max |'
-$lines += '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+$lines += '| scenario | runs | passed | failed | wave1 | wave2 | wave3 | xpi fetch s | host ping ms | process->script ms | reloads max | dns engine |'
+$lines += '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
 foreach ($name in ($baselines.Keys | Sort-Object)) {
     $baseline = $baselines[$name]
-    $lines += "| $name | $($baseline.runs) | $($baseline.passed) | $($baseline.failed) | $(Format-FirstVisitMeasure $baseline.waves.wave1) | $(Format-FirstVisitMeasure $baseline.waves.wave2) | $(Format-FirstVisitMeasure $baseline.waves.wave3) | $(Format-FirstVisitMeasure $baseline.warmupXpiFetchAfterArmSeconds) | $(Format-FirstVisitMeasure $baseline.hostPingMs) | $(Format-FirstVisitMeasure $baseline.hostProcessToScriptMs) | $($baseline.reloadsMax) |"
+    $lines += "| $name | $($baseline.runs) | $($baseline.passed) | $($baseline.failed) | $(Format-FirstVisitMeasure $baseline.waves.wave1) | $(Format-FirstVisitMeasure $baseline.waves.wave2) | $(Format-FirstVisitMeasure $baseline.waves.wave3) | $(Format-FirstVisitMeasure $baseline.warmupXpiFetchAfterArmSeconds) | $(Format-FirstVisitMeasure $baseline.hostPingMs) | $(Format-FirstVisitMeasure $baseline.hostProcessToScriptMs) | $($baseline.reloadsMax) | $($baseline.dnsEngines -join ', ') |"
 }
 $lines += ''
 $lines += '## Reload decisions (E1 reasons)'

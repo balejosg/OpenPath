@@ -133,13 +133,13 @@ function Select-FirstVisitSmartAppControlEvidence {
     preserved there) and falls back to the colon-tolerant /f:text blocks. Keeps
     the events whose id is in the decision set (3033/3034 blocked, 3076/3077
     audited) and whose text names one of the candidate files (the native host
-    exe, Acrylic, firefox). The literal block is preserved as evidence and
+    exe, the DNS engine, firefox). The literal block is preserved as evidence and
     `blocking` marks the enforced ids: only those may raise the product signal.
     #>
     [CmdletBinding()]
     param(
         [AllowNull()][object]$Events = $null,
-        [string[]]$FileNames = @('OpenPath-NativeHost.exe', 'AcrylicDNSProxySvc.exe', 'AcrylicService.exe', 'firefox.exe'),
+        [string[]]$FileNames = @('OpenPath-NativeHost.exe', 'AcrylicDNSProxySvc.exe', 'AcrylicService.exe', 'openpathd.exe', 'firefox.exe'),
         [int[]]$DecisionIds = @(3033, 3034, 3076, 3077),
         [int[]]$BlockIds = @(3033, 3034)
     )
@@ -318,6 +318,8 @@ function Get-FirstVisitHostSignalsVerdict {
         the host never started;
       - native-host-not-started: the template ships the per-user native host
         log but no `initialization completed` line appeared.
+      - dns-engine-blocked-by-smart-app-control: a Code Integrity block event
+        names openpathd, whether or not the host started.
     A build without the per-user log capability and without deny events yields
     no product reason (the signals are simply not observable).
     #>
@@ -342,7 +344,9 @@ function Get-FirstVisitHostSignalsVerdict {
     $evidence = @(Select-FirstVisitAppControlEvidence -Events $Events -StudentUserName $StudentUserName -WindowStart $WindowStart)
     $blocked = ($evidence.Count -gt 0)
     $sacEvidence = @(Select-FirstVisitSmartAppControlEvidence -Events $CodeIntegrityEvents)
-    $sacBlockedFromEvents = (@($sacEvidence | Where-Object { $_.blocking }).Count -gt 0)
+    $engineBlocked = (@($sacEvidence | Where-Object { $_.blocking -and $_.file -eq 'openpathd.exe' }).Count -gt 0)
+    # A block of the engine does not explain a native host that did not start.
+    $sacBlockedFromEvents = (@($sacEvidence | Where-Object { $_.blocking -and $_.file -ne 'openpathd.exe' }).Count -gt 0)
     $productSacEvidence = [ordered]@{}
     foreach ($source in @($HostCompile, $HostRecompile)) {
         if ($null -eq $source) { continue }
@@ -380,6 +384,7 @@ function Get-FirstVisitHostSignalsVerdict {
         elseif ($blocked) { $productReasons.Add('native-host-blocked-by-appcontrol') }
         elseif ($hostLogCapable) { $productReasons.Add('native-host-not-started') }
     }
+    if ($engineBlocked) { $productReasons.Add('dns-engine-blocked-by-smart-app-control') }
     $signals = [ordered]@{
         hostStarted          = $hostStarted
         hostPids             = @(Get-FirstVisitWarmupField -InputObject $Live -Name 'hostPids')
@@ -391,14 +396,14 @@ function Get-FirstVisitHostSignalsVerdict {
         backgroundStartCapable = $backgroundStartCapable
         diagnosticBatchCapable = $diagnosticBatchCapable
         smartAppControlState = [string]$SmartAppControlState
-        blockedBySmartAppControl = $sacBlocked
+        blockedBySmartAppControl = ($sacBlocked -or $engineBlocked)
         productSacEvidence = $productSacEvidence
     }
     return [ordered]@{
         status               = if ($productReasons.Count -eq 0) { 'passed' } else { 'failed' }
         productReasons       = @($productReasons.ToArray())
         blockedByAppControl  = $blocked
-        blockedBySmartAppControl = $sacBlocked
+        blockedBySmartAppControl = ($sacBlocked -or $engineBlocked)
         appControlEvidence   = $evidence
         smartAppControlEvidence = $sacEvidence
         productSacEvidence   = $productSacEvidence

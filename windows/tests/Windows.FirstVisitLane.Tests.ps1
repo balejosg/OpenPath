@@ -174,6 +174,8 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                     GuestFiles       = @{}
                     EmptyBlockSteps  = @()
                     ResponseOverrides = @{}
+                    EngineResult     = '{"status":"passed","body":{"state":{"dnsEngine":{"engine":"acrylic","phase":"stable","serving":true,"error":"","servingPid":100,"bootAt":"2026-10-01 19:00:00"}},"session":""}}'
+                    Scripts          = @{}
                     Dumps            = 0
                 }
                 return $state
@@ -254,9 +256,12 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                         $phase = $phaseMatch.Groups[1].Value
                         $step = $stepMatch.Groups[1].Value
                         $script:FirstVisitTestState.Calls.Add("InvokeGuestPowerShell:$phase/$step")
+                        $script:FirstVisitTestState.Scripts["$phase/$step"] = [string]$Script
                         $responses = @{
                             'prepare/install'   = '{"status":"passed","body":{"state":{"install":{"ready":true}},"session":""}}'
                             'prepare/configure' = '{"status":"passed","body":{"state":{"registered":true,"firefoxPolicy":{"installationMode":"force_installed","fileInstallUrl":"http://192.168.1.150/api/extensions/firefox/openpath.xpi","registryInstallUrl":"http://192.168.1.150/api/extensions/firefox/openpath.xpi"}},"session":""}}'
+                            'prepare/dns-engine-settle' = $script:FirstVisitTestState.EngineResult
+                            'observe/dns-engine-state' = $script:FirstVisitTestState.EngineResult
                             'prepare/stage-xpi' = '{"status":"passed","body":{"state":{"xpi":{"sha256":"fake-template-xpi-sha","version":"1.2.3","bytes":254161},"xpiUpload":"200"},"session":""}}'
                             'prepare/warmup'    = '{"status":"passed","body":{"state":{"fixtureBeforeLaunch":{"serverNow":1000.0,"xpiCount":1},"closeBeforeWarmup":{"forced":false}},"session":""}}'
                             'prepare/session'   = '{"status":"passed","body":{"state":{"session":"alumno","sessionLogonAt":"2026-10-01T19:59:00.0000000Z"},"session":"alumno"}}'
@@ -429,6 +434,67 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
             $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized
             { Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config (New-FirstVisitTestConfig) -Transport $transport } |
                 Should -Throw '*first-visit-precondition-failed-xpi-not-fetched*'
+        }
+
+        It 'Settles the DNS engine before anything is measured and keeps it in the state' {
+            $state = New-FirstVisitTestState -PlanJson (New-FirstVisitFakePlan)
+            $transport = New-FirstVisitTestTransport -State $state
+            $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized
+            $payload.firstVisit | Add-Member -NotePropertyName templateDnsEngine -NotePropertyValue 'openpathd'
+            $state.EngineResult = $state.EngineResult.Replace('"engine":"acrylic"', '"engine":"openpathd"')
+
+            $result = Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config (New-FirstVisitTestConfig) -Transport $transport
+
+            $result.observation.state.dnsEngine.engine | Should -Be 'openpathd'
+            $calls = @($state.Calls)
+            $settle = [array]::IndexOf($calls, 'InvokeGuestPowerShell:prepare/dns-engine-settle')
+            $settle | Should -BeGreaterThan ([array]::IndexOf($calls, 'InvokeGuestPowerShell:prepare/configure'))
+            $settle | Should -BeLessThan ([array]::IndexOf($calls, 'InvokeGuestPowerShell:prepare/warmup'))
+            $state.Scripts['prepare/dns-engine-settle'] | Should -Match "-DnsEngine 'openpathd'"
+
+            # The staged helper finds the product files it needs next to it.
+            $guestRoot = Join-Path $script:FirstVisitArtifacts 'guest-root'
+            foreach ($leaf in @($state.GuestByLeaf.Keys | Where-Object { $state.GuestByLeaf[$_] -like '*\dns-engine\*' })) {
+                $relative = ($state.GuestByLeaf[$leaf] -split '\\dns-engine\\')[1] -replace '\\', [IO.Path]::DirectorySeparatorChar
+                $target = Join-Path $guestRoot $relative
+                New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+                Copy-Item -LiteralPath $state.LocalByLeaf[$leaf] -Destination $target
+            }
+            $helper = Join-Path $guestRoot (Join-Path 'tests' (Join-Path 'e2e' (Join-Path 'ci' 'windows-dns-engine.ps1')))
+            $command = "`$ErrorActionPreference = 'Stop'; . '$helper'; (Get-OpenPathE2EDnsEngineRecord -OpenPathRoot '$guestRoot').ActiveEngine"
+            (& (Get-Process -Id $PID).Path -NoProfile -Command $command | Select-Object -Last 1) | Should -Be 'acrylic'
+        }
+
+        It 'Stops the prepare when no DNS engine serves' {
+            $state = New-FirstVisitTestState -PlanJson (New-FirstVisitFakePlan)
+            $state.EngineResult = '{"status":"failed","failures":["dns-engine-not-serving: port 53 is not owned"],"body":{"state":{}}}'
+            $transport = New-FirstVisitTestTransport -State $state
+            $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized
+
+            { Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config (New-FirstVisitTestConfig) -Transport $transport } |
+                Should -Throw '*dns-engine*'
+            @($state.Calls) | Should -Not -Contain 'InvokeGuestPowerShell:prepare/warmup'
+        }
+
+        It 'Writes the engine that served the visit into the verdict: <Name>' -ForEach @(
+            @{ Name = 'unchanged'; After = 'acrylic'; Engine = 'acrylic'; Reasons = '' }
+            @{ Name = 'changed during the visit'; After = 'openpathd'; Engine = 'mixed'; Reasons = 'dns-engine-changed-during-scene' }
+        ) {
+            $state = New-FirstVisitTestState -PlanJson (New-FirstVisitFakePlan)
+            $transport = New-FirstVisitTestTransport -State $state
+            $preparePayload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized
+            Invoke-OpenPathProxmoxControllerPhase -Payload $preparePayload -Config (New-FirstVisitTestConfig) -Transport $transport | Out-Null
+            $state.ReportJson = New-FirstVisitReportJson
+            $state.EngineResult = $state.EngineResult.Replace('"engine":"acrylic"', "`"engine`":`"$After`"")
+            $payload = New-FirstVisitTestPayload -ArtifactsRoot $script:FirstVisitArtifacts -TemplatePath $script:FirstVisitTemplate -PersonalizedExePath $script:FirstVisitPersonalized -Phase 'observe'
+
+            $result = Invoke-OpenPathProxmoxControllerPhase -Payload $payload -Config (New-FirstVisitTestConfig) -Transport $transport
+
+            $verdict = Get-Content -LiteralPath (Join-Path $script:FirstVisitArtifacts 'observe-verdict.json') -Raw | ConvertFrom-Json
+            $verdict.dnsEngine.engine | Should -Be $Engine
+            (@($verdict.dnsEngine.reasons) -join ',') | Should -Be $Reasons
+            $result.observation.state.metrics.dnsEngine | Should -Be $Engine
+            $state.Scripts['observe/dns-engine-state'] | Should -Match "-DnsEngine 'acrylic'"
         }
 
         It 'Dispatches a settled observe phase and writes a passing metrics verdict' {
@@ -1504,7 +1570,7 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
             function Invoke-FirstVisitSuiteWithStub {
                 # Runs the real suite next to a stub phase runner. BadAttempts is
                 # how many attempts of `settled` come out bad before a clean one.
-                param([string]$Failure, [int]$BadAttempts = 1, [string[]]$Scenarios = @('settled', 'floor'), [double]$RetryDeadlineMinutes = 270)
+                param([string]$Failure, [int]$BadAttempts = 1, [string[]]$Scenarios = @('settled', 'floor'), [double]$RetryDeadlineMinutes = 270, [string]$Manifest = '')
                 $root = Join-Path $TestDrive ('suite-' + [guid]::NewGuid().ToString('N'))
                 New-Item -ItemType Directory -Path (Join-Path $root 'first-visit') -Force | Out-Null
                 New-Item -ItemType Directory -Path (Join-Path $root 'evidence') -Force | Out-Null
@@ -1533,6 +1599,7 @@ exit 0
                 $stub = $stub.Replace('__BAD__', [string]$BadAttempts).Replace('__FAILURE__', $Failure)
                 [IO.File]::WriteAllText((Join-Path $root 'run-windows-desktop-survival.ps1'), $stub)
                 foreach ($name in @('template.exe', 'personalized.exe', 'controller.ps1')) { [IO.File]::WriteAllText((Join-Path $root $name), '') }
+                if ($Manifest) { [IO.File]::WriteAllText((Join-Path $root 'payload-manifest.json'), $Manifest) }
                 $evidence = Join-Path $root 'evidence'
                 $command = "& '$(Join-Path $root 'run-windows-first-visit-suite.ps1')' -RunId 12345 -RunAttempt 1 -ArtifactsRoot '$evidence' -TemplatePath '$(Join-Path $root 'template.exe')' -PersonalizedExePath '$(Join-Path $root 'personalized.exe')' -ControllerCommand '$(Join-Path $root 'controller.ps1')' -Scenarios $($Scenarios -join ',') -RetryDeadlineMinutes $RetryDeadlineMinutes; exit `$LASTEXITCODE"
                 $hostExe = (Get-Process -Id $PID).Path
@@ -1560,6 +1627,20 @@ exit 0
             $run = Invoke-FirstVisitSuiteWithStub -Failure 'product'
             @($run.Calls | Where-Object { $_ -like '*-retry*' }).Count | Should -Be 0
             (Invoke-FirstVisitAggregate -Root $run.Evidence).ExitCode | Should -Be 1
+        }
+
+        It 'Tells each scene which DNS engine the template ships: <Name>' -TestCases @(
+            @{ Name = 'openpathd'; Manifest = '{"payloads":[],"agentServicePrebuilt":true}'; Engine = 'openpathd' }
+            @{ Name = 'built without openpathd'; Manifest = '{"payloads":[],"agentServicePrebuilt":false}'; Engine = 'acrylic' }
+            @{ Name = 'older than openpathd'; Manifest = '{"payloads":[]}'; Engine = 'acrylic' }
+            @{ Name = 'no manifest'; Manifest = ''; Engine = '' }
+        ) {
+            param([string]$Name, [string]$Manifest, [string]$Engine)
+
+            $run = Invoke-FirstVisitSuiteWithStub -Failure 'none' -BadAttempts 0 -Scenarios 'settled' -Manifest $Manifest
+
+            $payloadPath = Join-Path $run.Evidence (Join-Path '12345' (Join-Path '1' (Join-Path 'first-visit-settled-r1' 'controller-payload.json')))
+            (Get-Content -LiteralPath $payloadPath -Raw | ConvertFrom-Json).firstVisit.templateDnsEngine | Should -Be $Engine
         }
 
         It 'Repeats once only and stays red when the repeat is bad too' {
@@ -2038,7 +2119,7 @@ PrimaryServerAddress=198.51.100.7
                 ('2026-10-08 10:00:03 [INFO] [OpenPath-NativeHost] stage=extension-diagnostic {"kind":"hold","dependencyHost":"i.redd.it","ts":' + $firstRetention + '}'),
                 ('2026-10-08 10:00:06 [INFO] [OpenPath-NativeHost] stage=extension-diagnostic {"kind":"hold-outcome","dependencyHost":"i.redd.it","outcome":"ready","ms":2500,"ts":' + ($firstRetention + 2500) + '}')
             )
-            $green = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $openRun -DiagnosticLines $diagReady -CanaryMetrics ([pscustomobject]@{
+            $green = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $openRun -DiagnosticLines $diagReady -DnsEngine @{ engine = 'acrylic' } -CanaryMetrics ([pscustomobject]@{
                     holds = 1; readyCount = 1; readyP95Ms = 2500; readyMaxMs = 2500
                     outcomeCounts = [ordered]@{ ready = 1 }
                 })
@@ -2056,7 +2137,8 @@ PrimaryServerAddress=198.51.100.7
 
             # Phase 7 L1 fix: the guest trigger evidence backs the precondition
             # when the collected tail no longer carries the run start.
-            $fromTrigger = Get-OpenPathFirstVisitUpdateContention -OpenPathLines @() -DiagnosticLines $diagReady -CanaryMetrics ([pscustomobject]@{
+            $tailWithoutStart = @('2026-10-08 10:00:04 [INFO] [Update.Runtime.psm1] [PID:1] OpenPath update stage=download ms=10 lock=cycle')
+            $fromTrigger = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $tailWithoutStart -DiagnosticLines $diagReady -DnsEngine @{ engine = 'acrylic' } -CanaryMetrics ([pscustomobject]@{
                     holds = 1; readyCount = 1; readyP95Ms = 2500; readyMaxMs = 2500
                     outcomeCounts = [ordered]@{ ready = 1 }
                 }) -TriggerEvidence ([pscustomobject]@{
@@ -2088,7 +2170,7 @@ PrimaryServerAddress=198.51.100.7
 
             # Through the scene verdict: the wave counters can be perfect and
             # the invariants still force CONTENTION-RED.
-            $verdict = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $lines -DiagnosticLines @() -CanaryMetrics ([pscustomobject]@{
+            $verdict = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $lines -DiagnosticLines @() -DnsEngine @{ engine = 'acrylic' } -CanaryMetrics ([pscustomobject]@{
                     holds = 1; readyCount = 1; readyP95Ms = 500; readyMaxMs = 500
                     outcomeCounts = [ordered]@{ ready = 1 }
                 })
@@ -2839,6 +2921,387 @@ PrimaryServerAddress=198.51.100.7
             $docsPath = Join-Path $PSScriptRoot '..\..\docs\windows-first-visit-lab.md'
             $docs = Get-Content -LiteralPath $docsPath -Raw
             $docs | Should -Match 'firefoxExtensionInstallUrl'
+        }
+    }
+
+    Context 'DNS engine of a scene' {
+        BeforeAll {
+            $script:ciRoot = Join-Path $PSScriptRoot '..\..\tests\e2e\ci'
+            Import-Module (Join-Path $script:ciRoot 'first-visit\FirstVisitUpdateContention.psm1') -Force
+            Import-Module (Join-Path $script:ciRoot 'first-visit\FirstVisitOutcome.psm1') -Force
+            Import-Module (Join-Path $script:ciRoot 'first-visit\FirstVisitWarmup.psm1') -Force
+
+            function Get-GuestFunctionScript {
+                # the named functions of the guest harness, without running a step
+                param([string[]]$Name)
+
+                $path = (Resolve-Path (Join-Path $script:ciRoot 'first-visit\Invoke-OpenPathFirstVisitGuest.ps1')).Path
+                $tokens = $null
+                $errors = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+                $text = foreach ($wanted in $Name) {
+                    $definition = $ast.Find({ param($node)
+                            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $wanted
+                        }, $true)
+                    if (-not $definition) { throw "guest function missing: $wanted" }
+                    $definition.Extent.Text
+                }
+                return [scriptblock]::Create($text -join "`n")
+            }
+
+            function Get-LogMs {
+                param([string]$Time)
+                return [datetimeoffset]::Parse("2026-10-16T${Time}Z", [System.Globalization.CultureInfo]::InvariantCulture).ToUnixTimeMilliseconds()
+            }
+            function New-AgentLine {
+                param([string]$Time, [int]$ProcessId, [string]$Message = 'openpathd 0.1.0 listening on 127.0.0.1:53')
+                return "2026-10-16 $Time [INFO] [openpathd] [PID:$ProcessId] $Message"
+            }
+            function New-UpdateLine {
+                param([string]$Time, [string]$Message)
+                return "2026-10-16 $Time [INFO] [Update.Runtime.psm1] [PID:1] $Message"
+            }
+            function New-ReadyLine {
+                param([string]$Time)
+                return ('stage=extension-diagnostic {"kind":"hold-outcome","outcome":"ready","ts":' + (Get-LogMs $Time) + '}')
+            }
+            function New-SceneLog {
+                # booted at 10:00:00, openpathd up, one update cycle
+                param([string[]]$During = @(), [string[]]$After = @())
+                return @(
+                    (New-UpdateLine '09:00:00' 'OpenPath update completed')
+                    (New-AgentLine '10:00:05' 700)
+                    (New-UpdateLine '10:01:00' '=== Starting openpath update ===')
+                    $During
+                    (New-UpdateLine '10:01:30' 'OpenPath update completed')
+                    $After
+                )
+            }
+            function Get-SceneInvariants {
+                param([string[]]$Log, [string[]]$Diagnostics = @(), [string]$Engine = 'openpathd', [string]$BootAt = '2026-10-16 10:00:00', [int]$ServingPid = 700)
+                return Get-OpenPathFirstVisitAcrylicRestartInvariants -OpenPathLines $Log -DiagnosticLines $Diagnostics -Engine $Engine -BootAt $BootAt -ServingPid $ServingPid
+            }
+            $script:acrylicRestartLines = @(
+                '2026-10-16 10:01:10 [INFO] [DNS.Acrylic.Service.ps1] [PID:900] Restarting Acrylic service...',
+                '2026-10-16 10:01:11 [INFO] [DNS.Acrylic.Service.ps1] [PID:900] Acrylic service restarted successfully'
+            )
+            $script:allReady = [pscustomobject]@{ holds = 1; readyCount = 1; readyP95Ms = 500; readyMaxMs = 500; outcomeCounts = [ordered]@{ ready = 1 } }
+        }
+
+        It 'Counts no openpathd restart for a process that serves since the boot' {
+            $quiet = Get-SceneInvariants -Log (New-SceneLog)
+
+            $quiet.engine | Should -Be 'openpathd'
+            $quiet.restartCount | Should -Be 0
+            $quiet.unchangedCycles | Should -Be 1
+            @($quiet.reasons).Count | Should -Be 0
+        }
+
+        It 'Counts a second openpathd process inside an update cycle as a restart' {
+            $log = New-SceneLog -During @((New-AgentLine '10:01:09' 700 'openpathd stopped'), (New-AgentLine '10:01:10' 701))
+
+            $result = Get-SceneInvariants -Log $log -ServingPid 701
+
+            $result.restartCount | Should -Be 1
+            $result.unchangedCycleRestarts | Should -Be 1
+            @($result.reasons) | Should -Be @('openpathd-restart-unchanged')
+        }
+
+        It 'Flags an openpathd restart next to a ready event' {
+            $log = New-SceneLog -After @((New-AgentLine '10:02:00' 700 'openpathd stopped'), (New-AgentLine '10:02:01' 701))
+
+            $result = Get-SceneInvariants -Log $log -ServingPid 701 -Diagnostics @(New-ReadyLine '10:02:02')
+
+            @($result.reasons) | Should -Be @('openpathd-restart-near-ready')
+        }
+
+        It 'Flags openpathd processes that replace each other before the previous start ends' {
+            $log = New-SceneLog -After @((New-AgentLine '10:02:00' 701), (New-AgentLine '10:02:01' 702))
+
+            $result = Get-SceneInvariants -Log $log -ServingPid 702
+
+            $result.restartCount | Should -Be 2
+            $result.overlapCount | Should -Be 1
+            @($result.reasons) | Should -Contain 'openpathd-restart-overlap'
+        }
+
+        It 'Counts a serving process the log never named as a restart' {
+            (Get-SceneInvariants -Log (New-SceneLog) -ServingPid 999).restartCount | Should -Be 1
+        }
+
+        It 'Takes neither the start of an earlier boot nor the idle line of Acrylic for a restart' {
+            $log = @(
+                (New-AgentLine '09:30:00' 500)
+                (New-AgentLine '10:00:04' 650 'DNS engine is Acrylic; openpathd is idle')
+            ) + (New-SceneLog)
+
+            (Get-SceneInvariants -Log $log).restartCount | Should -Be 0
+        }
+
+        It 'Fails without evidence of the active engine: <Name>' -ForEach @(
+            @{ Name = 'no engine'; Engine = ''; Lines = 'scene'; Boot = '2026-10-16 10:00:00' }
+            @{ Name = 'an empty log'; Engine = 'openpathd'; Lines = 'none'; Boot = '2026-10-16 10:00:00' }
+            @{ Name = 'an empty log on Acrylic'; Engine = 'acrylic'; Lines = 'none'; Boot = '2026-10-16 10:00:00' }
+            @{ Name = 'no boot time'; Engine = 'openpathd'; Lines = 'scene'; Boot = '' }
+            @{ Name = 'a log that starts after the boot'; Engine = 'openpathd'; Lines = 'cut'; Boot = '2026-10-16 10:00:00' }
+            @{ Name = 'only Acrylic lines on openpathd'; Engine = 'openpathd'; Lines = 'acrylic'; Boot = '2026-10-16 10:00:00' }
+            @{ Name = 'only openpathd lines of an earlier boot'; Engine = 'openpathd'; Lines = 'stale'; Boot = '2026-10-16 10:00:00' }
+        ) {
+            $log = switch ($Lines) {
+                'scene' { @(New-SceneLog) }
+                'none' { @() }
+                'cut' { @(New-SceneLog | Select-Object -Skip 1) }
+                'acrylic' { @((New-UpdateLine '09:00:00' 'OpenPath update completed')) + $script:acrylicRestartLines }
+                'stale' { @((New-UpdateLine '09:00:00' 'OpenPath update completed'), (New-AgentLine '09:30:00' 500)) }
+            }
+
+            $result = Get-SceneInvariants -Log $log -Engine $Engine -BootAt $Boot
+
+            @($result.reasons) | Should -Contain 'dns-engine-evidence-missing'
+        }
+
+        It 'Ignores the restarts logged for the engine that is not active' {
+            $withAcrylic = Get-SceneInvariants -Log (New-SceneLog -During $script:acrylicRestartLines)
+            @($withAcrylic.reasons).Count | Should -Be 0
+
+            $staleAgent = New-SceneLog -During @((New-AgentLine '10:01:09' 700 'openpathd stopped'), (New-AgentLine '10:01:10' 701))
+            $onAcrylic = Get-SceneInvariants -Log $staleAgent -Engine 'acrylic'
+            @($onAcrylic.reasons).Count | Should -Be 0
+            $onAcrylic.restartCount | Should -Be 0
+        }
+
+        It 'Decides the contention verdict with the restarts of the engine that serves' {
+            $log = New-SceneLog -During $script:acrylicRestartLines
+            $evidence = @{ engine = 'openpathd'; servingPid = 700; bootAt = '2026-10-16 10:00:00' }
+            $diagnostics = @(
+                ('stage=extension-diagnostic {"kind":"hold","ts":' + (Get-LogMs '10:01:05') + '}')
+            )
+
+            $openpathd = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $log -DiagnosticLines $diagnostics -CanaryMetrics $script:allReady -DnsEngine $evidence
+            $openpathd.verdict | Should -Be 'CONTENTION-PASS'
+            $openpathd.dnsRestarts.engine | Should -Be 'openpathd'
+            $openpathd.dnsRestarts.restartCount | Should -Be 0
+            # The old field keeps saying what the log says about Acrylic.
+            $openpathd.acrylicRestarts.restartCount | Should -Be 1
+
+            $acrylic = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $log -DiagnosticLines $diagnostics -CanaryMetrics $script:allReady -DnsEngine @{ engine = 'acrylic' }
+            $acrylic.verdict | Should -Be 'CONTENTION-RED'
+            @($acrylic.reasons) | Should -Contain 'acrylic-restart-unchanged'
+
+            $unknown = Get-OpenPathFirstVisitUpdateContention -OpenPathLines $log -DiagnosticLines $diagnostics -CanaryMetrics $script:allReady
+            $unknown.verdict | Should -Be 'CONTENTION-RED'
+            @($unknown.reasons) | Should -Contain 'dns-engine-evidence-missing'
+        }
+
+        It 'Accepts a scene that <Engine> served from the settle to the end' -ForEach @(
+            @{ Engine = 'acrylic' }
+            @{ Engine = 'openpathd' }
+        ) {
+            $evidence = [pscustomobject]@{ engine = $Engine; phase = 'stable'; serving = $true }
+
+            $section = Get-OpenPathFirstVisitDnsEngineSection -Prepared $evidence -Observed $evidence
+
+            $section.engine | Should -Be $Engine
+            @($section.reasons).Count | Should -Be 0
+        }
+
+        It 'Rejects a scene with <Name>' -ForEach @(
+            @{ Name = 'no evidence from the settle'; Prepared = $null; Observed = @{ engine = 'acrylic'; phase = 'stable'; serving = $true }; Reason = 'dns-engine-evidence-missing'; Engine = 'acrylic' }
+            @{ Name = 'no evidence after the visit'; Prepared = @{ engine = 'openpathd'; phase = 'stable'; serving = $true }; Observed = $null; Reason = 'dns-engine-evidence-missing'; Engine = 'openpathd' }
+            @{ Name = 'a return to Acrylic'; Prepared = @{ engine = 'openpathd'; phase = 'stable'; serving = $true }; Observed = @{ engine = 'acrylic'; phase = 'stable'; serving = $false }; Reason = 'dns-engine-changed-during-scene'; Engine = 'mixed' }
+            @{ Name = 'a switch to openpathd'; Prepared = @{ engine = 'acrylic'; phase = 'stable'; serving = $true }; Observed = @{ engine = 'openpathd'; phase = 'stable'; serving = $true }; Reason = 'dns-engine-changed-during-scene'; Engine = 'mixed' }
+            @{ Name = 'a switch in progress'; Prepared = @{ engine = 'openpathd'; phase = 'stable'; serving = $true }; Observed = @{ engine = 'openpathd'; phase = 'switching'; serving = $false }; Reason = 'dns-engine-switching'; Engine = 'openpathd' }
+            @{ Name = 'a settle that failed'; Prepared = @{ engine = 'acrylic'; phase = 'stable'; serving = $true; notSettled = 'dns-engine-rehearsal-failed' }; Observed = @{ engine = 'acrylic'; phase = 'stable'; serving = $true }; Reason = 'dns-engine-not-settled'; Engine = 'acrylic' }
+            @{ Name = 'a switch that the network postponed'; Prepared = @{ engine = 'acrylic'; phase = 'stable'; serving = $true; notSettled = 'The DNS engine did not settle on openpathd: status=Postponed reason=dns-engine-network-unavailable record={}' }; Observed = @{ engine = 'acrylic'; phase = 'stable'; serving = $true }; Reason = 'dns-engine-network-unavailable'; Engine = 'acrylic' }
+            @{ Name = 'an engine that does not serve'; Prepared = @{ engine = 'openpathd'; phase = 'stable'; serving = $true }; Observed = @{ engine = 'openpathd'; phase = 'stable'; serving = $false }; Reason = 'dns-engine-not-serving'; Engine = 'openpathd' }
+        ) {
+            $section = Get-OpenPathFirstVisitDnsEngineSection -Prepared $Prepared -Observed $Observed
+
+            @($section.reasons) | Should -Contain $Reason
+            $section.engine | Should -Be $Engine
+        }
+
+        It 'Never passes a <Scenario> scene with <Reason>' -ForEach @(
+            @{ Scenario = 'first-visit-settled-r1'; Reason = 'dns-engine-changed-during-scene'; Category = 'PRODUCT' }
+            @{ Scenario = 'first-visit-settled-r1'; Reason = 'dns-engine-evidence-missing'; Category = 'INFRA' }
+            @{ Scenario = 'first-visit-settled-r1'; Reason = 'dns-engine-not-settled'; Category = 'PRODUCT' }
+            @{ Scenario = 'first-visit-settled-r1'; Reason = 'dns-engine-network-unavailable'; Category = 'INFRA' }
+            @{ Scenario = 'first-visit-sac-on-off-r1'; Reason = 'dns-engine-not-serving'; Category = 'PRODUCT' }
+            @{ Scenario = 'first-visit-host-recovery-r1'; Reason = 'dns-engine-changed-during-scene'; Category = 'PRODUCT' }
+            @{ Scenario = 'first-visit-floor-r1'; Reason = 'dns-engine-not-serving'; Category = 'INFRA' }
+            @{ Scenario = 'first-visit-site-r1'; Reason = 'dns-engine-not-serving'; Category = 'INFRA' }
+        ) {
+            $verdict = [pscustomobject]@{
+                verdict = [pscustomobject]@{ status = 'passed'; reasons = @() }; reportPresent = $true; productReasons = @()
+                sacStatus = 'SAC-PASS'; hostRecoveryStatus = 'HOST-RECOVERY-PASS'; canaryStatus = 'CANARY-PASS'
+                dnsEngine = [pscustomobject]@{ engine = 'openpathd'; reasons = @($Reason) }
+            }
+
+            $outcome = Get-OpenPathFirstVisitSceneOutcome -VerdictFile $verdict -Metrics ([pscustomobject]@{ verdict = 'passed' }) -Scenario $Scenario
+
+            $outcome.category | Should -Be $Category
+            @($outcome.reasons) | Should -Contain $Reason
+        }
+
+        It 'Records the engine of a scene and its log lines in the metrics' {
+            $metrics = Get-OpenPathFirstVisitMetrics -Plan ([pscustomobject]@{ anchors = [pscustomobject]@{}; controlDependencies = @(); neverLearnable = '' }) -Scenario 'first-visit-settled' -Report $null -DiagnosticLines @() `
+                -StartupProfiles @() -FixtureState $null -Verdict $null `
+                -LogLines @((New-AgentLine '10:00:05' 700), $script:acrylicRestartLines[0]) `
+                -DnsEngine ([ordered]@{ engine = 'openpathd'; reasons = @() })
+
+            $metrics.dnsEngine | Should -Be 'openpathd'
+            $metrics.openpathdLines | Should -Be 1
+            $metrics.acrylicLines | Should -Be 1
+        }
+
+        It 'Says when the visits of a run were served by different engines: <Name>' -ForEach @(
+            @{ Name = 'two engines'; Engines = @('openpathd', 'acrylic'); Mixed = $true }
+            @{ Name = 'one engine'; Engines = @('openpathd', 'openpathd'); Mixed = $false }
+            @{ Name = 'a change inside a scene'; Engines = @('mixed'); Mixed = $true }
+        ) {
+            $root = Join-Path $TestDrive ('engines-' + [guid]::NewGuid().ToString('N'))
+            $index = 0
+            foreach ($engine in $Engines) {
+                $index++
+                $dir = Join-Path (Join-Path (Join-Path $root '12345') '1') "first-visit-settled-r$index"
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $dir 'prepare.json'), '{"status":"passed","error":""}')
+                [IO.File]::WriteAllText((Join-Path $dir 'observe.json'), '{"status":"passed","error":""}')
+                [IO.File]::WriteAllText((Join-Path $dir 'metrics.json'), ('{"verdict":"passed","reasons":[],"reloads":0,"warmup":{"productReasons":[]},"dnsEngine":"' + $engine + '"}'))
+            }
+            $summaryJson = Join-Path $root 'summary.json'
+            $hostExe = (Get-Process -Id $PID).Path
+            $hostArguments = @('-NoProfile')
+            if ([IO.Path]::GetFileName($hostExe) -ieq 'powershell.exe') { $hostArguments += @('-ExecutionPolicy', 'Bypass') }
+            $markdown = (& $hostExe @hostArguments -File (Join-Path $script:ciRoot 'aggregate-windows-first-visit.ps1') -RunId '12345' -RunAttempt 1 -EvidenceRoot $root -SummaryJsonPath $summaryJson) -join "`n"
+            $summary = Get-Content -LiteralPath $summaryJson -Raw | ConvertFrom-Json
+
+            @($summary.scenarios | ForEach-Object { $_.dnsEngine }) | Should -Be $Engines
+            $summary.mixedDnsEngines | Should -Be $Mixed
+            @($summary.dnsEngines | Sort-Object) | Should -Be @($Engines | Sort-Object -Unique)
+            @($summary.baselines.'first-visit-settled'.dnsEngines | Sort-Object) | Should -Be @($Engines | Sort-Object -Unique)
+            if ($Mixed) { $markdown | Should -Match 'different DNS engines' }
+            else { $markdown | Should -Not -Match 'different DNS engines' }
+        }
+
+        It 'Counts a Code Integrity block of openpathd as a product failure' {
+            $events = [pscustomobject]@{ codeIntegrityXml = [pscustomobject]@{ xml = "<Event><System><EventID>3077</EventID></System><EventData><Data Name=""FileName"">\Device\HarddiskVolume3\OpenPath\bin\openpathd.exe</Data></EventData></Event>" } }
+            $blocking = [pscustomobject]@{ codeIntegrityXml = [pscustomobject]@{ xml = $events.codeIntegrityXml.xml.Replace('3077', '3033') } }
+
+            $started = Get-FirstVisitHostSignalsVerdict -Live ([pscustomobject]@{ hostStarted = $true }) -CodeIntegrityEvents $blocking -Capabilities 'native-host-log'
+            @($started.productReasons) | Should -Be @('dns-engine-blocked-by-smart-app-control')
+            $started.status | Should -Be 'failed'
+
+            # The block of the engine does not explain a host that did not start.
+            $noHost = Get-FirstVisitHostSignalsVerdict -Live ([pscustomobject]@{ hostStarted = $false }) -CodeIntegrityEvents $blocking -Capabilities 'native-host-log'
+            @($noHost.productReasons) | Should -Contain 'dns-engine-blocked-by-smart-app-control'
+            @($noHost.productReasons) | Should -Contain 'native-host-not-started'
+            @($noHost.productReasons) | Should -Not -Contain 'native-host-blocked-by-smart-app-control'
+
+            @((Get-FirstVisitHostSignalsVerdict -Live ([pscustomobject]@{ hostStarted = $true }) -CodeIntegrityEvents $events -Capabilities 'native-host-log').productReasons).Count | Should -Be 0
+        }
+
+        Context 'Guest harness' {
+            BeforeAll {
+                . (Join-Path $script:ciRoot 'windows-dns-engine.ps1')
+            }
+            BeforeEach {
+                . (Get-GuestFunctionScript 'Invoke-GuestDnsEngineSettle', 'Get-GuestDnsEngineEvidence', 'Get-GuestOpenPathdTopology')
+                $OpenPathRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                $script:Staged = $false
+                $script:Serving = $true
+                Mock Write-Host { }
+                Mock Test-OpenPathE2EStagedBinary { $script:Staged }
+                Mock Invoke-OpenPathE2EDnsEngineSettle { [pscustomobject]@{ Settled = $true; ReasonCode = 'ok' } }
+                Mock Get-OpenPathE2EDnsEngineStatus { [pscustomobject]@{ engine = $(if ($ExpectedEngine) { $ExpectedEngine } else { 'acrylic' }); serving = $script:Serving; policyMode = ''; upstreams = @(); error = $(if ($script:Serving) { '' } else { 'port 53 is not owned' }) } }
+                Mock Get-OpenPathE2EDnsEngineRecord { [pscustomobject]@{ Phase = 'stable'; LastFailure = $null } }
+                Mock Get-OpenPathE2EDnsPortOwner { [pscustomobject]@{ ProcessId = 700; ProcessName = 'openpathd' } }
+                if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                    function global:Get-CimInstance { param($ClassName) }
+                }
+                Mock Get-CimInstance { [pscustomobject]@{ LastBootUpTime = [datetime]::new(2026, 10, 16, 10, 0, 0, [System.DateTimeKind]::Utc) } }
+            }
+
+            It 'Settles openpathd when <Name>' -ForEach @(
+                @{ Name = 'the template ships it'; Expected = 'openpathd'; Staged = $false }
+                @{ Name = 'the installed tree has it and no manifest says otherwise'; Expected = ''; Staged = $true }
+            ) {
+                $script:Staged = $Staged
+
+                $result = Invoke-GuestDnsEngineSettle -Expected $Expected
+
+                Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 1 -Exactly
+                $result.evidence.engine | Should -Be 'openpathd'
+                $result.evidence.servingPid | Should -Be 700
+                $result.evidence.bootAt | Should -Be '2026-10-16 10:00:00'
+                @($result.failures).Count | Should -Be 0
+            }
+
+            It 'Stays on Acrylic for a product version without openpathd and asks for its evidence' {
+                $result = Invoke-GuestDnsEngineSettle -Expected 'acrylic'
+
+                Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 0
+                Should -Invoke Get-OpenPathE2EDnsEngineStatus -ParameterFilter { $ExpectedEngine -eq 'acrylic' }
+                $result.evidence.engine | Should -Be 'acrylic'
+                @($result.failures).Count | Should -Be 0
+            }
+
+            It 'Fails the step without a serving engine' {
+                $script:Serving = $false
+
+                @((Invoke-GuestDnsEngineSettle -Expected 'acrylic').failures) -join ',' | Should -Match 'dns-engine-not-serving.*port 53'
+            }
+
+            It 'Records that the shipped openpathd did not settle: <Name>' -ForEach @(
+                @{ Name = 'nothing to switch yet'; Throws = $false }
+                @{ Name = 'a switch that failed'; Throws = $true }
+            ) {
+                $script:Throws = $Throws
+                Mock Invoke-OpenPathE2EDnsEngineSettle {
+                    if ($script:Throws) { throw 'The DNS engine did not settle: dns-engine-rehearsal-failed' }
+                    [pscustomobject]@{ Settled = $false; ReasonCode = 'dns-engine-rehearsal-failed' }
+                }
+
+                $result = Invoke-GuestDnsEngineSettle -Expected 'openpathd'
+
+                $result.evidence.notSettled | Should -Match 'dns-engine-rehearsal-failed'
+                # The engine the product returned to is asked, and serves the visit.
+                Should -Invoke Get-OpenPathE2EDnsEngineStatus -ParameterFilter { $ExpectedEngine -eq '' }
+                @($result.failures).Count | Should -Be 0
+            }
+
+            It 'Fails the step when no engine serves after a failed settle' {
+                $script:Serving = $false
+                Mock Invoke-OpenPathE2EDnsEngineSettle { throw 'dns-engine-start-failed' }
+
+                @((Invoke-GuestDnsEngineSettle -Expected 'openpathd').failures) -join ',' | Should -Match 'dns-engine-not-serving.*dns-engine-start-failed'
+            }
+
+            It 'Reads what openpathd published for the DNS topology, and says when there is nothing' {
+                $absent = Get-GuestOpenPathdTopology
+                $absent.statePresent | Should -BeFalse
+                $absent.recordEngine | Should -Be ''
+
+                New-Item -ItemType Directory -Path (Join-Path $OpenPathRoot 'data') -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $OpenPathRoot 'data\dns-engine.json'), '{"activeEngine":"openpathd","phase":"stable"}')
+                [IO.File]::WriteAllText((Join-Path $OpenPathRoot 'data\openpathd-state.json'), '{"pid":700,"policyMode":"Protected","upstreams":["192.0.2.1:53"],"dnsListening":true,"appliedOverlayGeneration":3,"version":"0.1.0"}')
+
+                $present = Get-GuestOpenPathdTopology
+
+                $present.recordEngine | Should -Be 'openpathd'
+                $present.statePresent | Should -BeTrue
+                $present.policyMode | Should -Be 'Protected'
+                $present.upstreams | Should -Be @('192.0.2.1:53')
+                $present.appliedOverlayGeneration | Should -Be 3
+            }
+        }
+
+        It 'Counts openpathd in the CPU census and reports its service next to Acrylic' {
+            $guest = Get-Content -LiteralPath (Join-Path $script:ciRoot 'first-visit\Invoke-OpenPathFirstVisitGuest.ps1') -Raw
+
+            $guest | Should -Match "'AcrylicService', 'openpathd'\)"
+            # install, host-events, sac-state and cleanup
+            [regex]::Matches($guest, "Get-Service -Name 'OpenPathAgentSvc'").Count | Should -Be 4
         }
     }
 }
