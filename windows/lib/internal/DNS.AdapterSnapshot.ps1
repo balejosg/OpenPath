@@ -328,10 +328,13 @@ function Test-OpenPathDnsLoopbackResolverPresent {
     <#
     .SYNOPSIS
     True when an adapter still has a loopback resolver, which only a running local engine answers.
+    .DESCRIPTION
+    Throws when the adapters cannot be read. Callers stop the engine on false, so they
+    must take that as true.
     #>
     if (-not (Get-Command -Name Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) { return $false }
 
-    foreach ($dnsEntry in @(Get-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
+    foreach ($dnsEntry in @(Get-DnsClientServerAddress -ErrorAction Stop)) {
         if ($null -eq $dnsEntry) { continue }
         foreach ($address in @($dnsEntry.ServerAddresses)) {
             if ($address -and (Test-OpenPathDnsLoopbackAddress -Address $address)) { return $true }

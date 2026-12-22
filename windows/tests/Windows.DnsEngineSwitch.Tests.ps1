@@ -378,7 +378,11 @@ Describe "DNS engine switch" {
         Mock Set-Service {
             Invoke-EngineTestStep "starttype:$Name=$StartupType" { $global:machine.Services["$Name"].StartType = "$StartupType" }
         } -ModuleName DNS
-        Mock Get-NetUDPEndpoint { if ($global:machine.Port) { [pscustomobject]@{ OwningProcess = 53 } } } -ModuleName DNS
+        # Windows raises when nothing listens; it does not answer with an empty list.
+        Mock Get-NetUDPEndpoint {
+            if (-not $global:machine.Port) { throw (New-OpenPathTestNoUdpEndpointError) }
+            [pscustomobject]@{ OwningProcess = 53 }
+        } -ModuleName DNS
         Mock Get-Process { [pscustomobject]@{ ProcessName = $global:machine.Port } } -ModuleName DNS
         Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name } -ModuleName DNS
         Mock Test-OpenPathDnsControlQuery { $null -ne (Get-EngineTestAnswer 'openpath-control.local') } -ModuleName DNS
@@ -906,6 +910,86 @@ Describe "DNS engine switch" {
         }
     }
 
+    Context "Return to Acrylic before an older build" {
+        # The caller, a self-update, already holds the AgentUpdate lock.
+        BeforeEach { New-EngineTestMachine -Engine openpathd }
+
+        It "Hands port 53 to Acrylic and leaves the next cycle free to switch again" {
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+            $result.Engine | Should -Be 'acrylic'
+            Assert-EngineTestOn acrylic
+            Assert-EngineTestWorkerStartedAfterRecord
+            $global:machine.Hosts | Should -Be @('allowed.example')
+            @($global:machine.Reports) | Should -Be @('dns_engine_returned_to_acrylic')
+            (Get-EngineTestRecord).lastFailure | Should -BeNullOrEmpty
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched'
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Leaves openpathd serving when Acrylic cannot take over" {
+            $global:machine.AcrylicAnswers = $false
+
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be 'Failed'
+            $result.Engine | Should -Be 'openpathd'
+            Assert-EngineTestOn openpathd
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+        }
+
+        It "Settles a switch cut while <Active> was the engine" -TestCases @(
+            @{ Active = 'openpathd'; Status = 'Switched' }
+            @{ Active = 'acrylic'; Status = 'Unchanged' }
+        ) {
+            param($Active, $Status)
+            Set-EngineTestFile 'data/dns-engine.json' (@{
+                    activeEngine = $Active; phase = 'switching'; binarySha256 = Get-EngineTestHash $global:engineTestOld
+                } | ConvertTo-Json)
+
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be $Status -Because ($global:machine.Logs -join "`n")
+            $result.Engine | Should -Be 'acrylic'
+            Assert-EngineTestOn acrylic
+        }
+
+        It "Leaves the engine alone while a captive portal is active" {
+            Set-EngineTestFile 'data/captive-portal-active.json' '{}'
+
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be 'Skipped'
+            $result.ReasonCode | Should -Be 'dns-engine-captive-portal'
+            @($global:machine.Ops).Count | Should -Be 0
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Takes only the update cycle lock and gives up when it stays busy" {
+            Mock Invoke-OpenPathEndpointLockScope { [pscustomobject]@{ Ran = $false; Outcome = 'lock_busy'; Result = $null } } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be 'Skipped'
+            $result.ReasonCode | Should -Be 'dns-engine-lock-busy'
+            @($global:machine.Ops).Count | Should -Be 0
+            Should -Invoke Invoke-OpenPathEndpointLockScope -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                ($Lock -join ',') -eq 'UpdateCycle' -and $TimeoutMilliseconds -eq 120000
+            }
+        }
+
+        It "Never throws" {
+            Mock Invoke-OpenPathEndpointLockScope { throw 'no mutex today' } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsEngineReturnToAcrylic
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-error'
+        }
+    }
+
     Context "Interrupted switch" {
         It "Keeps DNS and converges after a <Cut> at every step: <Scenario>" -TestCases @(
             foreach ($scenario in 'first switch', 'openpathd update', 'return to Acrylic',
@@ -1134,6 +1218,25 @@ Describe "DNS engine switch" {
             (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-recent-failure'
         }
 
+        It "Sees a dead openpathd as down and repairs it with <Case>" -TestCases @(
+            @{ Case = 'the previous binary'; HasPrevious = $true; Engine = 'openpathd' }
+            @{ Case = 'Acrylic when there is no previous binary'; HasPrevious = $false; Engine = 'acrylic' }
+        ) {
+            param($Case, $HasPrevious, $Engine)
+            if (-not $HasPrevious) { Remove-Item -LiteralPath (Get-EngineTestPath 'bin/openpathd.prev.exe') }
+            Mock Test-AcrylicInstalled { $true } -ModuleName DNS
+
+            $state = Get-OpenPathDnsProxyState
+            $state.State | Should -Be 'service-down' -Because ($global:machine.Logs -join "`n")
+            $class = Get-OpenPathDnsFailureClass -ProxyState $state -LocalResolutionHealthy $false
+            $class | Should -Be 'dns_proxy_down'
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass $class
+
+            $result.Repaired | Should -BeTrue -Because ($global:machine.Logs -join "`n")
+            Assert-EngineTestOn $Engine
+            if ($HasPrevious) { $global:machine.RunningBinary | Should -Be $global:engineTestOld }
+        }
+
         It "Replaces an openpathd that hangs with port 53" {
             $global:machine.Behaviour[$global:engineTestNew].Start = $true
             $global:machine.Behaviour[$global:engineTestNew].Answers = $false
@@ -1196,6 +1299,24 @@ Describe "DNS engine switch" {
             $result = Invoke-OpenPathDnsEngineFallback -Reason 'dns_port_conflict'
 
             $result.Status | Should -Be 'Unchanged'
+            Assert-EngineTestOn openpathd
+        }
+
+        It "Takes port 53 back from an Acrylic that a cut switch left starting at boot" {
+            # Record committed, start types not yet changed, then a reboot.
+            $global:machine.Behaviour[$global:engineTestNew].Start = $true
+            $global:machine.Services.AcrylicDNSProxySvc = @{ Status = 'Stopped'; StartType = 'Automatic' }
+            $global:machine.Services.OpenPathAgentSvc = @{ Status = 'Stopped'; StartType = 'Manual' }
+            Restart-EngineTestMachine
+            Start-EngineTestService 'OpenPathAgentSvc'
+            $global:machine.Port | Should -Be 'AcrylicService'
+            Mock Test-AcrylicInstalled { $true } -ModuleName DNS
+
+            $class = Get-OpenPathDnsFailureClass -ProxyState (Get-OpenPathDnsProxyState)
+            $class | Should -Be 'dns_port_conflict'
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass $class
+
+            $result.Repaired | Should -BeTrue -Because ($global:machine.Logs -join "`n")
             Assert-EngineTestOn openpathd
         }
 

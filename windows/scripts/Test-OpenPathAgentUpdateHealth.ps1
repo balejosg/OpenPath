@@ -86,7 +86,8 @@ $requiredCommands = @(
     'Test-OpenPathAdapterDnsPinnedToLocalResolver',
     # The service itself is not required: machines still on Acrylic do not have it.
     'Invoke-OpenPathDnsEngineEnsure',
-    'Invoke-OpenPathDnsEngineRecovery'
+    'Invoke-OpenPathDnsEngineRecovery',
+    'Invoke-OpenPathDnsEngineReturnToAcrylic'
 )
 
 try {

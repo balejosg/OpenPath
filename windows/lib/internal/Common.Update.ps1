@@ -2366,6 +2366,27 @@ function Resolve-OpenPathAgentUpdatePostLockDecision {
     }
 }
 
+function Test-OpenPathAgentUpdateOpenPathdRecorded {
+    <#
+    .SYNOPSIS
+        Whether data\dns-engine.json says openpathd serves, or may serve, DNS
+    .DESCRIPTION
+        Read here, not through the DNS module, so that a process without that
+        module still knows. Missing or unreadable means Acrylic.
+    #>
+    param([string]$OpenPathRoot = $script:OpenPathRoot)
+
+    try {
+        $path = Join-Path (Join-Path $OpenPathRoot 'data') 'dns-engine.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+        $record = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return ([string]$record.activeEngine -ceq 'openpathd' -or [string]$record.phase -ceq 'switching')
+    }
+    catch {
+        return $false
+    }
+}
+
 function Invoke-OpenPathAgentSelfUpdate {
     <#
     .SYNOPSIS
@@ -3112,6 +3133,28 @@ function Invoke-OpenPathAgentSelfUpdate {
             $failureStage = 'validation'
             $failureTimedOut = [bool]$stagedValidation.TimedOut
             throw "Self-update staged artifact validation failed: $($stagedValidation.Message)"
+        }
+
+        # A build without the engine switch would leave openpathd on port 53 under
+        # code that does not know it, so Acrylic has to take over first. This is
+        # not a failure of the target build: the next run simply tries again.
+        $targetKnowsOpenPathd = @($manifestFiles | Where-Object {
+                ([string]$_.path -replace '\\', '/') -eq 'lib/internal/AgentService.Build.ps1'
+            }).Count -gt 0
+        if (-not $targetKnowsOpenPathd -and (Test-OpenPathAgentUpdateOpenPathdRecorded)) {
+            $reason = 'the DNS engine commands are not loaded'
+            if (Get-Command -Name 'Invoke-OpenPathDnsEngineReturnToAcrylic' -ErrorAction SilentlyContinue) {
+                $reason = [string](Invoke-OpenPathDnsEngineReturnToAcrylic -Config $config).ReasonCode
+            }
+            if (Test-OpenPathAgentUpdateOpenPathdRecorded) {
+                $message = "Agent self-update postponed: build $targetBuild does not know the openpathd DNS engine and Acrylic did not take over ($reason); no file was replaced"
+                Write-SelfUpdateMessage -Message $message -Level WARN
+                return [PSCustomObject]@{
+                    Success = $false
+                    Updated = $false
+                    Message = $message
+                }
+            }
         }
 
         # Back up every installed file this run will replace, and record the

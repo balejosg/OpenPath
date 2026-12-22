@@ -353,6 +353,7 @@ function Set-LocalDNS { }
 function Restart-AcrylicService { }
 function Invoke-OpenPathDnsEngineEnsure { }
 function Invoke-OpenPathDnsEngineRecovery { }
+function Invoke-OpenPathDnsEngineReturnToAcrylic { }
 Export-ModuleMember -Function *
 '@
                 'Network.psm1' = @'

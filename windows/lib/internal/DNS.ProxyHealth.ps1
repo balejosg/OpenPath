@@ -45,8 +45,13 @@ function Get-OpenPathDnsListenerProxyState {
         $listener = @(Get-NetUDPEndpoint -LocalAddress '127.0.0.1' -LocalPort 53 -ErrorAction Stop | Select-Object -First 1)[0]
     }
     catch {
-        Write-OpenPathLog "DNS proxy state check failed to inspect the UDP listener: $_" -Level WARN
-        return New-OpenPathDnsProxyState -State 'unknown' @facts
+        # Windows raises ObjectNotFound when nothing listens. Only openpathd reads
+        # it that way: machines without an engine record keep their behaviour.
+        if ($Engine -ne 'openpathd' -or
+            $_.CategoryInfo.Category -ne [System.Management.Automation.ErrorCategory]::ObjectNotFound) {
+            Write-OpenPathLog "DNS proxy state check failed to inspect the UDP listener: $_" -Level WARN
+            return New-OpenPathDnsProxyState -State 'unknown' @facts
+        }
     }
 
     if ($null -eq $listener) {
@@ -345,7 +350,8 @@ function Invoke-OpenPathDnsProxyRepair {
     throttle, then restores the Acrylic host content and firewall; a missing openpathd has
     no repair. Nothing is repaired while the engine is being switched. Port conflicts and
     upstream failures are reported by the caller and never repaired by killing another
-    process or changing upstreams.
+    process or changing upstreams; the exception is Acrylic holding the port while
+    openpathd is the active engine, which the engine fallback puts right.
     #>
     [CmdletBinding()]
     param(
@@ -377,15 +383,22 @@ function Invoke-OpenPathDnsProxyRepair {
         }
     }
 
-    if ($FailureClass -in @('dns_proxy_down', 'dns_proxy_missing')) {
+    if ($FailureClass -in @('dns_proxy_down', 'dns_proxy_missing', 'dns_port_conflict')) {
         $engine = Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot
         if ($engine.Phase -eq 'switching') {
             $result.Detail = 'DNS engine switch in progress'
             return $result
         }
         if ($engine.ActiveEngine -eq 'openpathd') {
+            if ($FailureClass -eq 'dns_port_conflict') {
+                # A switch cut before the start types changed leaves Acrylic taking the
+                # port at boot, and no restart gets it back. Any other owner would
+                # block whichever engine is chosen.
+                $listener = Get-OpenPathDnsListenerProxyState -Engine openpathd -ProcessName 'openpathd' -ServiceStatus 'Running'
+                if ($listener.ListenerProcessName -ne 'AcrylicService') { return $result }
+            }
             # A missing openpathd has nothing to restart.
-            if ($FailureClass -ne 'dns_proxy_missing') {
+            elseif ($FailureClass -eq 'dns_proxy_down') {
                 $result.Attempted = $true
                 $restarted = [bool](Restart-OpenPathDnsEngine)
                 $autoStart = [bool](Set-OpenPathDnsEngineAutoStart)

@@ -89,6 +89,7 @@ Export-ModuleMember -Function @(
     'Invoke-OpenPathDnsEngineEnsure',
     'Invoke-OpenPathDnsEngineRecovery',
     'Invoke-OpenPathDnsEngineFallback',
+    'Invoke-OpenPathDnsEngineReturnToAcrylic',
     'Get-OpenPathAgentServiceCandidate',
     'Get-OpenPathAgentServiceScriptAnchor',
     'Get-OpenPathAgentServiceState',

@@ -561,7 +561,10 @@ try {
 
             # The adapters go back first: an engine is not stopped while one still points at it.
             Restore-OriginalDNS | Out-Null
-            if (Test-OpenPathDnsLoopbackResolverPresent) {
+            $adapterStillLocal = $true
+            try { $adapterStillLocal = Test-OpenPathDnsLoopbackResolverPresent }
+            catch { Write-Host "WARNING: The network adapters could not be read, so 127.0.0.1 counts as still in use: $_" -ForegroundColor Yellow }
+            if ($adapterStillLocal) {
                 Write-Host 'WARNING: An adapter still points at 127.0.0.1; the DNS engine was left running' -ForegroundColor Yellow
             }
             elseif (-not (Stop-OpenPathDnsEngine)) {

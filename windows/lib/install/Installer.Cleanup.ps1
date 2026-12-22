@@ -541,7 +541,9 @@ function Invoke-OpenPathInstallerExistingInstallCleanup {
     Restore-OpenPathInstallerDnsSettings
     # An adapter still on 127.0.0.1 needs the engine that answers there. openpathd lives in
     # the folder about to be emptied, so then nothing more can be removed.
-    $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent
+    $adaptersStillLocal = $true
+    try { $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent }
+    catch { Write-InstallerWarning "  The network adapters could not be read, so 127.0.0.1 counts as still in use: $_" }
     if ($adaptersStillLocal -and (Get-Command -Name Get-Service -ErrorAction SilentlyContinue) -and
         (Get-Service -Name 'OpenPathAgentSvc' -ErrorAction SilentlyContinue)) {
         throw 'A network adapter still points at 127.0.0.1 after the DNS restore, so openpathd was left running. Set the adapter to the DNS of its network and run the installer again.'

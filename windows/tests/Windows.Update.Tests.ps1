@@ -7457,3 +7457,154 @@ Describe "Classroom app grace trigger" {
         $script:graceStarted | Should -Be 1
     }
 }
+
+Describe "Self-update to a build that does not know openpathd" {
+    BeforeAll {
+        Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Common.psm1") -Force -Global
+
+        # Runs the real self-update against a one or two file release and reports what it did.
+        function Invoke-DowngradeScenario {
+            param(
+                [string]$Record = '',
+                [string]$TargetEntry = '',
+                [bool]$AcrylicTakesOver = $true,
+                [bool]$CommandLoaded = $true,
+                [int]$Runs = 1
+            )
+
+            $root = Join-Path $TestDrive ('downgrade-' + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'lib'), (Join-Path $root 'data') -Force
+            Set-Content -LiteralPath (Join-Path $root 'lib/existing.ps1') -Value 'Write-Output "old"' -Encoding ASCII
+            if ($Record) { Set-Content -LiteralPath (Join-Path $root 'data/dns-engine.json') -Value $Record -Encoding ASCII }
+
+            $stagedSource = Join-Path $TestDrive ('older-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            Set-Content -LiteralPath $stagedSource -Value 'Write-Output "new"' -Encoding ASCII
+            $hash = (Get-FileHash -LiteralPath $stagedSource -Algorithm SHA256).Hash.ToLowerInvariant()
+            $files = @([PSCustomObject]@{ path = 'lib/existing.ps1'; sha256 = $hash })
+            if ($TargetEntry) { $files += [PSCustomObject]@{ path = $TargetEntry; sha256 = $hash } }
+            $manifest = [PSCustomObject]@{ version = '9.9.9'; build = 'build-older'; files = $files }
+
+            InModuleScope Common -Parameters @{
+                Root = $root; Manifest = $manifest; StagedSource = $stagedSource
+                AcrylicTakesOver = $AcrylicTakesOver; CommandLoaded = $CommandLoaded; Runs = $Runs
+            } {
+                $script:OpenPathRoot = $Root
+                $script:TestManifest = $Manifest
+                $script:TestStagedSource = $StagedSource
+                $script:TestAcrylicTakesOver = $AcrylicTakesOver
+                $script:TestReturnCalls = [System.Collections.Generic.List[string]]::new()
+                Mock Get-OpenPathConfig {
+                    [PSCustomObject]@{
+                        apiUrl       = 'https://api.test'
+                        whitelistUrl = 'https://api.test/w/token/whitelist.txt'
+                        version      = '9.9.8'
+                        agentBuild   = 'build-current'
+                    }
+                }
+                Mock Get-OpenPathMachineTokenFromWhitelistUrl { 'token' }
+                Mock Invoke-RestMethod { $script:TestManifest }
+                Mock Invoke-WebRequest {
+                    param($Uri, $Method, $Headers, $OutFile, $UseBasicParsing, $TimeoutSec, $ErrorAction)
+                    Copy-Item -LiteralPath $script:TestStagedSource -Destination $OutFile -Force
+                }
+                Mock Write-OpenPathLog { }
+                Mock Set-OpenPathConfig { }
+                Mock Save-OpenPathIntegrityBackup { }
+                Mock New-OpenPathIntegrityBaseline { }
+                Mock Restore-OpenPathProtectedMode { }
+                Mock Send-OpenPathHealthReport { }
+                Mock Invoke-OpenPathAgentUpdateHealthGate { [PSCustomObject]@{ Healthy = $true; Message = ''; TimedOut = $false } }
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Start-OpenPathTask')) {
+                    if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+                        Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+                    }
+                }
+                Mock Register-OpenPathTask { }
+                Mock Enable-OpenPathTask { }
+                Mock Start-OpenPathTask { }
+                if ($CommandLoaded) {
+                    Set-Item -Path 'function:Invoke-OpenPathDnsEngineReturnToAcrylic' -Value { param($Config, $OpenPathRoot) }
+                    Mock Invoke-OpenPathDnsEngineReturnToAcrylic {
+                        $script:TestReturnCalls.Add((Get-Content -LiteralPath (Join-Path $script:OpenPathRoot 'lib/existing.ps1') -Raw).Trim())
+                        if ($script:TestAcrylicTakesOver) {
+                            Set-Content -LiteralPath (Join-Path $script:OpenPathRoot 'data/dns-engine.json') -Value '{"activeEngine":"acrylic","phase":"stable"}'
+                            return [PSCustomObject]@{ Status = 'Switched'; Engine = 'acrylic'; ReasonCode = 'dns-engine-switched' }
+                        }
+                        return [PSCustomObject]@{ Status = 'Failed'; Engine = 'openpathd'; ReasonCode = 'dns-engine-gate-service' }
+                    }
+                }
+
+                $results = @(foreach ($run in 1..$Runs) { Invoke-OpenPathAgentSelfUpdate -Silent })
+                $updateRoot = Join-Path (Join-Path $Root 'data') 'agent-update'
+                [PSCustomObject]@{
+                    Result        = $results[-1]
+                    Installed     = (Get-Content -LiteralPath (Join-Path $Root 'lib/existing.ps1') -Raw).Trim()
+                    ReturnCalls   = @($script:TestReturnCalls)
+                    FailureRecord = Test-Path -LiteralPath (Get-OpenPathAgentUpdateFailureRecordPath -OpenPathRoot $Root)
+                    Journal       = Test-Path -LiteralPath (Get-OpenPathAgentUpdateJournalPath -OpenPathRoot $Root)
+                    Backups       = @(Get-ChildItem -LiteralPath (Join-Path $updateRoot 'backups') -Directory -ErrorAction SilentlyContinue).Count
+                }
+            }
+        }
+    }
+
+    It "Returns to Acrylic before the first file is replaced when the record says <Case>" -TestCases @(
+        @{ Case = 'openpathd'; Record = '{"activeEngine":"openpathd","phase":"stable"}' }
+        @{ Case = 'switching'; Record = '{"activeEngine":"acrylic","phase":"switching"}' }
+    ) {
+        param($Case, $Record)
+
+        $run = Invoke-DowngradeScenario -Record $Record
+
+        $run.Result.Success | Should -BeTrue -Because $run.Result.Message
+        $run.ReturnCalls | Should -Be @('Write-Output "old"')
+        $run.Installed | Should -Be 'Write-Output "new"'
+    }
+
+    It "Replaces no file and tries again next time when <Case>" -TestCases @(
+        @{ Case = 'Acrylic cannot take over'; CommandLoaded = $true; Calls = 2 }
+        @{ Case = 'the engine commands are not loaded'; CommandLoaded = $false; Calls = 0 }
+    ) {
+        param($Case, $CommandLoaded, $Calls)
+        if (-not $CommandLoaded) { Remove-Module -Name DNS -Force -ErrorAction SilentlyContinue }
+
+        $run = Invoke-DowngradeScenario -Record '{"activeEngine":"openpathd","phase":"stable"}' `
+            -AcrylicTakesOver $false -CommandLoaded $CommandLoaded -Runs 2
+
+        $run.Result.Success | Should -BeFalse
+        $run.Result.Updated | Should -BeFalse
+        $run.Result.Message | Should -Match 'Acrylic'
+        $run.Installed | Should -Be 'Write-Output "old"'
+        @($run.ReturnCalls).Count | Should -Be $Calls
+        $run.FailureRecord | Should -BeFalse
+        $run.Journal | Should -BeFalse
+        $run.Backups | Should -Be 0
+    }
+
+    It "Keeps the engine for a build that has <TargetEntry>" -TestCases @(
+        @{ TargetEntry = 'lib/internal/AgentService.Build.ps1' }
+        @{ TargetEntry = 'Lib\Internal\agentservice.build.ps1' }
+    ) {
+        param($TargetEntry)
+
+        $run = Invoke-DowngradeScenario -Record '{"activeEngine":"openpathd","phase":"stable"}' -TargetEntry $TargetEntry
+
+        $run.Result.Success | Should -BeTrue -Because $run.Result.Message
+        @($run.ReturnCalls).Count | Should -Be 0
+        $run.Installed | Should -Be 'Write-Output "new"'
+    }
+
+    It "Runs no engine step on a machine on Acrylic with <Case>" -TestCases @(
+        @{ Case = 'no record'; Record = '' }
+        @{ Case = 'an Acrylic record'; Record = '{"activeEngine":"acrylic","phase":"stable"}' }
+        @{ Case = 'an unreadable record'; Record = '{not json' }
+    ) {
+        param($Case, $Record)
+
+        $run = Invoke-DowngradeScenario -Record $Record
+
+        $run.Result.Success | Should -BeTrue -Because $run.Result.Message
+        @($run.ReturnCalls).Count | Should -Be 0
+        $run.Installed | Should -Be 'Write-Output "new"'
+    }
+}

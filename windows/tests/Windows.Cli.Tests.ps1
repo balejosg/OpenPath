@@ -645,6 +645,16 @@ Describe "Operational Command Script" {
             @($script:events | Where-Object { $_ -like 'say:*127.0.0.1*' }).Count | Should -Be 1
         }
 
+        It "disable leaves the engine running when the adapters cannot be read" {
+            function Test-OpenPathDnsLoopbackResolverPresent { throw 'provider failed' }
+
+            & (Get-OpenPathCliVerb -Verb 'disable')
+
+            $script:events | Should -Contain 'restore'
+            $script:events | Should -Not -Contain 'stop-engine'
+            @($script:events | Where-Object { $_ -like 'say:*provider failed*' }).Count | Should -Be 1
+        }
+
         It "<Verb> acts on the active engine" -ForEach @(
             @{ Verb = 'enable'; Expected = 'start-engine' },
             @{ Verb = 'restart'; Expected = 'restart-engine' }

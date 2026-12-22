@@ -1816,6 +1816,22 @@ Describe "Installer cleanup with two DNS engines" {
             $script:services['AcrylicDNSProxySvc'].Status | Should -Be 'Running'
         }
 
+        It "Keeps the <Engine> engine running when the adapters cannot be read" -ForEach @(
+            @{ Engine = 'openpathd'; Service = 'OpenPathAgentSvc' },
+            @{ Engine = 'AcrylicService'; Service = 'AcrylicDNSProxySvc' }
+        ) {
+            $script:services[$Service] = New-FakeDnsService -ProcessId 4242 -Process $Engine
+            $script:warnings = [System.Collections.Generic.List[string]]::new()
+            function Write-InstallerWarning { param($Message) $script:warnings.Add([string]$Message) }
+            Mock Get-DnsClientServerAddress { throw 'provider failed' }
+
+            $cleanup = { Invoke-OpenPathInstallerExistingInstallCleanup -OpenPathRoot $script:root -KeepLogs -Confirm:$false }
+            if ($Engine -eq 'openpathd') { $cleanup | Should -Throw '*openpathd was left running*' } else { & $cleanup | Should -BeTrue }
+
+            $script:services[$Service].Status | Should -Be 'Running'
+            @($script:warnings | Where-Object { $_ -like '*provider failed*' }).Count | Should -Be 1
+        }
+
         It "Stops Acrylic without waiting on it and calls no service deletion on a machine without openpathd" {
             $script:services['AcrylicDNSProxySvc'] = New-FakeDnsService -ProcessId 77 -Process 'AcrylicService'
 

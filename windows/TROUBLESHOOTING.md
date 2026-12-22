@@ -144,6 +144,10 @@ To move a fleet back, publish a release whose desired engine
 (`$script:OpenPathDesiredDnsEngine` in `lib\internal\AgentService.Build.ps1`) is
 `acrylic`; each machine switches back after it has updated itself.
 
+A self-update to an older build that does not have the engine switch returns to
+Acrylic first, and replaces no file until Acrylic serves DNS. Reinstalling such
+a release by hand over a machine on `openpathd` does not: uninstall first.
+
 ### Acrylic Service Issues
 
 This section applies while Acrylic is the active engine. If Acrylic is not

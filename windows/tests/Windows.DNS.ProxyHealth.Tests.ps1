@@ -97,6 +97,13 @@ Describe "DNS proxy health" {
             $conflictLog.Count | Should -BeGreaterThan 0
         }
 
+        It "Keeps unknown for Acrylic when Windows finds no listener" {
+            Mock Get-Service { [PSCustomObject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Running' } } -ModuleName DNS
+            Mock Get-NetUDPEndpoint { throw (New-OpenPathTestNoUdpEndpointError) } -ModuleName DNS
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'unknown'
+        }
+
         It "Reports unknown instead of a failure class when the listener probe throws" {
             Mock Get-Service { [PSCustomObject]@{ Name = 'AcrylicDNSProxySvc'; Status = 'Running' } } -ModuleName DNS
             Mock Get-NetUDPEndpoint { throw 'access denied' } -ModuleName DNS

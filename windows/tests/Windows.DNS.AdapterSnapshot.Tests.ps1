@@ -69,6 +69,24 @@ Describe "DNS adapter snapshot leaf" {
         }
     }
 
+    Context "Loopback resolver check" {
+        It "Fails when the adapters cannot be read, instead of reporting none" {
+            # A CIM cmdlet failure does not terminate unless the caller asks for it.
+            function Get-DnsClientServerAddress {
+                [CmdletBinding()] param()
+                Write-Error 'The DNS client provider failed'
+            }
+
+            { Test-OpenPathDnsLoopbackResolverPresent } | Should -Throw '*DNS client provider failed*'
+        }
+
+        It "Reports none when the platform has no adapter cmdlet" {
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Get-DnsClientServerAddress' }
+
+            Test-OpenPathDnsLoopbackResolverPresent | Should -BeFalse
+        }
+    }
+
     Context "Restore plan" {
         BeforeEach {
             $global:openPathRegistryState = $null

@@ -691,9 +691,19 @@ Describe "DNS engine layer" {
         }
 
         It "Reports service-down when nothing listens" {
-            Mock Get-NetUDPEndpoint { } -ModuleName DNS
+            Mock Get-NetUDPEndpoint { throw (New-OpenPathTestNoUdpEndpointError) } -ModuleName DNS
 
             (Get-OpenPathDnsProxyState).State | Should -Be 'service-down'
+        }
+
+        It "Reports unknown when the listener cannot be read" {
+            Mock Get-NetUDPEndpoint {
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    [System.UnauthorizedAccessException]::new('Access is denied'), 'denied',
+                    [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+            } -ModuleName DNS
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'unknown'
         }
 
         It "Reports service-down when the control query gets no answer" {
@@ -813,10 +823,47 @@ Describe "DNS engine layer" {
             Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 1 -Exactly
         }
 
+        It "Goes straight to the fallback when Acrylic holds port 53" {
+            Mock Get-OpenPathDnsListenerProxyState { [pscustomobject]@{ State = 'port-conflict'; ListenerProcessName = 'AcrylicService' } } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { [pscustomobject]@{ Status = 'Unchanged'; Engine = 'openpathd'; ReasonCode = 'dns-engine-serving' } } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_port_conflict'
+
+            $result.Attempted | Should -BeTrue
+            $result.Repaired | Should -BeTrue
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 1 -Exactly -ParameterFilter { $Reason -eq 'dns_port_conflict' }
+        }
+
+        It "Leaves a port conflict alone with <Engine> active and <Owner> on the port" -TestCases @(
+            @{ Engine = 'openpathd'; Owner = 'dns' }
+            @{ Engine = 'openpathd'; Owner = '' }
+            @{ Engine = 'acrylic'; Owner = 'AcrylicService' }
+            @{ Engine = 'acrylic'; Owner = 'dns' }
+        ) {
+            param($Engine, $Owner)
+            Set-TestEngine -Engine $Engine
+            $global:agentServiceTestOwner = $Owner
+            Mock Get-OpenPathDnsListenerProxyState { [pscustomobject]@{ State = 'port-conflict'; ListenerProcessName = $global:agentServiceTestOwner } } -ModuleName DNS
+            Mock Invoke-OpenPathDnsEngineFallback { } -ModuleName DNS
+            Mock Invoke-OpenPathEndpointLockScope { } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_port_conflict'
+
+            $result.Attempted | Should -BeFalse
+            $result.Repaired | Should -BeFalse
+            Should -Invoke Invoke-OpenPathDnsEngineFallback -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathEndpointLockScope -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Ensure-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Remove-Variable -Name agentServiceTestOwner -Scope Global
+        }
+
         It "Repairs nothing with <Engine> while switching, for <FailureClass>" -TestCases @(
             @{ Engine = 'acrylic'; FailureClass = 'dns_proxy_down' }
             @{ Engine = 'acrylic'; FailureClass = 'dns_proxy_missing' }
             @{ Engine = 'openpathd'; FailureClass = 'dns_proxy_down' }
+            @{ Engine = 'openpathd'; FailureClass = 'dns_port_conflict' }
         ) {
             param($Engine, $FailureClass)
 

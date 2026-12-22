@@ -307,6 +307,15 @@ function New-OpenPathTestXpiArchive {
     }
 }
 
+function New-OpenPathTestNoUdpEndpointError {
+    # What Get-NetUDPEndpoint -ErrorAction Stop raises on Windows when nothing listens.
+    return [System.Management.Automation.ErrorRecord]::new(
+        [System.Exception]::new('No MSFT_NetUDPEndpoint objects found'),
+        'CmdletizationQuery_NotFound,Get-NetUDPEndpoint',
+        [System.Management.Automation.ErrorCategory]::ObjectNotFound,
+        $null)
+}
+
 Export-ModuleMember -Function @(
     'Test-FunctionExists',
     'Test-IsAdmin',
@@ -320,5 +329,6 @@ Export-ModuleMember -Function @(
     'Get-ContractFixtureLines',
     'Get-ContractFixtureJson',
     'New-OpenPathUpdateRollbackFixture',
-    'New-OpenPathTestXpiArchive'
+    'New-OpenPathTestXpiArchive',
+    'New-OpenPathTestNoUdpEndpointError'
 )

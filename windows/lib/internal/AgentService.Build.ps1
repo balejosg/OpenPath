@@ -773,14 +773,15 @@ function Complete-OpenPathDnsEngineOperation {
 }
 
 function Invoke-OpenPathDnsEngineLocked {
-    # runs one switch operation under both locks and reports afterwards
+    # runs one switch operation under the update locks and reports afterwards
     param(
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][int]$TimeoutMilliseconds,
-        [Parameter(Mandatory = $true)][scriptblock]$Action
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [string[]]$Lock = @('AgentUpdate', 'UpdateCycle')
     )
 
-    $scope = Invoke-OpenPathEndpointLockScope -Lock AgentUpdate, UpdateCycle -TimeoutMilliseconds $TimeoutMilliseconds -Action $Action
+    $scope = Invoke-OpenPathEndpointLockScope -Lock $Lock -TimeoutMilliseconds $TimeoutMilliseconds -Action $Action
     $outcome = if ($scope.Ran) {
         @($scope.Result)[-1]
     }
@@ -1214,6 +1215,46 @@ function Invoke-OpenPathDnsEngineRecovery {
     }
     catch {
         Write-OpenPathLog "Recovering the DNS engine switch failed: $_" -Level ERROR
+        return [pscustomobject]@{ Status = 'Failed'; Engine = ''; ReasonCode = 'dns-engine-error' }
+    }
+}
+
+function Invoke-OpenPathDnsEngineReturnToAcrylic {
+    <#
+    .SYNOPSIS
+    Puts Acrylic back before a build that does not know openpathd replaces this one. Never throws.
+    .DESCRIPTION
+    For a caller that already holds the AgentUpdate lock.
+    .OUTPUTS
+    Status (Unchanged, Skipped, Postponed, Switched, Failed), Engine and ReasonCode.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Config,
+        [string]$OpenPathRoot = ''
+    )
+
+    try {
+        $root = Resolve-OpenPathWindowsRoot -OpenPathRoot $OpenPathRoot
+        return (Invoke-OpenPathDnsEngineLocked -Root $root -Lock UpdateCycle -TimeoutMilliseconds 120000 -Action {
+                $Config = Get-OpenPathDnsEngineConfig -Config $Config
+                $state = Get-OpenPathDnsEngineState -OpenPathRoot $root
+                if ($state.Phase -eq 'switching') {
+                    $null = Undo-OpenPathDnsEngineSwitch -Root $root -State $state -Config $Config
+                    $state = Get-OpenPathDnsEngineState -OpenPathRoot $root
+                }
+                if ($state.ActiveEngine -ne 'openpathd') {
+                    return (New-OpenPathDnsEngineOutcome -Status Unchanged -ReasonCode 'dns-engine-current')
+                }
+                if ((Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $root).PortalModeActive) {
+                    return (New-OpenPathDnsEngineOutcome -Status Skipped -ReasonCode 'dns-engine-captive-portal')
+                }
+                return (Switch-OpenPathDnsEngine -Root $root -State $state -Engine acrylic -TargetSha256 'acrylic' `
+                        -NetworkName @(Get-OpenPathDnsEngineModeDomain -Root $root -Config $Config) -Config $Config)
+            })
+    }
+    catch {
+        Write-OpenPathLog "Returning to the Acrylic DNS engine failed: $_" -Level ERROR
         return [pscustomobject]@{ Status = 'Failed'; Engine = ''; ReasonCode = 'dns-engine-error' }
     }
 }
