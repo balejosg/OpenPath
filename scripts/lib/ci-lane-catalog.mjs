@@ -313,6 +313,7 @@ export const CI_LANE_CATALOG = {
           { prefix: 'tests/e2e/ci/DisposableWindowsTarget.psm1' },
           { pattern: /^tests\/e2e\/ci\/run-windows-[^/]+\.ps1/ },
           { prefix: 'tests/e2e/ci/acrylic-dns-spike-helpers.ps1' },
+          { exact: 'tests/e2e/ci/test-openpathd-windows.ps1' },
           { prefix: 'tests/e2e/ci/desktop-survival/' },
           { pattern: /^tests\/windows-(desktop-survival|policy-converter-contrast)-/ },
           {

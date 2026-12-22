@@ -26,9 +26,10 @@ impl NamedPipeNotifier {
 #[allow(unsafe_code)]
 impl LocalDaemonNotifier for NamedPipeNotifier {
     fn notify(&self, payload: &[u8]) -> bool {
-        use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, WriteFile, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
+            CreateFileW, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
+            OPEN_EXISTING, SYNCHRONIZE,
         };
         use windows_sys::Win32::System::Pipes::{
             SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
@@ -53,7 +54,10 @@ impl LocalDaemonNotifier for NamedPipeNotifier {
         let handle = unsafe {
             CreateFileW(
                 self.pipe_name.as_ptr(),
-                GENERIC_WRITE,
+                // Not GENERIC_WRITE: the server refuses students the
+                // FILE_CREATE_PIPE_INSTANCE bit that it implies.
+                // FILE_WRITE_ATTRIBUTES is needed to set PIPE_NOWAIT below.
+                FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,

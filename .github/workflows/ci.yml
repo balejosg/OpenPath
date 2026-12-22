@@ -182,6 +182,21 @@ jobs:
       - name: Build Rust native host (Windows msvc)
         uses: ./.github/actions/build-rust-windows
 
+      # Needs a real Windows: pipe DACL and file ACLs seen from a standard
+      # account, directory watcher and service control manager.
+      - name: Verify openpathd on Windows
+        if: matrix.shard == 1
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          Push-Location rust
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p openpathd
+          if ($LASTEXITCODE -ne 0) { throw 'openpathd build failed' }
+          Pop-Location
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/e2e/ci/test-openpathd-windows.ps1 `
+            -BinaryPath rust/target/x86_64-pc-windows-msvc/release/openpathd.exe
+          if ($LASTEXITCODE -ne 0) { throw 'openpathd Windows checks failed' }
+
       - name: Run Windows Unit Tests
         id: run-windows-unit-tests
         # Phase 5.3 C1: a hung suite must not eat the whole job; the per-file

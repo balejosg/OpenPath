@@ -509,6 +509,32 @@ pub fn parse_host_list(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Bounds on how fast and how far the overlay may grow. The queue is
+/// user-writable, so these cap what an abusive client can make resolvable
+/// (`Update-OpenPathRuntimeDependencyOverlay` on Windows).
+#[derive(Debug, Clone, Copy)]
+pub struct GrowthLimits {
+    pub max_per_anchor: usize,
+    pub rate_limit: usize,
+    pub rate_window_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyEvent {
+    pub anchor_host: String,
+    pub dependency_host: String,
+    pub request_type: String,
+    pub reason: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct LimitedOverlayUpdate {
+    pub update: OverlayUpdate,
+    /// Net-new pairs that became resolvable in this batch.
+    pub accepted: Vec<DependencyEvent>,
+    pub limit_rejected: Vec<DependencyEvent>,
+}
+
 pub fn update_overlay(
     existing_raw: Option<&str>,
     request_lines: &str,
@@ -516,6 +542,37 @@ pub fn update_overlay(
     now: i64,
     now_iso: &str,
 ) -> OverlayUpdate {
+    merge_requests(existing_raw, request_lines, params, None, now, now_iso).update
+}
+
+/// `update_overlay` with the Windows growth limits and audit events; a
+/// dependency the whitelist already covers is skipped instead of recorded.
+pub fn update_overlay_limited(
+    existing_raw: Option<&str>,
+    request_lines: &str,
+    params: &OverlayParams,
+    limits: &GrowthLimits,
+    now: i64,
+    now_iso: &str,
+) -> LimitedOverlayUpdate {
+    merge_requests(
+        existing_raw,
+        request_lines,
+        params,
+        Some(limits),
+        now,
+        now_iso,
+    )
+}
+
+fn merge_requests(
+    existing_raw: Option<&str>,
+    request_lines: &str,
+    params: &OverlayParams,
+    limits: Option<&GrowthLimits>,
+    now: i64,
+    now_iso: &str,
+) -> LimitedOverlayUpdate {
     let existing = OverlayDocument::from_optional_raw(existing_raw);
     let previous_generation = existing.generation.max(0);
     let previous_applied = existing.applied_generation.max(0);
@@ -536,6 +593,21 @@ pub fn update_overlay(
     let mut rejected = 0usize;
     let mut rejections: Vec<String> = Vec::new();
     let mut added_keys: Vec<(String, String)> = Vec::new();
+    let mut accepted: Vec<DependencyEvent> = Vec::new();
+    let mut limit_rejected: Vec<DependencyEvent> = Vec::new();
+    let mut recent_new = limits.map_or(0, |limits| {
+        let window_start = now - limits.rate_window_seconds;
+        pruned
+            .iter()
+            .filter(|entry| {
+                entry
+                    .get("firstSeen")
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso8601_utc)
+                    .is_some_and(|first_seen| first_seen >= window_start)
+            })
+            .count()
+    });
 
     for raw_line in request_lines.lines() {
         let line = raw_line.trim();
@@ -558,12 +630,43 @@ pub fn update_overlay(
             &params.explicit_whitelist,
         ) {
             CandidateValidation::Valid(normalized) => {
-                processed += 1;
+                if limits.is_some()
+                    && host_matches_any(&normalized.dependency_host, &params.whitelist)
+                {
+                    continue;
+                }
                 let key = (
                     normalized.anchor_host.clone(),
                     normalized.dependency_host.clone(),
                 );
                 let position = ordered.iter().position(|entry| entry_pair(entry) == key);
+                if let (Some(limits), None) = (limits, position) {
+                    let for_anchor = ordered
+                        .iter()
+                        .filter(|entry| entry_pair(entry).0 == key.0)
+                        .count();
+                    let reason = if for_anchor >= limits.max_per_anchor.max(1) {
+                        Some("anchor-capacity")
+                    } else if recent_new >= limits.rate_limit.max(1) {
+                        Some("rate-limit")
+                    } else {
+                        None
+                    };
+                    let event = DependencyEvent {
+                        anchor_host: key.0.clone(),
+                        dependency_host: key.1.clone(),
+                        request_type: normalized.request_type.clone(),
+                        reason: reason.unwrap_or("new-dependency"),
+                    };
+                    if reason.is_some() {
+                        rejected += 1;
+                        limit_rejected.push(event);
+                        continue;
+                    }
+                    recent_new += 1;
+                    accepted.push(event);
+                }
+                processed += 1;
                 let index = match position {
                     Some(index) => index,
                     None => {
@@ -657,14 +760,18 @@ pub fn update_overlay(
         modified_seconds: None,
     };
     let should_write = changed || !existing.exists;
-    OverlayUpdate {
-        document,
-        serialized,
-        processed,
-        rejected,
-        changed,
-        should_write,
-        rejections,
+    LimitedOverlayUpdate {
+        update: OverlayUpdate {
+            document,
+            serialized,
+            processed,
+            rejected,
+            changed,
+            should_write,
+            rejections,
+        },
+        accepted,
+        limit_rejected,
     }
 }
 

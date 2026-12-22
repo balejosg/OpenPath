@@ -302,6 +302,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpathd"
+version = "4.2.1"
+dependencies = [
+ "arc-swap",
+ "openpath-core",
+ "openpath-dns-forwarder",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "windows-sys 0.59.0",
+ "winresource",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
