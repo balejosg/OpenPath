@@ -332,6 +332,10 @@ resolve-release-reuse
   change detection and Linux lanes start immediately, and only the physical
   full Windows client lane (`windows-student-policy`) serializes same-ref runs
   with `cancel-in-progress: false`.
+- A release run whose Windows Desktop Survival, PolicyConverter contrast or
+  build job failed can be re-run with only its failed jobs. Each evidence is
+  validated against the attempt of the run that produced it, so evidence that
+  passed in an earlier attempt stays valid for the same run, SHA and binaries.
 - The WEDU lab is dispatched on the immutable `scripts-v<version>-<short-sha>`
   tag, so its check-run lands on the exact SHA without needing Pages access.
 - `scripts/require-release-quality-gate.mjs` prefers the current run

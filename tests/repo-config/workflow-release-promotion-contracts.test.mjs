@@ -1,6 +1,10 @@
 // Structured YAML contract tests for release-scripts, release-extension,
 // prerelease-deb release gating, and publish-promotion-contract workflows.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { RELEASE_INPUT_DEFINITIONS } from '../../scripts/openpath-release-inputs.mjs';
 import {
@@ -697,6 +701,156 @@ test('promotion contract workflow uses canonical fingerprints and only publishes
     (step) => typeof step?.run === 'string' && step.run.includes('publish-v2'),
     'Windows physical verification must precede contract publication'
   );
+});
+
+// Runs a workflow step's own script, resolving only the expressions the test
+// declares: an expression nobody declared is a contract change, not an empty string.
+function runWorkflowScript(script, expressions, { cwd, env = {} }) {
+  const resolved = script.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_match, expression) => {
+    assert.ok(Object.hasOwn(expressions, expression), `unexpected expression: ${expression}`);
+    return expressions[expression];
+  });
+  return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', resolved], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+}
+
+function withScratch(callback) {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'release-partial-rerun-'));
+  try {
+    callback(scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const CONTRAST_RUN_ID = '50986328250';
+
+function writeContrastEvidence(scratch, mode, attempt) {
+  const name = `windows-policy-converter-contrast-${mode}-evidence-${CONTRAST_RUN_ID}-${attempt}`;
+  const directory = path.join(scratch, 'contrast-evidence', name);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path.join(directory, `contrast-${mode.toLowerCase()}-aggregate.json`), '{}');
+  return directory;
+}
+
+function selectContrastEvidence(scratch) {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const job = getJob(workflow, 'policy-converter-contrast-bundle', 'release-scripts.yml');
+  const outputPath = path.join(scratch, 'github-output');
+  writeFileSync(outputPath, '');
+  const result = runWorkflowScript(
+    requireStep(job, 'Keep the newest evidence of each contrast mode').run,
+    { 'github.run_id': CONTRAST_RUN_ID },
+    { cwd: scratch, env: { GITHUB_OUTPUT: outputPath } }
+  );
+  return { result, output: readFileSync(outputPath, 'utf8').trim().split('\n') };
+}
+
+test('contrast bundle pairs a rerun mode with the mode that already passed', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const job = getJob(workflow, 'policy-converter-contrast-bundle', 'release-scripts.yml');
+  assert.equal(
+    requireStep(job, 'Download both same-run contrast evidence artifacts').with?.pattern,
+    'windows-policy-converter-contrast-*-evidence-${{ github.run_id }}-*',
+    'a mode that passed in an earlier attempt of this run must still be downloaded'
+  );
+  assertStepOrder(
+    job,
+    'Keep the newest evidence of each contrast mode',
+    'Require both contrast modes',
+    'superseded evidence must be dropped before each mode is counted'
+  );
+
+  withScratch((scratch) => {
+    const untouched = writeContrastEvidence(scratch, 'Untouched', 2);
+    const failed = writeContrastEvidence(scratch, 'Started', 9);
+    const rerun = writeContrastEvidence(scratch, 'Started', 10);
+
+    const { result, output } = selectContrastEvidence(scratch);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(output, ['untouched-run-attempt=2', 'started-run-attempt=10']);
+    assert.equal(existsSync(untouched), true);
+    assert.equal(existsSync(rerun), true);
+    assert.equal(existsSync(failed), false, 'superseded evidence must not reach the bundle');
+  });
+});
+
+test('contrast bundle fails closed when a mode has no evidence', () => {
+  withScratch((scratch) => {
+    writeContrastEvidence(scratch, 'Untouched', 1);
+    assert.notEqual(selectContrastEvidence(scratch).result.status, 0);
+  });
+});
+
+test('release validates each evidence against the attempt that produced it', () => {
+  const workflow = readWorkflow('.github/workflows/release-scripts.yml');
+  const survivalJob = getJob(workflow, 'windows-desktop-survival', 'release-scripts.yml');
+  const bundleJob = getJob(workflow, 'policy-converter-contrast-bundle', 'release-scripts.yml');
+  const releaseJob = getJob(workflow, 'release', 'release-scripts.yml');
+
+  assert.equal(
+    survivalJob.outputs?.['evidence-run-attempt'],
+    '${{ github.run_attempt }}',
+    'a job kept from an earlier attempt must report the attempt it ran in'
+  );
+  const selectStep = requireStep(bundleJob, 'Keep the newest evidence of each contrast mode');
+  for (const mode of ['untouched', 'started']) {
+    assert.equal(
+      bundleJob.outputs?.[`${mode}-run-attempt`],
+      `\${{ steps.${selectStep.id}.outputs.${mode}-run-attempt }}`
+    );
+  }
+
+  withScratch((scratch) => {
+    for (const file of [
+      'release-windows-desktop-survival/aggregate.json',
+      'release-windows-binaries/OpenPath-Windows-Setup-Template.exe',
+      'release-windows-http-candidate/OpenPath-personalized-download.exe',
+      'release-windows-policy-converter-contrast/u/contrast-untouched-aggregate.json',
+      'release-windows-policy-converter-contrast/s/contrast-started-aggregate.json',
+    ]) {
+      mkdirSync(path.join(scratch, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(scratch, file), '{}');
+    }
+    // A stand-in node records which attempt each validator is asked to accept.
+    const calls = path.join(scratch, 'calls');
+    writeFileSync(path.join(scratch, 'node'), '#!/usr/bin/env bash\necho "$*" >> "$CALLS"\n', {
+      mode: 0o755,
+    });
+
+    const result = runWorkflowScript(
+      requireStep(releaseJob, 'Validate exact same-run Windows qualification bundle').run,
+      {
+        'github.sha': 'a'.repeat(40),
+        'github.run_id': CONTRAST_RUN_ID,
+        'needs.windows-desktop-survival.outputs.evidence-run-attempt': '3',
+        'needs.policy-converter-contrast-bundle.outputs.untouched-run-attempt': '1',
+        'needs.policy-converter-contrast-bundle.outputs.started-run-attempt': '2',
+      },
+      { cwd: scratch, env: { PATH: `${scratch}:${process.env.PATH ?? ''}`, CALLS: calls } }
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      readFileSync(calls, 'utf8')
+        .trim()
+        .split('\n')
+        .map((call) => [
+          /validate-windows-(.+)-evidence\.mjs/.exec(call)?.[1],
+          /--mode (\w+)/.exec(call)?.[1],
+          /--run-attempt (\S+)/.exec(call)?.[1],
+        ]),
+      [
+        ['desktop-survival', undefined, '3'],
+        ['policy-converter-contrast', 'Untouched', '1'],
+        ['policy-converter-contrast', 'Started', '2'],
+      ]
+    );
+  });
 });
 
 test('promotion contract publication requires the canonical same-SHA Windows release proof', () => {

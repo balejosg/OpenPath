@@ -403,14 +403,34 @@ jobs:
     needs: [resolve-release-reuse, policy-converter-contrast]
     outputs:
       evidence-artifact-id: ${{ steps.contrast-bundle-upload.outputs.artifact-id }}
+      untouched-run-attempt: ${{ steps.contrast-attempts.outputs.untouched-run-attempt }}
+      started-run-attempt: ${{ steps.contrast-attempts.outputs.started-run-attempt }}
     if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.policy-converter-contrast.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download both same-run contrast evidence artifacts
         uses: actions/download-artifact@v7
         with:
-          pattern: windows-policy-converter-contrast-*-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: windows-policy-converter-contrast-*-evidence-${{ github.run_id }}-*
           path: contrast-evidence
+
+      # Re-running only the failed jobs keeps the mode that already passed, so
+      # the two modes can come from different attempts. This job needs both to
+      # have succeeded, so the newest attempt of each mode is the one that passed.
+      - name: Keep the newest evidence of each contrast mode
+        id: contrast-attempts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in Untouched Started; do
+            prefix="contrast-evidence/windows-policy-converter-contrast-${mode}-evidence-${{ github.run_id }}-"
+            newest=$(printf '%s\n' "$prefix"* | sed 's/.*-//' | sort -n | tail -n 1)
+            test -d "${prefix}${newest}"
+            for candidate in "$prefix"*; do
+              [[ "$candidate" == "${prefix}${newest}" ]] || rm -rf -- "$candidate"
+            done
+            echo "${mode,,}-run-attempt=${newest}" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Require both contrast modes
         shell: bash
@@ -508,6 +528,7 @@ jobs:
     timeout-minutes: 75
     outputs:
       evidence-artifact-id: ${{ steps.desktop-evidence-upload.outputs.artifact-id }}
+      evidence-run-attempt: ${{ github.run_attempt }}
     needs: [resolve-release-reuse, windows-offline-template, windows-personalized-http-e2e]
     if: ${{ needs.resolve-release-reuse.outputs.reuse_windows_release != 'true' && needs.windows-offline-template.result == 'success' && needs.windows-personalized-http-e2e.result == 'success' }}
 
@@ -684,6 +705,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Each evidence must match the attempt that produced it. After a re-run
+          # of only the failed jobs, that can be an earlier attempt of this run.
           evidence="release-windows-desktop-survival/aggregate.json"
           root="release-windows-desktop-survival"
           template=$(find release-windows-binaries -type f -name 'OpenPath-Windows-Setup-Template.exe' -print -quit)
@@ -696,7 +719,11 @@ jobs:
             --template-sha256 "$(sha256sum "$template" | cut -d' ' -f1)" \
             --personalized-exe-sha256 "$(sha256sum "$personalized" | cut -d' ' -f1)" \
             --run-id "${{ github.run_id }}" \
-            --run-attempt "${{ github.run_attempt }}"
+            --run-attempt "${{ needs.windows-desktop-survival.outputs.evidence-run-attempt }}"
+          declare -A contrast_attempt=(
+            [Untouched]="${{ needs.policy-converter-contrast-bundle.outputs.untouched-run-attempt }}"
+            [Started]="${{ needs.policy-converter-contrast-bundle.outputs.started-run-attempt }}"
+          )
           for mode in Untouched Started; do
             contrast=$(find release-windows-policy-converter-contrast -type f -name "contrast-${mode,,}-aggregate.json" -print -quit)
             test -n "$contrast"
@@ -708,7 +735,7 @@ jobs:
               --template-sha256 "$(sha256sum "$template" | cut -d' ' -f1)" \
               --personalized-exe-sha256 "$(sha256sum "$personalized" | cut -d' ' -f1)" \
               --run-id "${{ github.run_id }}" \
-              --run-attempt "${{ github.run_attempt }}" \
+              --run-attempt "${contrast_attempt[$mode]}" \
               --mode "$mode"
           done
 
