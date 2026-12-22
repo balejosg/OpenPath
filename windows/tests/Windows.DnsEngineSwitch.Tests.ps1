@@ -167,7 +167,8 @@ Describe "DNS engine switch" {
                 $behaviour = $global:machine.Behaviour[$global:machine.RunningBinary]
                 if (-not $behaviour.Answers) { return $none }
                 if ($Name -eq 'openpath-control.local') { return [pscustomobject]@{ Rcode = 3; Answers = 0 } }
-                if ($Name -like '*unlisted*') {
+                # Any other name could be under a domain that the school allows.
+                if ($Name -like '*unlisted*.invalid') {
                     if ($behaviour.RefusesUnlisted) { return [pscustomobject]@{ Rcode = 3; Answers = 0 } }
                     return [pscustomobject]@{ Rcode = 0; Answers = 1 }
                 }
@@ -176,7 +177,7 @@ Describe "DNS engine switch" {
             }
             if ($global:machine.Port -eq 'AcrylicService') {
                 if (-not $global:machine.AcrylicAnswers) { return $none }
-                if ($Name -eq 'openpath-control.local' -or $Name -like '*unlisted*') { return [pscustomobject]@{ Rcode = 0; Answers = 0 } }
+                if ($Name -eq 'openpath-control.local' -or $Name -like '*unlisted*.invalid') { return [pscustomobject]@{ Rcode = 0; Answers = 0 } }
                 if ($global:machine.Network) { return [pscustomobject]@{ Rcode = 0; Answers = 1 } }
                 return [pscustomobject]@{ Rcode = 2; Answers = 0 }
             }

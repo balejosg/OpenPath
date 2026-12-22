@@ -326,6 +326,20 @@ async fn the_health_check_probes_without_writing_anything() {
     assert!(!paths.data("openpathd-state.json").exists());
 }
 
+/// The name that must be refused cannot sit below a domain a school may allow.
+#[tokio::test]
+async fn the_health_check_passes_when_the_school_allows_example_com() {
+    let paths = root("health-example");
+    baseline(&paths);
+    put(
+        &paths,
+        "whitelist.txt",
+        "## WHITELIST\r\nexample.com\r\nexample.org\r\n",
+    );
+    let report = check(&paths, &Network(Vec::new()), upstream(), NOW).await;
+    assert!(report.ok, "{report:?}");
+}
+
 #[tokio::test]
 async fn the_health_check_fails_when_the_allowed_domain_does_not_resolve() {
     let paths = root("health-dead");

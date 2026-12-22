@@ -19,7 +19,8 @@ $script:OpenPathDesiredDnsEngine = 'openpathd'
 $script:OpenPathDnsEngineStartTimeoutSeconds = 20
 $script:OpenPathDnsEngineRetryHours = 24
 $script:OpenPathDnsEngineWorkerTask = 'OpenPath-RuntimeDependencyWorker'
-$script:OpenPathDnsEngineUnlistedName = 'openpath-health-unlisted.example.com'
+# .invalid is reserved: nothing above this name can be in a whitelist.
+$script:OpenPathDnsEngineUnlistedName = 'openpath-health-unlisted.invalid'
 
 function Get-OpenPathAgentServiceFileHash {
     # hash of an installed file, '' when absent; throws when it cannot be read

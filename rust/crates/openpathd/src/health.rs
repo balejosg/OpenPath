@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
-const UNLISTED_NAME: &str = "openpath-health-unlisted.example.com";
+/// `.invalid` is reserved: nothing above this name can be in a whitelist.
+const UNLISTED_NAME: &str = "openpath-health-unlisted.invalid";
 const NXDOMAIN: u8 = 3;
 
 #[derive(Debug, Default, Serialize)]
