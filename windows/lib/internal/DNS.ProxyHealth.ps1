@@ -21,7 +21,8 @@ function New-OpenPathDnsProxyState {
         [string]$ServiceStatus = '',
         [object]$ListenerPid = $null,
         [string]$ListenerProcessName = '',
-        [bool]$AcrylicInstalled = $false
+        [bool]$AcrylicInstalled = $false,
+        [string]$Engine = 'acrylic'
     )
 
     return [PSCustomObject]@{
@@ -30,28 +31,130 @@ function New-OpenPathDnsProxyState {
         ListenerPid = $ListenerPid
         ListenerProcessName = $ListenerProcessName
         AcrylicInstalled = $AcrylicInstalled
+        Engine = $Engine
     }
+}
+
+function Get-OpenPathDnsListenerProxyState {
+    <#
+    .SYNOPSIS
+    Classifies who serves 127.0.0.1:53 for the service of one DNS engine.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Engine,
+        [Parameter(Mandatory = $true)][string]$ProcessName,
+        [Parameter(Mandatory = $true)][string]$ServiceStatus,
+        [bool]$AcrylicInstalled = $false
+    )
+
+    $facts = @{ Engine = $Engine; ServiceStatus = $ServiceStatus; AcrylicInstalled = $AcrylicInstalled }
+
+    if (-not (Get-Command -Name Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
+        return New-OpenPathDnsProxyState -State 'unknown' @facts
+    }
+
+    $listener = $null
+    try {
+        $listener = @(Get-NetUDPEndpoint -LocalAddress '127.0.0.1' -LocalPort 53 -ErrorAction Stop | Select-Object -First 1)[0]
+    }
+    catch {
+        Write-OpenPathLog "DNS proxy state check failed to inspect the UDP listener: $_" -Level WARN
+        return New-OpenPathDnsProxyState -State 'unknown' @facts
+    }
+
+    if ($null -eq $listener) {
+        return New-OpenPathDnsProxyState -State 'service-down' @facts
+    }
+
+    $listenerPid = [int]$listener.OwningProcess
+    $listenerProcessName = ''
+    try {
+        $listenerProcess = Get-Process -Id $listenerPid -ErrorAction Stop
+        if (-not $listenerProcess) {
+            return New-OpenPathDnsProxyState -State 'unknown' -ListenerPid $listenerPid @facts
+        }
+        $listenerProcessName = ([string]$listenerProcess.ProcessName) -replace '\.exe$', ''
+    }
+    catch {
+        Write-OpenPathLog "DNS proxy state check failed to inspect listener PID $listenerPid`: $_" -Level WARN
+        return New-OpenPathDnsProxyState -State 'unknown' -ListenerPid $listenerPid @facts
+    }
+
+    $facts.ListenerPid = $listenerPid
+    $facts.ListenerProcessName = $listenerProcessName
+
+    if ($listenerProcessName -ne $ProcessName) {
+        Write-OpenPathLog "DNS proxy port conflict: 127.0.0.1:53 UDP is owned by $listenerProcessName (PID $listenerPid), not $ProcessName" -Level WARN
+        return New-OpenPathDnsProxyState -State 'port-conflict' @facts
+    }
+
+    if ($ServiceStatus -ne 'Running') {
+        return New-OpenPathDnsProxyState -State 'service-down' @facts
+    }
+
+    return New-OpenPathDnsProxyState -State 'listening' @facts
+}
+
+function Get-OpenPathAgentServiceProxyState {
+    <#
+    .SYNOPSIS
+    Proxy state while openpathd is the active engine.
+    #>
+    param([bool]$AcrylicInstalled = $false)
+
+    $facts = @{ Engine = 'openpathd'; AcrylicInstalled = $AcrylicInstalled }
+    try {
+        $binary = [System.IO.Path]::Combine((Resolve-OpenPathWindowsRoot), 'bin', 'openpathd.exe')
+        $binaryPresent = [System.IO.File]::Exists($binary)
+        $service = Get-Service -Name $script:OpenPathAgentServiceName -ErrorAction SilentlyContinue
+    }
+    catch {
+        Write-OpenPathLog "DNS proxy state check failed to inspect the openpathd service: $_" -Level WARN
+        return New-OpenPathDnsProxyState -State 'unknown' @facts
+    }
+
+    if (-not $binaryPresent -or -not $service) {
+        return New-OpenPathDnsProxyState -State 'missing' @facts
+    }
+
+    $state = Get-OpenPathDnsListenerProxyState -ProcessName 'openpathd' -ServiceStatus ([string]$service.Status) @facts
+    if ($state.State -eq 'listening' -and -not (Test-OpenPathDnsControlQuery)) {
+        $state.State = 'service-down'
+    }
+    return $state
 }
 
 function Get-OpenPathDnsProxyState {
     <#
     .SYNOPSIS
-    Reports whether the local Acrylic DNS proxy is actually serving 127.0.0.1:53.
+    Reports whether the active DNS engine is actually serving 127.0.0.1:53.
     .DESCRIPTION
     Distinguishes a missing installation, a stopped/unregistered service, a port owned by
     another process, and a healthy listener. Returns State = unknown when the platform
-    cmdlets are unavailable or fail, so callers never take repair action on incomplete
-    evidence. The owning process of a conflicting listener is reported, never terminated.
+    cmdlets are unavailable or fail, or while the engine is being switched, so callers
+    never take repair action on incomplete evidence. The owning process of a conflicting
+    listener is reported, never terminated.
     #>
     [CmdletBinding()]
     param()
+
+    $engineState = Get-OpenPathDnsEngineState
+    $engine = $engineState.ActiveEngine
 
     try {
         $acrylicInstalled = [bool](Test-AcrylicInstalled)
     }
     catch {
         Write-OpenPathLog "DNS proxy state check failed to inspect the Acrylic installation: $_" -Level WARN
-        return New-OpenPathDnsProxyState -State 'unknown'
+        return New-OpenPathDnsProxyState -State 'unknown' -Engine $engine
+    }
+
+    if ($engineState.Phase -eq 'switching') {
+        return New-OpenPathDnsProxyState -State 'unknown' -Engine $engine -AcrylicInstalled $acrylicInstalled
+    }
+
+    if ($engine -eq 'openpathd') {
+        return Get-OpenPathAgentServiceProxyState -AcrylicInstalled $acrylicInstalled
     }
 
     if (-not $acrylicInstalled) {
@@ -82,61 +185,10 @@ function Get-OpenPathDnsProxyState {
 
     $serviceStatus = if ($service -and $service.PSObject.Properties['Status']) { [string]$service.Status } else { 'NotFound' }
 
-    if (-not (Get-Command -Name Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
-        return New-OpenPathDnsProxyState -State 'unknown' -ServiceStatus $serviceStatus -AcrylicInstalled $true
-    }
-
-    $listener = $null
-    try {
-        $listener = @(Get-NetUDPEndpoint -LocalAddress '127.0.0.1' -LocalPort 53 -ErrorAction Stop | Select-Object -First 1)[0]
-    }
-    catch {
-        Write-OpenPathLog "DNS proxy state check failed to inspect the UDP listener: $_" -Level WARN
-        return New-OpenPathDnsProxyState -State 'unknown' -ServiceStatus $serviceStatus -AcrylicInstalled $true
-    }
-
-    if ($null -eq $listener) {
-        return New-OpenPathDnsProxyState -State 'service-down' -ServiceStatus $serviceStatus -AcrylicInstalled $true
-    }
-
-    $listenerPid = [int]$listener.OwningProcess
-    $listenerProcessName = ''
-    try {
-        $listenerProcess = Get-Process -Id $listenerPid -ErrorAction Stop
-        if (-not $listenerProcess) {
-            return New-OpenPathDnsProxyState -State 'unknown' -ServiceStatus $serviceStatus -ListenerPid $listenerPid -AcrylicInstalled $true
-        }
-        $listenerProcessName = ([string]$listenerProcess.ProcessName) -replace '\.exe$', ''
-    }
-    catch {
-        Write-OpenPathLog "DNS proxy state check failed to inspect listener PID $listenerPid`: $_" -Level WARN
-        return New-OpenPathDnsProxyState -State 'unknown' -ServiceStatus $serviceStatus -ListenerPid $listenerPid -AcrylicInstalled $true
-    }
-
-    if ($listenerProcessName -ne 'AcrylicService') {
-        Write-OpenPathLog "DNS proxy port conflict: 127.0.0.1:53 UDP is owned by $listenerProcessName (PID $listenerPid), not AcrylicService" -Level WARN
-        return New-OpenPathDnsProxyState `
-            -State 'port-conflict' `
-            -ServiceStatus $serviceStatus `
-            -ListenerPid $listenerPid `
-            -ListenerProcessName $listenerProcessName `
-            -AcrylicInstalled $true
-    }
-
-    if ($serviceStatus -ne 'Running') {
-        return New-OpenPathDnsProxyState `
-            -State 'service-down' `
-            -ServiceStatus $serviceStatus `
-            -ListenerPid $listenerPid `
-            -ListenerProcessName $listenerProcessName `
-            -AcrylicInstalled $true
-    }
-
-    return New-OpenPathDnsProxyState `
-        -State 'listening' `
+    return Get-OpenPathDnsListenerProxyState `
+        -Engine 'acrylic' `
+        -ProcessName 'AcrylicService' `
         -ServiceStatus $serviceStatus `
-        -ListenerPid $listenerPid `
-        -ListenerProcessName $listenerProcessName `
         -AcrylicInstalled $true
 }
 

@@ -1,5 +1,5 @@
 # OpenPath DNS Module for Windows
-# Manages Acrylic DNS Proxy configuration and service
+# Manages the local DNS engine: Acrylic DNS Proxy configuration and service, or openpathd
 $modulePath = Split-Path $PSScriptRoot -Parent
 Import-Module "$modulePath\lib\Common.psm1" -ErrorAction SilentlyContinue
 $script:InternalModulePath = Join-Path $PSScriptRoot 'internal'
@@ -17,6 +17,7 @@ $script:InternalModulePath = Join-Path $PSScriptRoot 'internal'
 # Phase 8f F1-F4: single serialized restart entry point (must load after the
 # service core it wraps).
 . (Join-Path $script:InternalModulePath 'DNS.Acrylic.Restart.ps1')
+. (Join-Path $script:InternalModulePath 'DNS.AgentService.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.Diagnostics.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.ProxyHealth.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.ControlPlaneValve.ps1')
@@ -80,5 +81,16 @@ Export-ModuleMember -Function @(
     'Close-OpenPathDnsFailureMode',
     'Remove-OpenPathOrphanControlPlaneValve',
     'Get-AcrylicService',
-    'Read-OpenPathRuntimeDependencyOverlay'
+    'Read-OpenPathRuntimeDependencyOverlay',
+    'Get-OpenPathDnsEngineState',
+    'Get-OpenPathAgentServiceState',
+    'Send-OpenPathAgentServiceReload',
+    'Wait-OpenPathAgentServicePolicy',
+    'Invoke-OpenPathAgentServicePolicyReload',
+    'Update-OpenPathDnsPolicy',
+    'Restart-OpenPathDnsEngine',
+    'Start-OpenPathDnsEngine',
+    'Set-OpenPathDnsEngineAutoStart',
+    'Get-OpenPathDnsEngineService',
+    'Test-OpenPathDnsControlQuery'
 )

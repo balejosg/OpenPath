@@ -84,6 +84,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/DNS.Acrylic.Restart.ps1`: Phase 8f Acrylic restart entry point (logging, change detection, restart lock).
 - `internal/DNS.Acrylic.Service.ps1`
 - `internal/DNS.AdapterSnapshot.ps1`: single owner of adapter DNS snapshot and restore logic.
+- `internal/DNS.AgentService.ps1`: active DNS engine record, `openpathd` client and engine-neutral DNS operations.
 - `internal/DNS.ControlPlaneValve.ps1`
 - `internal/DNS.Diagnostics.ps1`
 - `internal/DNS.ProxyHealth.ps1`

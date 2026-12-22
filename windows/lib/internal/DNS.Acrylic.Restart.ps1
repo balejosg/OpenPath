@@ -49,7 +49,7 @@ function Get-OpenPathAcrylicCallerName {
             $name = [string]$frame.Command
             if (-not $name) { continue }
             if ($name -like '<*') { continue }
-            if ($name -in @('Get-OpenPathAcrylicCallerName', 'Invoke-OpenPathAcrylicRestart', 'Restart-AcrylicService')) { continue }
+            if ($name -in @('Get-OpenPathAcrylicCallerName', 'Invoke-OpenPathAcrylicRestart', 'Restart-AcrylicService', 'Restart-OpenPathDnsEngine')) { continue }
             return $name
         }
     }
@@ -358,16 +358,7 @@ function Test-OpenPathAcrylicLoadedStateChanged {
 function Test-OpenPathAcrylicControlQuery {
     <#
     .SYNOPSIS
-        Sends one local UDP DNS query to the proxy and reports whether it answered.
-    .DESCRIPTION
-        The F2 "not responding" arm. A DNS response - any rcode - proves the
-        proxy is accepting and processing control traffic; a stopped service
-        (no listener) or a wedged process (no answer within the timeout) fails.
-        Only used to decide whether a restart is needed, never as a resolution
-        health gate: on a network with no reachable upstream the proxy can
-        exceed the timeout and is then restarted, which stays harmless because
-        the restart is idempotent. Non-Windows platforms report responsive (the
-        agent does not run there; the decision is exercised through test seams).
+        The F2 "not responding" arm: Test-OpenPathDnsControlQuery under its Acrylic name.
     #>
     [CmdletBinding()]
     param(
@@ -376,36 +367,7 @@ function Test-OpenPathAcrylicControlQuery {
         [int]$Port = 53
     )
 
-    if ([System.Environment]::OSVersion.Platform -ne 'Win32NT') { return $true }
-
-    $udp = $null
-    try {
-        $queryName = 'openpath-control.local'
-        $labels = @($queryName -split '\.')
-        $bytes = New-Object System.Collections.Generic.List[byte]
-        # DNS header: id 0x4F50, flags RD=1, QDCOUNT=1, AN/NS/AR=0.
-        $bytes.AddRange([byte[]]@(0x4F, 0x50, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
-        foreach ($label in $labels) {
-            $bytes.Add([byte]$label.Length)
-            $bytes.AddRange([System.Text.Encoding]::ASCII.GetBytes($label))
-        }
-        $bytes.Add(0x00)
-        $bytes.AddRange([byte[]]@(0x00, 0x01, 0x00, 0x01))  # QTYPE A, QCLASS IN
-
-        $udp = [System.Net.Sockets.UdpClient]::new()
-        $udp.Client.ReceiveTimeout = [Math]::Max(1, $TimeoutSeconds) * 1000
-        $udp.Connect($Server, [int]$Port)
-        $null = $udp.Send($bytes.ToArray(), $bytes.Count)
-        $remote = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
-        $null = $udp.Receive([ref]$remote)
-        return $true
-    }
-    catch {
-        return $false
-    }
-    finally {
-        if ($udp) { $udp.Dispose() }
-    }
+    return (Test-OpenPathDnsControlQuery @PSBoundParameters)
 }
 
 function Get-OpenPathAcrylicRestartDecision {

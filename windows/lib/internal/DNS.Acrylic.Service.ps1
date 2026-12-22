@@ -260,7 +260,7 @@ function Get-AcrylicService {
 function Wait-AcrylicServiceStatus {
     <#
     .SYNOPSIS
-    Polls the Acrylic service until it reaches the requested status or the timeout expires.
+    Polls a DNS engine service until it reaches the requested status or the timeout expires.
     .DESCRIPTION
     Uses the ServiceController wait method when available, then falls back to a polling loop
     at 100 ms intervals until the deadline. The short poll keeps the runtime dependency
@@ -284,7 +284,7 @@ function Wait-AcrylicServiceStatus {
             $service.WaitForStatus($Status, [TimeSpan]::FromSeconds($remainingSeconds))
         }
         catch {
-            Write-OpenPathLog "Acrylic service wait via ServiceController failed: $_" -Level WARN
+            Write-OpenPathLog "$Name service wait via ServiceController failed: $_" -Level WARN
         }
     }
 
@@ -313,19 +313,7 @@ function Set-AcrylicServiceAutoStart {
     param()
 
     try {
-        $service = Get-AcrylicService
-        if (-not $service) {
-            return $false
-        }
-
-        if (([string]$service.StartType) -eq 'Automatic') {
-            return $true
-        }
-
-        $previousStartType = [string]$service.StartType
-        Set-Service -Name $service.Name -StartupType Automatic -ErrorAction Stop
-        Write-OpenPathLog "Acrylic service start type changed from $previousStartType to Automatic"
-        return $true
+        return (Set-OpenPathServiceAutomaticStart -Service (Get-AcrylicService) -Label 'Acrylic service')
     }
     catch {
         Write-OpenPathLog "Failed to set Acrylic service to start automatically: $_" -Level WARN

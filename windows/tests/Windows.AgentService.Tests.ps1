@@ -1,0 +1,700 @@
+Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
+
+Describe "DNS engine layer" {
+    BeforeAll {
+        if (-not (Get-Command -Name Get-Service -ErrorAction SilentlyContinue)) {
+            function global:Get-Service { param($Name, $DisplayName) }
+        }
+        if (-not (Get-Command -Name Start-Service -ErrorAction SilentlyContinue)) {
+            function global:Start-Service { param($Name) }
+        }
+        if (-not (Get-Command -Name Restart-Service -ErrorAction SilentlyContinue)) {
+            function global:Restart-Service { param($Name, [switch]$Force) }
+        }
+        if (-not (Get-Command -Name Set-Service -ErrorAction SilentlyContinue)) {
+            function global:Set-Service { param($Name, $StartupType) }
+        }
+        if (-not (Get-Command -Name Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
+            function global:Get-NetUDPEndpoint { param($LocalAddress, $LocalPort) }
+        }
+
+        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+
+        $script:defaultInputs = @(
+            'config.json',
+            'whitelist.txt',
+            'captive-portal-active.json',
+            'stale-failsafe-state.json',
+            'dns-failure-mode.json'
+        )
+
+        function Set-TestDataFile {
+            param([string]$Name, [AllowEmptyString()][string]$Content)
+            [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot 'data' $Name), $Content)
+        }
+
+        function Set-TestEngine {
+            param([string]$Engine, [string]$Phase = 'stable')
+            Set-TestDataFile -Name 'dns-engine.json' -Content ('{"activeEngine":"' + $Engine + '","phase":"' + $Phase + '"}')
+        }
+
+        function Get-TestContentHash {
+            param([string]$Content)
+            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $bytes = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Content))
+                return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+            }
+            finally {
+                $sha256.Dispose()
+            }
+        }
+
+        # What the service publishes: one entry per input, $null when absent.
+        function Set-TestServiceState {
+            param(
+                [hashtable]$Applied = @{},
+                [string[]]$Rejected = @(),
+                [bool]$Listening = $true,
+                [long]$OverlayGeneration = 0,
+                [int]$ServicePid = 4242
+            )
+            $inputs = [ordered]@{}
+            foreach ($name in $script:defaultInputs + 'runtime-dependency-overlay.json') {
+                $inputs[$name] = if ($Applied.ContainsKey($name)) { Get-TestContentHash -Content $Applied[$name] } else { $null }
+            }
+            $state = [ordered]@{
+                pid                      = $ServicePid
+                appliedInputs            = $inputs
+                rejectedInputs           = @($Rejected)
+                appliedOverlayGeneration = $OverlayGeneration
+                dnsListening             = $Listening
+            }
+            Set-TestDataFile -Name 'openpathd-state.json' -Content ($state | ConvertTo-Json -Depth 4 -Compress)
+        }
+    }
+
+    BeforeEach {
+        $global:agentServiceTestRoot = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $global:agentServiceTestRoot 'data') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $global:agentServiceTestRoot 'bin') -Force | Out-Null
+        $global:agentServiceTestLogs = @()
+        Mock Resolve-OpenPathWindowsRoot {
+            if ($OpenPathRoot) { return $OpenPathRoot }
+            return $global:agentServiceTestRoot
+        } -ModuleName DNS
+        Mock Write-OpenPathLog {
+            $global:agentServiceTestLogs += [pscustomobject]@{ Message = [string]$Message; Level = [string]$Level }
+        } -ModuleName DNS
+    }
+
+    AfterAll {
+        Remove-Variable -Name agentServiceTestRoot, agentServiceTestLogs, agentServiceTestStatus, agentServiceTestPolls, agentServiceTestCaller -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-AgentServiceTestRestartCaller -ErrorAction SilentlyContinue
+    }
+
+    Context "Engine record" {
+        # Serves mirrors serves_dns() in rust/crates/openpathd/src/policy_loader.rs:
+        # activeEngine=openpathd or phase=switching, compared as exact strings.
+        It "Reads <Case> as <Engine>/<Phase>" -TestCases @(
+            @{ Case = 'a missing record'; Content = $null; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'an empty file'; Content = ''; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'blank text'; Content = "  `r`n"; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a zero-filled file'; Content = "`0`0`0`0"; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a truncated record'; Content = '{"activeEngine":"openpathd","phase":"stab'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a JSON null'; Content = 'null'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a one-element array'; Content = '[{"activeEngine":"openpathd"}]'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'openpathd stable'; Content = '{"activeEngine":"openpathd","phase":"stable"}'; Engine = 'openpathd'; Phase = 'stable'; Serves = $true }
+            @{ Case = 'openpathd without phase'; Content = '{"activeEngine":"openpathd"}'; Engine = 'openpathd'; Phase = 'stable'; Serves = $true }
+            @{ Case = 'a record with a BOM'; Content = "$([char]0xFEFF){`"activeEngine`":`"openpathd`"}"; Engine = 'openpathd'; Phase = 'stable'; Serves = $true }
+            @{ Case = 'acrylic switching'; Content = '{"activeEngine":"acrylic","phase":"switching"}'; Engine = 'acrylic'; Phase = 'switching'; Serves = $true }
+            @{ Case = 'openpathd switching'; Content = '{"activeEngine":"openpathd","phase":"switching"}'; Engine = 'openpathd'; Phase = 'switching'; Serves = $true }
+            @{ Case = 'an unknown engine'; Content = '{"activeEngine":"other","phase":"stable"}'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'an unknown engine while switching'; Content = '{"activeEngine":"other","phase":"switching"}'; Engine = 'acrylic'; Phase = 'switching'; Serves = $true }
+            @{ Case = 'an unknown phase'; Content = '{"activeEngine":"openpathd","phase":"paused"}'; Engine = 'openpathd'; Phase = 'stable'; Serves = $true }
+            @{ Case = 'a differently cased value'; Content = '{"activeEngine":"OpenPathd","phase":"Switching"}'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a differently cased key'; Content = '{"ActiveEngine":"openpathd"}'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+            @{ Case = 'a non-string value'; Content = '{"activeEngine":["openpathd"]}'; Engine = 'acrylic'; Phase = 'stable'; Serves = $false }
+        ) {
+            if ($null -ne $Content) { Set-TestDataFile -Name 'dns-engine.json' -Content $Content }
+
+            $state = Get-OpenPathDnsEngineState
+
+            $state.ActiveEngine | Should -BeExactly $Engine
+            $state.Phase | Should -BeExactly $Phase
+            ($state.ActiveEngine -ceq 'openpathd' -or $state.Phase -ceq 'switching') | Should -Be $Serves
+        }
+
+        It "Reads a record that is not UTF-8 as acrylic, like the service" {
+            $path = Join-Path $global:agentServiceTestRoot 'data' 'dns-engine.json'
+            [System.IO.File]::WriteAllText($path, '{"activeEngine":"openpathd"}', [System.Text.Encoding]::Unicode)
+
+            (Get-OpenPathDnsEngineState).ActiveEngine | Should -BeExactly 'acrylic'
+        }
+
+        It "Returns the binary hash and the last failure with an ISO date" {
+            Set-TestDataFile -Name 'dns-engine.json' -Content '{"activeEngine":"openpathd","phase":"stable","binarySha256":"abc","lastFailure":{"binarySha256":"def","reason":"health-check","at":"2026-12-20T10:00:00.0000000Z"}}'
+
+            $state = Get-OpenPathDnsEngineState -OpenPathRoot $global:agentServiceTestRoot
+
+            $state.RecordPresent | Should -BeTrue
+            $state.BinarySha256 | Should -BeExactly 'abc'
+            $state.LastFailure.binarySha256 | Should -BeExactly 'def'
+            $state.LastFailure.reason | Should -BeExactly 'health-check'
+            $state.LastFailure.at | Should -BeExactly '2026-12-20T10:00:00.0000000Z'
+        }
+
+        It "Reports no record, hash or failure when the file is missing" {
+            $state = Get-OpenPathDnsEngineState
+
+            $state.RecordPresent | Should -BeFalse
+            $state.BinarySha256 | Should -BeNullOrEmpty
+            $state.LastFailure | Should -BeNullOrEmpty
+        }
+
+        It "Re-reads the record on every call" {
+            Mock Get-AcrylicService { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc' } } -ModuleName DNS
+            Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc' } } -ModuleName DNS
+
+            Set-TestEngine -Engine 'acrylic'
+            (Get-OpenPathDnsEngineService).Name | Should -Be 'AcrylicDNSProxySvc'
+            Set-TestEngine -Engine 'openpathd'
+            (Get-OpenPathDnsEngineService).Name | Should -Be 'OpenPathAgentSvc'
+        }
+    }
+
+    Context "Service state file" {
+        BeforeEach {
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } } -ModuleName DNS -ParameterFilter { $Id -eq 4242 }
+        }
+
+        It "Returns the published state of a live openpathd" {
+            Set-TestServiceState -OverlayGeneration 7
+
+            $state = Get-OpenPathAgentServiceState
+
+            $state.appliedOverlayGeneration | Should -Be 7
+            $state.dnsListening | Should -BeTrue
+        }
+
+        It "Returns nothing when the file is missing or truncated" {
+            Get-OpenPathAgentServiceState | Should -BeNullOrEmpty
+            Set-TestDataFile -Name 'openpathd-state.json' -Content '{"pid":4242,'
+            Get-OpenPathAgentServiceState | Should -BeNullOrEmpty
+        }
+
+        It "Ignores the file a dead process left behind" {
+            Set-TestServiceState -ServicePid 2147483000
+
+            Get-OpenPathAgentServiceState | Should -BeNullOrEmpty
+        }
+
+        It "Ignores a pid that now belongs to another program" {
+            Set-TestServiceState -ServicePid $PID
+
+            Get-OpenPathAgentServiceState | Should -BeNullOrEmpty
+        }
+    }
+
+    Context "Reload over the pipe" {
+        BeforeEach {
+            $script:pipeName = 'openpath-test-' + [Guid]::NewGuid().ToString('N')
+            InModuleScope DNS -Parameters @{ Name = $script:pipeName } {
+                param($Name)
+                $script:OpenPathAgentServicePipeName = $Name
+            }
+        }
+
+        AfterAll {
+            InModuleScope DNS { $script:OpenPathAgentServicePipeName = 'OpenPathAgentControl' }
+        }
+
+        It "Writes exactly one reload line, without BOM" {
+            $server = [System.IO.Pipes.NamedPipeServerStream]::new(
+                $script:pipeName,
+                [System.IO.Pipes.PipeDirection]::In,
+                1,
+                [System.IO.Pipes.PipeTransmissionMode]::Byte,
+                [System.IO.Pipes.PipeOptions]::Asynchronous)
+            try {
+                $accept = $server.WaitForConnectionAsync()
+
+                Send-OpenPathAgentServiceReload -TimeoutMs 2000 | Should -BeTrue
+
+                $accept.Wait(2000) | Should -BeTrue
+                $received = [System.IO.MemoryStream]::new()
+                $server.CopyTo($received)
+                $expected = [System.Text.Encoding]::ASCII.GetBytes('{"event":"reload-dns"}' + "`n")
+                [BitConverter]::ToString($received.ToArray()) | Should -BeExactly ([BitConverter]::ToString($expected))
+            }
+            finally {
+                $server.Dispose()
+            }
+        }
+
+        It "Returns false when nothing listens on the pipe" {
+            Send-OpenPathAgentServiceReload -TimeoutMs 20 | Should -BeFalse
+        }
+    }
+
+    Context "Waiting for the policy" {
+        BeforeEach {
+            $global:agentServiceTestPolls = 0
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } } -ModuleName DNS
+        }
+
+        It "Confirms when every input matches the file on disk, absent ones included" {
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'a.example'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'a.example' }
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 2000
+
+            $result.Confirmed | Should -BeTrue
+            $result.ElapsedMs | Should -BeLessThan 1000
+        }
+
+        It "Does not compare the overlay by default" {
+            Set-TestDataFile -Name 'runtime-dependency-overlay.json' -Content '{"generation":2}'
+            Set-TestServiceState -Applied @{ 'runtime-dependency-overlay.json' = '{"generation":1}' }
+
+            (Wait-OpenPathAgentServicePolicy -TimeoutMs 100).Confirmed | Should -BeTrue
+        }
+
+        It "Does not accept the overlay as an input name" {
+            { Wait-OpenPathAgentServicePolicy -InputName 'runtime-dependency-overlay.json' -TimeoutMs 0 } |
+                Should -Throw -ErrorId 'ParameterArgumentValidationError*'
+        }
+
+        It "Refuses a stale input and names it" {
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'b.example'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'a.example' }
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 120
+
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Match 'whitelist\.txt'
+            $result.ElapsedMs | Should -BeGreaterOrEqual 120
+        }
+
+        It "Refuses a removed file the service still reports" {
+            Set-TestServiceState -Applied @{ 'captive-portal-active.json' = '{}' }
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 0
+
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Match 'captive-portal-active\.json'
+        }
+
+        It "Compares only the requested inputs" {
+            Set-TestDataFile -Name 'config.json' -Content '{}'
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'a.example'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'a.example' }
+
+            (Wait-OpenPathAgentServicePolicy -InputName 'whitelist.txt' -TimeoutMs 0).Confirmed | Should -BeTrue
+            (Wait-OpenPathAgentServicePolicy -TimeoutMs 0).Confirmed | Should -BeFalse
+        }
+
+        It "Hashes the file again at each poll" {
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'old.example'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'new.example' }
+            Mock Get-Process {
+                $global:agentServiceTestPolls++
+                if ($global:agentServiceTestPolls -eq 3) {
+                    [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot 'data' 'whitelist.txt'), 'new.example')
+                }
+                [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' }
+            } -ModuleName DNS
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 2000
+
+            $result.Confirmed | Should -BeTrue
+            $global:agentServiceTestPolls | Should -BeGreaterOrEqual 3
+        }
+
+        It "Refuses while the service is not listening" {
+            Set-TestServiceState -Listening $false
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 80
+
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Be 'dns-not-listening'
+        }
+
+        It "Refuses without a state file" {
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 0
+
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Be 'service-state-unavailable'
+        }
+
+        It "Reports the rejected input once the wait is over" {
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'broken'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'a.example' } -Rejected 'whitelist.txt'
+
+            $result = Wait-OpenPathAgentServicePolicy -TimeoutMs 120
+
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Be 'rejected-input:whitelist.txt'
+            $result.ElapsedMs | Should -BeGreaterOrEqual 120
+        }
+
+        It "Confirms a corrected file the service had rejected" {
+            Set-TestDataFile -Name 'whitelist.txt' -Content 'fixed.example'
+            Set-TestServiceState -Applied @{ 'whitelist.txt' = 'a.example' } -Rejected 'whitelist.txt'
+            Mock Start-Sleep {
+                Set-TestServiceState -Applied @{ 'whitelist.txt' = 'fixed.example' }
+            } -ModuleName DNS
+
+            (Wait-OpenPathAgentServicePolicy -TimeoutMs 2000).Confirmed | Should -BeTrue
+        }
+
+        It "Confirms the overlay only by its applied generation" {
+            Set-TestServiceState -OverlayGeneration 3
+            (Wait-OpenPathAgentServicePolicy -OverlayGeneration 3 -TimeoutMs 0).Confirmed | Should -BeTrue
+
+            $result = Wait-OpenPathAgentServicePolicy -OverlayGeneration 4 -TimeoutMs 0
+            $result.Confirmed | Should -BeFalse
+            $result.Reason | Should -Match 'overlay'
+        }
+
+        It "Ignores a rejected input the caller did not ask about" {
+            Set-TestServiceState -Rejected 'config.json'
+
+            (Wait-OpenPathAgentServicePolicy -InputName 'whitelist.txt' -TimeoutMs 0).Confirmed | Should -BeTrue
+        }
+    }
+
+    Context "Policy reload" {
+        It "Still waits when the pipe cannot be reached, and stays silent when confirmed" {
+            Mock Send-OpenPathAgentServiceReload { $false } -ModuleName DNS
+            Mock Wait-OpenPathAgentServicePolicy { [pscustomobject]@{ Confirmed = $true; Reason = 'confirmed'; ElapsedMs = 40 } } -ModuleName DNS
+
+            $result = Invoke-OpenPathAgentServicePolicyReload -InputName 'whitelist.txt' -OverlayGeneration 5 -TimeoutMs 300
+
+            $result.Confirmed | Should -BeTrue
+            Should -Invoke Send-OpenPathAgentServiceReload -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Wait-OpenPathAgentServicePolicy -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $InputName -eq 'whitelist.txt' -and $OverlayGeneration -eq 5 -and $TimeoutMs -eq 300
+            }
+            $global:agentServiceTestLogs.Count | Should -Be 0
+        }
+
+        It "Logs one warning with the reason when not confirmed" {
+            Mock Send-OpenPathAgentServiceReload { $true } -ModuleName DNS
+            Mock Wait-OpenPathAgentServicePolicy { [pscustomobject]@{ Confirmed = $false; Reason = 'stale-input:whitelist.txt'; ElapsedMs = 2000 } } -ModuleName DNS
+
+            (Invoke-OpenPathAgentServicePolicyReload).Confirmed | Should -BeFalse
+
+            $global:agentServiceTestLogs.Count | Should -Be 1
+            $global:agentServiceTestLogs[0].Level | Should -Be 'WARN'
+            $global:agentServiceTestLogs[0].Message | Should -Match 'stale-input:whitelist\.txt'
+        }
+
+        It "Logs one line when the confirmation was slow" {
+            Mock Send-OpenPathAgentServiceReload { $true } -ModuleName DNS
+            Mock Wait-OpenPathAgentServicePolicy { [pscustomobject]@{ Confirmed = $true; Reason = 'confirmed'; ElapsedMs = 800 } } -ModuleName DNS
+
+            Invoke-OpenPathAgentServicePolicyReload | Out-Null
+
+            $global:agentServiceTestLogs.Count | Should -Be 1
+            $global:agentServiceTestLogs[0].Level | Should -Not -Be 'WARN'
+            $global:agentServiceTestLogs[0].Message | Should -Match '800'
+        }
+    }
+
+    Context "Neutral operations with Acrylic" {
+        It "Passes the policy to Update-AcrylicHost and returns its result" {
+            Mock Update-AcrylicHost { $false } -ModuleName DNS
+
+            Update-OpenPathDnsPolicy -WhitelistedDomains @('a.example') -BlockedSubdomains @('b.a.example') | Should -BeFalse
+
+            Should -Invoke Update-AcrylicHost -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $WhitelistedDomains -eq 'a.example' -and $BlockedSubdomains -eq 'b.a.example'
+            }
+        }
+
+        It "Passes the restart arguments to Restart-AcrylicService" {
+            Mock Restart-AcrylicService { $true } -ModuleName DNS
+
+            Restart-OpenPathDnsEngine -TimeoutSeconds 7 -SkipBatchFallback -ContentChanged | Should -BeTrue
+
+            Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $TimeoutSeconds -eq 7 -and [bool]$SkipBatchFallback -and [bool]$ContentChanged
+            }
+        }
+
+        It "Keeps the real caller in the restart log field" {
+            $global:agentServiceTestCaller = ''
+            Mock Invoke-OpenPathAcrylicRestart { $global:agentServiceTestCaller = $Caller; $true } -ModuleName DNS
+            function global:Invoke-AgentServiceTestRestartCaller { Restart-OpenPathDnsEngine }
+
+            Invoke-AgentServiceTestRestartCaller | Should -BeTrue
+
+            $global:agentServiceTestCaller | Should -Be 'Invoke-AgentServiceTestRestartCaller'
+        }
+
+        It "Delegates start, auto-start and the service lookup" {
+            Mock Start-AcrylicService { $true } -ModuleName DNS
+            Mock Set-AcrylicServiceAutoStart { $false } -ModuleName DNS
+            Mock Get-AcrylicService { [pscustomobject]@{ Name = 'AcrylicDNSProxySvc' } } -ModuleName DNS
+
+            Start-OpenPathDnsEngine | Should -BeTrue
+            Set-OpenPathDnsEngineAutoStart | Should -BeFalse
+            (Get-OpenPathDnsEngineService).Name | Should -Be 'AcrylicDNSProxySvc'
+            Should -Invoke Start-AcrylicService -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 1 -Exactly
+        }
+
+        It "Changes nothing with -WhatIf" {
+            Mock Get-AcrylicPath { $global:agentServiceTestRoot } -ModuleName DNS
+            Mock Invoke-OpenPathPolicyStateLocked { $true } -ModuleName DNS
+            Mock Invoke-OpenPathAcrylicRestart { $true } -ModuleName DNS
+            Mock Ensure-AcrylicService { $true } -ModuleName DNS
+            Mock Set-AcrylicServiceAutoStart { $true } -ModuleName DNS
+
+            Update-OpenPathDnsPolicy -WhitelistedDomains @('a.example') -WhatIf | Should -BeFalse
+            Restart-OpenPathDnsEngine -WhatIf | Should -BeFalse
+            Start-OpenPathDnsEngine -WhatIf | Should -BeFalse
+            Set-OpenPathDnsEngineAutoStart -WhatIf | Should -BeFalse
+
+            Should -Invoke Invoke-OpenPathPolicyStateLocked -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathAcrylicRestart -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Ensure-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 0 -Exactly
+        }
+    }
+
+    Context "Neutral operations with openpathd" {
+        BeforeEach {
+            Set-TestEngine -Engine 'openpathd'
+            $global:agentServiceTestStatus = 'Running'
+            Mock Get-Service {
+                [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus; StartType = 'Manual' }
+            } -ModuleName DNS
+            Mock Start-Service { $global:agentServiceTestStatus = 'Running' } -ModuleName DNS
+            Mock Restart-Service { $global:agentServiceTestStatus = 'Running' } -ModuleName DNS
+            Mock Set-Service { } -ModuleName DNS
+            Mock Test-OpenPathDnsControlQuery { $true } -ModuleName DNS
+            Mock Invoke-OpenPathAgentServicePolicyReload { [pscustomobject]@{ Confirmed = $true; Reason = 'confirmed'; ElapsedMs = 1 } } -ModuleName DNS
+            Mock Update-AcrylicHost { $true } -ModuleName DNS
+            Mock Restart-AcrylicService { $true } -ModuleName DNS
+        }
+
+        It "Leaves the policy files to the service" {
+            Update-OpenPathDnsPolicy -WhitelistedDomains @('a.example') | Should -BeTrue
+
+            Should -Invoke Update-AcrylicHost -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Reloads a running service without restarting it" {
+            Restart-OpenPathDnsEngine -ContentChanged -SkipBatchFallback | Should -BeTrue
+
+            Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Starts a stopped service before reloading" {
+            $global:agentServiceTestStatus = 'Stopped'
+
+            Restart-OpenPathDnsEngine | Should -BeTrue
+
+            Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Restarts once when the control query gets no answer" {
+            $global:agentServiceTestPolls = 0
+            Mock Test-OpenPathDnsControlQuery { $global:agentServiceTestPolls++; $global:agentServiceTestPolls -gt 1 } -ModuleName DNS
+
+            Restart-OpenPathDnsEngine -TimeoutSeconds 2 | Should -BeTrue
+
+            Should -Invoke Restart-Service -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 2 -Exactly
+        }
+
+        It "Gives up after one restart when nothing answers" {
+            Mock Test-OpenPathDnsControlQuery { $false } -ModuleName DNS
+
+            Restart-OpenPathDnsEngine -TimeoutSeconds 0 | Should -BeFalse
+
+            Should -Invoke Restart-Service -ModuleName DNS -Times 1 -Exactly
+        }
+
+        It "Does not restart for a policy that was not confirmed" {
+            Mock Invoke-OpenPathAgentServicePolicyReload { [pscustomobject]@{ Confirmed = $false; Reason = 'rejected-input:whitelist.txt'; ElapsedMs = 1 } } -ModuleName DNS
+
+            Restart-OpenPathDnsEngine | Should -BeFalse
+
+            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Returns false when the service is not registered" {
+            Mock Get-Service { } -ModuleName DNS
+
+            Restart-OpenPathDnsEngine | Should -BeFalse
+            Start-OpenPathDnsEngine | Should -BeFalse
+            Set-OpenPathDnsEngineAutoStart | Should -BeFalse
+            Get-OpenPathDnsEngineService | Should -BeNullOrEmpty
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Starts the service and waits for the control query" {
+            $global:agentServiceTestStatus = 'Stopped'
+            $global:agentServiceTestPolls = 0
+            Mock Test-OpenPathDnsControlQuery { $global:agentServiceTestPolls++; $global:agentServiceTestPolls -ge 3 } -ModuleName DNS
+
+            Start-OpenPathDnsEngine -TimeoutSeconds 5 | Should -BeTrue
+
+            Should -Invoke Start-Service -ModuleName DNS -Times 1 -Exactly
+            $global:agentServiceTestPolls | Should -Be 3
+        }
+
+        It "Fails the start when the control query never answers" {
+            Mock Test-OpenPathDnsControlQuery { $false } -ModuleName DNS
+
+            Start-OpenPathDnsEngine -TimeoutSeconds 0 | Should -BeFalse
+
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Sets the service to start automatically" {
+            Set-OpenPathDnsEngineAutoStart | Should -BeTrue
+
+            Should -Invoke Set-Service -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $Name -eq 'OpenPathAgentSvc' -and [string]$StartupType -eq 'Automatic'
+            }
+        }
+
+        It "Changes nothing with -WhatIf" {
+            $global:agentServiceTestStatus = 'Stopped'
+
+            Restart-OpenPathDnsEngine -WhatIf | Should -BeFalse
+            Start-OpenPathDnsEngine -WhatIf | Should -BeFalse
+            Set-OpenPathDnsEngineAutoStart -WhatIf | Should -BeFalse
+
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Set-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathAgentServicePolicyReload -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Touches no engine while <Engine> is switching" -TestCases @(
+            @{ Engine = 'openpathd' }
+            @{ Engine = 'acrylic' }
+        ) {
+            Set-TestEngine -Engine $Engine -Phase 'switching'
+            $global:agentServiceTestStatus = 'Stopped'
+            Mock Start-AcrylicService { $true } -ModuleName DNS
+            Mock Set-AcrylicServiceAutoStart { $true } -ModuleName DNS
+
+            foreach ($operation in @('Restart-OpenPathDnsEngine', 'Start-OpenPathDnsEngine', 'Set-OpenPathDnsEngineAutoStart')) {
+                $global:agentServiceTestLogs = @()
+                & $operation | Should -BeFalse
+                $global:agentServiceTestLogs.Count | Should -Be 1
+                $global:agentServiceTestLogs[0].Level | Should -Be 'WARN'
+            }
+
+            Should -Invoke Start-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Set-Service -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Restart-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Start-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 0 -Exactly
+        }
+    }
+
+    Context "Proxy state per engine" {
+        BeforeEach {
+            Set-TestEngine -Engine 'openpathd'
+            Set-Content -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin' 'openpathd.exe') -Value 'binary'
+            $global:agentServiceTestStatus = 'Running'
+            Mock Test-AcrylicInstalled { $true } -ModuleName DNS
+            Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus } } -ModuleName DNS
+            Mock Get-NetUDPEndpoint { [pscustomobject]@{ OwningProcess = 4242 } } -ModuleName DNS
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } } -ModuleName DNS
+            Mock Test-OpenPathDnsControlQuery { $true } -ModuleName DNS
+        }
+
+        It "Reports listening when openpathd owns the port and answers" {
+            $state = Get-OpenPathDnsProxyState
+
+            $state.Engine | Should -Be 'openpathd'
+            $state.State | Should -Be 'listening'
+            $state.ListenerProcessName | Should -Be 'openpathd'
+            $state.AcrylicInstalled | Should -BeTrue
+        }
+
+        It "Reports missing without the binary" {
+            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin' 'openpathd.exe')
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'missing'
+        }
+
+        It "Reports missing without the service registration" {
+            Mock Get-Service { } -ModuleName DNS
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'missing'
+        }
+
+        It "Reports service-down when the service is not running" {
+            $global:agentServiceTestStatus = 'Stopped'
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'service-down'
+        }
+
+        It "Reports service-down when nothing listens" {
+            Mock Get-NetUDPEndpoint { } -ModuleName DNS
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'service-down'
+        }
+
+        It "Reports service-down when the control query gets no answer" {
+            Mock Test-OpenPathDnsControlQuery { $false } -ModuleName DNS
+
+            (Get-OpenPathDnsProxyState).State | Should -Be 'service-down'
+        }
+
+        It "Reports port-conflict when another process owns the port" {
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'AcrylicService' } } -ModuleName DNS
+
+            $state = Get-OpenPathDnsProxyState
+
+            $state.State | Should -Be 'port-conflict'
+            $state.ListenerProcessName | Should -Be 'AcrylicService'
+        }
+
+        It "Reports unknown while switching so nobody repairs on it" {
+            Set-TestEngine -Engine 'openpathd' -Phase 'switching'
+            $global:agentServiceTestStatus = 'Stopped'
+
+            $state = Get-OpenPathDnsProxyState
+
+            $state.State | Should -Be 'unknown'
+            $state.Engine | Should -Be 'openpathd'
+        }
+
+        It "Names Acrylic as the engine without a record" {
+            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'data' 'dns-engine.json')
+            Mock Test-AcrylicInstalled { $false } -ModuleName DNS
+
+            $state = Get-OpenPathDnsProxyState
+
+            $state.Engine | Should -Be 'acrylic'
+            $state.State | Should -Be 'missing'
+        }
+    }
+
+    Context "Control query" {
+        It "Keeps the Acrylic name as an alias with the same parameters" {
+            Mock Test-OpenPathDnsControlQuery { $false } -ModuleName DNS
+
+            Test-OpenPathAcrylicControlQuery -TimeoutSeconds 1 -Server '127.0.0.2' -Port 5353 | Should -BeFalse
+
+            Should -Invoke Test-OpenPathDnsControlQuery -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $TimeoutSeconds -eq 1 -and $Server -eq '127.0.0.2' -and $Port -eq 5353
+            }
+        }
+    }
+}
