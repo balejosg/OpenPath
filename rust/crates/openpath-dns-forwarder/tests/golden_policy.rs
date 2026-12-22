@@ -5,8 +5,8 @@ use openpath_dns_forwarder::policy::{
 };
 use openpath_dns_forwarder::sslip::extract_ipv4;
 use openpath_dns_forwarder::wire::{
-    build_error_response, build_local_response, parse_dns_query, parse_dns_response, ParsedAnswer,
-    ParsedResponse, RCODE_NXDOMAIN, RCODE_SERVFAIL, SYNTHETIC_A_TTL,
+    build_local_response, parse_dns_query, parse_dns_response, ParsedAnswer, ParsedResponse,
+    RCODE_NXDOMAIN, RCODE_SERVFAIL, SYNTHETIC_A_TTL,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -295,9 +295,22 @@ fn golden_policy_vectors_match_phase2a_forwarder() {
                         expected_hits,
                         &name_to_addr,
                     );
-                    let response = build_error_response(&wire_query, RCODE_SERVFAIL);
+                    let response = build_local_response(
+                        &wire_query,
+                        &parsed_query,
+                        RCODE_SERVFAIL,
+                        None,
+                        false,
+                    );
                     let decoded = parse_dns_response(&response).unwrap();
-                    assert_eq!(decoded.flags & 0x000f, 2, "{key} SERVFAIL rcode");
+                    assert_local_response(
+                        &decoded,
+                        query_id,
+                        qname,
+                        RCODE_SERVFAIL,
+                        false,
+                        Some(&[]),
+                    );
                 }
                 Some(other) => panic!("unknown documented difference {other}"),
                 None => {

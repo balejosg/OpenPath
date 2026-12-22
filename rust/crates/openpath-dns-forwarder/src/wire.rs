@@ -288,6 +288,16 @@ pub fn validate_upstream_reply(query: &[u8], reply: &[u8]) -> Result<ParsedReply
     })
 }
 
+/// Whether `reply` is a header-only error answer to `query` (same TXID, QR=1,
+/// no Question), as some servers send FORMERR, SERVFAIL or REFUSED.
+pub fn is_error_without_question(query: &[u8], reply: &[u8]) -> bool {
+    reply.len() >= DNS_HEADER_LEN
+        && query.get(..2) == reply.get(..2)
+        && reply[2] & 0x80 != 0
+        && reply[3] & 0x0f != RCODE_NOERROR
+        && reply[4..6] == [0, 0]
+}
+
 /// Parses a complete DNS message for tests/diagnostics. Unknown RDATA is
 /// kept opaque; names inside RDATA are not interpreted.
 pub fn parse_dns_response(packet: &[u8]) -> Result<ParsedResponse, WireError> {
@@ -405,7 +415,7 @@ pub fn build_local_response(
     out
 }
 
-/// Builds a local error response (FORMERR/SERVFAIL) echoing TXID and RD.
+/// Builds a question-less error response (FORMERR) echoing TXID and RD.
 pub fn build_error_response(query: &[u8], rcode: u8) -> Vec<u8> {
     let id = if query.len() >= 2 {
         read_u16(query, 0).unwrap_or(0)

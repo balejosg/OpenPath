@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
 use tokio::time::timeout;
 
 #[derive(Clone)]
@@ -22,6 +22,7 @@ struct MockBehavior {
     kind: MockKind,
     delay: Duration,
     truncate_udp: bool,
+    truncate_tcp: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +40,7 @@ impl MockBehavior {
             kind: MockKind::Answer,
             delay: Duration::ZERO,
             truncate_udp: false,
+            truncate_tcp: false,
         }
     }
 
@@ -54,6 +56,7 @@ impl MockBehavior {
             kind,
             delay: Duration::ZERO,
             truncate_udp: false,
+            truncate_tcp: false,
         }
     }
 
@@ -229,7 +232,9 @@ async fn start_mock(behavior: MockBehavior) -> MockUpstream {
                     if !behavior.delay.is_zero() {
                         tokio::time::sleep(behavior.delay).await;
                     }
-                    if let Some(response) = build_mock_response(&query, &behavior, false) {
+                    if let Some(response) =
+                        build_mock_response(&query, &behavior, behavior.truncate_tcp)
+                    {
                         let Ok(length) = u16::try_from(response.len()) else {
                             return;
                         };
@@ -363,26 +368,177 @@ async fn forwards_a_aaaa_https_and_edns0_passthrough() {
 }
 
 #[tokio::test]
-async fn truncated_udp_retries_tcp_for_udp_and_tcp_clients() {
-    let mock = start_mock(MockBehavior::truncated_udp()).await;
+async fn truncated_udp_is_relayed_to_udp_clients_and_retried_over_tcp_for_tcp_clients() {
+    let behavior = MockBehavior::truncated_udp();
+    let mock = start_mock(behavior.clone()).await;
     let (server, _slot) = start_server(base_config(&[mock.addr], &[])).await;
 
     let query = build_query(0x6300, "allowed.example.test", 1);
     let response = udp_roundtrip(server, &query, Duration::from_secs(2))
         .await
         .unwrap();
-    let decoded = parse_dns_response(&response).unwrap();
-    assert_eq!(decoded.flags & 0x0200, 0, "client must not get TC=1");
-    assert_eq!(decoded.answers.len(), 1);
-    assert_eq!(decoded.answers[0].rtype, 1);
-    assert!(mock.udp_hits.load(Ordering::SeqCst) >= 1);
-    assert!(mock.tcp_hits.load(Ordering::SeqCst) >= 1);
+    assert_eq!(
+        response,
+        build_mock_response(&query, &behavior, true).unwrap(),
+        "UDP client must get the truncated reply byte for byte"
+    );
+    assert_eq!(mock.tcp_hits.load(Ordering::SeqCst), 0);
 
     let query = build_query(0x6301, "allowed.example.test", 1);
     let response = tcp_roundtrip(server, &query).await;
     let decoded = parse_dns_response(&response).unwrap();
+    assert_eq!(decoded.flags & 0x0200, 0, "TCP client must not get TC=1");
     assert_eq!(decoded.answers.len(), 1);
-    assert!(mock.tcp_hits.load(Ordering::SeqCst) >= 2);
+    assert_eq!(mock.tcp_hits.load(Ordering::SeqCst), 1);
+}
+
+/// UDP upstream that truncates every answer and refuses TCP. The TCP socket is
+/// bound but never listens, so no other test can take the port meanwhile.
+async fn start_truncating_udp_only_upstream() -> (SocketAddr, TcpSocket) {
+    for _ in 0..PORT_PAIR_ATTEMPTS {
+        let tcp = TcpSocket::new_v4().unwrap();
+        tcp.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        if let Ok(udp) = UdpSocket::bind(("127.0.0.1", port)).await {
+            let addr = udp.local_addr().unwrap();
+            serve_udp(udp, |query| {
+                vec![build_mock_response(query, &MockBehavior::answer(), true).unwrap()]
+            });
+            return (addr, tcp);
+        }
+    }
+    panic!("no port free for both TCP and UDP after {PORT_PAIR_ATTEMPTS} attempts");
+}
+
+/// Answers each query with the given datagrams, 20 ms apart.
+fn serve_udp(socket: UdpSocket, replies: fn(&[u8]) -> Vec<Vec<u8>>) {
+    tokio::spawn(async move {
+        let mut buffer = vec![0u8; 65_535];
+        while let Ok((len, peer)) = socket.recv_from(&mut buffer).await {
+            for reply in replies(&buffer[..len]) {
+                let _ = socket.send_to(&reply, peer).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+}
+
+async fn start_scripted_upstream(replies: fn(&[u8]) -> Vec<Vec<u8>>) -> SocketAddr {
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = udp.local_addr().unwrap();
+    serve_udp(udp, replies);
+    addr
+}
+
+#[tokio::test]
+async fn truncated_reply_survives_upstream_refusing_tcp() {
+    let (upstream, _tcp) = start_truncating_udp_only_upstream().await;
+    let (server, _slot) = start_server(base_config(&[upstream], &[])).await;
+    let query = build_query(0x6310, "allowed.example.test", 1);
+    let response = udp_roundtrip(server, &query, Duration::from_secs(2))
+        .await
+        .unwrap();
+    let decoded = parse_dns_response(&response).unwrap();
+    assert_eq!(decoded.flags & 0x000f, 0);
+    assert_ne!(decoded.flags & 0x0200, 0);
+}
+
+#[tokio::test]
+async fn failed_tcp_retry_lets_another_upstream_win_for_tcp_clients() {
+    let (broken, _tcp) = start_truncating_udp_only_upstream().await;
+    let healthy = start_mock(MockBehavior::answer_delayed(Duration::from_millis(200))).await;
+    let (server, _slot) = start_server(base_config(&[broken, healthy.addr], &[])).await;
+    let query = build_query(0x6320, "allowed.example.test", 1);
+    let decoded = parse_dns_response(&tcp_roundtrip(server, &query).await).unwrap();
+    assert_eq!(decoded.flags & 0x020f, 0);
+    assert_eq!(decoded.answers.len(), 1);
+}
+
+#[tokio::test]
+async fn tcp_client_never_gets_a_truncated_reply() {
+    let mock = start_mock(MockBehavior {
+        truncate_tcp: true,
+        ..MockBehavior::truncated_udp()
+    })
+    .await;
+    let (server, _slot) = start_server(base_config(&[mock.addr], &[])).await;
+    let query = build_query(0x6330, "allowed.example.test", 1);
+    let decoded = parse_dns_response(&tcp_roundtrip(server, &query).await).unwrap();
+    assert_eq!(decoded.flags & 0x0200, 0);
+    assert_eq!(decoded.flags & 0x000f, RCODE_SERVFAIL as u16);
+}
+
+#[tokio::test]
+async fn invalid_datagrams_are_ignored_until_the_valid_reply_arrives() {
+    let upstream = start_scripted_upstream(|query| {
+        let good = build_mock_response(query, &MockBehavior::answer(), false).unwrap();
+        let mut wrong_id = good.clone();
+        wrong_id[0] ^= 0xFF;
+        let mut wrong_question = good.clone();
+        wrong_question[13] = b'z';
+        let mut not_a_response = good.clone();
+        not_a_response[2] &= 0x7F;
+        // Header-only error with a foreign TXID must not end the attempt.
+        let mut foreign_error = wrong_id[..12].to_vec();
+        foreign_error[3] = 0x85;
+        foreign_error[4..12].fill(0);
+        vec![
+            vec![0u8; 3],
+            wrong_id,
+            wrong_question,
+            not_a_response,
+            foreign_error,
+            good,
+        ]
+    })
+    .await;
+    let (server, _slot) = start_server(base_config(&[upstream], &[])).await;
+    let query = build_query(0x6340, "allowed.example.test", 1);
+    let response = udp_roundtrip(server, &query, Duration::from_secs(3))
+        .await
+        .unwrap();
+    let decoded = parse_dns_response(&response).unwrap();
+    assert_eq!(decoded.flags & 0x000f, 0);
+    assert_eq!(decoded.answers.len(), 1);
+}
+
+#[tokio::test]
+async fn error_reply_without_question_fails_the_upstream_at_once() {
+    let upstream = start_scripted_upstream(|query| {
+        let mut refused = query[..12].to_vec();
+        refused[2] = 0x81;
+        refused[3] = 0x85;
+        refused[4..12].fill(0);
+        vec![refused]
+    })
+    .await;
+    let (server, _slot) = start_server(base_config(&[upstream], &[])).await;
+    let query = build_query(0x6350, "allowed.example.test", 1);
+    let started = Instant::now();
+    let response = udp_roundtrip(server, &query, Duration::from_secs(3))
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        parse_dns_response(&response).unwrap().flags & 0x000f,
+        RCODE_SERVFAIL as u16
+    );
+}
+
+#[tokio::test]
+async fn servfail_echoes_the_question() {
+    let servfail = start_mock(MockBehavior::kind(MockKind::ServFail)).await;
+    let (server, _slot) = start_server(base_config(&[servfail.addr], &[])).await;
+    let query = build_query(0x6360, "allowed.example.test", 1);
+    let response = udp_roundtrip(server, &query, Duration::from_secs(2))
+        .await
+        .unwrap();
+    let decoded = parse_dns_response(&response).unwrap();
+    assert_eq!(decoded.id, 0x6360);
+    // QR + RD + RA + SERVFAIL, AA clear.
+    assert_eq!(decoded.flags, 0x8182);
+    assert_eq!(decoded.qdcount, 1);
+    assert_eq!(response[12..], query[12..]);
 }
 
 #[tokio::test]

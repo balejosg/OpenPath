@@ -6,11 +6,14 @@
 //! query ceiling. Upstreams of the selected group are queried concurrently:
 //! the first valid `NOERROR` or `NXDOMAIN` reply wins; failure codes are
 //! ignored until the whole group fails, then the client receives `SERVFAIL`.
+//! A truncated upstream reply is relayed as is to UDP clients, which then retry
+//! over TCP; for TCP clients the server retries that upstream over TCP.
 
 use crate::policy::{Decision, DnsPolicySnapshot, UpstreamGroup};
 use crate::wire::{
-    build_error_response, build_local_response, parse_dns_query, validate_upstream_reply,
-    RCODE_FORMERR, RCODE_NOERROR, RCODE_NXDOMAIN, RCODE_SERVFAIL,
+    build_error_response, build_local_response, is_error_without_question, parse_dns_query,
+    validate_upstream_reply, ParsedReply, RCODE_FORMERR, RCODE_NOERROR, RCODE_NXDOMAIN,
+    RCODE_SERVFAIL,
 };
 use arc_swap::ArcSwap;
 use std::io;
@@ -29,6 +32,8 @@ pub const MAX_UDP_IN_FLIGHT: usize = 512;
 pub const MAX_TCP_CONNS: usize = 64;
 pub const MAX_TCP_QUERY_BYTES: usize = 4096;
 pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(2);
+const ERRORS_BEFORE_PAUSE: u32 = 10;
+const ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 /// Platform hook for flushing the client resolver cache after a policy swap.
 /// Implementations must stay safe (`unsafe` FFI belongs in the daemon crate).
@@ -111,14 +116,29 @@ impl DnsServer {
     }
 }
 
+/// Pause before the next receive/accept. Isolated errors are normal (Windows
+/// reports `ConnectionReset` when a client closed its port); a persistent one
+/// must not spin the loop.
+fn error_backoff(consecutive_errors: u32) -> Option<Duration> {
+    (consecutive_errors >= ERRORS_BEFORE_PAUSE).then_some(ERROR_PAUSE)
+}
+
 async fn run_udp(socket: Arc<UdpSocket>, policy: Arc<ArcSwap<DnsPolicySnapshot>>) {
     let in_flight = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
     let mut buffer = vec![0u8; MAX_UDP_DATAGRAM_BYTES + 1];
+    let mut errors = 0u32;
     loop {
         let (len, peer) = match socket.recv_from(&mut buffer).await {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(_) => {
+                errors = errors.saturating_add(1);
+                if let Some(pause) = error_backoff(errors) {
+                    tokio::time::sleep(pause).await;
+                }
+                continue;
+            }
         };
+        errors = 0;
         if !(12..=MAX_UDP_DATAGRAM_BYTES).contains(&len) {
             continue;
         }
@@ -140,11 +160,19 @@ async fn run_udp(socket: Arc<UdpSocket>, policy: Arc<ArcSwap<DnsPolicySnapshot>>
 
 async fn run_tcp(listener: TcpListener, policy: Arc<ArcSwap<DnsPolicySnapshot>>) {
     let connections = Arc::new(Semaphore::new(MAX_TCP_CONNS));
+    let mut errors = 0u32;
     loop {
         let (stream, _) = match listener.accept().await {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(_) => {
+                errors = errors.saturating_add(1);
+                if let Some(pause) = error_backoff(errors) {
+                    tokio::time::sleep(pause).await;
+                }
+                continue;
+            }
         };
+        errors = 0;
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             drop(stream);
             continue;
@@ -193,7 +221,7 @@ async fn handle_tcp_connection(mut stream: TcpStream, policy: Arc<ArcSwap<DnsPol
 /// Handles one raw client query against the current policy snapshot.
 pub async fn handle_query(
     query: &[u8],
-    _client_tcp: bool,
+    client_tcp: bool,
     policy: &DnsPolicySnapshot,
 ) -> Option<Vec<u8>> {
     if query.len() < 12 {
@@ -227,15 +255,25 @@ pub async fn handle_query(
         )),
         Decision::Forward(group) => {
             let upstreams = policy.upstreams_for(group);
-            match forward_to_upstreams(query, upstreams).await {
+            match forward_to_upstreams(query, upstreams, client_tcp).await {
                 Ok(reply) => Some(reply),
-                Err(_) => Some(build_error_response(query, RCODE_SERVFAIL)),
+                Err(_) => Some(build_local_response(
+                    query,
+                    &parsed,
+                    RCODE_SERVFAIL,
+                    None,
+                    false,
+                )),
             }
         }
     }
 }
 
-async fn forward_to_upstreams(query: &[u8], upstreams: &[SocketAddr]) -> Result<Vec<u8>, String> {
+async fn forward_to_upstreams(
+    query: &[u8],
+    upstreams: &[SocketAddr],
+    client_tcp: bool,
+) -> Result<Vec<u8>, String> {
     if upstreams.is_empty() {
         return Err("no-upstreams".to_string());
     }
@@ -243,7 +281,7 @@ async fn forward_to_upstreams(query: &[u8], upstreams: &[SocketAddr]) -> Result<
     for upstream in upstreams {
         let upstream = *upstream;
         let query = query.to_vec();
-        tasks.spawn(async move { forward_one(&query, upstream).await });
+        tasks.spawn(async move { forward_one(&query, upstream, client_tcp).await });
     }
     while let Some(joined) = tasks.join_next().await {
         if let Ok(Ok(reply)) = joined {
@@ -253,24 +291,29 @@ async fn forward_to_upstreams(query: &[u8], upstreams: &[SocketAddr]) -> Result<
     Err("all-upstreams-failed".to_string())
 }
 
-async fn forward_one(query: &[u8], upstream: SocketAddr) -> Result<Vec<u8>, String> {
-    let udp_reply = forward_udp(query, upstream).await?;
-    let header = validate_upstream_reply(query, &udp_reply).map_err(|error| error.to_string())?;
-    let reply = if header.is_truncated() {
-        let tcp_reply = forward_tcp(query, upstream).await?;
-        validate_upstream_reply(query, &tcp_reply).map_err(|error| error.to_string())?;
-        tcp_reply
-    } else {
-        udp_reply
-    };
-    let validated = validate_upstream_reply(query, &reply).map_err(|error| error.to_string())?;
-    match validated.rcode() {
+async fn forward_one(
+    query: &[u8],
+    upstream: SocketAddr,
+    client_tcp: bool,
+) -> Result<Vec<u8>, String> {
+    let (mut reply, mut header) = forward_udp(query, upstream).await?;
+    if client_tcp && header.is_truncated() {
+        reply = forward_tcp(query, upstream).await?;
+        header = validate_upstream_reply(query, &reply).map_err(|error| error.to_string())?;
+        if header.is_truncated() {
+            return Err("tcp-reply-truncated".to_string());
+        }
+    }
+    match header.rcode() {
         RCODE_NOERROR | RCODE_NXDOMAIN => Ok(reply),
         rcode => Err(format!("upstream-rcode-{rcode}")),
     }
 }
 
-async fn forward_udp(query: &[u8], upstream: SocketAddr) -> Result<Vec<u8>, String> {
+/// Returns the first valid reply from `upstream`. Invalid datagrams are ignored
+/// until the deadline, except a question-less error to this query: nothing
+/// better will follow it.
+async fn forward_udp(query: &[u8], upstream: SocketAddr) -> Result<(Vec<u8>, ParsedReply), String> {
     let bind_addr = if upstream.is_ipv4() {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
     } else {
@@ -294,7 +337,14 @@ async fn forward_udp(query: &[u8], upstream: SocketAddr) -> Result<Vec<u8>, Stri
         }
         match timeout(remaining, socket.recv_from(&mut buffer)).await {
             Ok(Ok((len, from))) if from == upstream => {
-                return Ok(buffer[..len].to_vec());
+                let reply = &buffer[..len];
+                match validate_upstream_reply(query, reply) {
+                    Ok(header) => return Ok((reply.to_vec(), header)),
+                    Err(_) if is_error_without_question(query, reply) => {
+                        return Err("upstream-error-without-question".to_string());
+                    }
+                    Err(_) => {}
+                }
             }
             Ok(Ok((_len, _from))) => continue,
             Ok(Err(error)) => return Err(error.to_string()),
@@ -355,6 +405,14 @@ mod tests {
         out.extend_from_slice(&qtype.to_be_bytes());
         out.extend_from_slice(&1u16.to_be_bytes());
         out
+    }
+
+    #[test]
+    fn socket_errors_pause_only_after_a_run_of_them() {
+        assert_eq!(error_backoff(1), None);
+        assert_eq!(error_backoff(9), None);
+        assert_eq!(error_backoff(10), Some(Duration::from_millis(100)));
+        assert_eq!(error_backoff(u32::MAX), Some(Duration::from_millis(100)));
     }
 
     #[test]
