@@ -4932,6 +4932,44 @@ public static class OpenPathAbandonedMutexHolder {
                 Test-Path -LiteralPath (Join-Path $Root 'data/agent-update/superseded-update-journal.json') | Should -BeFalse
             }
         }
+
+        It "Logs the payload anchor outcome of each prebuilt binary" {
+            $fixture = New-FinalizationFixture
+            $root = $fixture.Root
+            $journalObject = $fixture.Journal
+            $config = $fixture.Config
+            '{"schemaVersion":1,"payloads":[]}' | Set-Content -LiteralPath (Join-Path $root 'payload-manifest.json') -Encoding UTF8
+            foreach ($binary in @(
+                    @{ Directory = 'native-host/prebuilt'; Name = 'OpenPath-NativeHost'; Source = 'a' * 64 }
+                    @{ Directory = 'agent/prebuilt'; Name = 'openpathd'; Source = 'not-a-hash' }
+                )) {
+                New-Item -ItemType Directory -Path (Join-Path $root $binary.Directory) -Force | Out-Null
+                $executable = Join-Path $root "$($binary.Directory)/$($binary.Name).exe"
+                Set-Content -LiteralPath $executable -Value $binary.Name -Encoding ASCII
+                @{ schemaVersion = 1; sourceSha256 = $binary.Source; executableSha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash; version = '1.0.0' } |
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root "$($binary.Directory)/$($binary.Name).prebuilt.json") -Encoding ASCII
+                foreach ($relative in "$($binary.Directory)/$($binary.Name).exe", "$($binary.Directory)/$($binary.Name).prebuilt.json") {
+                    $journalObject.files += [PSCustomObject]@{
+                        relativePath = $relative
+                        sha256       = (Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash.ToLowerInvariant()
+                    }
+                }
+            }
+
+            InModuleScope Common -Parameters @{ Root = $root; Journal = $journalObject; Config = $config } {
+                $script:OpenPathRoot = $Root
+                $script:logs = [System.Collections.Generic.List[string]]::new()
+                Mock Write-OpenPathLog { $script:logs.Add("$Level|$Message") }
+                Mock Send-OpenPathHealthReport { }
+                # Everything after the anchor step is irrelevant here.
+                Mock Set-OpenPathConfig { throw 'stop here' }
+
+                Complete-OpenPathAgentUpdateFinalization -OpenPathRoot $Root -Journal $Journal -Config $Config | Out-Null
+
+                @($script:logs | Where-Object { $_ -like '*|Self-update: refreshed the native host payload anchor from verified update files' }).Count | Should -Be 1
+                @($script:logs | Where-Object { $_ -eq 'WARN|Self-update: agent service payload anchor was not refreshed: agent-service-metadata-invalid' }).Count | Should -Be 1
+            }
+        }
     }
 
     Context "Self-update stuck finalization" {

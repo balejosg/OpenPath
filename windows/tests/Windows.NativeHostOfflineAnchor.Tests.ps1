@@ -298,4 +298,144 @@ Describe 'Native host payload anchor after verified self-update' {
         $anchorIndex | Should -BeGreaterThan $targetCheckIndex
         $configIndex | Should -BeGreaterThan $anchorIndex
     }
+
+    Context 'Per-binary refresh' {
+        BeforeAll {
+            function Write-TestAgentService {
+                param([string]$Root, [string]$Content = 'MZ-openpathd-v2', [string]$SourceSha = ('e' * 64))
+                $prebuiltRoot = Join-Path $Root 'agent\prebuilt'
+                New-Item -ItemType Directory -Path $prebuiltRoot -Force | Out-Null
+                $executablePath = Join-Path $prebuiltRoot 'openpathd.exe'
+                $metadataPath = Join-Path $prebuiltRoot 'openpathd.prebuilt.json'
+                [IO.File]::WriteAllText($executablePath, $Content)
+                $executableSha = Get-TestOpenPathSha256 -Path $executablePath
+                @{ schemaVersion = 1; sourceSha256 = $SourceSha; executableSha256 = $executableSha; version = '4.2.1' } |
+                    ConvertTo-Json | Set-Content -LiteralPath $metadataPath -Encoding UTF8
+                return [pscustomobject]@{
+                    ExecutablePath   = $executablePath
+                    MetadataPath     = $metadataPath
+                    ExecutableSha256 = $executableSha
+                    MetadataSha256   = Get-TestOpenPathSha256 -Path $metadataPath
+                    SourceSha256     = $SourceSha
+                }
+            }
+
+            function New-TestBinaryJournal {
+                param([object]$NativeHost = $null, [object]$AgentService = $null)
+                $files = @()
+                if ($NativeHost) {
+                    $files += @((New-TestUpdateJournal -Prebuilt $NativeHost).files)
+                }
+                if ($AgentService) {
+                    $files += [pscustomobject]@{ relativePath = 'agent\prebuilt\openpathd.exe'; sha256 = $AgentService.ExecutableSha256 }
+                    $files += [pscustomobject]@{ relativePath = 'agent\prebuilt\openpathd.prebuilt.json'; sha256 = $AgentService.MetadataSha256 }
+                }
+                return [pscustomobject]@{ files = $files }
+            }
+
+            function New-TestPayloadRoot {
+                param([string]$Label)
+                $root = New-TestRoot -Label $Label
+                '{"schemaVersion":1,"payloads":[]}' | Set-Content -LiteralPath (Join-Path $root 'payload-manifest.json') -Encoding UTF8
+                return $root
+            }
+
+            function Get-TestPayload {
+                param([string]$Root)
+                return (Get-Content -LiteralPath (Join-Path $Root 'payload-manifest.json') -Raw | ConvertFrom-Json)
+            }
+        }
+
+        It 'Refreshes openpathd when the update carries only that binary' {
+            $root = New-TestPayloadRoot -Label 'service-only'
+            $service = Write-TestAgentService -Root $root
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestBinaryJournal -AgentService $service)
+
+            $result.Updated | Should -BeTrue
+            $result.Reason | Should -Be 'agent-service-anchor-refreshed'
+            $result.AgentService.Updated | Should -BeTrue
+            $result.NativeHost.Updated | Should -BeFalse
+            $result.NativeHost.Reason | Should -Be 'native-host-prebuilt-not-updated'
+            $payload = Get-TestPayload -Root $root
+            $payload.agentServicePrebuilt | Should -BeTrue
+            $payload.agentServicePrebuiltSourceSha256 | Should -Be $service.SourceSha256
+            $payload.agentServicePrebuiltExecutableSha256 | Should -Be $service.ExecutableSha256
+            $payload.agentServicePrebuiltVersion | Should -Be '4.2.1'
+            $payload.PSObject.Properties['nativeHostPrebuilt'] | Should -BeNullOrEmpty
+            @($payload.payloads | Where-Object { $_.path -eq 'agent/prebuilt/openpathd.exe' }).sha256 | Should -Be $service.ExecutableSha256
+            @($payload.payloads | Where-Object { $_.path -eq 'agent/prebuilt/openpathd.prebuilt.json' }).sha256 | Should -Be $service.MetadataSha256
+            @($payload.payloads).Count | Should -Be 2
+        }
+
+        It 'Reports the native host alone when the update carries only that binary' {
+            $root = New-TestPayloadRoot -Label 'host-only'
+            $nativeHost = Write-TestPrebuilt -Root $root
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestBinaryJournal -NativeHost $nativeHost)
+
+            $result.Reason | Should -Be 'native-host-anchor-refreshed'
+            $result.NativeHost.Updated | Should -BeTrue
+            $result.AgentService.Updated | Should -BeFalse
+            $result.AgentService.Reason | Should -Be 'agent-service-prebuilt-not-updated'
+            (Get-TestPayload -Root $root).PSObject.Properties['agentServicePrebuilt'] | Should -BeNullOrEmpty
+        }
+
+        It 'Refreshes both binaries in one manifest' {
+            $root = New-TestPayloadRoot -Label 'both'
+            $nativeHost = Write-TestPrebuilt -Root $root
+            $service = Write-TestAgentService -Root $root
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestBinaryJournal -NativeHost $nativeHost -AgentService $service)
+
+            $result.Reason | Should -Be 'native-host-anchor-refreshed'
+            $result.NativeHost.Updated | Should -BeTrue
+            $result.AgentService.Updated | Should -BeTrue
+            $payload = Get-TestPayload -Root $root
+            $payload.nativeHostPrebuiltExecutableSha256 | Should -Be $nativeHost.ExecutableSha256
+            $payload.agentServicePrebuiltExecutableSha256 | Should -Be $service.ExecutableSha256
+            @($payload.payloads).Count | Should -Be 4
+        }
+
+        It 'Refreshes the other binary when <Broken> is broken' -TestCases @(
+            @{ Broken = 'openpathd'; Refreshed = 'NativeHost'; Failed = 'AgentService'; Reason = 'agent-service-installed-hash-mismatch' }
+            @{ Broken = 'the native host'; Refreshed = 'AgentService'; Failed = 'NativeHost'; Reason = 'native-host-installed-hash-mismatch' }
+        ) {
+            $root = New-TestPayloadRoot -Label 'one-broken'
+            $nativeHost = Write-TestPrebuilt -Root $root
+            $service = Write-TestAgentService -Root $root
+            $journal = New-TestBinaryJournal -NativeHost $nativeHost -AgentService $service
+            $target = if ($Failed -eq 'AgentService') { $service.ExecutablePath } else { $nativeHost.ExecutablePath }
+            [IO.File]::WriteAllText($target, 'MZ-altered')
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal $journal
+
+            $result.Updated | Should -BeTrue
+            $result.$Refreshed.Updated | Should -BeTrue
+            $result.$Failed.Updated | Should -BeFalse
+            $result.$Failed.Reason | Should -Be $Reason
+            @((Get-TestPayload -Root $root).payloads).Count | Should -Be 2
+        }
+
+        It 'Rejects openpathd metadata that does not describe the installed executable' {
+            $root = New-TestPayloadRoot -Label 'service-metadata'
+            $service = Write-TestAgentService -Root $root -SourceSha 'not-a-hash'
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal (New-TestBinaryJournal -AgentService $service)
+
+            $result.Updated | Should -BeFalse
+            $result.AgentService.Reason | Should -Be 'agent-service-metadata-invalid'
+            @((Get-TestPayload -Root $root).payloads).Count | Should -Be 0
+        }
+
+        It 'Reports an absent payload manifest for both binaries' {
+            $root = New-TestRoot -Label 'online'
+
+            $result = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $root -Journal ([pscustomobject]@{ files = @() })
+
+            $result.Reason | Should -Be 'payload-manifest-absent'
+            $result.NativeHost.Reason | Should -Be 'payload-manifest-absent'
+            $result.AgentService.Reason | Should -Be 'payload-manifest-absent'
+        }
+    }
 }

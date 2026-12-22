@@ -27,6 +27,10 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\Common.Integrity.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Network.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Update.ps1",
+        # openpathd runs as a service, and these scripts decide which binary it is.
+        "$script:OpenPathRoot\bin\openpathd.exe",
+        "$script:OpenPathRoot\lib\internal\AgentService.Build.ps1",
+        "$script:OpenPathRoot\lib\internal\DNS.AgentService.ps1",
         "$script:OpenPathRoot\lib\internal\AgentUpdate.Transaction.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointLocks.ps1",
         "$script:OpenPathRoot\lib\internal\AgentReleaseSignature.ps1",
@@ -235,11 +239,20 @@ function Update-OpenPathIntegrityEntry {
         entry for Path is refreshed so tampering with any other file is not
         hidden. Returns $false (never throws) when the baseline does not track
         the path or on error.
+    .PARAMETER ExpectedSha256
+        The hash an anchor vouches for. Nothing changes unless the file has it,
+        and a critical file that the baseline does not track yet is added. An
+        empty value never matches.
     #>
     param(
         [Parameter(Mandatory = $true)]
-        [string]$Path
+        [string]$Path,
+
+        [AllowEmptyString()]
+        [string]$ExpectedSha256 = ''
     )
+
+    $verify = $PSBoundParameters.ContainsKey('ExpectedSha256')
 
     $integrityLock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
     if (-not $integrityLock.Acquired) {
@@ -256,8 +269,16 @@ function Update-OpenPathIntegrityEntry {
         $baseline = Get-Content -LiteralPath $script:IntegrityBaselinePath -Raw | ConvertFrom-Json
         $entries = @($baseline.entries)
         $entry = $entries | Where-Object { [string]$_.path -ieq $Path } | Select-Object -First 1
-        if (-not $entry) {
-            return $false
+        $isNewEntry = -not $entry
+        if ($isNewEntry) {
+            if (-not $verify -or -not $baseline.PSObject.Properties['entries']) {
+                return $false
+            }
+            $criticalPath = Get-OpenPathCriticalFiles | Where-Object { [string]$_ -ieq $Path } | Select-Object -First 1
+            if (-not $criticalPath) {
+                return $false
+            }
+            $entry = [PSCustomObject]@{ path = [string]$criticalPath; hash = '' }
         }
 
         $backupPath = Join-Path $script:IntegrityBackupPath (Get-OpenPathRelativePath -Path ([string]$entry.path))
@@ -267,7 +288,12 @@ function Update-OpenPathIntegrityEntry {
         }
         $tempPath = "$backupPath.openpath-update-integrity-$([guid]::NewGuid().ToString('N')).tmp"
         try {
-            Copy-OpenPathAgentUpdateFileDurable -SourcePath $Path -DestinationPath $tempPath | Out-Null
+            # The recorded hash is that of the bytes in the backup, so the source is read once.
+            $copiedHash = Copy-OpenPathAgentUpdateFileDurable -SourcePath $Path -DestinationPath $tempPath
+            if ($verify -and -not [string]::Equals($copiedHash, $ExpectedSha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-OpenPathLog "Integrity entry not refreshed for ${Path}: unexpected hash" -Level WARN
+                return $false
+            }
             Move-OpenPathAgentUpdateFileIntoPlace -TempPath $tempPath -DestinationPath $backupPath
         }
         finally {
@@ -276,7 +302,11 @@ function Update-OpenPathIntegrityEntry {
             }
         }
 
-        $entry.hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+        $entry.hash = $copiedHash.ToUpperInvariant()
+        if ($isNewEntry) {
+            $baseline.entries = @($entries) + $entry
+            $baseline | Add-Member -NotePropertyName entryCount -NotePropertyValue $baseline.entries.Count -Force
+        }
         Write-OpenPathAtomicJsonFile -Path $script:IntegrityBaselinePath -Data $baseline -Depth 10
         Write-OpenPathLog "Integrity entry refreshed for $Path"
         return $true
@@ -287,6 +317,43 @@ function Update-OpenPathIntegrityEntry {
     }
     finally {
         Exit-OpenPathEndpointLock -Handle $integrityLock
+    }
+}
+
+function Move-OpenPathIntegrityExecutableIntoPlace {
+    <#
+    .SYNOPSIS
+        Puts a restored executable in place without overwriting a running image
+    .DESCRIPTION
+        The service binary and the native host are normally running. Windows lets a
+        running image be renamed but not overwritten or deleted, so the old file is
+        renamed aside and deleted when its process allows it.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$TempPath,
+        [Parameter(Mandatory = $true)][string]$DestinationPath
+    )
+
+    # Leftovers of earlier swaps whose process has exited.
+    Get-ChildItem -Path "$DestinationPath.*.old" -File -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+
+    $retiredPath = ''
+    if ([System.IO.File]::Exists($DestinationPath)) {
+        $retiredPath = "$DestinationPath.$([guid]::NewGuid().ToString('N')).old"
+        Move-OpenPathAgentUpdateFileDurable -SourcePath $DestinationPath -DestinationPath $retiredPath
+    }
+    try {
+        Move-OpenPathAgentUpdateFileDurable -SourcePath $TempPath -DestinationPath $DestinationPath
+    }
+    catch {
+        if ($retiredPath) {
+            Move-OpenPathAgentUpdateFileDurable -SourcePath $retiredPath -DestinationPath $DestinationPath
+        }
+        throw
+    }
+    if ($retiredPath) {
+        Remove-Item -LiteralPath $retiredPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -438,7 +505,12 @@ function Restore-OpenPathIntegrity {
                 $pendingFiles += $path
                 continue
             }
-            Move-OpenPathAgentUpdateFileIntoPlace -TempPath $tempPath -DestinationPath $path
+            if ([System.IO.Path]::GetExtension($path) -ieq '.exe') {
+                Move-OpenPathIntegrityExecutableIntoPlace -TempPath $tempPath -DestinationPath $path
+            }
+            else {
+                Move-OpenPathAgentUpdateFileIntoPlace -TempPath $tempPath -DestinationPath $path
+            }
             $restoredFiles += $path
         }
         catch {

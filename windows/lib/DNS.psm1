@@ -18,6 +18,7 @@ $script:InternalModulePath = Join-Path $PSScriptRoot 'internal'
 # service core it wraps).
 . (Join-Path $script:InternalModulePath 'DNS.Acrylic.Restart.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.AgentService.ps1')
+. (Join-Path $script:InternalModulePath 'AgentService.Build.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.Diagnostics.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.ProxyHealth.ps1')
 . (Join-Path $script:InternalModulePath 'DNS.ControlPlaneValve.ps1')
@@ -83,6 +84,8 @@ Export-ModuleMember -Function @(
     'Get-AcrylicService',
     'Read-OpenPathRuntimeDependencyOverlay',
     'Get-OpenPathDnsEngineState',
+    'Get-OpenPathAgentServiceCandidate',
+    'Get-OpenPathAgentServiceScriptAnchor',
     'Get-OpenPathAgentServiceState',
     'Send-OpenPathAgentServiceReload',
     'Wait-OpenPathAgentServicePolicy',

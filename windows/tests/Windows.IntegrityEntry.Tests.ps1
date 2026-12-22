@@ -461,3 +461,176 @@ Describe "Integrity baseline writers take the agent update lock" {
         }
     }
 }
+
+Describe "Integrity entries verified against an expected hash" {
+    BeforeAll {
+        $modulePath = Join-Path (Join-Path $PSScriptRoot "..") "lib"
+        Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
+    }
+
+    BeforeEach {
+        $script:Root = Join-Path $TestDrive ('integrity-expected-' + [guid]::NewGuid().ToString('N'))
+        $script:BaselinePath = Join-Path $script:Root 'data/integrity-baseline.json'
+        $script:BackupPath = Join-Path $script:Root 'data/integrity-backup'
+        $script:Tracked = Join-Path $script:Root 'lib/tracked.ps1'
+        $script:Critical = Join-Path $script:Root 'bin/openpathd.exe'
+        $script:Other = Join-Path $script:Root 'bin/other.exe'
+        New-Item -ItemType Directory -Path (Join-Path $script:Root 'data/integrity-backup/lib'), (Join-Path $script:Root 'lib'), (Join-Path $script:Root 'bin') -Force | Out-Null
+        foreach ($file in $script:Tracked, $script:Critical, $script:Other) {
+            Set-Content -LiteralPath $file -Value "new $(Split-Path $file -Leaf)" -Encoding ASCII
+        }
+        Set-Content -LiteralPath (Join-Path $script:BackupPath 'lib/tracked.ps1') -Value 'old' -Encoding ASCII
+        [PSCustomObject]@{
+            generatedAt = '2026-01-01T00:00:00Z'
+            entryCount  = 1
+            entries     = @([PSCustomObject]@{ path = $script:Tracked; hash = ('A' * 64) })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:BaselinePath -Encoding UTF8
+        InModuleScope Common -Parameters @{ r = $script:Root; bl = $script:BaselinePath; bk = $script:BackupPath } {
+            $script:OpenPathRoot = $r
+            $script:IntegrityBaselinePath = $bl
+            $script:IntegrityBackupPath = $bk
+        }
+        # The real list uses Windows separators, which .NET cannot open elsewhere.
+        $criticalList = @($script:Tracked, $script:Critical)
+        Mock -ModuleName Common Get-OpenPathCriticalFiles { $criticalList }.GetNewClosure()
+        Mock -ModuleName Common Write-OpenPathLog { }
+    }
+
+    It "Changes nothing when the file does not have the expected hash (<Case>)" -ForEach @(
+        @{ Case = 'another hash'; Expected = ('f' * 64); Target = 'Tracked' }
+        @{ Case = 'an empty hash'; Expected = ''; Target = 'Tracked' }
+        @{ Case = 'an untracked critical file'; Expected = ('f' * 64); Target = 'Critical' }
+    ) {
+        $path = Get-Variable -Name $Target -Scope Script -ValueOnly
+        $before = Get-Content -LiteralPath $script:BaselinePath -Raw
+
+        Update-OpenPathIntegrityEntry -Path $path -ExpectedSha256 $Expected | Should -BeFalse
+
+        Get-Content -LiteralPath $script:BaselinePath -Raw | Should -BeExactly $before
+        (Get-Content -LiteralPath (Join-Path $script:BackupPath 'lib/tracked.ps1') -Raw).Trim() | Should -Be 'old'
+        @(Get-ChildItem -LiteralPath $script:BackupPath -Recurse -File).Count | Should -Be 1
+    }
+
+    It "Refreshes a tracked file that has the expected hash" {
+        $expected = (Get-FileHash -LiteralPath $script:Tracked -Algorithm SHA256).Hash.ToLowerInvariant()
+
+        Update-OpenPathIntegrityEntry -Path $script:Tracked -ExpectedSha256 $expected | Should -BeTrue
+
+        $baseline = Get-Content -LiteralPath $script:BaselinePath -Raw | ConvertFrom-Json
+        @($baseline.entries).Count | Should -Be 1
+        $baseline.entries[0].hash | Should -Be $expected
+        (Get-Content -LiteralPath (Join-Path $script:BackupPath 'lib/tracked.ps1') -Raw).Trim() | Should -Be 'new tracked.ps1'
+    }
+
+    It "Starts tracking a critical file that has the expected hash" {
+        $expected = (Get-FileHash -LiteralPath $script:Critical -Algorithm SHA256).Hash
+
+        Update-OpenPathIntegrityEntry -Path $script:Critical -ExpectedSha256 $expected | Should -BeTrue
+
+        $baseline = Get-Content -LiteralPath $script:BaselinePath -Raw | ConvertFrom-Json
+        $baseline.entryCount | Should -Be 2
+        @($baseline.entries).Count | Should -Be 2
+        @($baseline.entries | Where-Object { $_.path -eq $script:Critical }).hash | Should -Be $expected
+        $baseline.entries[0].hash | Should -Be ('A' * 64)
+        (Get-Content -LiteralPath (Join-Path $script:BackupPath 'bin/openpathd.exe') -Raw).Trim() | Should -Be 'new openpathd.exe'
+    }
+
+    It "Refuses to start tracking a file outside the critical list" {
+        $before = Get-Content -LiteralPath $script:BaselinePath -Raw
+        $expected = (Get-FileHash -LiteralPath $script:Other -Algorithm SHA256).Hash
+
+        Update-OpenPathIntegrityEntry -Path $script:Other -ExpectedSha256 $expected | Should -BeFalse
+
+        Get-Content -LiteralPath $script:BaselinePath -Raw | Should -BeExactly $before
+        Test-Path -LiteralPath (Join-Path $script:BackupPath 'bin/other.exe') | Should -BeFalse
+    }
+
+    It "Does not start tracking a file without an expected hash" {
+        Update-OpenPathIntegrityEntry -Path $script:Critical | Should -BeFalse
+    }
+
+    It "Records the hash of the bytes written to the backup" {
+        # The source changes right after it is copied.
+        Mock -ModuleName Common Copy-OpenPathAgentUpdateFileDurable {
+            Set-Content -LiteralPath $DestinationPath -Value 'copied' -Encoding ASCII
+            return (Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+
+        Update-OpenPathIntegrityEntry -Path $script:Tracked | Should -BeTrue
+
+        $baseline = Get-Content -LiteralPath $script:BaselinePath -Raw | ConvertFrom-Json
+        $baseline.entries[0].hash | Should -Be (Get-FileHash -LiteralPath (Join-Path $script:BackupPath 'lib/tracked.ps1') -Algorithm SHA256).Hash
+    }
+}
+
+Describe "Integrity coverage and restore of the openpathd service" {
+    BeforeAll {
+        $modulePath = Join-Path (Join-Path $PSScriptRoot "..") "lib"
+        Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
+    }
+
+    BeforeEach {
+        $script:Root = Join-Path $TestDrive ('integrity-service-' + [guid]::NewGuid().ToString('N'))
+        $script:BaselinePath = Join-Path $script:Root 'data/integrity-baseline.json'
+        $script:BackupPath = Join-Path $script:Root 'data/integrity-backup'
+        $script:Exe = Join-Path $script:Root 'bin/openpathd.exe'
+        $script:BackupExe = Join-Path $script:BackupPath 'bin/openpathd.exe'
+        New-Item -ItemType Directory -Path (Split-Path $script:Exe -Parent), (Split-Path $script:BackupExe -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $script:Exe -Value 'tampered' -Encoding ASCII
+        Set-Content -LiteralPath $script:BackupExe -Value 'good' -Encoding ASCII
+        [PSCustomObject]@{
+            generatedAt = '2026-01-01T00:00:00Z'
+            entryCount  = 1
+            entries     = @([PSCustomObject]@{ path = $script:Exe; hash = (Get-FileHash -LiteralPath $script:BackupExe -Algorithm SHA256).Hash })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:BaselinePath -Encoding UTF8
+        InModuleScope Common -Parameters @{ r = $script:Root; bl = $script:BaselinePath; bk = $script:BackupPath } {
+            $script:OpenPathRoot = $r
+            $script:IntegrityBaselinePath = $bl
+            $script:IntegrityBackupPath = $bk
+        }
+        Mock -ModuleName Common Write-OpenPathLog { }
+        # Windows refuses to overwrite or delete the image of a running service.
+        Mock -ModuleName Common Invoke-OpenPathAgentUpdateFileReplace { throw [System.UnauthorizedAccessException]::new('in use') }
+    }
+
+    It "Covers the service binary and its scripts" {
+        foreach ($relative in 'bin/openpathd.exe', 'lib/internal/AgentService.Build.ps1', 'lib/internal/DNS.AgentService.ps1') {
+            $path = Join-Path $script:Root $relative
+            New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
+            Set-Content -LiteralPath $path -Value 'content' -Encoding ASCII
+        }
+
+        $files = InModuleScope Common { @(Get-OpenPathCriticalFiles) }
+
+        $names = @($files | ForEach-Object { (([string]$_ -split '[\\/]')[-1]) })
+        $names | Should -Contain 'openpathd.exe'
+        $names | Should -Contain 'AgentService.Build.ps1'
+        $names | Should -Contain 'DNS.AgentService.ps1'
+    }
+
+    It "Restores a <State> service binary without overwriting the running image" -ForEach @(
+        @{ State = 'tampered' }
+        @{ State = 'missing' }
+    ) {
+        if ($State -eq 'missing') { Remove-Item -LiteralPath $script:Exe -Force }
+        $result = InModuleScope Common { Restore-OpenPathIntegrity }
+
+        $result.RestoredFiles | Should -Contain $script:Exe
+        @($result.PendingFiles).Count | Should -Be 0
+        (Get-Content -LiteralPath $script:Exe -Raw).Trim() | Should -Be 'good'
+        @(Get-ChildItem -LiteralPath (Split-Path $script:Exe -Parent)).Name | Should -Be 'openpathd.exe'
+    }
+
+    It "Puts the old binary back when the restored one cannot take its place" {
+        Mock -ModuleName Common Move-OpenPathAgentUpdateFileDurable {
+            if ($SourcePath -like '*.tmp') { throw [System.IO.IOException]::new('disk full') }
+            [System.IO.File]::Move($SourcePath, $DestinationPath)
+        }
+
+        $result = InModuleScope Common { Restore-OpenPathIntegrity }
+
+        $result.PendingFiles | Should -Contain $script:Exe
+        (Get-Content -LiteralPath $script:Exe -Raw).Trim() | Should -Be 'tampered'
+        @(Get-ChildItem -LiteralPath (Split-Path $script:Exe -Parent)).Name | Should -Be 'openpathd.exe'
+    }
+}

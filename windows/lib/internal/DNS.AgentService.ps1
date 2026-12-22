@@ -50,14 +50,12 @@ function Read-OpenPathAgentServiceFile {
     }
 }
 
-function Read-OpenPathAgentServiceJson {
-    # the JSON object in a data file, or $null; as strict as the service: UTF-8, optional BOM, object root
-    param([Parameter(Mandatory = $true)][string]$Path)
+function ConvertFrom-OpenPathAgentServiceJson {
+    # the JSON object in a file's bytes, or $null; as strict as the service: UTF-8, optional BOM, object root
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][byte[]]$Bytes)
 
     try {
-        $bytes = Read-OpenPathAgentServiceFile -Path $Path
-        if ($null -eq $bytes) { return $null }
-        $text = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+        $text = [System.Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
         if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
         # ConvertFrom-Json would unwrap a one-element array into its object.
         if (-not $text.TrimStart([char[]]" `t`r`n").StartsWith('{')) { return $null }
@@ -65,6 +63,33 @@ function Read-OpenPathAgentServiceJson {
     }
     catch {
         return $null
+    }
+}
+
+function Read-OpenPathAgentServiceJson {
+    # the JSON object in a data file, or $null
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    try {
+        $bytes = Read-OpenPathAgentServiceFile -Path $Path
+    }
+    catch {
+        return $null
+    }
+    if ($null -eq $bytes) { return $null }
+    return (ConvertFrom-OpenPathAgentServiceJson -Bytes $bytes)
+}
+
+function Get-OpenPathAgentServiceBytesHash {
+    # lowercase SHA-256 of bytes already read
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][byte[]]$Bytes)
+
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha256.ComputeHash($Bytes)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha256.Dispose()
     }
 }
 
@@ -197,30 +222,22 @@ function Get-OpenPathAgentServicePolicyCheck {
     $rejected = @($state.rejectedInputs)
     $rejectedNames = @()
     $staleNames = @()
-    $sha256 = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        foreach ($name in $InputName) {
-            if ($rejected -contains $name) {
-                $rejectedNames += $name
-                continue
-            }
-            $diskHash = ''
-            try {
-                $bytes = Read-OpenPathAgentServiceFile -Path (Get-OpenPathAgentServiceDataPath -Name $name -OpenPathRoot $OpenPathRoot)
-                if ($null -ne $bytes) {
-                    $diskHash = [BitConverter]::ToString($sha256.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
-                }
-            }
-            catch {
-                $diskHash = 'unreadable'
-            }
-            $property = if ($applied) { $applied.PSObject.Properties[$name] } else { $null }
-            $appliedHash = if ($property) { [string]$property.Value } else { '' }
-            if (-not $applied -or $diskHash -ne $appliedHash) { $staleNames += $name }
+    foreach ($name in $InputName) {
+        if ($rejected -contains $name) {
+            $rejectedNames += $name
+            continue
         }
-    }
-    finally {
-        $sha256.Dispose()
+        $diskHash = ''
+        try {
+            $bytes = Read-OpenPathAgentServiceFile -Path (Get-OpenPathAgentServiceDataPath -Name $name -OpenPathRoot $OpenPathRoot)
+            if ($null -ne $bytes) { $diskHash = Get-OpenPathAgentServiceBytesHash -Bytes $bytes }
+        }
+        catch {
+            $diskHash = 'unreadable'
+        }
+        $property = if ($applied) { $applied.PSObject.Properties[$name] } else { $null }
+        $appliedHash = if ($property) { [string]$property.Value } else { '' }
+        if (-not $applied -or $diskHash -ne $appliedHash) { $staleNames += $name }
     }
 
     $overlayPending = [long]$state.appliedOverlayGeneration -lt $OverlayGeneration

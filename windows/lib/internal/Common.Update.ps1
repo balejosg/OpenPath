@@ -1094,37 +1094,31 @@ function Test-OpenPathAgentUpdateJournalTargetHashes {
     }
 }
 
-function Update-OpenPathNativeHostPayloadAnchor {
+function Get-OpenPathPrebuiltAnchorRefresh {
     <#
     .SYNOPSIS
-        Refreshes the offline native-host anchor from a committed self-update.
+        Verifies one staged Rust executable of a committed update for the payload anchor
     .DESCRIPTION
-        Offline installs stage payload-manifest.json as the trust anchor for
-        native-host\prebuilt\*. Agent self-updates replace those files with the
-        signed manifest's file set but never refreshed the anchor, so a newer
-        prebuilt was rejected forever by the offline install's old manifest.
-        This uses only hashes the self-update verified into the committed
-        journal, re-checks the installed files, and updates the prebuilt entry
-        and header fields. Online installs without payload-manifest.json keep
-        anchoring on the prebuilt metadata.
+        Returns an empty Reason with the entry hashes and header values to write, or
+        the reason why this binary's anchor cannot be refreshed.
     #>
     param(
-        [string]$OpenPathRoot = $script:OpenPathRoot,
-        [Parameter(Mandatory = $true)][object]$Journal
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [AllowNull()][object]$Journal,
+        [Parameter(Mandatory = $true)][string]$ReasonPrefix,
+        [Parameter(Mandatory = $true)][string]$HeaderPrefix,
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [Parameter(Mandatory = $true)][string]$BaseName
     )
 
-    $result = [ordered]@{
-        Updated = $false
-        Reason  = ''
+    $plan = [ordered]@{
+        Reason = ''
+        Hashes = [ordered]@{}
+        Header = [ordered]@{}
     }
-    $payloadManifestPath = Join-Path $OpenPathRoot 'payload-manifest.json'
-    if (-not (Test-Path -LiteralPath $payloadManifestPath -PathType Leaf)) {
-        $result.Reason = 'payload-manifest-absent'
-        return [pscustomobject]$result
-    }
+    $executableRelative = "$Directory/$BaseName.exe"
+    $metadataRelative = "$Directory/$BaseName.prebuilt.json"
 
-    $prebuiltExeRelative = 'native-host/prebuilt/OpenPath-NativeHost.exe'
-    $metadataRelative = 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json'
     $verifiedHashes = @{}
     $journalFiles = $null
     if ($Journal -and $Journal.PSObject.Properties['files']) {
@@ -1132,113 +1126,181 @@ function Update-OpenPathNativeHostPayloadAnchor {
     }
     foreach ($entry in @($journalFiles)) {
         if ($null -eq $entry) { continue }
-        $relativePath = (([string]$entry.relativePath) -replace '\\', '/').ToLowerInvariant()
-        if ($relativePath -ne $prebuiltExeRelative -and $relativePath -ne $metadataRelative) { continue }
+        $relativePath = ([string]$entry.relativePath) -replace '\\', '/'
+        if ($relativePath -ne $executableRelative -and $relativePath -ne $metadataRelative) { continue }
         $hash = ([string]$entry.sha256).Trim().ToLowerInvariant()
         if ($hash -notmatch '^[0-9a-f]{64}$') {
-            $result.Reason = 'native-host-journal-hash-invalid'
-            return [pscustomobject]$result
+            $plan.Reason = "$ReasonPrefix-journal-hash-invalid"
+            return [pscustomobject]$plan
         }
         $verifiedHashes[$relativePath] = $hash
     }
-    if (-not $verifiedHashes.ContainsKey($prebuiltExeRelative) -or
+    if (-not $verifiedHashes.ContainsKey($executableRelative) -or
         -not $verifiedHashes.ContainsKey($metadataRelative)) {
-        $result.Reason = 'native-host-prebuilt-not-updated'
-        return [pscustomobject]$result
+        $plan.Reason = "$ReasonPrefix-prebuilt-not-updated"
+        return [pscustomobject]$plan
     }
 
-    $prebuiltRoot = Join-Path $OpenPathRoot 'native-host\prebuilt'
-    $executablePath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.exe'
-    $metadataPath = Join-Path $prebuiltRoot 'OpenPath-NativeHost.prebuilt.json'
-    $installedHashes = @{}
-    foreach ($item in @(
-            @{ Relative = $prebuiltExeRelative; Path = $executablePath },
-            @{ Relative = $metadataRelative; Path = $metadataPath }
-        )) {
-        if (-not (Test-Path -LiteralPath $item.Path -PathType Leaf)) {
-            $result.Reason = 'native-host-installed-hash-mismatch'
-            return [pscustomobject]$result
-        }
-        try {
-            $actualHash = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-        }
-        catch {
-            $result.Reason = 'native-host-installed-hash-mismatch'
-            return [pscustomobject]$result
-        }
-        if ($actualHash -ne $verifiedHashes[$item.Relative]) {
-            $result.Reason = 'native-host-installed-hash-mismatch'
-            return [pscustomobject]$result
-        }
-        $installedHashes[$item.Relative] = $actualHash
+    # The metadata is read once: the bytes that are hashed are the bytes parsed.
+    $executableHash = ''
+    $metadataBytes = $null
+    $metadataHash = ''
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $executableHash = Get-OpenPathAgentUpdateFileHash -Path (Join-Path $OpenPathRoot $executableRelative)
+        $metadataBytes = [System.IO.File]::ReadAllBytes((Join-Path $OpenPathRoot $metadataRelative))
+        $metadataHash = [BitConverter]::ToString($sha256.ComputeHash($metadataBytes)).Replace('-', '').ToLowerInvariant()
+    }
+    catch {
+        $plan.Reason = "$ReasonPrefix-installed-hash-mismatch"
+        return [pscustomobject]$plan
+    }
+    finally {
+        $sha256.Dispose()
+    }
+    if ($executableHash -ne $verifiedHashes[$executableRelative] -or
+        $metadataHash -ne $verifiedHashes[$metadataRelative]) {
+        $plan.Reason = "$ReasonPrefix-installed-hash-mismatch"
+        return [pscustomobject]$plan
     }
 
     $metadata = $null
     try {
-        $metadata = Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $reader = [System.IO.StreamReader]::new([System.IO.MemoryStream]::new($metadataBytes))
+        $metadata = $reader.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
-        $result.Reason = 'native-host-metadata-unreadable'
-        return [pscustomobject]$result
+        $plan.Reason = "$ReasonPrefix-metadata-unreadable"
+        return [pscustomobject]$plan
     }
     $schemaVersion = $null
     if ($metadata -and $metadata.PSObject.Properties['schemaVersion']) { $schemaVersion = $metadata.schemaVersion }
     if ($null -eq $schemaVersion -or [int]$schemaVersion -ne 1) {
-        $result.Reason = 'native-host-metadata-schema-invalid'
-        return [pscustomobject]$result
+        $plan.Reason = "$ReasonPrefix-metadata-schema-invalid"
+        return [pscustomobject]$plan
     }
     $metadataSource = if ($metadata.PSObject.Properties['sourceSha256']) { ([string]$metadata.sourceSha256).Trim().ToLowerInvariant() } else { '' }
     $metadataExecutable = if ($metadata.PSObject.Properties['executableSha256']) { ([string]$metadata.executableSha256).Trim().ToLowerInvariant() } else { '' }
-    if ($metadataSource -notmatch '^[0-9a-f]{64}$' -or
-        $metadataExecutable -ne $installedHashes[$prebuiltExeRelative]) {
-        $result.Reason = 'native-host-metadata-invalid'
-        return [pscustomobject]$result
+    if ($metadataSource -notmatch '^[0-9a-f]{64}$' -or $metadataExecutable -ne $executableHash) {
+        $plan.Reason = "$ReasonPrefix-metadata-invalid"
+        return [pscustomobject]$plan
     }
-    $metadataVersion = if ($metadata.PSObject.Properties['version'] -and $null -ne $metadata.version) { [string]$metadata.version } else { '' }
+
+    $plan.Hashes[$executableRelative] = $executableHash
+    $plan.Hashes[$metadataRelative] = $metadataHash
+    $plan.Header[$HeaderPrefix] = $true
+    $plan.Header["${HeaderPrefix}SourceSha256"] = $metadataSource
+    $plan.Header["${HeaderPrefix}ExecutableSha256"] = $metadataExecutable
+    if ($metadata.PSObject.Properties['version'] -and [string]$metadata.version) {
+        $plan.Header["${HeaderPrefix}Version"] = [string]$metadata.version
+    }
+    return [pscustomobject]$plan
+}
+
+function Update-OpenPathNativeHostPayloadAnchor {
+    <#
+    .SYNOPSIS
+        Refreshes the offline anchor of the prebuilt executables from a committed self-update.
+    .DESCRIPTION
+        Offline installs stage payload-manifest.json as the trust anchor for
+        native-host\prebuilt\* and agent\prebuilt\*. Agent self-updates replace those
+        files with the signed manifest's file set but never refreshed the anchor, so a
+        newer prebuilt was rejected forever by the offline install's old manifest.
+        This uses only hashes the self-update verified into the committed journal,
+        re-checks the installed files, and updates the prebuilt entries and header
+        fields. Each binary is handled on its own. Online installs without
+        payload-manifest.json keep anchoring on the prebuilt metadata.
+    .OUTPUTS
+        NativeHost and AgentService hold each outcome. Updated is true when either
+        was refreshed; Reason is the native host's unless only openpathd was updated.
+    #>
+    param(
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+        [Parameter(Mandatory = $true)][object]$Journal
+    )
+
+    $binaries = @(
+        @{ Key = 'NativeHost'; ReasonPrefix = 'native-host'; HeaderPrefix = 'nativeHostPrebuilt'; Directory = 'native-host/prebuilt'; BaseName = 'OpenPath-NativeHost' },
+        @{ Key = 'AgentService'; ReasonPrefix = 'agent-service'; HeaderPrefix = 'agentServicePrebuilt'; Directory = 'agent/prebuilt'; BaseName = 'openpathd' }
+    )
+    $outcomes = @{}
+    foreach ($binary in $binaries) {
+        $outcomes[$binary.Key] = [pscustomobject]@{ Updated = $false; Reason = '' }
+    }
+    $newResult = {
+        $reason = $outcomes.NativeHost.Reason
+        if ($reason -eq 'native-host-prebuilt-not-updated' -and
+            $outcomes.AgentService.Reason -ne 'agent-service-prebuilt-not-updated') {
+            $reason = $outcomes.AgentService.Reason
+        }
+        return [pscustomobject][ordered]@{
+            Updated      = ($outcomes.NativeHost.Updated -or $outcomes.AgentService.Updated)
+            Reason       = $reason
+            NativeHost   = $outcomes.NativeHost
+            AgentService = $outcomes.AgentService
+        }
+    }
+
+    $payloadManifestPath = Join-Path $OpenPathRoot 'payload-manifest.json'
+    if (-not (Test-Path -LiteralPath $payloadManifestPath -PathType Leaf)) {
+        foreach ($binary in $binaries) { $outcomes[$binary.Key].Reason = 'payload-manifest-absent' }
+        return (& $newResult)
+    }
+
+    $ready = @()
+    $hashes = @{}
+    $headerValues = [ordered]@{}
+    foreach ($binary in $binaries) {
+        try {
+            $plan = Get-OpenPathPrebuiltAnchorRefresh -OpenPathRoot $OpenPathRoot -Journal $Journal `
+                -ReasonPrefix $binary.ReasonPrefix -HeaderPrefix $binary.HeaderPrefix `
+                -Directory $binary.Directory -BaseName $binary.BaseName
+        }
+        catch {
+            $outcomes[$binary.Key].Reason = "$($binary.ReasonPrefix)-anchor-failed: $($_.Exception.Message)"
+            continue
+        }
+        $outcomes[$binary.Key].Reason = $plan.Reason
+        if ($plan.Reason) { continue }
+        $ready += $binary
+        foreach ($name in $plan.Hashes.Keys) { $hashes[$name] = $plan.Hashes[$name] }
+        foreach ($name in $plan.Header.Keys) { $headerValues[$name] = $plan.Header[$name] }
+    }
+    if ($ready.Count -eq 0) {
+        return (& $newResult)
+    }
 
     $payload = $null
     try {
         $payload = Get-Content -LiteralPath $payloadManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
-        $result.Reason = 'payload-manifest-unreadable'
-        return [pscustomobject]$result
+        $payload = $null
     }
     if ($null -eq $payload) {
-        $result.Reason = 'payload-manifest-unreadable'
-        return [pscustomobject]$result
+        foreach ($binary in $ready) { $outcomes[$binary.Key].Reason = 'payload-manifest-unreadable' }
+        return (& $newResult)
     }
 
     $payloadEntries = New-Object System.Collections.ArrayList
-    $updatedExecutable = $false
-    $updatedMetadata = $false
+    $present = @{}
     foreach ($item in @($payload.payloads)) {
         if ($null -ne $item -and $item.PSObject.Properties['path']) {
-            $normalized = (([string]$item.path) -replace '\\', '/').ToLowerInvariant()
-            if ($normalized -eq $prebuiltExeRelative) {
-                if ($item.PSObject.Properties['sha256']) { $item.PSObject.Properties['sha256'].Value = $installedHashes[$prebuiltExeRelative] }
-                else { $item | Add-Member -NotePropertyName sha256 -NotePropertyValue $installedHashes[$prebuiltExeRelative] }
-                $updatedExecutable = $true
-            }
-            elseif ($normalized -eq $metadataRelative) {
-                if ($item.PSObject.Properties['sha256']) { $item.PSObject.Properties['sha256'].Value = $installedHashes[$metadataRelative] }
-                else { $item | Add-Member -NotePropertyName sha256 -NotePropertyValue $installedHashes[$metadataRelative] }
-                $updatedMetadata = $true
+            $normalized = ([string]$item.path) -replace '\\', '/'
+            if ($hashes.ContainsKey($normalized)) {
+                if ($item.PSObject.Properties['sha256']) { $item.PSObject.Properties['sha256'].Value = $hashes[$normalized] }
+                else { $item | Add-Member -NotePropertyName sha256 -NotePropertyValue $hashes[$normalized] }
+                $present[$normalized] = $true
             }
         }
         [void]$payloadEntries.Add($item)
     }
-    if (-not $updatedExecutable) {
-        [void]$payloadEntries.Add([pscustomobject][ordered]@{
-                path   = $prebuiltExeRelative
-                sha256 = $installedHashes[$prebuiltExeRelative]
-            })
-    }
-    if (-not $updatedMetadata) {
-        [void]$payloadEntries.Add([pscustomobject][ordered]@{
-                path   = $metadataRelative
-                sha256 = $installedHashes[$metadataRelative]
-            })
+    foreach ($binary in $ready) {
+        foreach ($name in "$($binary.Directory)/$($binary.BaseName).exe", "$($binary.Directory)/$($binary.BaseName).prebuilt.json") {
+            if (-not $present.ContainsKey($name)) {
+                [void]$payloadEntries.Add([pscustomobject][ordered]@{ path = $name; sha256 = $hashes[$name] })
+            }
+        }
     }
     if ($payload.PSObject.Properties['payloads']) {
         $payload.PSObject.Properties['payloads'].Value = @($payloadEntries.ToArray())
@@ -1246,12 +1308,6 @@ function Update-OpenPathNativeHostPayloadAnchor {
     else {
         $payload | Add-Member -NotePropertyName payloads -NotePropertyValue @($payloadEntries.ToArray())
     }
-    $headerValues = [ordered]@{
-        nativeHostPrebuilt                 = $true
-        nativeHostPrebuiltSourceSha256     = $metadataSource
-        nativeHostPrebuiltExecutableSha256 = $metadataExecutable
-    }
-    if ($metadataVersion) { $headerValues['nativeHostPrebuiltVersion'] = $metadataVersion }
     foreach ($name in $headerValues.Keys) {
         if ($payload.PSObject.Properties[$name]) {
             $payload.PSObject.Properties[$name].Value = $headerValues[$name]
@@ -1264,12 +1320,14 @@ function Update-OpenPathNativeHostPayloadAnchor {
         Write-OpenPathAgentUpdateJsonFile -Path $payloadManifestPath -Object $payload
     }
     catch {
-        $result.Reason = "payload-manifest-write-failed: $($_.Exception.Message)"
-        return [pscustomobject]$result
+        foreach ($binary in $ready) { $outcomes[$binary.Key].Reason = "payload-manifest-write-failed: $($_.Exception.Message)" }
+        return (& $newResult)
     }
-    $result.Updated = $true
-    $result.Reason = 'native-host-anchor-refreshed'
-    return [pscustomobject]$result
+    foreach ($binary in $ready) {
+        $outcomes[$binary.Key].Updated = $true
+        $outcomes[$binary.Key].Reason = "$($binary.ReasonPrefix)-anchor-refreshed"
+    }
+    return (& $newResult)
 }
 
 function Send-OpenPathAgentUpdateFinalizationFailureReport {
@@ -1413,11 +1471,16 @@ function Complete-OpenPathAgentUpdateFinalization {
 
         $step = 'native-host-anchor'
         $anchorRefresh = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $OpenPathRoot -Journal $Journal
-        if ($anchorRefresh.Updated) {
-            Write-OpenPathLog 'Self-update: refreshed the native host payload anchor from verified update files'
-        }
-        elseif ($anchorRefresh.Reason -notin @('payload-manifest-absent', 'native-host-prebuilt-not-updated')) {
-            Write-OpenPathLog "Self-update: native host payload anchor was not refreshed: $($anchorRefresh.Reason)" -Level WARN
+        foreach ($binary in @(
+                @{ Label = 'native host'; Outcome = $anchorRefresh.NativeHost },
+                @{ Label = 'agent service'; Outcome = $anchorRefresh.AgentService }
+            )) {
+            if ($binary.Outcome.Updated) {
+                Write-OpenPathLog "Self-update: refreshed the $($binary.Label) payload anchor from verified update files"
+            }
+            elseif ($binary.Outcome.Reason -notmatch '^payload-manifest-absent$|-prebuilt-not-updated$') {
+                Write-OpenPathLog "Self-update: $($binary.Label) payload anchor was not refreshed: $($binary.Outcome.Reason)" -Level WARN
+            }
         }
 
         $step = 'config'

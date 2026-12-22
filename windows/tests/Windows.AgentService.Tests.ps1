@@ -698,3 +698,295 @@ Describe "DNS engine layer" {
         }
     }
 }
+
+Describe "openpathd binary trust" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot ".." "lib" "Common.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+
+        $script:exeRelative = 'agent/prebuilt/openpathd.exe'
+        $script:metadataRelative = 'agent/prebuilt/openpathd.prebuilt.json'
+
+        function Get-TrustFileHash {
+            param([string]$Relative)
+            return (Get-FileHash -LiteralPath (Join-Path $script:trustRoot $Relative) -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+
+        function Set-TrustFile {
+            param([string]$Relative, [AllowEmptyString()][string]$Content)
+            $path = Join-Path $script:trustRoot $Relative
+            New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
+            [System.IO.File]::WriteAllText($path, $Content)
+        }
+
+        # The staged pair as the release build writes it.
+        function Set-TrustPrebuilt {
+            param([string]$Content = 'MZ-openpathd-v1', [hashtable]$Metadata = @{})
+            Set-TrustFile -Relative $script:exeRelative -Content $Content
+            $values = [ordered]@{
+                schemaVersion    = 1
+                sourceSha256     = 'a' * 64
+                executableSha256 = Get-TrustFileHash -Relative $script:exeRelative
+                version          = '4.2.1'
+            }
+            foreach ($key in $Metadata.Keys) { $values[$key] = $Metadata[$key] }
+            Set-TrustFile -Relative $script:metadataRelative -Content ($values | ConvertTo-Json)
+        }
+
+        function Get-TrustEntries {
+            param([string[]]$Relative, [string]$Separator = '/')
+            return @(foreach ($item in $Relative) {
+                    [ordered]@{ path = $item.Replace('/', $Separator); sha256 = Get-TrustFileHash -Relative $item }
+                })
+        }
+
+        function Set-TrustPayloadManifest {
+            param([object[]]$Payloads = @(), [hashtable]$Header = @{})
+            $manifest = [ordered]@{ schemaVersion = 1 }
+            foreach ($key in $Header.Keys) { $manifest[$key] = $Header[$key] }
+            $manifest['payloads'] = @($Payloads)
+            Set-TrustFile -Relative 'payload-manifest.json' -Content ($manifest | ConvertTo-Json -Depth 6)
+        }
+
+        # What the self-updater keeps in the backup directory of one run.
+        function Set-TrustRunManifest {
+            param([string]$Stamp, [object[]]$Files)
+            Set-TrustFile -Relative "data/agent-update/backups/run-$Stamp-0123456789abcdef/manifest.json" `
+                -Content ([ordered]@{ version = '4.2.1'; files = @($Files) } | ConvertTo-Json -Depth 6)
+        }
+    }
+
+    BeforeEach {
+        $script:trustRoot = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:trustRoot -Force | Out-Null
+        Mock Write-OpenPathLog { } -ModuleName DNS
+    }
+
+    Context "Staged binary" {
+        It "Reports a missing binary" {
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Found | Should -BeFalse
+            $candidate.Verified | Should -BeFalse
+            $candidate.Reason | Should -Be 'agent-service-binary-missing'
+        }
+
+        It "Trusts the prebuilt metadata on a fresh online install" {
+            Set-TrustPrebuilt
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Found | Should -BeTrue
+            $candidate.Verified | Should -BeTrue
+            $candidate.ExecutablePath | Should -Be (Join-Path $script:trustRoot 'agent' 'prebuilt' 'openpathd.exe')
+            $candidate.Sha256 | Should -Be (Get-TrustFileHash -Relative $script:exeRelative)
+            $candidate.Version | Should -Be '4.2.1'
+            $candidate.AnchorSource | Should -Be 'prebuilt-metadata'
+            $candidate.Reason | Should -Be 'agent-service-verified'
+        }
+
+        It "Ignores an update run that kept no manifest" {
+            Set-TrustPrebuilt
+            Set-TrustFile -Relative 'data/agent-update/backups/run-20260101T000000000Z-x/lib/Common.psm1' -Content 'old'
+
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).AnchorSource | Should -Be 'prebuilt-metadata'
+        }
+
+        It "Rejects <Case>" -TestCases @(
+            @{ Case = 'absent metadata'; Content = $null; Metadata = @{}; Reason = 'agent-service-metadata-missing' }
+            @{ Case = 'unreadable metadata'; Content = '{not json'; Metadata = @{}; Reason = 'agent-service-metadata-unreadable' }
+            @{ Case = 'an unknown schema'; Content = ''; Metadata = @{ schemaVersion = 2 }; Reason = 'agent-service-metadata-schema-invalid' }
+            @{ Case = 'a textual schema'; Content = ''; Metadata = @{ schemaVersion = '1' }; Reason = 'agent-service-metadata-schema-invalid' }
+            @{ Case = 'no source hash'; Content = ''; Metadata = @{ sourceSha256 = '' }; Reason = 'agent-service-metadata-incomplete' }
+            @{ Case = 'no version'; Content = ''; Metadata = @{ version = '' }; Reason = 'agent-service-metadata-incomplete' }
+            @{ Case = 'no executable hash'; Content = ''; Metadata = @{ executableSha256 = '' }; Reason = 'agent-service-metadata-incomplete' }
+            @{ Case = 'another executable hash'; Content = ''; Metadata = @{ executableSha256 = ('f' * 64) }; Reason = 'agent-service-sha256-mismatch' }
+        ) {
+            Set-TrustPrebuilt -Metadata $Metadata
+            if ($null -eq $Content) { Remove-Item -LiteralPath (Join-Path $script:trustRoot $script:metadataRelative) }
+            elseif ($Content) { Set-TrustFile -Relative $script:metadataRelative -Content $Content }
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Found | Should -BeTrue
+            $candidate.Verified | Should -BeFalse
+            $candidate.AnchorSource | Should -Be ''
+            $candidate.Reason | Should -Be $Reason
+        }
+
+        It "Rejects an altered executable" {
+            Set-TrustPrebuilt
+            Set-TrustFile -Relative $script:exeRelative -Content 'MZ-altered'
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeFalse
+            $candidate.Reason | Should -Be 'agent-service-sha256-mismatch'
+        }
+    }
+
+    Context "Payload manifest anchor" {
+        BeforeEach { Set-TrustPrebuilt }
+
+        It "Accepts a matching entry written with either slash (<Separator>)" -TestCases @(
+            @{ Separator = '/' }
+            @{ Separator = '\' }
+        ) {
+            Set-TrustPayloadManifest -Payloads (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative -Separator $Separator)
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeTrue
+            $candidate.AnchorSource | Should -Be 'payload-manifest'
+        }
+
+        It "Does not fall back to the metadata when <Case>" -TestCases @(
+            @{ Case = 'it has no entry for the executable' }
+            @{ Case = 'its executable entry is another hash' }
+            @{ Case = 'its executable entries disagree' }
+            @{ Case = 'it cannot be read' }
+            @{ Case = 'it declares that no service was shipped' }
+            @{ Case = 'it names another source' }
+        ) {
+            $entries = Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative
+            switch ($Case) {
+                'it has no entry for the executable' { Set-TrustPayloadManifest }
+                'its executable entry is another hash' { Set-TrustPayloadManifest -Payloads @([ordered]@{ path = $script:exeRelative; sha256 = 'f' * 64 }) }
+                'its executable entries disagree' { Set-TrustPayloadManifest -Payloads @($entries + [ordered]@{ path = $script:exeRelative; sha256 = 'f' * 64 }) }
+                'it cannot be read' { Set-TrustFile -Relative 'payload-manifest.json' -Content '{not json' }
+                'it declares that no service was shipped' { Set-TrustPayloadManifest -Payloads $entries -Header @{ agentServicePrebuilt = $false } }
+                'it names another source' { Set-TrustPayloadManifest -Payloads $entries -Header @{ agentServicePrebuiltSourceSha256 = 'f' * 64 } }
+            }
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeFalse
+            $candidate.AnchorSource | Should -Be ''
+            $candidate.Reason | Should -Be 'agent-service-anchor-missing'
+        }
+
+        It "Rejects altered metadata" {
+            Set-TrustPayloadManifest -Payloads (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+            Set-TrustPrebuilt -Metadata @{ version = '9.9.9' }
+
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).Reason | Should -Be 'agent-service-anchor-missing'
+        }
+
+        It "Rejects an executable and metadata altered together" {
+            Set-TrustPayloadManifest -Payloads (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+            Set-TrustPrebuilt -Content 'MZ-altered'
+
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).Reason | Should -Be 'agent-service-anchor-missing'
+        }
+    }
+
+    Context "Self-update manifest anchor" {
+        BeforeEach { Set-TrustPrebuilt }
+
+        It "Accepts the entries of a retained update written with either slash (<Separator>)" -TestCases @(
+            @{ Separator = '/' }
+            @{ Separator = '\' }
+        ) {
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative -Separator $Separator)
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeTrue
+            $candidate.AnchorSource | Should -Be 'update-manifest'
+            Test-Path -LiteralPath (Join-Path $script:trustRoot 'payload-manifest.json') | Should -BeFalse
+        }
+
+        It "Looks past the newer manifest of a rolled-back update" {
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+            Set-TrustRunManifest -Stamp '20260201T000000000Z' -Files @(
+                [ordered]@{ path = $script:exeRelative; sha256 = 'f' * 64 },
+                [ordered]@{ path = $script:metadataRelative; sha256 = 'e' * 64 }
+            )
+
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).AnchorSource | Should -Be 'update-manifest'
+        }
+
+        It "Does not fall back to the metadata when <Case>" -TestCases @(
+            @{ Case = 'the executable and metadata were altered together' }
+            @{ Case = 'only the metadata was altered' }
+            @{ Case = 'the manifest lacks the metadata entry' }
+            @{ Case = 'the manifest cannot be read' }
+        ) {
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+            switch ($Case) {
+                'the executable and metadata were altered together' { Set-TrustPrebuilt -Content 'MZ-altered' }
+                'only the metadata was altered' { Set-TrustPrebuilt -Metadata @{ version = '9.9.9' } }
+                'the manifest lacks the metadata entry' { Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative) }
+                'the manifest cannot be read' { Set-TrustFile -Relative 'data/agent-update/backups/run-20260101T000000000Z-0123456789abcdef/manifest.json' -Content '{not json' }
+            }
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeFalse
+            $candidate.Reason | Should -Be 'agent-service-anchor-missing'
+        }
+
+        It "Fails closed when the backups cannot be listed" {
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+            Mock Get-ChildItem { throw [System.UnauthorizedAccessException]::new('denied') } -ModuleName DNS
+
+            $candidate = Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot
+
+            $candidate.Verified | Should -BeFalse
+            $candidate.Reason | Should -Be 'agent-service-anchor-missing'
+        }
+
+        It "Refreshes a stale payload manifest so later checks anchor on it" {
+            Set-TrustPayloadManifest -Payloads @([ordered]@{ path = 'payloads/acrylic/Acrylic-Portable.zip'; sha256 = 'd' * 64 })
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files (Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative)
+
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).AnchorSource | Should -Be 'update-manifest'
+
+            $payload = Get-Content -LiteralPath (Join-Path $script:trustRoot 'payload-manifest.json') -Raw | ConvertFrom-Json
+            $payload.agentServicePrebuilt | Should -BeTrue
+            $payload.agentServicePrebuiltExecutableSha256 | Should -Be (Get-TrustFileHash -Relative $script:exeRelative)
+            @($payload.payloads).Count | Should -Be 3
+            (Get-OpenPathAgentServiceCandidate -OpenPathRoot $script:trustRoot).AnchorSource | Should -Be 'payload-manifest'
+        }
+    }
+
+    Context "Script anchor" {
+        BeforeEach {
+            Set-TrustPrebuilt
+            $script:scriptRelative = 'lib/internal/AgentService.Build.ps1'
+            Set-TrustFile -Relative $script:scriptRelative -Content 'build'
+            Set-TrustFile -Relative 'lib/internal/DNS.AgentService.ps1' -Content 'client'
+            Set-TrustFile -Relative 'lib/internal/Common.System.ps1' -Content 'system'
+            $script:runFiles = Get-TrustEntries -Relative $script:exeRelative, $script:metadataRelative, $script:scriptRelative, 'lib/internal/DNS.AgentService.ps1', 'lib/internal/Common.System.ps1' -Separator '\'
+            Set-TrustRunManifest -Stamp '20260101T000000000Z' -Files $script:runFiles
+        }
+
+        It "Returns the verified hash of <Relative>" -TestCases @(
+            @{ Relative = 'lib/internal/AgentService.Build.ps1' }
+            @{ Relative = 'lib\internal\DNS.AgentService.ps1' }
+        ) {
+            Get-OpenPathAgentServiceScriptAnchor -OpenPathRoot $script:trustRoot -RelativePath $Relative |
+                Should -Be (Get-TrustFileHash -Relative ($Relative -replace '\\', '/'))
+        }
+
+        It "Returns nothing for <Case>" -TestCases @(
+            @{ Case = 'an altered script' }
+            @{ Case = 'another script' }
+            @{ Case = 'no retained update' }
+            @{ Case = 'a script that only a manifest of another build lists' }
+        ) {
+            $relative = $script:scriptRelative
+            switch ($Case) {
+                'an altered script' { Set-TrustFile -Relative $relative -Content 'altered' }
+                'another script' { $relative = 'lib/internal/Common.System.ps1' }
+                'no retained update' { Remove-Item -LiteralPath (Join-Path $script:trustRoot 'data') -Recurse -Force }
+                'a script that only a manifest of another build lists' {
+                    Set-TrustFile -Relative $relative -Content 'altered'
+                    Set-TrustRunManifest -Stamp '20260201T000000000Z' -Files @(Get-TrustEntries -Relative $relative)
+                }
+            }
+
+            Get-OpenPathAgentServiceScriptAnchor -OpenPathRoot $script:trustRoot -RelativePath $relative | Should -Be ''
+        }
+    }
+}
