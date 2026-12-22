@@ -273,6 +273,11 @@ test('self-hosted Windows runner smoke workflow is manual and pinned to the Open
     'openpath-windows-105',
     'self-hosted Windows runner smoke should verify the expected OpenPath runner name'
   );
+  assertAnyStepRunIncludes(
+    job,
+    'win11-pro-full',
+    'self-hosted Windows runner smoke should accept the second pool runner'
+  );
   const checkoutStep = requireStep(
     job,
     (step) => step?.uses === 'actions/checkout@v6',

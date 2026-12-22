@@ -106,9 +106,9 @@ jobs:
     if: needs.detect-relevant-changes.outputs.windows_bound == 'true'
     strategy:
       fail-fast: false
-      # One queued shard at a time, so the E2E jobs of this push take the runner
-      # between shards instead of waiting behind all six.
-      max-parallel: 1
+      # At most one queued shard per pool runner, so the E2E jobs of this push
+      # take a runner between shards instead of waiting behind all six.
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
 
@@ -117,6 +117,16 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+          # Keep the dependency caches that Windows Student Policy reuses on
+          # win11-pro-full; the next step removes all other untracked state.
+          clean: false
+
+      - name: Reset worktree without the dependency caches
+        shell: pwsh
+        run: |
+          git reset --hard HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git clean -fdx -e node_modules -e tests/selenium/node_modules
 
       - name: Acquire shared Windows runner lock
         id: acquire-runner-lock

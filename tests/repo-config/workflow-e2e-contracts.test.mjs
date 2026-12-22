@@ -736,3 +736,27 @@ test('Windows profileless PowerShell evidence is mandatory and source-bound', ()
   assert.match(script, /sourceCommitSha[\s\S]*github\.sha/);
   assert.match(script, /installerSha256/);
 });
+
+test('every Windows job that can land on win11-pro-full keeps the dependency caches', () => {
+  for (const [file, jobId] of [
+    ['e2e-tests.yml', 'windows-e2e'],
+    ['e2e-tests.yml', 'windows-captive-portal-navigation'],
+    ['e2e-tests.yml', 'windows-contract-scenarios'],
+    ['windows-runner-pester.yml', 'test-windows'],
+    ['self-hosted-windows-runner-smoke.yml', 'smoke'],
+  ]) {
+    const job = getJob(readWorkflow(`.github/workflows/${file}`), jobId, file);
+    const steps = getSteps(job);
+    const checkout = steps.findIndex((step) => step?.uses === 'actions/checkout@v6');
+    assert.equal(
+      steps[checkout]?.with?.clean,
+      false,
+      `${file}:${jobId} must not clean on checkout`
+    );
+    assert.match(
+      String(steps[checkout + 1]?.run),
+      /git reset --hard HEAD[\s\S]*git clean -fdx -e node_modules -e tests\/selenium\/node_modules/,
+      `${file}:${jobId} must reset the worktree right after checkout`
+    );
+  }
+});

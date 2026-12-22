@@ -387,7 +387,7 @@ the one fixed in `1d60e90a` also failed on hosted.
 
 Change: the self-hosted shards moved to `windows-runner-pester.yml`. They still
 start on every main push that touches Windows, but one shard queues at a time
-(`max-parallel: 1`), so the E2E jobs take the runner between shards.
+(`max-parallel: 2`, one per pool runner), so the E2E jobs take a runner between shards.
 `publish-windows-canary.yml` still requires them for the exact commit. Pull
 requests no longer reach the self-hosted runner through this lane.
 
@@ -495,6 +495,8 @@ Changes behind the deltas:
   from the `packageManager` field. `Setup Node.js` then took `3 s`.
   `Ensure-SeleniumDependencies` uses the same marker; `Install Selenium
 dependencies` measured `0.05`-`2.5 s`.
+  Every other Windows job that can land on `win11-pro-full` preserves the
+  same two trees.
 - `windows/Uninstall-OpenPath.ps1` removes the Acrylic service with
   `sc.exe delete` (1060/1072 tolerated) after a 5 s stop bound instead of
   waiting `WaitForExit(120000)` on the blocking `AcrylicService.exe

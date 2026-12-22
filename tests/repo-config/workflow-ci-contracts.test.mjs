@@ -986,8 +986,8 @@ test('the self-hosted Windows Pester lane runs on every main push without holdin
   );
   assert.equal(
     pesterJob.strategy?.['max-parallel'],
-    1,
-    'only one shard may queue at a time so the E2E jobs can take the runner between shards'
+    2,
+    'at most one shard per pool runner may queue so the E2E jobs can take a runner between shards'
   );
   assert.equal(
     pesterJob.name,
