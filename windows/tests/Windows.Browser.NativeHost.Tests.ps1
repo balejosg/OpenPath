@@ -2097,6 +2097,8 @@ Describe "Browser Module - Native Host" {
             $script:OpenPathRoot = $tempRoot
             try {
                 . $nativeHostActionsPath
+                # The real runner starts a scheduled task: not on a real machine.
+                function Get-NativeHostTaskRunner { [PSCustomObject]@{ RunTask = { param($TaskName) @{ success = $true } } } }
                 $sections = [PSCustomObject]@{
                     Whitelist = @('allowed.example')
                     BlockedSubdomains = @()
@@ -2622,6 +2624,8 @@ Describe "Browser Module - Native Host" {
                 Set-Content -Path $script:WhitelistPath -Value "## WHITELIST$([Environment]::NewLine)allowed.example" -Encoding ASCII
                 . $nativeHostActionsPath
                 $null = . ((Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.State.ps1"))
+                # The real runner starts a scheduled task: not on a real machine.
+                function Get-NativeHostTaskRunner { [PSCustomObject]@{ RunTask = { param($TaskName) @{ success = $true } } } }
 
                 # First message: the anchor is not in the mirror yet.
                 $before = Handle-Message -Message ([PSCustomObject]@{
@@ -2749,6 +2753,8 @@ Describe "Browser Module - Native Host" {
                 Set-Content -Path $script:WhitelistPath -Value "## WHITELIST$([Environment]::NewLine)allowed.example" -Encoding ASCII
                 . $nativeHostActionsPath
                 $null = . ((Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.State.ps1"))
+                # The real runner starts a scheduled task: not on a real machine.
+                function Get-NativeHostTaskRunner { [PSCustomObject]@{ RunTask = { param($TaskName) @{ success = $true } } } }
 
                 $overlayPath = Get-OpenPathCapabilityStoragePath -Name RuntimeDependencyOverlay -OpenPathRoot $tempRoot
                 New-Item -ItemType Directory -Path (Split-Path $overlayPath -Parent) -Force | Out-Null

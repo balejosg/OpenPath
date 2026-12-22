@@ -400,3 +400,5 @@ windows/lib/internal/AppControl.Catalog.ps1|windows/tests/Windows.AppControl.Cat
 windows/lib/internal/AppControl.ClassroomState.ps1|windows/tests/Windows.AppControl.Posture.Tests.ps1,windows/tests/Windows.AppControl.ClassroomState.Tests.ps1
 windows/lib/internal/AppControl.Grace.ps1|windows/tests/Windows.AppControl.Grace.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
 windows/scripts/Invoke-OpenPathAppGrace.ps1|windows/tests/Windows.AppControl.Grace.Tests.ps1
+tests/e2e/ci/windows-dns-engine.ps1|windows/tests/Windows.E2EDnsEngine.Tests.ps1
+tests/e2e/ci/windows-direct-runtime-staging.ps1|windows/tests/Windows.DirectRunnerStaging.Tests.ps1

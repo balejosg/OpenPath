@@ -1,6 +1,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
 
+. (Join-Path $PSScriptRoot 'windows-dns-engine.ps1')
+$resetFailures = @()
+
 Write-Host 'Resetting persistent self-hosted Windows runner state...'
 
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
@@ -14,6 +17,7 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
             $_.CommandLine -like '*run-windows-browser-boundary-ci.ps1*' -or
             $_.CommandLine -like '*windows-browser-enforcement.ps1*' -or
             $_.CommandLine -like '*openpath-sslip-resolver*' -or
+            $_.CommandLine -like '*openpath-e2e-settle-*' -or
             $_.CommandLine -like '*C:\OpenPath\scripts\Update-OpenPath.ps1*' -or
             $_.CommandLine -like '*C:\OpenPath\scripts\Start-SSEListener.ps1*' -or
             $_.CommandLine -like '*openpath-postgres*'
@@ -48,6 +52,11 @@ Get-ScheduledTask -ErrorAction SilentlyContinue |
         Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue
     }
 
+# Before the process sweep and the folder removal: the service manager restarts a
+# killed openpathd, and its binary is inside the folder. A job that switched
+# engines also left Acrylic disabled.
+$resetFailures += @(Remove-OpenPathE2EDnsEngineService)
+
 # Read Path once: it turns null if the process exits between two reads.
 Get-Process -ErrorAction SilentlyContinue |
     Where-Object {
@@ -56,9 +65,6 @@ Get-Process -ErrorAction SilentlyContinue |
         $_.ProcessName -like 'Acrylic*'
     } |
     Stop-Process -Force -ErrorAction SilentlyContinue
-
-$acrylicServiceName = 'AcrylicDNSProxySvc'
-Stop-Service -Name $acrylicServiceName -Force -ErrorAction SilentlyContinue
 
 function Restore-OpenPathInstallRootAccess {
     param(
@@ -93,6 +99,9 @@ $pathsToRemove = @(
 foreach ($path in $pathsToRemove) {
     if ($path -and (Test-Path -LiteralPath $path)) {
         Restore-OpenPathInstallRootAccess -Path $path
+        # First, so that a half-removed folder does not claim an engine.
+        Remove-Item -LiteralPath (Join-Path $path 'data\dns-engine.json'), (Join-Path $path 'data\openpathd-state.json') `
+            -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -201,6 +210,9 @@ if (-not $activeAdapters) {
     Set-DnsClientServerAddress -InterfaceAlias 'Ethernet' -ServerAddresses $dnsServers -ErrorAction SilentlyContinue
 }
 
+# A job can also leave adapters that are down, or IPv6, pointing at this machine.
+$resetFailures += @(Reset-OpenPathE2ELoopbackResolver -ServerAddresses $dnsServers)
+
 Clear-DnsClientCache -ErrorAction SilentlyContinue
 
 
@@ -294,7 +306,10 @@ if (Test-Path -LiteralPath $profileEvidencePath -PathType Leaf) {
 }
 
 if ($profileCleanupFailure) {
-    throw $profileCleanupFailure
+    $resetFailures += $profileCleanupFailure
+}
+if ($resetFailures.Count -gt 0) {
+    throw ($resetFailures -join '; ')
 }
 
 Write-Host 'Self-hosted Windows runner reset complete.'

@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'windows-dns-engine.ps1')
+
 function Copy-OpenPathDirectRunnerNativeArtifact {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -25,6 +27,24 @@ function Copy-OpenPathDirectRunnerNativeArtifact {
     Copy-Item -LiteralPath $sourcePath -Destination (Join-Path $nativeRoot $ArtifactName) -Force
 }
 
+function Copy-OpenPathDirectRunnerAgentPrebuilt {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$InstalledOpenPathRoot,
+        [string]$MissingArtifactContext = 'direct-runner overlay'
+    )
+
+    $agentTarget = Join-Path $InstalledOpenPathRoot 'agent\prebuilt'
+    foreach ($agentFile in @('openpathd.exe', 'openpathd.prebuilt.json')) {
+        $agentFilePath = Join-Path (Join-Path $RepoRoot 'windows\agent\prebuilt') $agentFile
+        if (-not (Test-Path -LiteralPath $agentFilePath -PathType Leaf)) {
+            throw "Rust prebuilt openpathd was not found in ${MissingArtifactContext}: $agentFilePath"
+        }
+        New-Item -ItemType Directory -Path $agentTarget -Force | Out-Null
+        Copy-Item -LiteralPath $agentFilePath -Destination (Join-Path $agentTarget $agentFile) -Force
+    }
+}
+
 function Install-OpenPathDirectRunnerAcrylic {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot
@@ -43,6 +63,10 @@ function Install-OpenPathDirectRunnerAcrylic {
 
     if (-not (Test-AcrylicInstalled) -or -not (Ensure-AcrylicService)) {
         throw 'Acrylic DNS Proxy could not be prepared on this runner; this is a runner setup failure, not a captive portal result.'
+    }
+    # A switch to openpathd leaves Acrylic Disabled; the next lane must be able to start it.
+    if (-not (Set-AcrylicServiceAutoStart)) {
+        throw 'Acrylic DNS Proxy could not be set to start automatically on this runner; this is a runner setup failure.'
     }
 
     if (-not $alreadyInstalled) {
@@ -114,9 +138,20 @@ function Stage-OpenPathDirectRunnerRuntime {
     Copy-Item -LiteralPath $prebuiltExecutable -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.exe') -Force
     Copy-Item -LiteralPath $prebuiltMetadata -Destination (Join-Path $prebuiltTarget 'OpenPath-NativeHost.prebuilt.json') -Force
 
+    Copy-OpenPathDirectRunnerAgentPrebuilt `
+        -RepoRoot $RepoRoot `
+        -InstalledOpenPathRoot $InstalledOpenPathRoot `
+        -MissingArtifactContext $MissingArtifactContext
+
     # Before the tasks: the watchdog runs every minute and must find it in place.
     Install-OpenPathDirectRunnerAcrylic -RepoRoot $RepoRoot
 
     Import-Module (Join-Path $RepoRoot 'windows\lib\Services.psm1') -Force
     Register-OpenPathTask -OpenPathRoot $InstalledOpenPathRoot | Out-Null
+
+    # A staged machine serves DNS with Acrylic until something runs the engine
+    # step, and the Update task does so after a successful cycle. Run it now so
+    # the engine does not change in the middle of the lane.
+    Write-Host 'Staged openpathd: the machine is on Acrylic until the DNS engine settles.'
+    Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $InstalledOpenPathRoot | Out-Null
 }

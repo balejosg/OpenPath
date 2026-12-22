@@ -430,6 +430,9 @@ Describe "Installer" {
 
             Mock Test-OpenPathNonAdminAppControlActive { return $false }
             Mock Set-OpenPathNonAdminAppControl { return $false }
+            # The checks start stopped tasks: not on a real machine.
+            if (-not (Get-Command Start-ScheduledTask -ErrorAction SilentlyContinue)) { function global:Start-ScheduledTask { param($TaskName) } }
+            Mock Start-ScheduledTask { }
 
             $runtimeChecks = Invoke-OpenPathWatchdogChecks `
                 -Config $interruptedConfig `

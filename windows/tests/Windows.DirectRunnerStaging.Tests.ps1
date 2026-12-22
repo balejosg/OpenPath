@@ -22,6 +22,7 @@ Describe 'Direct runner runtime staging' {
             Installed         = $false
             ServiceRegistered = $false
             InstallWorks      = $true
+            AutoStartWorks    = $true
         }
 
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/lib/DNS.psm1') @'
@@ -44,6 +45,10 @@ function Ensure-AcrylicService {
     return [bool]$global:OpenPathFakeRunner.ServiceRegistered
 }
 function Stop-AcrylicService { $global:OpenPathFakeRunner.Calls.Add('stop'); return $true }
+function Set-AcrylicServiceAutoStart {
+    $global:OpenPathFakeRunner.Calls.Add('auto-start')
+    return [bool]$global:OpenPathFakeRunner.AutoStartWorks
+}
 '@
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/lib/Services.psm1') @'
 function Register-OpenPathTask { param([string]$OpenPathRoot) $global:OpenPathFakeRunner.Calls.Add('register-tasks') }
@@ -54,6 +59,11 @@ function Get-OpenPathNativeHostArtifactNames { return @() }
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/scripts/Recover-CaptivePortal.ps1')
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/native-host/prebuilt/OpenPath-NativeHost.exe') 'MZ-prebuilt'
         Write-FakeFile (Join-Path $script:FakeRepo 'windows/native-host/prebuilt/OpenPath-NativeHost.prebuilt.json') '{"schemaVersion":1}'
+        Write-FakeFile (Join-Path $script:FakeRepo 'windows/agent/prebuilt/openpathd.exe') 'MZ-openpathd'
+        Write-FakeFile (Join-Path $script:FakeRepo 'windows/agent/prebuilt/openpathd.prebuilt.json') '{"schemaVersion":1}'
+
+        Mock Invoke-OpenPathE2EDnsEngineSettle { $global:OpenPathFakeRunner.Calls.Add('settle') }
+        Mock Write-Host { }
     }
 
     AfterEach {
@@ -77,6 +87,48 @@ function Get-OpenPathNativeHostArtifactNames { return @() }
 
         (Test-Path -LiteralPath (Join-Path $script:InstallRoot 'native-host\prebuilt\OpenPath-NativeHost.exe')) | Should -BeTrue
         (Test-Path -LiteralPath (Join-Path $script:InstallRoot 'native-host\prebuilt\OpenPath-NativeHost.prebuilt.json')) | Should -BeTrue
+    }
+
+    It 'stages openpathd and its metadata where the product looks for them' {
+        Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+        Get-Content -LiteralPath (Join-Path $script:InstallRoot 'agent\prebuilt\openpathd.exe') | Should -Be 'MZ-openpathd'
+        (Test-Path -LiteralPath (Join-Path $script:InstallRoot 'agent\prebuilt\openpathd.prebuilt.json')) | Should -BeTrue
+    }
+
+    It 'fails when <Missing> was not built' -ForEach @(
+        @{ Missing = 'openpathd.exe' }
+        @{ Missing = 'openpathd.prebuilt.json' }
+    ) {
+        Remove-Item -LiteralPath (Join-Path $script:FakeRepo "windows/agent/prebuilt/$Missing")
+
+        { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot } |
+            Should -Throw "*$Missing*"
+        $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'register-tasks'
+    }
+
+    It 'settles the DNS engine after the tasks exist, before the lane starts' {
+        Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+        Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 1 -Exactly -ParameterFilter { $OpenPathRoot -eq $script:InstallRoot }
+        $global:OpenPathFakeRunner.Calls.IndexOf('settle') |
+            Should -BeGreaterThan $global:OpenPathFakeRunner.Calls.IndexOf('register-tasks')
+    }
+
+    It 'leaves an Acrylic that a switched runner disabled able to start' {
+        $global:OpenPathFakeRunner.Installed = $true
+        $global:OpenPathFakeRunner.ServiceRegistered = $true
+
+        Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
+
+        $global:OpenPathFakeRunner.Calls | Should -Contain 'auto-start'
+    }
+
+    It 'stops when Acrylic cannot be set to start' {
+        $global:OpenPathFakeRunner.AutoStartWorks = $false
+
+        { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot } |
+            Should -Throw '*Acrylic*'
     }
 
     It 'leaves a freshly installed service stopped, like the runner reset does' {

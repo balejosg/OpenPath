@@ -396,8 +396,10 @@ test('required Windows CI runs Pester in an untracked child host without success
       windowsRunnerReset.includes("'OpenPath-Watchdog'"),
     'the self-hosted Windows reset helper should remove persistent OpenPath scheduled tasks between jobs'
   );
+  const windowsDnsEngineHelper = readText('tests/e2e/ci/windows-dns-engine.ps1');
   assert.ok(
-    windowsRunnerReset.includes('AcrylicDNSProxySvc') &&
+    windowsRunnerReset.includes('Remove-OpenPathE2EDnsEngineService') &&
+      windowsDnsEngineHelper.includes('AcrylicDNSProxySvc') &&
       windowsRunnerReset.includes('Mozilla Firefox\\distribution'),
     'the self-hosted Windows reset helper should normalize Acrylic and Firefox policy state between jobs'
   );
@@ -410,10 +412,11 @@ test('required Windows CI runs Pester in an untracked child host without success
     'the self-hosted Windows reset helper should recover restrictive OpenPath ACLs before deleting the install root'
   );
   assert.ok(
-    windowsRunnerReset.includes('Stop-Service -Name $acrylicServiceName') &&
-      !windowsRunnerReset.includes('sc.exe delete $acrylicServiceName') &&
-      !windowsRunnerReset.includes('Acrylic DNS Proxy",') &&
-      !windowsRunnerReset.includes("Acrylic DNS Proxy'"),
+    [windowsRunnerReset, windowsDnsEngineHelper].every(
+      (script) =>
+        !/sc\.exe\s+delete|Uninstall-Acrylic|Remove-OpenPathWindowsService/i.test(script) &&
+        !script.includes('Acrylic DNS Proxy",')
+    ) && !windowsRunnerReset.includes("Acrylic DNS Proxy'"),
     'the self-hosted Windows reset helper should preserve runner-provisioned Acrylic binaries and service for fast Windows lanes'
   );
 

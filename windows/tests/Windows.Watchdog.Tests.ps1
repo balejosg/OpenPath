@@ -43,6 +43,14 @@ Describe "Watchdog Script" {
             param($ProxyState, $LocalResolutionHealthy)
             return $null
         }
+        if (-not (Get-Command -Name Start-ScheduledTask -ErrorAction SilentlyContinue)) {
+            function global:Start-ScheduledTask { [CmdletBinding()] param($TaskName, $TaskPath) }
+        }
+    }
+
+    BeforeEach {
+        # The resident task stage starts stopped tasks: not on a real machine.
+        Mock Start-ScheduledTask { }
     }
 
     Context "Module import resilience" {

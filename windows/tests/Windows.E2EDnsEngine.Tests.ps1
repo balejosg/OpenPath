@@ -1,0 +1,555 @@
+# The end-to-end harnesses ask tests/e2e/ci/windows-dns-engine.ps1 which DNS engine
+# a machine runs and whether it serves. A wrong "yes" makes a lane prove nothing.
+# Every command that could reach the machine is a fake: this suite also runs on a
+# real Windows runner.
+
+Describe 'End-to-end DNS engine helper' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\windows-dns-engine.ps1')
+        # Loads the product code the helper reads, so that it can be mocked.
+        Invoke-OpenPathE2EProduct { }
+
+        foreach ($command in 'Get-Service', 'Set-Service', 'Stop-Service', 'Get-CimInstance',
+            'Get-NetUDPEndpoint', 'Get-DnsClientServerAddress', 'Set-DnsClientServerAddress') {
+            if (-not (Get-Command -Name $command -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:global:$command" -Value {
+                    [CmdletBinding()]
+                    param($Name, $DisplayName, $ClassName, $Filter, $LocalPort, $InterfaceIndex, $ServerAddresses,
+                        $StartupType, [switch]$ResetServerAddresses, [switch]$Force, [switch]$NoWait)
+                }
+            }
+        }
+
+        function Write-FakeFile {
+            param([string]$Path, [string]$Content = '')
+
+            New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+            [System.IO.File]::WriteAllText($Path, $Content)
+        }
+
+        function Write-EngineRecord {
+            param([string]$Engine = 'openpathd', [string]$Phase = 'stable', [string]$Failure = '')
+
+            $record = [ordered]@{ activeEngine = $Engine; phase = $Phase; binarySha256 = 'abc' }
+            if ($Failure) { $record.lastFailure = [ordered]@{ binarySha256 = 'abc'; reason = $Failure; at = '2026-01-01T00:00:00Z' } }
+            Write-FakeFile (Join-Path $script:Root 'data\dns-engine.json') ($record | ConvertTo-Json -Depth 4)
+        }
+
+        function Add-SwitchableMachine {
+            Write-FakeFile (Join-Path $script:Root 'agent\prebuilt\openpathd.exe') 'MZ-openpathd'
+            Write-FakeFile (Join-Path $script:Root 'data\whitelist.txt') "## WHITELIST`nexample.com"
+        }
+
+        function Get-FileSha256 {
+            param([string]$Path)
+
+            return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+
+        function Write-AgentState {
+            param([int]$ProcessId = 4242)
+
+            $applied = [ordered]@{}
+            foreach ($name in 'config.json', 'whitelist.txt', 'captive-portal-active.json', 'stale-failsafe-state.json', 'dns-failure-mode.json') {
+                $path = Join-Path (Join-Path $script:Root 'data') $name
+                $applied[$name] = if (Test-Path -LiteralPath $path) { Get-FileSha256 $path } else { $null }
+            }
+            Write-FakeFile (Join-Path $script:Root 'data\openpathd-state.json') ([ordered]@{
+                    pid = $ProcessId; policyMode = 'protected'; upstreams = @('8.8.8.8:53', '8.8.4.4:53')
+                    appliedInputs = $applied; rejectedInputs = @(); appliedOverlayGeneration = 0; dnsListening = $true
+                } | ConvertTo-Json -Depth 4)
+        }
+
+        function New-FakeService {
+            param([string]$Name, [string]$Status = 'Running', [string]$StartType = 'Automatic')
+
+            $service = [pscustomobject]@{ Name = $Name; Status = $Status; StartType = $StartType; StartWorks = $true; Starts = 0 }
+            $service | Add-Member -MemberType ScriptMethod -Name Start -Value {
+                $this.Starts++
+                if ($this.StartWorks) { $this.Status = 'Running' }
+            } -PassThru
+        }
+    }
+
+    BeforeEach {
+        Set-StrictMode -Version Latest
+        $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:AcrylicRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:Root 'data') -Force | Out-Null
+        $script:Services = @{}
+        $script:Processes = @{}
+        $script:Endpoints = @()
+
+        Mock Get-Service {
+            if ($Name) { return $script:Services[[string]@($Name)[0]] }
+            if ([string]$DisplayName -like '*Acrylic*') { return $script:Services['AcrylicDNSProxySvc'] }
+        }
+        Mock Get-NetUDPEndpoint { $script:Endpoints }
+        Mock Get-Process {
+            $found = $script:Processes[[int]@($Id)[0]]
+            if ($found) { return [pscustomobject]@{ Id = [int]@($Id)[0]; ProcessName = $found } }
+        }
+        Mock Get-Process -ModuleName OpenPathE2EProduct {
+            if ([int]@($Id)[0] -eq 4242) { return [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } }
+            throw 'no such process'
+        }
+        Mock Set-Service { }
+        Mock Stop-Service { }
+        Mock Get-CimInstance { }
+        Mock Stop-Process { }
+        Mock Start-Sleep { }
+        Mock Write-Host { }
+    }
+
+    Context 'Active engine' {
+        It 'reports acrylic on a machine that has no record and nothing of openpathd' {
+            (Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root).Engine | Should -Be 'acrylic'
+        }
+
+        It 'reports the engine of the record' {
+            Add-SwitchableMachine
+            Write-EngineRecord
+
+            $engine = Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root
+
+            $engine.Engine | Should -Be 'openpathd'
+            $engine.Phase | Should -Be 'stable'
+        }
+
+        It 'fails without a record on a machine that must have switched' {
+            Add-SwitchableMachine
+
+            { Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root } | Should -Throw '*record is missing or unreadable*'
+        }
+
+        It 'fails on an unreadable record instead of falling back to Acrylic' {
+            Add-SwitchableMachine
+            Write-FakeFile (Join-Path $script:Root 'data\dns-engine.json') '{"activeEngine":'
+
+            { Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root } | Should -Throw '*record is missing or unreadable*'
+        }
+
+        It 'fails without a record when the openpathd service is registered' {
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+
+            { Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root } | Should -Throw '*record is missing or unreadable*'
+        }
+
+        It 'fails and shows the record when a machine that must have switched stayed on Acrylic' {
+            Add-SwitchableMachine
+            Write-EngineRecord -Engine acrylic -Failure 'dns-engine-gate-port53'
+
+            { Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root } | Should -Throw '*openpathd is required*dns-engine-gate-port53*'
+        }
+
+        It 'takes the expectation of the caller over what the files suggest' {
+            Add-SwitchableMachine
+
+            (Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -ExpectedEngine acrylic).Engine | Should -Be 'acrylic'
+            { Get-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -ExpectedEngine openpathd } | Should -Throw
+        }
+    }
+
+    Context 'Policy evidence of openpathd' {
+        BeforeEach {
+            Add-SwitchableMachine
+            Write-EngineRecord
+            Write-AgentState
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+            $script:Processes[4242] = 'openpathd'
+            $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 4242 })
+            # What a machine that switched leaves behind: nothing may read it.
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') 'FW >example.com'
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') '[GlobalSection]'
+        }
+
+        It 'returns the mode and the upstreams of a service that serves the files on disk' {
+            $evidence = Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot
+
+            $evidence.Engine | Should -Be 'openpathd'
+            $evidence.PolicyMode | Should -Be 'protected'
+            $evidence.Upstreams | Should -Be @('8.8.8.8:53', '8.8.4.4:53')
+        }
+
+        It 'fails when the state file is left from a process that is gone' {
+            Write-AgentState -ProcessId 999
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*live openpathd*'
+        }
+
+        It 'fails when the whitelist changed after the state was written' {
+            Write-FakeFile (Join-Path $script:Root 'data\whitelist.txt') "## WHITELIST`nexample.org"
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*stale-input:whitelist.txt*'
+        }
+
+        It 'fails when another process owns port 53' {
+            $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 77 })
+            $script:Processes[77] = 'AcrylicService'
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*port 53*AcrylicService*'
+        }
+
+        It 'reads the owner of the loopback address when another process listens on all of them' {
+            $script:Endpoints += [pscustomobject]@{ LocalAddress = '0.0.0.0'; OwningProcess = 88 }
+            $script:Processes[88] = 'svchost'
+
+            (Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot).Engine |
+                Should -Be 'openpathd'
+        }
+
+        It 'fails when the service is stopped' {
+            $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*not running*'
+        }
+
+        It 'fails while a switch is in progress' {
+            Write-EngineRecord -Phase switching
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*switching*'
+        }
+
+        It 'waits for the service to apply a change' {
+            Write-FakeFile (Join-Path $script:Root 'data\whitelist.txt') "## WHITELIST`nexample.org"
+            Mock Start-Sleep { Write-AgentState }
+
+            (Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:Root -TimeoutSeconds 30).Engine | Should -Be 'openpathd'
+        }
+
+        It 'gives the last reason when the change is never applied' {
+            Write-FakeFile (Join-Path $script:Root 'data\whitelist.txt') "## WHITELIST`nexample.org"
+
+            { Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:Root -TimeoutSeconds 0 } | Should -Throw '*stale-input*'
+        }
+    }
+
+    Context 'Policy evidence of Acrylic' {
+        BeforeEach {
+            $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc'
+            $script:Processes[55] = 'AcrylicService'
+            $script:Endpoints = @([pscustomobject]@{ LocalAddress = '0.0.0.0'; OwningProcess = 55 })
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') 'FW >example.com'
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') '[GlobalSection]'
+        }
+
+        It 'returns the hosts and configuration files of a running Acrylic' {
+            $evidence = Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot
+
+            $evidence.Engine | Should -Be 'acrylic'
+            $evidence.HostsPath | Should -Be (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt')
+        }
+
+        It 'fails on the files an Acrylic that is stopped left behind' {
+            $script:Services['AcrylicDNSProxySvc'].Status = 'Stopped'
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*not running*'
+        }
+
+        It 'fails when nothing listens on port 53' {
+            $script:Endpoints = @()
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*port 53*'
+        }
+
+        It 'fails without the hosts file' {
+            Remove-Item -LiteralPath (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt')
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*AcrylicHosts.txt*'
+        }
+
+        It 'fails on a running Acrylic with old files when the machine must have switched' {
+            Add-SwitchableMachine
+
+            { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:Root -AcrylicRoot $script:AcrylicRoot } |
+                Should -Throw '*record is missing or unreadable*'
+        }
+    }
+
+    Context 'Restart' {
+        BeforeEach {
+            Write-EngineRecord
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+            $script:StopWorks = $true
+            Mock Stop-Service { if ($script:StopWorks) { $script:Services[[string]$Name].Status = 'Stopped' } }
+            Mock Wait-OpenPathE2EDnsPolicy { 'evidence' }
+        }
+
+        It 'stops without waiting, starts, and returns the evidence' {
+            Restart-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -TimeoutSeconds 1 | Should -Be 'evidence'
+
+            Should -Invoke Stop-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenPathAgentSvc' -and $NoWait }
+            $script:Services['OpenPathAgentSvc'].Starts | Should -Be 1
+            Should -Invoke Stop-Process -Times 0 -Exactly
+        }
+
+        It 'ends the process of a service that does not stop' {
+            $script:StopWorks = $false
+            $script:Processes[4242] = 'openpathd'
+            Mock Get-CimInstance { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; ProcessId = 4242 } }
+            Mock Stop-Process {
+                $script:Processes.Remove(4242)
+                $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+            }
+
+            Restart-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -TimeoutSeconds 0 | Out-Null
+
+            Should -Invoke Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -eq 4242 }
+            $script:Services['OpenPathAgentSvc'].Starts | Should -Be 1
+        }
+
+        It 'fails when the service can be neither stopped nor ended' {
+            $script:StopWorks = $false
+
+            { Restart-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -TimeoutSeconds 0 } | Should -Throw '*does not stop*'
+        }
+
+        It 'fails when the service does not start in time' {
+            $script:Services['OpenPathAgentSvc'].StartWorks = $false
+
+            { Restart-OpenPathE2EDnsEngine -OpenPathRoot $script:Root -TimeoutSeconds 0 } | Should -Throw '*did not start*'
+        }
+
+        It 'leaves the services alone while a switch is in progress' {
+            Write-EngineRecord -Phase switching
+
+            { Restart-OpenPathE2EDnsEngine -OpenPathRoot $script:Root } | Should -Throw '*switching*'
+            Should -Invoke Stop-Service -Times 0 -Exactly
+        }
+    }
+
+    Context 'Settle' {
+        BeforeEach {
+            # The installed tree the child process imports.
+            $lib = Join-Path $script:Root 'lib'
+            Write-FakeFile (Join-Path $lib 'Common.psm1') ''
+            Write-FakeFile (Join-Path $lib 'Firewall.psm1') ''
+            Write-FakeFile (Join-Path $lib 'DNS.psm1') @'
+function Invoke-OpenPathDnsEngineEnsure {
+    param([string]$OpenPathRoot)
+    $plan = Get-Content -LiteralPath (Join-Path $OpenPathRoot 'plan.json') -Raw | ConvertFrom-Json
+    $calls = Join-Path $OpenPathRoot 'ensure-calls.txt'
+    Add-Content -LiteralPath $calls -Value 'ensure'
+    if (@(Get-Content -LiteralPath $calls).Count -le $plan.busy) {
+        return [pscustomobject]@{ Status = 'Skipped'; Engine = 'acrylic'; ReasonCode = 'dns-engine-lock-busy' }
+    }
+    if ($plan.engine) {
+        Set-Content -LiteralPath (Join-Path $OpenPathRoot 'data\dns-engine.json') -Value (@{ activeEngine = $plan.engine; phase = 'stable' } | ConvertTo-Json)
+    }
+    return [pscustomobject]@{ Status = $plan.status; Engine = $plan.engine; ReasonCode = $plan.reason }
+}
+'@
+            function Set-EnsurePlan {
+                param([string]$Status = 'Switched', [string]$Engine = 'openpathd', [string]$Reason = 'dns-engine-switched', [int]$Busy = 0)
+
+                Write-FakeFile (Join-Path $script:Root 'plan.json') (@{ status = $Status; engine = $Engine; reason = $Reason; busy = $Busy } | ConvertTo-Json)
+            }
+
+            Mock Wait-OpenPathE2EDnsPolicy { 'evidence' }
+        }
+
+        It 'says that there is no whitelist and switches nothing' {
+            Write-FakeFile (Join-Path $script:Root 'agent\prebuilt\openpathd.exe') 'MZ'
+            Set-EnsurePlan
+
+            $result = Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root
+
+            $result.Settled | Should -BeFalse
+            $result.Engine | Should -Be 'acrylic'
+            Join-Path $script:Root 'ensure-calls.txt' | Should -Not -Exist
+            Should -Invoke Write-Host -ParameterFilter { [string]$Object -like '*no data\whitelist.txt*' }
+        }
+
+        It 'runs the step of the installed tree and requires openpathd to serve' {
+            Add-SwitchableMachine
+            Set-EnsurePlan
+
+            $result = Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root
+
+            $result.Settled | Should -BeTrue
+            $result.Engine | Should -Be 'openpathd'
+            $result.Status | Should -Be 'Switched'
+            Should -Invoke Wait-OpenPathE2EDnsPolicy -Times 1 -Exactly -ParameterFilter { $ExpectedEngine -eq 'openpathd' }
+        }
+
+        It 'tries again while the locks are taken' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Busy 1
+
+            (Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root).Engine | Should -Be 'openpathd'
+            @(Get-Content -LiteralPath (Join-Path $script:Root 'ensure-calls.txt')).Count | Should -Be 2
+        }
+
+        It 'fails with the status, the reason and the record when the step does not switch' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Status Failed -Engine acrylic -Reason 'dns-engine-gate-port53'
+
+            { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } |
+                Should -Throw '*status=Failed reason=dns-engine-gate-port53*"activeEngine"*acrylic*'
+        }
+
+        It 'fails when a new binary was refused and the previous openpathd stayed' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Status Skipped -Engine openpathd -Reason 'dns-engine-recent-failure'
+
+            { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } | Should -Throw '*dns-engine-recent-failure*'
+        }
+
+        It 'fails when the step claims success and the record does not say openpathd' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Status Unchanged -Engine '' -Reason 'dns-engine-current'
+
+            { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } | Should -Throw '*did not settle on openpathd*'
+        }
+
+        It 'gives Windows PowerShell its own module path when the harness runs under pwsh' -Skip:($PSVersionTable.PSEdition -ne 'Core' -or -not $IsWindows) {
+            Add-SwitchableMachine
+            Set-EnsurePlan
+            Add-Content -LiteralPath (Join-Path $script:Root 'lib\Common.psm1') -Value @'
+Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\hash.txt') -Value (Get-FileHash -LiteralPath $PSCommandPath).Hash
+Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $env:PSModulePath
+'@
+
+            Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root | Out-Null
+
+            Join-Path $script:Root 'hash.txt' | Should -Exist
+            Get-Content -LiteralPath (Join-Path $script:Root 'module-path.txt') -Raw | Should -Not -BeLike "*$PSHOME*"
+        }
+
+        It 'fails with the output of a step that cannot run' {
+            Add-SwitchableMachine
+            Write-FakeFile (Join-Path $script:Root 'lib\DNS.psm1') 'throw "broken module"'
+
+            { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } | Should -Throw '*broken module*'
+        }
+    }
+
+    Context 'Diagnostics' {
+        It 'collects the record, the state, the log and the service states' {
+            Write-EngineRecord -Engine acrylic -Failure 'dns-engine-gate-port53'
+            Write-AgentState
+            Write-FakeFile (Join-Path $script:Root 'data\logs\openpath.log') '[openpathd] line'
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc' -Status Stopped -StartType Manual
+            $output = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+
+            Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:Root -OutputDirectory $output
+
+            foreach ($name in 'dns-engine.json', 'openpathd-state.json', 'openpath.log', 'dns-engine-summary.json') {
+                Join-Path $output $name | Should -Exist
+            }
+            $summary = Get-Content -LiteralPath (Join-Path $output 'dns-engine-summary.json') -Raw | ConvertFrom-Json
+            $summary.services.openpathd.status | Should -Be 'Stopped'
+            $summary.services.openpathd.startType | Should -Be 'Manual'
+            $summary.services.acrylic | Should -BeNullOrEmpty
+        }
+
+        It 'does not fail on a machine that has nothing' {
+            Mock Get-NetUDPEndpoint { throw 'no such provider' }
+
+            { Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot (Join-Path $TestDrive 'absent') } | Should -Not -Throw
+        }
+    }
+
+    Context 'Runner reset' {
+        BeforeEach {
+            $script:DeleteExitCode = 0
+            Mock Invoke-OpenPathScDelete {
+                if ($script:DeleteExitCode -eq 0) { $script:Services.Remove($ServiceName) }
+                [pscustomobject]@{ ExitCode = $script:DeleteExitCode; Output = 'sc output' }
+            }
+            Mock Stop-Service { if ($script:Services[[string]$Name]) { $script:Services[[string]$Name].Status = 'Stopped' } }
+        }
+
+        It 'does nothing on a machine that has neither engine' {
+            @(Remove-OpenPathE2EDnsEngineService).Count | Should -Be 0
+
+            Should -Invoke Invoke-OpenPathScDelete -Times 0 -Exactly
+            Should -Invoke Set-Service -Times 0 -Exactly
+        }
+
+        It 'deletes a registered openpathd and keeps Acrylic, stopped' {
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+            $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc'
+
+            @(Remove-OpenPathE2EDnsEngineService).Count | Should -Be 0
+
+            Should -Invoke Invoke-OpenPathScDelete -Times 1 -Exactly -ParameterFilter { $ServiceName -eq 'OpenPathAgentSvc' }
+            Should -Invoke Stop-Service -ParameterFilter { $Name -eq 'AcrylicDNSProxySvc' -and $NoWait }
+            $script:Services['AcrylicDNSProxySvc'].Status | Should -Be 'Stopped'
+            Should -Invoke Set-Service -Times 0 -Exactly
+        }
+
+        It 'accepts an openpathd that is already marked for deletion and ends its process' {
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc' -Status StopPending
+            $script:DeleteExitCode = 1072
+            $script:Processes[4242] = 'openpathd'
+            Mock Stop-Service { }
+            Mock Get-CimInstance { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; ProcessId = 4242 } }
+            Mock Get-Process { if ($script:Processes[4242]) { [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } } }
+            Mock Stop-Process { $script:Processes.Remove(4242) }
+            Mock Wait-Process { }
+
+            @(Remove-OpenPathE2EDnsEngineService).Count | Should -Be 0
+
+            Should -Invoke Stop-Process -Times 1 -Exactly
+        }
+
+        It 'reports an openpathd that cannot be deleted and still looks after Acrylic' {
+            $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+            $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -StartType Disabled
+            $script:DeleteExitCode = 5
+
+            $failures = @(Remove-OpenPathE2EDnsEngineService)
+
+            $failures.Count | Should -Be 1
+            $failures[0] | Should -BeLike '*openpathd*exited with 5*'
+            Should -Invoke Set-Service -Times 1 -Exactly -ParameterFilter {
+                $Name -eq 'AcrylicDNSProxySvc' -and $StartupType -eq 'Automatic'
+            }
+        }
+
+        It 'reports an Acrylic that stays disabled' {
+            $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped -StartType Disabled
+            Mock Set-Service { throw 'access denied' }
+
+            @(Remove-OpenPathE2EDnsEngineService) | Should -BeLike '*Acrylic*access denied*'
+        }
+
+        It 'takes every adapter off the loopback resolver' {
+            $script:Dns = @{ 1 = @('127.0.0.1'); 7 = @('127.0.0.1'); 9 = @('10.0.0.1', '::1'); 11 = @('192.168.1.1') }
+            Mock Get-DnsClientServerAddress {
+                foreach ($index in $script:Dns.Keys) {
+                    [pscustomobject]@{ InterfaceIndex = $index; ServerAddresses = $script:Dns[$index] }
+                }
+            }
+            Mock Set-DnsClientServerAddress {
+                # The real parameter is a list.
+                $index = [int]@($InterfaceIndex)[0]
+                if (-not $ResetServerAddresses) { $script:Dns[$index] = @($ServerAddresses) }
+                else { $script:Dns[$index] = @() }
+            }
+
+            @(Reset-OpenPathE2ELoopbackResolver -ServerAddresses '1.1.1.1', '8.8.8.8').Count | Should -Be 0
+
+            $script:Dns[7] | Should -Be @('1.1.1.1', '8.8.8.8')
+            $script:Dns[9] | Should -Be @('1.1.1.1', '8.8.8.8')
+            $script:Dns[11] | Should -Be @('192.168.1.1')
+            Should -Invoke Set-DnsClientServerAddress -Times 0 -Exactly -ParameterFilter { @($InterfaceIndex)[0] -in 1, 11 }
+        }
+
+        It 'reports an adapter that keeps a loopback resolver' {
+            Mock Get-DnsClientServerAddress { [pscustomobject]@{ InterfaceIndex = 7; ServerAddresses = @('127.0.0.1') } }
+            Mock Set-DnsClientServerAddress { }
+
+            @(Reset-OpenPathE2ELoopbackResolver -ServerAddresses '1.1.1.1') | Should -BeLike '*adapter 7*'
+        }
+    }
+}

@@ -926,10 +926,16 @@ function stopOverlayServer(serverProcess) {
 
 function buildLocalOverlayNativeHostPowerShell() {
   return `
-$prebuiltDir = Join-Path $overlayRoot 'windows\\native-host\\prebuilt'
-$prebuiltExe = Join-Path $prebuiltDir 'OpenPath-NativeHost.exe'
-$prebuiltMetadata = Join-Path $prebuiltDir 'OpenPath-NativeHost.prebuilt.json'
-if (-not (Test-Path -LiteralPath $prebuiltExe -PathType Leaf) -or -not (Test-Path -LiteralPath $prebuiltMetadata -PathType Leaf)) {
+$prebuilts = @(
+  @{ Directory = 'windows\\native-host\\prebuilt'; Executable = 'OpenPath-NativeHost.exe'; Metadata = 'OpenPath-NativeHost.prebuilt.json'; Built = 'openpath-native-host.exe'; HashScript = 'native-host-source-hash.mjs' },
+  @{ Directory = 'windows\\agent\\prebuilt'; Executable = 'openpathd.exe'; Metadata = 'openpathd.prebuilt.json'; Built = 'openpathd.exe'; HashScript = 'openpathd-source-hash.mjs' }
+)
+$missing = @($prebuilts | Where-Object {
+  $directory = Join-Path $overlayRoot $_.Directory
+  -not (Test-Path -LiteralPath (Join-Path $directory $_.Executable) -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $directory $_.Metadata) -PathType Leaf)
+})
+if ($missing.Count -gt 0) {
   $cargoCommand = Get-Command cargo -ErrorAction SilentlyContinue
   $cargoPath = if ($cargoCommand) { [string]$cargoCommand.Source } else { '' }
   if (-not $cargoPath) {
@@ -937,39 +943,43 @@ if (-not (Test-Path -LiteralPath $prebuiltExe -PathType Leaf) -or -not (Test-Pat
     if (Test-Path -LiteralPath $fallbackCargo -PathType Leaf) { $cargoPath = $fallbackCargo }
   }
   if (-not $cargoPath) {
-    throw 'cargo was not found on the Windows runner; cannot build the Rust native host prebuilt for the local overlay.'
+    throw 'cargo was not found on the Windows runner; cannot build the Rust prebuilts for the local overlay.'
   }
   $rustRoot = Join-Path $overlayRoot 'rust'
   Push-Location $rustRoot
   try {
-    & $cargoPath build --manifest-path Cargo.toml --locked --release --target x86_64-pc-windows-msvc -p openpath-native-host
+    & $cargoPath build --manifest-path Cargo.toml --locked --release --target x86_64-pc-windows-msvc -p openpath-native-host -p openpathd
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
   }
   finally {
     Pop-Location
   }
-  $builtExe = Join-Path $rustRoot 'target\\x86_64-pc-windows-msvc\\release\\openpath-native-host.exe'
-  if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
-    throw "cargo build did not produce the native host executable: $builtExe"
-  }
-  New-Item -ItemType Directory -Path $prebuiltDir -Force | Out-Null
-  Copy-Item -LiteralPath $builtExe -Destination $prebuiltExe -Force
   $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
   $nodePath = if ($nodeCommand) { [string]$nodeCommand.Source } else { 'node.exe' }
-  $hashScript = Join-Path $overlayRoot 'windows\\offline-installer\\scripts\\native-host-source-hash.mjs'
-  $sourceSha = (& $nodePath $hashScript --repo-root $overlayRoot --field sourceSha256 | Out-String).Trim().ToLowerInvariant()
-  if ($LASTEXITCODE -ne 0 -or -not $sourceSha) {
-    throw 'Failed to compute the native host source hash for the local overlay.'
-  }
-  $exeSha = (Get-FileHash -LiteralPath $prebuiltExe -Algorithm SHA256).Hash.ToLowerInvariant()
   $version = (Get-Content -LiteralPath (Join-Path $overlayRoot 'VERSION') -Raw).Trim()
-  $metadata = [ordered]@{
-    schemaVersion = 1
-    sourceSha256 = $sourceSha
-    executableSha256 = $exeSha
-    version = $version
+  foreach ($prebuilt in $missing) {
+    $prebuiltDir = Join-Path $overlayRoot $prebuilt.Directory
+    $prebuiltExe = Join-Path $prebuiltDir $prebuilt.Executable
+    $builtExe = Join-Path $rustRoot (Join-Path 'target\\x86_64-pc-windows-msvc\\release' $prebuilt.Built)
+    if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
+      throw "cargo build did not produce the executable: $builtExe"
+    }
+    New-Item -ItemType Directory -Path $prebuiltDir -Force | Out-Null
+    Copy-Item -LiteralPath $builtExe -Destination $prebuiltExe -Force
+    $hashScript = Join-Path $overlayRoot (Join-Path 'windows\\offline-installer\\scripts' $prebuilt.HashScript)
+    $sourceSha = (& $nodePath $hashScript --repo-root $overlayRoot --field sourceSha256 | Out-String).Trim().ToLowerInvariant()
+    if ($LASTEXITCODE -ne 0 -or -not $sourceSha) {
+      throw "Failed to compute the source hash of $($prebuilt.Executable) for the local overlay."
+    }
+    $exeSha = (Get-FileHash -LiteralPath $prebuiltExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $metadata = [ordered]@{
+      schemaVersion = 1
+      sourceSha256 = $sourceSha
+      executableSha256 = $exeSha
+      version = $version
+    }
+    [IO.File]::WriteAllText((Join-Path $prebuiltDir $prebuilt.Metadata), ($metadata | ConvertTo-Json -Depth 4) + "\`n", [Text.UTF8Encoding]::new($false))
   }
-  [IO.File]::WriteAllText($prebuiltMetadata, ($metadata | ConvertTo-Json -Depth 4) + "\`n", [Text.UTF8Encoding]::new($false))
 }
 `;
 }

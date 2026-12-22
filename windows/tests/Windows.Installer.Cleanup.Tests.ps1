@@ -1366,6 +1366,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             function Write-InstallerVerbose { param($Message) }
             function Test-OpenPathExistingInstallation { param($OpenPathRoot) $true }
             function Stop-OpenPathInstallerScheduledTasks { }
+            function Remove-OpenPathDecommissionRunner { }
             function Restore-OpenPathInstallerDnsSettings { }
             function Remove-OpenPathInstallerFirewallRules { }
             function Remove-OpenPathInstallerAppLockerRules { param($OpenPathRoot) }
@@ -1392,6 +1393,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             function Write-InstallerVerbose { param($Message) }
             function Test-OpenPathExistingInstallation { param($OpenPathRoot) $true }
             function Stop-OpenPathInstallerScheduledTasks { }
+            function Remove-OpenPathDecommissionRunner { }
             function Restore-OpenPathInstallerDnsSettings { }
             function Remove-OpenPathInstallerFirewallRules { }
             function Remove-OpenPathInstallerAppLockerRules { param($OpenPathRoot) }

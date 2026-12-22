@@ -16,6 +16,7 @@ $suiteFiles = @(
     "Windows.DnsEngineSwitch.Tests.ps1",
     "Windows.DnsEnginePolicyWriters.Tests.ps1",
     "Windows.CaptivePortal.DnsEngine.Tests.ps1",
+    "Windows.E2EDnsEngine.Tests.ps1",
     "Windows.Network.Tests.ps1",
     "Windows.Firewall.Tests.ps1",
     "Windows.AppControl.Tests.ps1",
