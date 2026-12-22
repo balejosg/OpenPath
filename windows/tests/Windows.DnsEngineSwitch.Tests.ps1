@@ -334,6 +334,17 @@ Describe "DNS engine switch" {
             }
         }
 
+        function Assert-EngineTestWorkerStartedAfterRecord {
+            $ops = @($global:machine.Ops)
+            $global:machine.Worker | Should -Be 'Running' -Because ($ops -join ', ')
+            # Against the record that ended the last switch: a failure is noted in it later.
+            $switching = -1
+            for ($i = 0; $i -lt $ops.Count; $i++) { if ($ops[$i] -like 'record:*/switching') { $switching = $i } }
+            $stable = [array]::IndexOf($ops, 'record:acrylic/stable', $switching + 1)
+            $stable | Should -BeGreaterThan -1 -Because ($ops -join ', ')
+            [array]::LastIndexOf($ops, 'worker-task-start') | Should -BeGreaterThan $stable -Because ($ops -join ', ')
+        }
+
         function Set-EngineTestFailureAge {
             param([double]$Hours)
             $record = Get-EngineTestRecord
@@ -379,7 +390,14 @@ Describe "DNS engine switch" {
             $true
         } -ModuleName DNS
         Mock Stop-ScheduledTask { Invoke-EngineTestStep 'worker-task-stop' { $global:machine.Worker = 'Stopped' } } -ModuleName DNS
-        Mock Start-ScheduledTask { Invoke-EngineTestStep 'worker-task-start' { $global:machine.Worker = 'Running' } } -ModuleName DNS
+        # The worker script exits at once unless the record says acrylic and stable.
+        Mock Start-ScheduledTask {
+            Invoke-EngineTestStep 'worker-task-start' {
+                $record = Get-EngineTestRecord
+                $wanted = -not $record -or ($record.activeEngine -ceq 'acrylic' -and $record.phase -ceq 'stable')
+                $global:machine.Worker = if ($wanted) { 'Running' } else { 'Stopped' }
+            }
+        } -ModuleName DNS
         Mock Restart-OpenPathResidentAgentProcesses { @() } -ModuleName DNS
         Mock Clear-OpenPathDnsClientCache { } -ModuleName DNS
         Mock Test-FirewallActive { $global:machine.Firewall } -ModuleName DNS
@@ -656,7 +674,7 @@ Describe "DNS engine switch" {
             $result.Status | Should -Be 'Failed'
             $result.ReasonCode | Should -Be $Reason
             Assert-EngineTestOn acrylic
-            $global:machine.Worker | Should -Be 'Running'
+            Assert-EngineTestWorkerStartedAfterRecord
             (Get-EngineTestRecord).lastFailure.reason | Should -Be $Reason
             (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
             @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
@@ -749,7 +767,7 @@ Describe "DNS engine switch" {
             $result.Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
             Assert-EngineTestOn acrylic
             $global:machine.Hosts | Should -Be @('allowed.example')
-            $global:machine.Worker | Should -Be 'Running'
+            Assert-EngineTestWorkerStartedAfterRecord
             @($global:machine.Reports) | Should -Be @('dns_engine_returned_to_acrylic')
         }
 
@@ -1035,6 +1053,7 @@ Describe "DNS engine switch" {
             $result.Status | Should -Be 'Switched'
             $result.Engine | Should -Be 'acrylic'
             Assert-EngineTestOn acrylic
+            Assert-EngineTestWorkerStartedAfterRecord
             (Get-EngineTestRecord).lastFailure.binarySha256 | Should -Be (Get-EngineTestHash $global:engineTestNew)
             @($global:machine.Reports) | Should -Be @('dns_engine_returned_to_acrylic')
         }

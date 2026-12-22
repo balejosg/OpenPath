@@ -1,16 +1,3 @@
-function ConvertTo-OpenPathIsoTimestamp {
-    <#
-    .SYNOPSIS
-    Normalizes a JSON timestamp to invariant ISO-8601, including PowerShell 7 DateTime coercion.
-    #>
-    param([AllowNull()][object]$Value)
-
-    if ($null -eq $Value) { return '' }
-    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime().ToString('o') }
-    if ($Value -is [DateTime]) { return $Value.ToUniversalTime().ToString('o') }
-    return [string]$Value
-}
-
 function New-OpenPathDnsProxyState {
     <#
     .SYNOPSIS

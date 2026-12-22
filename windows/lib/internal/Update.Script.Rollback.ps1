@@ -54,7 +54,7 @@ function Invoke-OpenPathUpdateRollback {
                         Write-UpdateCatchLog 'Restored backup is a disabled classroom marker; keeping fail-open state' -Level WARN
                     }
                     else {
-                        Update-AcrylicHost -WhitelistedDomains $backupSections.Whitelist -BlockedSubdomains $backupSections.BlockedSubdomains -ErrorAction SilentlyContinue | Out-Null
+                        Update-OpenPathDnsPolicy -WhitelistedDomains $backupSections.Whitelist -BlockedSubdomains $backupSections.BlockedSubdomains -ErrorAction SilentlyContinue | Out-Null
                     }
                     return $isDisabled
                 })

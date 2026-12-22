@@ -114,8 +114,15 @@ function Initialize-OpenPathUpdateRuntimeSession {
         'Set-OpenPathNonAdminAppControl',
         'Get-AcrylicPath',
         'Update-AcrylicHost',
-        'Restart-AcrylicService',
         'Invoke-OpenPathAcrylicRestartLockScope',
+        'Get-OpenPathDnsEngineState',
+        'Update-OpenPathDnsPolicy',
+        'Restart-OpenPathDnsEngine',
+        'Get-OpenPathAgentServiceState',
+        'Send-OpenPathAgentServiceReload',
+        'Wait-OpenPathAgentServicePolicy',
+        'Invoke-OpenPathAgentServicePolicyReload',
+        'Test-OpenPathRuntimeDependencyWorkerWanted',
         'Clear-OpenPathDnsClientCache',
         'Clear-OpenPathRuntimeDependencyOverlay',
         'Restore-OriginalDNS',
@@ -493,6 +500,9 @@ function Invoke-OpenPathRuntimeDependencyQueueApply {
     <#
     .SYNOPSIS
     Processes the runtime dependency queue and updates the Acrylic hosts file from the current whitelist.
+    .DESCRIPTION
+    With openpathd as the engine there is nothing to do: the service is the only
+    consumer of the queue and the only one that seals the overlay.
     #>
     [CmdletBinding()]
     param(
@@ -518,6 +528,11 @@ function Invoke-OpenPathRuntimeDependencyQueueApply {
     if ($runtimeDependencyQueueSections.IsDisabled) {
         # A disabled classroom is open: nothing to apply, the queue stays pending.
         $result['ClassroomDisabled'] = $true
+        if ($PassThru) { return [PSCustomObject]$result }
+        return $false
+    }
+
+    if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
         if ($PassThru) { return [PSCustomObject]$result }
         return $false
     }
@@ -576,6 +591,59 @@ function Invoke-OpenPathRuntimeDependencyQueueApply {
     return [bool]$runtimeDependencyQueueResult.Changed
 }
 
+function Wait-OpenPathAgentServiceRuntimeDependencies {
+    <#
+    .SYNOPSIS
+    Asks openpathd to apply the queue and waits until it has sealed what was queued
+    at the start. Returns Confirmed, Reason and AppliedGeneration.
+    .DESCRIPTION
+    Takes no lock: the service needs the writers lock to seal. Only the files of the
+    start count, because students can write to the queue and keep it busy.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+
+        [AllowEmptyCollection()][string[]]$QueueFiles = @(),
+
+        [int]$TimeoutMs = 10000
+    )
+
+    $result = [ordered]@{ Confirmed = $false; Reason = ''; AppliedGeneration = 0 }
+    if ($null -eq (Get-OpenPathAgentServiceState -OpenPathRoot $OpenPathRoot)) {
+        $result['Reason'] = 'openpathd is not running'
+        return [PSCustomObject]$result
+    }
+
+    $null = Send-OpenPathAgentServiceReload
+    $overlayPath = Join-Path $OpenPathRoot 'data\runtime-dependency-overlay.json'
+    $targetGeneration = $null
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        # One failed read does not end the wait: the service replaces the file while it runs.
+        $state = Get-OpenPathAgentServiceState -OpenPathRoot $OpenPathRoot
+        if ($state) { $result['AppliedGeneration'] = [long]$state.appliedOverlayGeneration }
+
+        # The service writes the overlay before it removes the requests.
+        if ($state -and $null -eq $targetGeneration -and @($QueueFiles | Where-Object { [System.IO.File]::Exists($_) }).Count -eq 0) {
+            $overlay = Get-OpenPathRuntimeDependencyOverlayState -Path $overlayPath
+            if ($overlay.Exists -or -not [System.IO.File]::Exists($overlayPath)) {
+                $targetGeneration = [long]$overlay.Generation
+            }
+        }
+        if ($state -and $null -ne $targetGeneration -and $result['AppliedGeneration'] -ge $targetGeneration) {
+            $result['Confirmed'] = $true
+            return [PSCustomObject]$result
+        }
+
+        if ($stopwatch.ElapsedMilliseconds -ge $TimeoutMs) {
+            $result['Reason'] = if ($state) { "openpathd did not apply them within $TimeoutMs ms" } else { 'openpathd is not running' }
+            return [PSCustomObject]$result
+        }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 function Invoke-OpenPathRuntimeDependencyFastApply {
     <#
     .SYNOPSIS
@@ -583,7 +651,8 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
     .DESCRIPTION
     Intended for rapid in-session runtime dependency propagation triggered by the native host.
     Skips the whitelist download and post-download processing steps. Restarts the Acrylic service
-    only when the queue produced changes.
+    only when the queue produced changes. With openpathd as the engine it only waits for the
+    service to apply the queue.
     #>
     [CmdletBinding()]
     param(
@@ -594,6 +663,8 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
         [int]$LockWaitTimeoutSeconds = 20,
 
         [string]$WorkerStatePath = '',
+
+        [int]$ServiceWaitTimeoutMs = 10000,
 
         [switch]$PassThru
     )
@@ -645,7 +716,48 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
         return [int]$Code
     }
 
+    # Hot path: the mirror only changes when the whitelist or config inputs change.
+    # Rebuilding it on every dependency batch cost ~5 s of the 2A baseline
+    # (08:14:39 "fast apply" -> 08:14:44 "detected 6 queue file(s)").
+    $syncNativeHostMirror = {
+        $mirrorSyncStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $mirrorSynced = [bool](Sync-FirefoxNativeHostMirrorIfChanged -OpenPathRoot $OpenPathRoot -WhitelistPath $whitelistPath)
+        $mirrorSyncStopwatch.Stop()
+        $metrics['mirrorSynced'] = [bool]$mirrorSynced
+        $metrics['mirrorSyncMs'] = [int]$mirrorSyncStopwatch.ElapsedMilliseconds
+        if ($mirrorSynced) {
+            Write-OpenPathLog "Runtime dependency fast apply synced the Firefox native host mirror (ms=$($mirrorSyncStopwatch.ElapsedMilliseconds))"
+        }
+    }
+
     try {
+        if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+            if (-not (Test-Path $whitelistPath -ErrorAction SilentlyContinue)) {
+                Write-OpenPathLog "Runtime dependency fast apply skipped because local whitelist is missing" -Level WARN
+                return (& $buildFastApplyResult 1)
+            }
+            & $syncNativeHostMirror
+            # openpathd applies nothing while the classroom is open.
+            if ((Get-OpenPathWhitelistSectionsFromFile -Path $whitelistPath).IsDisabled) {
+                return (& $buildFastApplyResult 0)
+            }
+
+            $queuePath = Join-Path $OpenPathRoot 'data\runtime-dependency-queue'
+            $queueFiles = @()
+            if ([System.IO.Directory]::Exists($queuePath)) {
+                $queueFiles = @([System.IO.Directory]::GetFiles($queuePath, '*.json'))
+            }
+            $metrics['detectedQueueFiles'] = $queueFiles.Count
+            $wait = Wait-OpenPathAgentServiceRuntimeDependencies -OpenPathRoot $OpenPathRoot -QueueFiles $queueFiles -TimeoutMs $ServiceWaitTimeoutMs
+            $metrics['appliedGeneration'] = [int]$wait.AppliedGeneration
+            if (-not $wait.Confirmed) {
+                Write-OpenPathLog "Runtime dependency fast apply: $($wait.Reason); dependencies remain pending" -Level WARN
+                return (& $buildFastApplyResult 1)
+            }
+            Write-OpenPathLog "Runtime dependency fast apply confirmed by openpathd: queueFiles=$($queueFiles.Count) appliedGeneration=$($wait.AppliedGeneration)"
+            return (& $buildFastApplyResult 0)
+        }
+
         $mutex = [System.Threading.Mutex]::new($false, $WriteMutexName)
         try {
             $lockAcquired = $mutex.WaitOne(0)
@@ -700,18 +812,7 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
             }
         }
 
-        $config = $null
-        $mirrorSyncStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-        # Hot path: the mirror only changes when the whitelist or config inputs change.
-        # Rebuilding it on every dependency batch cost ~5 s of the 2A baseline
-        # (08:14:39 "fast apply" -> 08:14:44 "detected 6 queue file(s)").
-        $mirrorSynced = [bool](Sync-FirefoxNativeHostMirrorIfChanged -OpenPathRoot $OpenPathRoot -WhitelistPath $whitelistPath)
-        $mirrorSyncStopwatch.Stop()
-        $metrics['mirrorSynced'] = [bool]$mirrorSynced
-        $metrics['mirrorSyncMs'] = [int]$mirrorSyncStopwatch.ElapsedMilliseconds
-        if ($mirrorSynced) {
-            Write-OpenPathLog "Runtime dependency fast apply synced the Firefox native host mirror (ms=$($mirrorSyncStopwatch.ElapsedMilliseconds))"
-        }
+        & $syncNativeHostMirror
 
         $queuePath = Join-Path $OpenPathRoot 'data\runtime-dependency-queue'
         $maxDrainIterations = 3
@@ -762,7 +863,8 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
                     # Phase 8g G1: the fast apply just wrote the hosts file, so
                     # the restart skips its redundant pre-lock read/hash and
                     # decides once inside the lock.
-                    $acrylicReloaded = [bool](Restart-AcrylicService -ContentChanged:([bool]$queueResult.AcrylicHostsChanged))
+                    # Refused during an engine switch: nothing is stamped then.
+                    $acrylicReloaded = [bool](Restart-OpenPathDnsEngine -ContentChanged:([bool]$queueResult.AcrylicHostsChanged))
                     $reloadStopwatch.Stop()
                     $metrics['acrylicReloadMs'] = [int]$metrics['acrylicReloadMs'] + [int]$reloadStopwatch.ElapsedMilliseconds
 
@@ -816,7 +918,7 @@ function Invoke-OpenPathRuntimeDependencyFastApply {
                     break
                 }
             }
-            else {
+            elseif ((Get-OpenPathDnsEngineState).Phase -ne 'switching') {
                 # The effective Acrylic content did not change and was already applied:
                 # mark the current overlay generation without paying another restart.
                 Set-OpenPathRuntimeDependencyOverlayApplied | Out-Null
@@ -1396,6 +1498,9 @@ function Clear-StaleFailsafeState {
     <#
     .SYNOPSIS
     Removes the stale fail-safe marker file when it exists.
+    .DESCRIPTION
+    openpathd stays in the fail-safe until it reloads without the file, so the removal
+    is confirmed with it here, for every caller.
     #>
     [CmdletBinding()]
     param(
@@ -1404,18 +1509,26 @@ function Clear-StaleFailsafeState {
 
     if (Test-Path $StaleFailsafeStatePath) {
         Remove-Item $StaleFailsafeStatePath -Force -ErrorAction SilentlyContinue
+        if (Test-Path $StaleFailsafeStatePath) {
+            Write-OpenPathLog "Could not remove the stale fail-safe marker" -Level WARN
+            return
+        }
         Write-OpenPathLog "Cleared stale fail-safe marker"
+        if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+            $null = Invoke-OpenPathAgentServicePolicyReload -InputName 'stale-failsafe-state.json'
+        }
     }
 }
 
 function Enter-StaleWhitelistFailsafe {
     <#
     .SYNOPSIS
-    Activates stale-whitelist fail-safe mode by narrowing Acrylic to control domains and persisting a state marker.
+    Activates stale-whitelist fail-safe mode by persisting a state marker and narrowing DNS to control domains.
     .DESCRIPTION
-    Derives control domains from the config whitelist and API URLs, then updates the Acrylic host
-    configuration to allow only those domains. Writes a fail-safe state file with the entry timestamp
-    and whitelist age so downstream logic can detect and exit the fail-safe state.
+    Derives control domains from the config whitelist and API URLs. Writes a fail-safe state file with
+    the entry timestamp and whitelist age so downstream logic can detect and exit the fail-safe state,
+    then hands those domains to the DNS engine. openpathd enters the mode because the file exists, so
+    the file comes first and is written atomically.
     #>
     [CmdletBinding()]
     param(
@@ -1438,15 +1551,19 @@ function Enter-StaleWhitelistFailsafe {
     $controlDomains = @(Get-OpenPathStaleFailsafeControlDomains -Config $Config)
 
     Write-OpenPathLog "Entering stale-whitelist fail-safe mode (age=$WhitelistAgeHours h)" -Level WARN
-    Update-AcrylicHost -WhitelistedDomains $controlDomains -BlockedSubdomains @()
-    Restore-OpenPathProtectedMode -Config $Config -PolicyState $policyState | Out-Null
-
-    @{
+    Write-OpenPathAtomicJsonFile -Path $StaleFailsafeStatePath -Depth 8 -Data @{
         enteredAt = (Get-Date -Format 'o')
         whitelistAgeHours = [Math]::Round($WhitelistAgeHours, 2)
         controlDomains = $controlDomains
-    } | ConvertTo-Json -Depth 8 | Set-Content $StaleFailsafeStatePath -Encoding UTF8
+    }
+    Update-OpenPathDnsPolicy -WhitelistedDomains $controlDomains -BlockedSubdomains @()
+    Restore-OpenPathProtectedMode -Config $Config -PolicyState $policyState | Out-Null
 
+    if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd' -and
+        -not (Wait-OpenPathAgentServicePolicy -InputName 'stale-failsafe-state.json' -TimeoutMs 0).Confirmed) {
+        Write-OpenPathLog "openpathd has not confirmed the stale fail-safe yet" -Level WARN
+        return
+    }
     Write-OpenPathLog "Stale fail-safe active. Control domains: $($controlDomains -join ', ')" -Level WARN
 }
 

@@ -614,6 +614,14 @@ function Stop-OpenPathDnsEngineWorker {
     $null = Restart-OpenPathResidentAgentProcesses -OpenPathRoot $Root -ScriptNames @('Start-RuntimeDependencyWorker.ps1')
 }
 
+function Start-OpenPathDnsEngineWorker {
+    # only once the record says acrylic/stable: the worker exits at once before that
+    if (Get-Command -Name 'Start-ScheduledTask' -ErrorAction SilentlyContinue) {
+        try { Start-ScheduledTask -TaskName $script:OpenPathDnsEngineWorkerTask -ErrorAction Stop }
+        catch { Write-OpenPathLog "Could not start the runtime dependency worker task: $_" -Level WARN }
+    }
+}
+
 function Enable-OpenPathDnsEngineAcrylic {
     # makes Acrylic serve DNS again: '' on success, else what failed
     param(
@@ -636,14 +644,7 @@ function Enable-OpenPathDnsEngineAcrylic {
     # A running Acrylic may still hold an older configuration.
     $null = Stop-OpenPathDnsEngineProcess -Engine acrylic
     if (-not (Ensure-AcrylicService -Start)) { return 'service' }
-    $failed = Test-OpenPathDnsEngineServing -Root $Root -Engine acrylic
-    if ($failed) { return $failed }
-
-    if (Get-Command -Name 'Start-ScheduledTask' -ErrorAction SilentlyContinue) {
-        try { Start-ScheduledTask -TaskName $script:OpenPathDnsEngineWorkerTask -ErrorAction Stop }
-        catch { Write-OpenPathLog "Could not start the runtime dependency worker task: $_" -Level WARN }
-    }
-    return ''
+    return (Test-OpenPathDnsEngineServing -Root $Root -Engine acrylic)
 }
 
 function Restore-OpenPathDnsEnginePreviousBinary {
@@ -723,6 +724,7 @@ function Undo-OpenPathDnsEngineSwitch {
     }
 
     Set-OpenPathDnsEngineRecord -Root $Root -State $State -Change $change
+    if ($undone -and $engine -eq 'acrylic') { Start-OpenPathDnsEngineWorker }
     if (-not $undone) {
         Write-OpenPathLog "Could not restore a working $engine DNS engine; the record says $engine so that it gets repaired" -Level ERROR
     }
@@ -1025,6 +1027,7 @@ function Switch-OpenPathDnsEngine {
             $committed = $true
             $null = Set-OpenPathDnsEngineBootState -Engine $Engine
             $null = Clear-OpenPathDnsClientCache
+            if ($Engine -eq 'acrylic') { Start-OpenPathDnsEngineWorker }
         }
     }
     catch {
@@ -1219,6 +1222,7 @@ function Invoke-OpenPathDnsEngineFallbackStep {
             Set-OpenPathDnsEngineRecord -Root $Root -State $state -Change $settled
             $null = Set-OpenPathDnsEngineBootState -Engine acrylic
             $null = Clear-OpenPathDnsClientCache
+            Start-OpenPathDnsEngineWorker
             return (New-OpenPathDnsEngineOutcome -Status Switched -ReasonCode 'dns-engine-returned-to-acrylic' -Report 'dns_engine_returned_to_acrylic')
         }
         Write-OpenPathLog "Acrylic could not take over check=$check" -Level ERROR

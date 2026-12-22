@@ -302,6 +302,31 @@ Describe "Runtime dependency worker" {
             $applyIndex | Should -BeGreaterThan $heartbeatIndex
         }
 
+        It "stops by itself once the engine is no longer Acrylic, leaving the state file alone" {
+            $handoverQueue = Join-Path $TestDrive 'handover-queue'
+            New-Item -ItemType Directory -Path $handoverQueue -Force | Out-Null
+            $handoverState = Join-Path $TestDrive 'handover-state.json'
+            function Test-OpenPathRuntimeDependencyWorkerWanted { return $false }
+
+            try {
+                $exitCode = Start-OpenPathRuntimeDependencyWorker `
+                    -QueuePath $handoverQueue `
+                    -StatePath $handoverState `
+                    -ApplyAction { return @{ ExitCode = 0; LockBusy = $false } } `
+                    -HeartbeatSeconds 1 `
+                    -WatcherTimeoutMs 100 `
+                    -MaxCycles 60
+            }
+            finally {
+                Remove-Item Function:\Test-OpenPathRuntimeDependencyWorkerWanted -ErrorAction SilentlyContinue
+            }
+
+            $exitCode | Should -Be 0
+            $state = Get-Content $handoverState -Raw | ConvertFrom-Json
+            $state.lastResult | Should -Not -Be 'stopped'
+            $state.cycles | Should -BeLessThan 30
+        }
+
         It "logs the oldest queue file age when it detects a batch" {
             $ageQueue = Join-Path $TestDrive 'age-queue'
             New-Item -ItemType Directory -Path $ageQueue -Force | Out-Null

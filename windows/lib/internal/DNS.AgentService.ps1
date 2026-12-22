@@ -4,6 +4,16 @@
 # The engine record is read on every call: resident processes live for days and
 # outlive an engine switch.
 
+# The resident worker script dot-sources this file alone, before any module.
+if ($PSScriptRoot) {
+    if (-not (Get-Command -Name 'Get-OpenPathCapabilityStorageRoot' -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'CapabilityStorage.ps1')
+    }
+    if (-not (Get-Command -Name 'Resolve-OpenPathWindowsRoot' -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'WindowsRoot.ps1')
+    }
+}
+
 $script:OpenPathAgentServiceName = 'OpenPathAgentSvc'
 $script:OpenPathAgentServicePipeName = 'OpenPathAgentControl'
 # The inputs of INPUTS in openpathd's policy_loader.rs, minus the runtime
@@ -16,6 +26,19 @@ $script:OpenPathAgentServiceInputs = @(
     'stale-failsafe-state.json',
     'dns-failure-mode.json'
 )
+
+function ConvertTo-OpenPathIsoTimestamp {
+    <#
+    .SYNOPSIS
+    Normalizes a JSON timestamp to invariant ISO-8601, including PowerShell 7 DateTime coercion.
+    #>
+    param([AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime().ToString('o') }
+    if ($Value -is [DateTime]) { return $Value.ToUniversalTime().ToString('o') }
+    return [string]$Value
+}
 
 function Get-OpenPathAgentServiceDataPath {
     # path of one file in the agent data directory
@@ -148,6 +171,20 @@ function Get-OpenPathDnsEngineState {
         PostponedSince      = ConvertTo-OpenPathIsoTimestamp -Value (Get-OpenPathAgentServiceRecordValue -Record $record -Name 'postponedSince')
         PostponedReportedAt = ConvertTo-OpenPathIsoTimestamp -Value (Get-OpenPathAgentServiceRecordValue -Record $record -Name 'postponedReportedAt')
     }
+}
+
+function Test-OpenPathRuntimeDependencyWorkerWanted {
+    <#
+    .SYNOPSIS
+    Whether the resident PowerShell worker has to run: openpathd does its job, and a
+    switch must not have two processes on the queue.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$OpenPathRoot = '')
+
+    $engine = Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot
+    return ($engine.ActiveEngine -eq 'acrylic' -and $engine.Phase -eq 'stable')
 }
 
 function Get-OpenPathAgentServiceState {

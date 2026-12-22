@@ -1632,15 +1632,17 @@ function Complete-OpenPathAgentUpdateFinalization {
                         if (Get-Command -Name 'Restore-OpenPathProtectedMode' -ErrorAction SilentlyContinue) {
                             Restore-OpenPathProtectedMode -Config $Config -PolicyState $finalizationPolicyState | Out-Null
                         }
-                        elseif (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue) {
-                            Restart-AcrylicService | Out-Null
+                        elseif (Get-Command -Name 'Restart-OpenPathDnsEngine' -ErrorAction SilentlyContinue) {
+                            Restart-OpenPathDnsEngine | Out-Null
                         }
                     }
                     # Resident processes keep the modules they loaded at start and would run the
                     # new internal scripts against them; restart them on the updated tree.
                     $restartedResident = @(Restart-OpenPathResidentAgentProcesses -OpenPathRoot $OpenPathRoot)
                     if (Get-Command -Name 'Start-OpenPathTask' -ErrorAction SilentlyContinue) {
-                        if ($restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
+                        $workerWanted = -not (Get-Command -Name 'Test-OpenPathRuntimeDependencyWorkerWanted' -ErrorAction SilentlyContinue) -or
+                            (Test-OpenPathRuntimeDependencyWorkerWanted -OpenPathRoot $OpenPathRoot)
+                        if ($workerWanted -and $restartedResident -contains 'Start-RuntimeDependencyWorker.ps1') {
                             Start-OpenPathTask -TaskType RuntimeDependencyWorker | Out-Null
                         }
                         Start-OpenPathTask -TaskType SSE | Out-Null

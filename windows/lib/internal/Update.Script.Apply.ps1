@@ -599,13 +599,21 @@ function Handle-OpenPathNotModified {
         Clear-StaleFailsafeState -StaleFailsafeStatePath $StaleFailsafeStatePath
     }
 
+    $healthStatus = 'HEALTHY'
+    $healthAction = 'not_modified'
     try {
+        # openpathd may have rejected the whitelist of an earlier cycle: the file is
+        # current then, but not what the machine enforces.
+        if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd' -and -not (Invoke-OpenPathAgentServicePolicyReload).Confirmed) {
+            $healthStatus = 'DEGRADED'
+            $healthAction = 'dns_policy_not_confirmed'
+        }
         $runtimeHealth = Get-OpenPathRuntimeHealth
-        Send-OpenPathHealthReport -Status 'HEALTHY' `
+        Send-OpenPathHealthReport -Status $healthStatus `
             -DnsServiceRunning $runtimeHealth.DnsServiceRunning `
             -DnsResolving $runtimeHealth.DnsResolving `
             -FailCount 0 `
-            -Actions (Join-OpenPathUpdateHealthActions -Action 'not_modified' -Suffix $HealthActionSuffix) | Out-Null
+            -Actions (Join-OpenPathUpdateHealthActions -Action $healthAction -Suffix $HealthActionSuffix) | Out-Null
     }
     catch {
         # Ignore health reporting errors
@@ -718,7 +726,10 @@ function Handle-OpenPathWhitelistApply {
     # plan restarted Acrylic and flushed DNS, stamp exactly the generation this
     # cycle applied. The dependency fast apply then only confirms it instead of
     # paying a redundant restart for content the update already made operative.
-    if ($queueScope.Overlay -and
+    # openpathd seals its own overlay: it may not have loaded this one yet.
+    $openPathdActive = (Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd'
+    if (-not $openPathdActive -and
+        $queueScope.Overlay -and
         ($queueScope.Overlay.Generation -gt $queueScope.Overlay.AppliedGeneration) -and
         $repairResult -and
         ($repairResult.AcrylicRunning -eq $true) -and
@@ -732,12 +743,29 @@ function Handle-OpenPathWhitelistApply {
 
     Clear-StaleFailsafeState -StaleFailsafeStatePath $StaleFailsafeStatePath
 
+    # Not a failed update: openpathd loads the new whitelist when it answers, so
+    # rolling it back would only delay it.
+    # The fail-safe marker was removed just now, after the restart was confirmed.
+    $unconfirmed = $openPathdActive -and
+        @($repairPlan.Actions) -contains 'RestoreProtectedMode' -and
+        (-not ($repairResult -and $repairResult.AcrylicRunning -eq $true) -or
+            -not (Wait-OpenPathAgentServicePolicy -InputName 'stale-failsafe-state.json' -TimeoutMs 0).Confirmed)
+    $healthStatus = 'HEALTHY'
+    $healthAction = 'update'
+    if ($unconfirmed) {
+        $healthStatus = 'DEGRADED'
+        $healthAction = 'dns_policy_not_confirmed'
+        Write-OpenPathLog 'openpathd has not confirmed the new whitelist' -Level WARN
+    }
+
     $runtimeHealth = Get-OpenPathRuntimeHealth
-    Send-OpenPathHealthReport -Status 'HEALTHY' `
+    Send-OpenPathHealthReport -Status $healthStatus `
         -DnsServiceRunning $runtimeHealth.DnsServiceRunning `
         -DnsResolving $runtimeHealth.DnsResolving `
         -FailCount 0 `
-        -Actions (Join-OpenPathUpdateHealthActions -Action 'update' -Suffix $HealthActionSuffix) | Out-Null
+        -Actions (Join-OpenPathUpdateHealthActions -Action $healthAction -Suffix $HealthActionSuffix) | Out-Null
 
-    Write-OpenPathLog "=== OpenPath update completed successfully ==="
+    if (-not $unconfirmed) {
+        Write-OpenPathLog "=== OpenPath update completed successfully ==="
+    }
 }

@@ -2150,7 +2150,12 @@ function Invoke-OpenPathWatchdogResidentTaskStage {
         # from the dependency readiness path. If the process died (or was killed),
         # the task leaves Running and the fallback schtasks trigger pays a cold
         # start for every batch, so the watchdog restarts it like the SSE listener.
-        $runtimeDependencyWorkerTask = Get-ScheduledTask -TaskName "OpenPath-RuntimeDependencyWorker" -ErrorAction SilentlyContinue
+        # With openpathd, or during a switch, the worker is meant to be stopped.
+        $workerWanted = -not (Get-Command -Name 'Test-OpenPathRuntimeDependencyWorkerWanted' -ErrorAction SilentlyContinue) -or
+            (Test-OpenPathRuntimeDependencyWorkerWanted)
+        $runtimeDependencyWorkerTask = if ($workerWanted) {
+            Get-ScheduledTask -TaskName "OpenPath-RuntimeDependencyWorker" -ErrorAction SilentlyContinue
+        }
         if ($runtimeDependencyWorkerTask -and $runtimeDependencyWorkerTask.State -ne 'Running') {
             $issues += "Runtime dependency worker not running"
             Write-OpenPathLog "Watchdog: runtime dependency worker not running, restarting..." -Level WARN

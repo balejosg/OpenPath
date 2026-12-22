@@ -617,6 +617,24 @@ Describe "Watchdog check stages" {
                 Remove-Variable -Name startedTasks -Scope Script -ErrorAction SilentlyContinue
             }
         }
+
+        It "neither reports nor starts a dependency worker that is not wanted" {
+            $script:startedTasks = @()
+            function global:Get-ScheduledTask { param($TaskName) [pscustomobject]@{ TaskName = $TaskName; State = 'Ready' } }
+            function global:Start-ScheduledTask { param($TaskName) $script:startedTasks += $TaskName }
+            function global:Test-OpenPathRuntimeDependencyWorkerWanted { return $false }
+
+            try {
+                $result = Invoke-OpenPathWatchdogResidentTaskStage
+
+                @($result.Issues) | Should -Be @('SSE listener not running')
+                @($script:startedTasks) | Should -Be @('OpenPath-SSE')
+            }
+            finally {
+                Remove-Item Function:\Get-ScheduledTask, Function:\Start-ScheduledTask, Function:\Test-OpenPathRuntimeDependencyWorkerWanted -ErrorAction SilentlyContinue
+                Remove-Variable -Name startedTasks -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     Context "Integrity stage" {

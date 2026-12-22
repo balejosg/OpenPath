@@ -519,7 +519,7 @@ public static class OpenPathAbandonedMutexHolder {
                 [pscustomobject]@{ IsDisabled = $true; ReadSucceeded = $true; Whitelist = @(); BlockedSubdomains = @() }
             }
             function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath) }
-            function Update-AcrylicHost { param($WhitelistedDomains, $BlockedSubdomains, $ErrorAction) $script:acrylicUpdates++ }
+            function Update-OpenPathDnsPolicy { param($WhitelistedDomains, $BlockedSubdomains, $ErrorAction) $script:acrylicUpdates++ }
             function Restore-OpenPathProtectedMode { param($Config, $ErrorAction) $script:protectedModeRestores++ }
             function Write-UpdateCatchLog { param([string]$Message, [string]$Level) }
             function Write-OpenPathLog { param([string]$Message, [string]$Level) }
@@ -604,8 +604,8 @@ public static class OpenPathAbandonedMutexHolder {
             Assert-ContentContainsAll -Content $applyContent -Needles @(
                 'function Join-OpenPathUpdateHealthActions',
                 '[string]$HealthActionSuffix = ''''',
-                'Join-OpenPathUpdateHealthActions -Action ''update'' -Suffix $HealthActionSuffix',
-                'Join-OpenPathUpdateHealthActions -Action ''not_modified'' -Suffix $HealthActionSuffix',
+                '$healthAction = ''update''',
+                '$healthAction = ''not_modified''',
                 'Join-OpenPathUpdateHealthActions -Action $healthAction -Suffix $HealthActionSuffix',
                 'download_failed_cached_whitelist'
             )
@@ -861,6 +861,7 @@ public static class OpenPathAbandonedMutexHolder {
                 function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) }
                 function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths) return "## WHITELIST`nexample.org" }
                 function Invoke-OpenPathRuntimeDependencyQueueApply { param($WhitelistPath, [switch]$PassThru) if ($PassThru) { return [pscustomobject]@{ Changed = $false; Processed = 0; Rejected = 0 } } return $false }
+                function Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
                 function Get-OpenPathRuntimeDependencyOverlayState { return $null }
 
                 function Set-OpenPathTestFailureState {
@@ -1397,7 +1398,7 @@ public static class OpenPathAbandonedMutexHolder {
                 '$overlayUnappliedBefore',
                 '$maxDrainIterations',
                 '$queueResult.AcrylicHostsChanged',
-                '$acrylicReloaded = [bool](Restart-AcrylicService -ContentChanged:([bool]$queueResult.AcrylicHostsChanged))',
+                '$acrylicReloaded = [bool](Restart-OpenPathDnsEngine -ContentChanged:([bool]$queueResult.AcrylicHostsChanged))',
                 'Set-OpenPathRuntimeDependencyOverlayApplied | Out-Null',
                 'Runtime dependency fast apply could not write the Acrylic hosts file',
                 'Runtime dependency fast apply metrics',
@@ -2503,6 +2504,7 @@ public static class OpenPathAbandonedMutexHolder {
                 return (& $Action)
             }
             function Clear-StaleFailsafeState { param($StaleFailsafeStatePath) }
+            function Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
             function Get-OpenPathRuntimeHealth { [PSCustomObject]@{ DnsServiceRunning = $true; DnsResolving = $true } }
             function Send-OpenPathHealthReport { param() [PSCustomObject]@{} }
             function Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
@@ -4401,9 +4403,10 @@ public static class OpenPathAbandonedMutexHolder {
         }
 
         It "Restores protected mode after an update only when the local whitelist is not disabled" -TestCases @(
-            @{ Whitelist = '# DESACTIVADO'; ExpectedRestores = 0; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 0 }
-            @{ Whitelist = "## WHITELIST`nexample.org"; ExpectedRestores = 1; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 0 }
-            @{ Whitelist = $null; ExpectedRestores = 1; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 1 }
+            @{ Whitelist = '# DESACTIVADO'; ExpectedRestores = 0; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 0; WorkerWanted = $true }
+            @{ Whitelist = "## WHITELIST`nexample.org"; ExpectedRestores = 1; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 0; WorkerWanted = $true }
+            @{ Whitelist = $null; ExpectedRestores = 1; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 1; WorkerWanted = $true }
+            @{ Whitelist = "## WHITELIST`nexample.org"; ExpectedRestores = 1; ExpectedAcrylicRestarts = 0; ExpectedUnknownLogs = 0; WorkerWanted = $false }
         ) {
             $root = Join-Path $TestDrive ('finalize-fail-open-' + [guid]::NewGuid().ToString('N'))
             $destination = Join-Path $root 'lib/existing.ps1'
@@ -4445,12 +4448,14 @@ public static class OpenPathAbandonedMutexHolder {
                 ExpectedRestores = $ExpectedRestores
                 ExpectedAcrylicRestarts = $ExpectedAcrylicRestarts
                 ExpectedUnknownLogs = $ExpectedUnknownLogs
+                WorkerWanted = $WorkerWanted
             } {
                 $script:OpenPathRoot = $Root
+                $script:finalizationWorkerWanted = $WorkerWanted
                 Mock Write-OpenPathLog { }
                 Mock Send-OpenPathHealthReport { }
                 Mock Set-OpenPathConfig { }
-                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Restore-OpenPathProtectedMode', 'Restart-AcrylicService', 'Start-OpenPathTask', 'Save-OpenPathIntegrityBackup', 'New-OpenPathIntegrityBaseline')) {
+                foreach ($commandName in @('Register-OpenPathTask', 'Enable-OpenPathTask', 'Invoke-OpenPathFirefoxNativeHostCompiledEnsure', 'Register-OpenPathFirefoxNativeHost', 'Restore-OpenPathProtectedMode', 'Restart-AcrylicService', 'Start-OpenPathTask', 'Save-OpenPathIntegrityBackup', 'New-OpenPathIntegrityBaseline', 'Test-OpenPathRuntimeDependencyWorkerWanted')) {
                     if (-not (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
                         Set-Item -Path "function:$commandName" -Value { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
                     }
@@ -4464,6 +4469,7 @@ public static class OpenPathAbandonedMutexHolder {
                 Mock Start-OpenPathTask { }
                 Mock Save-OpenPathIntegrityBackup { }
                 Mock New-OpenPathIntegrityBaseline { }
+                Mock Test-OpenPathRuntimeDependencyWorkerWanted { $script:finalizationWorkerWanted }
                 Mock Remove-OpenPathAgentUpdateBackupDirectories { }
                 Mock Restart-OpenPathResidentAgentProcesses { @('Start-SSEListener.ps1', 'Start-RuntimeDependencyWorker.ps1') }
 
@@ -4473,7 +4479,7 @@ public static class OpenPathAbandonedMutexHolder {
                 Should -Invoke Restore-OpenPathProtectedMode -Times $ExpectedRestores -Exactly
                 Should -Invoke Restart-AcrylicService -Times $ExpectedAcrylicRestarts -Exactly
                 Should -Invoke Restart-OpenPathResidentAgentProcesses -Times 1 -Exactly -ParameterFilter { $OpenPathRoot -eq $Root }
-                Should -Invoke Start-OpenPathTask -Times 1 -Exactly -ParameterFilter { $TaskType -eq 'RuntimeDependencyWorker' -or @($Rest) -contains 'RuntimeDependencyWorker' }
+                Should -Invoke Start-OpenPathTask -Times ([int]$WorkerWanted) -Exactly -ParameterFilter { $TaskType -eq 'RuntimeDependencyWorker' -or @($Rest) -contains 'RuntimeDependencyWorker' }
                 Should -Invoke Start-OpenPathTask -Times 1 -Exactly -ParameterFilter { $TaskType -eq 'SSE' -or @($Rest) -contains 'SSE' }
                 Should -Invoke Write-OpenPathLog -Times $ExpectedUnknownLogs -Exactly -ParameterFilter {
                     $Message -match 'classroom_state_unknown'

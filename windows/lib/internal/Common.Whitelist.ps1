@@ -303,7 +303,7 @@ function Restore-OpenPathLatestCheckpoint {
             return [PSCustomObject]$result
         }
 
-        Update-AcrylicHost -WhitelistedDomains $domains -BlockedSubdomains @() | Out-Null
+        Update-OpenPathDnsPolicy -WhitelistedDomains $domains -BlockedSubdomains @() | Out-Null
         Restore-OpenPathProtectedMode -Config $Config -WhitelistSections $sections | Out-Null
 
         $result.Success = $true

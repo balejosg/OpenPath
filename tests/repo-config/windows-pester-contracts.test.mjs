@@ -21,7 +21,7 @@ test('checkpoint restore Pester test keeps DNS and firewall helpers module-scope
   );
 
   for (const helperName of [
-    'Update-AcrylicHost',
+    'Update-OpenPathDnsPolicy',
     'Restart-OpenPathDnsEngine',
     'Get-AcrylicPath',
     'Set-OpenPathFirewall',
@@ -36,7 +36,7 @@ test('checkpoint restore Pester test keeps DNS and firewall helpers module-scope
   }
 
   for (const helperName of [
-    'Update-AcrylicHost',
+    'Update-OpenPathDnsPolicy',
     'Restart-OpenPathDnsEngine',
     'Get-AcrylicPath',
     'Set-OpenPathFirewall',

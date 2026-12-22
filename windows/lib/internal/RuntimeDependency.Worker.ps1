@@ -508,6 +508,7 @@ function Start-OpenPathRuntimeDependencyWorker {
     }
 
     $watcher = $null
+    $handedOver = $false
     try {
         try {
             $watcher = New-Object System.IO.FileSystemWatcher
@@ -528,7 +529,22 @@ function Start-OpenPathRuntimeDependencyWorker {
         $noProgressCapMs = [Math]::Max(200, [Math]::Min($MaxNoProgressBackoffMs, [Math]::Max(1, $HeartbeatSeconds) * 1000))
         $stalledNames = ''
         $stalledRetry = [System.Diagnostics.Stopwatch]::StartNew()
+        $engineCheck = [System.Diagnostics.Stopwatch]::StartNew()
         while ($true) {
+            # A worker that outlived an engine switch stops by itself. The state file
+            # is openpathd's from then on, so it is not written again.
+            if ($engineCheck.Elapsed.TotalSeconds -ge [Math]::Max(1, $HeartbeatSeconds)) {
+                $engineCheck.Restart()
+                if ((Get-Command -Name 'Test-OpenPathRuntimeDependencyWorkerWanted' -ErrorAction SilentlyContinue) -and
+                    -not (Test-OpenPathRuntimeDependencyWorkerWanted -OpenPathRoot $OpenPathRoot)) {
+                    $handedOver = $true
+                    if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+                        Write-OpenPathLog 'Runtime dependency worker stopping: the DNS engine is no longer Acrylic'
+                    }
+                    return 0
+                }
+            }
+
             $cycles = [int]$state['cycles'] + 1
             $state['cycles'] = $cycles
 
@@ -669,7 +685,7 @@ function Start-OpenPathRuntimeDependencyWorker {
         if ($watcher) {
             try { $watcher.Dispose() } catch { }
         }
-        if (-not $Once) {
+        if (-not $Once -and -not $handedOver) {
             $state['lastResult'] = 'stopped'
             Write-OpenPathRuntimeDependencyWorkerState -State $state -StatePath $StatePath | Out-Null
         }

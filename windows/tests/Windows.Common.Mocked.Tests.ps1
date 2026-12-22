@@ -8,6 +8,11 @@ Describe "Common Module - Mocked Tests" {
                     return $true
                 }
             }
+            if (-not (Get-Command -Name 'Update-OpenPathDnsPolicy' -ErrorAction SilentlyContinue)) {
+                function script:Update-OpenPathDnsPolicy {
+                    return $true
+                }
+            }
             if (-not (Get-Command -Name 'Restart-OpenPathDnsEngine' -ErrorAction SilentlyContinue)) {
                 function script:Restart-OpenPathDnsEngine {
                     return $true
@@ -960,7 +965,7 @@ download.mozilla.org/firefox/releases
                     }
                 } -ModuleName Common
 
-                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Update-OpenPathDnsPolicy { $true } -ModuleName Common
                 Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
@@ -982,7 +987,7 @@ download.mozilla.org/firefox/releases
                 $restoredContent.Contains('google.com') | Should -BeTrue
                 $restoredContent.Contains('example.org') | Should -BeTrue
 
-                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
+                Should -Invoke Update-OpenPathDnsPolicy -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Restart-OpenPathDnsEngine -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Get-AcrylicPath -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 1 -Exactly
@@ -1011,7 +1016,7 @@ download.mozilla.org/firefox/releases
                         Metadata = $null
                     }
                 } -ModuleName Common
-                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Update-OpenPathDnsPolicy { $true } -ModuleName Common
                 Mock Restore-OpenPathProtectedMode { $true } -ModuleName Common
 
                 $result = Restore-OpenPathLatestCheckpoint -Config ([PSCustomObject]@{}) -WhitelistPath $targetWhitelistPath
@@ -1019,7 +1024,7 @@ download.mozilla.org/firefox/releases
                 $result.Success | Should -BeTrue
                 $result.DomainCount | Should -Be 0
                 (Get-Content -LiteralPath $targetWhitelistPath -Raw) | Should -Match '# DESACTIVADO'
-                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 0 -Exactly
+                Should -Invoke Update-OpenPathDnsPolicy -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Restore-OpenPathProtectedMode -ModuleName Common -Times 0 -Exactly
             }
             finally {
@@ -1044,7 +1049,7 @@ download.mozilla.org/firefox/releases
                         Metadata = $null
                     }
                 } -ModuleName Common
-                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Update-OpenPathDnsPolicy { $true } -ModuleName Common
                 Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
@@ -1055,7 +1060,7 @@ download.mozilla.org/firefox/releases
 
                 $result.Success | Should -BeTrue
                 $result.DomainCount | Should -Be 1
-                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
+                Should -Invoke Update-OpenPathDnsPolicy -ModuleName Common -Times 1 -Exactly
             }
             finally {
                 Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -1126,7 +1131,7 @@ download.mozilla.org/firefox/releases
                         Metadata = $null
                     }
                 } -ModuleName Common
-                Mock Update-AcrylicHost { $true } -ModuleName Common
+                Mock Update-OpenPathDnsPolicy { $true } -ModuleName Common
                 Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
@@ -1137,7 +1142,7 @@ download.mozilla.org/firefox/releases
                 $result = Restore-OpenPathLatestCheckpoint -Config ([PSCustomObject]@{ enableFirewall = $true; primaryDNS = '8.8.8.8' }) -WhitelistPath $targetWhitelistPath
 
                 $result.Success | Should -BeTrue
-                Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
+                Should -Invoke Update-OpenPathDnsPolicy -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Restart-OpenPathDnsEngine -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Set-LocalDNS -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 0 -Exactly

@@ -84,6 +84,7 @@ Export-ModuleMember -Function @(
     'Get-AcrylicService',
     'Read-OpenPathRuntimeDependencyOverlay',
     'Get-OpenPathDnsEngineState',
+    'Test-OpenPathRuntimeDependencyWorkerWanted',
     'Invoke-OpenPathDnsEngineEnsure',
     'Invoke-OpenPathDnsEngineRecovery',
     'Invoke-OpenPathDnsEngineFallback',

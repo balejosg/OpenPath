@@ -18,6 +18,18 @@ $OpenPathRoot = Resolve-OpenPathWindowsRoot
 # Repair a tree left mid-update before any module is imported.
 try { & (Join-Path $OpenPathRoot 'scripts\Recover-OpenPathAgentUpdate.ps1') -OpenPathRoot $OpenPathRoot } catch { }
 
+# openpathd does this job when it is the engine. Exit code 0: the task restarts a
+# failed run every minute. A check that cannot run leaves the worker running.
+$workerWanted = $true
+try {
+    $workerWanted = & {
+        . (Join-Path $OpenPathRoot 'lib\internal\DNS.AgentService.ps1')
+        Test-OpenPathRuntimeDependencyWorkerWanted -OpenPathRoot $OpenPathRoot
+    }
+}
+catch { }
+if ($workerWanted -eq $false) { exit 0 }
+
 Import-Module "$OpenPathRoot\lib\Update.Runtime.psm1" -Force
 
 # Warm the update runtime session before the first dependency batch arrives so the
