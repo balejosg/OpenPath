@@ -273,6 +273,33 @@ async fn portal_expiry_and_a_new_dhcp_resolver_apply_without_any_file_change() {
 }
 
 #[tokio::test]
+async fn a_stale_whitelist_publishes_the_portal_resolvers_it_serves_with() {
+    let paths = root("stale-portal");
+    baseline(&paths);
+    put(&paths, "stale-failsafe-state.json", "{}");
+    let network = std::sync::Arc::new(Roaming::default());
+    network
+        .0
+        .lock()
+        .unwrap()
+        .push("192.0.2.53".parse().unwrap());
+    let (mut platform, _fixture) = platform();
+    platform.network = network;
+    let agent = Agent::start(paths.clone(), platform, options(upstream()))
+        .await
+        .unwrap();
+
+    let state = json(&paths, "openpathd-state.json");
+    assert_eq!(state["policyMode"], "StaleFailsafe");
+    assert!(
+        state["upstreams"].to_string().contains("192.0.2.53"),
+        "{state}"
+    );
+    assert_eq!(rcode(&agent, "allowed.org").await, NXDOMAIN);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_recovery_request_launches_the_recovery_script() {
     let (_paths, agent, fixture) = start("recovery").await;
     agent

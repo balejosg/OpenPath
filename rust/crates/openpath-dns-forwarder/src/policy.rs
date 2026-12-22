@@ -400,15 +400,25 @@ impl DnsPolicySnapshot {
         }
     }
 
+    /// Permanent split DNS: the declared portal resolves before anyone logs in,
+    /// through the resolvers of the network when it offers others.
+    fn portal_decision(&self, qname: &str) -> Option<Decision> {
+        if !domain_in_set(qname, &self.portal_domains) {
+            return None;
+        }
+        Some(Decision::Forward(if self.portal_upstreams.is_empty() {
+            UpstreamGroup::Primary
+        } else {
+            UpstreamGroup::Portal
+        }))
+    }
+
     fn decide_protected(&self, qname: &str, qtype: u16) -> Decision {
         if self.is_blocked(qname) {
             return Decision::NxDomain;
         }
-        if domain_in_set(qname, &self.portal_domains) {
-            if self.portal_upstreams.is_empty() {
-                return Decision::Forward(UpstreamGroup::Primary);
-            }
-            return Decision::Forward(UpstreamGroup::Portal);
+        if let Some(decision) = self.portal_decision(qname) {
+            return decision;
         }
         if self.whitelisted.contains(qname) {
             if let Some(ip) = sslip::extract_ipv4(qname) {
@@ -459,6 +469,10 @@ impl DnsPolicySnapshot {
     fn decide_stale(&self, qname: &str, qtype: u16) -> Decision {
         if self.is_blocked(qname) {
             return Decision::NxDomain;
+        }
+        // Behind a portal the whitelist cannot be downloaded until someone logs in.
+        if let Some(decision) = self.portal_decision(qname) {
+            return decision;
         }
         if self.control_domains.contains(qname) {
             if let Some(ip) = sslip::extract_ipv4(qname) {
@@ -511,6 +525,41 @@ mod tests {
         assert_eq!(
             DnsPolicySnapshot::from_config(&cfg).mode(),
             PolicyMode::FailOpen
+        );
+    }
+
+    #[test]
+    fn a_stale_whitelist_still_opens_the_declared_portal() {
+        // Without the portal nobody can log in, and the whitelist stays stale.
+        let mut cfg = config();
+        cfg.stale_failsafe_active = true;
+        cfg.control_domains = vec!["api.control.test".to_string()];
+        cfg.whitelisted_domains = vec!["old.allowed.test".to_string()];
+        cfg.captive_portal_domains = vec!["portal.school.test".to_string()];
+        cfg.portal_upstreams = vec!["192.0.2.53:53".parse().unwrap()];
+        let snapshot = DnsPolicySnapshot::from_config(&cfg);
+        for name in ["portal.school.test", "login.portal.school.test"] {
+            assert_eq!(
+                snapshot.decide(name, TYPE_A),
+                Decision::Forward(UpstreamGroup::Portal),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            snapshot.decide("old.allowed.test", TYPE_A),
+            Decision::NxDomain
+        );
+
+        cfg.portal_upstreams.clear();
+        assert_eq!(
+            DnsPolicySnapshot::from_config(&cfg).decide("portal.school.test", TYPE_A),
+            Decision::Forward(UpstreamGroup::Primary)
+        );
+
+        cfg.blocked_subdomains = vec!["login.portal.school.test".to_string()];
+        assert_eq!(
+            DnsPolicySnapshot::from_config(&cfg).decide("login.portal.school.test", TYPE_A),
+            Decision::NxDomain
         );
     }
 

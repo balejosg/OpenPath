@@ -163,7 +163,11 @@ impl Applier {
             .iter()
             .map(ToString::to_string)
             .collect();
-        if snapshot.mode() == PolicyMode::Protected {
+        // The two modes that serve the declared portal through its own resolvers.
+        if matches!(
+            snapshot.mode(),
+            PolicyMode::Protected | PolicyMode::StaleFailsafe
+        ) {
             for address in snapshot.upstreams_for(UpstreamGroup::Portal) {
                 upstreams.push(address.to_string());
             }
