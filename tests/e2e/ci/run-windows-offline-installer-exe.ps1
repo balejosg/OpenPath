@@ -413,7 +413,7 @@ function Get-SafeInstallerFailureDiagnostic {
             $rollbackErrorCount = @($document.RollbackResult.Errors).Count
             foreach ($rollbackError in @($document.RollbackResult.Errors)) {
                 $category = ([string]$rollbackError -split ':', 2)[0]
-                if ($category -notin @('tasks', 'dns', 'firewall', 'applocker', 'restrictedGroup', 'browserArtifacts', 'acrylic', 'config', 'applockerVerify')) {
+                if ($category -notin @('tasks', 'dns', 'firewall', 'applocker', 'restrictedGroup', 'browserArtifacts', 'acrylic', 'agentService', 'dnsFailureArtifacts', 'config', 'applockerVerify')) {
                     throw 'invalid rollback error category'
                 }
                 $rollbackErrorCategories += $category
@@ -721,6 +721,7 @@ try {
     }
 
     $script:CurrentStage = 'validate-installed-state'
+    Write-Host 'This lane never has a whitelist, so the DNS engine stays on Acrylic; it checks no DNS engine.'
     $pendingStatePath = Join-Path $OpenPathRoot 'data\pending-enrollment.json.dpapi'
     $installedConfigPath = Join-Path $OpenPathRoot 'data\config.json'
     if (-not (Test-Path -LiteralPath $pendingStatePath -PathType Leaf)) {

@@ -2011,7 +2011,12 @@ describe('repository verification contract', () => {
     assert.ok(
       windowsRunner.includes('Get-NetUDPEndpoint -LocalPort 53') &&
         windowsRunner.includes('Get-NetTCPConnection -LocalPort 53'),
-      'Windows student-policy runner should fail early when Acrylic is not listening on port 53'
+      'Windows student-policy diagnostics should list who listens on port 53'
+    );
+    assert.match(
+      windowsRunner,
+      /function Assert-WindowsDnsPolicyReady \{[\s\S]*?Get-OpenPathE2EDnsPolicyEvidence[\s\S]*?\n\}/,
+      'Windows student-policy readiness should fail early without evidence of the active DNS engine'
     );
     assert.ok(
       windowsRunner.includes('Resolve-DnsName -Name $probeHost -Server 127.0.0.1 -DnsOnly'),

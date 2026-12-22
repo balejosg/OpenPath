@@ -112,6 +112,7 @@ export const CI_LANE_CATALOG = {
           { prefix: 'runtime/' },
           { prefix: 'tests/e2e/Windows-E2E.Tests.ps1' },
           { prefix: 'tests/e2e/ci/run-windows-e2e.ps1' },
+          { exact: 'tests/e2e/ci/windows-dns-engine.ps1' },
           { prefix: 'tests/e2e/ci/report-windows-processes.ps1' },
           { prefix: 'tests/e2e/validation/' },
           ...E2E_PACKAGE_FILES,
@@ -121,7 +122,11 @@ export const CI_LANE_CATALOG = {
         ],
         exclude: [{ prefix: 'windows/tests/' }, { prefix: 'windows/offline-installer/tests/' }],
         examples: {
-          positive: ['windows/lib/Firewall.psm1', 'scripts/windows-offline-installer-canary.mjs'],
+          positive: [
+            'windows/lib/Firewall.psm1',
+            'scripts/windows-offline-installer-canary.mjs',
+            'tests/e2e/ci/windows-dns-engine.ps1',
+          ],
           negative: [
             'linux/lib/dns.sh',
             'docs/INDEX.md',
@@ -176,6 +181,8 @@ export const CI_LANE_CATALOG = {
           { prefix: 'runtime/' },
           { group: 'firefoxRuntime' },
           { prefix: 'tests/e2e/ci/run-windows-student-flow.ps1' },
+          { exact: 'tests/e2e/ci/windows-dns-engine.ps1' },
+          { exact: 'tests/e2e/ci/Invoke-OpenPathForcedUpdate.ps1' },
           { prefix: 'tests/e2e/ci/run-windows-browser-boundary-ci.ps1' },
           { prefix: 'tests/e2e/ci/DisposableWindowsTarget.psm1' },
           { prefix: 'tests/e2e/ci/BrowserBoundaryProbe.psm1' },
@@ -195,7 +202,12 @@ export const CI_LANE_CATALOG = {
           { prefix: 'api/tests/' },
         ],
         examples: {
-          positive: ['windows/OpenPath.ps1', 'api/src/services/request-query.service.ts'],
+          positive: [
+            'windows/OpenPath.ps1',
+            'api/src/services/request-query.service.ts',
+            'tests/e2e/ci/windows-dns-engine.ps1',
+            'tests/e2e/ci/Invoke-OpenPathForcedUpdate.ps1',
+          ],
           negative: [
             'linux/lib/dns.sh',
             'docs/INDEX.md',

@@ -6,6 +6,13 @@
 # invoke through npm run diagnostics:windows:direct -- --mode pester (default mode).
 $ErrorActionPreference = 'Stop'
 
+# Which DNS engine is active and what proves that it serves.
+. (Join-Path $PSScriptRoot 'windows-dns-engine.ps1')
+
+$script:OpenPathRoot = 'C:\OpenPath'
+# Settled after the install.
+$script:DnsEngine = ''
+
 function Write-Step {
     param(
         [Parameter(Mandatory = $true)][string]$Message
@@ -458,6 +465,24 @@ function Write-AcrylicDiagnostics {
     }
 }
 
+function Confirm-InstalledDnsEngine {
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    Write-Step 'Settling the installed DNS engine...'
+
+    # The switch needs a whitelist, and the install can end before the first download.
+    if ((Test-OpenPathE2EStagedBinary -OpenPathRoot $script:OpenPathRoot) -and
+        -not (Test-OpenPathE2EWhitelist -OpenPathRoot $script:OpenPathRoot)) {
+        Write-Host 'No whitelist yet; running the installed update before settling the DNS engine.'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\OpenPath\scripts\Update-OpenPath.ps1'
+        if ($LASTEXITCODE -ne 0) {
+            Fail-Step "Update-OpenPath.ps1 exited with code $LASTEXITCODE."
+        }
+    }
+
+    $script:DnsEngine = Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $RepoRoot -OpenPathRoot $script:OpenPathRoot
+}
+
 function Test-InstalledDnsProxyResolution {
     Write-Step "Testing installed DNS proxy resolution..."
 
@@ -468,17 +493,26 @@ function Test-InstalledDnsProxyResolution {
         Fail-Step 'Installer did not set any IPv4 adapter DNS server to 127.0.0.1.'
     }
 
-    $acrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
-    if (-not $acrylicService -or $acrylicService.Status -ne 'Running') {
-        Fail-Step 'Acrylic DNS Proxy service is not running after installation.'
+    if ($script:DnsEngine -eq 'openpathd') {
+        # Hit logging is Acrylic's; openpathd publishes what it serves.
+        $evidence = Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+        if ($evidence.PolicyMode -ne 'Protected') {
+            Fail-Step "openpathd does not serve the test whitelist: policyMode=$($evidence.PolicyMode)"
+        }
     }
+    else {
+        $acrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
+        if (-not $acrylicService -or $acrylicService.Status -ne 'Running') {
+            Fail-Step 'Acrylic DNS Proxy service is not running after installation.'
+        }
 
-    Set-AcrylicDiagnosticLogging
+        Set-AcrylicDiagnosticLogging
+    }
 
     $result = Resolve-OpenPathDnsWithRetry -Domain 'google.com' -MaxAttempts 20 -DelayMilliseconds 1500 -AttemptTimeoutSeconds 10
     if (-not $result) {
-        Write-AcrylicDiagnostics
-        Fail-Step 'Acrylic proxy validation failed.'
+        if ($script:DnsEngine -ne 'openpathd') { Write-AcrylicDiagnostics }
+        Fail-Step "DNS proxy validation failed for $($script:DnsEngine)."
     }
 
     $resolvedIp = $result |
@@ -486,10 +520,10 @@ function Test-InstalledDnsProxyResolution {
         Select-Object -First 1 -ExpandProperty IPAddress
 
     if ($resolvedIp) {
-        Write-Host "OK: Acrylic proxy working: $resolvedIp"
+        Write-Host "OK: $($script:DnsEngine) proxy working: $resolvedIp"
     }
     else {
-        Write-Host 'OK: Acrylic proxy returned a DNS response.'
+        Write-Host "OK: $($script:DnsEngine) proxy returned a DNS response."
     }
 
     try {
@@ -497,7 +531,7 @@ function Test-InstalledDnsProxyResolution {
         Write-Host "OK: System resolver reached OpenPath DNS: $($systemResult[0].IPAddress)"
     }
     catch {
-        Write-Host 'WARN: System default resolver did not converge on the runner, but explicit Acrylic resolution via 127.0.0.1 succeeded.'
+        Write-Host "WARN: System default resolver did not converge on the runner, but explicit $($script:DnsEngine) resolution via 127.0.0.1 succeeded."
     }
 }
 
@@ -576,6 +610,69 @@ function Test-SinkholeBlocking {
     }
 }
 
+function Publish-E2EBlockedName {
+    # publishes the test whitelist with -Name blocked or not, and updates until
+    # openpathd serves it
+    param(
+        [Parameter(Mandatory = $true)][object]$ServerState,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [switch]$Blocked
+    )
+
+    $subdomains = @('ads.example.com', 'tracking.example.com')
+    if ($Blocked) { $subdomains += $Name }
+    Set-TestWhitelistContent -RootPath $ServerState.RootPath `
+        -RelativePath $ServerState.WhitelistRelativePath `
+        -WhitelistDomains @('google.com', 'github.com', 'microsoft.com') `
+        -BlockedSubdomains $subdomains
+
+    $installed = [System.IO.Path]::Combine($script:OpenPathRoot, 'data', 'whitelist.txt')
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\OpenPath\scripts\Update-OpenPath.ps1'
+        if ($LASTEXITCODE -ne 0) {
+            Fail-Step "Update-OpenPath.ps1 exited with code $LASTEXITCODE."
+        }
+        if ((@(Get-Content -LiteralPath $installed) -contains $Name) -eq [bool]$Blocked) {
+            $null = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+            return
+        }
+        # Another update held the lock, so this one changed nothing.
+        Start-Sleep -Seconds 5
+    }
+    Fail-Step "The installed whitelist did not take the change for $Name after 3 updates."
+}
+
+function Test-OpenPathAgentServiceBlocking {
+    param([Parameter(Mandatory = $true)][object]$ServerState)
+
+    Write-Step "Testing DNS blocking through whitelist.txt (openpathd)..."
+
+    # Allowed as a subdomain of google.com and resolvable, so that only the block
+    # can take its address away.
+    $name = 'www.google.com'
+    if (-not (Resolve-OpenPathDnsWithRetry -Domain $name -MaxAttempts 10 -DelayMilliseconds 1000 -AttemptTimeoutSeconds 10)) {
+        Fail-Step "$name does not resolve before it is blocked."
+    }
+
+    Publish-E2EBlockedName -ServerState $ServerState -Name $name -Blocked
+
+    # A refusal, not silence: a resolver that answers nothing blocks nothing.
+    $reply = Invoke-OpenPathE2EProduct -ArgumentList $name -ScriptBlock {
+        param($Query)
+        Invoke-OpenPathDnsQuery -Name $Query
+    }
+    if (-not $reply -or $reply.Rcode -notin 0, 3 -or $reply.Answers -ne 0) {
+        $got = if ($reply) { "rcode=$($reply.Rcode) answers=$($reply.Answers)" } else { 'no reply' }
+        Fail-Step "$name is under BLOCKED-SUBDOMAINS but openpathd did not refuse it: $got"
+    }
+    if (-not (Resolve-OpenPathDnsWithRetry -Domain 'google.com' -MaxAttempts 10 -DelayMilliseconds 1000 -AttemptTimeoutSeconds 10)) {
+        Fail-Step "google.com stopped resolving while $name is blocked."
+    }
+    Write-Host "OK: $name blocked by whitelist.txt (rcode=$($reply.Rcode))"
+
+    Publish-E2EBlockedName -ServerState $ServerState -Name $name
+}
+
 function Test-InstalledUpdateRefresh {
     param(
         [Parameter(Mandatory = $true)][object]$ServerState,
@@ -594,12 +691,47 @@ function Test-InstalledUpdateRefresh {
         Fail-Step "Update-OpenPath.ps1 exited with code $LASTEXITCODE."
     }
 
-    $content = Get-Content 'C:\OpenPath\data\whitelist.txt' -Raw
+    $content = Get-Content ([System.IO.Path]::Combine($script:OpenPathRoot, 'data', 'whitelist.txt')) -Raw
     if ($content -notmatch 'newdomain\.example\.com') {
         Fail-Step 'Installed update script did not refresh the whitelist from the local test server.'
     }
+    Assert-InstalledDnsEngineServing
 
     Write-Host 'OK: Installed update script refreshed whitelist data'
+}
+
+function Assert-InstalledDnsEngineServing {
+    # openpathd still serves the policy on disk after something changed the installation
+    if ($script:DnsEngine -eq 'openpathd') {
+        $null = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+    }
+}
+
+function Assert-DnsEngineUninstalled {
+    # what a machine that ran openpathd must look like once the product is gone
+    param([int]$TimeoutSeconds = 20)
+
+    # Windows lists a deleted service until its last handle closes.
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while (Get-OpenPathE2EDnsEngineService -Engine openpathd) {
+        if ([DateTime]::UtcNow -ge $deadline) {
+            Fail-Step 'The OpenPathAgentSvc service still exists after uninstall.'
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    $loopback = @(Get-DnsClientServerAddress -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.ServerAddresses } |
+            Where-Object { $_ -like '127.*' })
+    if ($loopback.Count -gt 0) {
+        Fail-Step "An adapter still resolves through $($loopback[0]) after uninstall, and nothing answers there."
+    }
+
+    # The switch disables Acrylic, and -KeepAcrylic hands it back.
+    $acrylic = Get-OpenPathE2EDnsEngineService -Engine acrylic
+    if ($acrylic -and [string]$acrylic.StartType -eq 'Disabled') {
+        Fail-Step 'The Acrylic service that the uninstall kept is Disabled.'
+    }
 }
 
 function Set-TestAgentUpdateContent {
@@ -848,17 +980,32 @@ try {
     Invoke-OpenPathInstaller -RepoRoot $RepoRoot -WhitelistUrl $serverState.Url -ApiUrl $serverState.ApiUrl
     Import-InstalledModulesAndSmoke
     Test-InstalledWhitelist
+    Confirm-InstalledDnsEngine -RepoRoot $RepoRoot
     Test-InstalledDnsProxyResolution
-    Test-SinkholeBlocking
+    if ($script:DnsEngine -eq 'openpathd') {
+        Test-OpenPathAgentServiceBlocking -ServerState $serverState
+    }
+    else {
+        Test-SinkholeBlocking
+    }
     Test-InstalledUpdateRefresh -ServerState $serverState -WhitelistDomains $updatedWhitelistDomains
     Test-InstalledAgentSelfUpdate -ServerState $serverState
+    Assert-InstalledDnsEngineServing
     Test-Firewall
     Verify-InstalledScheduledTasks
     Run-PesterE2E -RepoRoot $RepoRoot -ExpectedWhitelistDomains $updatedWhitelistDomains
     Verify-WindowsUninstall -RepoRoot $RepoRoot
+    if ($script:DnsEngine -eq 'openpathd') { Assert-DnsEngineUninstalled }
 
     Write-Host ""
     Write-Host 'Windows E2E complete'
+}
+catch {
+    # Why an engine does not serve: record, state, log, services and port 53.
+    Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:OpenPathRoot
+    Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:OpenPathRoot `
+        -OutputDirectory (Join-Path $RepoRoot 'tests\e2e\artifacts\windows-e2e\dns-engine')
+    throw
 }
 finally {
     Cleanup-WindowsE2E -RepoRoot $RepoRoot -ServerState $serverState

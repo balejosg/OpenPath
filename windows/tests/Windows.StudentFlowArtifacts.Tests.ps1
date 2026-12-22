@@ -296,6 +296,40 @@ Describe 'Windows student-policy artifact hygiene (Phase 8b/8d)' {
             ) | Where-Object { $_ }) -join ';'
         [IO.File]::ReadAllText($envSnapshot) | Should -Be $expected
     }
+
+    It 'Fails a forced update that openpathd does not confirm: <Case>' -ForEach @(
+        @{ Case = 'the service applied the files on disk'; Stale = $false; Exit = 3 }
+        @{ Case = 'the service still serves the old whitelist'; Stale = $true; Exit = 1 }
+    ) {
+        $wrapperPath = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\Invoke-OpenPathForcedUpdate.ps1')).Path
+        $root = Join-Path $TestDrive ('confirm-' + [guid]::NewGuid().ToString('N'))
+        $data = Join-Path $root 'data'
+        New-Item -ItemType Directory -Path $data -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $data 'whitelist.txt') -Value 'example.com'
+        Set-Content -LiteralPath (Join-Path $data 'dns-engine.json') -Value '{"activeEngine":"openpathd","phase":"stable"}'
+        $applied = @{ 'whitelist.txt' = (Get-FileHash -LiteralPath (Join-Path $data 'whitelist.txt')).Hash.ToLowerInvariant() }
+        Set-Content -LiteralPath (Join-Path $data 'openpathd-state.json') -Value (@{
+                pid = 4242; policyMode = 'Protected'; upstreams = @('127.0.0.2:53'); appliedInputs = $applied
+                rejectedInputs = @(); appliedOverlayGeneration = 0; dnsListening = $true
+            } | ConvertTo-Json -Depth 4)
+
+        # The update stands in for the machine too: it runs in the interpreter of
+        # the wrapper, so its functions answer what the wrapper asks afterwards.
+        $fakeUpdate = Join-Path $root 'fake-update.ps1'
+        $change = if ($Stale) { "Add-Content -LiteralPath '$(Join-Path $data 'whitelist.txt')' -Value 'example.org'" } else { '' }
+        Set-Content -LiteralPath $fakeUpdate -Value @"
+$change
+function global:Get-Service { param(`$Name) [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = 'Running' } }
+function global:Get-NetUDPEndpoint { param(`$LocalPort) [pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 4242 } }
+function global:Get-Process { param(`$Id) [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' } }
+exit 3
+"@
+
+        $output = @(& pwsh -NoProfile -File $wrapperPath -UpdateScriptPath $fakeUpdate -ExpectedDnsEngine openpathd -OpenPathRoot $root 2>&1)
+
+        $LASTEXITCODE | Should -Be $Exit
+        ($output -join "`n") -match 'OPENPATH-E2E-DNS-UNCONFIRMED' | Should -Be $Stale
+    }
 }
 
 Describe 'Windows student-policy resolver fixture upstream' {

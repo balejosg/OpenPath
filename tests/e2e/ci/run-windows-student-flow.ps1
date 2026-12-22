@@ -14,7 +14,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Which DNS engine is active and what proves that it serves.
+. (Join-Path $PSScriptRoot 'windows-dns-engine.ps1')
+
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$script:OpenPathRoot = 'C:\OpenPath'
+# Settled after the first update of the installed client.
+$script:DnsEngine = ''
 $script:ArtifactsRoot = if ($env:OPENPATH_STUDENT_ARTIFACTS_DIR) {
     [System.IO.Path]::GetFullPath($env:OPENPATH_STUDENT_ARTIFACTS_DIR)
 }
@@ -1647,14 +1653,24 @@ function Assert-InstalledAcrylicRuntime {
     Write-DiagnosticNote "AcrylicHosts.txt hash sha256=$hostsHash path=$hostsPath"
 }
 
+function Assert-InstalledOpenPathAgentServiceRuntime {
+    Write-Step 'Verifying installed Windows openpathd runtime...'
+
+    $evidence = Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+    if ($evidence.PolicyMode -ne 'Protected') {
+        throw "openpathd does not serve the classroom policy after install/enroll/update: policyMode=$($evidence.PolicyMode)"
+    }
+
+    $binaryPath = [System.IO.Path]::Combine($script:OpenPathRoot, 'bin', 'openpathd.exe')
+    $binaryHash = (Get-FileHash -Algorithm SHA256 -Path $binaryPath).Hash
+    Write-DiagnosticNote "openpathd hash sha256=$binaryHash path=$binaryPath pid=$($evidence.State.pid) upstreams=$($evidence.Upstreams -join ',')"
+}
+
 function Assert-WindowsDnsPolicyReady {
     Write-Step 'Verifying Windows DNS policy readiness...'
 
-    $udpListeners = @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction SilentlyContinue)
-    $tcpListeners = @(Get-NetTCPConnection -LocalPort 53 -ErrorAction SilentlyContinue)
-    if ($udpListeners.Count -eq 0 -and $tcpListeners.Count -eq 0) {
-        throw 'Acrylic DNS service is not listening on local port 53 after install/enroll/update.'
-    }
+    # A listener on port 53 does not say which engine answers, or from what.
+    $null = Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $script:OpenPathRoot -ExpectedEngine $script:DnsEngine
 
     $dnsErrors = @()
     foreach ($probeHost in @(
@@ -1681,18 +1697,18 @@ function Assert-WindowsDnsPolicyReady {
                 ForEach-Object { [string]$_.IPAddress }
         )
         if ($blockedAddresses -contains $blockedFixtureIp) {
-            $dnsErrors += "$blockedProbeHost resolved to $blockedFixtureIp through Acrylic, expected default deny"
+            $dnsErrors += "$blockedProbeHost resolved to $blockedFixtureIp through $($script:DnsEngine), expected default deny"
         }
     }
     catch {
-        Write-DiagnosticNote "$blockedProbeHost returned DNS error through Acrylic, treating as blocked: $($_.Exception.Message)"
+        Write-DiagnosticNote "$blockedProbeHost returned DNS error through $($script:DnsEngine), treating as blocked: $($_.Exception.Message)"
     }
 
     if ($dnsErrors.Count -gt 0) {
-        throw "Acrylic DNS policy readiness failed before Selenium: $($dnsErrors -join '; ')"
+        throw "DNS policy readiness of $($script:DnsEngine) failed before Selenium: $($dnsErrors -join '; ')"
     }
 
-    Write-DiagnosticNote 'Windows DNS policy readiness verified through local Acrylic.'
+    Write-DiagnosticNote "Windows DNS policy readiness verified through local $($script:DnsEngine)."
 }
 
 function Wait-WindowsDnsPolicyReady {
@@ -1811,7 +1827,15 @@ function Install-AndEnrollClient {
         throw "Update-OpenPath.ps1 failed with exit code $LASTEXITCODE"
     }
 
-    Assert-InstalledAcrylicRuntime
+    # The switch probes the whitelist through the upstream, which is the fixture.
+    Protect-LabResolverDns
+    $script:DnsEngine = Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $script:RepoRoot -OpenPathRoot $script:OpenPathRoot
+    if ($script:DnsEngine -eq 'openpathd') {
+        Assert-InstalledOpenPathAgentServiceRuntime
+    }
+    else {
+        Assert-InstalledAcrylicRuntime
+    }
     Wait-WindowsDnsPolicyReady
 
     $scenarioPath = Join-Path $script:ArtifactsRoot 'student-scenario.json'
@@ -1846,8 +1870,8 @@ function Install-AndEnrollClient {
 
 function Get-OpenPathWhitelistedSslipHost {
     # Returns the first exact sslip host of the installed whitelist, or '' when the
-    # classroom whitelist has none yet. Acrylic runs in default-deny mode, so a name
-    # that is not in this list is answered NXDOMAIN instead of being forwarded.
+    # classroom whitelist has none yet. The DNS engine runs in default-deny mode, so
+    # a name that is not in this list is answered NXDOMAIN instead of being forwarded.
     param([string]$WhitelistPath = 'C:\OpenPath\data\whitelist.txt')
 
     if (-not (Test-Path -LiteralPath $WhitelistPath -PathType Leaf)) { return '' }
@@ -1897,35 +1921,45 @@ function Test-ProductSslipResolverUpstreamChain {
         $notes.Add('WARNING: sslip resolver fixture did not answer probe.127.0.0.1.sslip.io on 127.0.0.2')
     }
 
-    $acrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
-    if (-not $acrylicService -or [string]$acrylicService.Status -ne 'Running') {
-        $notes.Add('WARNING: AcrylicDNSProxySvc is not Running after pinning primaryDNS')
-        return [string[]]@($notes)
-    }
-
-    $acrylicListeners = @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction SilentlyContinue |
-            Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::', '::1') })
-    if ($acrylicListeners.Count -gt 0) {
-        $notes.Add('AcrylicDNSProxySvc is listening on local port 53')
+    if ($script:DnsEngine -eq 'openpathd') {
+        # The upstreams the service publishes, not those of a file.
+        $evidence = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+        if ([string]@($evidence.Upstreams)[0] -ne '127.0.0.2:53') {
+            throw "openpathd does not use the sslip resolver fixture (127.0.0.2); upstreams: $($evidence.Upstreams -join ', ')"
+        }
+        $notes.Add('openpathd upstream points at the sslip resolver fixture (127.0.0.2)')
     }
     else {
-        $notes.Add('WARNING: AcrylicDNSProxySvc is Running but not listening on local port 53')
-    }
+        $acrylicService = Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue
+        if (-not $acrylicService -or [string]$acrylicService.Status -ne 'Running') {
+            $notes.Add('WARNING: AcrylicDNSProxySvc is not Running after pinning primaryDNS')
+            return [string[]]@($notes)
+        }
 
-    $configurationPath = Get-AcrylicConfigurationPath
-    $upstreamAddresses = @()
-    if ($configurationPath) {
-        $upstreamAddresses = @(
-            Select-String -LiteralPath $configurationPath -Pattern '^\s*(?:Primary|Secondary)ServerAddress\s*=' -ErrorAction SilentlyContinue |
-                ForEach-Object { (([string]$_.Line) -split '=', 2)[1].Trim() } |
-                Where-Object { $_ }
-        )
-    }
-    if ($configurationPath -and $upstreamAddresses.Count -gt 0 -and @($upstreamAddresses | Where-Object { $_ -ne '127.0.0.2' }).Count -eq 0) {
-        $notes.Add("Acrylic upstream points at the sslip resolver fixture (127.0.0.2): $configurationPath")
-    }
-    else {
-        $notes.Add("WARNING: Acrylic upstream is not pinned to 127.0.0.2 (config: $configurationPath; values: $($upstreamAddresses -join ', '))")
+        $acrylicListeners = @(Get-NetUDPEndpoint -LocalPort 53 -ErrorAction SilentlyContinue |
+                Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::', '::1') })
+        if ($acrylicListeners.Count -gt 0) {
+            $notes.Add('AcrylicDNSProxySvc is listening on local port 53')
+        }
+        else {
+            $notes.Add('WARNING: AcrylicDNSProxySvc is Running but not listening on local port 53')
+        }
+
+        $configurationPath = Get-AcrylicConfigurationPath
+        $upstreamAddresses = @()
+        if ($configurationPath) {
+            $upstreamAddresses = @(
+                Select-String -LiteralPath $configurationPath -Pattern '^\s*(?:Primary|Secondary)ServerAddress\s*=' -ErrorAction SilentlyContinue |
+                    ForEach-Object { (([string]$_.Line) -split '=', 2)[1].Trim() } |
+                    Where-Object { $_ }
+            )
+        }
+        if ($configurationPath -and $upstreamAddresses.Count -gt 0 -and @($upstreamAddresses | Where-Object { $_ -ne '127.0.0.2' }).Count -eq 0) {
+            $notes.Add("Acrylic upstream points at the sslip resolver fixture (127.0.0.2): $configurationPath")
+        }
+        else {
+            $notes.Add("WARNING: Acrylic upstream is not pinned to 127.0.0.2 (config: $configurationPath; values: $($upstreamAddresses -join ', '))")
+        }
     }
 
     $whitelistedSslipHost = Get-OpenPathWhitelistedSslipHost
@@ -1933,21 +1967,21 @@ function Test-ProductSslipResolverUpstreamChain {
         # The classroom whitelist can still have no sslip host at this point: the
         # Selenium suite creates them later. Default deny answers every other name
         # with NXDOMAIN, so there is no whitelisted sslip name to probe yet.
-        $notes.Add('No whitelisted sslip host in the installed whitelist yet; the Selenium DNS assertions verify the Acrylic chain')
+        $notes.Add("No whitelisted sslip host in the installed whitelist yet; the Selenium DNS assertions verify the $($script:DnsEngine) chain")
         return [string[]]@($notes)
     }
 
     try {
         $result = Resolve-DnsName -Name $whitelistedSslipHost -Server '127.0.0.1' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
         if (@($result | Where-Object { $_.IPAddress }).Count -gt 0) {
-            $notes.Add("Acrylic resolves the whitelisted sslip host $whitelistedSslipHost through the product policy")
+            $notes.Add("$($script:DnsEngine) resolves the whitelisted sslip host $whitelistedSslipHost through the product policy")
         }
         else {
-            $notes.Add("WARNING: Acrylic returned no address for the whitelisted sslip host $whitelistedSslipHost")
+            $notes.Add("WARNING: $($script:DnsEngine) returned no address for the whitelisted sslip host $whitelistedSslipHost")
         }
     }
     catch {
-        $notes.Add("WARNING: Acrylic did not resolve the whitelisted sslip host ${whitelistedSslipHost}: $($_.Exception.Message)")
+        $notes.Add("WARNING: $($script:DnsEngine) did not resolve the whitelisted sslip host ${whitelistedSslipHost}: $($_.Exception.Message)")
     }
 
     return [string[]]@($notes)
@@ -1957,7 +1991,7 @@ function Set-ProductSslipResolverUpstream {
     # The installer captures the live adapter DNS as the product's PrimaryDNS,
     # but the adapter value can be reverted by DHCP/cache refreshes between the
     # verification and the install. Pin the resolver fixture in the installed
-    # config and regenerate the Acrylic configuration.
+    # config, which both engines read, and apply it.
     $configPath = 'C:\OpenPath\data\config.json'
     if (-not (Test-Path -LiteralPath $configPath)) {
         throw "Installed OpenPath config not found at $configPath"
@@ -1976,13 +2010,15 @@ function Set-ProductSslipResolverUpstream {
 
     # Acrylic keeps serving the negative answers cached while the install still
     # pointed at the lab resolver, so reload the service and its hosts file
-    # before proving the chain.
-    $acrylicRoot = 'C:\Program Files (x86)\Acrylic DNS Proxy'
-    Stop-Service AcrylicDNSProxySvc -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
-    Remove-Item (Join-Path $acrylicRoot 'AcrylicCache.dat') -Force -ErrorAction SilentlyContinue
-    Start-Service AcrylicDNSProxySvc -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 3
+    # before proving the chain. openpathd keeps no answers.
+    if ($script:DnsEngine -ne 'openpathd') {
+        $acrylicRoot = 'C:\Program Files (x86)\Acrylic DNS Proxy'
+        Stop-Service AcrylicDNSProxySvc -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        Remove-Item (Join-Path $acrylicRoot 'AcrylicCache.dat') -Force -ErrorAction SilentlyContinue
+        Start-Service AcrylicDNSProxySvc -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3
+    }
 
     $chainNotes = @(Test-ProductSslipResolverUpstreamChain)
     foreach ($chainNote in $chainNotes) {
@@ -2133,11 +2169,10 @@ function Set-SslipResolverUpstreamDns {
     throw "Adapter DNS did not accept the sslip resolver fixture address: $observed"
 }
 
-function Reset-AcrylicDnsForStudentSuite {
-    # The product regenerates AcrylicHosts.txt during its update cycles; make
-    # sure the service reloads the current mapping and drops any stale
-    # negative cache before browser assertions depend on fixture resolution.
-    $acrylicRoot = 'C:\Program Files (x86)\Acrylic DNS Proxy'
+function Reset-StudentSuiteDns {
+    # Before browser assertions depend on fixture resolution the active engine
+    # must serve the current policy. Acrylic needs a reload for that: the update
+    # cycles regenerate AcrylicHosts.txt, and it keeps stale negative answers.
     # Quiesce the watchdog repair loop for the suite: its repair storms restart
     # the DNS service and can rewrite the whitelist mid-navigation. The SSE
     # listener must stay enabled because the request-lifecycle scenarios rely on
@@ -2145,6 +2180,12 @@ function Reset-AcrylicDnsForStudentSuite {
     # DNS assertions already retry the restart gaps those updates cause.
     Stop-ScheduledTask -TaskName 'OpenPath-Watchdog' -ErrorAction SilentlyContinue
     Disable-ScheduledTask -TaskName 'OpenPath-Watchdog' -ErrorAction SilentlyContinue | Out-Null
+    if ($script:DnsEngine -eq 'openpathd') {
+        $null = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $script:OpenPathRoot -ExpectedEngine openpathd
+        Write-DiagnosticNote 'openpathd serves the policy on disk for the Selenium suite'
+        return
+    }
+    $acrylicRoot = 'C:\Program Files (x86)\Acrylic DNS Proxy'
     try {
         Stop-Service AcrylicDNSProxySvc -Force -ErrorAction Stop
         Start-Sleep -Seconds 2
@@ -2167,7 +2208,7 @@ function Invoke-SeleniumStudentSuite {
         [ValidateSet('full', 'request-lifecycle', 'path-blocking', 'exemptions')][string]$ScenarioGroup = 'full'
     )
 
-    Reset-AcrylicDnsForStudentSuite
+    Reset-StudentSuiteDns
 
     Push-Location (Join-Path $script:RepoRoot 'tests\selenium')
     try {
@@ -2208,6 +2249,10 @@ function Invoke-SeleniumStudentSuite {
         # scheduled task, instead of inheriting the pwsh 7 module path.
         $forceUpdateWrapperPath = Join-Path $script:RepoRoot 'tests\e2e\ci\Invoke-OpenPathForcedUpdate.ps1'
         $env:OPENPATH_FORCE_UPDATE_COMMAND = "powershell -NoLogo -NoProfile -File `"$forceUpdateWrapperPath`""
+        if ($script:DnsEngine -eq 'openpathd') {
+            # Each whitelist change of the suite is confirmed by the service.
+            $env:OPENPATH_FORCE_UPDATE_COMMAND += ' -ExpectedDnsEngine openpathd'
+        }
         $env:OPENPATH_DISABLE_SSE_COMMAND = 'powershell -NoLogo -Command "Disable-ScheduledTask -TaskName ''OpenPath-SSE'' -ErrorAction SilentlyContinue; Stop-ScheduledTask -TaskName ''OpenPath-SSE'' -ErrorAction SilentlyContinue"'
         $env:OPENPATH_ENABLE_SSE_COMMAND = 'powershell -NoLogo -Command "Enable-ScheduledTask -TaskName ''OpenPath-SSE'' -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName ''OpenPath-SSE'' -ErrorAction SilentlyContinue"'
         $env:CI = 'true'
@@ -2352,6 +2397,14 @@ function Write-WindowsDiagnostics {
         )
     }
     catch { @("ERROR: $($_.Exception.Message)") }
+    # openpathd's record, state and log, and both services.
+    $dnsEngineArtifactDir = Join-Path $script:ArtifactsRoot 'dns-engine'
+    Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:OpenPathRoot -OutputDirectory $dnsEngineArtifactDir
+    $dnsEngineOutput = foreach ($fileName in 'dns-engine.json', 'openpathd-state.json', 'dns-engine-summary.json') {
+        $candidatePath = Join-Path $dnsEngineArtifactDir $fileName
+        "=== DNS Engine $fileName ==="
+        if (Test-Path -LiteralPath $candidatePath) { Get-Content -LiteralPath $candidatePath -Raw } else { 'MISSING' }
+    }
     $acrylicArtifactDir = Join-Path $script:ArtifactsRoot 'acrylic'
     $runtimeArtifactDir = Join-Path $script:ArtifactsRoot 'installed-runtime'
     $acrylicFiles = @(
@@ -2654,6 +2707,9 @@ function Write-WindowsDiagnostics {
     @(
         '=== Scheduled Tasks ==='
         (Get-ScheduledTask -TaskName 'OpenPath-*' -ErrorAction SilentlyContinue | Format-List | Out-String)
+        '=== DNS Engine ==='
+        "laneEngine=$($script:DnsEngine)"
+        ($dnsEngineOutput | Out-String)
         '=== Acrylic Service ==='
         (Get-Service -Name 'AcrylicDNSProxySvc' -ErrorAction SilentlyContinue | Format-List | Out-String)
         '=== DNS Port 53 Listeners ==='

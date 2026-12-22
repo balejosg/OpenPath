@@ -10,14 +10,34 @@ Describe 'End-to-end DNS engine helper' {
         Invoke-OpenPathE2EProduct { }
 
         foreach ($command in 'Get-Service', 'Set-Service', 'Stop-Service', 'Get-CimInstance',
-            'Get-NetUDPEndpoint', 'Get-DnsClientServerAddress', 'Set-DnsClientServerAddress') {
+            'Get-NetUDPEndpoint', 'Get-DnsClientServerAddress', 'Set-DnsClientServerAddress',
+            'Resolve-DnsName', 'Stop-ScheduledTask', 'Disable-ScheduledTask') {
             if (-not (Get-Command -Name $command -ErrorAction SilentlyContinue)) {
                 Set-Item -Path "function:global:$command" -Value {
                     [CmdletBinding()]
                     param($Name, $DisplayName, $ClassName, $Filter, $LocalPort, $InterfaceIndex, $ServerAddresses,
-                        $StartupType, [switch]$ResetServerAddresses, [switch]$Force, [switch]$NoWait)
+                        $StartupType, $AddressFamily, $Server, $Type, $TaskName, [switch]$ResetServerAddresses,
+                        [switch]$Force, [switch]$NoWait, [switch]$DnsOnly, [switch]$QuickTimeout)
                 }
             }
+        }
+
+        function Get-LaneFunctionScript {
+            # the named functions of a lane script, without running the lane
+            param([string]$Script, [string[]]$Name)
+
+            $path = (Resolve-Path (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\$Script")).Path
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            $text = foreach ($wanted in $Name) {
+                $definition = $ast.Find({ param($node)
+                        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $wanted
+                    }, $true)
+                if (-not $definition) { throw "lane function missing: $wanted" }
+                $definition.Extent.Text
+            }
+            return [scriptblock]::Create($text -join "`n")
         }
 
         function Write-FakeFile {
@@ -339,7 +359,7 @@ function Invoke-OpenPathDnsEngineEnsure {
     $calls = Join-Path $OpenPathRoot 'ensure-calls.txt'
     Add-Content -LiteralPath $calls -Value 'ensure'
     if (@(Get-Content -LiteralPath $calls).Count -le $plan.busy) {
-        return [pscustomobject]@{ Status = 'Skipped'; Engine = 'acrylic'; ReasonCode = 'dns-engine-lock-busy' }
+        return [pscustomobject]@{ Status = $plan.busyStatus; Engine = 'acrylic'; ReasonCode = $plan.busyReason }
     }
     if ($plan.engine) {
         Set-Content -LiteralPath (Join-Path $OpenPathRoot 'data\dns-engine.json') -Value (@{ activeEngine = $plan.engine; phase = 'stable' } | ConvertTo-Json)
@@ -348,9 +368,12 @@ function Invoke-OpenPathDnsEngineEnsure {
 }
 '@
             function Set-EnsurePlan {
-                param([string]$Status = 'Switched', [string]$Engine = 'openpathd', [string]$Reason = 'dns-engine-switched', [int]$Busy = 0)
+                param([string]$Status = 'Switched', [string]$Engine = 'openpathd', [string]$Reason = 'dns-engine-switched', [int]$Busy = 0,
+                    [string]$BusyStatus = 'Skipped', [string]$BusyReason = 'dns-engine-lock-busy')
 
-                Write-FakeFile (Join-Path $script:Root 'plan.json') (@{ status = $Status; engine = $Engine; reason = $Reason; busy = $Busy } | ConvertTo-Json)
+                Write-FakeFile (Join-Path $script:Root 'plan.json') (@{
+                        status = $Status; engine = $Engine; reason = $Reason; busy = $Busy; busyStatus = $BusyStatus; busyReason = $BusyReason
+                    } | ConvertTo-Json)
             }
 
             Mock Wait-OpenPathE2EDnsPolicy { 'evidence' }
@@ -386,6 +409,22 @@ function Invoke-OpenPathDnsEngineEnsure {
 
             (Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root).Engine | Should -Be 'openpathd'
             @(Get-Content -LiteralPath (Join-Path $script:Root 'ensure-calls.txt')).Count | Should -Be 2
+        }
+
+        It 'tries a switch that the network postponed twice more, like the next update cycles' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Busy 2 -BusyStatus Postponed -BusyReason 'dns-engine-network-unavailable'
+
+            (Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root).Engine | Should -Be 'openpathd'
+            @(Get-Content -LiteralPath (Join-Path $script:Root 'ensure-calls.txt')).Count | Should -Be 3
+        }
+
+        It 'fails when the network keeps postponing the switch' {
+            Add-SwitchableMachine
+            Set-EnsurePlan -Busy 9 -BusyStatus Postponed -BusyReason 'dns-engine-network-unavailable'
+
+            { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } | Should -Throw '*status=Postponed*'
+            @(Get-Content -LiteralPath (Join-Path $script:Root 'ensure-calls.txt')).Count | Should -Be 3
         }
 
         It 'fails with the status, the reason and the record when the step does not switch' {
@@ -432,6 +471,257 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
         }
     }
 
+    Context 'Engine of an install lane' {
+        BeforeEach {
+            $script:RepoRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            Mock Invoke-OpenPathE2EDnsEngineSettle { [pscustomobject]@{ Settled = $true; ReasonCode = 'dns-engine-current' } }
+        }
+
+        It 'runs on Acrylic and says so when the checkout ships no openpathd' {
+            Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $script:RepoRoot -OpenPathRoot $script:Root | Should -Be 'acrylic'
+
+            Should -Invoke Write-Host -ParameterFilter { [string]$Object -like '*runs on Acrylic*openpathd.exe*' }
+            Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 0 -Exactly
+        }
+
+        It 'fails on an Acrylic lane when the machine runs openpathd' {
+            Write-EngineRecord
+
+            { Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $script:RepoRoot -OpenPathRoot $script:Root } |
+                Should -Throw '*openpathd but acrylic is required*'
+        }
+
+        It 'settles when the checkout ships openpathd' {
+            Write-FakeFile (Join-Path $script:RepoRoot 'windows\agent\prebuilt\openpathd.exe') 'MZ'
+
+            Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $script:RepoRoot -OpenPathRoot $script:Root | Should -Be 'openpathd'
+
+            Should -Invoke Invoke-OpenPathE2EDnsEngineSettle -Times 1 -Exactly -ParameterFilter { $OpenPathRoot -eq $script:Root }
+        }
+
+        It 'fails when the checkout ships openpathd and the installed tree cannot switch to it' {
+            Write-FakeFile (Join-Path $script:RepoRoot 'windows\agent\prebuilt\openpathd.exe') 'MZ'
+            Mock Invoke-OpenPathE2EDnsEngineSettle { [pscustomobject]@{ Settled = $false; ReasonCode = 'dns-engine-no-staged-binary' } }
+            Mock Write-OpenPathE2EDnsEngineDiagnostics { }
+
+            { Confirm-OpenPathE2EDnsLaneEngine -RepoRoot $script:RepoRoot -OpenPathRoot $script:Root } |
+                Should -Throw '*dns-engine-no-staged-binary*'
+            Should -Invoke Write-OpenPathE2EDnsEngineDiagnostics -Times 1 -Exactly
+        }
+    }
+
+    Context 'Checks of the install lanes' {
+        BeforeAll {
+            function Set-LaneMachine {
+                # A machine that switched: Acrylic's files stay behind and still look right.
+                param([string]$State = 'healthy')
+
+                Add-SwitchableMachine
+                Write-FakeFile (Join-Path $script:Root 'bin\openpathd.exe') 'MZ-openpathd'
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') "FW >raw.githubusercontent.com`nFW >github.com"
+                Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') '[GlobalSection]'
+                Write-EngineRecord
+                Write-AgentState
+                $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc'
+                $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped -StartType Disabled
+                $script:Processes[4242] = 'openpathd'
+                $script:Processes[55] = 'AcrylicService'
+                $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 4242 })
+
+                switch ($State) {
+                    'no engine record' { Remove-Item -LiteralPath (Join-Path $script:Root 'data\dns-engine.json') }
+                    'a dead openpathd with an old state file' {
+                        $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+                        $script:Processes.Remove(4242)
+                        $script:Endpoints = @()
+                    }
+                    'Acrylic answering from its old AcrylicHosts.txt' {
+                        Write-EngineRecord -Engine acrylic -Failure 'dns-engine-gate-port53'
+                        $script:Services['AcrylicDNSProxySvc'].Status = 'Running'
+                        $script:Services['OpenPathAgentSvc'].Status = 'Stopped'
+                        $script:Endpoints = @([pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 55 })
+                    }
+                }
+            }
+
+            # The update downloads what the local server publishes and openpathd applies it.
+            function Invoke-FakeUpdate {
+                Copy-Item -LiteralPath (Join-Path $script:Server.RootPath $script:Server.WhitelistRelativePath) `
+                    -Destination (Join-Path $script:Root 'data\whitelist.txt') -Force
+                if ($script:Processes[4242]) { Write-AgentState }
+                $global:LASTEXITCODE = 0
+            }
+        }
+
+        BeforeEach {
+            . (Get-LaneFunctionScript 'run-windows-student-flow.ps1' 'Assert-InstalledOpenPathAgentServiceRuntime',
+                'Assert-WindowsDnsPolicyReady', 'Test-ProductSslipResolverUpstreamChain', 'Reset-StudentSuiteDns')
+            . (Get-LaneFunctionScript 'run-windows-e2e.ps1' 'Fail-Step', 'Set-TestWhitelistContent',
+                'Test-InstalledDnsProxyResolution', 'Publish-E2EBlockedName', 'Test-OpenPathAgentServiceBlocking',
+                'Test-InstalledUpdateRefresh', 'Assert-InstalledDnsEngineServing', 'Assert-DnsEngineUninstalled')
+            function Write-Step { param($Message) }
+            # Only here: the settle tests look for the real one.
+            function powershell.exe { }
+            function Write-DiagnosticNote { param($Message) }
+            function Get-OpenPathWhitelistedSslipHost { '' }
+            function Resolve-OpenPathDnsWithRetry { param($Domain, $MaxAttempts, $DelayMilliseconds, $AttemptTimeoutSeconds) }
+            function Write-AcrylicDiagnostics { }
+
+            $script:DnsEngine = 'openpathd'
+            $script:OpenPathRoot = $script:Root
+            $script:Server = [pscustomobject]@{ RootPath = (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))); WhitelistRelativePath = 'w/whitelist.txt' }
+            $script:Reply = { param($Name) if ($Name -eq 'www.google.com') { @(3, 0) } else { @(0, 1) } }
+            $global:LASTEXITCODE = 0
+
+            # No waiting in these tests: one look at the evidence.
+            Mock Wait-OpenPathE2EDnsPolicy { Get-OpenPathE2EDnsPolicyEvidence -OpenPathRoot $OpenPathRoot -ExpectedEngine $ExpectedEngine }
+            Mock Write-OpenPathE2EDnsEngineDiagnostics { }
+            Mock Get-AcrylicPath -ModuleName OpenPathE2EProduct { $script:AcrylicRoot }
+            Mock Resolve-OpenPathDnsWithRetry { [pscustomobject]@{ IPAddress = '192.0.2.1' } }
+            Mock Get-DnsClientServerAddress { [pscustomobject]@{ InterfaceIndex = 7; ServerAddresses = @('127.0.0.1') } }
+            Mock Resolve-DnsName {
+                if ($Name -like 'blocked.*') { throw 'DNS name does not exist' }
+                [pscustomobject]@{ IPAddress = '127.0.0.1' }
+            }
+            Mock Invoke-OpenPathDnsQuery -ModuleName OpenPathE2EProduct {
+                $reply = & $script:Reply $Name
+                if ($reply) { [pscustomobject]@{ Rcode = $reply[0]; Answers = $reply[1] } }
+            }
+            Mock Stop-ScheduledTask { }
+            Mock Disable-ScheduledTask { }
+            Mock powershell.exe { Invoke-FakeUpdate }
+
+            $script:Checks = @{
+                'the installed runtime'    = { Assert-InstalledOpenPathAgentServiceRuntime }
+                'the policy readiness'     = { Assert-WindowsDnsPolicyReady }
+                'the upstream pin'         = { Test-ProductSslipResolverUpstreamChain }
+                'the reload before a suite' = { Reset-StudentSuiteDns }
+                'the DNS proxy resolution' = { Test-InstalledDnsProxyResolution }
+                'the blocking test'        = { Test-OpenPathAgentServiceBlocking -ServerState $script:Server }
+                'the update refresh'       = { Test-InstalledUpdateRefresh -ServerState $script:Server -WhitelistDomains 'google.com', 'newdomain.example.com' }
+                'the self-update'          = { Assert-InstalledDnsEngineServing }
+            }
+        }
+
+        $lanes = 'the installed runtime', 'the policy readiness', 'the upstream pin', 'the reload before a suite',
+        'the DNS proxy resolution', 'the blocking test', 'the update refresh', 'the self-update'
+        $broken = 'no engine record', 'a dead openpathd with an old state file', 'Acrylic answering from its old AcrylicHosts.txt'
+        $cases = foreach ($check in $lanes) { foreach ($state in $broken) { @{ Check = $check; State = $state } } }
+
+        It 'passes <Check> on a machine where openpathd serves' -ForEach @($lanes | ForEach-Object { @{ Check = $_ } }) {
+            Set-LaneMachine
+            # The upstream the student flow pins.
+            $state = Get-Content -LiteralPath (Join-Path $script:Root 'data\openpathd-state.json') -Raw | ConvertFrom-Json
+            if ($Check -eq 'the upstream pin') {
+                $state.upstreams = @('127.0.0.2:53')
+                Write-FakeFile (Join-Path $script:Root 'data\openpathd-state.json') ($state | ConvertTo-Json -Depth 4)
+            }
+
+            { & $script:Checks[$Check] } | Should -Not -Throw
+        }
+
+        It 'fails <Check> with <State>' -ForEach $cases {
+            Set-LaneMachine -State $State
+
+            { & $script:Checks[$Check] } | Should -Throw
+        }
+
+        It 'fails the upstream pin when openpathd serves another upstream' {
+            Set-LaneMachine
+
+            { Test-ProductSslipResolverUpstreamChain } | Should -Throw '*127.0.0.2*8.8.8.8:53*'
+        }
+
+        It 'fails the installed runtime of an openpathd that does not protect' {
+            Set-LaneMachine
+            $path = Join-Path $script:Root 'data\openpathd-state.json'
+            $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $state.policyMode = 'FailOpen'
+            Write-FakeFile $path ($state | ConvertTo-Json -Depth 4)
+
+            { Assert-InstalledOpenPathAgentServiceRuntime } | Should -Throw '*FailOpen*'
+        }
+
+        It 'fails the policy readiness of an Acrylic lane on a stopped Acrylic with old files' {
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicHosts.txt') 'FW >github.com'
+            Write-FakeFile (Join-Path $script:AcrylicRoot 'AcrylicConfiguration.ini') '[GlobalSection]'
+            $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped
+            $script:DnsEngine = 'acrylic'
+
+            { Assert-WindowsDnsPolicyReady } | Should -Throw '*not running*'
+        }
+
+        It 'blocks the name through whitelist.txt and restores the list' {
+            Set-LaneMachine
+
+            Test-OpenPathAgentServiceBlocking -ServerState $script:Server
+
+            Should -Invoke powershell.exe -Times 2 -Exactly
+            Get-Content -LiteralPath (Join-Path $script:Root 'data\whitelist.txt') | Should -Not -Contain 'www.google.com'
+        }
+
+        It 'fails the blocking test when the blocked name <Case>' -ForEach @(
+            @{ Case = 'still has an address'; Answer = @(0, 1) }
+            @{ Case = 'gets no reply at all'; Answer = $null }
+            @{ Case = 'gets a server failure'; Answer = @(2, 0) }
+        ) {
+            Set-LaneMachine
+            $script:Reply = { param($Name) if ($Name -eq 'www.google.com') { $Answer } else { @(0, 1) } }
+
+            { Test-OpenPathAgentServiceBlocking -ServerState $script:Server } | Should -Throw '*www.google.com*'
+        }
+
+        Context 'After the uninstall' {
+            BeforeEach {
+                $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped
+                $script:Adapter = @('192.168.1.1')
+                Mock Get-DnsClientServerAddress { [pscustomobject]@{ InterfaceIndex = 7; ServerAddresses = $script:Adapter } }
+            }
+
+            It 'accepts a machine without openpathd that can still start Acrylic' {
+                { Assert-DnsEngineUninstalled -TimeoutSeconds 0 } | Should -Not -Throw
+            }
+
+            It 'waits for Windows to drop the deleted service' {
+                $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc' -Status Stopped
+                Mock Start-Sleep { $script:Services.Remove('OpenPathAgentSvc') }
+
+                { Assert-DnsEngineUninstalled -TimeoutSeconds 30 } | Should -Not -Throw
+            }
+
+            It 'fails when the openpathd service is still registered' {
+                $script:Services['OpenPathAgentSvc'] = New-FakeService 'OpenPathAgentSvc' -Status Stopped
+
+                { Assert-DnsEngineUninstalled -TimeoutSeconds 0 } | Should -Throw '*OpenPathAgentSvc*'
+            }
+
+            It 'fails when an adapter still resolves through this machine' {
+                $script:Adapter = @('127.0.0.1')
+
+                { Assert-DnsEngineUninstalled -TimeoutSeconds 0 } | Should -Throw '*127.0.0.1*'
+            }
+
+            It 'fails when the kept Acrylic is left disabled' {
+                $script:Services['AcrylicDNSProxySvc'].StartType = 'Disabled'
+
+                { Assert-DnsEngineUninstalled -TimeoutSeconds 0 } | Should -Throw '*Acrylic*Disabled*'
+            }
+        }
+
+        It 'runs the update again when the block did not reach the installed whitelist' {
+            Set-LaneMachine
+            $script:Updates = 0
+            Mock powershell.exe {
+                $script:Updates++
+                if ($script:Updates -eq 1) { $global:LASTEXITCODE = 0 } else { Invoke-FakeUpdate }
+            }
+
+            Test-OpenPathAgentServiceBlocking -ServerState $script:Server
+
+            $script:Updates | Should -Be 3
+        }
+    }
+
     Context 'Diagnostics' {
         It 'collects the record, the state, the log and the service states' {
             Write-EngineRecord -Engine acrylic -Failure 'dns-engine-gate-port53'
@@ -449,6 +739,25 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
             $summary.services.openpathd.status | Should -Be 'Stopped'
             $summary.services.openpathd.startType | Should -Be 'Manual'
             $summary.services.acrylic | Should -BeNullOrEmpty
+        }
+
+        It 'keeps the whitelist token out of what it <Way>' -ForEach @(@{ Way = 'copies' }, @{ Way = 'prints' }) {
+            Write-FakeFile (Join-Path $script:Root 'data\logs\openpath.log') 'Downloading whitelist from http://127.0.0.1:1/w/secret-token/whitelist.txt?token=other-secret'
+            $script:Printed = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:Printed.Add([string]$Object) }
+
+            if ($Way -eq 'copies') {
+                $output = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:Root -OutputDirectory $output
+                $text = Get-Content -LiteralPath (Join-Path $output 'openpath.log') -Raw
+            }
+            else {
+                Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:Root
+                $text = $script:Printed -join "`n"
+            }
+
+            $text | Should -BeLike '*/w/?redacted?/whitelist.txt*'
+            $text | Should -Not -Match 'secret'
         }
 
         It 'does not fail on a machine that has nothing' {

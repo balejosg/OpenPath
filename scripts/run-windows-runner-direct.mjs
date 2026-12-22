@@ -2779,6 +2779,42 @@ function expandArtifactCollectionModes(modes) {
   });
 }
 
+// Where every mode reads the DNS engine of the installed product: a switch or a
+// dead openpathd explains failures that no file of the mode shows.
+const INSTALLED_DATA_ROOT = 'C:\\OpenPath\\data';
+const INSTALLED_DNS_ENGINE_FILES = [
+  ['dns-engine.json', 'installed-dns-engine.json'],
+  ['openpathd-state.json', 'installed-openpathd-state.json'],
+  // openpathd and the update cycle both write here.
+  ['logs\\openpath.log', 'installed-openpath.log'],
+];
+const DNS_ENGINE_SERVICES_SCRIPT = `
+foreach ($name in 'AcrylicDNSProxySvc', 'OpenPathAgentSvc') {
+  $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+  if ($service) { "$name status=$($service.Status) startType=$($service.StartType)" }
+  else { "$name not registered" }
+}
+'UDP port 53:'
+Get-NetUDPEndpoint -LocalPort 53 -ErrorAction SilentlyContinue | ForEach-Object {
+  $process = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+  "$($_.LocalAddress) pid=$($_.OwningProcess) process=$($process.ProcessName)"
+}
+`;
+// What the student flow saves for itself before it, or the reset after it,
+// removes the installation.
+const STUDENT_FLOW_DNS_ENGINE_ARTIFACTS = [
+  'dns-engine.json',
+  'openpathd-state.json',
+  'openpath.log',
+  'dns-engine-summary.json',
+];
+
+function redactWhitelistTokens(text) {
+  return text
+    .replace(/\/w\/[^/\s?#]+\/whitelist\.txt/g, '/w/[redacted]/whitelist.txt')
+    .replace(/(token=)[^&\s"']+/gi, '$1[redacted]');
+}
+
 function getWindowsDirectArtifactSpecsForModes(
   modes,
   {
@@ -2828,6 +2864,27 @@ function getWindowsDirectArtifactSpecsForModes(
     );
   };
 
+  for (const [file, localName] of INSTALLED_DNS_ENGINE_FILES) {
+    specs.push({
+      kind: 'text',
+      sourcePath: `${INSTALLED_DATA_ROOT}\\${file}`,
+      localName,
+      maxChars: 500000,
+      transform: redactWhitelistTokens,
+      bestEffort: true,
+    });
+  }
+  specs.push({
+    kind: 'guest-command',
+    script: DNS_ENGINE_SERVICES_SCRIPT,
+    localName: 'installed-dns-services.txt',
+  });
+  const addStudentFlowDnsEngine = (artifactRoot) => {
+    for (const file of STUDENT_FLOW_DNS_ENGINE_ARTIFACTS) {
+      addText(`${artifactRoot}\\dns-engine\\${file}`, `student-flow-dns-engine-${file}`);
+    }
+  };
+
   if (modeSet.has('pester')) {
     // Whole file: a tail of the NUnit XML would not parse.
     specs.push({
@@ -2865,6 +2922,7 @@ function getWindowsDirectArtifactSpecsForModes(
         REQUIRED_BROWSER_ENFORCEMENT_ARTIFACTS.has(artifactName)
       );
     }
+    addStudentFlowDnsEngine(artifactRoot);
   }
 
   if (browserEnforcementReport) {
@@ -2880,6 +2938,7 @@ function getWindowsDirectArtifactSpecsForModes(
     for (const artifactName of DNS_DISCOVERY_SPIKE_ARTIFACTS) {
       addText(`${DNS_DISCOVERY_SPIKE_GUEST_ARTIFACT_ROOT}\\${artifactName}`, artifactName);
     }
+    addStudentFlowDnsEngine(DNS_DISCOVERY_SPIKE_GUEST_ARTIFACT_ROOT);
   }
 
   if (modeSet.has('dns-evidence-matrix')) {
@@ -2939,10 +2998,30 @@ function collectArtifacts(options, artifactDir, runnerRoot, modesToRun = []) {
   });
 
   for (const spec of specs) {
-    if (spec.kind === 'text') {
-      const content = readGuestFile(options, spec.sourcePath, spec.maxChars);
+    if (spec.kind === 'text' || spec.kind === 'guest-command') {
+      let content = '';
+      try {
+        content =
+          spec.kind === 'text'
+            ? readGuestFile(options, spec.sourcePath, spec.maxChars)
+            : runGuestPowerShell(options, spec.script, {
+                timeoutSeconds: 120,
+                label: `Collect ${spec.localName}`,
+              });
+      } catch (error) {
+        if (spec.kind === 'text' && !spec.bestEffort) {
+          throw error;
+        }
+        console.warn(
+          `warning: failed to collect Windows artifact ${spec.localName}: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+        continue;
+      }
       if (content.trim()) {
-        writeFileSync(resolve(artifactDir, spec.localName), content, 'utf8');
+        const text = spec.transform ? spec.transform(content) : content;
+        writeFileSync(resolve(artifactDir, spec.localName), text, 'utf8');
       } else if (spec.required) {
         throw new Error(`Required Windows artifact is missing or empty: ${spec.sourcePath}`);
       }

@@ -824,6 +824,37 @@ Describe "Offline installer" {
             $offlineE2e | Should -Not -Match 'Start-ScheduledTask|Restart-Service|Start-Service|Set-AppLockerPolicy|gpupdate|appidpolicyconverter\.exe'
         }
 
+        It 'reads a rollback that reports any category the installer emits' {
+            $harnessPath = Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1'
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $harnessPath).Path, [ref]$null, [ref]$null)
+            foreach ($name in 'Get-SafeDiagnosticObservationValue', 'Get-SafeInstallerFailureDiagnostic') {
+                $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            $cleanup = Get-Content (Join-Path $PSScriptRoot '..\lib\install\Installer.Cleanup.ps1') -Raw
+            $categories = @([regex]::Matches($cleanup, '\$rollbackErrors \+= "(\w+):') |
+                    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+            $categories | Should -Contain 'agentService'
+            $categories | Should -Contain 'dnsFailureArtifacts'
+
+            $path = Join-Path $TestDrive 'rollback-categories.json'
+            @{
+                Phase                = 'app-control'
+                AppControlDiagnostic = @{
+                    Stage = 'app-control'; Substep = 'commit'; ReasonCodes = @(); Detail = 'resolved'
+                    Expected = @{}
+                    Observed = @{ RestrictedTarget = 'not-observed'; AppIdentityService = 'not-observed'; RuntimeDecisions = @() }
+                    AppControlCommitState = 'not-committed'; PowerShellProcessArchitecture = '64-bit'
+                }
+                RollbackResult       = @{ Success = $false; Errors = @($categories | ForEach-Object { "${_}: failed" }) }
+            } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $path -Encoding UTF8
+
+            $diagnostic = Get-SafeInstallerFailureDiagnostic -Path $path
+
+            $diagnostic.status | Should -Be 'observed'
+            @($diagnostic.installerRollbackErrorCategories) | Should -Be $categories
+        }
+
         It 'executes the real failure-path capture assembly and writer without replacing the first failure' {
             $harnessPath = Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1'
             $tokens = $null

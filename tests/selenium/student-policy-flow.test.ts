@@ -292,6 +292,17 @@ test('forced local updates tolerate nonzero Windows updates after completion', (
   );
 });
 
+test('forced local updates fail when the DNS engine did not confirm the change', () => {
+  assert.equal(
+    isCompletedWindowsUpdateFailure(
+      new Error(
+        'Command failed: powershell -NoLogo -File "Invoke-OpenPathForcedUpdate.ps1"\n=== OpenPath update completed successfully ===\nOPENPATH-E2E-DNS-UNCONFIRMED: openpathd does not serve the policy on disk'
+      )
+    ),
+    false
+  );
+});
+
 test('schedule end probes evaluate just after the boundary instant', () => {
   assert.equal(
     addMillisecondsToIsoTimestamp('2026-05-27T12:30:00.000Z', 1_000),

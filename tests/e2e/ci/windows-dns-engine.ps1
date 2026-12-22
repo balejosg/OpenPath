@@ -25,7 +25,7 @@ function Invoke-OpenPathE2EProduct {
     if (-not $module) {
         $module = New-Module -Name OpenPathE2EProduct -ArgumentList $script:OpenPathE2ELibRoot -ScriptBlock {
             param($LibRoot)
-            foreach ($name in 'DNS.AgentService.ps1', 'AgentService.Build.ps1', 'DNS.Acrylic.Install.ps1') {
+            foreach ($name in 'DNS.AgentService.ps1', 'AgentService.Build.ps1', 'DNS.Acrylic.Install.ps1', 'Common.Redaction.ps1') {
                 . ([System.IO.Path]::Combine($LibRoot, 'internal', $name))
             }
             Export-ModuleMember
@@ -305,6 +305,7 @@ Write-Output ('OPENPATH-E2E-SETTLE ' + ($outcome | ConvertTo-Json -Compress))
 '@
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $postponed = 0
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, $OpenPathRoot)
     try {
         while ($true) {
@@ -322,8 +323,12 @@ Write-Output ('OPENPATH-E2E-SETTLE ' + ($outcome | ConvertTo-Json -Compress))
                 Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $OpenPathRoot
                 throw "The DNS engine step did not finish (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
             }
-            if ($outcome.ReasonCode -ne 'dns-engine-lock-busy' -or [DateTime]::UtcNow -ge $deadline) { break }
-            # A scheduled task of the lane holds the locks.
+            # The network postpones a switch without judging the binary: the product
+            # tries again in its next cycle, and so does this, twice.
+            if ($outcome.Status -eq 'Postponed') { $postponed++ }
+            # Lock busy: a scheduled task of the lane holds the locks.
+            $again = $outcome.ReasonCode -eq 'dns-engine-lock-busy' -or ($outcome.Status -eq 'Postponed' -and $postponed -lt 3)
+            if (-not $again -or [DateTime]::UtcNow -ge $deadline) { break }
             Start-Sleep -Seconds 10
         }
     }
@@ -349,12 +354,40 @@ Write-Output ('OPENPATH-E2E-SETTLE ' + ($outcome | ConvertTo-Json -Compress))
     return [pscustomobject]@{ Settled = $true; Engine = 'openpathd'; Status = [string]$outcome.Status; ReasonCode = [string]$outcome.ReasonCode }
 }
 
+function Confirm-OpenPathE2EDnsLaneEngine {
+    <#
+    .SYNOPSIS
+    The engine an install lane runs on, settled now: openpathd when the checkout
+    ships it, else Acrylic. Later checks of the lane name the engine returned.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string]$OpenPathRoot = 'C:\OpenPath'
+    )
+
+    # The checkout decides, not the installed tree: an installer that dropped the
+    # binary must not turn the lane into an Acrylic one.
+    if (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($RepoRoot, 'windows', 'agent', 'prebuilt', 'openpathd.exe')))) {
+        Write-Host 'This lane runs on Acrylic: the checkout has no windows\agent\prebuilt\openpathd.exe.'
+        $null = Get-OpenPathE2EDnsEngine -OpenPathRoot $OpenPathRoot -ExpectedEngine acrylic
+        return 'acrylic'
+    }
+
+    $settle = Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $OpenPathRoot
+    if (-not $settle.Settled) {
+        Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $OpenPathRoot
+        throw "This lane ships openpathd but the installed tree cannot switch to it: $($settle.ReasonCode)"
+    }
+    return 'openpathd'
+}
+
 function Write-OpenPathE2EDnsEngineDiagnostics {
     <#
     .SYNOPSIS
     Collects what says why an engine does not serve: record, published state,
     log (openpathd and the update cycle write to it), services and port 53.
-    Copies them to -OutputDirectory, or prints them. Never throws.
+    Copies them to -OutputDirectory, or prints them, without whitelist tokens.
+    Never throws.
     #>
     param(
         [string]$OpenPathRoot = 'C:\OpenPath',
@@ -377,16 +410,25 @@ function Write-OpenPathE2EDnsEngineDiagnostics {
         catch { $port53 = @("unavailable: $_") }
         $summary = [ordered]@{ services = $services; port53 = $port53; files = @($files) } | ConvertTo-Json -Depth 5
 
+        # The update cycle logs the whitelist URL, which carries the machine token.
+        $read = {
+            param($Path, $Tail)
+            $text = if ($Tail) { @(Get-Content -LiteralPath $Path -Encoding UTF8 -Tail $Tail) -join "`n" }
+            else { Get-Content -LiteralPath $Path -Encoding UTF8 -Raw }
+            Invoke-OpenPathE2EProduct -ArgumentList $text -ScriptBlock { param($Value) ConvertTo-OpenPathRedactedValue -Value $Value }
+        }
         if ($OutputDirectory) {
             New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-            foreach ($path in @($files)) { Copy-Item -LiteralPath $path -Destination $OutputDirectory -Force }
+            foreach ($path in @($files)) {
+                Set-Content -LiteralPath ([System.IO.Path]::Combine($OutputDirectory, (Split-Path -Leaf $path))) -Value (& $read $path 0) -Encoding UTF8
+            }
             Set-Content -LiteralPath ([System.IO.Path]::Combine($OutputDirectory, 'dns-engine-summary.json')) -Value $summary -Encoding UTF8
             return
         }
         Write-Host "DNS engine diagnostics: $summary"
         foreach ($path in @($files)) {
             Write-Host "--- $path"
-            Get-Content -LiteralPath $path -Tail 80 | ForEach-Object { Write-Host $_ }
+            Write-Host (& $read $path 80)
         }
     }
     catch {

@@ -53,7 +53,12 @@ export function isCompletedWindowsUpdateFailure(error: unknown): boolean {
 }
 
 export function isCompletedWindowsUpdateOutput(output: string): boolean {
-  return /=== OpenPath update completed(?: successfully| \(no changes\)) ===/.test(output);
+  // The forced-update wrapper prints the marker when openpathd does not serve
+  // what the update wrote.
+  return (
+    !output.includes('OPENPATH-E2E-DNS-UNCONFIRMED') &&
+    /=== OpenPath update completed(?: successfully| \(no changes\)) ===/.test(output)
+  );
 }
 
 export function isSkippedWindowsUpdateOutput(output: string): boolean {

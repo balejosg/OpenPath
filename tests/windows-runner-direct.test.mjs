@@ -17,7 +17,10 @@ import {
   retryTransientGuestCall,
   selectPreferredRunnerRepoRoot,
 } from '../scripts/run-windows-runner-direct.mjs';
-import { resolveWindowsDirectDiagnosticMode } from '../scripts/lib/windows-direct-diagnostic-modes.mjs';
+import {
+  resolveWindowsDirectDiagnosticMode,
+  WINDOWS_DIRECT_RUN_MODE_NAMES,
+} from '../scripts/lib/windows-direct-diagnostic-modes.mjs';
 import { readPackageJson, readText } from './repo-config/support.mjs';
 
 const currentFilePath = fileURLToPath(import.meta.url);
@@ -548,6 +551,81 @@ describe('direct OpenPath Windows runner diagnostic', () => {
     assert.equal(results.kind, 'artifact');
     assert.equal(results.sourcePath, 'C:\\runner\\windows-test-results.xml');
     assert.ok(results.maxBytes >= 64 * 1024 * 1024);
+  });
+
+  const artifactSpecs = (mode) =>
+    getWindowsDirectArtifactSpecsForModes([mode], {
+      runnerRoot: 'C:\\runner',
+      resultsPath: 'windows-test-results.xml',
+    });
+
+  test('every mode collects the DNS engine record, state, log and services', () => {
+    for (const mode of WINDOWS_DIRECT_RUN_MODE_NAMES) {
+      const specs = artifactSpecs(mode);
+      const sources = specs.map((spec) => spec.sourcePath);
+
+      for (const file of ['dns-engine.json', 'openpathd-state.json', 'logs\\openpath.log']) {
+        assert.ok(sources.includes(`C:\\OpenPath\\data\\${file}`), `${mode} should read ${file}`);
+      }
+      assert.ok(
+        specs.some(
+          (spec) => spec.kind === 'guest-command' && spec.script.includes('OpenPathAgentSvc')
+        ),
+        `${mode} should read the service state`
+      );
+    }
+  });
+
+  test('modes that run the student flow collect the engine evidence it saved', () => {
+    // The flow or the reset after it removes C:\OpenPath before the host collects.
+    for (const [mode, root] of [
+      ['browser-boundary', 'C:\\runner\\tests\\e2e\\artifacts\\windows-student-policy'],
+      [
+        'dns-discovery-spike',
+        resolveWindowsDirectDiagnosticMode('dns-discovery-spike').artifactRoot,
+      ],
+    ]) {
+      const sources = artifactSpecs(mode).map((spec) => spec.sourcePath);
+
+      for (const file of [
+        'dns-engine.json',
+        'openpathd-state.json',
+        'openpath.log',
+        'dns-engine-summary.json',
+      ]) {
+        assert.ok(sources.includes(`${root}\\dns-engine\\${file}`), `${mode} should read ${file}`);
+      }
+    }
+  });
+
+  test('the collected product log loses the whitelist token', () => {
+    const log = artifactSpecs('captive-portal-navigation').find(
+      (spec) => spec.sourcePath === 'C:\\OpenPath\\data\\logs\\openpath.log'
+    );
+
+    assert.equal(
+      log.transform(
+        'Downloading whitelist from https://s.example/w/secret/whitelist.txt?token=other'
+      ),
+      'Downloading whitelist from https://s.example/w/[redacted]/whitelist.txt?token=[redacted]'
+    );
+  });
+
+  test('the service snapshot reports both engines and who holds port 53', () => {
+    const snapshot = artifactSpecs('pester').find((spec) => spec.kind === 'guest-command');
+    const fakes = `
+      function Get-Service { param($Name) if ($Name -eq 'OpenPathAgentSvc') { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Manual' } } }
+      function Get-NetUDPEndpoint { param($LocalPort) [pscustomobject]@{ LocalAddress = '127.0.0.1'; OwningProcess = 7 } }
+      function Get-Process { param($Id) [pscustomobject]@{ ProcessName = 'AcrylicService' } }
+    `;
+    const result = spawnSync('pwsh', ['-NoProfile', '-Command', `${fakes}\n${snapshot.script}`], {
+      encoding: 'utf8',
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /OpenPathAgentSvc status=Stopped startType=Manual/);
+    assert.match(result.stdout, /AcrylicDNSProxySvc not registered/);
+    assert.match(result.stdout, /127\.0\.0\.1 pid=7 process=AcrylicService/);
   });
 
   test('pester artifacts include the bounded direct log', () => {
@@ -1178,7 +1256,9 @@ describe('direct OpenPath Windows runner diagnostic', () => {
       runnerRoot: 'C:\\runner\\OpenPath',
       resultsPath: 'windows-test-results.xml',
     });
-    const sourcePaths = specs.map((spec) => spec.sourcePath ?? spec.root);
+    const sourcePaths = specs
+      .map((spec) => spec.sourcePath ?? spec.root)
+      .filter((sourcePath) => sourcePath && !sourcePath.startsWith('C:\\OpenPath\\data\\'));
 
     assert.ok(sourcePaths.length > 0);
     assert.ok(

@@ -13,9 +13,15 @@
 # It records the inherited environment first (literal cause data for the
 # artifact, no secrets), then normalizes PSModulePath to the machine+user
 # values and runs the installed update script in this same interpreter.
+#
+# With -ExpectedDnsEngine openpathd it then requires the service to publish that
+# it applied the files the update left, so that the suite does not judge a change
+# by a policy that is not served yet.
 [CmdletBinding()]
 param(
-    [string]$UpdateScriptPath = 'C:\OpenPath\scripts\Update-OpenPath.ps1'
+    [string]$UpdateScriptPath = 'C:\OpenPath\scripts\Update-OpenPath.ps1',
+    [ValidateSet('', 'openpathd')][string]$ExpectedDnsEngine = '',
+    [string]$OpenPathRoot = 'C:\OpenPath'
 )
 
 $inherited = [string]$env:PSModulePath
@@ -53,4 +59,16 @@ $env:PSModulePath = (@($machine, $user) | Where-Object { $_ }) -join ';'
 Write-Host "Forced-update child PSModulePath (production machine+user): $env:PSModulePath"
 
 & (Resolve-Path -LiteralPath $UpdateScriptPath).Path
-exit $LASTEXITCODE
+$updateExitCode = $LASTEXITCODE
+if ($ExpectedDnsEngine) {
+    try {
+        . (Join-Path $PSScriptRoot 'windows-dns-engine.ps1')
+        $null = Wait-OpenPathE2EDnsPolicy -OpenPathRoot $OpenPathRoot -ExpectedEngine $ExpectedDnsEngine
+    }
+    catch {
+        # The suite reads this marker: a completed update is not enough.
+        Write-Host "OPENPATH-E2E-DNS-UNCONFIRMED: $_"
+        exit 1
+    }
+}
+exit $updateExitCode
