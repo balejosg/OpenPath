@@ -984,7 +984,7 @@ Describe "Protected-mode restore AST contracts" {
         }
         $resolveOffset | Should -Not -BeNullOrEmpty
 
-        foreach ($watched in @('ShouldProcess', 'Restart-AcrylicService', 'Set-LocalDNS', 'Set-OpenPathFirewall', 'Enable-OpenPathFirewall')) {
+        foreach ($watched in @('ShouldProcess', 'Restart-OpenPathDnsEngine', 'Set-LocalDNS', 'Set-OpenPathFirewall', 'Enable-OpenPathFirewall')) {
             foreach ($command in $commands) {
                 if ((Get-NormalizedCommandName -CommandAst $command) -ne $watched) { continue }
                 [int]$command.Extent.StartOffset | Should -BeGreaterThan ([int]$resolveOffset) -Because "$watched must run after the eligibility gate"

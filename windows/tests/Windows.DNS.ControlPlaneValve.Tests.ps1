@@ -331,7 +331,7 @@ Describe "DNS control-plane valve" {
             # The valve calls Common\Restore-OpenPathProtectedMode module-qualified, which
             # bypasses the mock above, so the real restore runs: stub its host mutators or it
             # points the adapters at 127.0.0.1 and a runner without Acrylic loses DNS.
-            Mock Restart-AcrylicService { $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
             Mock Set-LocalDNS { } -ModuleName Common
             if (Get-Command -Name Test-FirewallActive -ErrorAction SilentlyContinue) {
                 Mock Test-FirewallActive { $true } -ModuleName Common

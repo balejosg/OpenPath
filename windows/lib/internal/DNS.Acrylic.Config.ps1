@@ -441,11 +441,31 @@ function Test-OpenPathSplitDnsActive {
 function Test-OpenPathSplitDnsTopologyDrift {
     <#
     .SYNOPSIS
-        Detects whether the third/fourth Acrylic upstreams no longer match the
-        network's current DHCP resolvers (e.g. after roaming to another network).
-        The INI itself is the persisted state -- no extra state file.
+        Detects whether split DNS no longer matches the network's current DHCP
+        resolvers (e.g. after roaming to another network).
+        Acrylic: the third/fourth upstreams of its INI, which is the persisted state.
+        openpathd adopts new resolvers by itself, but the firewall does not: its
+        default-deny rules block a resolver they were not built for.
     #>
     $expected = @(Get-OpenPathExpectedSplitDnsPortalUpstreams | Sort-Object -Unique)
+
+    if ((Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+        $allowed = @()
+        $blocked = @()
+        $reason = ''
+        if ($expected.Count -gt 0 -and (Get-Command -Name 'Get-OpenPathAgentServiceFirewallAddress' -ErrorAction SilentlyContinue)) {
+            $allowed = @(Get-OpenPathAgentServiceFirewallAddress)
+            if ($allowed.Count -eq 0) {
+                # Not drift: with the firewall off by configuration it would never close.
+                $reason = 'firewall-rules-missing'
+            }
+            else {
+                $blocked = @($expected | Where-Object { $_ -notin $allowed })
+                $reason = "firewall-blocks=[$($blocked -join ',')]"
+            }
+        }
+        return [PSCustomObject]@{ Drifted = ($blocked.Count -gt 0); Reason = $reason; Expected = $expected; Current = $allowed }
+    }
 
     $acrylicPath = Get-AcrylicPath
     if (-not $acrylicPath) {

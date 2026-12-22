@@ -1163,14 +1163,14 @@ function Remove-OpenPathEgressFloorRules {
 function Add-OpenPathCaptivePortalUpstreamFirewallAllow {
     <#
     .SYNOPSIS
-        Allows Acrylic to reach the captive-portal upstream DNS (the network's DHCP
-        resolver) through the anti-bypass firewall.
+        Allows the active DNS engine to reach the captive-portal upstream DNS (the
+        network's DHCP resolver) through the anti-bypass firewall.
     .DESCRIPTION
-        OpenPath's outbound DNS firewall only permits Acrylic to talk to the
+        OpenPath's outbound DNS firewall only permits the DNS engine to talk to the
         configured primary/secondary upstream. When a captive portal requires
         forwarding the admin-declared portal domains to the network's own resolver,
-        Acrylic's queries to that resolver are otherwise dropped, so the portal never
-        resolves. This adds an additive allow rule (port 53, scoped to Acrylic) for
+        the engine's queries to that resolver are otherwise dropped, so the portal never
+        resolves. This adds an additive allow rule (port 53, scoped to the engine) for
         the portal upstream. Rules use the OpenPath-DNS prefix, so the firewall
         rebuild on protected-mode restore removes them automatically -- the allow is
         only in effect during the captive-portal window. The adapter stays on
@@ -1194,7 +1194,13 @@ function Add-OpenPathCaptivePortalUpstreamFirewallAllow {
         return $false
     }
 
-    $acrylicExe = "$AcrylicPath\AcrylicService.exe"
+    $engineName = 'Acrylic'
+    $engineProgram = "$AcrylicPath\AcrylicService.exe"
+    if ((Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue) -and
+        (Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+        $engineName = 'openpathd'
+        $engineProgram = @(Get-OpenPathAgentServiceFirewallPrograms)[0].Path
+    }
     foreach ($protocol in @('UDP', 'TCP')) {
         $name = "$script:RulePrefix-Allow-PortalUpstream-$protocol"
         Remove-OpenPathFirewallRuleObjects -Rules @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)
@@ -1207,13 +1213,112 @@ function Add-OpenPathCaptivePortalUpstreamFirewallAllow {
             RemotePort    = 53
             Action        = 'Allow'
             Profile       = 'Any'
-            Description   = "Allow Acrylic to reach captive portal upstream $Address over $protocol"
+            Description   = "Allow $engineName to reach captive portal upstream $Address over $protocol"
         }
-        if (Test-Path $acrylicExe) { $ruleParameters['Program'] = $acrylicExe }
+        if ($engineName -eq 'openpathd' -or (Test-Path $engineProgram)) { $ruleParameters['Program'] = $engineProgram }
         New-OpenPathFirewallRule @ruleParameters | Out-Null
     }
     Write-OpenPathLog "Captive portal upstream firewall allow set for $Address"
     return $true
+}
+
+function Get-OpenPathAgentServiceFirewallPrograms {
+    # The active openpathd first, then the staged one: a new binary is rehearsed from there.
+    $root = if (Get-Command -Name 'Resolve-OpenPathWindowsRoot' -ErrorAction SilentlyContinue) { Resolve-OpenPathWindowsRoot } else { 'C:\OpenPath' }
+    $root = ([string]$root).TrimEnd('\')
+    return @(
+        [PSCustomObject]@{ Name = 'AgentService'; Path = "$root\bin\openpathd.exe" },
+        [PSCustomObject]@{ Name = 'AgentServiceStaged'; Path = "$root\agent\prebuilt\openpathd.exe" }
+    )
+}
+
+function New-OpenPathAgentServiceFirewallRules {
+    <#
+    .SYNOPSIS
+        Allows DNS from the openpathd programs, one rule per program and protocol.
+    .DESCRIPTION
+        Rules are created whether or not the files exist yet. Each
+        New-NetFirewallRule costs ~0.5 s on classroom laptops, so every address
+        goes into the same rule.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string[]]$Address,
+        [switch]$OnlyMissing
+    )
+
+    $remoteAddresses = @($Address | Where-Object { Test-OpenPathFirewallIpAddress -Address $_ } | Select-Object -Unique)
+    if ($remoteAddresses.Count -eq 0 -or -not $PSCmdlet.ShouldProcess('Windows Firewall', 'Allow openpathd DNS')) {
+        return
+    }
+
+    foreach ($program in @(Get-OpenPathAgentServiceFirewallPrograms)) {
+        foreach ($protocol in @('UDP', 'TCP')) {
+            $ruleName = "$script:RulePrefix-Allow-$($program.Name)-$protocol"
+            if ($OnlyMissing -and @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue).Count -gt 0) {
+                continue
+            }
+            New-OpenPathFirewallRule -DisplayName $ruleName `
+                -Direction Outbound -Protocol $protocol -RemoteAddress $remoteAddresses -RemotePort 53 `
+                -Action Allow -Program $program.Path -Profile Any `
+                -Description "Allow openpathd to reach upstream DNS over $protocol" | Out-Null
+        }
+    }
+}
+
+function Add-OpenPathAgentServiceFirewallAllow {
+    <#
+    .SYNOPSIS
+        Adds the openpathd DNS allow rules when they are missing.
+    .DESCRIPTION
+        For machines whose firewall was built before these rules existed: it adds
+        only them, without rebuilding the firewall. Portal resolvers are left out: the
+        existing default-deny rules may block them, and their absence here is what makes
+        Test-OpenPathSplitDnsTopologyDrift ask for the rebuild that allows them.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$UpstreamDNS = '8.8.8.8'
+    )
+
+    if (-not (Test-AdminPrivileges)) {
+        Write-OpenPathLog 'Administrator privileges required for the openpathd firewall allow' -Level WARN
+        return $false
+    }
+    if (-not $PSCmdlet.ShouldProcess('Windows Firewall', 'Allow openpathd DNS')) {
+        return $false
+    }
+
+    try {
+        New-OpenPathAgentServiceFirewallRules -Address @($UpstreamDNS, '8.8.4.4') -OnlyMissing
+    }
+    catch {
+        Write-OpenPathLog "Failed to add the openpathd firewall allow: $_" -Level WARN
+        return $false
+    }
+    return $true
+}
+
+function Get-OpenPathAgentServiceFirewallAddress {
+    <#
+    .SYNOPSIS
+        Returns the resolvers that the current firewall rules let openpathd reach.
+    .DESCRIPTION
+        Empty when the rules are missing or cannot be read.
+    #>
+    [CmdletBinding()]
+    param()
+
+    try {
+        $rule = Get-NetFirewallRule -DisplayName "$script:RulePrefix-Allow-AgentService-UDP" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $rule) { return @() }
+        $filter = $rule | Get-NetFirewallAddressFilter -ErrorAction Stop
+        return @($filter.RemoteAddress | ForEach-Object { ([string]$_) -replace '/(32|255\.255\.255\.255)$', '' })
+    }
+    catch {
+        Write-OpenPathLog "Could not read the openpathd firewall rules: $_" -Level WARN
+        return @()
+    }
 }
 
 function Split-OpenPathResolverIpsByUpstream {
@@ -1428,6 +1533,8 @@ function Set-OpenPathFirewall {
                 }
             }
         }
+
+        New-OpenPathAgentServiceFirewallRules -Address (@($UpstreamDNS, $secondaryDns) + $portalUpstreams)
 
         # One rule per protocol for all resolver IPs (plus one per bypass client for the
         # resolvers that are also our upstream) instead of one rule per IP: each

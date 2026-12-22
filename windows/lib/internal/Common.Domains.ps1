@@ -204,8 +204,14 @@ function Get-OpenPathRuntimeHealth {
     $dnsResolving = $false
 
     try {
-        $acrylicService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
-        $acrylicRunning = [bool]($acrylicService -and $acrylicService.Status -eq 'Running')
+        if ((Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue) -and
+            (Get-OpenPathDnsEngineState).ActiveEngine -eq 'openpathd') {
+            $dnsService = Get-OpenPathDnsEngineService
+        }
+        else {
+            $dnsService = Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        }
+        $acrylicRunning = [bool]($dnsService -and $dnsService.Status -eq 'Running')
     }
     catch {
         $acrylicRunning = $false
@@ -234,7 +240,7 @@ function Restore-OpenPathProtectedMode {
         Returns the per-step evidence (restart, DNS flush, firewall) as an object
         instead of the historical boolean result. Callers that stamp the runtime
         dependency generation rely on it: the stamp is only valid after a
-        successful Acrylic restart and a DNS client flush.
+        successful DNS engine restart and a DNS client flush.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -288,8 +294,8 @@ function Restore-OpenPathProtectedMode {
     }
     $result.Executed = $true
 
-    if (-not $SkipAcrylicRestart -and (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue)) {
-        $result.Restarted = [bool](Restart-AcrylicService)
+    if (-not $SkipAcrylicRestart -and (Get-Command -Name 'Restart-OpenPathDnsEngine' -ErrorAction SilentlyContinue)) {
+        $result.Restarted = [bool](Restart-OpenPathDnsEngine)
     }
 
     if (Get-Command -Name 'Set-LocalDNS' -ErrorAction SilentlyContinue) {
@@ -328,32 +334,36 @@ function Restore-OpenPathProtectedMode {
         $upstream = [string]$Config.primaryDNS
     }
 
-    if ((Get-Command -Name 'Set-OpenPathFirewall' -ErrorAction SilentlyContinue) -and
-        (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue)) {
-        $acrylicPath = Get-AcrylicPath
-        if ($acrylicPath) {
-            # Reflect the firewall apply result instead of always reporting success.
-            # Set-OpenPathFirewall returns $false on a failed apply (e.g. an invalid rule
-            # left enforcement only partially configured); returning $true regardless hid
-            # that from callers. The watchdog re-attempts on its next cycle, but surfacing
-            # the failure here keeps a partial firewall observable.
-            $firewallConfigured = [bool](Set-OpenPathFirewall -UpstreamDNS $upstream -AcrylicPath $acrylicPath)
-            if (-not $firewallConfigured) {
-                Write-OpenPathLog 'Restore-OpenPathProtectedMode: firewall configuration reported failure; rules may be partially applied' -Level WARN
-            }
-            $result.FirewallConfigured = $firewallConfigured
-            if ($PassThru) { return [PSCustomObject]$result }
-            return $firewallConfigured
+    if (Get-Command -Name 'Set-OpenPathFirewall' -ErrorAction SilentlyContinue) {
+        # A machine without Acrylic still gets its firewall.
+        $firewallParameters = @{ UpstreamDNS = $upstream }
+        if (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue) {
+            $acrylicPath = Get-AcrylicPath
+            if ($acrylicPath) { $firewallParameters['AcrylicPath'] = $acrylicPath }
         }
+
+        # Reflect the firewall apply result instead of always reporting success.
+        # Set-OpenPathFirewall returns $false on a failed apply (e.g. an invalid rule
+        # left enforcement only partially configured); returning $true regardless hid
+        # that from callers. The watchdog re-attempts on its next cycle, but surfacing
+        # the failure here keeps a partial firewall observable.
+        $firewallConfigured = [bool](Set-OpenPathFirewall @firewallParameters)
+        if (-not $firewallConfigured) {
+            Write-OpenPathLog 'Restore-OpenPathProtectedMode: firewall configuration reported failure; rules may be partially applied' -Level WARN
+        }
+        $result.FirewallConfigured = $firewallConfigured
+        if ($PassThru) { return [PSCustomObject]$result }
+        return $firewallConfigured
     }
 
     if (Get-Command -Name 'Enable-OpenPathFirewall' -ErrorAction SilentlyContinue) {
         Enable-OpenPathFirewall | Out-Null
     }
 
-    $result.FirewallConfigured = $true
+    Write-OpenPathLog 'Restore-OpenPathProtectedMode: firewall module unavailable; the DNS firewall was not applied' -Level WARN
+    $result.FirewallConfigured = $false
     if ($PassThru) { return [PSCustomObject]$result }
-    return $true
+    return $false
 }
 
 function Get-OpenPathDnsProbeDomains {

@@ -353,10 +353,12 @@ function Invoke-OpenPathDnsProxyRepair {
     .SYNOPSIS
     Executes the bounded repair for a classified local DNS proxy failure.
     .DESCRIPTION
-    dns_proxy_down restarts/re-registers the service. dns_proxy_missing reinstalls from the
-    verified local cache only, with a 30-minute throttle, then restores the Acrylic host
-    content and firewall. Port conflicts and upstream failures are reported by the caller
-    and never repaired by killing another process or changing upstreams.
+    dns_proxy_down restarts/re-registers the service of the active engine. With Acrylic,
+    dns_proxy_missing reinstalls from the verified local cache only, with a 30-minute
+    throttle, then restores the Acrylic host content and firewall; a missing openpathd has
+    no repair. Nothing is repaired while the engine is being switched. Port conflicts and
+    upstream failures are reported by the caller and never repaired by killing another
+    process or changing upstreams.
     #>
     [CmdletBinding()]
     param(
@@ -385,6 +387,32 @@ function Invoke-OpenPathDnsProxyRepair {
         }
         catch {
             $failureModeOpen = $false
+        }
+    }
+
+    if ($FailureClass -in @('dns_proxy_down', 'dns_proxy_missing')) {
+        $engine = Get-OpenPathDnsEngineState -OpenPathRoot $OpenPathRoot
+        if ($engine.Phase -eq 'switching') {
+            $result.Detail = 'DNS engine switch in progress'
+            return $result
+        }
+        if ($engine.ActiveEngine -eq 'openpathd') {
+            # Acrylic is never reinstalled because openpathd failed.
+            if ($FailureClass -eq 'dns_proxy_missing') {
+                $result.Detail = 'No repair is available for a missing openpathd service'
+                return $result
+            }
+            $result.Attempted = $true
+            $restarted = [bool](Restart-OpenPathDnsEngine)
+            $autoStart = [bool](Set-OpenPathDnsEngineAutoStart)
+            $result.Repaired = [bool]($restarted -and $autoStart)
+            if (-not $restarted) {
+                $result.Detail = 'openpathd service did not recover'
+            }
+            elseif (-not $autoStart) {
+                $result.Detail = 'openpathd service auto-start could not be set'
+            }
+            return $result
         }
     }
 

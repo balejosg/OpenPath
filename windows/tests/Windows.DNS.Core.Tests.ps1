@@ -112,6 +112,19 @@ Describe "DNS Module" {
             $script:capturedDnsAttemptTimeoutSeconds | Should -Be 2
         }
 
+        # An unlisted name is NODATA with Acrylic and NXDOMAIN with openpathd.
+        It "Accepts <Case> as sinkholed: <Sinkholed>" -TestCases @(
+            @{ Case = 'NODATA'; Answer = { }; Sinkholed = $true }
+            @{ Case = 'NXDOMAIN'; Answer = { throw 'DNS name does not exist' }; Sinkholed = $true }
+            @{ Case = 'an address'; Answer = { [PSCustomObject]@{ IPAddress = '203.0.113.10' } }; Sinkholed = $false }
+        ) {
+            param($Case, $Answer, $Sinkholed)
+
+            Mock Invoke-OpenPathDnsResolveNameWithTimeout $Answer -ModuleName DNS
+
+            Test-DNSSinkhole -Domain 'unlisted.example' | Should -Be $Sinkholed
+        }
+
         It "Passes per-attempt timeouts to sinkhole probes" {
             $script:capturedSinkholeAttemptTimeoutSeconds = $null
 

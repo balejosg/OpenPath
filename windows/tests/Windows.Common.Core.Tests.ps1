@@ -470,7 +470,7 @@ Describe "Common Module" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 'function Restore-OpenPathProtectedMode',
                 '[switch]$SkipAcrylicRestart',
-                'Restart-AcrylicService',
+                'Restart-OpenPathDnsEngine',
                 'Set-LocalDNS',
                 'Set-OpenPathFirewall',
                 'Enable-OpenPathFirewall'

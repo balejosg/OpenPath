@@ -1687,7 +1687,7 @@ function Invoke-OpenPathWatchdogInstallStateStage {
 }
 
 function Invoke-OpenPathWatchdogAcrylicServiceStage {
-    # reports and repairs a stopped or manual-start Acrylic service
+    # reports and repairs a stopped or manual-start service of the active DNS engine
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -1705,12 +1705,24 @@ function Invoke-OpenPathWatchdogAcrylicServiceStage {
 
     $issues = @()
     $recoveryEligibleIssues = @()
+    $engineName = 'Acrylic'
     try {
-        $acrylicService = if ($ShouldRunProtectedModeChecks) { Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        $engine = Get-OpenPathEndpointDnsEngine
+        if ($engine.Switching) { return New-OpenPathWatchdogStageResult }
+        $engineName = $engine.Name
+        $dnsService = $null
+        if ($ShouldRunProtectedModeChecks) {
+            $dnsService = if ($engineName -eq 'openpathd') {
+                Get-OpenPathDnsEngineService
+            }
+            else {
+                Get-Service -DisplayName "*Acrylic*" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+        }
         $repairPlan = New-OpenPathWatchdogProtectedModeRepairPlan `
             -PolicyState $PolicyState `
-            -AcrylicServiceRunning:(-not $ShouldRunProtectedModeChecks -or ($acrylicService -and $acrylicService.Status -eq 'Running')) `
-            -AcrylicServiceAutoStart:(-not $acrylicService -or -not $acrylicService.PSObject.Properties['StartType'] -or ([string]$acrylicService.StartType) -eq 'Automatic')
+            -AcrylicServiceRunning:(-not $ShouldRunProtectedModeChecks -or ($dnsService -and $dnsService.Status -eq 'Running')) `
+            -AcrylicServiceAutoStart:(-not $dnsService -or -not $dnsService.PSObject.Properties['StartType'] -or ([string]$dnsService.StartType) -eq 'Automatic')
         if ($repairPlan.Actions.Count -gt 0) {
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
@@ -1718,7 +1730,7 @@ function Invoke-OpenPathWatchdogAcrylicServiceStage {
         }
     }
     catch {
-        Write-OpenPathLog "Watchdog: Error checking Acrylic service: $_" -Level ERROR
+        Write-OpenPathLog "Watchdog: Error checking $engineName service: $_" -Level ERROR
     }
 
     return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
@@ -1748,6 +1760,9 @@ function Invoke-OpenPathWatchdogDnsResolutionStage {
     $recoveryEligibleIssues = @()
     $dnsResolutionHealthy = $null
     try {
+        if ((Get-OpenPathEndpointDnsEngine).Switching) {
+            return New-OpenPathWatchdogStageResult -Facts @{ DnsResolutionHealthy = $null }
+        }
         if ($ShouldRunDnsProxyChecks) {
             $dnsResolutionHealthy = [bool](Test-DNSResolution)
         }
@@ -1771,7 +1786,7 @@ function Invoke-OpenPathWatchdogDnsResolutionStage {
 }
 
 function Invoke-OpenPathWatchdogDnsProxyStage {
-    # classifies and repairs the Acrylic proxy failure when the proxy checks run
+    # classifies and repairs the DNS proxy failure when the proxy checks run
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -1797,7 +1812,9 @@ function Invoke-OpenPathWatchdogDnsProxyStage {
     }
 
     try {
-        if ($ShouldRunDnsProxyChecks -and (Get-Command -Name Get-OpenPathDnsProxyState -ErrorAction SilentlyContinue)) {
+        if ($ShouldRunDnsProxyChecks -and
+            -not (Get-OpenPathEndpointDnsEngine).Switching -and
+            (Get-Command -Name Get-OpenPathDnsProxyState -ErrorAction SilentlyContinue)) {
             $dnsProxyState = Get-OpenPathDnsProxyState
             $dnsFailureClass = Get-OpenPathDnsFailureClass `
                 -ProxyState $dnsProxyState `
@@ -2010,7 +2027,7 @@ function Invoke-OpenPathWatchdogBridgeFilterStage {
 }
 
 function Invoke-OpenPathWatchdogSplitDnsStage {
-    # refreshes the Acrylic split-DNS topology when DHCP resolvers drift
+    # refreshes the split-DNS topology of the active engine when DHCP resolvers drift
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -2025,21 +2042,23 @@ function Invoke-OpenPathWatchdogSplitDnsStage {
 
     $issues = @()
     try {
-        # Roaming: when the network's DHCP resolvers change, the third/fourth
-        # Acrylic upstreams that answer the declared captive-portal domains go
-        # stale. The INI is the persisted state; refresh it from the current
-        # network. Skipped while portal mode is active (ProtectedModeEligible
-        # gates it) and when the local whitelist could not be read -- a refresh
-        # must never render from an unknown whitelist.
+        # Roaming: when the network's DHCP resolvers change, the upstreams that
+        # answer the declared captive-portal domains go stale in the engine and
+        # in the firewall; refresh both from the current network. Skipped while
+        # portal mode is active (ProtectedModeEligible gates it) and when the
+        # local whitelist could not be read -- a refresh must never render from
+        # an unknown whitelist.
         if ($ShouldRunProtectedModeChecks -and
             $null -ne $WhitelistSections -and
             -not $WhitelistSections.IsDisabled -and
+            -not (Get-OpenPathEndpointDnsEngine).Switching -and
             (Get-Command -Name 'Test-OpenPathSplitDnsTopologyDrift' -ErrorAction SilentlyContinue)) {
             $splitDnsDrift = Test-OpenPathSplitDnsTopologyDrift
             if ([bool]$splitDnsDrift.Drifted) {
-                Write-OpenPathLog "Watchdog: split-DNS portal upstreams drifted ($($splitDnsDrift.Reason)); refreshing Acrylic topology" -Level WARN
-                if (Update-AcrylicHost -WhitelistedDomains @($WhitelistSections.Whitelist) -BlockedSubdomains @($WhitelistSections.BlockedSubdomains)) {
-                    Restart-AcrylicService | Out-Null
+                $engineName = (Get-OpenPathEndpointDnsEngine).Name
+                Write-OpenPathLog "Watchdog: split-DNS portal upstreams drifted ($($splitDnsDrift.Reason)); refreshing $engineName topology" -Level WARN
+                if (Update-OpenPathDnsPolicy -WhitelistedDomains @($WhitelistSections.Whitelist) -BlockedSubdomains @($WhitelistSections.BlockedSubdomains)) {
+                    Restart-OpenPathDnsEngine | Out-Null
                     $enableFirewallForSplitDns = $true
                     if ($Config -and $Config.PSObject.Properties['enableFirewall']) {
                         $enableFirewallForSplitDns = [bool]$Config.enableFirewall
@@ -2049,10 +2068,10 @@ function Invoke-OpenPathWatchdogSplitDnsStage {
                         if ($Config -and $Config.PSObject.Properties['primaryDNS'] -and $Config.primaryDNS) {
                             $splitDnsUpstream = [string]$Config.primaryDNS
                         }
+                        $firewallParameters = @{ UpstreamDNS = $splitDnsUpstream }
                         $acrylicPathForSplitDns = Get-AcrylicPath
-                        if ($acrylicPathForSplitDns) {
-                            Set-OpenPathFirewall -UpstreamDNS $splitDnsUpstream -AcrylicPath $acrylicPathForSplitDns | Out-Null
-                        }
+                        if ($acrylicPathForSplitDns) { $firewallParameters['AcrylicPath'] = $acrylicPathForSplitDns }
+                        Set-OpenPathFirewall @firewallParameters | Out-Null
                     }
                 }
                 else {

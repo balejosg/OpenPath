@@ -22,7 +22,7 @@ test('checkpoint restore Pester test keeps DNS and firewall helpers module-scope
 
   for (const helperName of [
     'Update-AcrylicHost',
-    'Restart-AcrylicService',
+    'Restart-OpenPathDnsEngine',
     'Get-AcrylicPath',
     'Set-OpenPathFirewall',
     'Set-LocalDNS',
@@ -37,7 +37,7 @@ test('checkpoint restore Pester test keeps DNS and firewall helpers module-scope
 
   for (const helperName of [
     'Update-AcrylicHost',
-    'Restart-AcrylicService',
+    'Restart-OpenPathDnsEngine',
     'Get-AcrylicPath',
     'Set-OpenPathFirewall',
     'Set-LocalDNS',

@@ -42,6 +42,8 @@ Export-ModuleMember -Function @(
     'Restore-OpenPathEgressFloorPreviousOutbound',
     'Remove-OpenPathEgressFloorRules',
     'Add-OpenPathCaptivePortalUpstreamFirewallAllow',
+    'Add-OpenPathAgentServiceFirewallAllow',
+    'Get-OpenPathAgentServiceFirewallAddress',
     'Remove-OpenPathFirewall',
     'Test-FirewallActive',
     'Get-FirewallStatus',

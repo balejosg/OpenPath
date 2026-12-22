@@ -54,8 +54,17 @@ function New-OpenPathEndpointStateRepairPlan {
     }
 }
 
+function Get-OpenPathEndpointDnsEngine {
+    # the DNS engine that repairs act on, named as it is logged, and whether a switch is in progress
+    $state = if (Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue) { Get-OpenPathDnsEngineState } else { $null }
+    return [PSCustomObject]@{
+        Name = if ($state -and $state.ActiveEngine -eq 'openpathd') { 'openpathd' } else { 'Acrylic' }
+        Switching = [bool]($state -and $state.Phase -eq 'switching')
+    }
+}
+
 function New-OpenPathWatchdogProtectedModeRepairPlan {
-    # inspects Acrylic, DNS, firewall, and local-DNS health flags and returns an action list and issue list needed to restore protected mode; returns empty actions when $PolicyState.ProtectedModeEligible is false.
+    # inspects DNS engine, DNS, firewall, and local-DNS health flags and returns an action list and issue list needed to restore protected mode; returns empty actions when $PolicyState.ProtectedModeEligible is false.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -92,13 +101,15 @@ function New-OpenPathWatchdogProtectedModeRepairPlan {
         }
     }
 
+    # The Acrylic names in parameters and actions stand for the active engine.
     if (-not $AcrylicServiceRunning) {
-        $issues += 'Acrylic service not running'
-        $recoveryEligibleIssues += 'Acrylic service not running'
+        $serviceIssue = "$((Get-OpenPathEndpointDnsEngine).Name) service not running"
+        $issues += $serviceIssue
+        $recoveryEligibleIssues += $serviceIssue
         $actions += 'StartAcrylicService'
     }
 
-    # Not a health issue on its own (Acrylic is running now), but a manual or
+    # Not a health issue on its own (the engine is running now), but a manual or
     # disabled start type leaves the next real boot without DNS until a task
     # starts it, so repair it quietly.
     if (-not $AcrylicServiceAutoStart) {
@@ -208,25 +219,29 @@ function Invoke-OpenPathEndpointStateRepairPlan {
                 Set-AllBrowserPolicy -BlockedPaths $BlockedPaths -Config $Config
             }
             'StartAcrylicService' {
-                Write-OpenPathLog "Watchdog: Acrylic service not running, attempting restart..." -Level WARN
-                $acrylicRunning = [bool](Start-AcrylicService)
+                Write-OpenPathLog "Watchdog: $((Get-OpenPathEndpointDnsEngine).Name) service not running, attempting restart..." -Level WARN
+                $acrylicRunning = [bool](Start-OpenPathDnsEngine)
             }
             'SetAcrylicServiceAutoStart' {
-                Write-OpenPathLog "Watchdog: Acrylic service is not set to start automatically, fixing..." -Level WARN
-                $null = Set-AcrylicServiceAutoStart
+                Write-OpenPathLog "Watchdog: $((Get-OpenPathEndpointDnsEngine).Name) service is not set to start automatically, fixing..." -Level WARN
+                $null = Set-OpenPathDnsEngineAutoStart
             }
             'RestartAcrylicService' {
-                Write-OpenPathLog "Watchdog: DNS resolution failed, restarting Acrylic..." -Level WARN
-                $acrylicRunning = [bool](Restart-AcrylicService)
-                Start-Sleep -Seconds 3
+                $engineName = (Get-OpenPathEndpointDnsEngine).Name
+                Write-OpenPathLog "Watchdog: DNS resolution failed, restarting $engineName..." -Level WARN
+                $acrylicRunning = [bool](Restart-OpenPathDnsEngine)
+                # openpathd confirms its own reload; Acrylic needs time to settle.
+                if ($engineName -eq 'Acrylic') { Start-Sleep -Seconds 3 }
             }
             'SetOpenPathFirewall' {
                 Write-OpenPathLog "Watchdog: Firewall rules missing, reconfiguring..." -Level WARN
                 if (-not $Config) {
                     $Config = Get-OpenPathConfig
                 }
+                $firewallParameters = @{ UpstreamDNS = $Config.primaryDNS }
                 $acrylicPath = Get-AcrylicPath
-                Set-OpenPathFirewall -UpstreamDNS $Config.primaryDNS -AcrylicPath $acrylicPath
+                if ($acrylicPath) { $firewallParameters['AcrylicPath'] = $acrylicPath }
+                Set-OpenPathFirewall @firewallParameters
             }
             'SetLocalDns' {
                 Write-OpenPathLog "Watchdog: Local DNS not configured, fixing..." -Level WARN

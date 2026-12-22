@@ -11,6 +11,8 @@ BeforeAll {
             'Set-LocalDNS', 'Restore-OriginalDNS', 'Restore-OpenPathCaptivePortalDNS',
             'Set-AcrylicServiceAutoStart', 'Ensure-AcrylicService', 'Start-AcrylicService',
             'Restart-AcrylicService', 'Stop-AcrylicService',
+            'Start-OpenPathDnsEngine', 'Restart-OpenPathDnsEngine', 'Set-OpenPathDnsEngineAutoStart',
+            'Update-OpenPathDnsPolicy',
             'Set-OpenPathFirewall', 'Remove-OpenPathFirewall', 'Restore-OpenPathProtectedMode',
             'Disable-OpenPathBridgeFilters', 'Set-AllBrowserPolicy'
         )) {
@@ -3324,7 +3326,7 @@ Describe "Watchdog Script" {
             (New-OpenPathWatchdogProtectedModeRepairPlan -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $false }) -AcrylicServiceAutoStart:$false).Actions.Count | Should -Be 0
 
             $script:autoStartCalls = 0
-            function Set-AcrylicServiceAutoStart { $script:autoStartCalls++; return $true }
+            function Set-OpenPathDnsEngineAutoStart { $script:autoStartCalls++; return $true }
             function Write-OpenPathLog { param($Message, $Level) }
             $result = Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $null
             $script:autoStartCalls | Should -Be 1
@@ -3333,7 +3335,7 @@ Describe "Watchdog Script" {
 
         It "Feeds the Acrylic start type from the service into the watchdog plan" {
             $content = Get-Content (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1") -Raw
-            $content | Should -Match "-AcrylicServiceAutoStart:\(-not \`$acrylicService -or -not \`$acrylicService\.PSObject\.Properties\['StartType'\] -or \(\[string\]\`$acrylicService\.StartType\) -eq 'Automatic'\)"
+            $content | Should -Match "-AcrylicServiceAutoStart:\(-not \`$dnsService -or -not \`$dnsService\.PSObject\.Properties\['StartType'\] -or \(\[string\]\`$dnsService\.StartType\) -eq 'Automatic'\)"
         }
     }
 
@@ -3468,8 +3470,8 @@ Describe "Watchdog Script" {
             Assert-ContentContainsAll -Content $content -Needles @(
                 'Test-OpenPathSplitDnsTopologyDrift',
                 'split-DNS portal upstreams drifted',
-                'Update-AcrylicHost -WhitelistedDomains @($WhitelistSections.Whitelist)',
-                'Set-OpenPathFirewall -UpstreamDNS $splitDnsUpstream'
+                'Update-OpenPathDnsPolicy -WhitelistedDomains @($WhitelistSections.Whitelist)',
+                'Set-OpenPathFirewall @firewallParameters'
             )
 
             $shouldRunIndex = $content.IndexOf('$shouldRunProtectedModeChecks = [bool]$policyState.ProtectedModeEligible')

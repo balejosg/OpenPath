@@ -20,6 +20,12 @@ Describe "Watchdog check stages" {
         function global:Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $false; Reason = '' } }
         function global:Update-AcrylicHost { param($WhitelistedDomains, $BlockedSubdomains) return $true }
         function global:Restart-AcrylicService { }
+        function global:Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
+        function global:Get-OpenPathDnsEngineService { $null }
+        function global:Start-OpenPathDnsEngine { return $true }
+        function global:Set-OpenPathDnsEngineAutoStart { return $true }
+        function global:Restart-OpenPathDnsEngine { return $true }
+        function global:Update-OpenPathDnsPolicy { param($WhitelistedDomains, $BlockedSubdomains) return $true }
         function global:Get-AcrylicPath { return 'C:\Acrylic\AcrylicService.exe' }
         function global:Set-OpenPathFirewall { param($UpstreamDNS, $AcrylicPath) }
         function global:Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'listening' } }
@@ -405,22 +411,35 @@ Describe "Watchdog check stages" {
             $script:bridgeRepairs | Should -Be 1
         }
 
-        It "refreshes a drifted split-DNS topology" {
-            function global:Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $true; Reason = 'dhcp changed' } }
-            function global:Update-AcrylicHost { param($WhitelistedDomains, $BlockedSubdomains) return $true }
-            function global:Restart-AcrylicService { }
-            function global:Get-AcrylicPath { return 'C:\Acrylic\AcrylicService.exe' }
-            function global:Set-OpenPathFirewall { param($UpstreamDNS, $AcrylicPath) }
+        It "refreshes a drifted split-DNS topology through the active engine" {
+            Mock Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $true; Reason = 'dhcp changed' } }
+            Mock Update-OpenPathDnsPolicy { $true }
+            Mock Restart-OpenPathDnsEngine { $true }
+            Mock Set-OpenPathFirewall { }
 
-            try {
-                $sections = [pscustomobject]@{ IsDisabled = $false; Whitelist = @('example.org'); BlockedSubdomains = @() }
-                $result = Invoke-OpenPathWatchdogSplitDnsStage -Config ([pscustomobject]@{ enableFirewall = $true; primaryDNS = '1.1.1.1' }) -WhitelistSections $sections -ShouldRunProtectedModeChecks $true
+            $sections = [pscustomobject]@{ IsDisabled = $false; Whitelist = @('example.org'); BlockedSubdomains = @() }
+            $result = Invoke-OpenPathWatchdogSplitDnsStage -Config ([pscustomobject]@{ enableFirewall = $true; primaryDNS = '1.1.1.1' }) -WhitelistSections $sections -ShouldRunProtectedModeChecks $true
 
-                @($result.Issues).Count | Should -Be 0
+            @($result.Issues).Count | Should -Be 0
+            Should -Invoke Update-OpenPathDnsPolicy -Times 1 -Exactly
+            Should -Invoke Restart-OpenPathDnsEngine -Times 1 -Exactly
+            Should -Invoke Set-OpenPathFirewall -Times 1 -Exactly -ParameterFilter {
+                $UpstreamDNS -eq '1.1.1.1' -and $AcrylicPath -eq 'C:\Acrylic\AcrylicService.exe'
             }
-            finally {
-                Remove-Item Function:\Test-OpenPathSplitDnsTopologyDrift, Function:\Update-AcrylicHost, Function:\Restart-AcrylicService, Function:\Get-AcrylicPath, Function:\Set-OpenPathFirewall -ErrorAction SilentlyContinue
-            }
+        }
+
+        It "rebuilds the firewall after a split-DNS drift on a machine without Acrylic" {
+            Mock Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $true; Reason = 'dhcp changed' } }
+            Mock Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'openpathd'; Phase = 'stable' } }
+            Mock Get-AcrylicPath { $null }
+            Mock Set-OpenPathFirewall { }
+            Mock Write-OpenPathLog { }
+
+            $sections = [pscustomobject]@{ IsDisabled = $false; Whitelist = @('example.org'); BlockedSubdomains = @() }
+            Invoke-OpenPathWatchdogSplitDnsStage -Config $null -WhitelistSections $sections -ShouldRunProtectedModeChecks $true | Out-Null
+
+            Should -Invoke Set-OpenPathFirewall -Times 1 -Exactly -ParameterFilter { $UpstreamDNS -eq '8.8.8.8' -and -not $AcrylicPath }
+            Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter { $Message -like '*drifted (dhcp changed); refreshing openpathd topology' }
         }
 
         It "runs the egress floor only while protected mode applies" {
@@ -432,6 +451,144 @@ Describe "Watchdog check stages" {
 
             Invoke-OpenPathWatchdogEgressFloorStage -Config $null -WhitelistSections $sections -ShouldRunProtectedModeChecks $false -OpenPathRoot 'C:\OpenPath' | Out-Null
             Should -Invoke Invoke-OpenPathWatchdogEgressFloorCheck -Times 1
+        }
+    }
+
+    Context "openpathd as the active engine" {
+        BeforeEach {
+            Mock Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'openpathd'; Phase = 'stable' } }
+            $script:enginePlans = @()
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { $script:enginePlans += $RepairPlan }
+            $script:eligible = [pscustomobject]@{ ProtectedModeEligible = $true }
+        }
+
+        It "reports and repairs the openpathd service, never Acrylic" {
+            Mock Get-Service { throw 'the Acrylic service must not be inspected' }
+            Mock Get-OpenPathDnsEngineService { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Manual' } }
+
+            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState $script:eligible -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
+
+            @($result.Issues) | Should -Be @('openpathd service not running')
+            @($result.RecoveryEligibleIssues) | Should -Be @('openpathd service not running')
+            $script:enginePlans.Count | Should -Be 1
+            @($script:enginePlans[0].Actions) | Should -Be @('StartAcrylicService', 'SetAcrylicServiceAutoStart')
+        }
+
+        It "stays quiet while the openpathd service runs" {
+            Mock Get-OpenPathDnsEngineService { [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' } }
+
+            $result = Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState $script:eligible -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
+
+            @($result.Issues).Count | Should -Be 0
+            $script:enginePlans.Count | Should -Be 0
+        }
+
+        # The cached Acrylic archive is what keeps the way back possible.
+        It "keeps seeding the Acrylic cache while openpathd is healthy" {
+            function global:Invoke-OpenPathAcrylicArtifactCacheSeed { param($ProxyState, $LocalResolutionHealthy) }
+            Mock Invoke-OpenPathAcrylicArtifactCacheSeed { }
+            Mock Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'listening'; Engine = 'openpathd' } }
+            Mock Get-OpenPathDnsFailureClass { $null }
+
+            try {
+                Invoke-OpenPathWatchdogDnsProxyStage -Config $null -ShouldRunDnsProxyChecks $true -DnsResolutionHealthy $true | Out-Null
+
+                Should -Invoke Invoke-OpenPathAcrylicArtifactCacheSeed -Times 1 -Exactly
+            }
+            finally {
+                Remove-Item Function:\Invoke-OpenPathAcrylicArtifactCacheSeed -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "applies the plan through the neutral operations and names openpathd" {
+            Mock Start-OpenPathDnsEngine { $true }
+            Mock Set-OpenPathDnsEngineAutoStart { $true }
+            Mock Restart-OpenPathDnsEngine { $true }
+            Mock Start-Sleep { }
+            Mock Write-OpenPathLog { }
+
+            $plan = [pscustomobject]@{ Actions = @('StartAcrylicService', 'SetAcrylicServiceAutoStart', 'RestartAcrylicService') }
+            $result = Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $null
+
+            $result.AcrylicRunning | Should -BeTrue
+            Should -Invoke Start-OpenPathDnsEngine -Times 1 -Exactly
+            Should -Invoke Set-OpenPathDnsEngineAutoStart -Times 1 -Exactly
+            Should -Invoke Restart-OpenPathDnsEngine -Times 1 -Exactly
+            Should -Invoke Start-Sleep -Times 0 -Exactly
+            Should -Invoke Write-OpenPathLog -Times 3 -Exactly -ParameterFilter { $Message -like '*openpathd*' }
+            Should -Invoke Write-OpenPathLog -Times 0 -Exactly -ParameterFilter { $Message -like '*Acrylic*' }
+        }
+
+        It "keeps the Acrylic log lines and settle time while Acrylic is the engine" {
+            Mock Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
+            Mock Restart-OpenPathDnsEngine { $true }
+            Mock Start-Sleep { }
+            Mock Write-OpenPathLog { }
+
+            $plan = [pscustomobject]@{ Actions = @('StartAcrylicService', 'SetAcrylicServiceAutoStart', 'RestartAcrylicService') }
+            Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config $null | Out-Null
+
+            Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 3 }
+            foreach ($line in @(
+                    'Watchdog: Acrylic service not running, attempting restart...',
+                    'Watchdog: Acrylic service is not set to start automatically, fixing...',
+                    'Watchdog: DNS resolution failed, restarting Acrylic...')) {
+                Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter { $Message -eq $line }
+            }
+        }
+
+        It "reconfigures the firewall without an Acrylic path when there is none" {
+            Mock Get-AcrylicPath { $null }
+            Mock Set-OpenPathFirewall { }
+
+            $plan = [pscustomobject]@{ Actions = @('SetOpenPathFirewall') }
+            Invoke-OpenPathEndpointStateRepairPlan -Plan $plan -Config ([pscustomobject]@{ primaryDNS = '9.9.9.9' }) | Out-Null
+
+            Should -Invoke Set-OpenPathFirewall -Times 1 -Exactly -ParameterFilter { $UpstreamDNS -eq '9.9.9.9' -and -not $AcrylicPath }
+        }
+    }
+
+    Context "Engine switch in progress" {
+        BeforeEach {
+            Mock Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = $script:switchingEngine; Phase = 'switching' } }
+            Mock Invoke-OpenPathWatchdogProtectedModeRepair { }
+            $script:eligible = [pscustomobject]@{ ProtectedModeEligible = $true }
+        }
+
+        It "leaves the service, resolution, proxy and split-DNS stages idle with <Engine>" -TestCases @(
+            @{ Engine = 'acrylic' }
+            @{ Engine = 'openpathd' }
+        ) {
+            param($Engine)
+
+            $script:switchingEngine = $Engine
+            Mock Get-Service { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Manual' } }
+            Mock Get-OpenPathDnsEngineService { [pscustomobject]@{ Status = 'Stopped'; StartType = 'Manual' } }
+            Mock Test-DNSResolution { $false }
+            Mock Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'listening' } }
+            Mock Get-OpenPathDnsFailureClass { 'dns_proxy_down' }
+            Mock Invoke-OpenPathDnsProxyRepair { [pscustomobject]@{ ReasonCode = ''; Repaired = $true } }
+            Mock Test-OpenPathSplitDnsTopologyDrift { [pscustomobject]@{ Drifted = $true; Reason = 'dhcp changed' } }
+            Mock Update-OpenPathDnsPolicy { $true }
+            Mock Set-OpenPathFirewall { }
+
+            $stages = @(
+                Invoke-OpenPathWatchdogAcrylicServiceStage -Config $null -PolicyState $script:eligible -ShouldRunProtectedModeChecks $true -RepairContext ([pscustomobject]@{})
+                Invoke-OpenPathWatchdogDnsResolutionStage -PolicyState $script:eligible -ShouldRunProtectedModeChecks $true -ShouldRunDnsProxyChecks $true -RepairContext ([pscustomobject]@{})
+                Invoke-OpenPathWatchdogDnsProxyStage -Config $null -ShouldRunDnsProxyChecks $true -DnsResolutionHealthy $false
+                Invoke-OpenPathWatchdogSplitDnsStage -Config $null -WhitelistSections ([pscustomobject]@{ IsDisabled = $false; Whitelist = @(); BlockedSubdomains = @() }) -ShouldRunProtectedModeChecks $true
+            )
+
+            foreach ($stage in $stages) {
+                @($stage.Issues).Count | Should -Be 0
+                @($stage.ReasonCodes).Count | Should -Be 0
+                @($stage.RecoveryEligibleIssues).Count | Should -Be 0
+            }
+            Should -Invoke Invoke-OpenPathWatchdogProtectedModeRepair -Times 0 -Exactly
+            Should -Invoke Test-DNSResolution -Times 0 -Exactly
+            Should -Invoke Invoke-OpenPathDnsProxyRepair -Times 0 -Exactly
+            Should -Invoke Update-OpenPathDnsPolicy -Times 0 -Exactly
+            Should -Invoke Set-OpenPathFirewall -Times 0 -Exactly
         }
     }
 

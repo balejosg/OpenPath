@@ -8,9 +8,19 @@ Describe "Common Module - Mocked Tests" {
                     return $true
                 }
             }
-            if (-not (Get-Command -Name 'Restart-AcrylicService' -ErrorAction SilentlyContinue)) {
-                function script:Restart-AcrylicService {
+            if (-not (Get-Command -Name 'Restart-OpenPathDnsEngine' -ErrorAction SilentlyContinue)) {
+                function script:Restart-OpenPathDnsEngine {
                     return $true
+                }
+            }
+            if (-not (Get-Command -Name 'Get-OpenPathDnsEngineState' -ErrorAction SilentlyContinue)) {
+                function script:Get-OpenPathDnsEngineState {
+                    return [PSCustomObject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' }
+                }
+            }
+            if (-not (Get-Command -Name 'Get-OpenPathDnsEngineService' -ErrorAction SilentlyContinue)) {
+                function script:Get-OpenPathDnsEngineService {
+                    return $null
                 }
             }
             if (-not (Get-Command -Name 'Get-AcrylicPath' -ErrorAction SilentlyContinue)) {
@@ -20,6 +30,7 @@ Describe "Common Module - Mocked Tests" {
             }
             if (-not (Get-Command -Name 'Set-OpenPathFirewall' -ErrorAction SilentlyContinue)) {
                 function script:Set-OpenPathFirewall {
+                    param([string]$UpstreamDNS, [string]$AcrylicPath)
                     return $true
                 }
             }
@@ -950,7 +961,7 @@ download.mozilla.org/firefox/releases
                 } -ModuleName Common
 
                 Mock Update-AcrylicHost { $true } -ModuleName Common
-                Mock Restart-AcrylicService { $true } -ModuleName Common
+                Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
                 Mock Set-LocalDNS { } -ModuleName Common
@@ -972,7 +983,7 @@ download.mozilla.org/firefox/releases
                 $restoredContent.Contains('example.org') | Should -BeTrue
 
                 Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
-                Should -Invoke Restart-AcrylicService -ModuleName Common -Times 1 -Exactly
+                Should -Invoke Restart-OpenPathDnsEngine -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Get-AcrylicPath -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 1 -Exactly
                 Should -Invoke Set-LocalDNS -ModuleName Common -Times 1 -Exactly
@@ -1034,7 +1045,7 @@ download.mozilla.org/firefox/releases
                     }
                 } -ModuleName Common
                 Mock Update-AcrylicHost { $true } -ModuleName Common
-                Mock Restart-AcrylicService { $true } -ModuleName Common
+                Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
                 Mock Set-LocalDNS { } -ModuleName Common
@@ -1116,7 +1127,7 @@ download.mozilla.org/firefox/releases
                     }
                 } -ModuleName Common
                 Mock Update-AcrylicHost { $true } -ModuleName Common
-                Mock Restart-AcrylicService { $true } -ModuleName Common
+                Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
                 Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
                 Mock Set-OpenPathFirewall { $true } -ModuleName Common
                 Mock Set-LocalDNS { } -ModuleName Common
@@ -1127,7 +1138,7 @@ download.mozilla.org/firefox/releases
 
                 $result.Success | Should -BeTrue
                 Should -Invoke Update-AcrylicHost -ModuleName Common -Times 1 -Exactly
-                Should -Invoke Restart-AcrylicService -ModuleName Common -Times 0 -Exactly
+                Should -Invoke Restart-OpenPathDnsEngine -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Set-LocalDNS -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 0 -Exactly
                 Should -Invoke Enable-OpenPathFirewall -ModuleName Common -Times 0 -Exactly
@@ -1149,7 +1160,7 @@ download.mozilla.org/firefox/releases
             # DNS client cache and reassert the firewall.
             $script:f2Flush = $false
             $script:f2Firewall = $false
-            Mock Restart-AcrylicService { $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
             Mock Set-LocalDNS { $script:f2Flush = $true } -ModuleName Common
             # Test-FirewallActive is intentionally NOT mocked: this suite never
             # imports the Firewall module, so the restore skips the
@@ -1170,9 +1181,67 @@ download.mozilla.org/firefox/releases
             $result.FirewallConfigured | Should -BeTrue
             $script:f2Flush | Should -BeTrue
             $script:f2Firewall | Should -BeTrue
-            Should -Invoke Restart-AcrylicService -ModuleName Common -Times 1 -Exactly
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName Common -Times 1 -Exactly
             Should -Invoke Set-LocalDNS -ModuleName Common -Times 1 -Exactly
             Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 1 -Exactly
+        }
+    }
+
+    Context "Restore-OpenPathProtectedMode firewall without Acrylic" {
+        BeforeEach {
+            Mock Restart-OpenPathDnsEngine { $true } -ModuleName Common
+            Mock Set-LocalDNS { } -ModuleName Common
+            Mock Get-AcrylicPath { $null } -ModuleName Common
+            Mock Enable-OpenPathFirewall { $true } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+            $script:firewallConfig = [PSCustomObject]@{ enableFirewall = $true; primaryDNS = '9.9.9.9' }
+        }
+
+        It "applies the firewall without an Acrylic path" {
+            Mock Set-OpenPathFirewall { $true } -ModuleName Common
+
+            $result = Restore-OpenPathProtectedMode -Config $script:firewallConfig -PassThru
+
+            $result.FirewallConfigured | Should -BeTrue
+            Should -Invoke Set-OpenPathFirewall -ModuleName Common -Times 1 -Exactly -ParameterFilter {
+                $UpstreamDNS -eq '9.9.9.9' -and -not $AcrylicPath
+            }
+            Should -Invoke Enable-OpenPathFirewall -ModuleName Common -Times 0 -Exactly
+        }
+
+        It "reports failure when that apply fails" {
+            Mock Set-OpenPathFirewall { $false } -ModuleName Common
+
+            Restore-OpenPathProtectedMode -Config $script:firewallConfig | Should -BeFalse
+        }
+
+        It "does not report success when the firewall module is unavailable" {
+            Mock Get-Command { $null } -ModuleName Common -ParameterFilter { $Name -eq 'Set-OpenPathFirewall' }
+
+            $result = Restore-OpenPathProtectedMode -Config $script:firewallConfig -PassThru
+
+            $result.FirewallConfigured | Should -BeFalse
+            Should -Invoke Enable-OpenPathFirewall -ModuleName Common -Times 1 -Exactly
+        }
+    }
+
+    Context "Get-OpenPathRuntimeHealth engine" {
+        It "reports the openpathd service when openpathd is the active engine" {
+            Mock Get-OpenPathDnsEngineState { [PSCustomObject]@{ ActiveEngine = 'openpathd'; Phase = 'stable' } } -ModuleName Common
+            Mock Get-OpenPathDnsEngineService { [PSCustomObject]@{ Status = 'Running' } } -ModuleName Common
+
+            (Get-OpenPathRuntimeHealth).DnsServiceRunning | Should -BeTrue
+
+            Mock Get-OpenPathDnsEngineService { [PSCustomObject]@{ Status = 'Stopped' } } -ModuleName Common
+            (Get-OpenPathRuntimeHealth).DnsServiceRunning | Should -BeFalse
+        }
+
+        It "does not ask for the engine service while Acrylic is the engine" {
+            Mock Get-OpenPathDnsEngineService { [PSCustomObject]@{ Status = 'Running' } } -ModuleName Common
+
+            $null = Get-OpenPathRuntimeHealth
+
+            Should -Invoke Get-OpenPathDnsEngineService -ModuleName Common -Times 0 -Exactly
         }
     }
 
@@ -1187,7 +1256,7 @@ download.mozilla.org/firefox/releases
         }
 
         It "executes the restore and reports PassThru evidence when the policy allows it" {
-            Mock Restart-AcrylicService { $script:gateRestarts++; return $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { $script:gateRestarts++; return $true } -ModuleName Common
             Mock Set-LocalDNS { $script:gateFlushes++ } -ModuleName Common
             Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
             Mock Set-OpenPathFirewall { $script:gateFirewalls++; return $true } -ModuleName Common
@@ -1212,7 +1281,7 @@ download.mozilla.org/firefox/releases
         }
 
         It "returns the historical boolean true when the policy allows the restore" {
-            Mock Restart-AcrylicService { return $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { return $true } -ModuleName Common
             Mock Set-LocalDNS { } -ModuleName Common
             Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
             Mock Set-OpenPathFirewall { return $true } -ModuleName Common
@@ -1241,7 +1310,7 @@ download.mozilla.org/firefox/releases
                 Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'dns-failure-mode.json') -Value '{"mode":"open"}' -Encoding UTF8
             }
 
-            Mock Restart-AcrylicService { $script:gateRestarts++; return $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { $script:gateRestarts++; return $true } -ModuleName Common
             Mock Set-LocalDNS { $script:gateFlushes++ } -ModuleName Common
             Mock Get-AcrylicPath { $script:gateMutated = $true; return 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
             Mock Set-OpenPathFirewall { $script:gateFirewalls++; return $true } -ModuleName Common
@@ -1275,7 +1344,7 @@ download.mozilla.org/firefox/releases
 
         It "still allows the portal exit transition while the portal marker is on disk" {
             Set-Content -LiteralPath (Join-Path (Join-Path $script:gateRoot 'data') 'captive-portal-active.json') -Value '{}' -Encoding UTF8
-            Mock Restart-AcrylicService { return $true } -ModuleName Common
+            Mock Restart-OpenPathDnsEngine { return $true } -ModuleName Common
             Mock Set-LocalDNS { } -ModuleName Common
             Mock Get-AcrylicPath { 'C:\OpenPath\Acrylic DNS Proxy' } -ModuleName Common
             Mock Set-OpenPathFirewall { return $true } -ModuleName Common

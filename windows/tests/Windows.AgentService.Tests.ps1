@@ -686,6 +686,123 @@ Describe "DNS engine layer" {
         }
     }
 
+    Context "Proxy repair per engine" {
+        BeforeEach {
+            Set-TestEngine -Engine 'openpathd'
+            Mock Ensure-AcrylicService { $true } -ModuleName DNS
+            Mock Set-AcrylicServiceAutoStart { $true } -ModuleName DNS
+            Mock Install-OpenPathAcrylicFromVerifiedArchive { $true } -ModuleName DNS
+            Mock Restart-OpenPathDnsEngine { $true } -ModuleName DNS
+            Mock Set-OpenPathDnsEngineAutoStart { $true } -ModuleName DNS
+        }
+
+        It "Restarts openpathd and fixes its start type for dns_proxy_down" {
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down'
+
+            $result.Attempted | Should -BeTrue
+            $result.Repaired | Should -BeTrue
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Set-OpenPathDnsEngineAutoStart -ModuleName DNS -Times 1 -Exactly
+            Should -Invoke Ensure-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Set-AcrylicServiceAutoStart -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Says what failed when openpathd cannot be repaired" {
+            Mock Restart-OpenPathDnsEngine { $false } -ModuleName DNS
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_down'
+
+            $result.Repaired | Should -BeFalse
+            $result.Detail | Should -Be 'openpathd service did not recover'
+        }
+
+        It "Attempts nothing for a missing openpathd and leaves Acrylic alone" {
+            $cachePath = Get-OpenPathAcrylicCachePath -OpenPathRoot $global:agentServiceTestRoot
+            New-Item -ItemType Directory -Path (Split-Path -Parent $cachePath) -Force | Out-Null
+            Set-Content -LiteralPath $cachePath -Value 'payload' -Encoding ASCII
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass 'dns_proxy_missing'
+
+            $result.Attempted | Should -BeFalse
+            $result.Repaired | Should -BeFalse
+            $result.Detail | Should -Match 'openpathd'
+            Should -Invoke Install-OpenPathAcrylicFromVerifiedArchive -ModuleName DNS -Times 0 -Exactly
+        }
+
+        It "Repairs nothing with <Engine> while switching, for <FailureClass>" -TestCases @(
+            @{ Engine = 'acrylic'; FailureClass = 'dns_proxy_down' }
+            @{ Engine = 'acrylic'; FailureClass = 'dns_proxy_missing' }
+            @{ Engine = 'openpathd'; FailureClass = 'dns_proxy_down' }
+        ) {
+            param($Engine, $FailureClass)
+
+            Set-TestEngine -Engine $Engine -Phase 'switching'
+
+            $result = Invoke-OpenPathDnsProxyRepair -FailureClass $FailureClass
+
+            $result.Attempted | Should -BeFalse
+            $result.Detail | Should -Be 'DNS engine switch in progress'
+            Should -Invoke Restart-OpenPathDnsEngine -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Ensure-AcrylicService -ModuleName DNS -Times 0 -Exactly
+            Should -Invoke Install-OpenPathAcrylicFromVerifiedArchive -ModuleName DNS -Times 0 -Exactly
+        }
+    }
+
+    Context "Split-DNS drift with openpathd" {
+        BeforeEach {
+            Set-TestEngine -Engine 'openpathd'
+            $global:agentServiceTestExpected = @('10.0.0.1', '10.0.0.2')
+            $global:agentServiceTestAllowed = @('9.9.9.9', '8.8.4.4', '10.0.0.2', '10.0.0.1')
+            function global:Get-OpenPathAgentServiceFirewallAddress { }
+            Mock Get-OpenPathAgentServiceFirewallAddress { $global:agentServiceTestAllowed } -ModuleName DNS
+            Mock Get-OpenPathExpectedSplitDnsPortalUpstreams { $global:agentServiceTestExpected } -ModuleName DNS
+            Mock Get-AcrylicPath { throw 'the Acrylic configuration is no longer written' } -ModuleName DNS
+        }
+
+        AfterEach {
+            Remove-Item Function:\Get-OpenPathAgentServiceFirewallAddress -ErrorAction SilentlyContinue
+            Remove-Variable -Name agentServiceTestExpected, agentServiceTestAllowed -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It "Reads resolvers that the firewall already allows as no drift, in any order" {
+            (Test-OpenPathSplitDnsTopologyDrift).Drifted | Should -BeFalse
+        }
+
+        It "Reports drift when the firewall blocks a resolver of the new network" {
+            $global:agentServiceTestExpected = @('10.0.0.1', '192.168.1.1')
+
+            $drift = Test-OpenPathSplitDnsTopologyDrift
+
+            $drift.Drifted | Should -BeTrue
+            $drift.Reason | Should -Be 'firewall-blocks=[192.168.1.1]'
+        }
+
+        It "Closes the drift once the firewall is rebuilt" {
+            $global:agentServiceTestExpected = @('192.168.1.1')
+            (Test-OpenPathSplitDnsTopologyDrift).Drifted | Should -BeTrue
+
+            $global:agentServiceTestAllowed = @('9.9.9.9', '8.8.4.4', '192.168.1.1')
+
+            (Test-OpenPathSplitDnsTopologyDrift).Drifted | Should -BeFalse
+        }
+
+        It "Reports no drift without firewall rules, which would never close" {
+            $global:agentServiceTestAllowed = @()
+
+            $drift = Test-OpenPathSplitDnsTopologyDrift
+
+            $drift.Drifted | Should -BeFalse
+            $drift.Reason | Should -Be 'firewall-rules-missing'
+        }
+
+        It "Does not query the firewall when the network needs no portal resolver" {
+            $global:agentServiceTestExpected = @()
+
+            (Test-OpenPathSplitDnsTopologyDrift).Drifted | Should -BeFalse
+            Should -Invoke Get-OpenPathAgentServiceFirewallAddress -ModuleName DNS -Times 0 -Exactly
+        }
+    }
+
     Context "Control query" {
         It "Keeps the Acrylic name as an alias with the same parameters" {
             Mock Test-OpenPathDnsControlQuery { $false } -ModuleName DNS

@@ -670,6 +670,97 @@ Describe "Firewall Module" {
         }
     }
 
+    Context "openpathd DNS allow rules" {
+        BeforeAll {
+            if (-not $IsWindows) {
+                function global:Get-NetFirewallRule { param([string]$DisplayName) }
+                function global:Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline = $true)]$AssociatedNetFirewallRule) }
+            }
+            $script:agentPrograms = @(
+                'C:\OpenPath\agent\prebuilt\openpathd.exe',
+                'C:\OpenPath\bin\openpathd.exe'
+            )
+        }
+
+        BeforeEach {
+            Initialize-FirewallRuleCaptureMocks
+            Mock Resolve-OpenPathWindowsRoot { 'C:\OpenPath' } -ModuleName Firewall
+            Mock Get-OpenPathConfig {
+                [PSCustomObject]@{ captivePortalDomains = @('portal.example') }
+            } -ModuleName Firewall
+            Mock Get-OpenPathSplitDnsPortalUpstreams { @('172.23.136.5', '172.23.136.6') } -ModuleName Firewall
+            Mock Get-NetFirewallRule {
+                Get-CapturedFirewallRules | Where-Object { $_.DisplayName -eq $DisplayName }
+            } -ModuleName Firewall
+        }
+
+        It "Allows each openpathd program to reach every upstream with one rule per protocol" {
+            Set-FirewallAcrylicServicePresent -Present $true
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules | Where-Object { $_.Program -like '*openpathd.exe' })
+            $rules.Count | Should -Be 4
+            foreach ($program in $script:agentPrograms) {
+                foreach ($protocol in @('UDP', 'TCP')) {
+                    $match = @($rules | Where-Object { $_.Program -eq $program -and $_.Protocol -eq $protocol })
+                    $match.Count | Should -Be 1
+                    $match[0].Action | Should -Be 'Allow'
+                    $match[0].Direction | Should -Be 'Outbound'
+                    $match[0].RemotePort | Should -Be '53'
+                    $match[0].DisplayName | Should -BeLike 'OpenPath-DNS-*'
+                    foreach ($address in @('8.8.8.8', '8.8.4.4', '172.23.136.5', '172.23.136.6')) {
+                        Test-FirewallRuleTargetsAddress $match[0] $address | Should -BeTrue
+                    }
+                }
+            }
+        }
+
+        It "Still builds the firewall with the openpathd rules on a machine without Acrylic" {
+            Set-FirewallAcrylicServicePresent -Present $false
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules)
+            (@($rules | Where-Object { $_.Program -like '*openpathd.exe' })).Count | Should -Be 4
+            (@($rules | Where-Object { $_.Program -like '*AcrylicService.exe' })).Count | Should -Be 0
+            (@($rules | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS-*' })).Count | Should -Be 2
+        }
+
+        It "Adds only the missing openpathd rules without rebuilding the firewall" {
+            Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '8.8.8.8' | Should -BeTrue
+            Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules)
+            $rules.Count | Should -Be 4
+            (@($rules | ForEach-Object { $_.Program } | Sort-Object -Unique)) | Should -Be $script:agentPrograms
+            foreach ($rule in $rules) {
+                foreach ($address in @('8.8.8.8', '8.8.4.4')) {
+                    Test-FirewallRuleTargetsAddress $rule $address | Should -BeTrue
+                }
+                # The default-deny rules may still block these: only a rebuild may claim them.
+                Test-FirewallRuleTargetsAddress $rule '172.23.136.5' | Should -BeFalse
+            }
+            Should -Invoke Remove-OpenPathFirewall -ModuleName Firewall -Times 0 -Exactly
+        }
+
+        It "Reads back the resolvers that the rules allow" {
+            Mock Get-NetFirewallAddressFilter { [PSCustomObject]@{ RemoteAddress = @('8.8.8.8', '10.0.0.1/255.255.255.255') } } -ModuleName Firewall
+            Get-OpenPathAgentServiceFirewallAddress | Should -BeNullOrEmpty
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            Get-OpenPathAgentServiceFirewallAddress | Should -Be @('8.8.8.8', '10.0.0.1')
+        }
+
+        It "Reports failure when the openpathd rules cannot be added" {
+            Mock Test-AdminPrivileges { $false } -ModuleName Firewall
+
+            Add-OpenPathAgentServiceFirewallAllow -UpstreamDNS '8.8.8.8' | Should -BeFalse
+            @(Get-CapturedFirewallRules).Count | Should -Be 0
+        }
+    }
+
     Context "Captive portal upstream firewall allow" {
         BeforeEach {
             Initialize-FirewallRuleCaptureMocks
@@ -694,6 +785,28 @@ Describe "Firewall Module" {
             (@($rules | Where-Object { $_.DisplayName -like 'OpenPath-DNS-Allow-PortalUpstream-*' })).Count | Should -Be 2
             # scoped to the Acrylic program (not a blanket DNS allow)
             (@($rules | Where-Object { $_.Program -like '*AcrylicService.exe' })).Count | Should -Be 2
+        }
+
+        It "Scopes the same two rules to openpathd while it is the active engine" {
+            Set-FirewallAcrylicServicePresent -Present $true
+            function global:Get-OpenPathDnsEngineState { }
+            Mock Get-OpenPathDnsEngineState { [PSCustomObject]@{ ActiveEngine = 'openpathd'; Phase = 'stable' } } -ModuleName Firewall
+            Mock Resolve-OpenPathWindowsRoot { 'C:\OpenPath' } -ModuleName Firewall
+
+            try {
+                Add-OpenPathCaptivePortalUpstreamFirewallAllow -Address '172.23.136.5' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy' | Should -BeTrue
+            }
+            finally {
+                Remove-Item Function:\Get-OpenPathDnsEngineState -ErrorAction SilentlyContinue
+            }
+
+            $rules = @(Get-CapturedFirewallRules)
+            $rules.Count | Should -Be 2
+            foreach ($rule in $rules) {
+                $rule.DisplayName | Should -BeLike 'OpenPath-DNS-Allow-PortalUpstream-*'
+                $rule.Program | Should -Be 'C:\OpenPath\bin\openpathd.exe'
+                Test-FirewallRuleTargetsAddress $rule '172.23.136.5' | Should -BeTrue
+            }
         }
 
         It "Refuses an invalid upstream address and creates no rules" {
