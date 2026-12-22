@@ -54,9 +54,10 @@ impl LocalDaemonNotifier for NamedPipeNotifier {
         let handle = unsafe {
             CreateFileW(
                 self.pipe_name.as_ptr(),
-                // Not GENERIC_WRITE: the server refuses students the
-                // FILE_CREATE_PIPE_INSTANCE bit that it implies.
-                // FILE_WRITE_ATTRIBUTES is needed to set PIPE_NOWAIT below.
+                // Least privilege: GENERIC_WRITE also asks for the bit that
+                // means FILE_CREATE_PIPE_INSTANCE, which the pipe DACL does
+                // not grant to students (Windows still lets such a client
+                // open). FILE_WRITE_ATTRIBUTES is needed to set PIPE_NOWAIT.
                 FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
                 0,
                 std::ptr::null(),
