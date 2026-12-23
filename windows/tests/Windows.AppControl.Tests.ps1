@@ -3243,6 +3243,85 @@ Describe "AppControl Module" {
                 }).Count | Should -Be 0
         }
 
+        It "keeps cmd.exe and setx.exe available to students in the compatibility profile" {
+            $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Profile ManagedBrowserCompatibility -BrowserInventory $inventory
+
+            @($spec.BlockedWindowsTools | Where-Object { $_ -match '\\(cmd|setx)\.exe$' }) | Should -BeNullOrEmpty
+
+            [xml]$xml = New-OpenPathAppLockerPolicyXml -Spec $spec
+            @($xml.SelectNodes('//FilePathCondition') | Where-Object { $_.GetAttribute('Path') -match '\\(cmd|setx)\.exe$' }) |
+                Should -BeNullOrEmpty
+        }
+
+        It "denies cmd.exe and setx.exe to students in the strict profile" {
+            $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Profile StrictApplicationAllowlist -BrowserInventory $inventory
+            [xml]$xml = New-OpenPathAppLockerPolicyXml -Spec $spec
+            $exe = @($xml.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+            $restrictedWindowsAllow = @($exe.FilePathRule | Where-Object {
+                    $_.GetAttribute('Action') -eq 'Allow' -and
+                    $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                    $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\*'
+                })
+            $restrictedWindowsAllow.Count | Should -Be 1
+            $exceptions = @($restrictedWindowsAllow[0].Exceptions.FilePathCondition | ForEach-Object { $_.GetAttribute('Path') })
+
+            foreach ($path in @(
+                    '%WINDIR%\System32\cmd.exe',
+                    '%WINDIR%\SysWOW64\cmd.exe',
+                    '%WINDIR%\System32\setx.exe',
+                    '%WINDIR%\SysWOW64\setx.exe'
+                )) {
+                @($spec.BlockedWindowsTools) | Should -Contain $path
+                $denyRules = @($exe.FilePathRule | Where-Object {
+                        $_.GetAttribute('Action') -eq 'Deny' -and
+                        $_.Conditions.FilePathCondition.GetAttribute('Path') -eq $path
+                    })
+                $denyRules.Count | Should -Be 1
+                $denyRules[0].GetAttribute('UserOrGroupSid') | Should -Be $spec.RestrictedSid
+                $exceptions | Should -Contain $path
+            }
+        }
+
+        It "rejects an installed strict policy that predates the cmd.exe and setx.exe denies" {
+            InModuleScope AppControl {
+                $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
+                $catalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
+                $boundary = @{
+                    Mode = 'Enforced'
+                    Profile = 'StrictApplicationAllowlist'
+                    OpenPathRoot = 'C:\OpenPath'
+                    ApplicationCatalog = $catalog
+                    BrowserInventory = $inventory
+                }
+                $spec = New-OpenPathNonAdminAppLockerPolicySpec @boundary
+                [xml]$currentPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+                Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $currentPolicy @boundary | Should -BeTrue
+
+                $addedTools = @(
+                    '%WINDIR%\System32\cmd.exe',
+                    '%WINDIR%\SysWOW64\cmd.exe',
+                    '%WINDIR%\System32\setx.exe',
+                    '%WINDIR%\SysWOW64\setx.exe'
+                )
+                $currentTools = @($spec.BlockedWindowsTools)
+
+                # The XML an earlier agent wrote carries neither the denies nor
+                # the exceptions for these four binaries.
+                $spec.BlockedWindowsTools = @($currentTools | Where-Object { $_ -notin $addedTools })
+                [xml]$oldPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+                Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $oldPolicy @boundary | Should -BeFalse
+
+                # Each binary is required on its own.
+                foreach ($missingTool in $addedTools) {
+                    $spec.BlockedWindowsTools = @($currentTools | Where-Object { $_ -ne $missingTool })
+                    [xml]$partialPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+                    Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $partialPolicy @boundary | Should -BeFalse
+                }
+            }
+        }
+
         It "fails closed when a runtime baseline cannot be resolved before Set-AppLockerPolicy" {
             (Get-Command Test-OpenPathWindowsRuntimeBaseline -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
             (Get-Command Invoke-OpenPathAppLockerPackageEvaluation -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty

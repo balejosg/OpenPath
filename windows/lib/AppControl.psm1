@@ -998,6 +998,19 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         @()
     }
 
+    # A student can set MOZ_SAFE_MODE_RESTART=1 from a console or with setx and
+    # get Firefox restarted in safe mode, without the managed extension. Only the
+    # strict profile denies these: compatibility classrooms may need a console.
+    $strictOnlyBlockedTools = @()
+    if ($Profile -eq 'StrictApplicationAllowlist') {
+        $strictOnlyBlockedTools = @(
+            '%WINDIR%\System32\cmd.exe',
+            '%WINDIR%\SysWOW64\cmd.exe',
+            '%WINDIR%\System32\setx.exe',
+            '%WINDIR%\SysWOW64\setx.exe'
+        )
+    }
+
     return [PSCustomObject]@{
         Profile = $Profile
         Mode = $Mode
@@ -1068,7 +1081,7 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             '%PROGRAMFILES%\FileZilla FTP Client\*',
             '%PROGRAMFILES%\WinSCP\*',
             '%PROGRAMFILES%\PuTTY\*'
-        ) | ForEach-Object { ([string]$_).Replace('%PROGRAMFILES%', '%PROGRAMFILES%').Replace('%OSDRIVE%\Users\*\AppData\Local', '%OSDRIVE%\Users\*\AppData\Local') } | Sort-Object -Unique)
+        ) + $strictOnlyBlockedTools | ForEach-Object { ([string]$_).Replace('%PROGRAMFILES%', '%PROGRAMFILES%').Replace('%OSDRIVE%\Users\*\AppData\Local', '%OSDRIVE%\Users\*\AppData\Local') } | Sort-Object -Unique)
         UserWritableDenyPaths = @(
             '%OSDRIVE%\Users\*\Downloads\*',
             '%OSDRIVE%\Users\*\Desktop\*',
