@@ -362,6 +362,12 @@ The self-hosted lane now uses `-TimeoutSeconds 1200` with a 25 min step and a
 allowance. The budget increase does not add tests or relax assertions; it keeps
 a genuinely hung file bounded by the per-file timeout.
 
+2026-12-23: raised to `-TimeoutSeconds 1500` with a 30 min step and a 60 min job
+timeout, and `-FileTimeoutSeconds 480` pinned, before `win11-pro-full` joined
+the pool. On SHA `37064dbd` shard 5/6 took 897 s on `openpath-windows-105` (run
+`51256414387`) and 1112 s on `win11-pro-full` (one direct run), where
+`Windows.Update.Tests.ps1` used 225 s of its automatic 240 s.
+
 ## Runner Pester outside CI Success (2026-12-12)
 
 The single self-hosted Windows runner was the CI constraint. Measured on main

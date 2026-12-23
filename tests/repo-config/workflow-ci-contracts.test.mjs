@@ -157,8 +157,18 @@ test('required Windows CI runs Pester in an untracked child host without success
   );
   assert.equal(
     runWindowsUnitTestsStep['timeout-minutes'],
-    25,
+    30,
     'windows-runner-pester.yml should cap the required Windows Pester step while leaving enough teardown margin after the isolated Pester timeout'
+  );
+  assertAnyStepRunIncludes(
+    windowsJob,
+    '-TimeoutSeconds 1500',
+    'the shard budget should fit the slower pool runner'
+  );
+  assertAnyStepRunIncludes(
+    windowsJob,
+    '-FileTimeoutSeconds 480',
+    'the per-file budget should fit the slowest suite on the slower pool runner'
   );
   assert.ok(
     !getRunsOn(windowsJob).includes('windows-2025'),
