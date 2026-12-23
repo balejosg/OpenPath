@@ -742,7 +742,7 @@ function Set-TestAgentUpdateContent {
 
     $manifestPath = Join-Path $RootPath 'api\agent\windows\manifest'
     $updateFilesRoot = Join-Path $RootPath 'update-files'
-    $openPathSource = 'C:\OpenPath\OpenPath.ps1'
+    $openPathSource = Join-Path $script:OpenPathRoot 'OpenPath.ps1'
 
     if (-not (Test-Path $openPathSource)) {
         Fail-Step "Installed OpenPath.ps1 is missing at $openPathSource."
@@ -756,13 +756,21 @@ function Set-TestAgentUpdateContent {
     $targetContent = $targetContent.TrimEnd() + "`r`n# lifecycle-self-update-marker $TargetVersion`r`n"
     $targetContent | Set-Content -Path $targetFilePath -Encoding UTF8
 
-    $hash = (Get-FileHash -Path $targetFilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    # The self-update hands DNS back to Acrylic before it installs a build that
+    # has no engine module, so this release carries it like every real one.
+    $engineModule = 'lib/internal/AgentService.Build.ps1'
+    $engineTargetPath = Join-Path $updateFilesRoot $engineModule
+    New-Item -ItemType Directory -Path (Split-Path $engineTargetPath -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $script:OpenPathRoot $engineModule) -Destination $engineTargetPath -Force
+
     $manifest = @{
         version = $TargetVersion
         files = @(
-            @{
-                path = 'OpenPath.ps1'
-                sha256 = $hash
+            foreach ($path in 'OpenPath.ps1', $engineModule) {
+                @{
+                    path = $path
+                    sha256 = (Get-FileHash -Path (Join-Path $updateFilesRoot $path) -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
             }
         )
     }

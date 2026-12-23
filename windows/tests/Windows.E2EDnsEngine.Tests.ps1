@@ -671,6 +671,23 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
             { Test-OpenPathAgentServiceBlocking -ServerState $script:Server } | Should -Throw '*www.google.com*'
         }
 
+        It 'publishes a self-update release that knows openpathd, so the machine stays on it' {
+            . (Get-LaneFunctionScript 'run-windows-e2e.ps1' 'Set-TestAgentUpdateContent')
+            New-Item -ItemType Directory -Path (Join-Path $script:Root 'lib/internal') -Force | Out-Null
+            'installed' | Set-Content -LiteralPath (Join-Path $script:Root 'OpenPath.ps1')
+            'engine' | Set-Content -LiteralPath (Join-Path $script:Root 'lib/internal/AgentService.Build.ps1')
+
+            Set-TestAgentUpdateContent -RootPath $script:Server.RootPath -TargetVersion '9.9.9'
+
+            $manifest = Get-Content -LiteralPath (Join-Path $script:Server.RootPath 'api/agent/windows/manifest') -Raw | ConvertFrom-Json
+            $manifest.version | Should -Be '9.9.9'
+            @($manifest.files.path) | Should -Be @('OpenPath.ps1', 'lib/internal/AgentService.Build.ps1')
+            foreach ($file in $manifest.files) {
+                $served = Join-Path $script:Server.RootPath "update-files/$($file.path)"
+                (Get-FileHash -LiteralPath $served -Algorithm SHA256).Hash | Should -Be $file.sha256
+            }
+        }
+
         Context 'After the uninstall' {
             BeforeEach {
                 $script:Services['AcrylicDNSProxySvc'] = New-FakeService 'AcrylicDNSProxySvc' -Status Stopped
