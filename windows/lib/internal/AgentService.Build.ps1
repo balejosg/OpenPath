@@ -549,6 +549,22 @@ function Test-OpenPathDnsEngineServing {
     return ''
 }
 
+function Test-OpenPathDnsEngineUdpPortFree {
+    param([int]$Port = 53)
+
+    $udp = $null
+    try {
+        $udp = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $Port))
+        return $true
+    }
+    catch {
+        return $false
+    }
+    finally {
+        if ($udp) { $udp.Dispose() }
+    }
+}
+
 function Get-OpenPathDnsEngineTcpPortHolder {
     # the program that keeps openpathd off TCP 127.0.0.1:53, or ''
     try {
@@ -1031,8 +1047,11 @@ function Start-OpenPathDnsEngineCandidate {
         $null = Set-OpenPathDnsEngineStartType -Engine openpathd -StartupType Manual
     }
     # Without the port openpathd exits, and Windows would restart it again and again.
-    $port = Get-OpenPathDnsListenerProxyState -Engine openpathd -ProcessName 'openpathd' -ServiceStatus 'Stopped'
-    if ($port.State -eq 'port-conflict' -and $port.ListenerProcessName -ne 'AcrylicService') { return 'dns-engine-port53-taken' }
+    # There is no DNS now, and asking for the owner of the port can take seconds.
+    if (-not (Test-OpenPathDnsEngineUdpPortFree)) {
+        $port = Get-OpenPathDnsListenerProxyState -Engine openpathd -ProcessName 'openpathd' -ServiceStatus 'Stopped'
+        if ($port.State -eq 'port-conflict' -and $port.ListenerProcessName -ne 'AcrylicService') { return 'dns-engine-port53-taken' }
+    }
     if (-not (Start-OpenPathDnsEngineProcess -Engine openpathd)) { return 'dns-engine-start-failed' }
     return ''
 }

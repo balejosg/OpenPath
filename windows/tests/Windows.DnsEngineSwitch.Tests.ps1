@@ -409,6 +409,7 @@ Describe "DNS engine switch" {
         Mock Get-NetUDPEndpoint { Get-EngineTestListener } -ModuleName DNS
         Mock Get-Process { [pscustomobject]@{ ProcessName = if ("$Id" -eq '54') { $global:machine.Tcp53Holder } else { $global:machine.Port } } } -ModuleName DNS
         Mock Invoke-OpenPathDnsQuery { Get-EngineTestAnswer $Name $(if ($QueryType) { $QueryType } else { 1 }) } -ModuleName DNS
+        Mock Test-OpenPathDnsEngineUdpPortFree { -not $global:machine.Port } -ModuleName DNS
         # Both engines listen on TCP 53 too, unless another program had it first.
         Mock Get-NetTCPConnection {
             if ($global:machine.Tcp53Holder) { return [pscustomobject]@{ OwningProcess = 54 } }
@@ -895,6 +896,19 @@ Describe "DNS engine switch" {
             Assert-EngineTestOn acrylic
             @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
             (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-recent-failure'
+        }
+    }
+
+    Context "The port between the two engines" {
+        It "Does not ask Windows who owns a free port while there is no DNS" {
+            # Get-NetUDPEndpoint took up to 6 seconds at this point on Windows 10.
+            Mock Get-NetUDPEndpoint { $global:machine.Ops.Add('port-owner'); Get-EngineTestListener } -ModuleName DNS
+
+            (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
+
+            $ops = @($global:machine.Ops)
+            $gap = $ops[$ops.IndexOf('stop:AcrylicDNSProxySvc')..$ops.IndexOf('start:OpenPathAgentSvc')]
+            $gap | Should -Not -Contain 'port-owner'
         }
     }
 
@@ -1603,6 +1617,19 @@ Describe "DNS engine switch probes" {
             ($received.Result.Buffer -join ',') | Should -Be ($expected -join ',')
         }
         finally { $server.Dispose() }
+    }
+
+    It "Says whether the UDP port is free and does not keep it" {
+        $holder = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, 0))
+        $port = $holder.Client.LocalEndPoint.Port
+        $probe = { param($Port) Test-OpenPathDnsEngineUdpPortFree -Port $Port }
+        try {
+            InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeFalse
+        }
+        finally { $holder.Dispose() }
+
+        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
+        InModuleScope DNS -Parameters @{ Port = $port } $probe | Should -BeTrue
     }
 
     It "Returns nothing when no one answers" {
