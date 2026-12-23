@@ -8,7 +8,7 @@ use arc_swap::ArcSwap;
 use openpath_dns_forwarder::policy::CONTROL_PROBE_NAME;
 use openpath_dns_forwarder::{Decision, DnsPolicySnapshot, DnsServer, PolicyMode};
 use serde::Serialize;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
@@ -71,6 +71,8 @@ pub async fn check(
         .chain(loaded.config.control_domains.iter())
         .map(String::as_str)
         .chain(["www.msftconnecttest.com"])
+        // Acrylic answers an address by itself, so it says nothing about the network.
+        .filter(|name| name.parse::<IpAddr>().is_err())
         .filter(|name| matches!(snapshot.decide(name, 1), Decision::Forward(_)))
         .map(str::to_string)
         .take(5)

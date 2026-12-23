@@ -356,6 +356,30 @@ async fn the_health_check_fails_when_the_allowed_domain_does_not_resolve() {
     assert!(report.probe && !report.allowed);
 }
 
+/// The caller asks Acrylic for the reported name to see whether the network works,
+/// and Acrylic answers an IP address by itself, also without a network.
+#[tokio::test]
+async fn the_health_check_never_reports_a_server_that_is_an_ip_address() {
+    let paths = root("health-ip");
+    put(
+        &paths,
+        "config.json",
+        r#"{"primaryDNS":"127.0.0.1","whitelistUrl":"https://192.0.2.10:8443/w/x/whitelist.txt","apiUrl":"https://192.0.2.10:8443"}"#,
+    );
+    put(
+        &paths,
+        "whitelist.txt",
+        "## WHITELIST\r\na.org\r\nb.org\r\nc.org\r\nd.org\r\n",
+    );
+    let dead = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = dead.local_addr().unwrap().port();
+    let report = check(&paths, &Network(Vec::new()), port, NOW).await;
+    assert_eq!(
+        report.allowed_domain.as_deref(),
+        Some("www.msftconnecttest.com")
+    );
+}
+
 /// The native host reports `ready` from what the worker publishes, so an
 /// application cannot wait for the next periodic heartbeat.
 #[tokio::test]
