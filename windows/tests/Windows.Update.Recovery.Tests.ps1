@@ -463,6 +463,28 @@ Export-ModuleMember -Function *
             Test-Path -LiteralPath (Join-Path $root 'data/agent-update/recovery-report.json') | Should -BeFalse
         }
 
+        It "Does nothing when the update finishes between the first look and the lock" {
+            $root = New-RecoveryRoot
+            Write-RecoveryJournal -Root $root -Phase 'committed' -Files @(
+                New-RecoveryJournalEntry -RelativePath 'lib\a.ps1' -ExistedBefore $false `
+                    -TargetSha256 (Get-TestContentHash -Content 'new-a')
+            )
+            $scriptCopy = Join-Path $TestDrive ('recovery-finished-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            $content = Get-Content -LiteralPath $script:RecoveryScriptPath -Raw
+            # The updater deletes its journal and then frees the lock.
+            $lockLine = '$lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0'
+            $content = $content.Replace($lockLine, 'Remove-Item -LiteralPath $script:JournalPath -Force; ' + $lockLine + '; if (-not $lock.Acquired) { throw ''no lock'' }')
+            $content | Should -Match 'no lock'
+            Set-Content -LiteralPath $scriptCopy -Value $content -Encoding UTF8
+
+            $result = Invoke-RecoveryScript -Root $root -ScriptPath $scriptCopy
+
+            $result.ExitCode | Should -Be 0
+            Test-Path -LiteralPath (Join-Path $root 'data/agent-update/update-journal.json') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $root 'data/agent-update/recovery-state.json') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $root 'data/agent-update/recovery-report.json') | Should -BeFalse
+        }
+
         It "Blocks a journal with an unknown schema and does no hashing on the next run" {
             $root = New-RecoveryRoot
             $destination = Join-Path $root 'lib/a.ps1'

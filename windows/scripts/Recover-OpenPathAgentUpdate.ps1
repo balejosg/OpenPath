@@ -2233,17 +2233,17 @@ $script:RecoveryStatePath = Join-Path $script:UpdateRoot 'recovery-state.json'
 $script:ReportPath = Join-Path $script:UpdateRoot 'recovery-report.json'
 $script:LogPath = Join-Path (Join-Path (Join-Path $script:OpenPathRoot 'data') 'logs') 'openpath.log'
 
-$hasIntent = $false
-if (Test-Path -LiteralPath $script:BackupsRoot) {
-    $hasIntent = $null -ne (Get-ChildItem -LiteralPath $script:BackupsRoot -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
+function Test-OpenPathRecoveryWorkPresent {
+    foreach ($path in $script:JournalPath, $script:SupersededJournalPath, $script:RecoveryStatePath) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $true }
+    }
+    if (-not (Test-Path -LiteralPath $script:BackupsRoot)) { return $false }
+    return $null -ne (Get-ChildItem -LiteralPath $script:BackupsRoot -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'journal-intent.json') -PathType Leaf } |
         Select-Object -First 1)
 }
 
-if (-not (Test-Path -LiteralPath $script:JournalPath -PathType Leaf) -and
-    -not (Test-Path -LiteralPath $script:SupersededJournalPath -PathType Leaf) -and
-    -not $hasIntent -and
-    -not (Test-Path -LiteralPath $script:RecoveryStatePath -PathType Leaf)) {
+if (-not (Test-OpenPathRecoveryWorkPresent)) {
     return
 }
 
@@ -2252,6 +2252,10 @@ if (-not $lock.Acquired) {
     return
 }
 try {
+    # The update may have finished, and deleted its records, before the lock was free.
+    if (-not (Test-OpenPathRecoveryWorkPresent)) {
+        return
+    }
 
     $stateInfo = Get-OpenPathRecoveryState
     if ($stateInfo.Unreadable) {
