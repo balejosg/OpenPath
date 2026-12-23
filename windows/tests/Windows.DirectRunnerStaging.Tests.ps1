@@ -76,6 +76,19 @@ function New-OpenPathIntegrityBaseline {
     Add-Content -LiteralPath (Join-Path $env:OPENPATH_WINDOWS_ROOT 'baseline.txt') -Value 'baseline'
     return $true
 }
+# The anchor writer of a committed self-update: it takes the hashes of the journal.
+function Update-OpenPathNativeHostPayloadAnchor {
+    param([string]$OpenPathRoot, [object]$Journal)
+    $refused = Test-Path -LiteralPath (Join-Path $OpenPathRoot 'anchor-refused')
+    $lines = foreach ($file in $Journal.files) { "$($file.relativePath)=$($file.sha256)" }
+    Set-Content -LiteralPath (Join-Path $OpenPathRoot 'anchor.txt') -Value $lines
+    $outcome = {
+        param($Name)
+        $known = -not $refused -and @($Journal.files | Where-Object { $_.relativePath -like "*$Name.exe" }).Count -eq 1
+        [pscustomobject]@{ Updated = $known; Reason = "$Name-reason" }
+    }
+    return [pscustomobject]@{ NativeHost = (& $outcome 'OpenPath-NativeHost'); AgentService = (& $outcome 'openpathd') }
+}
 '@
 
         Mock Invoke-OpenPathE2EDnsEngineSettle { $global:OpenPathFakeRunner.Calls.Add('settle') }
@@ -246,6 +259,32 @@ function New-OpenPathIntegrityBaseline {
             Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot
 
             Join-Path $script:InstallRoot 'baseline.txt' | Should -Not -Exist
+        }
+    }
+
+    Context 'A machine that the offline installer set up' {
+        BeforeEach {
+            Write-FakeFile (Join-Path $script:InstallRoot 'payload-manifest.json') '{}'
+        }
+
+        It 'vouches for the binaries staged for <Engine>, so the product runs them' -ForEach @(
+            @{ Engine = 'openpathd'; Staged = 'native-host/prebuilt/OpenPath-NativeHost.exe', 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json', 'agent/prebuilt/openpathd.exe', 'agent/prebuilt/openpathd.prebuilt.json' }
+            @{ Engine = 'acrylic'; Staged = 'native-host/prebuilt/OpenPath-NativeHost.exe', 'native-host/prebuilt/OpenPath-NativeHost.prebuilt.json' }
+        ) {
+            Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot -DnsEngine $Engine
+
+            $expected = foreach ($path in $Staged) {
+                "$path=$((Get-FileHash -LiteralPath (Join-Path $script:InstallRoot $path) -Algorithm SHA256).Hash.ToLowerInvariant())"
+            }
+            Get-Content -LiteralPath (Join-Path $script:InstallRoot 'anchor.txt') | Should -Be $expected
+        }
+
+        It 'stops with the reason when the manifest cannot vouch for them' {
+            Write-FakeFile (Join-Path $script:InstallRoot 'anchor-refused')
+
+            { Stage-OpenPathDirectRunnerRuntime -RepoRoot $script:FakeRepo -InstalledOpenPathRoot $script:InstallRoot } |
+                Should -Throw '*OpenPath-NativeHost-reason*'
+            $global:OpenPathFakeRunner.Calls | Should -Not -Contain 'settle'
         }
     }
 

@@ -103,6 +103,39 @@ function Remove-OpenPathDirectRunnerAgent {
     }
 }
 
+function Update-OpenPathDirectRunnerPayloadAnchor {
+    <#
+    .SYNOPSIS
+    Makes the manifest of an offline install vouch for the staged binaries.
+    .DESCRIPTION
+    The product runs no prebuilt binary that the manifest of its installer does not
+    list, and an image with an older install has the manifest of that installer.
+    #>
+    param([Parameter(Mandatory = $true)][string]$InstalledOpenPathRoot)
+
+    if (-not (Test-Path -LiteralPath (Join-Path $InstalledOpenPathRoot 'payload-manifest.json'))) { return }
+
+    $run = Invoke-OpenPathE2EInstalledScript -OpenPathRoot $InstalledOpenPathRoot -Module 'Common' -TimeoutSeconds 300 -Script @'
+$staged = [ordered]@{ NativeHost = 'native-host/prebuilt/OpenPath-NativeHost'; AgentService = 'agent/prebuilt/openpathd' }
+$keys = @($staged.Keys | Where-Object { Test-Path -LiteralPath (Join-Path $Root "$($staged[$_]).exe") })
+$files = @(foreach ($key in $keys) {
+        foreach ($path in "$($staged[$key]).exe", "$($staged[$key]).prebuilt.json") {
+            [pscustomobject]@{
+                relativePath = $path
+                sha256       = (Get-FileHash -LiteralPath (Join-Path $Root $path) -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    })
+$refresh = Update-OpenPathNativeHostPayloadAnchor -OpenPathRoot $Root -Journal ([pscustomobject]@{ files = $files })
+foreach ($key in $keys) {
+    if (-not $refresh.$key.Updated) { throw "the payload manifest does not vouch for ${key}: $($refresh.$key.Reason)" }
+}
+'@
+    if (-not $run.Completed -or $run.ExitCode -ne 0) {
+        throw "The staged binaries could not be added to the payload manifest (completed=$($run.Completed) exit=$($run.ExitCode)): $($run.ErrorOutput)"
+    }
+}
+
 function Update-OpenPathDirectRunnerIntegrityBaseline {
     <#
     .SYNOPSIS
@@ -199,6 +232,8 @@ function Stage-OpenPathDirectRunnerRuntime {
     else {
         Remove-OpenPathDirectRunnerAgent -InstalledOpenPathRoot $InstalledOpenPathRoot
     }
+
+    Update-OpenPathDirectRunnerPayloadAnchor -InstalledOpenPathRoot $InstalledOpenPathRoot
 
     # Before the tasks: the watchdog runs every minute and must find it in place.
     Install-OpenPathDirectRunnerAcrylic -RepoRoot $RepoRoot
