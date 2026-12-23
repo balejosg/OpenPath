@@ -1496,6 +1496,8 @@ function global:Add-LocalGroupMember {
 }
 function global:Remove-LocalGroupMember { param([string]`$Group, [string]`$Member) }
 
+# Hides the inbox AppX packages of the machine: LTSC lacks the ones the installer checks.
+function global:Get-AppxPackage { param([string]`$Name, [switch]`$AllUsers) }
 function global:Get-AppLockerPolicy {
     [CmdletBinding()]
     param([switch]`$Local, [switch]`$Effective, [switch]`$Xml)
