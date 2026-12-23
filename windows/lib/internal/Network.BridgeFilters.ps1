@@ -19,7 +19,8 @@ function Get-OpenPathBridgeFilterCatalog {
     param()
 
     return @(
-        'VBoxNetLwf',      # VirtualBox NDIS6 Bridged Networking Driver (current)
+        'oracle_VBoxNetLwf', # VirtualBox NDIS6 bridged driver: id current releases register (seen on 7.2.10)
+        'VBoxNetLwf',      # VirtualBox NDIS6 Bridged Networking Driver
         'VBoxNetFlt',      # VirtualBox bridged networking (legacy NDIS5 filter)
         'sun_VBoxNetFlt',  # VirtualBox bridged networking (legacy component id)
         'VMnetBridge',     # VMware Bridge Protocol
@@ -48,7 +49,8 @@ function Get-OpenPathBridgeFilterComponentIdSet {
         $trimmed = ([string]$id).Trim()
         if ($trimmed) { [void]$set.Add($trimmed) }
     }
-    return $set
+    # the comma stops unrolling into object[], whose Contains is case-sensitive
+    return , $set
 }
 
 function Test-OpenPathBridgeFilterAllowlisted {
@@ -135,27 +137,45 @@ function Save-OpenPathOriginalBridgeFilterSnapshot {
     <#
     .SYNOPSIS
         Records the pre-change Enabled state of every catalog bridge filter so uninstall
-        can restore exactly what OpenPath disabled. Does not overwrite an existing
-        snapshot, so the first save captures the true original state.
+        can restore exactly what OpenPath disabled. Entries already recorded are never
+        altered, so the first save of each adapter/filter pair captures its true original
+        state; an existing snapshot only gains the pairs it is missing. An unreadable
+        snapshot is left untouched unless -Force is used.
     #>
     [CmdletBinding()]
     param(
         [string]$Path = (Get-OpenPathBridgeFilterSnapshotPath),
-        [switch]$Force
+        [switch]$Force,
+
+        [AllowNull()]
+        [string[]]$ExtraComponentIds = @()
     )
 
-    if ((Test-Path $Path) -and -not $Force) { return $true }
     if (-not (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue)) { return $false }
     if (-not (Get-Command -Name Get-NetAdapterBinding -ErrorAction SilentlyContinue)) { return $false }
 
     try {
-        $componentIds = Get-OpenPathBridgeFilterComponentIdSet
+        $componentIds = Get-OpenPathBridgeFilterComponentIdSet -ExtraComponentIds $ExtraComponentIds
         $entries = @()
+        $recorded = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        if ((Test-Path $Path) -and -not $Force) {
+            $existing = Get-Content $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if (-not $existing -or -not $existing.PSObject.Properties['bindings']) {
+                throw "Existing snapshot has no bindings: $Path"
+            }
+            foreach ($entry in @($existing.bindings)) {
+                $entries += $entry
+                [void]$recorded.Add("$($entry.InterfaceAlias)|$($entry.ComponentId)")
+            }
+        }
+        $recordedCount = $recorded.Count
+
         foreach ($adapter in @(Get-NetAdapter -ErrorAction SilentlyContinue)) {
             $bindings = @(Get-NetAdapterBinding -InterfaceAlias $adapter.Name -ErrorAction SilentlyContinue)
             foreach ($binding in $bindings) {
                 $componentId = [string]$binding.ComponentID
                 if (-not $componentIds.Contains($componentId)) { continue }
+                if (-not $recorded.Add("$($adapter.Name)|$componentId")) { continue }
                 $entries += [PSCustomObject]@{
                     InterfaceAlias = [string]$adapter.Name
                     ComponentId = $componentId
@@ -164,16 +184,18 @@ function Save-OpenPathOriginalBridgeFilterSnapshot {
             }
         }
 
+        # The watchdog runs every minute: leave a complete snapshot alone.
+        if ((Test-Path $Path) -and -not $Force -and $recorded.Count -eq $recordedCount) { return $true }
+
         $payload = [PSCustomObject]@{
             version = 1
             bindings = @($entries)
         }
 
-        $directory = Split-Path $Path -Parent
-        if (-not (Test-Path $directory)) {
-            New-Item -ItemType Directory -Path $directory -Force | Out-Null
-        }
-        $payload | ConvertTo-Json -Depth 6 | Set-Content -Path $Path -Encoding UTF8
+        # Atomic, so a crash cannot lose recorded originals. The BOM keeps non-ASCII adapter
+        # names readable by Windows PowerShell 5.1.
+        $json = $payload | ConvertTo-Json -Depth 6
+        Write-OpenPathAtomicTextFile -Path $Path -Content ([string][char]0xFEFF + $json)
         Write-OpenPathLog "Saved original bridge-filter snapshot to $Path"
         return $true
     }
@@ -208,7 +230,7 @@ function Disable-OpenPathBridgeFilters {
         return
     }
 
-    Save-OpenPathOriginalBridgeFilterSnapshot | Out-Null
+    Save-OpenPathOriginalBridgeFilterSnapshot -ExtraComponentIds $ExtraComponentIds | Out-Null
 
     foreach ($adapter in @(Get-OpenPathAdaptersWithBridgeFilters -ExtraComponentIds $ExtraComponentIds -Allowlist $Allowlist)) {
         foreach ($componentId in @($adapter.ComponentIds)) {

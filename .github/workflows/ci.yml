@@ -47,6 +47,7 @@ jobs:
       linux_bound: ${{ steps.filter.outputs.linux_bound }}
       windows_bound: ${{ steps.filter.outputs.windows_bound }}
       rust_bound: ${{ steps.filter.outputs.rust_bound }}
+      virtualbox_bound: ${{ steps.filter.outputs.virtualbox_bound }}
       delivery_contracts: ${{ steps.filter.outputs.delivery_contracts }}
 
     steps:
@@ -252,6 +253,64 @@ jobs:
           if-no-files-found: warn
 
   # ============================================
+  # Real VirtualBox against the bridge-filter code
+  # ============================================
+  # The Pester suites mock the adapter cmdlets, so they cannot notice that
+  # VirtualBox registers another filter id. virtualbox-latest.yml runs the same
+  # script weekly against the latest release.
+  test-windows-virtualbox:
+    name: Windows VirtualBox Bridge (hosted)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    needs: detect-relevant-changes
+    if: needs.detect-relevant-changes.outputs.virtualbox_bound == 'true'
+    outputs:
+      tests_passed: ${{ steps.job-status.outputs.tests_passed }}
+    env:
+      VIRTUALBOX_SHA256: f4750f6f64c44df03ee2921de77e63c30e84e03a3aad07fd00f292265ff164c7
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Restore VirtualBox installer
+        id: installer-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: virtualbox-installer
+          key: virtualbox-win-${{ env.VIRTUALBOX_SHA256 }}
+
+      - name: Download VirtualBox installer
+        shell: powershell
+        run: |
+          .\tests\e2e\ci\test-windows-virtualbox-bridge.ps1 -DownloadOnly -DownloadDirectory "$PWD\virtualbox-installer"
+
+      - name: Save VirtualBox installer
+        if: steps.installer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: virtualbox-installer
+          key: virtualbox-win-${{ env.VIRTUALBOX_SHA256 }}
+
+      - name: Verify bridge filters against the real VirtualBox
+        id: run-virtualbox-bridge
+        timeout-minutes: 20
+        shell: powershell
+        run: |
+          .\tests\e2e\ci\test-windows-virtualbox-bridge.ps1 -DownloadDirectory "$PWD\virtualbox-installer"
+
+      - name: Record VirtualBox lane outcome
+        id: job-status
+        if: always()
+        env:
+          TESTS_PASSED: ${{ steps.run-virtualbox-bridge.outcome == 'success' && 'true' || 'false' }}
+        shell: pwsh
+        run: |
+          "tests_passed=$env:TESTS_PASSED" >> $env:GITHUB_OUTPUT
+
+  # ============================================
   # Job 3: Rust Workspace (openpath-core + native host)
   # ============================================
   test-rust:
@@ -448,6 +507,7 @@ jobs:
         test-windows-hosted,
         test-rust,
         test-delivery-contracts,
+        test-windows-virtualbox,
       ]
     if: always()
 
@@ -491,6 +551,13 @@ jobs:
           if [[ "${{ needs.test-delivery-contracts.result }}" != "skipped" ]] && \
              [[ "${{ needs.test-delivery-contracts.outputs.tests_passed }}" != "true" ]]; then
             echo "Delivery Contracts (Node) failed"
+            echo "CI Failed"
+            exit 1
+          fi
+
+          if [[ "${{ needs.test-windows-virtualbox.result }}" != "skipped" ]] && \
+             [[ "${{ needs.test-windows-virtualbox.outputs.tests_passed }}" != "true" ]]; then
+            echo "Windows VirtualBox Bridge (hosted) failed"
             echo "CI Failed"
             exit 1
           fi

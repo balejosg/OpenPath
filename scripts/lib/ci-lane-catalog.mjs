@@ -374,6 +374,23 @@ export const CI_LANE_CATALOG = {
         },
       },
       {
+        output: 'virtualbox_bound',
+        rules: [
+          { exact: 'windows/lib/internal/Network.BridgeFilters.ps1' },
+          { exact: 'windows/lib/Network.psm1' },
+          { exact: 'tests/e2e/ci/test-windows-virtualbox-bridge.ps1' },
+          { exact: '.github/workflows/ci.yml' },
+        ],
+        examples: {
+          positive: [
+            'windows/lib/internal/Network.BridgeFilters.ps1',
+            'tests/e2e/ci/test-windows-virtualbox-bridge.ps1',
+          ],
+          // The real-VirtualBox script does not run the Pester suite.
+          negative: ['windows/tests/Windows.Network.Tests.ps1', 'docs/INDEX.md'],
+        },
+      },
+      {
         output: 'delivery_contracts',
         rules: [
           { prefix: 'api/' },

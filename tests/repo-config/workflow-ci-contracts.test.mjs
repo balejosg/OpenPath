@@ -359,6 +359,7 @@ test('required Windows CI runs Pester in an untracked child host without success
       'test-windows-hosted',
       'test-rust',
       'test-delivery-contracts',
+      'test-windows-virtualbox',
     ],
     'CI Success should require the hosted Windows Pester gate and not the self-hosted lane'
   );
@@ -1114,4 +1115,32 @@ test('hosted Windows CI checks the openpathd executable that the build action st
   assert.match(step.run, /-BinaryPath windows\/agent\/prebuilt\/openpathd\.exe/u);
   assert.doesNotMatch(step.run, /cargo/u, 'a second build would test a binary that never ships');
   assert.equal(step.if, 'matrix.shard == 1');
+});
+
+test('CI meets the real VirtualBox: pinned in CI Success, latest release weekly outside it', () => {
+  const scriptPath = 'tests/e2e/ci/test-windows-virtualbox-bridge.ps1';
+  const scriptName = 'test-windows-virtualbox-bridge.ps1';
+  const ciWorkflow = readWorkflow('.github/workflows/ci.yml');
+  const job = getJob(ciWorkflow, 'test-windows-virtualbox', 'ci.yml');
+  const ciSuccessJob = getJob(ciWorkflow, 'ci-success', 'ci.yml');
+  const weekly = readWorkflow('.github/workflows/virtualbox-latest.yml');
+  const weeklyJob = getJob(weekly, 'latest-virtualbox', 'virtualbox-latest.yml');
+
+  assert.ok(existsSync(resolve(projectRoot, scriptPath)));
+  assert.equal(job.if, "needs.detect-relevant-changes.outputs.virtualbox_bound == 'true'");
+  assert.deepEqual(getRunsOn(job), ['windows-2025']);
+  assert.deepEqual(getRunsOn(weeklyJob), ['windows-2025']);
+  assert.ok(job['timeout-minutes'] > 0 && weeklyJob['timeout-minutes'] > 0);
+  assert.ok(
+    readText(scriptPath).includes(`$PinnedSha256 = '${job.env.VIRTUALBOX_SHA256}'`),
+    'ci.yml should cache the installer under the hash the script pins'
+  );
+  assertAnyStepRunIncludes(job, scriptName, 'ci.yml should run the VirtualBox script');
+  assertAnyStepRunIncludes(ciSuccessJob, 'needs.test-windows-virtualbox.outputs.tests_passed');
+
+  assertAnyStepRunIncludes(weeklyJob, `${scriptName} -Latest`, 'weekly run uses the latest');
+  assert.ok(hasTrigger(weekly, 'schedule') && hasTrigger(weekly, 'workflow_dispatch'));
+  assert.ok(!hasTrigger(weekly, 'push'), 'a new VirtualBox release must not block a push');
+  assert.equal(weekly.on.workflow_dispatch.inputs.version.default, 'latest');
+  assertNoStepRunMatches(weeklyJob, 'inputs.', 'inputs reach the script through env');
 });

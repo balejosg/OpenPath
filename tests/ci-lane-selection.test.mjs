@@ -397,6 +397,7 @@ describe('ci lane selector', () => {
     assert.equal(outputs.windows_bound, 'true');
     assert.equal(outputs.delivery_contracts, 'true');
     assert.equal(outputs.rust_bound, 'true');
+    assert.equal(outputs.virtualbox_bound, 'true');
   });
 });
 

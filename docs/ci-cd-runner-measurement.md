@@ -213,6 +213,10 @@ run can choose `latest` or `pinned`. It does not use a self-hosted runner:
 installing VirtualBox would change a shared machine. No duration has been
 measured yet.
 
+`test-windows-virtualbox` in `ci.yml` is a `CI Success` input that runs the same
+script with the pinned version, only when the bridge-filter module, the script or
+`ci.yml` change.
+
 Windows Student Policy keeps full target-platform evidence on the self-hosted
 runner, but only the SSE pass runs the full Selenium matrix. The fallback pass
 uses the `fallback-propagation` profile to prove the behavior that differs from
