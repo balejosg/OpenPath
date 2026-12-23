@@ -2,6 +2,7 @@
 use openpath_dns_forwarder::DnsCacheFlusher;
 use openpathd::files::{FileProtector, Paths};
 use openpathd::locks::{NamedLock, OsMutex, WRITERS_MUTEX};
+use openpathd::network::{order_by_route, parse_name_servers};
 use openpathd::policy_loader::NetworkInfo;
 use openpathd::runtime::{Platform, RecoveryLauncher};
 use std::io;
@@ -186,5 +187,40 @@ pub struct Roaming(pub Mutex<Vec<Ipv4Addr>>);
 impl NetworkInfo for Roaming {
     fn dhcp_resolvers(&self) -> Vec<Ipv4Addr> {
         self.0.lock().unwrap().clone()
+    }
+}
+
+/// The `DhcpNameServer` of every interface the registry remembers and the
+/// interfaces that hold a default route, ordered as the Windows service does.
+pub struct Interfaces {
+    pub resolvers: Vec<(&'static str, &'static str)>,
+    pub routes: Mutex<Vec<&'static str>>,
+}
+
+pub fn interfaces(
+    resolvers: &[(&'static str, &'static str)],
+    routes: &[&'static str],
+) -> Interfaces {
+    Interfaces {
+        resolvers: resolvers.to_vec(),
+        routes: Mutex::new(routes.to_vec()),
+    }
+}
+
+impl NetworkInfo for Interfaces {
+    fn dhcp_resolvers(&self) -> Vec<Ipv4Addr> {
+        let interfaces: Vec<(String, Vec<Ipv4Addr>)> = self
+            .resolvers
+            .iter()
+            .map(|(name, value)| (name.to_string(), parse_name_servers(value)))
+            .collect();
+        let routes: Vec<String> = self
+            .routes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        order_by_route(&interfaces, &routes)
     }
 }

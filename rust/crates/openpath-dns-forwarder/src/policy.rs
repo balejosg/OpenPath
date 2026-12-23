@@ -442,7 +442,7 @@ impl DnsPolicySnapshot {
     }
 
     /// Permanent split DNS: the declared portal resolves before anyone logs in,
-    /// through the resolvers of the network when it offers others.
+    /// through the resolvers of the network when any is known.
     fn portal_decision(&self, qname: &str) -> Option<Decision> {
         if !domain_in_set(qname, &self.portal_domains) {
             return None;

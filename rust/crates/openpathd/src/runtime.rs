@@ -169,7 +169,10 @@ impl Applier {
             PolicyMode::Protected | PolicyMode::StaleFailsafe
         ) {
             for address in snapshot.upstreams_for(UpstreamGroup::Portal) {
-                upstreams.push(address.to_string());
+                let address = address.to_string();
+                if !upstreams.contains(&address) {
+                    upstreams.push(address);
+                }
             }
         }
         let state = json!({

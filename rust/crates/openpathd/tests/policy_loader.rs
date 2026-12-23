@@ -2,8 +2,13 @@
 
 mod support;
 
-use openpath_dns_forwarder::{DnsFailureMode, DnsPolicySnapshot, PolicyMode};
-use openpathd::policy_loader::{load_policy, serves_dns, PolicyLoader};
+use openpath_dns_forwarder::server::handle_query;
+use openpath_dns_forwarder::{
+    Decision, DnsFailureMode, DnsPolicySnapshot, PolicyMode, UpstreamGroup,
+};
+use openpathd::policy_loader::{load_policy, serves_dns, NetworkInfo, PolicyLoader};
+use std::net::{SocketAddr, UdpSocket};
+use std::time::Duration;
 use support::*;
 
 fn mode(paths: &openpathd::files::Paths) -> PolicyMode {
@@ -224,5 +229,168 @@ fn only_the_engine_record_grants_port_53() {
     ] {
         put(&paths, "dns-engine.json", record);
         assert_eq!(serves_dns(&paths), expected, "{record}");
+    }
+}
+
+/// Left in the registry by a disconnected cable on another network.
+const STALE_WIRE: (&str, &str) = ("{wire}", "192.168.1.1");
+
+fn school_config(paths: &openpathd::files::Paths, primary: &str) {
+    baseline(paths);
+    put(
+        paths,
+        "config.json",
+        &format!(r#"{{"primaryDNS":"{primary}","captivePortalDomains":["portal.school.org"]}}"#),
+    );
+}
+
+fn policy(name: &str, primary: &str, network: &dyn NetworkInfo) -> DnsPolicySnapshot {
+    let paths = root(name);
+    school_config(&paths, primary);
+    DnsPolicySnapshot::from_config(&load_policy(&paths, network, 53, NOW).config)
+}
+
+fn addresses(policy: &DnsPolicySnapshot, group: UpstreamGroup) -> Vec<String> {
+    policy
+        .upstreams_for(group)
+        .iter()
+        .map(|address| address.ip().to_string())
+        .collect()
+}
+
+/// What answers the portal, and everything while protection is open.
+fn assert_network_groups(policy: &DnsPolicySnapshot, expected: &[&str]) {
+    assert_eq!(addresses(policy, UpstreamGroup::Open), expected, "open");
+    assert_eq!(addresses(policy, UpstreamGroup::Marker), expected, "marker");
+}
+
+#[test]
+fn the_only_resolver_of_the_network_is_used_when_it_is_also_the_primary() {
+    let network = interfaces(&[("{wifi}", "10.20.0.53"), STALE_WIRE], &["{wifi}"]);
+    let policy = policy("sole", "10.20.0.53", &network);
+    assert_network_groups(&policy, &["10.20.0.53"]);
+    assert_eq!(addresses(&policy, UpstreamGroup::Portal), ["10.20.0.53"]);
+}
+
+#[test]
+fn every_resolver_of_the_network_is_used_and_none_of_another_one() {
+    let network = interfaces(
+        &[("{wifi}", "172.23.148.92 172.23.140.92"), STALE_WIRE],
+        &["{wifi}"],
+    );
+    let policy = policy("observed", "172.23.148.92", &network);
+    let both = ["172.23.148.92", "172.23.140.92"];
+    assert_network_groups(&policy, &both);
+    assert_eq!(addresses(&policy, UpstreamGroup::Portal), both);
+    // Ordinary names in protected mode still go to the configured servers only.
+    assert_eq!(
+        policy.decide("allowed.org", 1),
+        Decision::Forward(UpstreamGroup::Primary)
+    );
+    assert_eq!(
+        addresses(&policy, UpstreamGroup::Primary),
+        ["172.23.148.92", "8.8.4.4"]
+    );
+}
+
+#[test]
+fn without_a_current_network_resolver_the_configured_servers_answer() {
+    let configured = ["10.20.0.53", "8.8.4.4"];
+    for network in [
+        // No default route at all.
+        interfaces(&[("{wifi}", "10.20.0.53"), STALE_WIRE], &[]),
+        // The routed interface has a manual address: DHCP offered it nothing.
+        interfaces(&[STALE_WIRE], &["{wifi}"]),
+    ] {
+        let policy = policy("unknown", "10.20.0.53", &network);
+        assert_network_groups(&policy, &configured);
+        assert_eq!(
+            policy.decide("portal.school.org", 1),
+            Decision::Forward(UpstreamGroup::Primary)
+        );
+    }
+}
+
+#[test]
+fn resolvers_of_the_network_that_are_not_configured_stay_in_route_order() {
+    let network = interfaces(
+        &[("{wifi}", "10.0.0.2"), ("{wire}", "10.0.0.1")],
+        &["{wire}", "{wifi}"],
+    );
+    let policy = policy("two", "8.8.8.8", &network);
+    assert_network_groups(&policy, &["10.0.0.1", "10.0.0.2"]);
+}
+
+#[test]
+fn a_configured_public_resolver_does_not_join_the_other_ones_of_the_network() {
+    // Its NXDOMAIN for a private portal name would win the race.
+    let network = interfaces(&[("{wifi}", "8.8.8.8 10.20.0.53 8.8.4.4")], &["{wifi}"]);
+    let policy = policy("public", "8.8.8.8", &network);
+    assert_network_groups(&policy, &["10.20.0.53"]);
+}
+
+#[test]
+fn a_configured_public_resolver_is_used_when_the_network_offers_no_other() {
+    let network = interfaces(&[("{wifi}", "8.8.8.8"), STALE_WIRE], &["{wifi}"]);
+    let policy = policy("only-public", "8.8.8.8", &network);
+    assert_network_groups(&policy, &["8.8.8.8"]);
+}
+
+/// Answers every query with `rcode` after `delay`, or never.
+fn resolver(answer: Option<(u8, Duration)>) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        while let Ok((length, peer)) = socket.recv_from(&mut buffer) {
+            if let Some((rcode, delay)) = answer {
+                std::thread::sleep(delay);
+                let mut reply = buffer[..length].to_vec();
+                reply[2] = 0x81;
+                reply[3] = 0x80 | rcode;
+                let _ = socket.send_to(&reply, peer);
+            }
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn the_portal_name_is_answered_by_the_network_and_no_public_nxdomain_beats_it() {
+    let school = resolver(Some((0, Duration::from_millis(300))));
+    let public = resolver(Some((3, Duration::ZERO)));
+    let elsewhere = resolver(None);
+    let query = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x06portal\x06school\x03org\0\0\x01\0\x01";
+    let network = interfaces(&[("{wifi}", "10.20.0.53"), STALE_WIRE], &["{wifi}"]);
+    let states = [
+        ("protected", None),
+        ("stale", Some(("stale-failsafe-state.json", "{}"))),
+        (
+            "open",
+            Some(("dns-failure-mode.json", r#"{"mode":"open"}"#)),
+        ),
+    ];
+    for (state, file) in states {
+        let paths = root(&format!("race-{state}"));
+        school_config(&paths, "10.20.0.53");
+        if let Some((name, content)) = file {
+            put(&paths, name, content);
+        }
+        let mut config = load_policy(&paths, &network, 53, NOW).config;
+        for address in config
+            .primary_upstreams
+            .iter_mut()
+            .chain(config.portal_upstreams.iter_mut())
+        {
+            *address = match address.ip().to_string().as_str() {
+                "10.20.0.53" => school,
+                "8.8.4.4" => public,
+                "192.168.1.1" => elsewhere,
+                other => panic!("unexpected upstream {other}"),
+            };
+        }
+        let policy = DnsPolicySnapshot::from_config(&config);
+        let reply = handle_query(query, false, &policy).await.unwrap();
+        assert_eq!(reply[3] & 0x0f, 0, "{state}");
     }
 }

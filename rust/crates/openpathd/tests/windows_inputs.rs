@@ -73,6 +73,19 @@ fn resolvers_of_the_preferred_route_come_first() {
             "192.0.2.1".parse().unwrap()
         ]
     );
+    // An interface without a default route contributes nothing.
+    let other = vec![
+        ("{AAA}".to_string(), parse_name_servers("192.0.2.1")),
+        ("{CCC}".to_string(), parse_name_servers("192.0.2.3")),
+    ];
+    assert_eq!(
+        order_by_route(&other, &["{ccc}".to_string(), "{AAA}".to_string()]),
+        [
+            "192.0.2.3".parse::<std::net::Ipv4Addr>().unwrap(),
+            "192.0.2.1".parse().unwrap()
+        ]
+    );
+    assert!(order_by_route(&interfaces, &[]).is_empty());
 }
 
 #[test]

@@ -300,6 +300,47 @@ async fn a_stale_whitelist_publishes_the_portal_resolvers_it_serves_with() {
 }
 
 #[tokio::test]
+async fn the_published_upstreams_follow_the_default_route() {
+    let paths = root("route");
+    baseline(&paths);
+    put(&paths, "config.json", r#"{"primaryDNS":"10.20.0.53"}"#);
+    let network = std::sync::Arc::new(interfaces(
+        &[("{wifi}", "10.20.0.53"), ("{wire}", "192.168.1.1")],
+        &["{wifi}"],
+    ));
+    let (mut platform, _fixture) = platform();
+    platform.network = network.clone();
+    let agent = Agent::start(paths.clone(), platform, options(upstream()))
+        .await
+        .unwrap();
+    let port = agent.upstream_port;
+    let published = |addresses: &[&str]| {
+        let expected: Vec<String> = addresses
+            .iter()
+            .map(|address| format!("{address}:{port}"))
+            .collect();
+        json(&paths, "openpathd-state.json")["upstreams"] == serde_json::json!(expected)
+    };
+
+    // Protected: the primary serves names and the portal, and is listed once.
+    assert!(
+        published(&["10.20.0.53", "8.8.4.4"]),
+        "{}",
+        json(&paths, "openpathd-state.json")
+    );
+    put(&paths, "dns-failure-mode.json", r#"{"mode":"open"}"#);
+    agent.triggers.files_changed();
+    eventually(|| published(&["10.20.0.53"])).await;
+
+    // The cable is plugged in and the Wi-Fi left, then no network at all.
+    *network.routes.lock().unwrap() = vec!["{wire}"];
+    eventually(|| published(&["192.168.1.1"])).await;
+    network.routes.lock().unwrap().clear();
+    eventually(|| published(&["10.20.0.53", "8.8.4.4"])).await;
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_recovery_request_launches_the_recovery_script() {
     let (_paths, agent, fixture) = start("recovery").await;
     agent

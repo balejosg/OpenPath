@@ -13,8 +13,8 @@ use windows_sys::Win32::System::Registry::{
 
 const INTERFACES: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
 
-/// DHCP-offered resolvers, which Windows keeps after the adapter DNS has been
-/// pinned to loopback.
+/// DHCP-offered resolvers of the current network, which Windows keeps after the
+/// adapter DNS has been pinned to loopback.
 pub fn dhcp_resolvers() -> Vec<Ipv4Addr> {
     order_by_route(&interfaces(), &default_route_guids())
 }

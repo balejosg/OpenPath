@@ -30,7 +30,8 @@ const FAILURE: &str = "dns-failure-mode.json";
 pub const INPUTS: [&str; 6] = [CONFIG, WHITELIST, OVERLAY, MARKER, STALE, FAILURE];
 
 pub trait NetworkInfo: Send + Sync {
-    /// DHCP-offered resolvers, those of the preferred default route first.
+    /// DHCP-offered resolvers of the interfaces that hold a default route,
+    /// those of the preferred route first.
     fn dhcp_resolvers(&self) -> Vec<Ipv4Addr>;
 }
 
@@ -164,12 +165,20 @@ impl PolicyLoader {
         let primary = configured_upstream("primaryDNS", DEFAULT_PRIMARY_DNS);
         let secondary = configured_upstream("secondaryDNS", DEFAULT_SECONDARY_DNS);
         let socket = |address: Ipv4Addr| SocketAddr::new(IpAddr::V4(address), upstream_port);
+        let offered = network.dhcp_resolvers();
+        // A public resolver answers NXDOMAIN to the private name of a portal, and
+        // the first NXDOMAIN wins the race. A configured one therefore stays out
+        // of these groups when the network offers any other; a configured resolver
+        // with a local address is the network's own.
+        let configured_public = |address: Ipv4Addr| {
+            (address == primary || address == secondary) && !is_local_network(address)
+        };
+        let offers_other = offered.iter().any(|&address| !configured_public(address));
         let mut portal_upstreams = Vec::new();
-        for address in network.dhcp_resolvers() {
+        for address in offered {
             if !address.is_loopback()
                 && !address.is_unspecified()
-                && address != primary
-                && address != secondary
+                && !(offers_other && configured_public(address))
                 && !portal_upstreams.contains(&socket(address))
                 && portal_upstreams.len() < 2
             {
@@ -271,6 +280,12 @@ impl PolicyLoader {
             inputs,
         }
     }
+}
+
+/// Private (RFC 1918), link-local or carrier-grade NAT.
+fn is_local_network(address: Ipv4Addr) -> bool {
+    let [first, second, ..] = address.octets();
+    address.is_private() || address.is_link_local() || (first == 100 && second & 0xc0 == 64)
 }
 
 fn marker_is_live(marker: &Value, now: i64) -> bool {
