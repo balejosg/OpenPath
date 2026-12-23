@@ -215,6 +215,9 @@ function Send-OpenPathAgentServiceReload {
     <#
     .SYNOPSIS
     Asks openpathd to reload its DNS inputs. The pipe never answers.
+    .DESCRIPTION
+    TimeoutMs limits the connection and the write. Any program can take the pipe
+    name while openpathd is down, and one that never reads would hold the caller.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -225,11 +228,11 @@ function Send-OpenPathAgentServiceReload {
         $pipe = [System.IO.Pipes.NamedPipeClientStream]::new(
             '.',
             $script:OpenPathAgentServicePipeName,
-            [System.IO.Pipes.PipeDirection]::Out)
+            [System.IO.Pipes.PipeDirection]::Out,
+            [System.IO.Pipes.PipeOptions]::Asynchronous)
         $pipe.Connect($TimeoutMs)
         $line = [System.Text.UTF8Encoding]::new($false).GetBytes('{"event":"reload-dns"}' + "`n")
-        $pipe.Write($line, 0, $line.Length)
-        return $true
+        return $pipe.WriteAsync($line, 0, $line.Length).Wait($TimeoutMs)
     }
     catch {
         return $false

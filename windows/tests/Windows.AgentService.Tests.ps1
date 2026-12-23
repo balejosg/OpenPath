@@ -210,12 +210,16 @@ Describe "DNS engine layer" {
         }
 
         It "Writes exactly one reload line, without BOM" {
+            # the input buffer that openpathd gives its pipe: without one, Windows
+            # holds the writer until somebody reads
             $server = [System.IO.Pipes.NamedPipeServerStream]::new(
                 $script:pipeName,
                 [System.IO.Pipes.PipeDirection]::In,
                 1,
                 [System.IO.Pipes.PipeTransmissionMode]::Byte,
-                [System.IO.Pipes.PipeOptions]::Asynchronous)
+                [System.IO.Pipes.PipeOptions]::Asynchronous,
+                8192,
+                0)
             try {
                 $accept = $server.WaitForConnectionAsync()
 
@@ -226,6 +230,28 @@ Describe "DNS engine layer" {
                 $server.CopyTo($received)
                 $expected = [System.Text.Encoding]::ASCII.GetBytes('{"event":"reload-dns"}' + "`n")
                 [BitConverter]::ToString($received.ToArray()) | Should -BeExactly ([BitConverter]::ToString($expected))
+            }
+            finally {
+                $server.Dispose()
+            }
+        }
+
+        It "Gives up on a program that took the pipe name and never reads" -Skip:(-not $IsWindows) {
+            $server = [System.IO.Pipes.NamedPipeServerStream]::new(
+                $script:pipeName,
+                [System.IO.Pipes.PipeDirection]::In,
+                1,
+                [System.IO.Pipes.PipeTransmissionMode]::Byte,
+                [System.IO.Pipes.PipeOptions]::Asynchronous,
+                0,
+                0)
+            try {
+                $null = $server.WaitForConnectionAsync()
+                $clock = [System.Diagnostics.Stopwatch]::StartNew()
+
+                Send-OpenPathAgentServiceReload -TimeoutMs 200 | Should -BeFalse
+
+                $clock.ElapsedMilliseconds | Should -BeLessThan 5000
             }
             finally {
                 $server.Dispose()
