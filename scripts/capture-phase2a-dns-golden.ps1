@@ -1379,7 +1379,7 @@ function Get-OpenPathGoldenCaseDefinitions {
             }
         }
     }
-    $sslipWhitelistedQ += (New-OpenPathGoldenQueryDef -Name 'whitelisted-sslip-subdomain-nxdomain' -QName 'child.203.0.113.10.sslip.io' -QType 'A' -ExpectedRcode 'NXDOMAIN' -AaLocally $true)
+    $sslipWhitelistedQ += (New-OpenPathGoldenQueryDef -Name 'whitelisted-sslip-subdomain-synthesized' -QName 'child.203.0.113.10.sslip.io' -QType 'A' -ExpectedRcode 'NOERROR' -AaLocally $true -ExpectedAnswers @((New-OpenPathGoldenAnswer -Type 'A' -Ttl 300 -Address '203.0.113.10')))
     $sslipWhitelistedQ += (New-OpenPathGoldenQueryDef -Name 'whitelisted-prefix-subdomain-forwarded' -QName 'child.prefix-203-0-113-30.sslip.io' -QType 'A' -ExpectedRcode 'NOERROR' -ExpectedUpstreams @('primary-1') -ExpectedAnswerUpstream 'primary-1')
     $cases.Add([ordered]@{
             name = 'protected-sslip-whitelisted'
@@ -1872,9 +1872,9 @@ function Get-OpenPathDnsGoldenDocumentedDifferences {
             name = 'sslip-io-whitelisted-subdomain-forwarded'
             observed = 'Acrylic forwarded child.203.0.113.10.sslip.io to the primary upstream because the whitelisted domain wildcard affinity mask allowed it.'
             affectedQueries = @(
-                'protected-sslip-whitelisted/whitelisted-sslip-subdomain-nxdomain'
+                'protected-sslip-whitelisted/whitelisted-sslip-subdomain-synthesized'
             )
-            decision = 'The Phase 2A forwarder only synthesizes the exact whitelisted sslip.io name; its subdomains are denied with NXDOMAIN per Section 2.2.'
+            decision = 'The Phase 2A forwarder synthesizes the embedded IPv4 address for the subdomains of a listed sslip.io name too. It does not forward them: sslip.io prefers a dashed address anywhere in the name, so extra labels could reach another address.'
         }
         [ordered]@{
             name = 'upstream-race-all-fail-timeout'

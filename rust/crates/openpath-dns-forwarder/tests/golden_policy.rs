@@ -238,8 +238,8 @@ fn golden_policy_vectors_match_phase2a_forwarder() {
             let difference = documented.get(&key).map(String::as_str);
 
             match difference {
-                Some("unmatched-name-rcode") | Some("sslip-io-whitelisted-subdomain-forwarded") => {
-                    seen_diff_names.insert(difference.unwrap().to_string());
+                Some("unmatched-name-rcode") => {
+                    seen_diff_names.insert("unmatched-name-rcode".to_string());
                     assert_eq!(decision, Decision::NxDomain, "{key} must be locally denied");
                     let response = build_local_response(
                         &wire_query,
@@ -258,8 +258,9 @@ fn golden_policy_vectors_match_phase2a_forwarder() {
                         Some(&[]),
                     );
                 }
-                Some("sslip-io-any-forwarded") => {
-                    seen_diff_names.insert("sslip-io-any-forwarded".to_string());
+                Some("sslip-io-any-forwarded")
+                | Some("sslip-io-whitelisted-subdomain-forwarded") => {
+                    seen_diff_names.insert(difference.unwrap().to_string());
                     let ip = extract_ipv4(qname)
                         .unwrap_or_else(|| panic!("{key} should encode an IPv4 address"));
                     assert_eq!(decision, Decision::SynthesizeA(ip), "{key}");

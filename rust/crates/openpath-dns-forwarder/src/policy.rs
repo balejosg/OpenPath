@@ -423,6 +423,24 @@ impl DnsPolicySnapshot {
         }
     }
 
+    /// A subdomain of a listed name that encodes an address has that same address, so it
+    /// is answered here. Forwarded, sslip.io could read another address in the extra labels.
+    fn listed_sslip_subdomain_decision(
+        qname: &str,
+        qtype: u16,
+        ip: Ipv4Addr,
+        listed: &FxHashSet<String>,
+    ) -> Decision {
+        let mut candidate = qname;
+        while let Some((_, parent)) = candidate.split_once('.') {
+            if listed.contains(parent) && sslip::extract_ipv4(parent) == Some(ip) {
+                return Self::sslip_decision(qtype, ip);
+            }
+            candidate = parent;
+        }
+        Decision::NxDomain
+    }
+
     /// Permanent split DNS: the declared portal resolves before anyone logs in,
     /// through the resolvers of the network when it offers others.
     fn portal_decision(&self, qname: &str) -> Option<Decision> {
@@ -459,11 +477,8 @@ impl DnsPolicySnapshot {
             return Decision::Forward(UpstreamGroup::Primary);
         }
         if domain_in_set(qname, &self.whitelisted) {
-            // Whitelisted sslip.io names only synthesize the exact name;
-            // encoded descendants stay denied even though non-sslip whitelist
-            // entries cover subdomains.
-            if sslip::extract_ipv4(qname).is_some() {
-                return Decision::NxDomain;
+            if let Some(ip) = sslip::extract_ipv4(qname) {
+                return Self::listed_sslip_subdomain_decision(qname, qtype, ip, &self.whitelisted);
             }
             return Decision::Forward(UpstreamGroup::Primary);
         }
@@ -481,8 +496,13 @@ impl DnsPolicySnapshot {
             return Decision::Forward(UpstreamGroup::Marker);
         }
         if domain_in_set(qname, &self.portal_domains) {
-            if sslip::extract_ipv4(qname).is_some() {
-                return Decision::NxDomain;
+            if let Some(ip) = sslip::extract_ipv4(qname) {
+                return Self::listed_sslip_subdomain_decision(
+                    qname,
+                    qtype,
+                    ip,
+                    &self.portal_domains,
+                );
             }
             return Decision::Forward(UpstreamGroup::Marker);
         }
@@ -638,6 +658,48 @@ mod tests {
         cfg.blocked_subdomains = vec!["login.portal.school.test".to_string()];
         assert_eq!(
             DnsPolicySnapshot::from_config(&cfg).decide("login.portal.school.test", TYPE_A),
+            Decision::NxDomain
+        );
+    }
+
+    #[test]
+    fn a_listed_sslip_name_covers_its_subdomains_with_its_own_address() {
+        let listed = "site.203.0.113.10.sslip.io";
+        let own = Decision::SynthesizeA(Ipv4Addr::new(203, 0, 113, 10));
+        let mut cfg = config();
+        cfg.whitelisted_domains = vec![listed.to_string(), "sslip.io".to_string()];
+        cfg.captive_portal_domains = vec!["portal.198-51-100-20.sslip.io".to_string()];
+        cfg.blocked_subdomains = vec![format!("ads.{listed}")];
+        let policy = DnsPolicySnapshot::from_config(&cfg);
+
+        assert_eq!(policy.decide(&format!("a.b.{listed}"), TYPE_A), own);
+        assert_eq!(policy.decide(&format!("192-0-2-7.{listed}"), TYPE_A), own);
+        assert_eq!(
+            policy.decide(&format!("cdn.{listed}"), 28),
+            Decision::NoData
+        );
+        for denied in [
+            format!("ads.{listed}"),
+            "other.203.0.113.10.sslip.io".to_string(),
+            "203.0.113.10.sslip.io".to_string(),
+            // Listing sslip.io itself does not open every address.
+            "192.0.2.7.sslip.io".to_string(),
+        ] {
+            assert_eq!(
+                policy.decide(&denied, TYPE_A),
+                Decision::NxDomain,
+                "{denied}"
+            );
+        }
+
+        cfg.portal_marker_mode = PortalMarkerMode::Limited;
+        let limited = DnsPolicySnapshot::from_config(&cfg);
+        assert_eq!(
+            limited.decide("cdn.portal.198-51-100-20.sslip.io", TYPE_A),
+            Decision::SynthesizeA(Ipv4Addr::new(198, 51, 100, 20))
+        );
+        assert_eq!(
+            limited.decide(&format!("cdn.{listed}"), TYPE_A),
             Decision::NxDomain
         );
     }

@@ -594,11 +594,21 @@ async fn sslip_synthesis_and_denial_across_modes() {
     assert_eq!(decoded.answers.len(), 0);
     assert_ne!(decoded.flags & 0x0400, 0);
 
-    let query = build_query(0x6502, "child.203.0.113.10.sslip.io", 1);
-    let response = udp_roundtrip(server, &query, Duration::from_secs(2))
-        .await
-        .unwrap();
-    assert_eq!(parse_dns_response(&response).unwrap().flags & 0x000f, 3);
+    // A listed name covers its subdomains. They get the address of the listed name from
+    // here: sslip.io itself would answer 198.51.100.7 to the second one.
+    for name in [
+        "child.203.0.113.10.sslip.io",
+        "198-51-100-7.203.0.113.10.sslip.io",
+    ] {
+        let query = build_query(0x6502, name, 1);
+        let response = udp_roundtrip(server, &query, Duration::from_secs(2))
+            .await
+            .unwrap();
+        let decoded = parse_dns_response(&response).unwrap();
+        assert_eq!(decoded.flags & 0x000f, 0, "{name}");
+        assert_eq!(decoded.answers.len(), 1, "{name}");
+        assert_eq!(decoded.answers[0].rdata, vec![203, 0, 113, 10], "{name}");
+    }
     assert_eq!(mock.udp_hits.load(Ordering::SeqCst), 0);
 
     // Unlisted sslip is denied in Protected, CaptivePortalLimited and
