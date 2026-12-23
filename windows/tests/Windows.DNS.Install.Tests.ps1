@@ -97,9 +97,9 @@ Describe "DNS Module - Install Contracts" {
     Context "Acrylic service on a machine that switched engines" {
         BeforeAll {
             if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
-                function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
-                function global:Start-Service { [CmdletBinding()] param([string]$Name) }
-                function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
+                function global:Get-Service { [CmdletBinding()] param([string[]]$Name, [string[]]$DisplayName) }
+                function global:Start-Service { [CmdletBinding()] param([string[]]$Name) }
+                function global:Stop-Service { [CmdletBinding()] param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
                 function global:Set-Service { [CmdletBinding()] param([string]$Name, $StartupType) }
                 Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force
             }

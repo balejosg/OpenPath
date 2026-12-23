@@ -7,9 +7,9 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 Describe "DNS engine switch" {
     BeforeAll {
         foreach ($stub in @{
-                'Get-Service'                             = { param($Name, $DisplayName) }
-                'Start-Service'                           = { param($Name) }
-                'Stop-Service'                            = { param($Name, [switch]$Force, [switch]$NoWait) }
+                'Get-Service'                             = { param([string[]]$Name, [string[]]$DisplayName) }
+                'Start-Service'                           = { param([string[]]$Name) }
+                'Stop-Service'                            = { param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
                 'Get-CimInstance'                         = { param($ClassName, $Filter) }
                 'Set-Service'                             = { param($Name, $StartupType) }
                 'Get-NetUDPEndpoint'                      = { param($LocalAddress, $LocalPort) }

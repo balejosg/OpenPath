@@ -1815,9 +1815,11 @@ exit `$installerExitCode
             $null = Start-Process $pwshExe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $childScriptPath -RedirectStandardOutput (Join-Path $evidenceDir 'child.stdout.log') -RedirectStandardError (Join-Path $evidenceDir 'child.stderr.log') -PassThru -Wait
 
             $stdout = Get-Content -LiteralPath (Join-Path $evidenceDir 'child.stdout.log') -Raw
-            # A real run of the step: it is past the unfinished-install guard, and the package
-            # of a checkout stages no openpathd binary.
-            $stdout | Should -Match 'DNS engine: acrylic \(dns-engine-no-staged-binary\)'
+            # A real run of the step: it is past the unfinished-install guard. CI stages the
+            # openpathd binary in the checkout; then the missing whitelist is what stops it.
+            $stagedBinary = [IO.Path]::Combine((Split-Path $installerPath -Parent), 'agent', 'prebuilt', 'openpathd.exe')
+            $reason = if (Test-Path -LiteralPath $stagedBinary -PathType Leaf) { 'dns-engine-no-whitelist' } else { 'dns-engine-no-staged-binary' }
+            $stdout | Should -Match "DNS engine: acrylic \($reason\)"
             $status = Get-Content -LiteralPath "$failureStatus.json" -Raw | ConvertFrom-Json
             $status.Phase | Should -Be 'post-summary'
         }

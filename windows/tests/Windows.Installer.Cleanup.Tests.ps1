@@ -1660,9 +1660,9 @@ Describe "Installer cleanup with two DNS engines" {
     BeforeAll {
         # Stubs with every parameter the code passes: on Linux these cmdlets do not exist.
         if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
-            function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
-            function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
-            function global:Start-Service { [CmdletBinding()] param([string]$Name) }
+            function global:Get-Service { [CmdletBinding()] param([string[]]$Name, [string[]]$DisplayName) }
+            function global:Stop-Service { [CmdletBinding()] param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
+            function global:Start-Service { [CmdletBinding()] param([string[]]$Name) }
             function global:Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Filter) }
         }
         if (-not (Get-Command -Name Set-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
@@ -1701,8 +1701,9 @@ Describe "Installer cleanup with two DNS engines" {
         $script:loopback = $false
         $script:root = New-DualEngineInstallRoot
 
+        # The real cmdlets declare Name as string[].
         Mock Get-Service {
-            $wanted = $Name
+            $wanted = [string]$Name
             if ($DisplayName) { $wanted = @($script:services.Keys | Where-Object { $_ -like 'Acrylic*' }) | Select-Object -First 1 }
             if ($wanted -and $script:services.ContainsKey($wanted)) {
                 $row = $script:services[$wanted]
@@ -1710,15 +1711,16 @@ Describe "Installer cleanup with two DNS engines" {
             }
         }
         Mock Stop-Service {
-            $script:events.Add("stop:$Name nowait=$([bool]$NoWait)")
-            if ($script:services.ContainsKey($Name)) {
-                $script:services[$Name].Status = 'Stopped'
-                $script:live.Remove($script:services[$Name].ProcessId)
+            $serviceName = [string]$Name
+            $script:events.Add("stop:$serviceName nowait=$([bool]$NoWait)")
+            if ($script:services.ContainsKey($serviceName)) {
+                $script:services[$serviceName].Status = 'Stopped'
+                $script:live.Remove($script:services[$serviceName].ProcessId)
             }
         }
         Mock Start-Service {
             $script:events.Add("start:$Name")
-            $script:services[$Name].Status = 'Running'
+            $script:services[[string]$Name].Status = 'Running'
         }
         Mock Get-CimInstance {
             if ([string]$Filter -match "Name = '(.+)'") {
@@ -1928,8 +1930,8 @@ Describe "Installer cleanup with two DNS engines" {
             $script:agentBroken = $AgentBroken
             Mock Start-Service {
                 if ($Name -eq 'OpenPathAgentSvc' -and $script:agentBroken) { throw 'the service did not start' }
-                if ($script:services[$Name].StartType -eq 'Disabled') { throw 'the service is disabled' }
-                $script:services[$Name].Status = 'Running'
+                if ($script:services[[string]$Name].StartType -eq 'Disabled') { throw 'the service is disabled' }
+                $script:services[[string]$Name].Status = 'Running'
             }
             Mock Set-Service { $script:services[$Name].StartType = [string]$StartupType }
 

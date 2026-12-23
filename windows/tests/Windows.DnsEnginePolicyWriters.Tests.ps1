@@ -7,9 +7,9 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 Describe "Policy writers follow the active DNS engine" {
     BeforeAll {
         foreach ($stub in @{
-                'Get-Service'  = { param($Name, $DisplayName) }
-                'Start-Service' = { param($Name) }
-                'Stop-Service' = { param($Name, [switch]$Force, [switch]$NoWait) }
+                'Get-Service'  = { param([string[]]$Name, [string[]]$DisplayName) }
+                'Start-Service' = { param([string[]]$Name) }
+                'Stop-Service' = { param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
                 'Set-Service'  = { param($Name, $StartupType) }
             }.GetEnumerator()) {
             if (-not (Get-Command -Name $stub.Key -ErrorAction SilentlyContinue)) {
@@ -93,6 +93,8 @@ Describe "Policy writers follow the active DNS engine" {
         Mock Get-Process { [pscustomobject]@{ ProcessName = 'openpathd' } } -ModuleName DNS -ParameterFilter { $Id -eq 4242 }
         Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = 'Running' } } -ModuleName DNS
         Mock Send-OpenPathAgentServiceReload { $true } -ModuleName DNS
+        # On Windows this asks 127.0.0.1:53 for real.
+        Mock Test-OpenPathDnsControlQuery { $true } -ModuleName DNS
         Mock Update-AcrylicHost { $true } -ModuleName DNS
         Mock Update-AcrylicHost { $true } -ModuleName Update.Runtime
         Mock Restart-AcrylicService { $true } -ModuleName DNS

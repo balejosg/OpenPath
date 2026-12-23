@@ -674,7 +674,7 @@ Describe "Firewall Module" {
         BeforeAll {
             if (-not $IsWindows) {
                 function global:Get-NetFirewallRule { param([string]$DisplayName) }
-                function global:Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline = $true)]$AssociatedNetFirewallRule) }
+                function global:Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline = $true)][ciminstance]$AssociatedNetFirewallRule) }
             }
             $script:agentPrograms = @(
                 'C:\OpenPath\agent\prebuilt\openpathd.exe',
@@ -785,7 +785,7 @@ Describe "Firewall Module" {
         }
 
         It "Reads back the resolvers that the rules allow" {
-            Mock Get-NetFirewallAddressFilter { [PSCustomObject]@{ RemoteAddress = @('8.8.8.8', '10.0.0.1/255.255.255.255') } } -ModuleName Firewall
+            Mock Get-NetFirewallAddressFilter { [PSCustomObject]@{ RemoteAddress = @('8.8.8.8', '10.0.0.1/255.255.255.255') } } -ModuleName Firewall -RemoveParameterType AssociatedNetFirewallRule
             Get-OpenPathAgentServiceFirewallAddress | Should -BeNullOrEmpty
 
             Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue

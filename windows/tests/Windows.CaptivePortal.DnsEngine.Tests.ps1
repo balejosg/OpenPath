@@ -8,9 +8,9 @@ Describe "Captive portal on the active DNS engine" {
     BeforeAll {
         # Windows-only commands the modules call; each test mocks what it needs.
         $global:portalTestStubs = @{
-            'Get-Service'                                    = { param($Name, $DisplayName) }
-            'Start-Service'                                  = { param($Name) }
-            'Stop-Service'                                   = { param($Name, [switch]$Force, [switch]$NoWait) }
+            'Get-Service'                                    = { param([string[]]$Name, [string[]]$DisplayName) }
+            'Start-Service'                                  = { param([string[]]$Name) }
+            'Stop-Service'                                   = { param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
             'Set-Service'                                    = { param($Name, $StartupType) }
             'Get-NetAdapter'                                 = { }
             'Get-DnsClientServerAddress'                     = { param($AddressFamily, $InterfaceIndex) }
@@ -500,7 +500,8 @@ Describe "Captive portal on the active DNS engine" {
             $global:portalTest.AcrylicPath = Join-Path $global:portalTest.Root 'acrylic'
             $null = New-Item -ItemType Directory -Path $global:portalTest.AcrylicPath -Force
             $global:portalTest.Hosts = Join-Path $global:portalTest.AcrylicPath 'AcrylicHosts.txt'
-            Set-Content -LiteralPath (Join-Path $global:portalTest.AcrylicPath 'AcrylicConfiguration.ini') -Value "PrimaryServerAddress=8.8.8.8`nSecondaryServerAddress=8.8.4.4"
+            # LF only, as the agent writes it. Set-Content would add CRLF on Windows.
+            [System.IO.File]::WriteAllText((Join-Path $global:portalTest.AcrylicPath 'AcrylicConfiguration.ini'), "PrimaryServerAddress=8.8.8.8`nSecondaryServerAddress=8.8.4.4`n")
             Set-Content -LiteralPath $global:portalTest.Hosts -Value '# CAPTIVE PORTAL RECOVERY'
             Set-PortalTestMarker
         }

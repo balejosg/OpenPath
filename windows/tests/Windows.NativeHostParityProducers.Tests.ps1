@@ -113,7 +113,9 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
                 $script:ProducerCandidateMeta.producers.$name.bom | Should -BeTrue -Because $name
                 $script:ProducerReferenceMeta.producers.$name.bom | Should -BeTrue -Because "reference $name"
             }
-            foreach ($name in @('overlay-ready', 'worker-state', 'queue-request', 'captive-marker')) {
+            # Written atomically since openpathd reads it; the hosts take it with or without a BOM.
+            $script:ProducerCandidateMeta.producers.'captive-marker'.bom | Should -BeFalse -Because 'captive-marker is atomic UTF-8 without BOM'
+            foreach ($name in @('overlay-ready', 'worker-state', 'queue-request')) {
                 $script:ProducerCandidateMeta.producers.$name.bom | Should -BeTrue -Because "$name must carry the PowerShell 5.1 BOM"
                 if ($script:ProducerCandidateMeta.producers.$name.error) {
                     Write-Host "producer warning [$name]: $($script:ProducerCandidateMeta.producers[$name].error)"

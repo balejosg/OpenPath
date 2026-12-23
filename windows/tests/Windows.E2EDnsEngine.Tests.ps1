@@ -769,7 +769,7 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
                 }
             }
             if (-not (Get-Command -Name 'Get-NetFirewallAddressFilter' -ErrorAction SilentlyContinue)) {
-                function global:Get-NetFirewallAddressFilter { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject) process { } }
+                function global:Get-NetFirewallAddressFilter { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)][ciminstance]$AssociatedNetFirewallRule) process { } }
             }
 
             function Set-CaptiveMachine {
@@ -840,7 +840,7 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot '..\module-path.txt') -Value $
                 }
             }
             Mock Get-NetFirewallRule { [pscustomobject]@{ DisplayName = $DisplayName } }
-            Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ RemoteAddress = $script:AllowedByFirewall } }
+            Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ RemoteAddress = $script:AllowedByFirewall } } -RemoveParameterType AssociatedNetFirewallRule
         }
 
         Context 'WEDU lab' {

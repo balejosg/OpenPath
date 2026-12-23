@@ -428,10 +428,10 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl
         BeforeAll {
             # Stubs with every parameter the leaf passes: on Linux these cmdlets do not exist.
             if (-not (Get-Command -Name Get-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
-                function global:Get-Service { [CmdletBinding()] param([string]$Name, [string]$DisplayName) }
+                function global:Get-Service { [CmdletBinding()] param([string[]]$Name, [string[]]$DisplayName) }
             }
             if (-not (Get-Command -Name Stop-Service -CommandType Cmdlet -ErrorAction SilentlyContinue)) {
-                function global:Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$Force, [switch]$NoWait) }
+                function global:Stop-Service { [CmdletBinding()] param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
             }
             # Replaces the narrower stub another context may have left behind.
             $script:createdServiceCimStub = -not (Get-Command -Name Get-CimInstance -CommandType Cmdlet -ErrorAction SilentlyContinue)
@@ -455,16 +455,19 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl
             $script:killFails = $false
             $script:scExit = 0
 
+            # The real cmdlets declare Name as string[].
             Mock Get-Service {
-                if ($script:services.ContainsKey($Name)) {
-                    [pscustomobject]@{ Name = $Name; Status = $script:services[$Name].Status }
+                $serviceName = [string]$Name
+                if ($script:services.ContainsKey($serviceName)) {
+                    [pscustomobject]@{ Name = $serviceName; Status = $script:services[$serviceName].Status }
                 }
             }
             Mock Stop-Service {
-                $script:events.Add("stop:$Name nowait=$([bool]$NoWait)")
-                if ($script:services.ContainsKey($Name) -and -not $script:stopHangs) {
-                    $script:services[$Name].Status = 'Stopped'
-                    $script:live.Remove($script:services[$Name].ProcessId)
+                $serviceName = [string]$Name
+                $script:events.Add("stop:$serviceName nowait=$([bool]$NoWait)")
+                if ($script:services.ContainsKey($serviceName) -and -not $script:stopHangs) {
+                    $script:services[$serviceName].Status = 'Stopped'
+                    $script:live.Remove($script:services[$serviceName].ProcessId)
                 }
             }
             Mock Get-CimInstance {

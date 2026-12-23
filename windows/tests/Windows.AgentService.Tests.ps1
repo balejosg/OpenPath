@@ -3,13 +3,13 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 Describe "DNS engine layer" {
     BeforeAll {
         if (-not (Get-Command -Name Get-Service -ErrorAction SilentlyContinue)) {
-            function global:Get-Service { param($Name, $DisplayName) }
+            function global:Get-Service { param([string[]]$Name, [string[]]$DisplayName) }
         }
         if (-not (Get-Command -Name Start-Service -ErrorAction SilentlyContinue)) {
-            function global:Start-Service { param($Name) }
+            function global:Start-Service { param([string[]]$Name) }
         }
         if (-not (Get-Command -Name Stop-Service -ErrorAction SilentlyContinue)) {
-            function global:Stop-Service { param($Name, [switch]$Force, [switch]$NoWait) }
+            function global:Stop-Service { param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
         }
         if (-not (Get-Command -Name Set-Service -ErrorAction SilentlyContinue)) {
             function global:Set-Service { param($Name, $StartupType) }
