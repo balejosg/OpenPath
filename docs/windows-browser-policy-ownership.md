@@ -109,7 +109,10 @@ Values written:
     `C:\OpenPath\data\config.json`. By default F12 and the developer tools stay
     available. Turning the opt-in off (`false` or key absent) removes the value
     only when the ledger records that OpenPath wrote it, restoring any recorded
-    previous value, so an administrator's own value is kept. If `config.json` is
+    previous value, so an administrator's own value is kept. The exception: with
+    the opt-in on, a value set by hand only in `HKLM` (not in `Registry.pol`) is
+    overwritten with 1 and then removed, not restored, when the opt-in is turned
+    off. If `config.json` is
     absent or unreadable, or the key is not a JSON boolean, the value is left
     untouched and a WARN is logged. A reinstall regenerates `config.json`, so
     the key must be added again.
@@ -221,7 +224,8 @@ OpenPath's own entries are not mistaken for vendor entries afterwards.
   wrote it, and is otherwise kept. When the store did not remove the browser
   policies, the `Uninstall-OpenPath.ps1` fallback deletes only these named values
   from the registry, with the same ownership and ledger rules, and never the
-  `Mozilla\Firefox` key itself.
+  `Mozilla\Firefox` key itself. This fallback only deletes: it does not restore a
+  recorded original.
 - `Uninstall-OpenPath.ps1` deletes `HKLM\SOFTWARE\OpenPath\PolicyStore` after the
   browser policy removal, but only when every removal succeeded. After a failure or
   an externally managed value, the ledger is kept so a later install still

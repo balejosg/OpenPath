@@ -239,12 +239,14 @@ nested roots.
 | `OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS`                | `0`                                                            | `linux/lib/defaults.conf`                                                          | Set to `1` (no other value counts) to disable Firefox developer tools and `about:debugging`; see the note below                           |
 
 `OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS` can be set in `/etc/openpath/overrides.conf`.
-By default it is off and F12 and the developer tools stay available. With `1`, OpenPath
-writes `DisableDeveloperTools: true` into the Firefox `policies.json`. OpenPath manages
-that key: with any other value it is removed on every policy sync, and it is also removed
-when the managed extension is removed, so an administrator's hand-edited value is not
+By default it is off and F12 and the developer tools stay available. The Linux agent
+applies it only while syncing a managed extension: then `1` writes
+`DisableDeveloperTools: true` into the Firefox `policies.json`, and any other value
+removes the key. Without a managed extension, a sync neither writes nor removes it.
+OpenPath manages that key, which is also removed when the managed extension is removed, so an administrator's hand-edited value is not
 preserved on Linux. The Windows agent has no such variable; it uses the
-`firefoxDisableDeveloperTools` key in `config.json` and preserves an administrator's own
+`firefoxDisableDeveloperTools` key in `config.json`, applied with or without the
+extension, and preserves an administrator's own
 value (see [`windows-browser-policy-ownership.md`](windows-browser-policy-ownership.md)).
 
 ---
