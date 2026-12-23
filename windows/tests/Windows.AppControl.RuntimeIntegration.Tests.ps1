@@ -6,6 +6,16 @@ if (-not (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue
 if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
 if (-not (Get-Command Set-Service -ErrorAction SilentlyContinue)) { function global:Set-Service { param($Name, $StartupType, $ErrorAction) } }
 
+# Inbox AppX packages differ per machine (full client, LTSC, Server), and a test that
+# re-imports AppControl drops the module mocks, so hide the real inventory globally.
+BeforeAll {
+    function global:Get-AppxPackage { param($Name, [switch]$AllUsers) }
+}
+
+AfterAll {
+    Remove-Item Function:\Get-AppxPackage -ErrorAction SilentlyContinue
+}
+
 Describe 'AppControl public runtime integration' {
     BeforeAll {
         # Re-establish the public module and platform command shims after the

@@ -13,6 +13,16 @@ Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
 Import-Module "$modulePath\AppControl.psm1" -Force -Global -ErrorAction Stop
 Import-Module "$modulePath\AppControl.WindowsRuntime.psm1" -Force -Global -ErrorAction Stop
 
+# Inbox AppX packages differ per machine (full client, LTSC, Server), and a test that
+# re-imports AppControl drops the module mocks, so hide the real inventory globally.
+BeforeAll {
+    function global:Get-AppxPackage { param($Name, [switch]$AllUsers) }
+}
+
+AfterAll {
+    Remove-Item Function:\Get-AppxPackage -ErrorAction SilentlyContinue
+}
+
 function global:New-TestAppControlInstalledConfig {
     param(
         [Parameter(Mandatory = $true)][string]$Root,
