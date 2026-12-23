@@ -119,7 +119,8 @@ OpenPath update stage=dns-engine ms=<n> lock=released status=<status> engine=<en
   `dns_engine_switch_failed`. The same binary is tried again after 24 h. A switch
   that had already started logs `Returning to the <engine> DNS engine reason=<reason>`
   (WARN): a `dns-engine-gate-<check>` check, or `dns-engine-swap-failed`,
-  `-install-failed`, `-stop-failed`, `-start-failed`, `-integrity-refused` or
+  `-install-failed`, `-stop-failed`, `-port53-taken` (another program took UDP
+  port 53 when Acrylic stopped), `-start-failed`, `-integrity-refused` or
   `-switch-error`. Before anything is stopped: `dns-engine-rehearsal-failed`
   (see `openpathd health check failed: ...` in the log),
   `dns-engine-script-anchor-missing`, an `agent-service-*` reason when the staged

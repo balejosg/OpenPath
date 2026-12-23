@@ -1030,6 +1030,9 @@ function Start-OpenPathDnsEngineCandidate {
     if ([string](Get-OpenPathDnsEngineServiceObject -Engine openpathd).StartType -eq 'Disabled') {
         $null = Set-OpenPathDnsEngineStartType -Engine openpathd -StartupType Manual
     }
+    # Without the port openpathd exits, and Windows would restart it again and again.
+    $port = Get-OpenPathDnsListenerProxyState -Engine openpathd -ProcessName 'openpathd' -ServiceStatus 'Stopped'
+    if ($port.State -eq 'port-conflict' -and $port.ListenerProcessName -ne 'AcrylicService') { return 'dns-engine-port53-taken' }
     if (-not (Start-OpenPathDnsEngineProcess -Engine openpathd)) { return 'dns-engine-start-failed' }
     return ''
 }

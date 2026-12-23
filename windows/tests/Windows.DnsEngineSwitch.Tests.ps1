@@ -115,6 +115,10 @@ Describe "DNS engine switch" {
                 }
                 $global:machine.RunningBinary = $binary
             }
+            # The other program does not stay for ever.
+            elseif ($global:machine.PortTaker -and $global:machine.Port -eq $global:machine.PortTaker) {
+                $global:machine.Port = 'AcrylicService'
+            }
             elseif (-not $global:machine.Port) {
                 if ($global:machine.AcrylicBindsAtLook -gt 1) { $global:machine.PendingLooks = $global:machine.AcrylicBindsAtLook }
                 else { $global:machine.Port = 'AcrylicService' }
@@ -132,7 +136,9 @@ Describe "DNS engine switch" {
             }
             $service.Status = 'Stopped'
             $owner = if ($Name -eq 'OpenPathAgentSvc') { 'openpathd' } else { 'AcrylicService' }
-            if ($global:machine.Port -eq $owner) { $global:machine.Port = '' }
+            if ($global:machine.Port -eq $owner) {
+                $global:machine.Port = if ($Name -eq 'AcrylicDNSProxySvc') { $global:machine.PortTaker } else { '' }
+            }
         }
 
         function global:Stop-EngineTestProcess {
@@ -264,6 +270,7 @@ Describe "DNS engine switch" {
                 Cached         = @()
                 ClientCached   = @()
                 Tcp53Holder    = ''
+                PortTaker      = ''
                 AcrylicBindsAtLook = 0
                 PendingLooks   = 0
                 Firewall       = $true
@@ -872,6 +879,22 @@ Describe "DNS engine switch" {
             (Invoke-OpenPathDnsEngineEnsure).Status | Should -Be 'Switched' -Because ($global:machine.Logs -join "`n")
 
             $global:machine.RunningBinary | Should -Be $global:engineTestNew
+        }
+    }
+
+    Context "Another program that takes UDP port 53 when Acrylic stops" {
+        It "Returns to Acrylic without starting openpathd" {
+            $global:machine.PortTaker = 'dns-tool'
+
+            $result = Invoke-OpenPathDnsEngineEnsure
+
+            $result.Status | Should -Be 'Failed'
+            $result.ReasonCode | Should -Be 'dns-engine-port53-taken'
+            # Windows would restart it again and again, also after the undo.
+            $global:machine.Ops | Should -Not -Contain 'start:OpenPathAgentSvc'
+            Assert-EngineTestOn acrylic
+            @($global:machine.Reports) | Should -Be @('dns_engine_switch_failed')
+            (Invoke-OpenPathDnsEngineEnsure).ReasonCode | Should -Be 'dns-engine-recent-failure'
         }
     }
 
