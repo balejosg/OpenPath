@@ -99,6 +99,24 @@ Values written:
   the existing JSON. Vendor entries and the existing value type (REG_SZ or
   MULTI_SZ) are preserved. If the current value cannot be parsed, OpenPath fails
   closed and does not overwrite it.
+- Firefox hardening values under `Mozilla\Firefox`, written as `REG_DWORD` 1
+  through the policy store:
+  - `DisableSafeMode` and `BlockAboutConfig` are always set. The managed
+    extension sync (and so every watchdog cycle) applies them, whether or not a
+    signed extension or Firefox is present.
+  - `DisableDeveloperTools` is opt-in: it is written only when
+    `"firefoxDisableDeveloperTools": true` is set in
+    `C:\OpenPath\data\config.json`. By default F12 and the developer tools stay
+    available. Turning the opt-in off (`false` or key absent) removes the value
+    only when the ledger records that OpenPath wrote it, restoring any recorded
+    previous value, so an administrator's own value is kept. If `config.json` is
+    absent or unreadable, or the key is not a JSON boolean, the value is left
+    untouched and a WARN is logged. A reinstall regenerates `config.json`, so
+    the key must be added again.
+
+  A value owned by a domain GPO or MDM is not written or removed; OpenPath logs a
+  WARN and leaves it in place.
+
 - Chrome and Edge: the list policy `URLBlocklist` is synced as a list (see the
   ledger). OpenPath ships no Chrome/Edge extension; an `ExtensionInstallForcelist`
   entry that an older agent wrote for it (update URL
@@ -195,7 +213,15 @@ OpenPath's own entries are not mistaken for vendor entries afterwards.
 - Fail-open (`EndpointStateReconciler` calling
   `Remove-BrowserPolicy -PreserveFirefoxManagedExtension`) keeps the Firefox
   extension policy but removes the Chromium lists and scalars too, restoring
-  recorded originals.
+  recorded originals. The Firefox hardening values stay in place.
+- Uninstall, reinstall cleanup and install rollback remove `DisableSafeMode` and
+  `BlockAboutConfig` through the store (restoring a recorded original).
+  `DisableDeveloperTools` is the exception to the rule for scalars with no
+  recorded original: it is removed only when the ledger records that OpenPath
+  wrote it, and is otherwise kept. When the store did not remove the browser
+  policies, the `Uninstall-OpenPath.ps1` fallback deletes only these named values
+  from the registry, with the same ownership and ledger rules, and never the
+  `Mozilla\Firefox` key itself.
 - `Uninstall-OpenPath.ps1` deletes `HKLM\SOFTWARE\OpenPath\PolicyStore` after the
   browser policy removal, but only when every removal succeeded. After a failure or
   an externally managed value, the ledger is kept so a later install still

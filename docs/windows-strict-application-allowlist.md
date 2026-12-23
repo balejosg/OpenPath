@@ -21,6 +21,23 @@ allow-all recovery rules. The `%WINDIR%` and OpenPath roots are broad only
 because both are administrator-controlled runtime roots; restricted users must
 not receive write access to either root.
 
+`StrictApplicationAllowlist` also denies `cmd.exe` and `setx.exe` (both the
+`System32` and `SysWOW64` copies) to restricted students through explicit `Deny`
+rules. This mitigates `MOZ_SAFE_MODE_RESTART=1`, which a student could set from
+a console or with `setx` to restart Firefox in safe mode, without the managed
+extension. An installed strict policy that lacks these rules fails validation,
+so the watchdog applies the policy again. Limits:
+
+- `ManagedBrowserCompatibility` keeps `cmd.exe` and `setx.exe` allowed.
+- The deny is per path: another copy of `cmd.exe` elsewhere under `%WINDIR%` is
+  not covered.
+- `reg.exe` and the environment-variables dialog can still set
+  `HKCU\Environment`.
+- Student logon scripts or `.bat` files that need `cmd.exe` fail under the strict
+  profile.
+- The effect has been checked in code and tests only; it is not yet verified on
+  real Windows or under Windows PowerShell 5.1.
+
 Both profiles emit the same Everybody (`S-1-1-0`) protected `%WINDIR%\*`
 runtime base, with `%WINDIR%\Temp\*` excluded. The Window Manager (`DWM.EXE`,
 running as `DWM-1`) and the user-mode font driver (`FONTDRVHOST.EXE`, running as
