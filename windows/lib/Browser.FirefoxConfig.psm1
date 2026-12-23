@@ -7,10 +7,48 @@ Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
 
 $script:OpenPathFirefoxConfigMarker = '// OpenPath managed Firefox network hardening'
 
+# Used when browser-policy-spec.json has no firefox.restrictedDomains; keep identical to the spec list.
+$script:OpenPathFirefoxRestrictedDomainsFallback = @(
+    'accounts-static.cdn.mozilla.net',
+    'accounts.firefox.com',
+    'addons.cdn.mozilla.net',
+    'addons.mozilla.org',
+    'api.accounts.firefox.com',
+    'content.cdn.mozilla.net',
+    'discovery.addons.mozilla.org',
+    'install.mozilla.org',
+    'oauth.accounts.firefox.com',
+    'profile.accounts.firefox.com',
+    'support.mozilla.org',
+    'sync.services.mozilla.com'
+)
+
+function Get-OpenPathFirefoxRestrictedDomains {
+    # returns the hosts where Firefox disables extensions, from the browser policy spec or the built-in fallback
+    $domains = @()
+    try {
+        $spec = Get-OpenPathBrowserPolicySpec
+        if ($spec.PSObject.Properties['firefox'] -and $spec.firefox.PSObject.Properties['restrictedDomains']) {
+            $domains = @($spec.firefox.restrictedDomains | Where-Object { $_ })
+        }
+    }
+    catch {
+        Write-OpenPathLog "Browser policy spec unavailable; using built-in Firefox restricted domains: $_" -Level WARN
+    }
+
+    if ($domains.Count -eq 0) {
+        return $script:OpenPathFirefoxRestrictedDomainsFallback
+    }
+
+    return $domains
+}
+
 function New-OpenPathFirefoxNetworkAutoconfigContent {
     # returns an object with AutoconfigJs and MozillaCfg strings that lock Firefox DNS settings to native resolution
     [CmdletBinding()]
     param()
+
+    $restrictedDomains = @(Get-OpenPathFirefoxRestrictedDomains) -join ','
 
     return [PSCustomObject]@{
         AutoconfigJs = @"
@@ -30,6 +68,11 @@ lockPref("network.dnsCacheExpirationGracePeriod", 0);
 lockPref("network.dns.refresh_negative_addr_on_use", true);
 lockPref("network.dnsNegativeCacheExpiration", 0);
 lockPref("network.dnsNegativeCacheExpirationGracePeriod", 0);
+// Block user.js overrides that would stop the extension from running on a host or redirect name resolution.
+lockPref("extensions.webextensions.restrictedDomains", "$restrictedDomains");
+lockPref("network.dns.forceResolve", "");
+lockPref("network.dns.localDomains", "");
+lockPref("network.proxy.autoconfig_url", "");
 "@
     }
 }
@@ -45,8 +88,27 @@ function Get-OpenPathFirefoxInstallDirectories {
     ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
 }
 
+function Test-OpenPathFirefoxConfigFileCurrent {
+    # returns true when the file already holds exactly the bytes Write-OpenPathUtf8NoBomFile would write
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Value
+    )
+
+    if (-not (Test-Path $Path)) {
+        return $false
+    }
+
+    $expected = [System.Text.UTF8Encoding]::new($false).GetBytes($Value)
+    $actual = [System.IO.File]::ReadAllBytes((Resolve-Path $Path).ProviderPath)
+    return [System.Convert]::ToBase64String($actual) -ceq [System.Convert]::ToBase64String($expected)
+}
+
 function Sync-OpenPathFirefoxNetworkAutoconfig {
-    # writes autoconfig.js and mozilla.cfg into each Firefox install directory; skips files not already OpenPath-managed; returns true if at least one directory was updated
+    # writes autoconfig.js and mozilla.cfg into each Firefox install directory; skips files not already OpenPath-managed or already up to date; returns true if at least one directory was updated
     [CmdletBinding(SupportsShouldProcess)]
     param()
 
@@ -77,9 +139,16 @@ function Sync-OpenPathFirefoxNetworkAutoconfig {
                     }
                 }
                 if (-not $canWrite) { continue }
-                Write-OpenPathUtf8NoBomFile -Path $autoconfigPath -Value $content.AutoconfigJs
-                Write-OpenPathUtf8NoBomFile -Path $mozillaCfgPath -Value $content.MozillaCfg
-                $written++
+                $updated = $false
+                foreach ($target in @(
+                        @{ Path = $autoconfigPath; Value = $content.AutoconfigJs },
+                        @{ Path = $mozillaCfgPath; Value = $content.MozillaCfg }
+                    )) {
+                    if (Test-OpenPathFirefoxConfigFileCurrent -Path $target.Path -Value $target.Value) { continue }
+                    Write-OpenPathUtf8NoBomFile -Path $target.Path -Value $target.Value
+                    $updated = $true
+                }
+                if ($updated) { $written++ }
             }
         }
         catch {
