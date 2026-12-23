@@ -204,6 +204,15 @@ shape and commit `c6e8a98d` reported hosted Pester success without teardown
 cancellation: `25110580058`, `25110581352`, and `25110643484`. Hosted Windows was
 therefore promoted to a required signal in April 2026.
 
+`tests/e2e/ci/test-windows-virtualbox-bridge.ps1` runs the real `Network.psm1`
+against a real VirtualBox on GitHub-hosted `windows-2025`, because the Pester
+suites mock the adapter cmdlets and cannot notice a renamed bridge filter. The
+weekly `virtualbox-latest.yml` runs it against the latest stable VirtualBox,
+outside `CI Success`, and alerts on Telegram when a scheduled run fails; a manual
+run can choose `latest` or `pinned`. It does not use a self-hosted runner:
+installing VirtualBox would change a shared machine. No duration has been
+measured yet.
+
 Windows Student Policy keeps full target-platform evidence on the self-hosted
 runner, but only the SSE pass runs the full Selenium matrix. The fallback pass
 uses the `fallback-propagation` profile to prove the behavior that differs from

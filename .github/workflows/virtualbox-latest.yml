@@ -1,0 +1,75 @@
+# Warns when the latest VirtualBox renames what OpenPath looks for. Not a CI
+# Success input: a new upstream release must not block pushes. A manual run can
+# also try the pinned version.
+name: VirtualBox Latest
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'VirtualBox version to test'
+        type: choice
+        options:
+          - latest
+          - pinned
+        default: latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: virtualbox-latest
+  cancel-in-progress: false
+
+jobs:
+  latest-virtualbox:
+    name: Bridge filters against VirtualBox
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify bridge filters against VirtualBox
+        timeout-minutes: 20
+        shell: powershell
+        env:
+          # Empty on the schedule, which tests the latest.
+          VIRTUALBOX_CHOICE: ${{ inputs.version }}
+        run: |
+          if ($env:VIRTUALBOX_CHOICE -eq 'pinned') {
+            .\tests\e2e\ci\test-windows-virtualbox-bridge.ps1
+          }
+          else {
+            .\tests\e2e\ci\test-windows-virtualbox-bridge.ps1 -Latest
+          }
+
+      # Same Telegram chat as the load test report. Manual runs are watched.
+      - name: Alert on Telegram
+        if: failure() && github.event_name == 'schedule'
+        shell: pwsh
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if (-not $env:TELEGRAM_BOT_TOKEN -or -not $env:TELEGRAM_CHAT_ID) {
+            Write-Host '::error::Alert not sent: the Telegram secrets are missing'
+            exit 1
+          }
+          try {
+            Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot$($env:TELEGRAM_BOT_TOKEN)/sendMessage" -Body @{
+              chat_id = $env:TELEGRAM_CHAT_ID
+              text    = "OpenPath: the latest VirtualBox check failed. $env:RUN_URL"
+            } | Out-Null
+          }
+          catch {
+            # The error text can carry the request URL, which holds the bot token.
+            Write-Host '::error::Alert not sent: Telegram request failed'
+            exit 1
+          }
