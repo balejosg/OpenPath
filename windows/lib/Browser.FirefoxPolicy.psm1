@@ -2025,17 +2025,25 @@ function Remove-OpenPathFirefoxHardeningPolicy {
     .SYNOPSIS
     Removes the Firefox hardening machine policies through the policy store (uninstall and cleanup).
     .DESCRIPTION
-    Every value is attempted. Returns { FailureCodes } for the values that could not be removed; the
+    Every value is attempted. DisableDeveloperTools is opt-in, so it is removed only when the store
+    recorded that OpenPath wrote it; otherwise it may be the administrator's and is reported in Skipped.
+    Returns { FailureCodes; Skipped }, FailureCodes listing the values that could not be removed. The
     policy key itself and any other value in it are never touched.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param()
 
     $failureCodes = New-Object System.Collections.Generic.List[string]
+    $skipped = New-Object System.Collections.Generic.List[string]
     if ($PSCmdlet.ShouldProcess('Firefox', 'Remove hardening machine policies')) {
         $storeKey = Get-OpenPathFirefoxMachinePolicyStoreKey
         foreach ($valueName in @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')) {
             try {
+                if ($valueName -eq 'DisableDeveloperTools' -and
+                    -not (Get-OpenPathPolicyStoreOriginal -Key $storeKey -ValueName $valueName)) {
+                    $skipped.Add($valueName)
+                    continue
+                }
                 $result = Remove-OpenPathManagedPolicyValue -Key $storeKey -ValueName $valueName
                 if ($result -and $result.FailureCode) {
                     Write-OpenPathLog "Could not remove Firefox machine policy ${valueName}: $($result.FailureCode)" -Level WARN
@@ -2049,7 +2057,7 @@ function Remove-OpenPathFirefoxHardeningPolicy {
         }
     }
 
-    return [PSCustomObject]@{ FailureCodes = [string[]]$failureCodes.ToArray() }
+    return [PSCustomObject]@{ FailureCodes = [string[]]$failureCodes.ToArray(); Skipped = [string[]]$skipped.ToArray() }
 }
 
 function Sync-OpenPathFirefoxManagedExtensionPolicy {

@@ -677,6 +677,7 @@ Export-ModuleMember -Function @(
     'Get-OpenPathPolicyValueOwner',
     'Get-OpenPathPolicyStoreLastOwner',
     'Set-OpenPathPolicyStoreLastOwner',
+    'Get-OpenPathPolicyStoreOriginal',
     'Remove-OpenPathPolicyStoreLedger',
     'Sync-OpenPathFirefoxNetworkAutoconfig',
     'Set-ChromePolicy',

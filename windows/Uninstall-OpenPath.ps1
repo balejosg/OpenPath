@@ -887,7 +887,8 @@ function Remove-OpenPathUninstallPolicyStoreLedger {
 function Remove-OpenPathUninstallFirefoxHardeningValues {
     # Fallback for when the policy store did not remove the browser policies: deletes only the values
     # OpenPath writes under the Firefox policy key, never the key itself (administrators and other tools
-    # keep their own values there). A value owned by a domain GPO or MDM is left alone.
+    # keep their own values there). A value owned by a domain GPO or MDM is left alone, and so is an
+    # opt-in DisableDeveloperTools that the policy store ledger does not record as OpenPath's.
     $policyKey = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
     foreach ($valueName in @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')) {
         try { Get-ItemProperty -Path $policyKey -Name $valueName -ErrorAction Stop | Out-Null }
@@ -902,6 +903,19 @@ function Remove-OpenPathUninstallFirefoxHardeningValues {
             $script:OpenPathBrowserPolicyIssues++
             Write-Host "  WARNING: The Firefox $valueName policy is managed by a domain GPO or MDM; it was left in place." -ForegroundColor Yellow
             continue
+        }
+
+        if ($valueName -eq 'DisableDeveloperTools') {
+            $original = $null
+            if (Get-Command -Name Get-OpenPathPolicyStoreOriginal -ErrorAction SilentlyContinue) {
+                try { $original = Get-OpenPathPolicyStoreOriginal -Key 'Software\Policies\Mozilla\Firefox' -ValueName $valueName }
+                catch { $original = $null }
+            }
+            if (-not $original) {
+                $script:OpenPathBrowserPolicyIssues++
+                Write-Host "  WARNING: The Firefox $valueName policy was left in place: OpenPath cannot show that it wrote it." -ForegroundColor Yellow
+                continue
+            }
         }
 
         try {

@@ -1281,15 +1281,37 @@ Describe "Installer cleanup helper" {
             }
         }
 
-        It "Removes only the named OpenPath values and never the Firefox policy key" {
+        It "Removes an OpenPath-owned DisableDeveloperTools and never the Firefox policy key or neighbours" {
             $script:hardeningFallback | Should -Not -BeNullOrEmpty
             . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            function Get-OpenPathPolicyStoreOriginal { param([string]$Key, [string]$ValueName) [pscustomobject]@{ InPol = $false } }
 
             Remove-OpenPathUninstallFirefoxHardeningValues
 
             $script:removedValueNames | Should -Be @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')
             @($script:removedValuePaths | Where-Object { $_ -ne 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox' }).Count | Should -Be 0
             @($script:removedKeys).Count | Should -Be 0
+        }
+
+        It "Preserves a DisableDeveloperTools set by an administrator (no ledger original)" {
+            . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            function Get-OpenPathPolicyStoreOriginal { param([string]$Key, [string]$ValueName) $null }
+
+            Remove-OpenPathUninstallFirefoxHardeningValues
+
+            $script:removedValueNames | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            @($script:removedKeys).Count | Should -Be 0
+        }
+
+        It "Keeps DisableDeveloperTools and warns when the ledger cannot be queried" {
+            . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Get-OpenPathPolicyStoreOriginal' }
+            Mock Write-Host { }
+
+            Remove-OpenPathUninstallFirefoxHardeningValues
+
+            $script:removedValueNames | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*WARNING*DisableDeveloperTools*left in place*' }
         }
 
         It "Does nothing for values that are absent" {
@@ -1306,6 +1328,7 @@ Describe "Installer cleanup helper" {
             @{ Owner = 'Mdm' }
         ) {
             . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            function Get-OpenPathPolicyStoreOriginal { param([string]$Key, [string]$ValueName) [pscustomobject]@{ InPol = $false } }
             $script:externalOwner = $Owner
             function global:Get-OpenPathPolicyValueOwner {
                 param([string]$Key, [string]$ValueName)

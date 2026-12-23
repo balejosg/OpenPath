@@ -340,6 +340,13 @@ Describe "Browser Module - Chromium Policy" {
                 Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
                 $script:firefoxValueRemovals = @()
                 $script:firefoxValueRemoveResult = $null
+                # The ledger records an original only for values OpenPath wrote.
+                $script:developerToolsOriginal = [PSCustomObject]@{ InPol = $false }
+                Mock Get-OpenPathPolicyStoreOriginal {
+                    param([string]$Key, [string]$ValueName)
+                    if ($ValueName -eq 'DisableDeveloperTools') { return $script:developerToolsOriginal }
+                    return $null
+                } -ModuleName Browser.FirefoxPolicy
                 Mock Remove-OpenPathManagedPolicyValue {
                     param([string]$Key, [string]$ValueName)
                     $script:firefoxValueRemovals += [PSCustomObject]@{ Key = $Key; ValueName = $ValueName }
@@ -380,7 +387,17 @@ Describe "Browser Module - Chromium Policy" {
                 }
             }
 
-            It "Removes the three Firefox hardening values through the store" {
+            It "Preserves a DisableDeveloperTools set by an administrator (no ledger original)" {
+                $script:developerToolsOriginal = $null
+
+                $r = Remove-BrowserPolicy -PassThru
+
+                @($script:firefoxValueRemovals | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+                $r.Complete | Should -BeTrue
+                @($r.FailureCodes).Count | Should -Be 0
+            }
+
+            It "Removes the OpenPath-owned hardening values through the store and nothing else" {
                 Remove-BrowserPolicy
 
                 @($script:firefoxValueRemovals | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')
@@ -460,6 +477,10 @@ Describe "Browser Module - Chromium Policy" {
                 Mock Remove-OpenPathManagedPolicyValue { throw 'boom' } -ModuleName Browser
                 $r = Remove-BrowserPolicy -PassThru
                 $r.Complete | Should -BeFalse
+            }
+
+            It "Browser.psm1 re-exports the ledger ownership lookup used by the uninstaller" {
+                Get-Command -Name Get-OpenPathPolicyStoreOriginal -Module Browser -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
             }
 
             It "Browser.psm1 re-exports the ledger removal used by the uninstaller" {

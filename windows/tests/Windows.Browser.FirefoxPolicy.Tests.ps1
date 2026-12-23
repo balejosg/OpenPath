@@ -206,6 +206,51 @@ Describe "Browser Module - Firefox Policy" {
         }
     }
 
+    Context "Remove-OpenPathFirefoxHardeningPolicy" {
+        BeforeEach {
+            $script:firefoxKeyValues = @{ DisableSafeMode = 1; BlockAboutConfig = 1; DisableDeveloperTools = 1; DisableAppUpdate = 1 }
+            $script:developerToolsOriginal = $null
+            Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathPolicyStoreOriginal {
+                param([string]$Key, [string]$ValueName)
+                if ($ValueName -eq 'DisableDeveloperTools') { return $script:developerToolsOriginal }
+                return $null
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Remove-OpenPathManagedPolicyValue {
+                param([string]$Key, [string]$ValueName)
+                $script:firefoxKeyValues.Remove($ValueName)
+                [PSCustomObject]@{ Removed = $true; Restored = $false; FailureCode = '' }
+            } -ModuleName Browser.FirefoxPolicy
+        }
+
+        It "Preserves a DisableDeveloperTools set by an administrator (no ledger original)" {
+            $result = Remove-OpenPathFirefoxHardeningPolicy
+
+            @($script:firefoxKeyValues.Keys | Sort-Object) | Should -Be @('DisableAppUpdate', 'DisableDeveloperTools')
+            @($result.Skipped) | Should -Be @('DisableDeveloperTools')
+            @($result.FailureCodes).Count | Should -Be 0
+        }
+
+        It "Removes an OpenPath-owned DisableDeveloperTools (ledger original recorded)" {
+            $script:developerToolsOriginal = [PSCustomObject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+
+            $result = Remove-OpenPathFirefoxHardeningPolicy
+
+            @($script:firefoxKeyValues.Keys) | Should -Be @('DisableAppUpdate')
+            @($result.Skipped).Count | Should -Be 0
+            @($result.FailureCodes).Count | Should -Be 0
+        }
+
+        It "Keeps DisableDeveloperTools and reports a failure when ownership cannot be read" {
+            Mock Get-OpenPathPolicyStoreOriginal { throw 'ledger exploded' } -ModuleName Browser.FirefoxPolicy
+
+            $result = Remove-OpenPathFirefoxHardeningPolicy
+
+            $script:firefoxKeyValues.ContainsKey('DisableDeveloperTools') | Should -BeTrue
+            @($result.FailureCodes) | Should -Be @('exception')
+        }
+    }
+
     Context "Firefox Release executable discovery" {
         It "Resolves 64-bit Firefox Release from ProgramW6432 under a 32-bit PowerShell process" {
             $environmentNames = @(
