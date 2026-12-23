@@ -148,14 +148,31 @@ async fn bind_port_pair() -> (TcpListener, UdpSocket) {
 }
 
 async fn bind_server(slot: &Arc<ArcSwap<DnsPolicySnapshot>>) -> DnsServer {
-    for _ in 0..PORT_PAIR_ATTEMPTS {
-        match DnsServer::bind("127.0.0.1:0".parse().unwrap(), slot.clone()).await {
-            Ok(server) => return server,
-            Err(error) if error.kind() == ErrorKind::AddrInUse => continue,
-            Err(error) => panic!("DNS server bind failed: {error}"),
-        }
+    DnsServer::bind("127.0.0.1:0".parse().unwrap(), slot.clone())
+        .await
+        .unwrap()
+}
+
+/// The health check before an engine switch listens on a free port, next to every UDP
+/// socket of the machine.
+#[tokio::test]
+async fn a_free_port_is_found_when_its_udp_twin_is_taken() {
+    let mut taken = Vec::new();
+    for _ in 0..700 {
+        taken.push(std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
     }
-    panic!("no port free for both TCP and UDP after {PORT_PAIR_ATTEMPTS} attempts");
+    let slot = Arc::new(ArcSwap::from_pointee(DnsPolicySnapshot::from_config(
+        &base_config(&[], &[]),
+    )));
+    for _ in 0..300 {
+        let server = DnsServer::bind("127.0.0.1:0".parse().unwrap(), slot.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            server.udp_local_addr().unwrap(),
+            server.tcp_local_addr().unwrap()
+        );
+    }
 }
 
 async fn start_mock(behavior: MockBehavior) -> MockUpstream {

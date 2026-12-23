@@ -60,6 +60,9 @@ pub fn store_policy(
     flusher.flush()
 }
 
+/// The system picks a port that is free for TCP; its UDP twin may be taken or reserved.
+const FREE_PORT_ATTEMPTS: u32 = 50;
+
 pub struct DnsServer {
     udp: Arc<UdpSocket>,
     tcp: TcpListener,
@@ -77,15 +80,26 @@ impl DnsServer {
                 "DNS server must bind to 127.0.0.1",
             ));
         }
-        let tcp = TcpListener::bind(address).await?;
-        let tcp_addr = tcp.local_addr()?;
-        let udp_address = if address.port() == 0 {
-            SocketAddr::new(address.ip(), tcp_addr.port())
+        let mut attempts = if address.port() == 0 {
+            FREE_PORT_ATTEMPTS
         } else {
-            address
+            1
         };
-        let udp = Arc::new(UdpSocket::bind(udp_address).await?);
-        Ok(Self { udp, tcp, policy })
+        loop {
+            attempts -= 1;
+            let tcp = TcpListener::bind(address).await?;
+            match UdpSocket::bind(tcp.local_addr()?).await {
+                Ok(udp) => {
+                    return Ok(Self {
+                        udp: Arc::new(udp),
+                        tcp,
+                        policy,
+                    })
+                }
+                Err(error) if attempts == 0 => return Err(error),
+                Err(_) => {}
+            }
+        }
     }
 
     pub fn tcp_local_addr(&self) -> io::Result<SocketAddr> {
