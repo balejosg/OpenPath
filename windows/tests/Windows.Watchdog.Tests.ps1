@@ -208,15 +208,16 @@ Describe "Watchdog Script" {
             Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Sync-OpenPathFirefoxNetworkAutoconfig' }
         }
 
-        It "Two watchdog cycles bump GPO version once" {
+        It "Only the first of two watchdog cycles bumps the GPO version" {
             Invoke-OpenPathWatchdogFirefoxPolicySync
             $versionAfterFirst = Get-WdGptVersion
             $bytesAfterFirst = [System.IO.File]::ReadAllBytes($global:WdPaths.RegistryPol)
-            $versionAfterFirst | Should -Be 1
+            # One bump per managed value: ExtensionSettings, DisableSafeMode and BlockAboutConfig.
+            $versionAfterFirst | Should -Be 3
 
             Invoke-OpenPathWatchdogFirefoxPolicySync
 
-            Get-WdGptVersion | Should -Be 1
+            Get-WdGptVersion | Should -Be $versionAfterFirst
             ([System.IO.File]::ReadAllBytes($global:WdPaths.RegistryPol) -join ',') | Should -Be ($bytesAfterFirst -join ',')
         }
 

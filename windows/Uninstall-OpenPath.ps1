@@ -884,6 +884,38 @@ function Remove-OpenPathUninstallPolicyStoreLedger {
     return [bool](Remove-OpenPathPolicyStoreLedger)
 }
 
+function Remove-OpenPathUninstallFirefoxHardeningValues {
+    # Fallback for when the policy store did not remove the browser policies: deletes only the values
+    # OpenPath writes under the Firefox policy key, never the key itself (administrators and other tools
+    # keep their own values there). A value owned by a domain GPO or MDM is left alone.
+    $policyKey = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
+    foreach ($valueName in @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')) {
+        try { Get-ItemProperty -Path $policyKey -Name $valueName -ErrorAction Stop | Out-Null }
+        catch { continue }
+
+        $owner = ''
+        if (Get-Command -Name Get-OpenPathPolicyValueOwner -ErrorAction SilentlyContinue) {
+            try { $owner = [string](Get-OpenPathPolicyValueOwner -Key 'Software\Policies\Mozilla\Firefox' -ValueName $valueName).Owner }
+            catch { $owner = '' }
+        }
+        if ($owner -eq 'DomainGpo' -or $owner -eq 'Mdm') {
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: The Firefox $valueName policy is managed by a domain GPO or MDM; it was left in place." -ForegroundColor Yellow
+            continue
+        }
+
+        try {
+            Remove-ItemProperty -Path $policyKey -Name $valueName -Force -ErrorAction Stop
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: Removed the Firefox $valueName policy from the registry directly. The local GPO may re-apply it at the next Group Policy refresh." -ForegroundColor Yellow
+        }
+        catch {
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: Could not remove the Firefox $valueName policy: $_" -ForegroundColor Yellow
+        }
+    }
+}
+
 function Remove-OpenPathFirefoxManagedExtension {
     # With -EntryRemovedByStore the OpenPath entries in ExtensionSettings are removed through the
     # local GPO policy store (so they also leave Registry.pol, not only the registry). For any id the
@@ -1428,6 +1460,7 @@ Remove-Item (Join-Path $OpenPathRoot 'payload-manifest.json') -Force -ErrorActio
 # Chrome/Edge registry
 $regPaths = @(Get-OpenPathChromiumFallbackPolicyRegistryPaths)
 if (-not $browserPolicyRemovedViaStore) {
+    Remove-OpenPathUninstallFirefoxHardeningValues
     foreach ($path in $regPaths) {
         Remove-RegistryKeyIfPresent -RegistryPath $path
     }

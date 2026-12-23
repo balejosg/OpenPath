@@ -522,7 +522,7 @@ function Remove-BrowserPolicy {
     # removes OpenPath browser policies (chromium via the local GPO store, firefox policy files)
     # foreign entries in the same policy keys are left untouched
     # when preserve flag is set, keeps the firefox managed extension policy instead of deleting it
-    # with -PassThru returns { Complete; FailureCodes } for the chromium store removals (uninstall keeps
+    # with -PassThru returns { Complete; FailureCodes } for the chromium and firefox hardening store removals (uninstall keeps
     # the policy store ledger unless every removal succeeded)
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -561,6 +561,14 @@ function Remove-BrowserPolicy {
     }
     else {
         Browser.FirefoxPolicy\Remove-OpenPathFirefoxMachineExtensionPolicy | Out-Null
+        try {
+            $hardeningRemoval = Browser.FirefoxPolicy\Remove-OpenPathFirefoxHardeningPolicy
+            foreach ($failureCode in @($hardeningRemoval.FailureCodes)) { $failureCodes.Add([string]$failureCode) }
+        }
+        catch {
+            Write-OpenPathLog "Failed to remove Firefox hardening policies: $_" -Level WARN
+            $failureCodes.Add('exception')
+        }
     }
     Browser.FirefoxConfig\Remove-OpenPathFirefoxNetworkAutoconfig | Out-Null
 

@@ -1243,6 +1243,92 @@ Describe "Installer cleanup helper" {
         }
     }
 
+    Context "Standalone uninstall Firefox hardening fallback" {
+        BeforeAll {
+            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
+            $script:hardeningFallback = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallFirefoxHardeningValues' }, $true) | Select-Object -First 1
+        }
+
+        BeforeEach {
+            $script:firefoxKeyValues = @{
+                DisableSafeMode = 1
+                BlockAboutConfig = 1
+                DisableDeveloperTools = 1
+                DisableAppUpdate = 1
+                BlockAboutProfiles = 1
+            }
+            $script:removedValueNames = @()
+            $script:removedValuePaths = @()
+            $script:removedKeys = @()
+
+            function global:Get-ItemProperty {
+                [CmdletBinding()] param([string]$Path, [string]$Name)
+                if ($script:firefoxKeyValues.ContainsKey($Name)) { return [pscustomobject]@{ $Name = $script:firefoxKeyValues[$Name] } }
+                throw 'not found'
+            }
+            function global:Remove-ItemProperty {
+                [CmdletBinding()] param([string]$Path, [string]$Name, [switch]$Force)
+                $script:removedValueNames += $Name
+                $script:removedValuePaths += $Path
+            }
+            function global:Remove-Item { [CmdletBinding()] param([string]$Path, [string]$LiteralPath, [switch]$Recurse, [switch]$Force) $script:removedKeys += "$Path$LiteralPath" }
+        }
+
+        AfterEach {
+            foreach ($name in 'Get-ItemProperty', 'Remove-ItemProperty', 'Remove-Item') {
+                Microsoft.PowerShell.Management\Remove-Item "Function:\$name" -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Removes only the named OpenPath values and never the Firefox policy key" {
+            $script:hardeningFallback | Should -Not -BeNullOrEmpty
+            . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+
+            Remove-OpenPathUninstallFirefoxHardeningValues
+
+            $script:removedValueNames | Should -Be @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')
+            @($script:removedValuePaths | Where-Object { $_ -ne 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox' }).Count | Should -Be 0
+            @($script:removedKeys).Count | Should -Be 0
+        }
+
+        It "Does nothing for values that are absent" {
+            . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            $script:firefoxKeyValues = @{ DisableAppUpdate = 1 }
+
+            { Remove-OpenPathUninstallFirefoxHardeningValues } | Should -Not -Throw
+
+            @($script:removedValueNames).Count | Should -Be 0
+        }
+
+        It "Leaves a value owned by <Owner> in place" -ForEach @(
+            @{ Owner = 'DomainGpo' }
+            @{ Owner = 'Mdm' }
+        ) {
+            . ([scriptblock]::Create($script:hardeningFallback.Extent.Text))
+            $script:externalOwner = $Owner
+            function global:Get-OpenPathPolicyValueOwner {
+                param([string]$Key, [string]$ValueName)
+                $resolved = if ($ValueName -eq 'BlockAboutConfig') { $script:externalOwner } else { 'None' }
+                [pscustomobject]@{ Owner = $resolved; GpoName = 'School Policy' }
+            }
+
+            try {
+                Remove-OpenPathUninstallFirefoxHardeningValues
+
+                $script:removedValueNames | Should -Be @('DisableSafeMode', 'DisableDeveloperTools')
+            }
+            finally {
+                Microsoft.PowerShell.Management\Remove-Item Function:\Get-OpenPathPolicyValueOwner -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Runs only when the policy store did not remove the browser policies" {
+            $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $content | Should -Match '(?s)if \(-not \$browserPolicyRemovedViaStore\) \{\s*Remove-OpenPathUninstallFirefoxHardeningValues'
+        }
+    }
+
     Context "Browser policy cleanup through the local GPO store" {
         BeforeEach {
             $script:removedRegistryKeys = [System.Collections.Generic.List[string]]::new()

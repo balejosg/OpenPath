@@ -1880,6 +1880,178 @@ function Test-OpenPathFirefoxPolicyFileCurrent {
     return $true
 }
 
+function Get-OpenPathFirefoxDeveloperToolsIntent {
+    <#
+    .SYNOPSIS
+    Reads the firefoxDisableDeveloperTools opt-in: 'Disable', 'Allow' or 'Unknown'.
+    .DESCRIPTION
+    Uses the supplied config, otherwise config.json. 'Unknown' (unreadable config, or a value that is not
+    a JSON boolean) means the caller must leave the DisableDeveloperTools policy as it is.
+    #>
+    param(
+        [AllowNull()]
+        [object]$Config = $null
+    )
+
+    $resolvedConfig = $Config
+    $loadError = 'config.json is empty'
+    if (-not $resolvedConfig) {
+        try {
+            $resolvedConfig = Get-OpenPathConfig
+        }
+        catch {
+            $loadError = [string]$_
+        }
+    }
+    if (-not $resolvedConfig) {
+        Write-OpenPathLog "Firefox DisableDeveloperTools policy left untouched: config.json could not be read ($loadError)" -Level WARN
+        return 'Unknown'
+    }
+
+    $property = $resolvedConfig.PSObject.Properties['firefoxDisableDeveloperTools']
+    if (-not $property -or $null -eq $property.Value) {
+        return 'Allow'
+    }
+    if ($property.Value -isnot [bool]) {
+        Write-OpenPathLog 'Firefox DisableDeveloperTools policy left untouched: firefoxDisableDeveloperTools must be true or false' -Level WARN
+        return 'Unknown'
+    }
+    if ($property.Value) {
+        return 'Disable'
+    }
+    return 'Allow'
+}
+
+function Set-OpenPathFirefoxHardeningValue {
+    <#
+    .SYNOPSIS
+    Writes one Firefox machine policy as DWord 1 through the policy store; returns true when something changed.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ValueName
+    )
+
+    try {
+        $result = Set-OpenPathManagedPolicyValue `
+            -Key (Get-OpenPathFirefoxMachinePolicyStoreKey) `
+            -ValueName $ValueName `
+            -Type DWord `
+            -Value 1
+
+        if ($result.FailureCode -eq 'policy-externally-managed') {
+            Write-OpenPathLog "Firefox machine policy $ValueName is managed by $($result.Owner) ($($result.GpoName)); OpenPath cannot write it" -Level WARN
+            return $false
+        }
+        if ($result.FailureCode -eq 'gpt-ini-bump-failed') {
+            Write-OpenPathLog "Firefox machine policy $ValueName was written but the local GPO version bump failed; Group Policy may not re-apply it" -Level WARN
+            return $true
+        }
+        if (-not $result.Applied) {
+            Write-OpenPathLog "Failed to set Firefox machine policy ${ValueName}: $($result.FailureCode)" -Level WARN
+            return $false
+        }
+
+        $changed = [bool]$result.Changed -or [bool]$result.RegistryChanged
+        if ($changed) {
+            Write-OpenPathLog "Firefox machine policy $ValueName written"
+        }
+        return $changed
+    }
+    catch {
+        Write-OpenPathLog "Failed to set Firefox machine policy ${ValueName}: $_" -Level WARN
+        return $false
+    }
+}
+
+function Sync-OpenPathFirefoxHardeningPolicy {
+    <#
+    .SYNOPSIS
+    Applies the Firefox machine policies that keep the managed extension in force.
+    .DESCRIPTION
+    DisableSafeMode (safe mode turns add-ons off) and BlockAboutConfig are always set.
+    DisableDeveloperTools is opt-in (config firefoxDisableDeveloperTools); when the opt-in is off, only a
+    value that OpenPath wrote itself is removed. Returns true when a policy was written or removed, so an
+    unchanged cycle returns false. A value owned by a domain GPO or MDM is logged and skipped.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [AllowNull()]
+        [object]$Config = $null
+    )
+
+    if (-not $PSCmdlet.ShouldProcess('Firefox', 'Configure hardening machine policies')) {
+        return $false
+    }
+
+    $changed = $false
+    foreach ($valueName in @('DisableSafeMode', 'BlockAboutConfig')) {
+        if (Set-OpenPathFirefoxHardeningValue -ValueName $valueName) {
+            $changed = $true
+        }
+    }
+
+    $intent = Get-OpenPathFirefoxDeveloperToolsIntent -Config $Config
+    if ($intent -eq 'Disable') {
+        if (Set-OpenPathFirefoxHardeningValue -ValueName 'DisableDeveloperTools') {
+            $changed = $true
+        }
+    }
+    elseif ($intent -eq 'Allow') {
+        try {
+            $storeKey = Get-OpenPathFirefoxMachinePolicyStoreKey
+            # The store records an original only for values OpenPath wrote; anything else is not ours.
+            if (Get-OpenPathPolicyStoreOriginal -Key $storeKey -ValueName 'DisableDeveloperTools') {
+                $removal = Remove-OpenPathManagedPolicyValue -Key $storeKey -ValueName 'DisableDeveloperTools'
+                if ($removal.FailureCode) {
+                    Write-OpenPathLog "Failed to remove Firefox machine policy DisableDeveloperTools: $($removal.FailureCode)" -Level WARN
+                }
+                else {
+                    Write-OpenPathLog 'Firefox machine policy DisableDeveloperTools removed'
+                    $changed = $true
+                }
+            }
+        }
+        catch {
+            Write-OpenPathLog "Failed to remove Firefox machine policy DisableDeveloperTools: $_" -Level WARN
+        }
+    }
+
+    return $changed
+}
+
+function Remove-OpenPathFirefoxHardeningPolicy {
+    <#
+    .SYNOPSIS
+    Removes the Firefox hardening machine policies through the policy store (uninstall and cleanup).
+    .DESCRIPTION
+    Every value is attempted. Returns { FailureCodes } for the values that could not be removed; the
+    policy key itself and any other value in it are never touched.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    $failureCodes = New-Object System.Collections.Generic.List[string]
+    if ($PSCmdlet.ShouldProcess('Firefox', 'Remove hardening machine policies')) {
+        $storeKey = Get-OpenPathFirefoxMachinePolicyStoreKey
+        foreach ($valueName in @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')) {
+            try {
+                $result = Remove-OpenPathManagedPolicyValue -Key $storeKey -ValueName $valueName
+                if ($result -and $result.FailureCode) {
+                    Write-OpenPathLog "Could not remove Firefox machine policy ${valueName}: $($result.FailureCode)" -Level WARN
+                    $failureCodes.Add([string]$result.FailureCode)
+                }
+            }
+            catch {
+                Write-OpenPathLog "Failed to remove Firefox machine policy ${valueName}: $_" -Level WARN
+                $failureCodes.Add('exception')
+            }
+        }
+    }
+
+    return [PSCustomObject]@{ FailureCodes = [string[]]$failureCodes.ToArray() }
+}
+
 function Sync-OpenPathFirefoxManagedExtensionPolicy {
     <#
     .SYNOPSIS
@@ -1888,9 +2060,11 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
     Iterates over known Firefox installation directories. When a managed extension policy is resolved,
     writes the force-install entry to each valid Firefox distribution directory and to the machine registry.
     When no policy is resolved, removes stale policy files and logs a warning.
+    The hardening machine policies (Sync-OpenPathFirefoxHardeningPolicy) are applied in the same call.
     Returns $true when the policy is in place. With -PassThru returns an object with Applied and
     Changed; Changed is true only when a policy file or registry value was actually written or removed,
     so a periodic caller can tell a repair from an unchanged cycle. Unchanged targets are not rewritten.
+    Applied describes the managed extension only, not the hardening policies.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -1933,6 +2107,11 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
         if (Remove-OpenPathFirefoxMachineExtensionPolicy) {
             $outcome.Changed = $true
         }
+    }
+
+    # Independent of the extension: applied even when no signed extension or Firefox is present.
+    if (Sync-OpenPathFirefoxHardeningPolicy -Config $Config) {
+        $outcome.Changed = $true
     }
 
     foreach ($firefoxPath in $firefoxPaths) {
@@ -2006,5 +2185,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathFirefoxMachineExtensionPolicy',
     'Test-OpenPathFirefoxManagedExtensionReady',
     'Remove-OpenPathFirefoxMachineExtensionPolicy',
-    'Sync-OpenPathFirefoxManagedExtensionPolicy'
+    'Sync-OpenPathFirefoxManagedExtensionPolicy',
+    'Sync-OpenPathFirefoxHardeningPolicy',
+    'Remove-OpenPathFirefoxHardeningPolicy'
 )

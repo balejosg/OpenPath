@@ -297,9 +297,12 @@ Describe "Browser Module - Chromium Policy" {
             Mock Get-OpenPathPolicyValueOwner { [PSCustomObject]@{ Owner = 'None'; GpoName = ''; Evidence = @() } } -ModuleName Browser
             Mock Sync-OpenPathFirefoxManagedExtensionPolicy { return $true } -ModuleName Browser
             Mock Remove-OpenPathFirefoxMachineExtensionPolicy { throw 'Firefox managed extension policy should be preserved' } -ModuleName Browser.FirefoxPolicy
+            Mock Remove-OpenPathManagedPolicyValue { throw 'Firefox hardening policies should be preserved' } -ModuleName Browser.FirefoxPolicy
             Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
 
             { Remove-BrowserPolicy -PreserveFirefoxManagedExtension } | Should -Not -Throw
+
+            Should -Invoke Remove-OpenPathManagedPolicyValue -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
 
             Should -Invoke Remove-OpenPathFirefoxMachineExtensionPolicy -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
             Should -Invoke Sync-OpenPathFirefoxManagedExtensionPolicy -ModuleName Browser -Times 1 -Exactly
@@ -335,6 +338,14 @@ Describe "Browser Module - Chromium Policy" {
                 } -ModuleName Browser
                 Mock Remove-OpenPathFirefoxMachineExtensionPolicy { $true } -ModuleName Browser.FirefoxPolicy
                 Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
+                $script:firefoxValueRemovals = @()
+                $script:firefoxValueRemoveResult = $null
+                Mock Remove-OpenPathManagedPolicyValue {
+                    param([string]$Key, [string]$ValueName)
+                    $script:firefoxValueRemovals += [PSCustomObject]@{ Key = $Key; ValueName = $ValueName }
+                    if ($script:firefoxValueRemoveResult) { return (& $script:firefoxValueRemoveResult $ValueName) }
+                    return [PSCustomObject]@{ Removed = $true; FailureCode = '' }
+                } -ModuleName Browser.FirefoxPolicy
                 Mock Remove-OpenPathManagedPolicyList {
                     param([string]$Key)
                     $script:listRemovals += $Key
@@ -367,6 +378,37 @@ Describe "Browser Module - Chromium Policy" {
                     $names = @($script:valueRemovals | Where-Object { $_.Key -eq $key } | ForEach-Object { $_.ValueName })
                     $names | Should -Be @('DefaultSearchProviderEnabled', 'DefaultSearchProviderName', 'DefaultSearchProviderSearchURL', 'DnsOverHttpsMode')
                 }
+            }
+
+            It "Removes the three Firefox hardening values through the store" {
+                Remove-BrowserPolicy
+
+                @($script:firefoxValueRemovals | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools')
+                @($script:firefoxValueRemovals | Where-Object { $_.Key -ne 'Software\Policies\Mozilla\Firefox' }).Count | Should -Be 0
+                @($script:removedPaths | Where-Object { $_ -like '*Policies\Mozilla*' }).Count | Should -Be 0
+            }
+
+            It "-PassThru includes a Firefox hardening failure code and still tries the other values" {
+                $script:firefoxValueRemoveResult = {
+                    param($ValueName)
+                    if ($ValueName -eq 'DisableSafeMode') { return [PSCustomObject]@{ Removed = $false; FailureCode = 'policy-externally-managed' } }
+                    return [PSCustomObject]@{ Removed = $true; FailureCode = '' }
+                }
+
+                $r = Remove-BrowserPolicy -PassThru
+
+                $r.Complete | Should -BeFalse
+                @($r.FailureCodes) | Should -Be @('policy-externally-managed')
+                @($script:firefoxValueRemovals).Count | Should -Be 3
+            }
+
+            It "-PassThru reports incomplete when a Firefox hardening removal throws" {
+                $script:firefoxValueRemoveResult = { throw 'boom' }
+
+                $r = Remove-BrowserPolicy -PassThru
+
+                $r.Complete | Should -BeFalse
+                @($r.FailureCodes) | Should -Be @('exception', 'exception', 'exception')
             }
 
             It "Clears registry-only legacy numbered values left by pre-store versions" {

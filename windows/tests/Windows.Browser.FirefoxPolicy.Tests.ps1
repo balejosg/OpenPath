@@ -26,6 +26,184 @@ Describe "Browser Module - Firefox Policy" {
         Mock Get-OpenPathPolicyValueOwner {
             [PSCustomObject]@{ Owner = 'None'; GpoName = $null; Evidence = @() }
         } -ModuleName Browser.FirefoxPolicy
+        Mock Get-OpenPathPolicyStoreOriginal { $null } -ModuleName Browser.FirefoxPolicy
+    }
+
+    Context "Firefox hardening machine policies" {
+        BeforeEach {
+            $script:hardeningSets = @()
+            $script:hardeningRemovals = @()
+            $script:hardeningLogs = @()
+            $script:ownedDeveloperTools = $null
+            $script:blockedValueName = ''
+            $script:blockedOwner = ''
+            $script:throwingValueName = ''
+            $script:writeChanged = $true
+            $script:registryMirrorChanged = $false
+            $script:extensionContract = Get-ContractFixtureJson -FileName 'browser-firefox-managed-extension.json'
+
+            Mock Test-Path { $false } -ModuleName Browser.FirefoxPolicy
+            Mock Write-OpenPathLog {
+                param([string]$Message, [string]$Level)
+                $script:hardeningLogs += [PSCustomObject]@{ Message = $Message; Level = $Level }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathConfig { throw 'config.json must not be read in this test' } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathPolicyStoreOriginal {
+                param([string]$Key, [string]$ValueName)
+                if ($ValueName -eq 'DisableDeveloperTools') { return $script:ownedDeveloperTools }
+                return $null
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Set-OpenPathManagedPolicyValue {
+                param([string]$Key, [string]$ValueName, [string]$Type, [object]$Value)
+                $script:hardeningSets += [PSCustomObject]@{ Key = $Key; ValueName = $ValueName; Type = $Type; Value = $Value }
+                if ($ValueName -eq $script:throwingValueName) { throw 'store exploded' }
+                if ($ValueName -eq $script:blockedValueName) {
+                    return [PSCustomObject]@{ Applied = $false; Changed = $false; RegistryChanged = $false; Owner = $script:blockedOwner; GpoName = 'School Policy'; FailureCode = 'policy-externally-managed' }
+                }
+                [PSCustomObject]@{ Applied = $true; Changed = $script:writeChanged; RegistryChanged = $script:registryMirrorChanged; Owner = 'LocalGpo'; GpoName = $null; FailureCode = '' }
+            } -ModuleName Browser.FirefoxPolicy
+            Mock Remove-OpenPathManagedPolicyValue {
+                param([string]$Key, [string]$ValueName)
+                $script:hardeningRemovals += [PSCustomObject]@{ Key = $Key; ValueName = $ValueName }
+                [PSCustomObject]@{ Removed = $true; Restored = $false; FailureCode = '' }
+            } -ModuleName Browser.FirefoxPolicy
+
+            $script:newExtensionConfig = {
+                param([hashtable]$Extra = @{})
+                $values = @{
+                    firefoxExtensionId = $script:extensionContract.extensionId
+                    firefoxExtensionInstallUrl = $script:extensionContract.configuredInstallUrl
+                }
+                foreach ($name in $Extra.Keys) { $values[$name] = $Extra[$name] }
+                [PSCustomObject]$values
+            }
+            $script:hardeningWrites = { @($script:hardeningSets | Where-Object { $_.ValueName -ne 'ExtensionSettings' }) }
+        }
+
+        It "Writes DisableSafeMode and BlockAboutConfig as DWord 1 and leaves developer tools alone by default" {
+            Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig) | Out-Null
+
+            $writes = & $script:hardeningWrites
+            @($writes | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            foreach ($write in $writes) {
+                $write.Key | Should -Be 'Software\Policies\Mozilla\Firefox'
+                $write.Type | Should -Be 'DWord'
+                $write.Value | Should -Be 1
+            }
+            @($script:hardeningRemovals | Where-Object { $_.ValueName -ne 'ExtensionSettings' }).Count | Should -Be 0
+        }
+
+        It "Writes the hardening values when no signed extension is configured" {
+            Sync-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{}) | Out-Null
+
+            @((& $script:hardeningWrites) | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+        }
+
+        It "Writes DisableDeveloperTools when the config opts in" {
+            Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig @{ firefoxDisableDeveloperTools = $true }) | Out-Null
+
+            $write = @($script:hardeningSets | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' })
+            $write.Count | Should -Be 1
+            $write[0].Type | Should -Be 'DWord'
+            $write[0].Value | Should -Be 1
+        }
+
+        It "Removes the OpenPath-owned DisableDeveloperTools when the opt-in is <Label>" -ForEach @(
+            @{ Label = 'false'; Extra = @{ firefoxDisableDeveloperTools = $false } }
+            @{ Label = 'absent'; Extra = @{} }
+        ) {
+            $script:ownedDeveloperTools = [PSCustomObject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+
+            $outcome = Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig $Extra) -PassThru
+
+            $removals = @($script:hardeningRemovals | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' })
+            $removals.Count | Should -Be 1
+            $removals[0].Key | Should -Be 'Software\Policies\Mozilla\Firefox'
+            @($script:hardeningSets | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+            $outcome.Changed | Should -BeTrue
+        }
+
+        It "Leaves a DisableDeveloperTools value OpenPath did not write" {
+            Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig @{ firefoxDisableDeveloperTools = $false }) | Out-Null
+
+            @($script:hardeningRemovals | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+        }
+
+        It "Reads the opt-in from config.json when no Config is passed" {
+            $script:diskConfig = & $script:newExtensionConfig @{ firefoxDisableDeveloperTools = $true }
+            Mock Get-OpenPathConfig { $script:diskConfig } -ModuleName Browser.FirefoxPolicy
+
+            Sync-OpenPathFirefoxManagedExtensionPolicy | Out-Null
+
+            @($script:hardeningSets | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 1
+        }
+
+        It "Leaves DisableDeveloperTools untouched and warns when config.json is <Label>" -ForEach @(
+            @{ Label = 'unreadable'; Loader = { throw 'Configuration file not found' } }
+            @{ Label = 'empty'; Loader = { $null } }
+        ) {
+            $script:ownedDeveloperTools = [PSCustomObject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+            Mock Get-OpenPathConfig $Loader -ModuleName Browser.FirefoxPolicy
+
+            Sync-OpenPathFirefoxManagedExtensionPolicy | Out-Null
+
+            @($script:hardeningSets | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+            @($script:hardeningRemovals | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+            @((& $script:hardeningWrites) | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            @($script:hardeningLogs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like '*DisableDeveloperTools*untouched*' }).Count | Should -Be 1
+        }
+
+        It "Leaves DisableDeveloperTools untouched and warns when the opt-in is not a JSON boolean" {
+            $script:ownedDeveloperTools = [PSCustomObject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+
+            Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig @{ firefoxDisableDeveloperTools = 'false' }) | Out-Null
+
+            @($script:hardeningSets | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+            @($script:hardeningRemovals | Where-Object { $_.ValueName -eq 'DisableDeveloperTools' }).Count | Should -Be 0
+            @($script:hardeningLogs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like '*firefoxDisableDeveloperTools*' }).Count | Should -Be 1
+        }
+
+        It "Warns about a value owned by <Owner> and still writes the others" -ForEach @(
+            @{ Owner = 'DomainGpo' }
+            @{ Owner = 'Mdm' }
+        ) {
+            $script:blockedValueName = 'DisableSafeMode'
+            $script:blockedOwner = $Owner
+
+            $outcome = Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig) -PassThru
+
+            @((& $script:hardeningWrites) | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            @($script:hardeningLogs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like "*DisableSafeMode*managed by $Owner*" }).Count | Should -Be 1
+            $outcome.Changed | Should -BeTrue
+        }
+
+        It "A failing hardening write does not stop the others" {
+            $script:throwingValueName = 'DisableSafeMode'
+
+            { Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig) } | Should -Not -Throw
+
+            @((& $script:hardeningWrites) | ForEach-Object { $_.ValueName }) | Should -Be @('DisableSafeMode', 'BlockAboutConfig')
+            @($script:hardeningLogs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like '*DisableSafeMode*store exploded*' }).Count | Should -Be 1
+        }
+
+        It "Reports Changed false on a cycle where the store wrote nothing" {
+            $script:writeChanged = $false
+
+            $outcome = Sync-OpenPathFirefoxManagedExtensionPolicy -Config (& $script:newExtensionConfig) -PassThru
+
+            @(& $script:hardeningWrites).Count | Should -Be 2
+            $outcome.Changed | Should -BeFalse
+            @($script:hardeningLogs | Where-Object { $_.Message -like '*DisableSafeMode*' -or $_.Message -like '*BlockAboutConfig*' }).Count | Should -Be 0
+        }
+
+        It "Reports Changed true when only the registry mirror of a hardening value was repaired" {
+            $script:writeChanged = $false
+            $script:registryMirrorChanged = $true
+
+            $outcome = Sync-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{}) -PassThru
+
+            $outcome.Changed | Should -BeTrue
+        }
     }
 
     Context "Firefox Release executable discovery" {
@@ -2308,5 +2486,74 @@ Describe "Browser Module - Firefox Policy" {
             $content | Should -Match 'firefox_extension_missing_in_profile'
             $content | Should -Match 'Write-OpenPathLog .*Firefox profile extension warning'
         }
+    }
+}
+
+Describe "Browser Module - Firefox hardening policy through the policy store" {
+    BeforeAll {
+        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $modulePath "PolicyStore.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $modulePath "Browser.FirefoxPolicy.psm1") -Force -Global -ErrorAction Stop
+        $script:StoreRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-ff-hardening-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:StoreRoot -Force | Out-Null
+    }
+
+    AfterAll {
+        Remove-Variable -Name FfHardeningPaths -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:StoreRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    BeforeEach {
+        $case = Join-Path $script:StoreRoot ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $case 'Machine') -Force | Out-Null
+        $global:FfHardeningPaths = [PSCustomObject]@{
+            RegistryPol = Join-Path (Join-Path $case 'Machine') 'Registry.pol'
+            GptIni = Join-Path $case 'gpt.ini'
+            Ledger = Join-Path $case 'policy-store-ledger.json'
+            LegacyLedger = Join-Path $case 'legacy-policy-store-ledger.json'
+        }
+
+        Mock Get-OpenPathLocalGpoPaths { [PSCustomObject]@{ RegistryPol = $global:FfHardeningPaths.RegistryPol; GptIni = $global:FfHardeningPaths.GptIni } } -ModuleName PolicyStore
+        Mock Read-OpenPathPolicyStoreLedgerText {
+            if ([System.IO.File]::Exists($global:FfHardeningPaths.Ledger)) { return [System.IO.File]::ReadAllText($global:FfHardeningPaths.Ledger) }
+            return $null
+        } -ModuleName PolicyStore
+        Mock Write-OpenPathPolicyStoreLedgerText { param([string]$Text) [System.IO.File]::WriteAllText($global:FfHardeningPaths.Ledger, $Text) } -ModuleName PolicyStore
+        Mock Get-OpenPathPolicyStoreLegacyLedgerPath { $global:FfHardeningPaths.LegacyLedger } -ModuleName PolicyStore
+        Mock Get-OpenPathPolicyValueOwner { [PSCustomObject]@{ Owner = 'None'; GpoName = ''; Evidence = @() } } -ModuleName PolicyStore
+        Mock Set-OpenPathPolicyRegistryValue { $false } -ModuleName PolicyStore
+        Mock Remove-OpenPathPolicyRegistryValue { $false } -ModuleName PolicyStore
+        Mock Get-OpenPathPolicyRegistryProperties { @() } -ModuleName PolicyStore
+        Mock Write-OpenPathLog { } -ModuleName PolicyStore
+        Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+    }
+
+    It "Leaves Registry.pol and gpt.ini byte-identical on a second cycle" {
+        $config = [PSCustomObject]@{ firefoxDisableDeveloperTools = $true }
+
+        Sync-OpenPathFirefoxHardeningPolicy -Config $config | Should -BeTrue
+        $policyBytes = [System.IO.File]::ReadAllBytes($global:FfHardeningPaths.RegistryPol)
+        $gptText = [System.IO.File]::ReadAllText($global:FfHardeningPaths.GptIni)
+        foreach ($name in 'DisableSafeMode', 'BlockAboutConfig', 'DisableDeveloperTools') {
+            $stored = Get-OpenPathManagedPolicyValue -Key 'Software\Policies\Mozilla\Firefox' -ValueName $name
+            $stored.Type | Should -Be 'DWord'
+            $stored.Value | Should -Be 1
+        }
+
+        Sync-OpenPathFirefoxHardeningPolicy -Config $config | Should -BeFalse
+
+        ([System.IO.File]::ReadAllBytes($global:FfHardeningPaths.RegistryPol) -join ',') | Should -Be ($policyBytes -join ',')
+        [System.IO.File]::ReadAllText($global:FfHardeningPaths.GptIni) | Should -BeExactly $gptText
+    }
+
+    It "Opting out removes only the DisableDeveloperTools value, then stays unchanged" {
+        Sync-OpenPathFirefoxHardeningPolicy -Config ([PSCustomObject]@{ firefoxDisableDeveloperTools = $true }) | Out-Null
+
+        Sync-OpenPathFirefoxHardeningPolicy -Config ([PSCustomObject]@{}) | Should -BeTrue
+
+        (Get-OpenPathManagedPolicyValue -Key 'Software\Policies\Mozilla\Firefox' -ValueName 'DisableDeveloperTools').Source | Should -Be 'None'
+        (Get-OpenPathManagedPolicyValue -Key 'Software\Policies\Mozilla\Firefox' -ValueName 'DisableSafeMode').Value | Should -Be 1
+        Sync-OpenPathFirefoxHardeningPolicy -Config ([PSCustomObject]@{}) | Should -BeFalse
     }
 }
