@@ -101,6 +101,7 @@ mutate_firefox_policies() {
 
     # browser-json.py mutate-firefox-policies
     OPENPATH_BLOCKED_PATHS="$(printf '%s\n' "${BLOCKED_PATHS[@]}")" \
+    OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS="${FIREFOX_DISABLE_DEVELOPER_TOOLS:-${OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS:-0}}" \
     run_browser_json_helper \
         mutate-firefox-policies \
         --policies-file "$FIREFOX_POLICIES" \

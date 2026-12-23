@@ -185,6 +185,17 @@ detect_firefox_dir() {
     return 1
 }
 
+# Hosts where Firefox disables extensions, comma-joined as the pref expects.
+# Used when python3 or browser-policy-spec.json is unavailable; keep identical
+# to firefox.restrictedDomains in the spec.
+OPENPATH_FIREFOX_RESTRICTED_DOMAINS_FALLBACK="accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,install.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com"
+
+get_firefox_restricted_domains() {
+    local domains=""
+    domains="$(run_browser_json_helper read-firefox-restricted-domains 2>/dev/null)" || domains=""
+    printf '%s\n' "${domains:-$OPENPATH_FIREFOX_RESTRICTED_DOMAINS_FALLBACK}"
+}
+
 generate_firefox_autoconfig() {
     local firefox_dir
     firefox_dir=$(detect_firefox_dir)
@@ -221,6 +232,16 @@ lockPref("network.dnsCacheExpirationGracePeriod", 0);
 lockPref("network.dns.refresh_negative_addr_on_use", true);
 lockPref("network.dnsNegativeCacheExpiration", 0);
 lockPref("network.dnsNegativeCacheExpirationGracePeriod", 0);
+EOF
+
+    local restricted_domains
+    restricted_domains="$(get_firefox_restricted_domains)"
+    cat >> "$firefox_dir/mozilla.cfg" << EOF
+// Block user.js overrides that would stop the extension from running on a host or redirect name resolution.
+lockPref("extensions.webextensions.restrictedDomains", "$restricted_domains");
+lockPref("network.dns.forceResolve", "");
+lockPref("network.dns.localDomains", "");
+lockPref("network.proxy.autoconfig_url", "");
 EOF
 
     log "✓ Firefox autoconfig generated"

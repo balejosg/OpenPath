@@ -7,6 +7,22 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+# Used when browser-policy-spec.json has no firefox.restrictedDomains; keep identical to the spec list.
+FIREFOX_RESTRICTED_DOMAINS_FALLBACK = (
+    "accounts-static.cdn.mozilla.net",
+    "accounts.firefox.com",
+    "addons.cdn.mozilla.net",
+    "addons.mozilla.org",
+    "api.accounts.firefox.com",
+    "content.cdn.mozilla.net",
+    "discovery.addons.mozilla.org",
+    "install.mozilla.org",
+    "oauth.accounts.firefox.com",
+    "profile.accounts.firefox.com",
+    "support.mozilla.org",
+    "sync.services.mozilla.com",
+)
+
 
 def load_json_file(path: Path, default: dict, warn_prefix: str | None = None) -> dict:
     if path.exists():
@@ -198,6 +214,21 @@ def cmd_resolve_firefox_release_policy(args: argparse.Namespace) -> int:
     return 3
 
 
+def firefox_restricted_domains(spec: dict) -> str:
+    """Return the hosts where Firefox disables extensions, comma-joined as the pref expects."""
+    firefox_spec = spec.get("firefox") if isinstance(spec, dict) else None
+    domains = firefox_spec.get("restrictedDomains") if isinstance(firefox_spec, dict) else None
+    if not isinstance(domains, list):
+        domains = []
+    domains = [str(domain) for domain in domains if domain]
+    return ",".join(domains or FIREFOX_RESTRICTED_DOMAINS_FALLBACK)
+
+
+def cmd_read_firefox_restricted_domains(args: argparse.Namespace) -> int:
+    print(firefox_restricted_domains(load_browser_policy_spec()))
+    return 0
+
+
 def apply_firefox_hardening(policy_root: dict, ext_id: str) -> None:
     """Emit the spec-declared Firefox enterprise hardening into policy_root.
 
@@ -225,6 +256,13 @@ def apply_firefox_hardening(policy_root: dict, ext_id: str) -> None:
     policy_root["DisableSafeMode"] = True
     policy_root["BlockAboutConfig"] = True
 
+    # Opt-in only: developer tools (F12) stay available by default. Opting in
+    # also closes about:debugging.
+    if os.environ.get("OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS", "").strip() == "1":
+        policy_root["DisableDeveloperTools"] = True
+    else:
+        policy_root.pop("DisableDeveloperTools", None)
+
     # Block every add-on except the managed extension. A specific id entry
     # overrides the "*" catch-all, so the managed extension stays installable.
     extension_settings = policy_root.setdefault("ExtensionSettings", {})
@@ -247,6 +285,12 @@ def apply_firefox_hardening(policy_root: dict, ext_id: str) -> None:
             "network.dns.refresh_negative_addr_on_use": True,
             "network.dnsNegativeCacheExpiration": 0,
             "network.dnsNegativeCacheExpirationGracePeriod": 0,
+            # Block user.js overrides that would stop the extension from running
+            # on a host or redirect name resolution.
+            "extensions.webextensions.restrictedDomains": firefox_restricted_domains(spec),
+            "network.dns.forceResolve": "",
+            "network.dns.localDomains": "",
+            "network.proxy.autoconfig_url": "",
         }
         for pref_name, pref_value in locked_prefs.items():
             preferences[pref_name] = {"Value": pref_value, "Status": "locked"}
@@ -352,7 +396,13 @@ def cmd_mutate_firefox_policies(args: argparse.Namespace) -> int:
         # blocks every add-on with no managed extension to allow.
         if isinstance(extension_settings, dict):
             extension_settings.pop("*", None)
-        for hardening_key in ("DNSOverHTTPS", "DisableSafeMode", "BlockAboutConfig", "Preferences"):
+        for hardening_key in (
+            "DNSOverHTTPS",
+            "DisableSafeMode",
+            "BlockAboutConfig",
+            "DisableDeveloperTools",
+            "Preferences",
+        ):
             policy_root.pop(hardening_key, None)
         if not extension_settings:
             policy_root.pop("ExtensionSettings", None)
@@ -457,6 +507,9 @@ def build_parser() -> argparse.ArgumentParser:
     release_policy = subparsers.add_parser("resolve-firefox-release-policy")
     release_policy.add_argument("--release-dir", required=True)
     release_policy.set_defaults(func=cmd_resolve_firefox_release_policy)
+
+    restricted_domains = subparsers.add_parser("read-firefox-restricted-domains")
+    restricted_domains.set_defaults(func=cmd_read_firefox_restricted_domains)
 
     mutate_firefox = subparsers.add_parser("mutate-firefox-policies")
     mutate_firefox.add_argument("--policies-file", required=True)

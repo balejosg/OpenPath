@@ -111,6 +111,74 @@ PYEOF
     grep -q 'lockPref("network.dnsNegativeCacheExpirationGracePeriod", 0)' "$TEST_TMP_DIR/usr/lib/firefox-esr/mozilla.cfg"
 }
 
+# Generates mozilla.cfg in a fake Firefox dir and prints, in file order, the
+# lockPref lines that block the user.js bypasses.
+generate_autoconfig_bypass_prefs() {
+    mkdir -p "$TEST_TMP_DIR/usr/lib/firefox-esr"
+    touch "$TEST_TMP_DIR/usr/lib/firefox-esr/firefox"
+    detect_firefox_dir() { echo "$TEST_TMP_DIR/usr/lib/firefox-esr"; }
+
+    generate_firefox_autoconfig >/dev/null || return 1
+    grep -E '^lockPref\("(extensions\.webextensions\.restrictedDomains|network\.dns\.forceResolve|network\.dns\.localDomains|network\.proxy\.autoconfig_url)",' \
+        "$TEST_TMP_DIR/usr/lib/firefox-esr/mozilla.cfg"
+}
+
+# The four lockPref lines for a comma-joined restrictedDomains value.
+expected_bypass_prefs() {
+    printf 'lockPref("extensions.webextensions.restrictedDomains", "%s");\n' "$1"
+    printf 'lockPref("network.dns.forceResolve", "");\n'
+    printf 'lockPref("network.dns.localDomains", "");\n'
+    printf 'lockPref("network.proxy.autoconfig_url", "");\n'
+}
+
+canonical_restricted_domains() {
+    python3 - "$PROJECT_DIR/runtime/browser-policy-spec.json" <<'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    print(",".join(json.load(fh)["firefox"]["restrictedDomains"]))
+PYEOF
+}
+
+@test "generate_firefox_autoconfig locks the prefs user.js could use to bypass filtering" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    run generate_autoconfig_bypass_prefs
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(expected_bypass_prefs "$(canonical_restricted_domains)")" ]
+}
+
+@test "generate_firefox_autoconfig takes restrictedDomains from the browser policy spec" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    printf '%s\n' '{"firefox": {"restrictedDomains": ["b.example.test", "a.example.test"]}}' \
+        > "$TEST_TMP_DIR/spec.json"
+    export OPENPATH_BROWSER_POLICY_SPEC="$TEST_TMP_DIR/spec.json"
+
+    run generate_autoconfig_bypass_prefs
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(expected_bypass_prefs "b.example.test,a.example.test")" ]
+}
+
+@test "generate_firefox_autoconfig falls back to the canonical restrictedDomains without a spec" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    export OPENPATH_BROWSER_POLICY_SPEC="$TEST_TMP_DIR/missing-spec.json"
+
+    run generate_autoconfig_bypass_prefs
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(expected_bypass_prefs "$(canonical_restricted_domains)")" ]
+}
+
+@test "generate_firefox_autoconfig falls back to the canonical restrictedDomains without python" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    run_browser_json_helper() { return 127; }
+
+    run generate_autoconfig_bypass_prefs
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(expected_bypass_prefs "$(canonical_restricted_domains)")" ]
+}
+
 @test "generate_firefox_autoconfig handles absence of Firefox" {
     source "$PROJECT_DIR/linux/lib/browser.sh"
 

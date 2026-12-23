@@ -396,3 +396,127 @@ assert "install.mozilla.org" in domains, domains
 assert domains == expected, domains
 PYEOF
 }
+
+# Comma-joined restrictedDomains from the repository spec (the pref format).
+canonical_restricted_domains() {
+    python3 - "$PROJECT_DIR/runtime/browser-policy-spec.json" <<'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    print(",".join(json.load(fh)["firefox"]["restrictedDomains"]))
+PYEOF
+}
+
+assert_locked_preference() {
+    python3 - "$FIREFOX_POLICIES" "$1" "$2" <<'PYEOF'
+import json
+import sys
+
+policies_path, name, expected = sys.argv[1:4]
+with open(policies_path, "r", encoding="utf-8") as fh:
+    prefs = json.load(fh)["policies"]["Preferences"]
+assert prefs.get(name) == {"Value": expected, "Status": "locked"}, (name, prefs.get(name))
+PYEOF
+}
+
+developer_tools_policy() {
+    python3 - "$FIREFOX_POLICIES" <<'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    policy_root = json.load(fh)["policies"]
+print(json.dumps(policy_root.get("DisableDeveloperTools", "absent")))
+PYEOF
+}
+
+@test "add_extension_to_policies locks the Preferences user.js could use to bypass filtering" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+
+    assert_locked_preference "extensions.webextensions.restrictedDomains" "$(canonical_restricted_domains)"
+    assert_locked_preference "network.dns.forceResolve" ""
+    assert_locked_preference "network.dns.localDomains" ""
+    assert_locked_preference "network.proxy.autoconfig_url" ""
+}
+
+@test "add_extension_to_policies takes restrictedDomains from the browser policy spec" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    printf '%s\n' '{"firefox": {"restrictedDomains": ["b.example.test", "a.example.test"]}}' \
+        > "$TEST_TMP_DIR/spec.json"
+    export OPENPATH_BROWSER_POLICY_SPEC="$TEST_TMP_DIR/spec.json"
+
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+
+    assert_locked_preference "extensions.webextensions.restrictedDomains" "b.example.test,a.example.test"
+}
+
+@test "add_extension_to_policies falls back to the canonical restrictedDomains when the spec has none" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    write_browser_policy_spec_fixture "$TEST_TMP_DIR/spec.json"
+    export OPENPATH_BROWSER_POLICY_SPEC="$TEST_TMP_DIR/spec.json"
+
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+
+    assert_locked_preference "extensions.webextensions.restrictedDomains" "$(canonical_restricted_domains)"
+}
+
+@test "add_extension_to_policies leaves Firefox developer tools available by default" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    unset OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS FIREFOX_DISABLE_DEVELOPER_TOOLS
+
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+
+    [ "$(developer_tools_policy)" = '"absent"' ]
+}
+
+@test "add_extension_to_policies disables developer tools only while opted in" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    unset FIREFOX_DISABLE_DEVELOPER_TOOLS
+
+    export OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS=1
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+    [ "$(developer_tools_policy)" = "true" ]
+
+    export OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS=0
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+    [ "$(developer_tools_policy)" = '"absent"' ]
+}
+
+@test "defaults.conf carries an unexported developer tools opt-in into policies.json" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    unset OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS FIREFOX_DISABLE_DEVELOPER_TOOLS
+
+    # overrides.conf is sourced, not exported, so these are plain shell variables.
+    OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS=1
+    source "$PROJECT_DIR/linux/lib/defaults.conf"
+    [ "$FIREFOX_DISABLE_DEVELOPER_TOOLS" = "1" ]
+
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+    [ "$(developer_tools_policy)" = "true" ]
+}
+
+@test "remove_firefox_extension removes the developer tools policy" {
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+    unset FIREFOX_DISABLE_DEVELOPER_TOOLS
+
+    export OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS=1
+    run add_extension_to_policies "openpath-block-monitor@openpath" "$TEST_TMP_DIR/ext"
+    [ "$status" -eq 0 ]
+    [ "$(developer_tools_policy)" = "true" ]
+
+    run remove_firefox_extension
+    [ "$status" -eq 0 ]
+    [ "$(developer_tools_policy)" = '"absent"' ]
+}
