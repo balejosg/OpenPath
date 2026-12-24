@@ -129,9 +129,12 @@ main() {
 
     save_checkpoint "pre-update"
     generate_dnsmasq_config
+    # DNS and the firewall still apply without browser request setup: a PC that
+    # has to close must not stay open. The cycle reports the failure at the end.
+    local update_status=0
     if ! sync_runtime_browser_integrations; then
         log_warn "Browser request setup is incomplete; skipping runtime browser integration"
-        return 1
+        update_status=1
     fi
 
     local new_policies_hash
@@ -173,7 +176,7 @@ main() {
         else
             log "ERROR: Failed to restart dnsmasq"
             cleanup_system
-            return
+            return "$update_status"
         fi
     else
         # Effective dnsmasq config is unchanged, so any overlay entries rendered
@@ -198,6 +201,7 @@ main() {
         "$ACTIVATION_CONTEXT"
 
     log "=== Update completed ==="
+    return "$update_status"
 }
 
 main "$@"

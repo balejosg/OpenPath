@@ -179,6 +179,13 @@ resolve_whitelist_download_plan() {
         return 0
     fi
 
+    # An ordinary failure never restricts a remote-disabled PC, however old the
+    # cache is; only a confirmed token rejection closes it (ADR 0011).
+    if check_emergency_disable; then
+        printf 'WHITELIST_DOWNLOAD_PLAN=keep_disabled\n'
+        return 0
+    fi
+
     if [ "$max_age_hours" -le 0 ] 2>/dev/null; then
         printf 'WHITELIST_DOWNLOAD_PLAN=reuse_cached\n'
         return 0
@@ -214,6 +221,10 @@ apply_whitelist_download_plan() {
             log "⚠ No whitelist available - fail-open mode"
             cleanup_system
             return 1
+            ;;
+        keep_disabled)
+            log "⚠ Download failed - keeping the remote-disabled state"
+            return 0
             ;;
         reuse_cached)
             log "⚠ Download failed - using existing whitelist"

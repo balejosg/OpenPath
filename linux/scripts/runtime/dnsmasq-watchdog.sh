@@ -416,8 +416,8 @@ EOF
     [ "$status" = "HEALTHY" ] || [ "$recovered_cycle" = true ]
 }
 
-# Whole hours since the whitelist cache was last written (empty when unknown),
-# so the server can flag a stale/never-applied whitelist.
+# Whole hours since the whitelist cache was last written or confirmed current by
+# the server (empty when unknown), so it can flag a stale/never-applied list.
 compute_whitelist_age_hours() {
     local wl="${WHITELIST_FILE:-/var/lib/openpath/whitelist.txt}"
     [ -f "$wl" ] || { echo ""; return 0; }

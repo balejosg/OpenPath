@@ -120,6 +120,8 @@ download_whitelist() {
 
         if [ "$status" = "304" ]; then
             rm -f "$temp_file" "$headers_file"
+            # The server confirmed the cached list, so its age starts again.
+            touch -c "$WHITELIST_FILE" 2>/dev/null || true
             log "✓ Whitelist unchanged (ETag match)"
             return 0
         fi

@@ -992,7 +992,7 @@ EOF
 
     cat > "$state_dir/run.sh" <<'EOF'
 #!/bin/bash
-# usage: run.sh <project_dir> <state_dir> <cached: disabled|filtered> <step>...
+# usage: run.sh <project_dir> <state_dir> <cached: disabled|filtered|missing> <step>...
 # A step is <mode> or <mode>@<seconds after the previous step> (default 300).
 set -uo pipefail
 
@@ -1032,8 +1032,12 @@ printf '%s\n' "http://api.control.example.org:3000" > "$ETC_CONFIG_DIR/api-url.c
 if [ "$cached" = disabled ]; then
     printf '#DESACTIVADO\n' > "$WHITELIST_FILE"
     : > "$SYSTEM_DISABLED_FLAG"
-else
+elif [ "$cached" = filtered ]; then
     printf '## WHITELIST\ncached.example.org\n' > "$WHITELIST_FILE"
+fi
+# Ages the cached list without waiting: the fail-safe decision reads its mtime.
+if [ -n "${FAKE_CACHE_AGE_HOURS:-}" ]; then
+    touch -d "@$(($(command date +%s) - FAKE_CACHE_AGE_HOURS * 3600))" "$WHITELIST_FILE"
 fi
 printf '"old-etag"\n' > "${WHITELIST_FILE}.etag"
 : > "$DNSMASQ_CONF"
@@ -1049,8 +1053,8 @@ parse_whitelist_sections() { :; }
 check_firewall_status() { echo "inactive"; }
 save_checkpoint() { :; }
 generate_dnsmasq_config() { :; }
-require_openpath_request_setup_complete() { :; }
-generate_chromium_policies() { :; }
+require_openpath_request_setup_complete() { [ "${FAKE_SETUP_INCOMPLETE:-}" != 1 ]; }
+generate_chromium_policies() { echo "browser-policies-written"; }
 sync_firefox_managed_extension_policy() { :; }
 get_policies_hash() { echo "policies-hash"; }
 restart_dnsmasq() { return 0; }
@@ -1089,12 +1093,13 @@ for step in "$@"; do
     step_number=$((step_number + 1))
     printf '%s\n' "$mode" > "$state_dir/mode"
     main
+    status=$?
     state=open
     head -n 1 "$WHITELIST_FILE" | grep -q DESACTIVADO || state=filtering
     flag=absent
     [ -f "$SYSTEM_DISABLED_FLAG" ] && flag=present
-    printf 'step=%s mode=%s state=%s flag=%s activations=%s\n' \
-        "$step_number" "$mode" "$state" "$flag" "$activate_calls"
+    printf 'step=%s mode=%s state=%s flag=%s activations=%s status=%s\n' \
+        "$step_number" "$mode" "$state" "$flag" "$activate_calls" "$status"
 done
 EOF
     chmod +x "$state_dir/run.sh"
@@ -1213,6 +1218,63 @@ run_token_rejection_cycles() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"step=5 mode=rejected state=open"* ]]
     [[ "$output" == *"step=6 mode=rejected state=filtering"* ]]
+}
+
+################################################################################
+# Update cycle: DNS and firewall, the remote-disabled state and cache freshness
+################################################################################
+
+@test "openpath update applies DNS and firewall when browser request setup is incomplete" {
+    FAKE_SETUP_INCOMPLETE=1 run_token_rejection_cycles filtered valid
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Browser request setup is incomplete"* ]]
+    [[ "$output" != *"browser-policies-written"* ]]
+    [[ "$output" == *"step=1 mode=valid state=filtering flag=absent activations=1 status=1"* ]]
+}
+
+@test "rejected token closes a PC whose browser request setup is incomplete" {
+    FAKE_SETUP_INCOMPLETE=1 run_token_rejection_cycles disabled \
+        rejected rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=6 mode=rejected state=filtering flag=absent activations=1 status=1"* ]]
+}
+
+@test "ordinary download failure keeps a long remote-disabled PC open" {
+    FAKE_CACHE_AGE_HOURS=25 run_token_rejection_cycles disabled unavailable unavailable
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Whitelist expired"* ]]
+    [[ "$output" == *"step=2 mode=unavailable state=open flag=present activations=0 status=0"* ]]
+    ! grep -q 'FAIL-SAFE' "$state_dir/openpath.conf"
+}
+
+@test "ordinary download failure still enters fail-safe on an expired filtered list" {
+    FAKE_CACHE_AGE_HOURS=25 run_token_rejection_cycles filtered unavailable
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Whitelist expired"* ]]
+    grep -q 'FAIL-SAFE' "$state_dir/openpath.conf"
+}
+
+@test "a 304 answer counts as a fresh list for the next download failure" {
+    FAKE_CACHE_AGE_HOURS=25 run_token_rejection_cycles filtered not-modified unavailable
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Whitelist expired"* ]]
+    ! grep -q 'FAIL-SAFE' "$state_dir/openpath.conf"
+    [ "$(cat "$state_dir/whitelist.txt")" = "$(printf '## WHITELIST\ncached.example.org')" ]
+}
+
+@test "a 304 answer without a cached list does not create an empty one" {
+    run_token_rejection_cycles missing not-modified
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$TEST_TMP_DIR/token-rejection/whitelist.txt" ]
 }
 
 @test "reset_cached_whitelist_state forgets the rejected token count" {
