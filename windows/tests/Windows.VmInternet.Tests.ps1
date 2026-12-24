@@ -17,14 +17,21 @@ Describe "Virtual machine Internet: decision and reconciler" {
         # One cmdlet per kind of condition that a firewall rule can have.
         $script:filterCmdlets = @('Application', 'Port', 'Address', 'Security', 'Interface', 'InterfaceType', 'Service' |
                 ForEach-Object { "Get-NetFirewall$($_)Filter" })
-        # Same type as on Windows, where these cmdlets refuse anything that is not a real rule.
-        foreach ($name in $script:filterCmdlets) { $stubs[$name] = { [CmdletBinding()] param([Microsoft.Management.Infrastructure.CimInstance]$AssociatedNetFirewallRule) } }
         foreach ($name in $stubs.Keys) {
             if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
                 Set-Item -Path "Function:\global:$name" -Value $stubs[$name]
                 $script:createdCmdStubs += $name
             }
         }
+
+        # On Windows the filter cmdlets are CDXML functions with a DynamicParam block. Pester runs
+        # that block with the original [CimInstance] parameter, which -RemoveParameterType does not
+        # change, so a fake rule passed by name cannot bind. Mock plain functions of the module.
+        & (Get-Module Network) {
+            foreach ($name in $args[0]) {
+                Set-Item -Path "Function:\script:$name" -Value { [CmdletBinding()] param($AssociatedNetFirewallRule) }
+            }
+        } $script:filterCmdlets
 
         $script:guidA = 'aaaaaaaa-1111-2222-3333-444444444444'
         $script:guidB = 'bbbbbbbb-1111-2222-3333-444444444444'
@@ -168,7 +175,7 @@ Describe "Virtual machine Internet: decision and reconciler" {
             } -ModuleName Network
             # The real cmdlets return one object per kind of condition; the fake rule has them all.
             foreach ($filter in $script:filterCmdlets) {
-                Mock $filter { $AssociatedNetFirewallRule } -ModuleName Network -RemoveParameterType AssociatedNetFirewallRule
+                Mock $filter { $AssociatedNetFirewallRule } -ModuleName Network
             }
             Mock Get-OpenPathVmUsbDriverStartValue {
                 if ($script:pc.Drivers.ContainsKey($Name)) { $script:pc.Drivers[$Name].Start } else { $null }
@@ -216,7 +223,10 @@ Describe "Virtual machine Internet: decision and reconciler" {
 
         function Sync-FakePc {
             param($Config = (New-VmConfig), [bool]$ProtectionActive = $true, [DateTime]$Now = $script:now)
-            Sync-OpenPathVmInternetState -Config $Config -ProtectionActive $ProtectionActive -Now $Now
+            $result = Sync-OpenPathVmInternetState -Config $Config -ProtectionActive $ProtectionActive -Now $Now
+            # The reconciler catches errors: without this a failing test does not say why.
+            if ($result.Posture -eq 'failed') { Write-Host "Virtual machine sync failed: $($result.Reason)" }
+            return $result
         }
 
         function Get-FakeRuleNames { @($script:pc.Rules | ForEach-Object { $_.DisplayName } | Sort-Object) }
@@ -228,6 +238,8 @@ Describe "Virtual machine Internet: decision and reconciler" {
     }
 
     AfterAll {
+        # A fresh module drops the filter functions added in BeforeAll.
+        Import-Module (Join-Path $script:libPath "Network.psm1") -Force -Global
         foreach ($cmd in @($script:createdCmdStubs)) {
             # Without the scope prefix: "Function:\global:x" removes nothing and does not fail.
             Remove-Item -Path "Function:\$cmd" -ErrorAction SilentlyContinue

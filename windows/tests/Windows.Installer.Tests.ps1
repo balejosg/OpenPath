@@ -1,6 +1,22 @@
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Installer" {
+    BeforeAll {
+        # Rollback looks for AppControl.psm1 next to the installer and, when it finds it,
+        # runs it against the real machine. Tests load the cleanup code from a copy that
+        # has no owner module unless they stage a fake one.
+        function script:Copy-OpenPathInstallerCleanupPackage {
+            param([Parameter(Mandatory = $true)][string]$Destination)
+
+            foreach ($folder in @('install', 'internal')) {
+                $target = Join-Path $Destination 'lib' $folder
+                New-Item -ItemType Directory -Path $target -Force | Out-Null
+                Copy-Item -Path (Join-Path $PSScriptRoot '..' 'lib' $folder '*.ps1') -Destination $target -Force
+            }
+            return (Join-Path $Destination 'lib' 'install' 'Installer.Cleanup.ps1')
+        }
+    }
+
     Context "Phase pipeline" {
         BeforeAll {
             . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1")
@@ -281,7 +297,8 @@ Describe "Installer" {
         }
 
         It "reports manual recovery when rollback lacks the AppControl owner module" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Copy-OpenPathInstallerCleanupPackage -Destination (Join-Path $TestDrive 'package-without-owner-module'))
+            Get-Module -Name AppControl -All | Remove-Module -Force
 
             $root = Join-Path $TestDrive "rollback-lifecycle-test"
             $dataDir = Join-Path $root "data"
@@ -748,11 +765,15 @@ Describe "Installer" {
         BeforeAll {
             . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1")
             . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            $script:cleanupPackageRoot = Join-Path $TestDrive 'lifecycle-package'
+            . (Copy-OpenPathInstallerCleanupPackage -Destination $script:cleanupPackageRoot)
             . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+            $script:stagedOwnerModulePath = Join-Path $script:cleanupPackageRoot 'lib' 'AppControl.psm1'
         }
 
         BeforeEach {
+            # An owner module loaded by an earlier test would answer the residual MDM check.
+            Get-Module -Name AppControl -All | Remove-Module -Force
             $script:mockTasks = [System.Collections.Generic.List[string]]::new()
             $script:mockGroupPresent = $false
             $script:mockAppLockerRules = [System.Collections.Generic.List[string]]::new()
@@ -807,9 +828,23 @@ Describe "Installer" {
             $env:OPENPATH_TEST_ENVIRONMENT = $null
             $env:OPENPATH_TEST_FAIL_PHASE = $null
             $env:OPENPATH_TEST_FAIL_AFTER_PHASE = $null
+            Get-Module -Name AppControl -All | Remove-Module -Force
+            Remove-Item -LiteralPath $script:stagedOwnerModulePath -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name OpenPathTestAppLockerRules -Scope Global -ErrorAction SilentlyContinue
         }
 
         It "rolls back completely when failure is injected at firefox-managed-extension-ready after app-control" {
+            # The owner module next to the installer does the AppLocker removal.
+            $global:OpenPathTestAppLockerRules = $script:mockAppLockerRules
+            Set-Content -LiteralPath $script:stagedOwnerModulePath -Encoding utf8 -Value @'
+function Test-OpenPathAppControlMdmPolicyPresent { param($OpenPathRoot) return $false }
+function Remove-OpenPathNonAdminAppControl {
+    [CmdletBinding(SupportsShouldProcess)]
+    param($OpenPathRoot)
+    $global:OpenPathTestAppLockerRules.Clear()
+    return $true
+}
+'@
             $root = Join-Path $TestDrive "inject-fail-firefox"
             $dataDir = Join-Path $root "data"
             New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
@@ -864,21 +899,22 @@ Describe "Installer" {
             $caughtError.Exception.Message | Should -Match 'Injected test failure at phase: firefox-managed-extension-ready'
 
             # Rollback verification
-            $script:OpenPathInstallRollbackResult.Attempted | Should -BeTrue
-            $script:OpenPathInstallRollbackResult.Success | Should -BeFalse
-            $script:OpenPathInstallRollbackResult.VerifiedNonOperational | Should -BeFalse
-            $script:OpenPathInstallRollbackResult.Errors.Count | Should -BeGreaterThan 0
+            @($rollback).Count | Should -Be 1
+            $rollback.Attempted | Should -BeTrue
+            $script:OpenPathInstallRollbackResult.Success | Should -BeTrue
+            $script:OpenPathInstallRollbackResult.VerifiedNonOperational | Should -BeTrue
+            $script:OpenPathInstallRollbackResult.Errors.Count | Should -Be 0
             Test-Path -LiteralPath $configPath | Should -BeFalse
             $script:mockTasks.Count | Should -Be 0
             $script:mockGroupPresent | Should -BeFalse
-            $script:mockAppLockerRules.Count | Should -Be 1
+            $script:mockAppLockerRules.Count | Should -Be 0
 
             # Status file verification
             Test-Path -LiteralPath "$statusPath.json" | Should -BeTrue
             $statusJson = Get-Content -LiteralPath "$statusPath.json" -Raw | ConvertFrom-Json
             $statusJson.Phase | Should -Be 'firefox-managed-extension-ready'
             $statusJson.RollbackAttempted | Should -BeTrue
-            $statusJson.RollbackResult.VerifiedNonOperational | Should -BeFalse
+            $statusJson.RollbackResult.VerifiedNonOperational | Should -BeTrue
         }
 
         It "rolls back cleanly without errors when failure is injected before app-control (scheduled-tasks)" {
@@ -926,6 +962,7 @@ Describe "Installer" {
         }
 
         It "rolls back committed security state when failure is injected immediately after app-control" {
+            # No owner module: the AppLocker rules stay and manual recovery is reported.
             $root = Join-Path $TestDrive "inject-fail-after-appcontrol"
             $dataDir = Join-Path $root "data"
             New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
@@ -973,7 +1010,7 @@ Describe "Installer" {
             $script:OpenPathInstallRollbackResult.Attempted | Should -BeTrue
             $script:OpenPathInstallRollbackResult.Success | Should -BeFalse
             $script:OpenPathInstallRollbackResult.VerifiedNonOperational | Should -BeFalse
-            $script:OpenPathInstallRollbackResult.Errors.Count | Should -BeGreaterThan 0
+            @($script:OpenPathInstallRollbackResult.Errors) -join ' | ' | Should -Match 'applocker: .*manual recovery is required'
             Test-Path -LiteralPath $configPath | Should -BeFalse
             $script:mockGroupPresent | Should -BeFalse
             $script:mockAppLockerRules.Count | Should -Be 1
@@ -1388,6 +1425,15 @@ function global:Enable-ScheduledTask {
 function global:Start-ScheduledTask {
     [CmdletBinding()]
     param([string]`$TaskName, [string]`$TaskPath)
+    if (`$TaskName -like '*-AppControlSystem') {
+        # Stands in for the one-use SYSTEM executor of the MDM bridge, which holds no
+        # policy here. Without an answer the installer waits 60 seconds per request.
+        `$request = [System.IO.File]::ReadAllText(`$global:MockSystemRequestPath) | ConvertFrom-Json
+        Add-OpenPathInstallerTestTrace "fixture:system-bridge:`$(`$request.action)"
+        `$answer = [pscustomobject]@{ Success = (`$request.action -eq 'Read'); Error = ''; PolicyXml = '' }
+        [System.IO.File]::WriteAllText(`$request.resultPath, (`$answer | ConvertTo-Json))
+        return
+    }
     Add-OpenPathInstallerTestTrace 'mutate:policy-converter:start'
     `$global:MockPolicyConverterLastRunTime = `$global:MockPolicyConverterLastRunTime.AddSeconds(1)
     `$global:MockPolicyConverterLastTaskResult = 0
@@ -1410,7 +1456,11 @@ function global:Unregister-ScheduledTask {
     `$remaining = @(Get-OpenPathInstallerTestState -Path `$taskStatePath | Where-Object { `$_ -ne `$TaskName })
     Set-OpenPathInstallerTestState -Path `$taskStatePath -Values `$remaining
 }
-function global:New-ScheduledTaskAction { param(`$Execute, `$Argument) [pscustomobject]@{ Execute = `$Execute; Argument = `$Argument } }
+function global:New-ScheduledTaskAction {
+    param(`$Execute, `$Argument)
+    if (`$Argument -match '-RequestPath "([^"]+)"') { `$global:MockSystemRequestPath = `$Matches[1] }
+    [pscustomobject]@{ Execute = `$Execute; Argument = `$Argument }
+}
 function global:New-ScheduledTaskTrigger { param([switch]`$AtStartup, [switch]`$Once, [switch]`$Daily, `$At, `$RepetitionInterval, `$RandomDelay) [pscustomobject]@{} }
 function global:New-ScheduledTaskPrincipal { param(`$UserId, `$LogonType, `$RunLevel) [pscustomobject]@{} }
 function global:New-ScheduledTaskSettingsSet { param([switch]`$AllowStartIfOnBatteries, [switch]`$DontStopIfGoingOnBatteries, [switch]`$StartWhenAvailable, `$ExecutionTimeLimit, `$RestartCount, `$RestartInterval, [string]`$MultipleInstances) [pscustomobject]@{} }
@@ -1746,6 +1796,7 @@ exit `$installerExitCode
                 $trace | Should -Contain 'entrypoint-enforce=True'
                 $trace | Should -Contain 'entrypoint-approved=Firefox'
                 $trace | Should -Contain 'admin-probe=True'
+                @($trace | Where-Object { $_ -like 'fixture:system-bridge:*' -and $_ -ne 'fixture:system-bridge:Read' }).Count | Should -Be 0
                 if ($RequireCommittedAppControl) {
                     $trace | Should -Contain 'config-enforce=True'
                     $trace | Should -Contain 'config-commit=pending'

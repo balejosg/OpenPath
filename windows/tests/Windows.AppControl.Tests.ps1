@@ -3636,7 +3636,7 @@ Describe "Effective classroom mode in apply" -Tag 'AppControlShardB1' {
     }
 }
 
-Describe 'AppControl MDM channel apply, removal and health' {
+Describe 'AppControl MDM channel apply, removal and health' -Tag 'AppControlShardB1' {
     BeforeAll {
         $modulePath = Join-Path $PSScriptRoot ".." "lib"
         Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
@@ -3649,6 +3649,11 @@ Describe 'AppControl MDM channel apply, removal and health' {
         function global:Get-LocalGroup { param($Name, $SID, $ErrorAction) }
         function global:Get-LocalGroupMember { param($Group, $SID, $ErrorAction) }
         function global:Get-LocalUser { param($SID, $ErrorAction) }
+    }
+
+    BeforeEach {
+        # CI runs elevated but not as SYSTEM: without this the MDM bridge registers a real SYSTEM task.
+        Mock Test-OpenPathAppControlNeedsSystemExecution { $false } -ModuleName AppControl
     }
 
     function global:New-TestMdmAppControlRoot {

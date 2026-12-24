@@ -729,20 +729,15 @@ Describe "AppControl classroom app grace" {
         )
         $logs = [System.Collections.Generic.List[string]]::new()
         Mock Write-OpenPathLog { param($Message, $Level) [void]$logs.Add([string]$Message) }
-        $hadTestAppLocker = Get-Command -Name Test-AppLockerPolicy -ErrorAction SilentlyContinue
-        try {
-            Remove-Item Function:\Test-AppLockerPolicy -ErrorAction SilentlyContinue
-            $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 60
-            @($ledger.entries).Count | Should -Be 0
-            $null = Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(120)
-            $script:TaskkillCalls.Count | Should -Be 0
-            @($logs | Where-Object { $_ -match 'appcontrol_running_apps_not_closed' }).Count | Should -BeGreaterThan 0
-        }
-        finally {
-            if ($hadTestAppLocker) {
-                function global:Test-AppLockerPolicy { param($XmlPolicy, $Path, $User, $ErrorAction) }
-            }
-        }
+        # Removing the stub is not enough on Windows, where the real cmdlet still resolves.
+        Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'Test-AppLockerPolicy' }
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 60
+        @($ledger.entries).Count | Should -Be 0
+        $null = Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(120)
+        $script:TaskkillCalls.Count | Should -Be 0
+        $script:PolicyCalls.Count | Should -Be 0
+        @($logs | Where-Object { $_ -match 'appcontrol_running_apps_not_closed' }).Count | Should -BeGreaterThan 0
     }
 
     It "evaluates the MDM policy instead of the effective GPO policy in the MDM channel" {
