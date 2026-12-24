@@ -6,6 +6,7 @@ import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
+import ClassroomVmInternetCard from '../components/classrooms/ClassroomVmInternetCard';
 import ClassroomDetailPane, {
   type ClassroomDetailTabRequest,
 } from '../components/classrooms/ClassroomDetailPane';
@@ -205,12 +206,15 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           canDeleteClassroom={canDeleteClassroom ?? admin}
           classroomAppsCard={
             selectedClassroom ? (
-              <ClassroomAppsCard
-                classroomId={selectedClassroom.id}
-                onPendingCountChange={(count) =>
-                  setAppsPending({ classroomId: selectedClassroom.id, count })
-                }
-              />
+              <div className="space-y-4">
+                <ClassroomVmInternetCard classroomId={selectedClassroom.id} admin={admin} />
+                <ClassroomAppsCard
+                  classroomId={selectedClassroom.id}
+                  onPendingCountChange={(count) =>
+                    setAppsPending({ classroomId: selectedClassroom.id, count })
+                  }
+                />
+              </div>
             ) : undefined
           }
           classroomAppsPendingCount={

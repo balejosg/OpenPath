@@ -204,6 +204,7 @@ export const CONFIG_POSTURE_KEYS = [
   'allowSetEgressEnabled',
   'failureMode',
   'outboundEgressFloorEnabled',
+  'vmInternet',
 ] as const;
 
 export type ConfigPostureKey = (typeof CONFIG_POSTURE_KEYS)[number];
@@ -233,6 +234,8 @@ export const ConfigPosture = z.object({
   failureMode: configPostureValue.optional(),
   /** Windows config.json outboundEgressFloorEnabled — "true"/"false". */
   outboundEgressFloorEnabled: configPostureValue.optional(),
+  /** Internet/USB of virtual machines — one of VM_INTERNET_POSTURES. */
+  vmInternet: configPostureValue.optional(),
 });
 
 /**

@@ -34,6 +34,10 @@
       "types": "./dist/classroom-apps.d.ts",
       "import": "./dist/classroom-apps.js"
     },
+    "./classroom-vm-internet": {
+      "types": "./dist/classroom-vm-internet.d.ts",
+      "import": "./dist/classroom-vm-internet.js"
+    },
     "./temporary-approval": {
       "types": "./dist/temporary-approval.d.ts",
       "import": "./dist/temporary-approval.js"
@@ -47,6 +51,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/ --max-warnings=0",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:vm-internet": "node --import tsx --test tests/classroom-vm-internet.test.ts",
     "test:coverage": "node ../scripts/run-c8-coverage.js \"node --import tsx --test tests/*.test.ts\""
   },
   "dependencies": {

@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 
 import ClassroomService from '../../../services/classroom.service.js';
 import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
+import * as VmInternetService from '../../../services/classroom-vm-internet.service.js';
 import type { Context } from '../../context.js';
 import {
   adminProcedure,
@@ -10,6 +11,7 @@ import {
   teacherProcedure,
 } from '../../trpc.js';
 import {
+  allowVmInternetInputSchema,
   approveAppRequestInputSchema,
   classroomBulkRemovalInputSchema,
   classroomIdSchema,
@@ -25,7 +27,9 @@ import {
   rotateMachineTokenInputSchema,
   setActiveGroupInputSchema,
   setFavoriteClassroomInputSchema,
+  setVmInternetDefaultInputSchema,
   updateClassroomInputSchema,
+  vmInternetClassroomInputSchema,
 } from './schemas.js';
 import {
   throwClassroomServiceError,
@@ -266,6 +270,36 @@ export const classroomMutationProcedures = {
         ctx.user,
         input.approvedAppId
       );
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  allowVmInternet: teacherProcedure
+    .input(allowVmInternetInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await VmInternetService.allowVmInternetForUser(ctx.user, input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  blockVmInternet: teacherProcedure
+    .input(vmInternetClassroomInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await VmInternetService.blockVmInternetForUser(ctx.user, input.classroomId);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
+
+  setVmInternetDefault: adminProcedure
+    .input(setVmInternetDefaultInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const result = await VmInternetService.setVmInternetDefaultForUser(ctx.user, input);
       if (!result.ok) {
         throwClassroomServiceError(result.error);
       }

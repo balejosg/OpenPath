@@ -16,6 +16,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:vm-internet": "vitest run src/components/classrooms/__tests__/ClassroomVmInternetCard.test.tsx src/views/__tests__/Classrooms.test.tsx",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

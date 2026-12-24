@@ -4,7 +4,6 @@ import type {
   TemporaryGroupSource,
 } from '@openpath/domain-db/temporary-approval';
 import { classrooms, db, machines } from '../db/index.js';
-import { getClassroomById } from '../lib/classroom-storage-classrooms.js';
 import { getMachineByHostname } from '../lib/classroom-storage-machines.js';
 import { resolveClassroomPolicyScope } from '../lib/classroom-storage-policy.js';
 import { resolveClassroomPolicyScopesForClassrooms } from '../lib/classroom-storage-policy.js';
@@ -73,14 +72,18 @@ export async function resolveRequestClassContext(
   const machine = await getMachineByHostname(hostname);
   if (!machine?.classroomId) return null;
 
-  const classroom = await getClassroomById(machine.classroomId);
-  if (!classroom) return null;
+  return resolveClassroomClassContext(machine.classroomId, now);
+}
 
-  const scope = await resolveClassroomPolicyScope(classroom.id, now);
+export async function resolveClassroomClassContext(
+  classroomId: string,
+  now: Date = new Date()
+): Promise<RequestApprovalClassContext | null> {
+  const scope = await resolveClassroomPolicyScope(classroomId, now);
   if (!scope) return null;
 
   const schedule =
-    scope.currentGroupSource === 'schedule' ? await getCurrentSchedule(classroom.id, now) : null;
+    scope.currentGroupSource === 'schedule' ? await getCurrentSchedule(classroomId, now) : null;
   return buildContextForScope(scope, schedule, now);
 }
 

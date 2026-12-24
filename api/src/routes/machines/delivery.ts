@@ -504,6 +504,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
             success: true,
             captivePortalDomains: result.data.captivePortalDomains,
             appControl: result.data.appControl,
+            vmInternet: result.data.vmInternet,
             ...(result.data.decommission && { decommission: result.data.decommission }),
           })
         );

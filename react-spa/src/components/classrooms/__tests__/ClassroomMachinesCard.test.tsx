@@ -324,6 +324,27 @@ describe('ClassroomMachinesCard', () => {
     expect(screen.getAllByText(/Technical diagnostics:/)).toHaveLength(1);
   });
 
+  it('says nothing about virtual machines, which have their own place', () => {
+    const props = buildProps({
+      classroom: buildClassroom({
+        machines: [
+          {
+            id: 'machine-1',
+            hostname: 'pc-01',
+            lastSeen: '2026-03-06T08:00:00.000Z',
+            status: 'online',
+            configPosture: { vmInternet: 'blocked' },
+          },
+        ],
+      }),
+      exemptionByMachineId: new Map<string, ClassroomExemption>(),
+    });
+    render(<ClassroomMachinesCard {...props} />);
+
+    expect(screen.queryByText(/Technical diagnostics:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/virtual machines/i)).not.toBeInTheDocument();
+  });
+
   it('renders no posture line when machines do not report configPosture', () => {
     const props = buildProps({ exemptionByMachineId: new Map<string, ClassroomExemption>() });
     render(<ClassroomMachinesCard {...props} />);

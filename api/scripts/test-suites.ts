@@ -28,6 +28,7 @@ export const NAMED_TEST_SUITES: Readonly<Record<string, readonly string[]>> = {
     'tests/classroom-status.test.ts',
     'tests/classroom-storage-classrooms.test.ts',
     'tests/classroom-storage-shared.test.ts',
+    'tests/classroom-vm-internet.service.test.ts',
     'tests/classroom.service.test.ts',
     'tests/config-loader.test.ts',
     'tests/core.service.test.ts',

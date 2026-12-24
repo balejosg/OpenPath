@@ -2,10 +2,12 @@ import {
   deriveMachineDecommissionState,
   type ClassroomAppControlConfig,
   type MachineDecommissionDirective,
+  type MachineVmInternetConfig,
 } from '@openpath/shared';
 
 import * as classroomStorage from '../lib/classroom-storage.js';
 import { getMachineAppControlConfig } from './classroom-apps.service.js';
+import { getMachineVmInternetConfig } from './classroom-vm-internet.service.js';
 import { getGroupWhitelistSnapshot } from '../lib/group-whitelist-snapshot.js';
 import { logger } from '../lib/logger.js';
 import { hashMachineToken } from '../lib/machine-download-token.js';
@@ -51,6 +53,7 @@ export interface MachineClientConfig {
   captivePortalDomains: string[];
   decommission?: MachineDecommissionDirective;
   appControl: ClassroomAppControlConfig;
+  vmInternet: MachineVmInternetConfig;
 }
 
 function failOpenResponse(): MachineWhitelistDelivery {
@@ -204,12 +207,14 @@ export async function resolveMachineClientConfig(
     state === 'pending' || state === 'started' ? machine.decommissionCommandId : null;
 
   const appControl = await getMachineAppControlConfig(machine.classroomId);
+  const vmInternet = await getMachineVmInternetConfig(machine.classroomId);
 
   return {
     ok: true,
     data: {
       captivePortalDomains: classroom.captivePortalDomains,
       appControl,
+      vmInternet,
       ...(commandId !== null && { decommission: { commandId } }),
     },
   };

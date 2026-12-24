@@ -376,6 +376,58 @@ await describe('Classroom authorization regressions', async () => {
     assert.strictEqual(remove.status, 403);
   });
 
+  await test('teacher without classroom access gets FORBIDDEN from all VM internet procedures', async () => {
+    const input = { classroomId: deniedClassroomId };
+    const responses = [
+      await trpcQuery('classrooms.getVmInternet', input, bearerAuth(teacherToken)),
+      await trpcMutate(
+        'classrooms.allowVmInternet',
+        { ...input, duration: '1h' },
+        bearerAuth(teacherToken)
+      ),
+      await trpcMutate('classrooms.blockVmInternet', input, bearerAuth(teacherToken)),
+      await trpcMutate(
+        'classrooms.setVmInternetDefault',
+        { ...input, blocked: false },
+        bearerAuth(teacherToken)
+      ),
+    ];
+    assert.deepStrictEqual(
+      responses.map((response) => response.status),
+      [403, 403, 403, 403]
+    );
+  });
+
+  await test('only an admin changes the VM internet default of a classroom', async () => {
+    const input = { classroomId: allowedClassroomId };
+    const read = await trpcQuery('classrooms.getVmInternet', input, bearerAuth(teacherToken));
+    assert.strictEqual(read.status, 200);
+    const allow = await trpcMutate(
+      'classrooms.allowVmInternet',
+      { ...input, duration: '1h' },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(allow.status, 200);
+    const block = await trpcMutate('classrooms.blockVmInternet', input, bearerAuth(teacherToken));
+    assert.strictEqual(block.status, 200);
+
+    const teacherDefault = await trpcMutate(
+      'classrooms.setVmInternetDefault',
+      { ...input, blocked: false },
+      bearerAuth(teacherToken)
+    );
+    assert.strictEqual(teacherDefault.status, 403);
+
+    const adminDefault = await trpcMutate(
+      'classrooms.setVmInternetDefault',
+      { ...input, blocked: false },
+      bearerAuth(ADMIN_TOKEN)
+    );
+    assert.strictEqual(adminDefault.status, 200);
+    const data = (await parseTRPC(adminDefault)).data as { blockedByDefault: boolean };
+    assert.strictEqual(data.blockedByDefault, false);
+  });
+
   await test('authenticated member should not read schedules by classroom id', async () => {
     const response = await trpcQuery(
       'schedules.getByClassroom',

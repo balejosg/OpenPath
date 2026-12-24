@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ClassroomAppControlConfigSchema } from './app-control.js';
+import { MachineVmInternetConfigSchema } from './vm-internet.js';
 
 export const MachineDecommissionStateSchema = z.enum(['pending', 'started', 'failed']);
 export type MachineDecommissionState = z.infer<typeof MachineDecommissionStateSchema>;
@@ -71,5 +72,6 @@ export const MachineClientConfigResponseSchema = z.object({
   captivePortalDomains: z.array(z.string()),
   decommission: MachineDecommissionDirectiveSchema.optional(),
   appControl: ClassroomAppControlConfigSchema.optional(),
+  vmInternet: MachineVmInternetConfigSchema.optional(),
 });
 export type MachineClientConfigResponse = z.infer<typeof MachineClientConfigResponseSchema>;

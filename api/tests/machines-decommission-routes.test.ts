@@ -98,6 +98,10 @@ await describe('machine decommission routes', async () => {
     const machine = await enrollMachine('cfg-none');
     const config = await readConfig(machine.token);
     assert.equal('decommission' in config, false);
+    assert.deepEqual((config as { vmInternet?: unknown }).vmInternet, {
+      blocked: true,
+      allowedUntil: null,
+    });
   });
 
   await test('client-config includes decommission when pending and started, not when failed', async () => {

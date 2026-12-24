@@ -107,11 +107,17 @@ async function ensureHealthReportsSchema(): Promise<void> {
 }
 
 async function ensureClassroomsSchema(): Promise<void> {
-  await db.execute(
-    sql.raw(
-      'ALTER TABLE "classrooms" ADD COLUMN IF NOT EXISTS "captive_portal_domains" text[] DEFAULT \'{}\'::text[] NOT NULL;'
-    )
-  );
+  const columns = [
+    '"captive_portal_domains" text[] DEFAULT \'{}\'::text[] NOT NULL',
+    '"vm_internet_blocked" boolean DEFAULT true NOT NULL',
+    '"vm_internet_allowed_until" timestamp with time zone',
+    '"vm_internet_bound_group_id" varchar(50)',
+    '"vm_internet_bound_group_source" varchar(16)',
+  ];
+
+  for (const column of columns) {
+    await db.execute(sql.raw(`ALTER TABLE "classrooms" ADD COLUMN IF NOT EXISTS ${column};`));
+  }
 }
 
 async function ensureEmailVerificationSchema(): Promise<void> {

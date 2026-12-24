@@ -301,8 +301,12 @@ void describe('machine app requests routes', () => {
     assert.equal(response.status, 200);
     assert.deepEqual(
       Object.keys(response.body ?? {}).sort(),
-      ['appControl', 'captivePortalDomains', 'success'].sort()
+      ['appControl', 'captivePortalDomains', 'success', 'vmInternet'].sort()
     );
+    assert.deepEqual(Object.keys(response.body?.vmInternet as object).sort(), [
+      'allowedUntil',
+      'blocked',
+    ]);
     const appControl = response.body?.appControl as Record<string, unknown>;
     assert.deepEqual(Object.keys(appControl), ['approvedApplications']);
     const apps = appControl.approvedApplications as Record<string, unknown>[];

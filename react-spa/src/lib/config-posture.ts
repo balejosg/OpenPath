@@ -14,9 +14,13 @@ export const CONFIG_POSTURE_KEYS = [
   'allowSetEgressEnabled',
   'failureMode',
   'outboundEgressFloorEnabled',
+  'vmInternet',
 ] as const;
 
 export type ConfigPostureKey = (typeof CONFIG_POSTURE_KEYS)[number];
+
+/** Reported postures that have their own place in the UI, not the diagnostics line. */
+type ConfigPostureDiagnosticKey = Exclude<ConfigPostureKey, 'vmInternet'>;
 
 /**
  * Allowlisted, non-empty posture entries of a machine in canonical display
@@ -25,12 +29,13 @@ export type ConfigPostureKey = (typeof CONFIG_POSTURE_KEYS)[number];
  */
 export function configPostureEntries(
   posture: Record<string, string> | null | undefined
-): { key: ConfigPostureKey; value: string }[] {
+): { key: ConfigPostureDiagnosticKey; value: string }[] {
   if (!posture) {
     return [];
   }
-  const entries: { key: ConfigPostureKey; value: string }[] = [];
+  const entries: { key: ConfigPostureDiagnosticKey; value: string }[] = [];
   for (const key of CONFIG_POSTURE_KEYS) {
+    if (key === 'vmInternet') continue;
     const value = posture[key];
     if (typeof value === 'string' && value !== '') {
       entries.push({ key, value });

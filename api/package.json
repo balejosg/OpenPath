@@ -44,6 +44,7 @@
     "test:machine-auth-scope": "tsx scripts/run-node-test-suite.ts tests/machine-auth-scope-enrollment.test.ts tests/machine-auth-scope-boundaries.test.ts tests/machine-auth-scope-operational.test.ts",
     "test:token-delivery": "tsx scripts/run-node-test-suite.ts 'tests/token-delivery-*.test.ts'",
     "test:public-requests": "tsx scripts/run-node-test-suite.ts tests/lib/public-request-input.test.ts tests/api-submit-routes.test.ts tests/machine-request-admission.service.test.ts tests/routes/public-requests.test.ts",
+    "test:vm-internet": "tsx scripts/run-node-test-suite.ts tests/classroom-vm-internet.service.test.ts tests/classroom-authorization.test.ts tests/machine-policy.service.test.ts tests/machines-decommission-routes.test.ts",
     "test:api-tokens": "tsx scripts/run-node-test-suite.ts tests/api-tokens-auth-guards.test.ts tests/api-tokens-removed-procedures.test.ts",
     "test:sse": "tsx scripts/run-node-test-suite.ts tests/sse-auth.test.ts tests/sse-connection.test.ts tests/sse-events.test.ts",
     "test:all": "NODE_ENV=test node --import tsx tests/run-all.ts",

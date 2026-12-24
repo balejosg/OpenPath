@@ -51,6 +51,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/ --max-warnings=0",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:vm-internet": "node --import tsx --test tests/vm-internet.test.ts",
     "test:coverage": "node ../scripts/run-c8-coverage.js \"node --import tsx --test tests/*.test.ts\""
   },
   "dependencies": {

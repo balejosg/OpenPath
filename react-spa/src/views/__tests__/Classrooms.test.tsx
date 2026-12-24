@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import Classrooms from '../Classrooms';
 import { renderWithQueryClient } from '../../test-utils/query';
 
@@ -32,6 +32,9 @@ const mockClassroomsUpdateMutate = vi.fn();
 const mockGroupsListQuery = vi.fn();
 const mockSchedulesByClassroomQuery = vi.fn();
 const mockExemptionsListQuery = vi.fn();
+const mockListApprovedAppsQuery = vi.fn();
+const mockListAppRequestsQuery = vi.fn();
+const mockGetVmInternetQuery = vi.fn();
 
 vi.mock('../../lib/trpc', () => ({
   trpc: {
@@ -46,6 +49,9 @@ vi.mock('../../lib/trpc', () => ({
       setFavorite: { mutate: vi.fn() },
       createExemption: { mutate: vi.fn() },
       deleteExemption: { mutate: vi.fn() },
+      listApprovedApps: { query: (): unknown => mockListApprovedAppsQuery() },
+      listAppRequests: { query: (): unknown => mockListAppRequestsQuery() },
+      getVmInternet: { query: (): unknown => mockGetVmInternetQuery() },
     },
     groups: {
       list: { query: (): unknown => mockGroupsListQuery() },
@@ -370,6 +376,11 @@ describe('Classrooms', () => {
 
     mockSchedulesByClassroomQuery.mockResolvedValue({ schedules: [], oneOffSchedules: [] });
     mockExemptionsListQuery.mockResolvedValue({ exemptions: [] });
+    // Unless a test says otherwise, the Applications cards stay loading: no late renders.
+    const pendingForever = () => new Promise(() => undefined);
+    mockListApprovedAppsQuery.mockImplementation(pendingForever);
+    mockListAppRequestsQuery.mockImplementation(pendingForever);
+    mockGetVmInternetQuery.mockImplementation(pendingForever);
   });
 
   it('renders the Windows action for the currently selected classroom', async () => {
@@ -884,5 +895,80 @@ describe('Classrooms', () => {
     renderClassrooms({ canDeleteClassroom: true });
 
     expect(await screen.findByRole('button', { name: /Delete classroom/i })).toBeInTheDocument();
+  });
+
+  describe('Applications tab', () => {
+    beforeEach(() => {
+      mockListApprovedAppsQuery.mockResolvedValue([]);
+      mockListAppRequestsQuery.mockResolvedValue([]);
+      mockGetVmInternetQuery.mockResolvedValue({
+        classroomId: 'classroom-1',
+        blockedByDefault: true,
+        allowedUntil: null,
+        effective: 'blocked',
+        classActive: true,
+        classEndAvailable: true,
+        machines: {
+          total: 0,
+          blocked: 0,
+          allowed: 0,
+          withoutVirtualBox: 0,
+          pending: [],
+          failed: [],
+          unconfirmed: 0,
+        },
+      });
+    });
+
+    const openAppsTab = () => {
+      installHookOverrides({ admin: false });
+      renderClassrooms();
+      fireEvent.click(screen.getByRole('tab', { name: /Applications/i }));
+      return screen.getByRole('tabpanel', { name: /Applications/i });
+    };
+
+    it('shows the virtual machines card above the application cards', async () => {
+      mockListAppRequestsQuery.mockResolvedValue([]);
+      const panel = openAppsTab();
+
+      const vmCard = await within(panel).findByTestId('classroom-vm-internet-card');
+      const appsCard = within(panel).getByTestId('classroom-apps-card');
+      expect(vmCard.compareDocumentPosition(appsCard)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(await within(vmCard).findByRole('button', { name: 'Allow…' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Applications/i })).toHaveTextContent(
+        /^Applications$/
+      );
+    });
+
+    it('keeps the applications usable while the virtual machines card is slow', async () => {
+      mockGetVmInternetQuery.mockReturnValue(new Promise(() => undefined));
+      const panel = openAppsTab();
+      expect(await within(panel).findByText('No pending application requests')).toBeInTheDocument();
+    });
+
+    it('keeps the applications usable when the virtual machines card fails', async () => {
+      mockGetVmInternetQuery.mockRejectedValue(new Error('offline'));
+      const panel = openAppsTab();
+
+      expect(await within(panel).findByRole('alert')).toHaveTextContent(/virtual machines/);
+      expect(await within(panel).findByText('No pending application requests')).toBeInTheDocument();
+    });
+
+    it('keeps the virtual machines card usable while applications are slow or failing', async () => {
+      mockListApprovedAppsQuery.mockReturnValue(new Promise(() => undefined));
+      const panel = openAppsTab();
+
+      expect(await within(panel).findByRole('button', { name: 'Allow…' })).toBeEnabled();
+    });
+
+    it('keeps the virtual machines card usable when applications fail', async () => {
+      mockListApprovedAppsQuery.mockRejectedValue(new Error('offline'));
+      const panel = openAppsTab();
+
+      expect(await within(panel).findByRole('button', { name: 'Allow…' })).toBeEnabled();
+      expect(
+        (await within(panel).findAllByText('Could not load applications')).length
+      ).toBeGreaterThan(0);
+    });
   });
 });

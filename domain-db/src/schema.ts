@@ -153,6 +153,12 @@ export const classrooms = pgTable(
       .array()
       .default(sql`'{}'::text[]`)
       .notNull(),
+    // Internet and USB of virtual machines: habitual value plus an optional
+    // temporary permission, optionally bound to the group that had the class.
+    vmInternetBlocked: boolean('vm_internet_blocked').default(true).notNull(),
+    vmInternetAllowedUntil: timestamp('vm_internet_allowed_until', { withTimezone: true }),
+    vmInternetBoundGroupId: varchar('vm_internet_bound_group_id', { length: 50 }),
+    vmInternetBoundGroupSource: varchar('vm_internet_bound_group_source', { length: 16 }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },

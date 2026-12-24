@@ -105,3 +105,17 @@ export const rejectAppRequestInputSchema = z.object({
 export const removeApprovedAppInputSchema = z.object({
   approvedAppId: z.string().min(1),
 });
+
+export const vmInternetClassroomInputSchema = z.object({
+  classroomId: z.string().min(1),
+});
+
+export const allowVmInternetInputSchema = z.object({
+  classroomId: z.string().min(1),
+  duration: z.enum(['class', '1h', '2h', 'end_of_day']),
+});
+
+export const setVmInternetDefaultInputSchema = z.object({
+  classroomId: z.string().min(1),
+  blocked: z.boolean(),
+});
