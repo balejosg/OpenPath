@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
+import { removeMachines } from '@openpath/domain-db/removed-machine-tokens';
 import type { MachineDecommissionAckInput } from '@openpath/shared';
 import { db, machines } from '../db/index.js';
-import { getRowCount } from './utils.js';
 import type { DBMachine } from './classroom-storage-shared.js';
 
 const CLEARED_DECOMMISSION_COLUMNS = {
@@ -224,11 +224,11 @@ export async function deleteMachine(hostname: string): Promise<boolean> {
   const machine = await getMachineByHostname(hostname);
   if (!machine) return false;
 
-  return getRowCount(await db.delete(machines).where(eq(machines.id, machine.id))) > 0;
+  return (await removeMachines(db, eq(machines.id, machine.id))).length > 0;
 }
 
 export async function removeMachinesByClassroom(classroomId: string): Promise<number> {
-  return getRowCount(await db.delete(machines).where(eq(machines.classroomId, classroomId)));
+  return (await removeMachines(db, eq(machines.classroomId, classroomId))).length;
 }
 
 export async function getMachineByDownloadTokenHash(tokenHash: string): Promise<DBMachine | null> {
@@ -283,10 +283,10 @@ export async function deleteMachineInClassroom(
   machineId: string,
   classroomId: string
 ): Promise<boolean> {
-  const deleted = await db
-    .delete(machines)
-    .where(and(eq(machines.id, machineId), eq(machines.classroomId, classroomId)))
-    .returning({ id: machines.id });
+  const deleted = await removeMachines(
+    db,
+    and(eq(machines.id, machineId), eq(machines.classroomId, classroomId))
+  );
   return deleted.length > 0;
 }
 
@@ -358,10 +358,7 @@ export async function requestClassroomMachinesDecommission(
 export async function forgetClassroomMachines(
   classroomId: string
 ): Promise<{ removed: number; hostnames: string[] }> {
-  const removed = await db
-    .delete(machines)
-    .where(eq(machines.classroomId, classroomId))
-    .returning({ hostname: machines.hostname });
+  const removed = await removeMachines(db, eq(machines.classroomId, classroomId));
 
   return {
     removed: removed.length,

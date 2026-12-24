@@ -20,6 +20,7 @@ export default defineConfig({
     'requests',
     'classrooms',
     'machines',
+    'removed_machine_tokens',
     'schedules',
     'machine_exemptions',
     'classroom_app_requests',

@@ -301,7 +301,7 @@ void describe('machine app requests routes', () => {
     assert.equal(response.status, 200);
     assert.deepEqual(
       Object.keys(response.body ?? {}).sort(),
-      ['appControl', 'captivePortalDomains', 'success', 'vmInternet'].sort()
+      ['appControl', 'captivePortalDomains', 'requestToken', 'success', 'vmInternet'].sort()
     );
     assert.deepEqual(Object.keys(response.body?.vmInternet as object).sort(), [
       'allowedUntil',

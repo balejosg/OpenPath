@@ -127,10 +127,6 @@ export interface ClassroomMachineListItem {
   downloadTokenLastRotatedAt: string | null;
 }
 
-export interface RotateMachineTokenResult {
-  whitelistUrl: string;
-}
-
 export type ClassroomServiceError =
   | { code: 'BAD_REQUEST'; message: string }
   | { code: 'FORBIDDEN'; message: string }

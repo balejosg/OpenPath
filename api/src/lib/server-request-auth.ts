@@ -7,9 +7,11 @@ export {
   verifyAccessTokenFromRequest,
 } from './server-request-http.js';
 export {
+  authenticateMachineRequestToken,
   authenticateMachineToken,
+  resolveMachineRequestTokenAccess,
+  resolveMachineRequestTokenHostnameAccess,
   resolveMachineTokenAccess,
-  resolveMachineTokenHostnameAccess,
   validateMachineHostnameAccess,
   type AuthenticatedMachine,
 } from './server-request-machine-auth.js';

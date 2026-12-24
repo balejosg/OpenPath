@@ -224,6 +224,12 @@ export const machines = pgTable(
   ]
 );
 
+/** Token hashes of machines an administrator removed: their agents still fail open. */
+export const removedMachineTokens = pgTable('removed_machine_tokens', {
+  tokenHash: varchar('token_hash', { length: 64 }).primaryKey(),
+  removedAt: timestamp('removed_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 // =============================================================================
 // Schedules Table
 // =============================================================================

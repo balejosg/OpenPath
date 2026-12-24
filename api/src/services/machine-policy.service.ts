@@ -4,13 +4,17 @@ import {
   type MachineDecommissionDirective,
   type MachineVmInternetConfig,
 } from '@openpath/shared';
+import { isRemovedMachineTokenHash } from '@openpath/domain-db/removed-machine-tokens';
 
+import { config } from '../config.js';
+import { db } from '../db/index.js';
 import * as classroomStorage from '../lib/classroom-storage.js';
 import { getMachineAppControlConfig } from './classroom-apps.service.js';
 import { getMachineVmInternetConfig } from './classroom-vm-internet.service.js';
 import { getGroupWhitelistSnapshot } from '../lib/group-whitelist-snapshot.js';
 import { logger } from '../lib/logger.js';
-import { hashMachineToken } from '../lib/machine-download-token.js';
+import { hashMachineToken, reportUnknownMachineToken } from '../lib/machine-download-token.js';
+import { createMachineRequestToken } from '../lib/machine-request-token.js';
 import { buildStaticEtag } from '../lib/server-assets.js';
 import {
   getBearerTokenValue,
@@ -41,7 +45,8 @@ export type MachineWhitelistDelivery =
       kind: 'not-modified';
       cacheControl: string;
       etag: string;
-    };
+    }
+  | { kind: 'rejected' };
 
 export interface MachineEventsAccessContext {
   classroomId: string;
@@ -54,6 +59,7 @@ export interface MachineClientConfig {
   decommission?: MachineDecommissionDirective;
   appControl: ClassroomAppControlConfig;
   vmInternet: MachineVmInternetConfig;
+  requestToken?: string;
 }
 
 function failOpenResponse(): MachineWhitelistDelivery {
@@ -63,6 +69,22 @@ function failOpenResponse(): MachineWhitelistDelivery {
     cacheControl: 'no-store, max-age=0',
     pragma: 'no-cache',
   };
+}
+
+// Only a token the server cannot account for is ever refused: a machine an
+// administrator removed keeps failing open. A failed lookup must reach the
+// caller, which answers neither way.
+async function resolveUnknownTokenDelivery(
+  tokenHash: string | null
+): Promise<MachineWhitelistDelivery> {
+  if (
+    config.machineUnknownTokenMode === 'observe' ||
+    (tokenHash !== null && (await isRemovedMachineTokenHash(db, tokenHash)))
+  ) {
+    return failOpenResponse();
+  }
+
+  return { kind: 'rejected' };
 }
 
 export interface MachineSeenRecord {
@@ -115,13 +137,14 @@ export async function resolveMachineWhitelist(
   options: { onMachineSeen?: MachineSeenRecorder | undefined } = {}
 ): Promise<MachineWhitelistDelivery> {
   if (!machineToken) {
-    return failOpenResponse();
+    return resolveUnknownTokenDelivery(null);
   }
 
   const tokenHash = hashMachineToken(machineToken);
   const machine = await classroomStorage.getMachineByDownloadTokenHash(tokenHash);
   if (!machine) {
-    return failOpenResponse();
+    reportUnknownMachineToken(tokenHash);
+    return resolveUnknownTokenDelivery(tokenHash);
   }
 
   const effectiveContext =
@@ -208,6 +231,7 @@ export async function resolveMachineClientConfig(
 
   const appControl = await getMachineAppControlConfig(machine.classroomId);
   const vmInternet = await getMachineVmInternetConfig(machine.classroomId);
+  const requestToken = createMachineRequestToken(machine);
 
   return {
     ok: true,
@@ -216,6 +240,7 @@ export async function resolveMachineClientConfig(
       appControl,
       vmInternet,
       ...(commandId !== null && { decommission: { commandId } }),
+      ...(requestToken !== null && { requestToken }),
     },
   };
 }

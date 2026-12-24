@@ -4,6 +4,8 @@ import { after, before, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';
 
 import { db, machines } from '../src/db/index.js';
+import { setMachineDownloadTokenHash } from '../src/lib/classroom-storage.js';
+import { generateMachineToken, hashMachineToken } from '../src/lib/machine-download-token.js';
 import {
   type ClassroomsTestHarness,
   startClassroomsTestHarness,
@@ -39,15 +41,8 @@ async function enrollMachine(name: string): Promise<EnrolledMachine> {
   const row = rows.at(0);
   assert.ok(row, 'machine row should exist');
 
-  const rotated = await h.trpcMutate(
-    'classrooms.rotateMachineToken',
-    { machineId: row.id },
-    bearerAuth(h.adminToken)
-  );
-  assertStatus(rotated, 200);
-  const payload = (await parseTRPC(rotated)) as { data?: { whitelistUrl?: string } };
-  const token = /\/w\/([^/]+)\/whitelist\.txt/.exec(payload.data?.whitelistUrl ?? '')?.[1];
-  assert.ok(token, 'machine token should be extractable');
+  const token = generateMachineToken();
+  await setMachineDownloadTokenHash(row.id, hashMachineToken(token));
   return { classroomId: classroom.id, machineId: row.id, token };
 }
 

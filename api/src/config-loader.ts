@@ -66,6 +66,17 @@ function parseBrandName(value: string | undefined): string | null {
   return trimmed;
 }
 
+function parseMachineUnknownTokenMode(value: string | undefined): 'observe' | 'reject' {
+  const mode = value?.trim() ?? '';
+  if (mode === '' || mode === 'observe') {
+    return 'observe';
+  }
+  if (mode === 'reject') {
+    return 'reject';
+  }
+  throw new Error('MACHINE_UNKNOWN_TOKEN_MODE must be "observe" or "reject"');
+}
+
 function parseBrandLogoUrl(value: string | undefined): string | null {
   const trimmed = value?.trim();
   if (!trimmed) return null;
@@ -121,6 +132,7 @@ export interface LoadedConfig {
   readonly enableSwagger: boolean;
   readonly scheduleTimeZone: string | undefined;
   readonly brandName: string | null;
+  readonly machineUnknownTokenMode: 'observe' | 'reject';
   readonly brandLogoUrl: string | null;
 }
 
@@ -194,5 +206,6 @@ export function loadConfig(
     scheduleTimeZone: parseScheduleTimeZone(env.SCHEDULE_TIMEZONE),
     brandName: parseBrandName(env.BRAND_NAME),
     brandLogoUrl: parseBrandLogoUrl(env.BRAND_LOGO_URL),
+    machineUnknownTokenMode: parseMachineUnknownTokenMode(env.MACHINE_UNKNOWN_TOKEN_MODE),
   } as const;
 }

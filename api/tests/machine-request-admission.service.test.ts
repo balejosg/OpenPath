@@ -57,12 +57,12 @@ function createDeps(overrides: Partial<MachineRequestAdmissionDeps> = {}): {
         mode: 'grouped',
         reason: 'manual',
       }),
-    resolveMachineTokenHostnameAccess: (): Promise<AccessResult> =>
+    resolveMachineRequestTokenHostnameAccess: (): Promise<AccessResult> =>
       Promise.resolve({
         ok: true,
         machine: testMachine,
         requestedHostname: 'lab-host-01',
-      }) as ReturnType<MachineRequestAdmissionDeps['resolveMachineTokenHostnameAccess']>,
+      }) as ReturnType<MachineRequestAdmissionDeps['resolveMachineRequestTokenHostnameAccess']>,
     ...overrides,
   };
 

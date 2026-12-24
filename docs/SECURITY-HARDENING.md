@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath operators
-> Last verified: 2026-11-16
+> Last verified: 2026-12-24
 > Source of truth: `docs/SECURITY-HARDENING.md`
 
 ## API
@@ -77,39 +77,54 @@ anchor until entries expire or are evicted. The limits bound and record abuse;
 they do not prove that a dependency was actually requested by the anchor. This
 is an accepted residual, not a complete authorization boundary.
 
-## Machine token exposure on Windows
+## Machine credentials
 
-The native `get-config` action returns `machineToken` to the browser, at
-`windows/lib/internal/NativeHost.Actions.MessageDispatch.ps1:116`. The Firefox
-native host runs as the logged-in student, so a local user can read the machine
-token for that machine. This is an accepted risk.
+Each enrolled machine has two credentials, both issued by the server.
 
-Scope verified in `api/`:
+- The **machine token** is the credential of the agent. It selects the machine's
+  whitelist URL and authenticates the agent routes: client configuration, events,
+  health reports, agent downloads, decommission acknowledgement and requests. The
+  server stores only its SHA-256 hash.
+- The **request token** is for the request surfaces that run as the logged-in
+  user. It only files unblock requests (`POST /api/requests/submit`) and files or
+  reads application requests (`/api/machines/app-requests`) for its own machine.
+  Those routes also accept the machine token. The server derives the request
+  token with HMAC-SHA256 from a labelled key of `JWT_SECRET`, the machine id and
+  the current machine token hash, and never stores it. Registration and
+  `GET /api/machines/client-config` return it as `requestToken`.
 
-- `api/tests/machine-auth-scope-operational.test.ts`: the shared secret alone is
-  rejected for machine health submission, request submission, and token
-  rotation; a machine token is accepted only for its own hostname; rotating the
-  token invalidates the previous token.
-- `api/tests/machine-auth-scope-boundaries.test.ts`: a machine token for
-  classroom A cannot submit a health report for a machine in classroom B (403),
-  and an enrollment token for classroom A cannot register a machine in
-  classroom B (403).
-- `api/tests/machine-auth-scope-enrollment.test.ts`: a teacher cannot mint an
-  enrollment token for a classroom outside their group, and a machine token can
-  read the whitelist for its own machine.
+The separation only protects an endpoint whose agent no longer exposes the
+machine token to the logged-in user. Until then, treat that token as readable
+locally.
 
-The implementation matches that scope: `resolveMachineTokenAccess` loads
-exactly one machine row from the token hash, `healthReports.submit` requires
-`machineMatchesHostname`, `/api/requests/submit` uses
-`resolveMachineTokenHostnameAccess`, and the machine policy, events, and
-delivery routes derive the machine from the token instead of a caller-supplied
-hostname. The token therefore operates only on its own machine: it can submit
-that machine's health and access requests, read that machine's whitelist and
-policy, and rotate its own download token. It cannot read or change another
-machine's policy, submit data as another machine, or cross a classroom boundary.
-The local-user impact is impersonation and availability of that machine's
-enrollment (including rotating its token), not a fleet-wide or cross-tenant
-authorization bypass.
+A machine cannot rotate its own token. Registering the machine again issues a new
+machine token and retires both previous credentials. Changing `JWT_SECRET`
+retires every request token; agents receive the new one with their next client
+configuration.
+
+### Unknown machine tokens
+
+`MACHINE_UNKNOWN_TOKEN_MODE` decides what a whitelist download gets when its URL
+carries no token or one the server does not know.
+
+- `observe` (default): the fail-open list. The token hash, never the token, is
+  logged, with a limit per hour.
+- `reject`: `403` with `X-OpenPath-Token-Status: rejected` and
+  `code: "MACHINE_TOKEN_REJECTED"`. Agents act only when both the status and the
+  header arrive, so a proxy or captive portal answering `403` is an ordinary
+  download failure.
+
+A machine removed by an administrator keeps receiving the fail-open list in both
+modes, so that it is released rather than locked: the removal records the hash of
+its token in `removed_machine_tokens`. Machines removed before that table existed
+are not recorded. Before switching to `reject`, make sure every agent
+understands the rejection and review the hashes logged while observing.
+
+When the server cannot resolve the policy or read the removals, the download
+answers `503`: it neither opens nor rejects the endpoint.
+
+Tests in `api/tests/machine-auth-scope-*.test.ts` cover the scope of both
+credentials and classroom boundaries.
 
 ## Repo Checks
 

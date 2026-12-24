@@ -1,19 +1,11 @@
 import type { MachineDecommissionAckInput } from '@openpath/shared';
 import * as classroomStorage from '../lib/classroom-storage.js';
-import { config } from '../config.js';
-import { logger } from '../lib/logger.js';
 import { notifyMachinesRefresh } from '../lib/rule-events.js';
-import {
-  buildWhitelistUrl,
-  generateMachineToken,
-  hashMachineToken,
-} from '../lib/machine-download-token.js';
 
 import type {
   ClassroomResult,
   MachineRegistrationResult,
   RegisterMachineInput,
-  RotateMachineTokenResult,
 } from './classroom-service-shared.js';
 
 export async function registerMachine(
@@ -177,27 +169,4 @@ export async function acknowledgeMachineDecommission(
     };
   }
   return { ok: true, data: { success: true } };
-}
-
-export async function rotateMachineToken(
-  machineId: string
-): Promise<ClassroomResult<RotateMachineTokenResult>> {
-  const machine = await classroomStorage.getMachineById(machineId);
-  if (!machine) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Machine not found' } };
-  }
-
-  const token = generateMachineToken();
-  const tokenHash = hashMachineToken(token);
-  await classroomStorage.setMachineDownloadTokenHash(machineId, tokenHash);
-
-  const publicUrl = config.publicUrl ?? `http://${config.host}:${String(config.port)}`;
-  const whitelistUrl = buildWhitelistUrl(publicUrl, token);
-
-  logger.info('Machine download token rotated via dashboard', {
-    machineId,
-    hostname: machine.hostname,
-  });
-
-  return { ok: true, data: { whitelistUrl } };
 }

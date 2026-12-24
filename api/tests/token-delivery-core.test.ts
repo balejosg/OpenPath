@@ -1,4 +1,4 @@
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, mock, test } from 'node:test';
 import assert from 'node:assert';
 
 import { CANONICAL_GROUP_IDS, createFixtureClassroom, ensureWhitelistGroup } from './fixtures.js';
@@ -6,6 +6,9 @@ import { db } from '../src/db/index.js';
 import { getRows } from '../src/lib/utils.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
 import * as groupsStorage from '../src/lib/groups-storage.js';
+import { config, setConfigForTests } from '../src/config.js';
+import { logger } from '../src/lib/logger.js';
+import { createMachineRequestToken } from '../src/lib/machine-request-token.js';
 import { hashMachineToken } from '../src/lib/machine-download-token.js';
 import { buildWhitelistEtag } from '../src/lib/server-assets.js';
 import {
@@ -157,7 +160,7 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
     });
   });
 
-  await describe('POST /api/machines/:hostname/rotate-download-token', async () => {
+  await describe('machine token rotation over HTTP', async () => {
     let machineHostname = '';
     let machineToken = '';
 
@@ -189,64 +192,29 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
       machineToken = extractMachineToken(data.whitelistUrl);
     });
 
-    await test('should rotate token and return new URL', async () => {
-      const response = await fetch(
-        `${harness.apiUrl}/api/machines/${machineHostname}/rotate-download-token`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${machineToken}`,
-          },
-        }
-      );
+    await test('is gone and leaves the machine token unchanged', async () => {
+      const before = await classroomStorage.getMachineByHostname(machineHostname);
+      assert.ok(before?.downloadTokenHash);
 
-      assert.strictEqual(response.status, 200);
-      const data = (await response.json()) as { success: boolean; whitelistUrl: string };
-      assert.strictEqual(data.success, true);
-      assert.ok(data.whitelistUrl.includes('/w/'));
-    });
+      for (const authorization of [`Bearer ${machineToken}`, 'Bearer wrong-secret', undefined]) {
+        const response = await fetch(
+          `${harness.apiUrl}/api/machines/${machineHostname}/rotate-download-token`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(authorization ? { Authorization: authorization } : {}),
+            },
+          }
+        );
 
-    await test('should reject without authorization', async () => {
-      const response = await fetch(
-        `${harness.apiUrl}/api/machines/${machineHostname}/rotate-download-token`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-        }
-      );
+        assert.strictEqual(response.status, 404);
+        assert.ok(!(await response.text()).includes('/w/'));
+      }
 
-      assert.strictEqual(response.status, 401);
-    });
-
-    await test('should reject invalid machine token', async () => {
-      const response = await fetch(
-        `${harness.apiUrl}/api/machines/${machineHostname}/rotate-download-token`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer wrong-secret',
-          },
-        }
-      );
-
-      assert.strictEqual(response.status, 403);
-    });
-
-    await test('should reject hostname mismatches even with a valid machine token', async () => {
-      const response = await fetch(
-        `${harness.apiUrl}/api/machines/non-existent-pc/rotate-download-token`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${machineToken}`,
-          },
-        }
-      );
-
-      assert.strictEqual(response.status, 403);
+      const after = await classroomStorage.getMachineByHostname(machineHostname);
+      assert.strictEqual(after?.downloadTokenHash, before.downloadTokenHash);
+      assert.strictEqual(after.downloadTokenHash, hashMachineToken(machineToken));
     });
   });
 
@@ -527,6 +495,40 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
       );
     });
 
+    await test('should answer 503 without fail-open content when the lookup fails', async () => {
+      const select = mock.method(db, 'select', () => {
+        throw new Error('database unavailable');
+      });
+
+      try {
+        const response = await fetch(`${harness.apiUrl}/w/${machineToken}/whitelist.txt`);
+        assert.strictEqual(response.status, 503);
+        assert.strictEqual(response.headers.get('cache-control'), 'no-store');
+        assert.ok(!(await response.text()).includes('#DESACTIVADO'));
+      } finally {
+        select.mock.restore();
+      }
+    });
+
+    await test('should log an unknown token once, by hash only', async () => {
+      const unknownToken = `unknown-${Date.now().toString()}`;
+      const warn = mock.method(logger, 'warn');
+
+      try {
+        await fetch(`${harness.apiUrl}/w/${unknownToken}/whitelist.txt`);
+        await fetch(`${harness.apiUrl}/w/${unknownToken}/whitelist.txt`);
+
+        const logged = warn.mock.calls.map((call) => JSON.stringify(call.arguments));
+        assert.strictEqual(
+          logged.filter((line) => line.includes(hashMachineToken(unknownToken))).length,
+          1
+        );
+        assert.ok(logged.every((line) => !line.includes(unknownToken)));
+      } finally {
+        warn.mock.restore();
+      }
+    });
+
     await test('should return fail-open for invalid token', async () => {
       const response = await fetch(`${harness.apiUrl}/w/invalid-token-here/whitelist.txt`);
       assert.strictEqual(response.status, 200);
@@ -566,8 +568,114 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
     });
   });
 
+  await describe('unknown machine tokens', async () => {
+    let enrolledToken = '';
+    let removedToken = '';
+    let requestToken = '';
+
+    const fetchWhitelist = (token?: string): Promise<Response> =>
+      fetch(`${harness.apiUrl}/w/${token === undefined ? '' : `${token}/`}whitelist.txt`);
+
+    async function assertFailOpen(response: Response): Promise<void> {
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.headers.get('cache-control'), 'no-store, max-age=0');
+      assert.strictEqual(response.headers.get('pragma'), 'no-cache');
+      assert.strictEqual(response.headers.get('content-type'), 'text/plain; charset=utf-8');
+      assert.strictEqual(response.headers.get('x-openpath-token-status'), null);
+      assert.strictEqual(await response.text(), '#DESACTIVADO\n');
+    }
+
+    async function assertRejected(response: Response): Promise<void> {
+      assert.strictEqual(response.status, 403);
+      assert.strictEqual(response.headers.get('cache-control'), 'no-store');
+      assert.strictEqual(response.headers.get('x-openpath-token-status'), 'rejected');
+      assert.deepStrictEqual(await response.json(), {
+        success: false,
+        code: 'MACHINE_TOKEN_REJECTED',
+        error: 'Invalid machine token',
+      });
+    }
+
+    async function withRejectMode(run: () => Promise<void>): Promise<void> {
+      const original = config;
+      setConfigForTests({ ...original, machineUnknownTokenMode: 'reject' });
+      try {
+        await run();
+      } finally {
+        setConfigForTests(original);
+      }
+    }
+
+    before(async () => {
+      const classroomId = await createFixtureClassroom({
+        name: 'UnknownTokenClassroom',
+        groupId: CANONICAL_GROUP_IDS.testGroup,
+      });
+      const enrol = async (hostname: string, token: string): Promise<string> => {
+        const machine = await classroomStorage.registerMachine({ hostname, classroomId });
+        const tokenHash = hashMachineToken(token);
+        await classroomStorage.setMachineDownloadTokenHash(machine.id, tokenHash);
+        const issued = createMachineRequestToken({ id: machine.id, downloadTokenHash: tokenHash });
+        assert.ok(issued);
+        return issued;
+      };
+
+      enrolledToken = 'enrolled-machine-token';
+      removedToken = 'removed-machine-token';
+      requestToken = await enrol('unknown-token-kept', enrolledToken);
+      await enrol('unknown-token-removed', removedToken);
+      assert.strictEqual(await classroomStorage.deleteMachine('unknown-token-removed'), true);
+    });
+
+    await test('observe mode keeps failing open, byte for byte', async () => {
+      for (const token of [undefined, 'never-issued', removedToken, requestToken]) {
+        await assertFailOpen(await fetchWhitelist(token));
+      }
+    });
+
+    await test('reject mode refuses tokens the server never removed', async () => {
+      await withRejectMode(async () => {
+        for (const token of [undefined, 'never-issued', requestToken]) {
+          await assertRejected(await fetchWhitelist(token));
+        }
+      });
+    });
+
+    await test('reject mode still fails open for a removed machine', async () => {
+      await withRejectMode(async () => {
+        await assertFailOpen(await fetchWhitelist(removedToken));
+      });
+    });
+
+    await test('reject mode keeps serving an enrolled machine', async () => {
+      await withRejectMode(async () => {
+        const response = await fetchWhitelist(enrolledToken);
+        assert.strictEqual(response.status, 200);
+        assert.strictEqual(response.headers.get('x-openpath-token-status'), null);
+        assert.ok(!(await response.text()).includes('#DESACTIVADO'));
+      });
+    });
+
+    await test('reject mode neither opens nor rejects when removals cannot be read', async () => {
+      await db.execute(sql`ALTER TABLE removed_machine_tokens RENAME TO removed_tokens_off`);
+      try {
+        await withRejectMode(async () => {
+          const response = await fetchWhitelist('never-issued');
+          assert.strictEqual(response.status, 503);
+          assert.strictEqual(response.headers.get('cache-control'), 'no-store');
+          assert.strictEqual(response.headers.get('x-openpath-token-status'), null);
+          assert.ok(!(await response.text()).includes('#DESACTIVADO'));
+        });
+        await assertFailOpen(await fetchWhitelist('never-issued'));
+      } finally {
+        await db.execute(sql`ALTER TABLE removed_tokens_off RENAME TO removed_machine_tokens`);
+      }
+    });
+  });
+
   await describe('GET /api/machines/client-config', async () => {
     let machineToken = '';
+    let registeredRequestToken = '';
 
     before(async () => {
       await createFixtureClassroom({
@@ -589,8 +697,39 @@ void describe('Token delivery core flows', { timeout: 30000 }, async () => {
         }),
       });
       assert.strictEqual(registerResponse.status, 200);
-      const registerData = (await registerResponse.json()) as { whitelistUrl: string };
+      const registerData = (await registerResponse.json()) as {
+        whitelistUrl: string;
+        requestToken: string;
+      };
       machineToken = extractMachineToken(registerData.whitelistUrl);
+      registeredRequestToken = registerData.requestToken;
+    });
+
+    await test('returns the request token without writing any token to the logs', async () => {
+      // The logger writes to stdout; keep what it writes while still passing it on.
+      const lines: string[] = [];
+      const write = process.stdout.write.bind(process.stdout);
+      const stdout = mock.method(process.stdout, 'write', (chunk: string | Uint8Array) => {
+        lines.push(String(chunk));
+        return write(chunk);
+      });
+      try {
+        const response = await fetch(`${harness.apiUrl}/api/machines/client-config`, {
+          headers: { Authorization: `Bearer ${machineToken}` },
+        });
+        assert.strictEqual(response.status, 200);
+        const data = (await response.json()) as { requestToken?: string };
+        assert.ok(registeredRequestToken);
+        assert.strictEqual(data.requestToken, registeredRequestToken);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        stdout.mock.restore();
+      }
+
+      const written = lines.join('');
+      assert.ok(written.includes('/api/machines/client-config'), 'the request was logged');
+      assert.ok(!written.includes(registeredRequestToken));
+      assert.ok(!written.includes(machineToken));
     });
 
     await test('returns classroom captive portal domains for the machine token', async () => {

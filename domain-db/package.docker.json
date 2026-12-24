@@ -29,6 +29,10 @@
       "types": "./dist/classroom-vm-internet.d.ts",
       "import": "./dist/classroom-vm-internet.js"
     },
+    "./removed-machine-tokens": {
+      "types": "./dist/removed-machine-tokens.d.ts",
+      "import": "./dist/removed-machine-tokens.js"
+    },
     "./temporary-approval": {
       "types": "./dist/temporary-approval.d.ts",
       "import": "./dist/temporary-approval.js"

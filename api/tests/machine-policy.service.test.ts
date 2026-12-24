@@ -8,8 +8,10 @@ const { db, machines, whitelistRules } = await import('../src/db/index.js');
 const { eq } = await import('drizzle-orm');
 const { resetDb } = await import('./test-utils.js');
 const { createFixtureClassroom } = await import('./fixtures.js');
-const { hashMachineToken } = await import('../src/lib/machine-download-token.js');
+const { createUnknownMachineTokenReporter, hashMachineToken } =
+  await import('../src/lib/machine-download-token.js');
 const classroomStorage = await import('../src/lib/classroom-storage.js');
+const { createMachineRequestToken } = await import('../src/lib/machine-request-token.js');
 const { getGroupWhitelistCacheStats, resetGroupWhitelistCacheForTests } =
   await import('../src/lib/group-whitelist-snapshot.js');
 const {
@@ -78,6 +80,35 @@ await describe('machine policy service', async () => {
       cacheControl: 'no-store, max-age=0',
       pragma: 'no-cache',
     });
+  });
+
+  await test('a repeating or random client cannot flood the unknown token log', () => {
+    const lines: Record<string, unknown>[] = [];
+    let now = 0;
+    const report = createUnknownMachineTokenReporter({
+      warn: (_message, meta) => lines.push(meta),
+      now: () => now,
+      windowMs: 1000,
+      maxPerWindow: 3,
+    });
+
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      report('repeated');
+    }
+    assert.deepEqual(lines, [{ tokenHash: 'repeated' }]);
+
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      report(`random-${attempt.toString()}`);
+    }
+    assert.deepEqual(lines.slice(1), [
+      { tokenHash: 'random-0' },
+      { tokenHash: 'random-1' },
+      { maxPerWindow: 3 },
+    ]);
+
+    now = 1000;
+    report('repeated');
+    assert.deepEqual(lines.slice(4), [{ suppressed: 48 }, { tokenHash: 'repeated' }]);
   });
 
   await test('serves the group list when recording last_seen throws', async () => {
@@ -190,6 +221,23 @@ await describe('machine policy service', async () => {
 
     assert.ok(result.ok);
     assert.deepEqual(result.data.appControl, { approvedApplications: [] });
+  });
+
+  await test('client config of a machine without a token hash carries no request token', async () => {
+    const { token } = await createMachineToken({
+      groupId: 'policy-request-token-group',
+      hostname: 'policy-request-token-pc',
+      classroomName: 'Policy Request Token Classroom',
+    });
+    const machine = await classroomStorage.getMachineByDownloadTokenHash(hashMachineToken(token));
+    assert.ok(machine);
+
+    const enrolled = await resolveMachineClientConfig(machine);
+    const unenrolled = await resolveMachineClientConfig({ ...machine, downloadTokenHash: null });
+
+    assert.ok(enrolled.ok && unenrolled.ok);
+    assert.equal(enrolled.data.requestToken, createMachineRequestToken(machine));
+    assert.equal('requestToken' in unenrolled.data, false);
   });
 
   await test('requires a machine token to open an events stream', async () => {

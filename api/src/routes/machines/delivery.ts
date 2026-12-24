@@ -37,6 +37,8 @@ import {
   createRouteHandler,
   getWildcardPathParam,
   sendFailOpenWhitelist,
+  sendRejectedMachineToken,
+  sendWhitelistUnavailable,
   sendJsonInternalError,
   sendMachineServiceError,
   sendWhitelistDelivery,
@@ -506,6 +508,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
             appControl: result.data.appControl,
             vmInternet: result.data.vmInternet,
             ...(result.data.decommission && { decommission: result.data.decommission }),
+            ...(result.data.requestToken && { requestToken: result.data.requestToken }),
           })
         );
       }
@@ -513,6 +516,10 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
   );
 
   app.get('/w/whitelist.txt', (_req: Request, res: Response): void => {
+    if (config.machineUnknownTokenMode === 'reject') {
+      sendRejectedMachineToken(res);
+      return;
+    }
     sendFailOpenWhitelist(res);
   });
 
@@ -520,7 +527,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
     '/w/:machineToken/whitelist.txt',
     createRouteHandler(
       'Error serving tokenized whitelist',
-      sendFailOpenWhitelist,
+      sendWhitelistUnavailable,
       async (req: Request, res: Response): Promise<void> => {
         const delivery = await resolveMachineWhitelist(
           getFirstParam(req.params.machineToken),

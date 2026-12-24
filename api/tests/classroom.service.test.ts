@@ -38,7 +38,7 @@ function makeScope(overrides: Partial<ClassroomAccessScope> = {}): ClassroomAcce
 }
 
 void describe('classroom.service facade', () => {
-  void it('re-exports the exact 24 named exports and default export with strict identity', () => {
+  void it('re-exports the exact 23 named exports and default export with strict identity', () => {
     const expectedMap: Record<string, unknown> = {
       createClassroom: classroomCommand.createClassroom,
       updateClassroom: classroomCommand.updateClassroom,
@@ -58,7 +58,6 @@ void describe('classroom.service facade', () => {
       requestMachineDecommission: classroomMachineCommand.requestMachineDecommission,
       cancelMachineDecommission: classroomMachineCommand.cancelMachineDecommission,
       listMachines: classroomQuery.listMachines,
-      rotateMachineToken: classroomCommand.rotateMachineToken,
       registerMachine: classroomCommand.registerMachine,
       listClassrooms: classroomQuery.listClassrooms,
       getClassroom: classroomQuery.getClassroom,
@@ -69,7 +68,7 @@ void describe('classroom.service facade', () => {
     };
 
     const expectedKeys = Object.keys(expectedMap).sort();
-    assert.equal(expectedKeys.length, 24);
+    assert.equal(expectedKeys.length, 23);
     assert.deepEqual(Object.keys(classroomServiceDefault).sort(), expectedKeys);
 
     const namedKeys = Object.keys(classroomServiceModule)

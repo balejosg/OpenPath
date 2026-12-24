@@ -79,10 +79,6 @@ export const classroomBulkRemovalInputSchema = z.object({
   classroomId: z.string().min(1),
 });
 
-export const rotateMachineTokenInputSchema = z.object({
-  machineId: z.string(),
-});
-
 export const listApprovedAppsInputSchema = z.object({
   classroomId: z.string().min(1),
 });

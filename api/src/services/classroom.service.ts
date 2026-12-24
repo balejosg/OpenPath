@@ -22,7 +22,6 @@ export type {
   MachineRegistrationResult,
   MachineStatus,
   RegisterMachineInput,
-  RotateMachineTokenResult,
   SetActiveGroupInput,
   UpdateClassroomData,
 } from './classroom-service-shared.js';
@@ -48,7 +47,6 @@ export {
   deleteMachine,
   listExemptionsForClassroom,
   registerMachine,
-  rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,
 } from './classroom-command.service.js';
@@ -75,7 +73,6 @@ import {
   deleteMachine,
   listExemptionsForClassroom,
   registerMachine,
-  rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,
 } from './classroom-command.service.js';
@@ -97,7 +94,6 @@ export default {
   requestMachineDecommission,
   cancelMachineDecommission,
   listMachines,
-  rotateMachineToken,
   registerMachine,
   listClassrooms,
   getClassroom,

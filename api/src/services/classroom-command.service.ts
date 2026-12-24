@@ -15,7 +15,6 @@ import {
   forgetClassroomMachines,
   registerMachine,
   requestClassroomMachinesDecommission,
-  rotateMachineToken,
 } from './classroom-machine-command.service.js';
 
 export {
@@ -29,7 +28,6 @@ export {
   listExemptionsForClassroom,
   registerMachine,
   requestClassroomMachinesDecommission,
-  rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,
 };
@@ -45,7 +43,6 @@ export const ClassroomCommandService = {
   listExemptionsForClassroom,
   registerMachine,
   requestClassroomMachinesDecommission,
-  rotateMachineToken,
   setClassroomActiveGroup,
   updateClassroom,
 };

@@ -73,5 +73,6 @@ export const MachineClientConfigResponseSchema = z.object({
   decommission: MachineDecommissionDirectiveSchema.optional(),
   appControl: ClassroomAppControlConfigSchema.optional(),
   vmInternet: MachineVmInternetConfigSchema.optional(),
+  requestToken: z.string().optional(),
 });
 export type MachineClientConfigResponse = z.infer<typeof MachineClientConfigResponseSchema>;

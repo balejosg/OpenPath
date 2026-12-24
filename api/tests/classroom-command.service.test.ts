@@ -92,7 +92,7 @@ await describe('classroom command service exports', async () => {
     assert.equal(typeof service.createClassroom, 'function');
     assert.equal(typeof service.updateClassroom, 'function');
     assert.equal(typeof service.registerMachine, 'function');
-    assert.equal(typeof service.rotateMachineToken, 'function');
+    assert.equal('rotateMachineToken' in service, false);
     assert.equal(typeof service.createExemptionForClassroom, 'function');
     assert.equal(typeof service.createOperationalExemptionForClassroom, 'function');
   });

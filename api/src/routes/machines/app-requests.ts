@@ -5,7 +5,7 @@ import {
   MachineAppRequestSubmitSchema,
 } from '@openpath/shared';
 
-import { authenticateMachineToken, getFirstParam } from '../../lib/server-request-auth.js';
+import { authenticateMachineRequestToken, getFirstParam } from '../../lib/server-request-auth.js';
 import {
   getMachineAppRequestStatus,
   submitMachineAppRequest,
@@ -44,7 +44,7 @@ export function registerMachineAppRequestRoutes(app: Express): void {
       'Error submitting machine app request',
       sendJsonInternalError,
       async (req: Request, res: Response): Promise<void> => {
-        const machine = await authenticateMachineToken(req, res);
+        const machine = await authenticateMachineRequestToken(req, res);
         if (!machine) {
           return;
         }
@@ -81,7 +81,7 @@ export function registerMachineAppRequestRoutes(app: Express): void {
       'Error reading machine app request status',
       sendJsonInternalError,
       async (req: Request, res: Response): Promise<void> => {
-        const machine = await authenticateMachineToken(req, res);
+        const machine = await authenticateMachineRequestToken(req, res);
         if (!machine) {
           return;
         }

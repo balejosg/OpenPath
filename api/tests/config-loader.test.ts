@@ -143,4 +143,26 @@ void describe('config loader', () => {
       );
     }
   });
+
+  void test('observes unknown machine tokens unless rejection is configured', () => {
+    for (const value of [undefined, '', 'observe']) {
+      const config = loadConfig({ NODE_ENV: 'test', MACHINE_UNKNOWN_TOKEN_MODE: value });
+      assert.equal(config.machineUnknownTokenMode, 'observe');
+    }
+    assert.equal(
+      loadConfig({ NODE_ENV: 'test', MACHINE_UNKNOWN_TOKEN_MODE: ' reject ' })
+        .machineUnknownTokenMode,
+      'reject'
+    );
+  });
+
+  void test('refuses to start with an unrecognised unknown token mode', () => {
+    for (const value of ['Reject', 'enforce', 'true']) {
+      assert.throws(
+        () => loadConfig({ NODE_ENV: 'test', MACHINE_UNKNOWN_TOKEN_MODE: value }),
+        /MACHINE_UNKNOWN_TOKEN_MODE must be "observe" or "reject"/,
+        value
+      );
+    }
+  });
 });

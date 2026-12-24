@@ -24,7 +24,6 @@ import {
   registerMachineInputSchema,
   rejectAppRequestInputSchema,
   removeApprovedAppInputSchema,
-  rotateMachineTokenInputSchema,
   setActiveGroupInputSchema,
   setFavoriteClassroomInputSchema,
   setVmInternetDefaultInputSchema,
@@ -304,15 +303,5 @@ export const classroomMutationProcedures = {
         throwClassroomServiceError(result.error);
       }
       return result.data;
-    }),
-
-  rotateMachineToken: adminProcedure
-    .input(rotateMachineTokenInputSchema)
-    .mutation(async ({ input }) => {
-      const result = await ClassroomService.rotateMachineToken(input.machineId);
-      if (!result.ok) {
-        throwClassroomServiceError(result.error);
-      }
-      return { success: true, whitelistUrl: result.data.whitelistUrl };
     }),
 };

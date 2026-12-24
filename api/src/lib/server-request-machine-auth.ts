@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 
 import * as classroomStorage from './classroom-storage.js';
 import { hashMachineToken } from './machine-download-token.js';
+import { isMachineRequestTokenFor, readMachineRequestTokenId } from './machine-request-token.js';
 import { getBearerTokenValue } from './server-request-http.js';
 
 type MachineByToken = Awaited<ReturnType<typeof classroomStorage.getMachineByDownloadTokenHash>>;
@@ -35,7 +36,30 @@ export async function resolveMachineTokenAccess(
   return machine ?? null;
 }
 
-export async function resolveMachineTokenHostnameAccess(params: {
+/**
+ * For the request endpoints only: accepts the machine token or the request
+ * token. Every other route must keep using resolveMachineTokenAccess.
+ */
+export async function resolveMachineRequestTokenAccess(
+  token: string
+): Promise<AuthenticatedMachine | null> {
+  const byMachineToken = await resolveMachineTokenAccess(token);
+  if (byMachineToken) {
+    return byMachineToken;
+  }
+
+  const normalizedToken = token.trim();
+  const machineId = readMachineRequestTokenId(normalizedToken);
+  if (!machineId) {
+    return null;
+  }
+
+  const machine = await classroomStorage.getMachineById(machineId);
+  return machine && isMachineRequestTokenFor(normalizedToken, machine) ? machine : null;
+}
+
+/** Request endpoints only: the hostname must belong to the token's machine. */
+export async function resolveMachineRequestTokenHostnameAccess(params: {
   machineToken: string;
   hostname: string;
 }): Promise<
@@ -48,7 +72,7 @@ export async function resolveMachineTokenHostnameAccess(params: {
     }
 > {
   const requestedHostname = params.hostname.trim().toLowerCase();
-  const machine = await resolveMachineTokenAccess(params.machineToken);
+  const machine = await resolveMachineRequestTokenAccess(params.machineToken);
   if (!machine) {
     return { ok: false, error: 'invalid-token', requestedHostname };
   }
@@ -65,9 +89,10 @@ export async function resolveMachineTokenHostnameAccess(params: {
   };
 }
 
-export async function authenticateMachineToken(
+async function authenticateBearerMachine(
   req: Request,
-  res: Response
+  res: Response,
+  resolveAccess: (token: string) => Promise<AuthenticatedMachine | null>
 ): Promise<AuthenticatedMachine | null> {
   const machineToken = getBearerTokenValue(req.headers.authorization);
   if (!machineToken) {
@@ -75,11 +100,26 @@ export async function authenticateMachineToken(
     return null;
   }
 
-  const machine = await resolveMachineTokenAccess(machineToken);
+  const machine = await resolveAccess(machineToken);
   if (!machine) {
     res.status(403).json({ success: false, error: 'Invalid machine token' });
     return null;
   }
 
   return machine;
+}
+
+export async function authenticateMachineToken(
+  req: Request,
+  res: Response
+): Promise<AuthenticatedMachine | null> {
+  return authenticateBearerMachine(req, res, resolveMachineTokenAccess);
+}
+
+/** Request endpoints only; see resolveMachineRequestTokenAccess. */
+export async function authenticateMachineRequestToken(
+  req: Request,
+  res: Response
+): Promise<AuthenticatedMachine | null> {
+  return authenticateBearerMachine(req, res, resolveMachineRequestTokenAccess);
 }

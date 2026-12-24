@@ -3,7 +3,7 @@ import * as classroomStorage from '../lib/classroom-storage.js';
 import { logger } from '../lib/logger.js';
 import { normalizeHostInput } from '../lib/machine-proof.js';
 import { parseWhitelistDomain } from '../lib/public-request-input.js';
-import { resolveMachineTokenHostnameAccess } from '../lib/server-request-auth.js';
+import { resolveMachineRequestTokenHostnameAccess } from '../lib/server-request-auth.js';
 import type { AuthenticatedMachine } from '../lib/server-request-auth.js';
 import { createRequest } from './request-command.service.js';
 import type { RequestCreationInput } from './request-command.service.js';
@@ -69,7 +69,7 @@ export interface MachineRequestAdmissionDeps {
   resolveMachinePolicyContext: (
     machine: Pick<AuthenticatedMachine, 'id' | 'classroomId'>
   ) => Promise<EffectivePolicyContext | null>;
-  resolveMachineTokenHostnameAccess: (params: {
+  resolveMachineRequestTokenHostnameAccess: (params: {
     machineToken: string;
     hostname: string;
   }) => Promise<MachineHostnameAccess>;
@@ -83,7 +83,7 @@ const defaultDeps: MachineRequestAdmissionDeps = {
   // decides enforcement.
   resolveMachinePolicyContext: (machine) =>
     classroomStorage.resolveEffectiveMachineEnforcementPolicyContextForMachine(machine),
-  resolveMachineTokenHostnameAccess,
+  resolveMachineRequestTokenHostnameAccess,
 };
 
 function resolveDeps(deps?: Partial<MachineRequestAdmissionDeps>): MachineRequestAdmissionDeps {
@@ -96,7 +96,7 @@ export async function resolveMachineRequestAdmission(
 ): Promise<PublicRequestResult<MachineRequestContext>> {
   const deps = resolveDeps(depsInput);
   const hostname = normalizeHostInput(input.hostnameRaw);
-  const access = await deps.resolveMachineTokenHostnameAccess({
+  const access = await deps.resolveMachineRequestTokenHostnameAccess({
     machineToken: input.token,
     hostname,
   });

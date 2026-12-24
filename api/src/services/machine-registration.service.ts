@@ -6,6 +6,7 @@ import {
   generateMachineToken,
   hashMachineToken,
 } from '../lib/machine-download-token.js';
+import { createMachineRequestToken } from '../lib/machine-request-token.js';
 import * as setupStorage from '../lib/setup-storage.js';
 
 export type MachineRegistrationServiceError =
@@ -31,10 +32,7 @@ export interface RegisterMachineWithTokenOutput {
   classroomName: string;
   machineHostname: string;
   reportedHostname: string;
-  whitelistUrl: string;
-}
-
-export interface RotateMachineDownloadTokenOutput {
+  requestToken: string;
   whitelistUrl: string;
 }
 
@@ -42,11 +40,18 @@ function getPublicUrl(): string {
   return config.publicUrl ?? `http://${config.host}:${String(config.port)}`;
 }
 
-async function issueMachineDownloadToken(machineId: string): Promise<string> {
+async function issueMachineTokens(
+  machineId: string
+): Promise<{ requestToken: string; whitelistUrl: string }> {
   const token = generateMachineToken();
   const tokenHash = hashMachineToken(token);
-  await classroomStorage.setMachineDownloadTokenHash(machineId, tokenHash);
-  return buildWhitelistUrl(getPublicUrl(), token);
+  const stored = await classroomStorage.setMachineDownloadTokenHash(machineId, tokenHash);
+  const requestToken = stored ? createMachineRequestToken(stored) : null;
+  if (!requestToken) {
+    throw new Error('Failed to store the machine token');
+  }
+
+  return { requestToken, whitelistUrl: buildWhitelistUrl(getPublicUrl(), token) };
 }
 
 export async function registerMachineWithToken(
@@ -127,7 +132,7 @@ export async function registerMachineWithToken(
     ...(input.version ? { version: input.version } : {}),
   });
 
-  const whitelistUrl = await issueMachineDownloadToken(machine.id);
+  const { requestToken, whitelistUrl } = await issueMachineTokens(machine.id);
 
   return {
     ok: true,
@@ -136,23 +141,12 @@ export async function registerMachineWithToken(
       classroomName: classroom.name,
       machineHostname: machine.hostname,
       reportedHostname: machine.reportedHostname ?? hostname,
+      requestToken,
       whitelistUrl,
-    },
-  };
-}
-
-export async function rotateMachineDownloadToken(
-  machineId: string
-): Promise<MachineRegistrationResult<RotateMachineDownloadTokenOutput>> {
-  return {
-    ok: true,
-    data: {
-      whitelistUrl: await issueMachineDownloadToken(machineId),
     },
   };
 }
 
 export default {
   registerMachineWithToken,
-  rotateMachineDownloadToken,
 };
