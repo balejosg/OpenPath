@@ -358,53 +358,12 @@ cmd_setup() {
     "$0" enroll --classroom "$classroom" --api-url "$api_url" --token-stdin
 }
 
+# The server no longer rotates download tokens. The name stays only to point
+# whoever still runs it at the way to renew one; it never calls the server.
 cmd_rotate_token() {
-    if [ ! -f "$ETC_CONFIG_DIR/api-url.conf" ]; then
-        echo -e "${RED}Error: Classroom mode is not configured${NC}"
-        echo "  Only machines registered in a classroom can rotate their token"
-        exit 1
-    fi
-
-    local api_url
-    api_url=$(cat "$ETC_CONFIG_DIR/api-url.conf")
-    local hostname
-    hostname=$(get_registered_machine_name)
-    local auth_token="" auth_source=""
-    resolve_rotation_auth_with_compat || true
-    auth_token="$ROTATION_AUTH_TOKEN"
-    auth_source="$ROTATION_AUTH_SOURCE"
-
-    if [ -z "$auth_token" ]; then
-        echo -e "${RED}Error: Could not find a credential to rotate the token${NC}"
-        echo "  Expected a token derivable from $WHITELIST_URL_CONF"
-        echo "  Fallback legacy: $(rotation_legacy_secret_path)"
-        exit 1
-    fi
-
-    echo -e "${BLUE}Rotating download token...${NC}"
-    echo "  Authentication: $auth_source"
-
-    local response
-    response=$(timeout 30 curl -s -X POST \
-        -H "Authorization: Bearer $auth_token" \
-        -H "Content-Type: application/json" \
-        "$api_url/api/machines/$hostname/rotate-download-token" 2>/dev/null)
-
-    if echo "$response" | grep -q '"success":true'; then
-        local new_url
-        new_url=$(echo "$response" | grep -o '"whitelistUrl":"[^"]*"' | sed 's/"whitelistUrl":"//;s/"$//')
-        if [ -n "$new_url" ] && is_tokenized_whitelist_url "$new_url" && persist_openpath_whitelist_url "$new_url"; then
-            echo -e "${GREEN}✓ Token rotated successfully${NC}"
-            echo "  New URL saved in $WHITELIST_URL_CONF"
-        else
-            echo -e "${RED}✗ Rotation succeeded but no new URL was received${NC}"
-            exit 1
-        fi
-    else
-        echo -e "${RED}✗ Error rotating token${NC}"
-        echo "  Response: $response"
-        exit 1
-    fi
+    echo -e "${RED}openpath rotate-token is no longer available${NC}"
+    echo "  To renew this machine's token, register it again with: openpath enroll"
+    exit 1
 }
 
 resolve_rotation_auth_token() {

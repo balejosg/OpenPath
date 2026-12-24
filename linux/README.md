@@ -49,7 +49,6 @@ The installed CLI exposes:
 - `openpath disable`
 - `openpath restart`
 - `openpath setup`
-- `openpath rotate-token`
 - `openpath enroll`
 - `openpath self-update`
 

@@ -334,7 +334,7 @@ Defaults!/usr/local/bin/dnsmasq-watchdog.sh env_reset
 Defaults!/usr/local/bin/dnsmasq-watchdog.sh secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # NOTE: The following commands REQUIRE the root password:
-# openpath update, enable, disable, force, restart, rotate-token, enroll, setup
+# openpath update, enable, disable, force, restart, enroll, setup
 EOF
 
     chmod 440 /etc/sudoers.d/openpath

@@ -752,7 +752,6 @@ cmd_help() {
     echo "  disable         Disable system"
     echo "  restart         Restart services"
     echo "  setup           Setup assistant (Classroom mode only)"
-    echo "  rotate-token    Rotate download token (Classroom mode)"
     echo "  enroll          Register machine in a classroom"
     echo "  self-update     Update agent to the latest version"
     echo "  help            Show this help"

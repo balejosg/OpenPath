@@ -1856,3 +1856,53 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"DISABLED_UPSTREAM=10.77.0.53"* ]]
 }
+
+# Runs the real CLI from a throwaway install dir with sudo and curl recorded.
+run_openpath_cli() {
+    local root="$TEST_TMP_DIR/cli"
+    local lib_dir="$root/install/lib"
+
+    mkdir -p "$lib_dir" "$root/etc" "$root/var" "$root/bin"
+    cp "$PROJECT_DIR"/linux/lib/* "$lib_dir/"
+    cp -r "$PROJECT_DIR/linux/libexec" "$root/install/"
+    cp "$PROJECT_DIR/runtime/browser-policy-spec.json" "$root/install/libexec/"
+    sed "s|^INSTALL_DIR=.*|INSTALL_DIR=\"$root/install\"|" \
+        "$PROJECT_DIR/linux/scripts/runtime/openpath-cmd.sh" > "$root/openpath"
+    printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n' "$root" > "$root/bin/sudo"
+    printf '#!/bin/bash\necho "curl" >> "%s/calls"\n' "$root" > "$root/bin/curl"
+    chmod +x "$root/openpath" "$root/bin/sudo" "$root/bin/curl"
+    printf '%s\n' "http://127.0.0.1:1" > "$root/etc/api-url.conf"
+    printf '%s\n' "http://127.0.0.1:1/w/secret-machine-token/whitelist.txt" \
+        > "$root/etc/whitelist-url.conf"
+
+    run env PATH="$root/bin:$PATH" ETC_CONFIG_DIR="$root/etc" VAR_STATE_DIR="$root/var" \
+        LOG_FILE="$root/openpath.log" "$root/openpath" "$@"
+}
+
+@test "openpath rotate-token only points to enrolling again" {
+    run_openpath_cli rotate-token
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"openpath enroll"* ]]
+    [[ "$output" != *"secret-machine-token"* ]]
+    [ ! -e "$TEST_TMP_DIR/cli/calls" ]
+}
+
+@test "openpath help no longer offers rotate-token" {
+    run_openpath_cli help
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"enroll"* ]]
+    [[ "$output" != *"rotate-token"* ]]
+}
+
+@test "rotate-token is not listed as a root command or in the sudoers notes" {
+    run grep -l 'rotate-token' \
+        "$PROJECT_DIR/linux/debian-package/etc/sudoers.d/openpath" \
+        "$PROJECT_DIR/linux/lib/install-core-steps.sh" \
+        "$PROJECT_DIR/linux/README.md"
+    [ "$status" -eq 1 ]
+
+    run grep '^ROOT_COMMANDS=.*rotate-token' "$PROJECT_DIR/linux/scripts/runtime/openpath-cmd.sh"
+    [ "$status" -eq 1 ]
+}

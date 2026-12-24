@@ -48,7 +48,7 @@ NC='\033[0m'
 READ_ONLY_ROOT_COMMANDS="status test check health domains log logs doctor"
 
 # Comandos de escritura que requieren root (estos pedirán contraseña si no es root).
-ROOT_COMMANDS="update force enable disable restart rotate-token enroll setup self-update"
+ROOT_COMMANDS="update force enable disable restart enroll setup self-update"
 
 # Auto-elevar a root si el comando lo requiere
 auto_elevate() {

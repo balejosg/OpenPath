@@ -1,7 +1,7 @@
 # OpenPath System - sudo permissions (restrictive)
 # Only read-only commands are passwordless.
-# Destructive commands (update, enable, disable, force, restart, rotate-token,
-# enroll, setup, self-update) REQUIRE root password.
+# Destructive commands (update, enable, disable, force, restart, enroll, setup,
+# self-update) REQUIRE root password.
 
 # Permitir a todos los usuarios ejecutar comandos de LECTURA sin contraseña
 # Estos son seguros: no modifican configuración ni desactivan protecciones
@@ -32,4 +32,4 @@ Defaults!/usr/local/bin/dnsmasq-watchdog.sh env_reset
 Defaults!/usr/local/bin/dnsmasq-watchdog.sh secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # NOTA: Los siguientes comandos REQUIEREN contraseña de root:
-# openpath update, enable, disable, force, restart, rotate-token, enroll, setup
+# openpath update, enable, disable, force, restart, enroll, setup
