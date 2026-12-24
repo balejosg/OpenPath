@@ -624,6 +624,75 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
     assert_eq!(host.close_and_wait(), Some(0));
 }
 
+/// Rewrites the fixture's native state after applying `change` to it.
+fn update_native_state(
+    fixture: &Fixture,
+    change: impl FnOnce(&mut serde_json::Map<String, Value>),
+) {
+    let path = fixture.native.join("native-state.json");
+    let mut state: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    change(state.as_object_mut().unwrap());
+    write_text(&path, &state.to_string());
+}
+
+/// Returns the `get-machine-token` and `get-config` answers for a fixture.
+fn token_answers(fixture: &Fixture) -> (Value, Value) {
+    let etc = fixture.root.join("etc");
+    let etc = etc.to_str().unwrap();
+    let mut host = HostProcess::spawn_with_env(fixture, &[], &[("OPENPATH_ETC_DIR", etc)]);
+    let token = host.send(&json!({"action": "get-machine-token"}));
+    let config = host.send(&json!({"action": "get-config"}));
+    assert_eq!(host.close_and_wait(), Some(0));
+    (token, config)
+}
+
+#[test]
+fn request_token_is_preferred_over_the_whitelist_url_token() {
+    let fixture = build_fixture("request-token", false, false);
+    update_native_state(&fixture, |state| {
+        state.insert("requestToken".to_string(), json!("request-only-token"));
+    });
+
+    let (token, config) = token_answers(&fixture);
+
+    assert_eq!(token["token"], "request-only-token");
+    assert_eq!(config["machineToken"], "request-only-token");
+    assert_eq!(
+        config["whitelistUrl"],
+        "https://api.parity.invalid/w/tok12345678/whitelist.txt"
+    );
+}
+
+#[test]
+fn request_token_is_enough_without_a_whitelist_url() {
+    let fixture = build_fixture("request-token-only", false, false);
+    update_native_state(&fixture, |state| {
+        state.remove("whitelistUrl");
+        state.insert("requestToken".to_string(), json!("request-only-token"));
+    });
+
+    let (token, config) = token_answers(&fixture);
+
+    assert_eq!(token["success"], true);
+    assert_eq!(token["token"], "request-only-token");
+    assert_eq!(config["success"], true);
+    assert_eq!(config["machineToken"], "request-only-token");
+    assert_eq!(config["whitelistUrl"], "");
+}
+
+#[test]
+fn blank_request_token_falls_back_to_the_whitelist_url_token() {
+    let fixture = build_fixture("request-token-blank", false, false);
+    update_native_state(&fixture, |state| {
+        state.insert("requestToken".to_string(), json!("   "));
+    });
+
+    let (token, config) = token_answers(&fixture);
+
+    assert_eq!(token["token"], "tok12345678");
+    assert_eq!(config["machineToken"], "tok12345678");
+}
+
 #[test]
 fn firefox_browser_launch_arguments_start_native_host() {
     let manifest_path =

@@ -104,11 +104,14 @@ function Get-OpenPathRequestSetupState {
     $classroomId = Get-OpenPathRequestSetupStringValue -Config $Config -PropertyNames @('classroomId')
     $machineName = Get-OpenPathRequestSetupStringValue -Config $Config -PropertyNames @('machineName')
     $version = Get-OpenPathRequestSetupStringValue -Config $Config -PropertyNames @('version')
-    $machineToken = Get-OpenPathRequestSetupMachineToken -WhitelistUrl $whitelistUrl
+    # requestToken only authorizes requests; without it, fall back to the whitelist URL token.
+    $requestToken = Get-OpenPathRequestSetupStringValue -Config $Config -PropertyNames @('requestToken')
+    $machineToken = if ($requestToken) { $requestToken } else { Get-OpenPathRequestSetupMachineToken -WhitelistUrl $whitelistUrl }
 
     $requestSetupRequested = [bool](
         $apiUrl -or
         $whitelistUrl -or
+        $requestToken -or
         $classroom -or
         $classroomId
     )
@@ -126,6 +129,7 @@ function Get-OpenPathRequestSetupState {
                 WhitelistUrl = ''
                 WhitelistTokenConfigured = $false
                 MachineToken = ''
+                RequestToken = ''
                 TokenState = 'not_requested'
                 Classroom = ''
                 ClassroomId = ''
@@ -144,7 +148,7 @@ function Get-OpenPathRequestSetupState {
     if (-not $apiUrlConfigured) {
         $missingFields += 'apiUrl'
     }
-    if (-not $whitelistTokenConfigured) {
+    if (-not $whitelistTokenConfigured -and -not $requestToken) {
         $missingFields += 'whitelistUrl'
     }
     if (-not $classroomConfigured) {
@@ -164,6 +168,7 @@ function Get-OpenPathRequestSetupState {
             WhitelistUrl = $whitelistUrl
             WhitelistTokenConfigured = $whitelistTokenConfigured
             MachineToken = $machineToken
+            RequestToken = $requestToken
             TokenState = $tokenState
             Classroom = $classroom
             ClassroomId = $classroomId
@@ -205,7 +210,7 @@ function New-OpenPathRequestSetupNativeHostState {
     }
 
     $resolvedMachineName = if ($MachineName) { $MachineName } else { [string]$state.MachineName }
-    return [ordered]@{
+    $nativeState = [ordered]@{
         machineName = $resolvedMachineName
         whitelistUrl = [string]$state.WhitelistUrl
         apiUrl = [string]$state.ApiUrl
@@ -215,6 +220,11 @@ function New-OpenPathRequestSetupNativeHostState {
         version = [string]$state.Version
         syncedAt = $SyncedAt
     }
+    if ($state.RequestToken) {
+        $nativeState['requestToken'] = [string]$state.RequestToken
+    }
+
+    return $nativeState
 }
 
 Export-ModuleMember -Function @(

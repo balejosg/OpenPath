@@ -937,3 +937,295 @@ EOF
     [ "${lines[1]}" = "require_openpath_request_setup_complete:runtime browser integration" ]
     [ "${#lines[@]}" -eq 2 ]
 }
+
+################################################################################
+# Rejected machine token (ADR 0011): a PC left open by a remote-disable marker
+# must close once the server keeps rejecting its token.
+################################################################################
+
+# Writes a 127.0.0.1 whitelist server and a runner that drives main() against it,
+# one cycle per mode, with the clock under test control.
+write_token_rejection_harness() {
+    local state_dir="$1"
+
+    mkdir -p "$state_dir/etc"
+
+    cat > "$state_dir/server.py" <<'EOF'
+import http.server
+import pathlib
+import sys
+
+state = pathlib.Path(sys.argv[1])
+REJECTED = b'{"success":false,"code":"MACHINE_TOKEN_REJECTED","error":"Invalid machine token"}'
+OTHER = b'{"success":false,"code":"SOMETHING_ELSE","error":"Forbidden"}'
+MARKER = ("X-OpenPath-Token-Status", "rejected")
+MODES = {
+    "rejected": (403, [MARKER], REJECTED),
+    "rejected-lowercase": (403, [("x-openpath-token-status", "rejected")], REJECTED),
+    "no-header": (403, [], REJECTED),
+    "other-code": (403, [MARKER], OTHER),
+    "header-on-401": (401, [MARKER], REJECTED),
+    "unavailable": (503, [], b"unavailable"),
+    "not-modified": (304, [], b""),
+    "valid": (200, [("ETag", '"fresh"')], b"## WHITELIST\nfresh-one.example.org\nfresh-two.example.org\n"),
+}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        status, headers, body = MODES[(state / "mode").read_text().strip()]
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+(state / "port").write_text(str(server.server_address[1]))
+server.serve_forever()
+EOF
+
+    cat > "$state_dir/run.sh" <<'EOF'
+#!/bin/bash
+# usage: run.sh <project_dir> <state_dir> <cached: disabled|filtered> <step>...
+# A step is <mode> or <mode>@<seconds after the previous step> (default 300).
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+cached="$3"
+shift 3
+
+export ETC_CONFIG_DIR="$state_dir/etc"
+export VAR_STATE_DIR="$state_dir"
+export INSTALL_DIR="$state_dir/install"
+export LOG_FILE="$state_dir/openpath.log"
+mkdir -p "$INSTALL_DIR/lib"
+: > "$INSTALL_DIR/VERSION"
+: > "$INSTALL_DIR/lib/defaults.conf"
+cp "$project_dir/linux/lib/common.sh" "$INSTALL_DIR/lib/"
+
+source "$project_dir/linux/lib/common.sh"
+source "$project_dir/linux/lib/dns-validation.sh"
+
+export WHITELIST_FILE="$state_dir/whitelist.txt"
+export DNSMASQ_CONF="$state_dir/openpath.conf"
+export DNSMASQ_CONF_HASH="$state_dir/openpath.conf.hash"
+export BROWSER_POLICIES_HASH="$state_dir/browser.hash"
+export SYSTEM_DISABLED_FLAG="$state_dir/system-disabled.flag"
+
+python3 "$state_dir/server.py" "$state_dir" &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 1 100); do
+    [ -s "$state_dir/port" ] && break
+    sleep 0.1
+done
+WHITELIST_URL="http://127.0.0.1:$(cat "$state_dir/port")/w/secret-machine-token/whitelist.txt"
+printf '%s\n' "http://api.control.example.org:3000" > "$ETC_CONFIG_DIR/api-url.conf"
+
+if [ "$cached" = disabled ]; then
+    printf '#DESACTIVADO\n' > "$WHITELIST_FILE"
+    : > "$SYSTEM_DISABLED_FLAG"
+else
+    printf '## WHITELIST\ncached.example.org\n' > "$WHITELIST_FILE"
+fi
+printf '"old-etag"\n' > "${WHITELIST_FILE}.etag"
+: > "$DNSMASQ_CONF"
+
+activate_calls=0
+
+log() { echo "$1"; }
+log_warn() { echo "$1"; }
+init_directories() { :; }
+detect_primary_dns() { echo "8.8.8.8"; }
+get_captive_portal_state() { echo "${FAKE_PORTAL_STATE:-AUTHENTICATED}"; }
+parse_whitelist_sections() { :; }
+check_firewall_status() { echo "inactive"; }
+save_checkpoint() { :; }
+generate_dnsmasq_config() { :; }
+require_openpath_request_setup_complete() { :; }
+generate_chromium_policies() { :; }
+sync_firefox_managed_extension_policy() { :; }
+get_policies_hash() { echo "policies-hash"; }
+restart_dnsmasq() { return 0; }
+verify_dns() { return 0; }
+activate_firewall() { activate_calls=$((activate_calls + 1)); return 0; }
+deactivate_firewall() { :; }
+enter_fail_open_mode() { :; }
+flush_connections() { :; }
+flush_dns_cache() { :; }
+force_browser_close() { :; }
+systemctl() { :; }
+
+FAKE_NOW=$(command date +%s)
+date() {
+    if [ "${1:-}" = "+%s" ]; then
+        echo "$FAKE_NOW"
+    else
+        command date "$@"
+    fi
+}
+
+{
+    cat "$project_dir/linux/lib/openpath-update-whitelist.sh"
+    cat "$project_dir/linux/lib/openpath-update-runtime.sh"
+    awk '/^main\(\) \{/,/^}/' "$project_dir/linux/scripts/runtime/openpath-update.sh"
+} > "$state_dir/openpath-update-main.sh"
+source "$state_dir/openpath-update-main.sh"
+apply_runtime_reconciliation_plan() { activate_firewall; }
+
+step_number=0
+for step in "$@"; do
+    mode="${step%@*}"
+    advance=300
+    [ "$mode" != "$step" ] && advance="${step#*@}"
+    FAKE_NOW=$((FAKE_NOW + advance))
+    step_number=$((step_number + 1))
+    printf '%s\n' "$mode" > "$state_dir/mode"
+    main
+    state=open
+    head -n 1 "$WHITELIST_FILE" | grep -q DESACTIVADO || state=filtering
+    flag=absent
+    [ -f "$SYSTEM_DISABLED_FLAG" ] && flag=present
+    printf 'step=%s mode=%s state=%s flag=%s activations=%s\n' \
+        "$step_number" "$mode" "$state" "$flag" "$activate_calls"
+done
+EOF
+    chmod +x "$state_dir/run.sh"
+}
+
+run_token_rejection_cycles() {
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+    write_token_rejection_harness "$state_dir"
+    run "$state_dir/run.sh" "$PROJECT_DIR" "$state_dir" "$@"
+}
+
+@test "rejected token keeps a remote-disabled PC open for five cycles and closes it on the sixth" {
+    run_token_rejection_cycles disabled rejected rejected rejected rejected rejected rejected rejected
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=5 mode=rejected state=open flag=present activations=0"* ]]
+    [[ "$output" == *"step=6 mode=rejected state=filtering flag=absent activations=1"* ]]
+    [[ "$output" == *"step=7 mode=rejected state=filtering flag=absent"* ]]
+    [ "$(cat "$state_dir/whitelist.txt")" = "$(printf '## WHITELIST\n127.0.0.1\napi.control.example.org')" ] \
+        || [ "$(cat "$state_dir/whitelist.txt")" = "$(printf '## WHITELIST\napi.control.example.org')" ]
+    [ ! -f "$state_dir/whitelist.txt.etag" ]
+    [ "$(grep -c 'leaving the remote-disabled state' <<< "$output")" -eq 1 ]
+}
+
+@test "rejected token is never written to the update log" {
+    run_token_rejection_cycles disabled rejected rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"secret-machine-token"* ]]
+    ! grep -q 'secret-machine-token' "$TEST_TMP_DIR/token-rejection/openpath.log" 2>/dev/null
+}
+
+@test "rejected token header name is matched without regard to case" {
+    run_token_rejection_cycles disabled \
+        rejected-lowercase rejected-lowercase rejected-lowercase \
+        rejected-lowercase rejected-lowercase rejected-lowercase
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=6 mode=rejected-lowercase state=filtering"* ]]
+}
+
+@test "rejected token counts answers closer than four minutes only once" {
+    run_token_rejection_cycles disabled \
+        rejected rejected@60 rejected@60 rejected@60 rejected@60 rejected@60 rejected@60
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=7 mode=rejected state=open flag=present"* ]]
+}
+
+@test "rejected token is not inferred from a 403 without the header, another code or another status" {
+    local mode
+    for mode in no-header other-code header-on-401 unavailable; do
+        rm -rf "$TEST_TMP_DIR/token-rejection"
+        run_token_rejection_cycles disabled "$mode" "$mode" "$mode" "$mode" "$mode" "$mode" "$mode"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"step=7 mode=$mode state=open flag=present activations=0"* ]]
+        [ ! -f "$TEST_TMP_DIR/token-rejection/whitelist.txt.rejections" ]
+    done
+}
+
+@test "rejected token count is reset by a 304 in between" {
+    run_token_rejection_cycles disabled \
+        rejected rejected rejected rejected rejected not-modified \
+        rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=11 mode=rejected state=open flag=present"* ]]
+}
+
+@test "rejected token count survives a failure that is not a rejection" {
+    run_token_rejection_cycles disabled \
+        rejected rejected rejected unavailable rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=6 mode=rejected state=open flag=present"* ]]
+    [[ "$output" == *"step=7 mode=rejected state=filtering flag=absent"* ]]
+}
+
+@test "rejected token restriction is replaced by the next valid whitelist" {
+    run_token_rejection_cycles disabled \
+        rejected rejected rejected rejected rejected rejected valid
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=7 mode=valid state=filtering flag=absent"* ]]
+    grep -qx 'fresh-one.example.org' "$state_dir/whitelist.txt"
+    [ ! -f "$state_dir/whitelist.txt.rejections" ]
+}
+
+@test "rejected token leaves a filtered cached whitelist as it is" {
+    run_token_rejection_cycles filtered \
+        rejected rejected rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_TMP_DIR/token-rejection/whitelist.txt")" = "$(printf '## WHITELIST\ncached.example.org')" ]
+    [ -f "$TEST_TMP_DIR/token-rejection/whitelist.txt.etag" ]
+}
+
+@test "rejected token is not counted while a captive portal is being authenticated" {
+    FAKE_PORTAL_STATE=PORTAL run_token_rejection_cycles disabled \
+        rejected rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=6 mode=rejected state=open flag=present activations=0"* ]]
+    [ ! -f "$TEST_TMP_DIR/token-rejection/whitelist.txt.rejections" ]
+}
+
+@test "rejected token count starts from zero when its state file is unreadable" {
+    local state_dir="$TEST_TMP_DIR/token-rejection"
+    mkdir -p "$state_dir"
+    printf 'not a counter\n' > "$state_dir/whitelist.txt.rejections"
+
+    run_token_rejection_cycles disabled rejected rejected rejected rejected rejected rejected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"step=5 mode=rejected state=open"* ]]
+    [[ "$output" == *"step=6 mode=rejected state=filtering"* ]]
+}
+
+@test "reset_cached_whitelist_state forgets the rejected token count" {
+    local state_dir="$TEST_TMP_DIR/reset-rejections"
+    mkdir -p "$state_dir"
+    export WHITELIST_FILE="$state_dir/whitelist.txt"
+    export SYSTEM_DISABLED_FLAG="$state_dir/disabled.flag"
+    export DNSMASQ_CONF_HASH="$state_dir/conf.hash"
+    export BROWSER_POLICIES_HASH="$state_dir/browser.hash"
+    printf '6 1000\n' > "${WHITELIST_FILE}.rejections"
+
+    eval "$(awk '/^reset_cached_whitelist_state\(\) \{/,/^}/' "$PROJECT_DIR/linux/lib/runtime-cli-commands.sh")"
+    reset_cached_whitelist_state
+
+    [ ! -f "${WHITELIST_FILE}.rejections" ]
+}

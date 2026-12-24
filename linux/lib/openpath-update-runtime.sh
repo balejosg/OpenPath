@@ -4,6 +4,11 @@
 # openpath-update-runtime.sh - Runtime reconciliation and fail-open helpers
 ################################################################################
 
+# A machine left open by a remote-disable marker is only closed after this many
+# token rejections, each at least the minimum interval after the previous one.
+TOKEN_REJECTION_THRESHOLD=6
+TOKEN_REJECTION_MIN_INTERVAL_SECONDS=240
+
 cleanup_system() {
     log "=== Activating fail-open mode ==="
 
@@ -75,6 +80,87 @@ apply_captive_portal_preflight() {
             log "⚠ No connectivity to validate captive portal - keeping current enforcement"
             ;;
     esac
+
+    return 0
+}
+
+# Counts one token rejection and prints the total.
+register_token_rejection() {
+    local state_file="${WHITELIST_FILE}.rejections"
+    local count="" last="" now
+    now=$(date +%s)
+
+    if [ -f "$state_file" ]; then
+        read -r count last < "$state_file" || true
+    fi
+    [[ "$count" =~ ^[1-9][0-9]*$ ]] || count=0
+    [[ "$last" =~ ^[1-9][0-9]*$ ]] || last=0
+
+    if [ "$count" -eq 0 ] || [ "$last" -gt "$now" ] ||
+        [ $((now - last)) -ge "$TOKEN_REJECTION_MIN_INTERVAL_SECONDS" ]; then
+        count=$((count + 1))
+        printf '%s %s\n' "$count" "$now" > "${state_file}.tmp" && mv "${state_file}.tmp" "$state_file"
+    fi
+
+    echo "$count"
+}
+
+# Replaces the cached list with one that allows only the control-plane hosts.
+write_token_rejected_whitelist() {
+    local api_url_conf="${OPENPATH_API_URL_CONF:-$ETC_CONFIG_DIR/api-url.conf}"
+    local api_url="" conf url host
+    local hosts=""
+
+    for conf in "$api_url_conf" "${HEALTH_API_URL_CONF:-}"; do
+        if [ -n "$conf" ] && [ -f "$conf" ]; then
+            api_url=$(tr -d '\r\n' < "$conf" 2>/dev/null || true)
+        fi
+        [ -n "$api_url" ] && break
+    done
+
+    for url in "$WHITELIST_URL" "$api_url"; do
+        host=$(get_url_host "$url")
+        if validate_domain "$host"; then
+            hosts+="$host"$'\n'
+        fi
+    done
+
+    local temp_file="${WHITELIST_FILE}.tmp"
+    {
+        printf '## WHITELIST\n'
+        printf '%s' "$hosts" | sort -u
+    } > "$temp_file" && mv "$temp_file" "$WHITELIST_FILE"
+}
+
+# Returns 0 when a rejected token is being handled here, so the cycle goes on
+# with the cached list instead of the download-failure plan. That only happens
+# while the cached list is the remote-disable marker: a filtering list is
+# treated like any other failed download.
+handle_rejected_machine_token() {
+    local download_succeeded="${1:-false}"
+
+    if [ "$download_succeeded" = true ]; then
+        [ -z "${WHITELIST_FILE:-}" ] || rm -f "${WHITELIST_FILE}.rejections"
+        return 1
+    fi
+
+    [ "${WHITELIST_TOKEN_REJECTED:-false}" = true ] || return 1
+
+    local rejections
+    rejections=$(register_token_rejection)
+    check_emergency_disable || return 1
+
+    if [ "$rejections" -lt "$TOKEN_REJECTION_THRESHOLD" ]; then
+        log "Machine token rejected ($rejections/$TOKEN_REJECTION_THRESHOLD) - keeping the remote-disabled state"
+        return 0
+    fi
+
+    if write_token_rejected_whitelist; then
+        rm -f "${WHITELIST_FILE}.etag"
+        log_warn "Machine token still rejected - leaving the remote-disabled state and filtering with control-plane domains only"
+    else
+        log_warn "Machine token still rejected but the cached whitelist could not be replaced"
+    fi
 
     return 0
 }

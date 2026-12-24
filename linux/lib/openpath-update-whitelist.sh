@@ -4,6 +4,13 @@
 # openpath-update-whitelist.sh - Whitelist download and emergency mode helpers
 ################################################################################
 
+# True after a download the server refused because this machine's token is invalid.
+WHITELIST_TOKEN_REJECTED=false
+
+redact_whitelist_url() {
+    sed -E 's#(/w/)[^/?#]+#\1[redacted]#g; s#([?&]token=)[^&#]*#\1[redacted]#g' <<< "$1"
+}
+
 get_whitelist_url() {
     if [ -f "$WHITELIST_URL_CONF" ]; then
         cat "$WHITELIST_URL_CONF"
@@ -67,8 +74,10 @@ validate_whitelist_content() {
     return 0
 }
 
+# shellcheck disable=SC2034  # WHITELIST_TOKEN_REJECTED is read by openpath-update-runtime.sh.
 download_whitelist() {
-    log "Downloading whitelist from: $WHITELIST_URL"
+    log "Downloading whitelist from: $(redact_whitelist_url "$WHITELIST_URL")"
+    WHITELIST_TOKEN_REJECTED=false
 
     local temp_file="${WHITELIST_FILE}.tmp"
     local headers_file="${WHITELIST_FILE}.headers.tmp"
@@ -80,7 +89,7 @@ download_whitelist() {
     fi
 
     local curl_args=(
-        -L -f -sS --compressed
+        -L -sS --compressed
         --connect-timeout 15
         -D "$headers_file"
         -o "$temp_file"
@@ -93,10 +102,14 @@ download_whitelist() {
     if timeout 30 curl "${curl_args[@]}" "$WHITELIST_URL" 2>/dev/null; then
         local status=""
         local new_etag=""
+        local token_status_rejected=false
 
         while IFS= read -r line; do
             if [[ "$line" =~ ^HTTP/[^[:space:]]+[[:space:]]+([0-9]{3}) ]]; then
                 status="${BASH_REMATCH[1]}"
+                token_status_rejected=false
+            elif [[ "${line,,}" =~ ^x-openpath-token-status:[[:space:]]*rejected[[:space:]]*$ ]]; then
+                token_status_rejected=true
             elif [[ "$line" =~ ^[Ee][Tt][Aa][Gg]: ]]; then
                 new_etag="${line#*:}"
                 new_etag="${new_etag//$'\r'/}"
@@ -111,7 +124,15 @@ download_whitelist() {
             return 0
         fi
 
-        if [ -s "$temp_file" ]; then
+        if [[ "$status" =~ ^[45] ]]; then
+            # A rejection needs the status, the header and the body code: a 403
+            # from a proxy or a portal in between is an ordinary failure.
+            if [ "$status" = "403" ] && [ "$token_status_rejected" = true ] &&
+                grep -Eq '"code"[[:space:]]*:[[:space:]]*"MACHINE_TOKEN_REJECTED"' "$temp_file" 2>/dev/null; then
+                WHITELIST_TOKEN_REJECTED=true
+                log_warn "The server rejected this machine's token"
+            fi
+        elif [ -s "$temp_file" ]; then
             if validate_whitelist_content "$temp_file"; then
                 mv "$temp_file" "$WHITELIST_FILE"
                 rm -f "$headers_file"

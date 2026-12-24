@@ -8,7 +8,7 @@ function Get-OpenPathFromUrl {
         [string]$Url
     )
 
-    Write-OpenPathLog "Downloading whitelist from $Url"
+    Write-OpenPathLog "Downloading whitelist from $(ConvertTo-OpenPathRedactedValue -Value $Url)"
 
     $etagPath = Join-Path $script:OpenPathRoot 'data\whitelist.etag'
     $cachedEtag = $null

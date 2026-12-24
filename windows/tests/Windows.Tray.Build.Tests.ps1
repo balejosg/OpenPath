@@ -180,6 +180,21 @@
         $source | Should -Not -Match 'Stop-Process|taskkill'
     }
 
+    It "authenticates app requests with requestToken before the whitelist URL token" {
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $loader = [regex]::Match($source, '(?s)public static NativeConfig LoadNativeConfig\(.*?public static string GetRequestsStorePath').Value
+        $loader | Should -Not -BeNullOrEmpty
+        $loader | Should -Match 'obj\.GetString\("requestToken", ""\)\.Trim\(\)'
+        $loader.IndexOf('"requestToken"') | Should -BeLessThan $loader.IndexOf('"/w/"')
+        $loader | Should -Match 'config\.MachineToken\.Length == 0 && marker >= 0'
+    }
+
+    It "reports never-approvable only for the APP_NEVER_APPROVABLE code, not for any refused request" {
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
+        $source | Should -Match 'if \(string\.Equals\(code, "APP_NEVER_APPROVABLE", StringComparison\.OrdinalIgnoreCase\)\)'
+        $source | Should -Not -Match 'StatusCode == 403'
+    }
+
     It "keeps the tray self-test fixture cases aligned with the shared contract" {
         $contractPath = Join-Path (Join-Path (Join-Path $script:RepoRoot "shared") "contracts") "app-control-catalog.contract.json"
         $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"

@@ -794,6 +794,34 @@ public static class OpenPathAbandonedMutexHolder {
             $script:sleeps.Count | Should -Be 0
         }
 
+        It "Reports a confirmed token rejection without retrying it" {
+            $rejection = [System.InvalidOperationException]::new('HTTP 403')
+            $rejection.Data['OpenPathTokenRejected'] = $true
+            $script:downloadErrors.Enqueue($rejection)
+
+            $result = Get-OpenPathWhitelistDownloadResult -Config $script:config -SleepAction $script:sleepAction
+
+            $result.DownloadFailed | Should -BeTrue
+            $result.TokenRejected | Should -BeTrue
+            $result.ErrorText | Should -BeExactly 'HTTP 403 MACHINE_TOKEN_REJECTED'
+            $script:downloadCalls | Should -Be 1
+        }
+
+        It "Does not report a plain <Message> answer as a token rejection" -TestCases @(
+            @{ Message = 'HTTP 403' }
+            @{ Message = 'HTTP 404' }
+        ) {
+            param($Message)
+
+            $script:downloadErrors.Enqueue([System.Management.Automation.RuntimeException]::new($Message))
+
+            $result = Get-OpenPathWhitelistDownloadResult -Config $script:config -SleepAction $script:sleepAction
+
+            $result.DownloadFailed | Should -BeTrue
+            $result.TokenRejected | Should -BeFalse
+            $result.ErrorText | Should -Be $Message
+        }
+
         It "Gives up after the configured delays and reports the last error" {
             foreach ($i in 1..5) { $script:downloadErrors.Enqueue((New-TransportFailure -Message "transport error $i")) }
 
@@ -1411,6 +1439,274 @@ public static class OpenPathAbandonedMutexHolder {
                 $script:failsafeEntries | Should -Be 0
                 $script:protectedModeRestores | Should -Be 0
                 $script:healthStatuses[-1] | Should -Be 'DEGRADED'
+            }
+
+            Context "Rejected machine token" {
+                BeforeEach {
+                    $internal = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+                    . (Join-Path $internal "Common.Domains.ps1")
+                    . (Join-Path $internal "Common.Whitelist.Sections.ps1")
+                    . (Join-Path $internal "Common.Whitelist.ps1")
+                    . (Join-Path $internal "EndpointPolicyState.ps1")
+                    . (Join-Path $internal "Update.Script.Rollback.ps1")
+
+                    $script:CheckpointPath = Join-Path $script:dataDir 'checkpoints'
+                    $script:etagPath = Join-Path $script:dataDir 'whitelist.etag'
+                    $script:backupPath = Join-Path $script:dataDir 'whitelist.backup.txt'
+                    Set-Content -Path $script:whitelistPath -Value '# DESACTIVADO'
+                    Set-Content -Path $script:etagPath -Value '"disabled-etag"'
+
+                    $script:rejectedToken = 'secret-token-0123456789'
+                    $script:rejectedText = 'HTTP 403 MACHINE_TOKEN_REJECTED'
+                    $script:rejectedConfig = [pscustomobject]@{
+                        whitelistUrl = "http://lists.school.test:8443/w/$($script:rejectedToken)/whitelist.txt"
+                        apiUrl       = 'https://api.school.test'
+                    }
+                    $script:t0 = [datetime]::SpecifyKind([datetime]'2026-12-24T10:00:00', [System.DateTimeKind]::Utc)
+                    $script:cycle = 0
+                    $script:logMessages = [System.Collections.Generic.List[string]]::new()
+                    $script:failsafeListAtEntry = @()
+
+                    function Write-OpenPathLog { param([string]$Message, [string]$Level) $script:logMessages.Add($Message) }
+                    function Write-UpdateCatchLog { param([string]$Message, [string]$Level) }
+                    function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) return (& $Action) }
+                    function Test-FirewallActive { return $false }
+                    function Test-OpenPathAdapterDnsPinnedToLocalResolver { return $false }
+                    function Update-OpenPathDnsPolicy { param($WhitelistedDomains, $BlockedSubdomains) return $true }
+                    function Restore-OpenPathProtectedMode { param($Config, $PolicyState, $WhitelistSections) $script:protectedModeRestores++ }
+                    function Restore-OpenPathCheckpoint {
+                        param($Config, $WhitelistPath, $StaleFailsafeStatePath)
+                        return [bool](Restore-OpenPathLatestCheckpoint -Config $Config -WhitelistPath $WhitelistPath).Success
+                    }
+                    function Enter-StaleWhitelistFailsafe {
+                        param($Config, $WhitelistAgeHours, $StaleFailsafeStatePath)
+                        $script:failsafeEntries++
+                        $script:failsafeListAtEntry = @((Get-OpenPathWhitelistSectionsFromFile -Path $script:whitelistPath).Whitelist)
+                        Set-Content $StaleFailsafeStatePath '{}'
+                    }
+
+                    # One update cycle that failed to download; cycles are five minutes apart.
+                    function Invoke-TestFailedCycle {
+                        param([string]$ErrorText = $script:rejectedText, [int]$Times = 1, [int]$MinutesApart = 5, [bool]$StaleFailsafe = $true)
+
+                        for ($i = 0; $i -lt $Times; $i++) {
+                            $script:cycle += $MinutesApart
+                            Handle-OpenPathDownloadFailure -Config $script:rejectedConfig -WhitelistPath $script:whitelistPath `
+                                -StaleFailsafeStatePath $script:stalePath -StaleWhitelistMaxAgeHours 24 -EnableStaleFailsafe $StaleFailsafe `
+                                -DownloadFailureStatePath $script:failureStatePath -DownloadErrorText $ErrorText `
+                                -Now $script:t0.AddMinutes($script:cycle)
+                        }
+                    }
+
+                    function Test-TestListDisabled {
+                        return [bool](Get-OpenPathWhitelistSectionsFromFile -Path $script:whitelistPath).IsDisabled
+                    }
+                }
+
+                It "Keeps a disabled classroom open for five rejections" {
+                    Invoke-TestFailedCycle -Times 5
+
+                    Test-TestListDisabled | Should -BeTrue
+                    Test-Path $script:etagPath | Should -BeTrue
+                    $script:failsafeEntries | Should -Be 0
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -Be 5
+                }
+
+                It "Closes on the sixth rejection with only the control-plane hosts" {
+                    Invoke-TestFailedCycle -Times 6
+
+                    Test-TestListDisabled | Should -BeFalse
+                    $sections = Get-OpenPathWhitelistSectionsFromFile -Path $script:whitelistPath
+                    (@($sections.Whitelist) | Sort-Object) -join ',' | Should -Be 'api.school.test,lists.school.test'
+                    Test-Path $script:etagPath | Should -BeFalse
+                    $script:failsafeEntries | Should -Be 1
+                    (@($script:failsafeListAtEntry) | Sort-Object) -join ',' | Should -Be 'api.school.test,lists.school.test'
+                    $script:healthStatuses[-1] | Should -Be 'STALE_FAILSAFE'
+                }
+
+                It "Closes even when the stale fail-safe is disabled" {
+                    Invoke-TestFailedCycle -Times 6 -StaleFailsafe $false
+
+                    Test-TestListDisabled | Should -BeFalse
+                    $script:failsafeEntries | Should -Be 1
+                }
+
+                It "Restores the browser policies that opening the PC removed" {
+                    $script:rejectedConfig | Add-Member -NotePropertyName enableBrowserPolicies -NotePropertyValue $true
+                    $script:browserPolicyCalls = @()
+                    function Set-AllBrowserPolicy {
+                        param($BlockedPaths, $Config)
+                        $script:browserPolicyCalls += [bool](Test-TestListDisabled)
+                    }
+
+                    Invoke-TestFailedCycle -Times 5
+                    $script:browserPolicyCalls.Count | Should -Be 0
+
+                    Invoke-TestFailedCycle -Times 3
+
+                    $script:browserPolicyCalls.Count | Should -Be 1
+                    $script:browserPolicyCalls[0] | Should -BeFalse
+                }
+
+                It "Leaves the browsers alone when browser policies are turned off" {
+                    $script:rejectedConfig | Add-Member -NotePropertyName enableBrowserPolicies -NotePropertyValue $false
+                    $script:browserPolicyCalls = 0
+                    function Set-AllBrowserPolicy { param($BlockedPaths, $Config) $script:browserPolicyCalls++ }
+
+                    Invoke-TestFailedCycle -Times 6
+
+                    Test-TestListDisabled | Should -BeFalse
+                    $script:browserPolicyCalls | Should -Be 0
+                }
+
+                It "Stays closed and reports it when the browser policies cannot be restored" {
+                    $script:rejectedConfig | Add-Member -NotePropertyName enableBrowserPolicies -NotePropertyValue $true
+                    $script:reportedActions = @()
+                    function Set-AllBrowserPolicy { param($BlockedPaths, $Config) throw 'policy store locked' }
+                    function Send-OpenPathHealthReport { param($Status, $DnsServiceRunning, $DnsResolving, $FailCount, $Actions) $script:reportedActions += $Actions }
+
+                    { Invoke-TestFailedCycle -Times 6 } | Should -Not -Throw
+
+                    Test-TestListDisabled | Should -BeFalse
+                    $script:failsafeEntries | Should -Be 1
+                    $script:reportedActions[-1] | Should -Match 'machine_token_rejected_restricted; browser_policies_failed'
+                }
+
+                It "Logs the transition once and never writes the token" {
+                    Invoke-TestFailedCycle -Times 9
+
+                    @($script:logMessages | Where-Object { $_ -match 'leaving the remote-disabled state' }).Count | Should -Be 1
+                    ($script:logMessages -join "`n") | Should -Not -Match $script:rejectedToken
+                    (Get-Content $script:failureStatePath -Raw) | Should -Not -Match $script:rejectedToken
+                    (Get-Content $script:whitelistPath -Raw) | Should -Not -Match $script:rejectedToken
+                }
+
+                It "Does not count rejections that arrive less than four minutes apart" {
+                    Invoke-TestFailedCycle -Times 12 -MinutesApart 1
+
+                    Test-TestListDisabled | Should -BeTrue
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -BeLessThan 6
+                }
+
+                It "Never closes on <ErrorText> failures" -TestCases @(
+                    @{ ErrorText = 'HTTP 403' }
+                    @{ ErrorText = 'HTTP 503' }
+                ) {
+                    param($ErrorText)
+
+                    Invoke-TestFailedCycle -ErrorText $ErrorText -Times 20
+
+                    Test-TestListDisabled | Should -BeTrue
+                    Test-Path $script:etagPath | Should -BeTrue
+                    $script:failsafeEntries | Should -Be 0
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -Be 0
+                }
+
+                It "Neither counts nor resets the rejections on another failure" {
+                    Invoke-TestFailedCycle -Times 5
+                    Invoke-TestFailedCycle -ErrorText 'HTTP 503' -Times 3
+                    Test-TestListDisabled | Should -BeTrue
+
+                    Invoke-TestFailedCycle
+
+                    Test-TestListDisabled | Should -BeFalse
+                }
+
+                It "Restarts the rejection run after a <Answer> answer" -TestCases @(
+                    @{ Answer = '304' }
+                    @{ Answer = 'remote-disable' }
+                ) {
+                    param($Answer)
+
+                    Invoke-TestFailedCycle -Times 5
+                    if ($Answer -eq '304') {
+                        Handle-OpenPathNotModified -Config $script:rejectedConfig -WhitelistPath $script:whitelistPath `
+                            -StaleFailsafeStatePath $script:stalePath -DownloadFailureStatePath $script:failureStatePath
+                    }
+                    else {
+                        Handle-OpenPathDisabledWhitelist -Config $script:rejectedConfig -WhitelistPath $script:whitelistPath `
+                            -StaleFailsafeStatePath $script:stalePath -DownloadFailureStatePath $script:failureStatePath
+                    }
+                    Invoke-TestFailedCycle -Times 5
+
+                    Test-TestListDisabled | Should -BeTrue
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -Be 5
+                }
+
+                It "Reads a failure state written before the rejection counter existed" {
+                    Set-OpenPathTestFailureState -StatePath $script:failureStatePath -Count 7 -LastFailureUtc $script:t0
+
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -Be 0
+                    Invoke-TestFailedCycle
+
+                    Test-TestListDisabled | Should -BeTrue
+                    $state = Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath
+                    $state.ConsecutiveFailures | Should -Be 8
+                    $state.ConsecutiveTokenRejections | Should -Be 1
+                }
+
+                It "Leaves a filtered cached list as it is" {
+                    Set-Content -Path $script:whitelistPath -Value "## WHITELIST`nexample.org"
+                    $before = Get-Content $script:whitelistPath -Raw
+
+                    Invoke-TestFailedCycle -Times 10
+
+                    (Get-Content $script:whitelistPath -Raw) | Should -BeExactly $before
+                    Test-Path $script:etagPath | Should -BeTrue
+                }
+
+                It "Does not re-arm while a captive portal is active, and closes once it ends" {
+                    $script:testPortalActive = $true
+                    function Test-OpenPathCaptivePortalModeActive { param([switch]$SkipExpiredRestore) return [bool]$script:testPortalActive }
+
+                    Invoke-TestFailedCycle -Times 8
+
+                    Test-TestListDisabled | Should -BeTrue
+                    $script:failsafeEntries | Should -Be 0
+                    $script:protectedModeRestores | Should -Be 0
+
+                    $script:testPortalActive = $false
+                    Invoke-TestFailedCycle
+
+                    Test-TestListDisabled | Should -BeFalse
+                    $script:failsafeEntries | Should -Be 1
+                }
+
+                It "Applies a valid list answered with 200 after closing" {
+                    Invoke-TestFailedCycle -Times 6
+
+                    Handle-OpenPathWhitelistApply `
+                        -Config ([pscustomobject]@{ enableBrowserPolicies = $false }) `
+                        -Whitelist ([pscustomobject]@{ Whitelist = @('example.org'); BlockedSubdomains = @(); BlockedPaths = @() }) `
+                        -WhitelistPath $script:whitelistPath `
+                        -StaleFailsafeStatePath $script:stalePath `
+                        -DownloadFailureStatePath $script:failureStatePath
+
+                    @((Get-OpenPathWhitelistSectionsFromFile -Path $script:whitelistPath).Whitelist) | Should -Be @('example.org')
+                    Test-Path $script:stalePath | Should -BeFalse
+                    (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveTokenRejections | Should -Be 0
+                }
+
+                It "Does not bring the disabled list back on a rollback with checkpoints <Checkpoints>" -TestCases @(
+                    @{ Checkpoints = $true }
+                    @{ Checkpoints = $false }
+                ) {
+                    param($Checkpoints)
+
+                    $script:rejectedConfig | Add-Member -NotePropertyName enableCheckpointRollback -NotePropertyValue $Checkpoints
+                    # What every cycle does before downloading: copy the list it starts from.
+                    Invoke-TestFailedCycle -Times 5
+                    Backup-OpenPathWhitelistState -WhitelistPath $script:whitelistPath -BackupPath $script:backupPath `
+                        -EnableCheckpointRollback $Checkpoints -MaxCheckpoints 3
+                    Start-Sleep -Milliseconds 20
+                    Invoke-TestFailedCycle
+
+                    $rollback = Invoke-OpenPathUpdateRollback -Config $script:rejectedConfig -WhitelistPath $script:whitelistPath `
+                        -BackupPath $script:backupPath -StaleFailsafeStatePath $script:stalePath
+
+                    $rollback.RollbackSucceeded | Should -BeTrue
+                    Test-TestListDisabled | Should -BeFalse
+                }
             }
         }
 

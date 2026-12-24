@@ -118,6 +118,83 @@ Describe "Browser Module - Native Host" {
             $nativeState.version | Should -Be "test-version"
             $nativeState.syncedAt | Should -Be "2026-05-04T00:00:00.0000000Z"
         }
+
+        It "Prefers requestToken over the token in the whitelist URL" {
+            $state = Get-OpenPathRequestSetupState -Config ([PSCustomObject]@{
+                    apiUrl = "https://school.example"
+                    whitelistUrl = "https://school.example/w/machine-token-123/whitelist.txt"
+                    requestToken = "request-token-abc"
+                    classroomId = "classroom-123"
+                })
+
+            $state.Ready | Should -BeTrue
+            $state.MachineToken | Should -Be "request-token-abc"
+        }
+
+        It "Is ready with requestToken and no whitelist URL" {
+            $state = Get-OpenPathRequestSetupState -Config ([PSCustomObject]@{
+                    apiUrl = "https://school.example"
+                    requestToken = "request-token-abc"
+                    classroomId = "classroom-123"
+                })
+
+            $state.Status | Should -Be "ready"
+            $state.MachineToken | Should -Be "request-token-abc"
+            $state.TokenState | Should -Be "ready"
+            $state.WhitelistUrl | Should -Be ""
+            $state.WhitelistTokenConfigured | Should -BeFalse
+            @($state.MissingFields).Count | Should -Be 0
+        }
+
+        It "Uses the whitelist URL token when a state has no usable requestToken" {
+            $legacyState = '{"apiUrl":"https://school.example","whitelistUrl":"https://school.example/w/machine-token-123/whitelist.txt","classroomId":"classroom-123"}'
+            $configs = @(
+                ($legacyState | ConvertFrom-Json),
+                ($legacyState -replace '}$', ',"requestToken":""}' | ConvertFrom-Json),
+                ($legacyState -replace '}$', ',"requestToken":"   "}' | ConvertFrom-Json),
+                ($legacyState -replace '}$', ',"requestToken":null}' | ConvertFrom-Json)
+            )
+
+            foreach ($config in $configs) {
+                $state = Get-OpenPathRequestSetupState -Config $config
+
+                $state.Ready | Should -BeTrue
+                $state.MachineToken | Should -Be "machine-token-123"
+            }
+        }
+
+        It "Writes requestToken to the native host state and keeps the whitelist URL" {
+            $nativeState = New-OpenPathRequestSetupNativeHostState -Config ([PSCustomObject]@{
+                    apiUrl = "https://school.example"
+                    whitelistUrl = "https://school.example/w/machine-token-123/whitelist.txt"
+                    requestToken = "request-token-abc"
+                    classroomId = "classroom-123"
+                })
+
+            $nativeState['requestToken'] | Should -Be "request-token-abc"
+            $nativeState['whitelistUrl'] | Should -Be "https://school.example/w/machine-token-123/whitelist.txt"
+        }
+
+        It "Writes requestToken to the native host state from a hashtable config" {
+            $nativeState = New-OpenPathRequestSetupNativeHostState -Config @{
+                apiUrl = "https://school.example"
+                requestToken = "request-token-abc"
+                classroomId = "classroom-123"
+            }
+
+            $nativeState['requestToken'] | Should -Be "request-token-abc"
+        }
+
+        It "Leaves requestToken out of the native host state when the config has none" {
+            $nativeState = New-OpenPathRequestSetupNativeHostState -Config ([PSCustomObject]@{
+                    apiUrl = "https://school.example"
+                    whitelistUrl = "https://school.example/w/machine-token-123/whitelist.txt"
+                    classroomId = "classroom-123"
+                })
+
+            $nativeState.Contains('requestToken') | Should -BeFalse
+            $nativeState['whitelistUrl'] | Should -Be "https://school.example/w/machine-token-123/whitelist.txt"
+        }
     }
 
     Context "Native host manifest parity with the shared contract fixture" {
@@ -2880,6 +2957,28 @@ Describe "Browser Module - Native Host" {
 
             Remove-Item function:\Write-NativeHostLog -ErrorAction SilentlyContinue
             Remove-Variable -Name CapturedNativeHostLog -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It "Answers get-config and get-machine-token with the request token" {
+            $nativeHostActionsPath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "NativeHost.Actions.ps1")
+            . $nativeHostActionsPath
+
+            $sections = [PSCustomObject]@{ Whitelist = @(); BlockedSubdomains = @() }
+            $state = [PSCustomObject]@{
+                machineName = "lab-pc-01"
+                apiUrl = "https://school.example"
+                classroomId = "classroom-123"
+                requestToken = "request-token-abc"
+            }
+
+            $config = Invoke-NativeHostMessageAction -Message ([PSCustomObject]@{ action = 'get-config' }) -State $state -Sections $sections -Action 'get-config'
+            $token = Invoke-NativeHostMessageAction -Message ([PSCustomObject]@{ action = 'get-machine-token' }) -State $state -Sections $sections -Action 'get-machine-token'
+
+            $config.success | Should -BeTrue
+            $config.machineToken | Should -Be "request-token-abc"
+            $config.whitelistUrl | Should -Be ""
+            $token.success | Should -BeTrue
+            $token.token | Should -Be "request-token-abc"
         }
 
         It "Writes native host logs with shared file access and retry tolerance" {

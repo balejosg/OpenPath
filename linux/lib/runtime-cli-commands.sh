@@ -230,6 +230,7 @@ reset_cached_whitelist_state() {
     rm -f \
         "$WHITELIST_FILE" \
         "${WHITELIST_FILE}.etag" \
+        "${WHITELIST_FILE}.rejections" \
         "$SYSTEM_DISABLED_FLAG" \
         "$DNSMASQ_CONF_HASH" \
         "$BROWSER_POLICIES_HASH"

@@ -447,6 +447,16 @@ Describe "Browser Module - Request Readiness" {
         Should -Invoke Get-OpenPathRequestSetupState -ModuleName Browser.RequestReadiness -Times 2 -Exactly
     }
 
+    It "Accepts a request token in place of the tokenized whitelist URL" {
+        $config = [PSCustomObject]@{
+            apiUrl = "https://school.example"
+            requestToken = "request-token-abc"
+            classroomId = "classroom-123"
+        }
+
+        Test-OpenPathBrowserRequestSetupReady -Config $config | Should -BeTrue
+    }
+
     It "Fails readiness when Firefox machine policy is missing" {
         $result = Get-OpenPathBrowserRequestReadiness `
             -Config ([PSCustomObject]@{

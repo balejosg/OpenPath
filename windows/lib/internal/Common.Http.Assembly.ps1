@@ -20,6 +20,35 @@ function Ensure-OpenPathHttpAssembly {
     }
 }
 
+function Test-OpenPathTokenRejectedResponse {
+    # true only for the server's explicit "this machine token is not valid" answer: 403 with both
+    # the rejection header and code. A portal or proxy 403 lacks them and is an ordinary failure.
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Response
+    )
+
+    if ([int]$Response.StatusCode -ne 403) {
+        return $false
+    }
+
+    $values = $null
+    if (-not $Response.Headers.TryGetValues('X-OpenPath-Token-Status', [ref]$values)) {
+        return $false
+    }
+    if (@($values) -notcontains 'rejected') {
+        return $false
+    }
+
+    try {
+        $body = $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+        return ([string]$body.code -ceq 'MACHINE_TOKEN_REJECTED')
+    }
+    catch {
+        return $false
+    }
+}
+
 function Invoke-OpenPathHttpGetText {
     <#
     .SYNOPSIS
@@ -79,6 +108,11 @@ function Invoke-OpenPathHttpGetText {
         }
 
         if (-not $response.IsSuccessStatusCode) {
+            if (Test-OpenPathTokenRejectedResponse -Response $response) {
+                $rejection = [System.InvalidOperationException]::new("HTTP $statusCode")
+                $rejection.Data['OpenPathTokenRejected'] = $true
+                throw $rejection
+            }
             throw "HTTP $statusCode"
         }
 

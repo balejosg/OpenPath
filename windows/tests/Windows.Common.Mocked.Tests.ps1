@@ -87,6 +87,81 @@ Describe "Common Module - Mocked Tests" {
         }
     }
 
+    Context "Rejected machine token answer" {
+        BeforeAll {
+            # Answers one request on 127.0.0.1 with the given raw HTTP response and returns the caught error.
+            function Get-TestHttpAnswerError {
+                param([string]$Status, [string[]]$Headers = @(), [string]$Body = '')
+
+                $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+                $listener.Start()
+                $server = $null
+                try {
+                    $lines = @("HTTP/1.1 $Status", "Content-Length: $($Body.Length)", 'Connection: close') + $Headers
+                    $answer = ($lines -join "`r`n") + "`r`n`r`n" + $Body
+                    $server = [powershell]::Create().AddScript({
+                            param($Listener, $Answer)
+                            $client = $Listener.AcceptTcpClient()
+                            $stream = $client.GetStream()
+                            $buffer = New-Object byte[] 8192
+                            $null = $stream.Read($buffer, 0, $buffer.Length)
+                            $bytes = [System.Text.Encoding]::ASCII.GetBytes($Answer)
+                            $stream.Write($bytes, 0, $bytes.Length)
+                            $client.Close()
+                        }).AddArgument($listener).AddArgument($answer)
+                    $null = $server.BeginInvoke()
+                    $url = "http://127.0.0.1:$($listener.LocalEndpoint.Port)/w/tok/whitelist.txt"
+                    InModuleScope Common -Parameters @{ Url = $url } {
+                        param($Url)
+                        try { Invoke-OpenPathHttpGetText -RequestUrl $Url -TimeoutSec 10 | Out-Null }
+                        catch { return $_.Exception }
+                    }
+                }
+                finally {
+                    $listener.Stop()
+                    if ($server) { $server.Dispose() }
+                }
+            }
+
+            $script:rejectionHeader = 'X-OpenPath-Token-Status: rejected'
+            $script:rejectionBody = '{"success":false,"code":"MACHINE_TOKEN_REJECTED","error":"Invalid machine token"}'
+        }
+
+        It "Marks a 403 that carries both the rejection header and code" {
+            $caught = Get-TestHttpAnswerError -Status '403 Forbidden' -Headers @($script:rejectionHeader) -Body $script:rejectionBody
+
+            $caught.Message | Should -BeExactly 'HTTP 403'
+            $caught.Data['OpenPathTokenRejected'] | Should -BeTrue
+        }
+
+        It "Treats <Name> as an ordinary download failure" -TestCases @(
+            @{ Name = 'a 403 without the header'; Status = '403 Forbidden'; Header = ''; Body = '{"code":"MACHINE_TOKEN_REJECTED"}' }
+            @{ Name = 'a 403 with another header value'; Status = '403 Forbidden'; Header = 'X-OpenPath-Token-Status: valid'; Body = '{"code":"MACHINE_TOKEN_REJECTED"}' }
+            @{ Name = 'a 403 with another code'; Status = '403 Forbidden'; Header = 'X-OpenPath-Token-Status: rejected'; Body = '{"code":"FORBIDDEN"}' }
+            @{ Name = 'a 403 with an HTML body'; Status = '403 Forbidden'; Header = 'X-OpenPath-Token-Status: rejected'; Body = '<html>portal</html>' }
+            @{ Name = 'a 503 with header and code'; Status = '503 Service Unavailable'; Header = 'X-OpenPath-Token-Status: rejected'; Body = '{"code":"MACHINE_TOKEN_REJECTED"}' }
+        ) {
+            param($Name, $Status, $Header, $Body)
+
+            $headers = @()
+            if ($Header) { $headers = @($Header) }
+            $caught = Get-TestHttpAnswerError -Status $Status -Headers $headers -Body $Body
+
+            $caught.Message | Should -BeExactly "HTTP $($Status.Substring(0, 3))"
+            $caught.Data['OpenPathTokenRejected'] | Should -BeNullOrEmpty
+        }
+
+        It "Does not write the machine token to the log" {
+            Mock Invoke-OpenPathHttpGetText { throw 'HTTP 403' } -ModuleName Common
+            Mock Write-OpenPathLog { } -ModuleName Common
+
+            { Get-OpenPathFromUrl -Url 'http://test.example.com/w/secret-token-0123456789/whitelist.txt' } | Should -Throw
+
+            Should -Invoke Write-OpenPathLog -ModuleName Common -Times 1 -ParameterFilter { $Message -like 'Downloading whitelist from *[[]redacted]*' }
+            Should -Invoke Write-OpenPathLog -ModuleName Common -Times 0 -ParameterFilter { $Message -match 'secret-token' }
+        }
+    }
+
     Context "Get-OpenPathFromUrl parsing" {
         It "Parses whitelist sections correctly" {
             Mock Invoke-OpenPathHttpGetText {

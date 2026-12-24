@@ -86,14 +86,16 @@ main() {
         download_succeeded=true
     fi
 
-    # shellcheck disable=SC1090,SC2154
-    eval "$(resolve_whitelist_download_plan "$download_succeeded")"
-    if ! apply_whitelist_download_plan \
-        "$WHITELIST_DOWNLOAD_PLAN" \
-        "${WHITELIST_AGE_HOURS:-0}" \
-        "${WHITELIST_REMAINING_HOURS:-0}" \
-        "${WHITELIST_CONTROL_HOST:-}"; then
-        return 0
+    if ! handle_rejected_machine_token "$download_succeeded"; then
+        # shellcheck disable=SC1090,SC2154
+        eval "$(resolve_whitelist_download_plan "$download_succeeded")"
+        if ! apply_whitelist_download_plan \
+            "$WHITELIST_DOWNLOAD_PLAN" \
+            "${WHITELIST_AGE_HOURS:-0}" \
+            "${WHITELIST_REMAINING_HOURS:-0}" \
+            "${WHITELIST_CONTROL_HOST:-}"; then
+            return 0
+        fi
     fi
 
     if check_emergency_disable; then

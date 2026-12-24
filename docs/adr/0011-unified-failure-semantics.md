@@ -125,3 +125,23 @@ stale.
   firewall, reports `FAIL_OPEN`, and never touches browser policies.
 - `PROTECTED` and `FAIL_OPEN` are distinct from the whitelist-disabled
   fail-open marker; neither path deletes the other marker.
+
+## Addendum (2026-12-24): rejected machine token
+
+A rejected token is not an outage and must not leave an endpoint open. A PC
+whose cached whitelist is the remote-disable marker is otherwise kept open by
+every failed download.
+
+- A rejection is HTTP 403 with `X-OpenPath-Token-Status: rejected` and body code
+  `MACHINE_TOKEN_REJECTED`. Any other 401, 403 or 5xx is an ordinary download
+  failure.
+- Six rejections, each at least four minutes apart, close such a PC: the cached
+  marker is replaced by a list with only the control-plane hosts, its ETag is
+  dropped, and filtering resumes (Windows enters the stale-whitelist fail-safe
+  and restores the browser policies that opening the PC had removed).
+  A successful download or a 304 resets the count; other failures neither add to
+  it nor reset it. A PC is not re-armed while a captive portal is being
+  authenticated.
+- A filtering whitelist is not changed by a rejection; it follows the ordinary
+  download-failure rules.
+- The next valid whitelist replaces the restriction.

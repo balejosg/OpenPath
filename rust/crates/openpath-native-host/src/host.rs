@@ -514,7 +514,13 @@ impl Host {
         raw.trim_end_matches('/').to_string()
     }
 
+    /// The token for student requests: the server's limited `requestToken` when
+    /// there is one, otherwise the token embedded in the whitelist URL.
     fn machine_token(&self, state: &Map<String, Value>) -> String {
+        let request_token = self.state_string(state, "requestToken");
+        if !request_token.is_empty() {
+            return request_token;
+        }
         let whitelist_url = self.whitelist_url(state);
         crate::paths::extract_machine_token(&whitelist_url)
     }

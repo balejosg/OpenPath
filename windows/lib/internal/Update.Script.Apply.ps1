@@ -40,8 +40,33 @@ function Test-OpenPathWhitelistDownloadRetryable {
     return $false
 }
 
+function Get-OpenPathTokenRejectedErrorText {
+    # the ErrorText of a confirmed token rejection; the update cycle hands only this text to the failure handler.
+    return 'HTTP 403 MACHINE_TOKEN_REJECTED'
+}
+
+function Test-OpenPathTokenRejectedException {
+    # true when the HTTP client marked the failure as the server rejecting the machine token
+    param(
+        [AllowNull()]
+        [System.Exception]$Exception
+    )
+
+    $current = $Exception
+    $depth = 0
+    while ($null -ne $current -and $depth -lt 10) {
+        if ($current.Data['OpenPathTokenRejected']) {
+            return $true
+        }
+        $current = $current.InnerException
+        $depth++
+    }
+
+    return $false
+}
+
 function Get-OpenPathWhitelistDownloadResult {
-    # fetches the whitelist from whitelistUrl and returns DownloadFailed, Whitelist, and ErrorText fields.
+    # fetches the whitelist from whitelistUrl and returns DownloadFailed, Whitelist, ErrorText, and TokenRejected fields.
     # A transient failure is retried after short delays before falling back to the cached whitelist:
     # right after resume from sleep the first attempt usually runs before Wi-Fi is up, and without a
     # retry the endpoint keeps enforcing a days-old cached policy until the next scheduled cycle.
@@ -58,6 +83,7 @@ function Get-OpenPathWhitelistDownloadResult {
         DownloadFailed = $false
         Whitelist = $null
         ErrorText = ''
+        TokenRejected = $false
     }
 
     $delays = @($RetryDelaySeconds | Where-Object { $_ -gt 0 })
@@ -71,6 +97,7 @@ function Get-OpenPathWhitelistDownloadResult {
             $result.Whitelist = Get-OpenPathFromUrl -Url $Config.whitelistUrl
             $result.DownloadFailed = $false
             $result.ErrorText = ''
+            $result.TokenRejected = $false
             if ($attempt -gt 1) {
                 Write-OpenPathLog "Whitelist download succeeded on attempt $attempt/$maxAttempts"
             }
@@ -79,6 +106,13 @@ function Get-OpenPathWhitelistDownloadResult {
         catch {
             $result.DownloadFailed = $true
             $result.ErrorText = [string]$_
+            $result.TokenRejected = Test-OpenPathTokenRejectedException -Exception $_.Exception
+            if ($result.TokenRejected) {
+                # A definite answer: retrying cannot change it.
+                $result.ErrorText = Get-OpenPathTokenRejectedErrorText
+                Write-OpenPathLog 'Whitelist download failed: the server rejected the machine token' -Level WARN
+                break
+            }
             $canRetry = ($attempt -lt $maxAttempts) -and (Test-OpenPathWhitelistDownloadRetryable -Exception $_.Exception)
             if (-not $canRetry) {
                 Write-OpenPathLog "Whitelist download failed: $_" -Level WARN
@@ -106,6 +140,7 @@ function Get-OpenPathWhitelistDownloadFailureState {
         ConsecutiveFailures = 0
         LastFailureUtc      = $null
         LastError           = ''
+        ConsecutiveTokenRejections = 0
     }
 
     if (-not (Test-Path -LiteralPath $StatePath -PathType Leaf)) {
@@ -147,6 +182,16 @@ function Get-OpenPathWhitelistDownloadFailureState {
             $consecutiveFailures = 0
         }
 
+        $tokenRejections = 0
+        if ($parsed.PSObject.Properties['consecutiveTokenRejections']) {
+            try {
+                $tokenRejections = [Math]::Max([int]$parsed.consecutiveTokenRejections, 0)
+            }
+            catch {
+                $tokenRejections = 0
+            }
+        }
+
         $lastFailureUtc = $null
         if ($parsed.PSObject.Properties['lastFailureUtc'] -and $parsed.lastFailureUtc) {
             try {
@@ -184,6 +229,7 @@ function Get-OpenPathWhitelistDownloadFailureState {
             ConsecutiveFailures = $consecutiveFailures
             LastFailureUtc      = $lastFailureUtc
             LastError           = $lastError
+            ConsecutiveTokenRejections = $tokenRejections
         }
     }
     catch {
@@ -203,7 +249,9 @@ function Save-OpenPathWhitelistDownloadFailureState {
         [AllowNull()]
         [object]$LastFailureUtc = $null,
 
-        [string]$LastError = ''
+        [string]$LastError = '',
+
+        [int]$ConsecutiveTokenRejections = 0
     )
 
     $lastFailureValue = $null
@@ -216,6 +264,7 @@ function Save-OpenPathWhitelistDownloadFailureState {
             consecutiveFailures = [Math]::Max([int]$ConsecutiveFailures, 0)
             lastFailureUtc      = $lastFailureValue
             lastError           = [string]$LastError
+            consecutiveTokenRejections = [Math]::Max([int]$ConsecutiveTokenRejections, 0)
         }) -Depth 4
 }
 
@@ -239,6 +288,7 @@ function Register-OpenPathWhitelistDownloadFailure {
     $state = Get-OpenPathWhitelistDownloadFailureState -StatePath $StatePath
     $consecutiveFailures = [int]$state.ConsecutiveFailures
     $lastFailureUtc = $state.LastFailureUtc
+    $tokenRejections = [int]$state.ConsecutiveTokenRejections
     $shouldCount = $true
 
     if ($consecutiveFailures -gt 0 -and $lastFailureUtc) {
@@ -250,6 +300,10 @@ function Register-OpenPathWhitelistDownloadFailure {
     if ($shouldCount) {
         $consecutiveFailures += 1
         $lastFailureUtc = $nowUtc
+        # Other failures neither add to nor break the run of rejections.
+        if ($ErrorText -ceq (Get-OpenPathTokenRejectedErrorText)) {
+            $tokenRejections += 1
+        }
     }
 
     $redactedError = ConvertTo-OpenPathRedactedValue -Value ([string]$ErrorText)
@@ -266,7 +320,8 @@ function Register-OpenPathWhitelistDownloadFailure {
             -StatePath $StatePath `
             -ConsecutiveFailures $consecutiveFailures `
             -LastFailureUtc $lastFailureUtc `
-            -LastError $redactedError
+            -LastError $redactedError `
+            -ConsecutiveTokenRejections $tokenRejections
     }
     catch {
         Write-OpenPathLog "Could not persist the whitelist download failure run: $_" -Level WARN
@@ -276,6 +331,7 @@ function Register-OpenPathWhitelistDownloadFailure {
         ConsecutiveFailures = $consecutiveFailures
         LastFailureUtc      = $lastFailureUtc
         LastError           = $redactedError
+        ConsecutiveTokenRejections = $tokenRejections
     }
 }
 
@@ -358,6 +414,95 @@ function Get-OpenPathCachedWhitelistAgeHours {
     return [Math]::Min([double]$writtenAgeHours, [double]$verifiedAgeHours)
 }
 
+function Close-OpenPathRejectedTokenEndpoint {
+    # A machine whose token the server keeps rejecting can no longer be told that its classroom
+    # reopened or closed, so it must not stay open on a cached disable marker. Replaces that marker
+    # with a list of the control-plane hosts only and enters the restricted mode. Returns $false,
+    # leaving everything as it was, when protection may not be re-armed right now.
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [string]$WhitelistPath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$StaleFailsafeStatePath,
+
+        [string]$HealthActionSuffix = ''
+    )
+
+    $sections = Get-OpenPathWhitelistSectionsFromFile -Path $WhitelistPath
+    if (-not $sections.IsDisabled) {
+        return $false
+    }
+
+    $portalModeActive = $false
+    if (Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) {
+        try { $portalModeActive = [bool](Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore) } catch { $portalModeActive = $false }
+    }
+    $eligibility = Resolve-OpenPathProtectedModeRestoreEligibility -Transition Reconcile -PolicyState (
+        Get-OpenPathEndpointPolicyState `
+            -WhitelistSections ([PSCustomObject]@{ IsDisabled = $false }) `
+            -PortalModeActive:$portalModeActive)
+    if (-not [bool]$eligibility.Allowed) {
+        Write-OpenPathLog "Rejected machine token: keeping the current state for now (reason=$($eligibility.Reason))" -Level WARN
+        return $false
+    }
+
+    $controlDomains = @(Get-OpenPathStaleFailsafeControlDomains -Config $Config)
+    $content = ConvertTo-OpenPathWhitelistFileContent -Whitelist $controlDomains -ImplicitDomains $controlDomains
+    $settings = Get-OpenPathUpdatePolicySettings -Config $Config
+    $dataDirectory = Split-Path $WhitelistPath -Parent
+
+    Invoke-OpenPathUpdateWritersLockScope -Stage 'token-rejected' -Action {
+        Write-OpenPathAtomicTextFile -Path $WhitelistPath -Content $content
+        # Without the ETag the next accepted download is a full 200 that replaces this list.
+        $etagPath = Join-Path $dataDirectory 'whitelist.etag'
+        if (Test-Path -LiteralPath $etagPath) {
+            Remove-Item -LiteralPath $etagPath -Force -ErrorAction SilentlyContinue
+        }
+        # A rollback must never bring the disable marker back.
+        Backup-OpenPathWhitelistState -WhitelistPath $WhitelistPath `
+            -BackupPath (Join-Path $dataDirectory 'whitelist.backup.txt') `
+            -EnableCheckpointRollback $settings.EnableCheckpointRollback `
+            -MaxCheckpoints $settings.MaxCheckpoints
+        Sync-FirefoxNativeHostMirror -Config $Config -WhitelistPath $WhitelistPath | Out-Null
+    } | Out-Null
+    Write-OpenPathLog 'Machine token still rejected - leaving the remote-disabled state and filtering with control-plane domains only' -Level WARN
+
+    Enter-StaleWhitelistFailsafe -Config $Config `
+        -WhitelistAgeHours (Get-OpenPathCachedWhitelistAgeHours -WhitelistPath $WhitelistPath) `
+        -StaleFailsafeStatePath $StaleFailsafeStatePath | Out-Null
+
+    # The fail-safe was made for a PC that was already filtering, so it never touches the browser
+    # policies. This PC was open, and opening it removed them.
+    $healthAction = 'machine_token_rejected_restricted'
+    if ([bool]$Config.enableBrowserPolicies) {
+        try {
+            Set-AllBrowserPolicy -Config $Config | Out-Null
+        }
+        catch {
+            $healthAction = "$healthAction; browser_policies_failed"
+            Write-OpenPathLog "Could not restore the browser policies after closing the PC: $_" -Level WARN
+        }
+    }
+
+    try {
+        $runtimeHealth = Get-OpenPathRuntimeHealth
+        Send-OpenPathHealthReport -Status 'STALE_FAILSAFE' `
+            -DnsServiceRunning $runtimeHealth.DnsServiceRunning `
+            -DnsResolving $runtimeHealth.DnsResolving `
+            -FailCount 0 `
+            -Actions (Join-OpenPathUpdateHealthActions -Action $healthAction -Suffix $HealthActionSuffix) | Out-Null
+    }
+    catch {
+        # Ignore health reporting errors
+    }
+
+    return $true
+}
+
 function Handle-OpenPathDownloadFailure {
     # applies the cached whitelist when a download fails; counts consecutive failures and enters the stale fail-safe only after the configured threshold; always sends a health report
     param(
@@ -402,6 +547,13 @@ function Handle-OpenPathDownloadFailure {
     $consecutiveFailures = [int]$failureState.ConsecutiveFailures
     $failureThreshold = [Math]::Max([int]$StaleFailsafeMinConsecutiveFailures, 1)
     $staleFailsafeCurrentlyActive = Test-Path -LiteralPath $StaleFailsafeStatePath
+
+    if ($DownloadErrorText -ceq (Get-OpenPathTokenRejectedErrorText) -and
+        [int]$failureState.ConsecutiveTokenRejections -ge 6 -and
+        (Close-OpenPathRejectedTokenEndpoint -Config $Config -WhitelistPath $WhitelistPath `
+                -StaleFailsafeStatePath $StaleFailsafeStatePath -HealthActionSuffix $HealthActionSuffix)) {
+        return
+    }
 
     # Phase 7 P2: the queue apply writes the overlay and AcrylicHosts.txt; it runs
     # inside the Acrylic writers lock so the dependency fast path (which waits on

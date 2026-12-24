@@ -1035,9 +1035,10 @@ namespace OpenPathTray
                 string apiUrl = obj.GetString("apiUrl", "").Trim();
                 string baseUrl = requestApiUrl.Length > 0 ? requestApiUrl : apiUrl;
                 config.ApiBaseUrl = baseUrl.TrimEnd('/');
+                config.MachineToken = obj.GetString("requestToken", "").Trim();
                 string whitelistUrl = obj.GetString("whitelistUrl", "");
                 int marker = whitelistUrl.IndexOf("/w/", StringComparison.OrdinalIgnoreCase);
-                if (marker >= 0)
+                if (config.MachineToken.Length == 0 && marker >= 0)
                 {
                     int start = marker + 3;
                     int end = whitelistUrl.IndexOf('/', start);
@@ -1156,7 +1157,7 @@ namespace OpenPathTray
                         {
                             JsonObject obj = Json.Parse(reader.ReadToEnd()) as JsonObject;
                             string code = obj == null ? "" : obj.GetString("code", "");
-                            if ((int)response.StatusCode == 403 || string.Equals(code, "APP_NEVER_APPROVABLE", StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(code, "APP_NEVER_APPROVABLE", StringComparison.OrdinalIgnoreCase))
                             {
                                 result.ErrorCode = "APP_NEVER_APPROVABLE";
                                 result.MessageKey = "never-approvable";
