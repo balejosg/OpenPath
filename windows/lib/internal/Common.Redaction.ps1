@@ -21,6 +21,7 @@ function ConvertTo-OpenPathRedactedValue {
 
 function ConvertTo-OpenPathRedactedObject {
     # recursively redacts all string leaves of $InputObject whether it is a string, dictionary, enumerable, or psobject.
+    # Token and secret properties are redacted whole, whatever their name's case.
     param(
         [AllowNull()]
         [object]$InputObject
@@ -34,22 +35,40 @@ function ConvertTo-OpenPathRedactedObject {
         return (ConvertTo-OpenPathRedactedValue -Value $InputObject)
     }
 
+    # Numbers and dates carry no token, and walking a date's properties never ends.
+    if ($InputObject -is [System.ValueType]) {
+        return $InputObject
+    }
+
+    $secretNames = @('requestToken', 'machineToken', 'enrollmentToken', 'healthApiSecret')
+
     if ($InputObject -is [System.Collections.IDictionary]) {
         $redacted = [ordered]@{}
         foreach ($key in $InputObject.Keys) {
-            $redacted[$key] = ConvertTo-OpenPathRedactedObject -InputObject $InputObject[$key]
+            $redacted[$key] = if ($secretNames -contains $key -and $InputObject[$key]) {
+                '[redacted]'
+            }
+            else {
+                ConvertTo-OpenPathRedactedObject -InputObject $InputObject[$key]
+            }
         }
         return [PSCustomObject]$redacted
     }
 
     if ($InputObject -is [System.Collections.IEnumerable] -and -not ($InputObject -is [string])) {
-        return @($InputObject | ForEach-Object { ConvertTo-OpenPathRedactedObject -InputObject $_ })
+        # The comma keeps empty and single-item arrays as arrays.
+        return , @($InputObject | ForEach-Object { ConvertTo-OpenPathRedactedObject -InputObject $_ })
     }
 
     if ($InputObject.PSObject -and $InputObject.PSObject.Properties.Count -gt 0) {
         $redacted = [ordered]@{}
         foreach ($property in $InputObject.PSObject.Properties) {
-            $redacted[$property.Name] = ConvertTo-OpenPathRedactedObject -InputObject $property.Value
+            $redacted[$property.Name] = if ($secretNames -contains $property.Name -and $property.Value) {
+                '[redacted]'
+            }
+            else {
+                ConvertTo-OpenPathRedactedObject -InputObject $property.Value
+            }
         }
         return [PSCustomObject]$redacted
     }

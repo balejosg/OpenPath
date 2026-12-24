@@ -41,3 +41,15 @@ test('WEDU diagnostics avoids unbounded DNS helper commands by default', () => {
   assert.match(script, /QuickTimeout/);
   assert.doesNotMatch(script, /nslookup \$PortalHost/);
 });
+
+test('WEDU diagnostics copies config and log only with their tokens removed', () => {
+  assert.match(script, /Common\.Redaction\.ps1/);
+  assert.match(
+    script,
+    /data\\config\.json' -DestinationDirectory \$snapshotDirectory -Redaction Json/
+  );
+  assert.match(
+    script,
+    /data\\logs\\openpath\.log' -DestinationDirectory \$snapshotDirectory -Redaction Text/
+  );
+});

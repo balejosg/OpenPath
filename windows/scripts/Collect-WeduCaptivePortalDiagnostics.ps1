@@ -12,6 +12,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# The script also runs copied outside the install, so fall back to the installed helper.
+foreach ($redactionPath in @(
+        (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal\Common.Redaction.ps1'),
+        'C:\OpenPath\lib\internal\Common.Redaction.ps1'
+    )) {
+    if (Test-Path -LiteralPath $redactionPath -ErrorAction SilentlyContinue) {
+        . $redactionPath
+        break
+    }
+}
+
 function Write-OpenPathDiagnosticStep {
     param([Parameter(Mandatory = $true)][string]$Message)
 
@@ -118,7 +129,8 @@ function Invoke-OpenPathDnsProbe {
 function Copy-OpenPathDiagnosticFile {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$DestinationDirectory
+        [Parameter(Mandatory = $true)][string]$DestinationDirectory,
+        [ValidateSet('None', 'Json', 'Text')][string]$Redaction = 'None'
     )
 
     if (-not (Test-Path -LiteralPath $Source -ErrorAction SilentlyContinue)) {
@@ -130,7 +142,37 @@ function Copy-OpenPathDiagnosticFile {
 
     $safeName = ($Source -replace '[:\\\/]+', '_').Trim('_')
     $destination = Join-Path $DestinationDirectory $safeName
-    Copy-Item -LiteralPath $Source -Destination $destination -Force
+    if ($Redaction -eq 'None') {
+        Copy-Item -LiteralPath $Source -Destination $destination -Force
+    }
+    else {
+        # These files carry tokens: without a redacted copy the bundle gets nothing.
+        try {
+            if (Test-Path -LiteralPath $destination) {
+                Remove-Item -LiteralPath $destination -Force
+            }
+            $content = Get-Content -LiteralPath $Source -Raw -Encoding UTF8
+            if ($Redaction -eq 'Json') {
+                $parsed = $content | ConvertFrom-Json
+                if ($parsed -isnot [System.Management.Automation.PSCustomObject]) {
+                    throw 'not a JSON object'
+                }
+                $content = ConvertTo-OpenPathRedactedObject -InputObject $parsed | ConvertTo-Json -Depth 20
+            }
+            else {
+                $content = ConvertTo-OpenPathRedactedValue -Value $content
+            }
+            Set-Content -LiteralPath $destination -Value $content -Encoding UTF8 -Force
+        }
+        catch {
+            # Never report the error itself: a parser message quotes the file.
+            return [PSCustomObject]@{
+                source = $Source
+                copied = $false
+                reason = 'redaction-failed'
+            }
+        }
+    }
     return [PSCustomObject]@{
         source = $Source
         copied = $true
@@ -157,10 +199,10 @@ $adapters = Invoke-OpenPathDiagnosticCapture -Name 'adapter-dns' -Action {
 }
 
 $snapshots = @(
-    Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\config.json' -DestinationDirectory $snapshotDirectory
+    Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\config.json' -DestinationDirectory $snapshotDirectory -Redaction Json
     Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\captive-portal-active.json' -DestinationDirectory $snapshotDirectory
     Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\captive-portal-observation.json' -DestinationDirectory $snapshotDirectory
-    Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\logs\openpath.log' -DestinationDirectory $snapshotDirectory
+    Copy-OpenPathDiagnosticFile -Source 'C:\OpenPath\data\logs\openpath.log' -DestinationDirectory $snapshotDirectory -Redaction Text
     Copy-OpenPathDiagnosticFile -Source "${env:ProgramFiles(x86)}\Acrylic DNS Proxy\AcrylicConfiguration.ini" -DestinationDirectory $snapshotDirectory
     Copy-OpenPathDiagnosticFile -Source "${env:ProgramFiles(x86)}\Acrylic DNS Proxy\AcrylicHosts.txt" -DestinationDirectory $snapshotDirectory
 )

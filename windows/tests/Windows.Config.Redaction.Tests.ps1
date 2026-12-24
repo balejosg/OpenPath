@@ -35,6 +35,130 @@ Describe "Common Redaction" {
     }
 }
 
+Describe "Common Redaction of secret properties" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Redaction.ps1")
+    }
+
+    It "Redacts token and secret properties at any depth regardless of case" {
+        $redacted = ConvertTo-OpenPathRedactedObject -InputObject ([PSCustomObject]@{
+                requestToken = "request-secret"
+                healthApiSecret = "health-secret"
+                nested = [PSCustomObject]@{
+                    RequestToken = "nested-request-secret"
+                    machineToken = "machine-secret"
+                }
+                list = @(@{ REQUESTTOKEN = "list-request-secret"; enrollmentToken = "enrollment-secret" })
+                tokenState = "configured"
+            })
+
+        ($redacted | ConvertTo-Json -Depth 10) | Should -Not -Match "-secret"
+        $redacted.requestToken | Should -Be "[redacted]"
+        $redacted.nested.machineToken | Should -Be "[redacted]"
+        $redacted.list[0].enrollmentToken | Should -Be "[redacted]"
+        $redacted.tokenState | Should -Be "configured"
+    }
+
+    It "Leaves an absent secret value empty" {
+        $redacted = ConvertTo-OpenPathRedactedObject -InputObject ([PSCustomObject]@{
+                requestToken = ""
+                machineToken = $null
+            })
+
+        $redacted.requestToken | Should -Be ""
+        $redacted.machineToken | Should -BeNullOrEmpty
+    }
+
+    It "Keeps dates and the shape of empty and single-item arrays" {
+        $redacted = ConvertTo-OpenPathRedactedObject -InputObject ([PSCustomObject]@{
+                decidedAtUtc = [datetime]::new(2026, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc)
+                domains = @("portal.example")
+                allowlist = @()
+            })
+
+        $redacted.decidedAtUtc | Should -Be ([datetime]::new(2026, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc))
+        $json = $redacted | ConvertTo-Json -Depth 5 -Compress
+        $json | Should -Match '"domains":\["portal\.example"\]'
+        $json | Should -Match '"allowlist":\[\]'
+    }
+}
+
+Describe "WEDU diagnostics snapshot redaction" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Redaction.ps1")
+        $collector = Join-Path $PSScriptRoot ".." "scripts" "Collect-WeduCaptivePortalDiagnostics.ps1"
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($collector, [ref]$null, [ref]$null)
+        $definition = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Copy-OpenPathDiagnosticFile'
+            }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+
+    BeforeEach {
+        $bundle = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+        $source = Join-Path $TestDrive 'config.json'
+    }
+
+    It "Copies config.json without its tokens" {
+        Set-Content -LiteralPath $source -Value (@{
+                apiUrl = "https://school.example"
+                whitelistUrl = "https://school.example/w/url-secret/whitelist.txt"
+                requestToken = "request-secret"
+                healthApiSecret = "health-secret"
+                captivePortalDomains = @("portal.example")
+            } | ConvertTo-Json)
+
+        $entry = Copy-OpenPathDiagnosticFile -Source $source -DestinationDirectory $bundle -Redaction Json
+
+        $entry.copied | Should -BeTrue
+        $text = Get-Content -LiteralPath $entry.destination -Raw
+        $text | Should -Not -Match "-secret"
+        $copy = $text | ConvertFrom-Json
+        $copy.apiUrl | Should -Be "https://school.example"
+        $copy.whitelistUrl | Should -Be "https://school.example/w/[redacted]/whitelist.txt"
+        @($copy.captivePortalDomains) | Should -Be @("portal.example")
+    }
+
+    It "Copies a log with the tokens in its URLs removed" {
+        Set-Content -LiteralPath $source -Value @(
+            "Downloading https://school.example/w/url-secret/whitelist.txt"
+            "GET https://school.example/sse?token=query-secret&v=1"
+            "Update completed"
+        )
+
+        $entry = Copy-OpenPathDiagnosticFile -Source $source -DestinationDirectory $bundle -Redaction Text
+
+        $text = Get-Content -LiteralPath $entry.destination -Raw
+        $text | Should -Not -Match "-secret"
+        $text | Should -Match "Update completed"
+    }
+
+    It "Leaves out a config that cannot be read as JSON, including an earlier copy" {
+        Set-Content -LiteralPath $source -Value '{"requestToken": "request-secret",'
+        $earlier = Join-Path $bundle (($source -replace '[:\\\/]+', '_').Trim('_'))
+        Set-Content -LiteralPath $earlier -Value "request-secret"
+
+        $entry = Copy-OpenPathDiagnosticFile -Source $source -DestinationDirectory $bundle -Redaction Json
+
+        $entry.copied | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $bundle).Count | Should -Be 0
+        ($entry | ConvertTo-Json) | Should -Not -Match "request-secret"
+    }
+
+    It "Leaves the file out when it cannot be redacted" {
+        Set-Content -LiteralPath $source -Value "https://school.example/w/url-secret/whitelist.txt"
+        Mock ConvertTo-OpenPathRedactedValue { throw "redaction unavailable" }
+
+        $entry = Copy-OpenPathDiagnosticFile -Source $source -DestinationDirectory $bundle -Redaction Text
+
+        $entry.copied | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $bundle).Count | Should -Be 0
+    }
+}
+
 Describe "OpenPath Config Model" {
     BeforeAll {
         . (Join-Path $PSScriptRoot ".." "lib" "internal" "OpenPathConfig.Model.ps1")
