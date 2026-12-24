@@ -17,7 +17,8 @@ Describe "Virtual machine Internet: decision and reconciler" {
         # One cmdlet per kind of condition that a firewall rule can have.
         $script:filterCmdlets = @('Application', 'Port', 'Address', 'Security', 'Interface', 'InterfaceType', 'Service' |
                 ForEach-Object { "Get-NetFirewall$($_)Filter" })
-        foreach ($name in $script:filterCmdlets) { $stubs[$name] = { [CmdletBinding()] param($AssociatedNetFirewallRule) } }
+        # Same type as on Windows, where these cmdlets refuse anything that is not a real rule.
+        foreach ($name in $script:filterCmdlets) { $stubs[$name] = { [CmdletBinding()] param([Microsoft.Management.Infrastructure.CimInstance]$AssociatedNetFirewallRule) } }
         foreach ($name in $stubs.Keys) {
             if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
                 Set-Item -Path "Function:\global:$name" -Value $stubs[$name]
@@ -166,7 +167,9 @@ Describe "Virtual machine Internet: decision and reconciler" {
                 }
             } -ModuleName Network
             # The real cmdlets return one object per kind of condition; the fake rule has them all.
-            foreach ($filter in $script:filterCmdlets) { Mock $filter { $AssociatedNetFirewallRule } -ModuleName Network }
+            foreach ($filter in $script:filterCmdlets) {
+                Mock $filter { $AssociatedNetFirewallRule } -ModuleName Network -RemoveParameterType AssociatedNetFirewallRule
+            }
             Mock Get-OpenPathVmUsbDriverStartValue {
                 if ($script:pc.Drivers.ContainsKey($Name)) { $script:pc.Drivers[$Name].Start } else { $null }
             } -ModuleName Network
