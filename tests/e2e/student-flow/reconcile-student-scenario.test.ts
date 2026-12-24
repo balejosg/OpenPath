@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import { reconcileStudentScenario } from './reconcile-student-scenario.js';
+import { makeTempDir } from '../../support/temp-dir.mjs';
 
 await test('reconcileStudentScenario updates machine whitelistUrl and token from installed client config', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-student-scenario-'));
+  const tempDir = makeTempDir('openpath-student-scenario-');
   const scenarioPath = path.join(tempDir, 'student-scenario.json');
   const whitelistUrl = 'http://127.0.0.1:3201/w/real-machine-token/whitelist.txt';
 
@@ -46,7 +46,7 @@ await test('reconcileStudentScenario updates machine whitelistUrl and token from
 });
 
 await test('reconcileStudentScenario rejects whitelist URLs without a machine token segment', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-student-scenario-'));
+  const tempDir = makeTempDir('openpath-student-scenario-');
   const scenarioPath = path.join(tempDir, 'student-scenario.json');
 
   fs.writeFileSync(

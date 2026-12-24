@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { assertWeduCaptivePortalResult } from '../scripts/assert-wedu-captive-portal-result.mjs';
+import { makeTempDir } from './support/temp-dir.mjs';
 
 const validatorPath = fileURLToPath(
   new URL('../scripts/assert-wedu-captive-portal-result.mjs', import.meta.url)
@@ -18,7 +18,7 @@ function writeJsonFile(artifactDir, name, payload, { bom = false } = {}) {
 }
 
 function makeArtifactDir(files = {}) {
-  const artifactDir = mkdtempSync(join(tmpdir(), 'wedu-result-'));
+  const artifactDir = makeTempDir('wedu-result-');
   for (const [name, payload] of Object.entries(files)) {
     writeJsonFile(artifactDir, name, payload);
   }

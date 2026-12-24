@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -18,6 +17,7 @@ import {
   verifyReusedLinuxDeb,
   verifyReusedWindowsAssets,
 } from '../scripts/resolve-openpath-release-reuse.mjs';
+import { makeTempDir } from './support/temp-dir.mjs';
 
 const OPENPATH_SHA = '0123456789abcdef0123456789abcdef01234567';
 const PREVIOUS_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -28,7 +28,7 @@ function sha256(bytes) {
 }
 
 function createInputFixture() {
-  const repoRoot = mkdtempSync(join(tmpdir(), 'openpath-reuse-inputs-'));
+  const repoRoot = makeTempDir('openpath-reuse-inputs-');
   const files = new Set();
   for (const definition of Object.values(RELEASE_INPUT_DEFINITIONS)) {
     for (const relativePath of definition.files) files.add(relativePath);
@@ -88,7 +88,7 @@ function buildPreviousContract(repoRoot) {
 }
 
 function createPagesFixture({ contract, debBytes }) {
-  const pagesRoot = mkdtempSync(join(tmpdir(), 'openpath-reuse-pages-'));
+  const pagesRoot = makeTempDir('openpath-reuse-pages-');
   const contractPath = join(pagesRoot, 'promotion-contracts', 'v2', `${PREVIOUS_SHA}.json`);
   mkdirSync(join(contractPath, '..'), { recursive: true });
   writeFileSync(contractPath, `${JSON.stringify(contract, null, 2)}\n`);
@@ -199,7 +199,7 @@ describe('OpenPath release reuse resolver', () => {
 
   test('does not reuse when no ancestor contract exists', async () => {
     const harness = createHarness();
-    const emptyPages = mkdtempSync(join(tmpdir(), 'openpath-reuse-empty-pages-'));
+    const emptyPages = makeTempDir('openpath-reuse-empty-pages-');
 
     const result = await harness.run({ pagesRoot: emptyPages });
 
@@ -293,7 +293,7 @@ describe('OpenPath release reuse resolver', () => {
 
     const result = await harness.run({
       pagesRoot: (() => {
-        const pagesRoot = mkdtempSync(join(tmpdir(), 'openpath-reuse-tampered-pages-'));
+        const pagesRoot = makeTempDir('openpath-reuse-tampered-pages-');
         const contract = harness.fixture.contract;
         const linux = contract.components.linuxAgent;
         const contractPath = join(pagesRoot, 'promotion-contracts', 'v2', `${PREVIOUS_SHA}.json`);

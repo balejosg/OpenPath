@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -15,6 +14,7 @@ import {
   buildPromotionContractFromPreparation,
   collectPromotionInputs,
 } from '../scripts/publish-openpath-promotion-contract.mjs';
+import { makeTempDir } from './support/temp-dir.mjs';
 
 const SOURCE_SHA = '0123456789abcdef0123456789abcdef01234567';
 const PREVIOUS_SOURCE_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -56,7 +56,7 @@ function makePreviousContract(preparation) {
 
 describe('OpenPath promotion publisher orchestration', () => {
   test('loads the previous contract only from first-parent SHA-keyed paths', () => {
-    const pagesRoot = mkdtempSync(join(tmpdir(), 'openpath-promotion-pages-'));
+    const pagesRoot = makeTempDir('openpath-promotion-pages-');
     const withoutPrevious = collectPromotionInputs({
       repoRoot: TEST_REPO_ROOT,
       pagesRoot,
@@ -86,7 +86,7 @@ describe('OpenPath promotion publisher orchestration', () => {
   });
 
   test('publishes a newer top-level SHA while inheriting unchanged components in OpenPath', () => {
-    const pagesRoot = mkdtempSync(join(tmpdir(), 'openpath-promotion-pages-'));
+    const pagesRoot = makeTempDir('openpath-promotion-pages-');
     const initial = collectPromotionInputs({
       repoRoot: TEST_REPO_ROOT,
       pagesRoot,
@@ -110,7 +110,7 @@ describe('OpenPath promotion publisher orchestration', () => {
   });
 
   test('CLI verifies the physical APT and Windows evidence shapes consumed by the workflow', () => {
-    const evidenceRoot = mkdtempSync(join(tmpdir(), 'openpath-promotion-evidence-'));
+    const evidenceRoot = makeTempDir('openpath-promotion-evidence-');
     const aptRoot = join(evidenceRoot, 'apt');
     const packageBytes = Buffer.from('physical deb');
     const packageSha = createHash('sha256').update(packageBytes).digest('hex');

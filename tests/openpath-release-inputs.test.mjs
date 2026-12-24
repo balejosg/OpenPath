@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, test } from 'node:test';
@@ -10,9 +10,10 @@ import {
   computeReleaseInputFingerprint,
   listReleaseInputFiles,
 } from '../scripts/openpath-release-inputs.mjs';
+import { makeTempDir } from './support/temp-dir.mjs';
 
 function createFixture(component) {
-  const repoRoot = mkdtempSync(join(tmpdir(), `openpath-${component}-inputs-`));
+  const repoRoot = makeTempDir(`openpath-${component}-inputs-`);
   const definition = RELEASE_INPUT_DEFINITIONS[component];
 
   for (const relativePath of definition.files) {
@@ -132,7 +133,7 @@ describe('canonical OpenPath release input fingerprints', () => {
       /unknown release component/i
     );
 
-    const repoRoot = mkdtempSync(join(tmpdir(), 'openpath-missing-inputs-'));
+    const repoRoot = makeTempDir('openpath-missing-inputs-');
     assert.throws(
       () => computeReleaseInputFingerprint({ repoRoot, component: 'browserPolicy' }),
       /missing canonical release input/i

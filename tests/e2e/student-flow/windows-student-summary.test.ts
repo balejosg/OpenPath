@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import { buildWindowsStudentSummary } from './windows-student-summary.js';
 import { buildWindowsStudentAnnotations } from './windows-student-summary.js';
+import { makeTempDir } from '../../support/temp-dir.mjs';
 
 await test('buildWindowsStudentSummary includes trace, config, and stderr excerpts', () => {
-  const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-windows-student-summary-'));
+  const artifactsDir = makeTempDir('openpath-windows-student-summary-');
 
   fs.writeFileSync(
     path.join(artifactsDir, 'windows-student-policy-trace.log'),
@@ -38,7 +38,7 @@ await test('buildWindowsStudentSummary includes trace, config, and stderr excerp
 });
 
 await test('buildWindowsStudentSummary notes when expected logs are missing', () => {
-  const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-windows-student-summary-'));
+  const artifactsDir = makeTempDir('openpath-windows-student-summary-');
 
   const summary = buildWindowsStudentSummary({
     artifactsDir,
@@ -50,7 +50,7 @@ await test('buildWindowsStudentSummary notes when expected logs are missing', ()
 });
 
 await test('buildWindowsStudentSummary truncates oversized sections and redacts token-bearing values', () => {
-  const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-windows-student-summary-'));
+  const artifactsDir = makeTempDir('openpath-windows-student-summary-');
   const longTrace = Array.from({ length: 120 }, (_, index) => `trace line ${index}`).join('\n');
 
   fs.writeFileSync(
@@ -77,7 +77,7 @@ await test('buildWindowsStudentSummary truncates oversized sections and redacts 
 });
 
 await test('buildWindowsStudentAnnotations converts redacted diagnostics into bounded GitHub error commands', () => {
-  const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-windows-student-summary-'));
+  const artifactsDir = makeTempDir('openpath-windows-student-summary-');
 
   fs.writeFileSync(
     path.join(artifactsDir, 'reconcile-student-scenario.err.log'),
@@ -102,7 +102,7 @@ await test('buildWindowsStudentAnnotations converts redacted diagnostics into bo
 });
 
 await test('buildWindowsStudentSummary surfaces the native host state and redacts its tokens', () => {
-  const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-windows-student-summary-'));
+  const artifactsDir = makeTempDir('openpath-windows-student-summary-');
   fs.mkdirSync(path.join(artifactsDir, 'native-host'), { recursive: true });
   fs.writeFileSync(
     path.join(artifactsDir, 'native-host', 'native-host-state.json'),

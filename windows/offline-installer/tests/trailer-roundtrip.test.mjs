@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { parseFromFile, serialize } from '../../../api/src/lib/windows-offline-installer.ts';
 import { WINDOWS_OFFLINE_INSTALLER_SLOT_LENGTH } from '../../../shared/src/windows-offline-installer.ts';
 import { serializeTrailerPlaceholder } from '../scripts/generate-trailer-placeholder.mjs';
+import { makeTempDir } from '../../../tests/support/temp-dir.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..', '..');
 const buildDir = join(repoRoot, 'windows', 'offline-installer', 'build');
 
 test('placeholder generator output is byte-compatible with the api trailer parser', async () => {
-  const tempDir = mkdtempSync(join(tmpdir(), 'opws-roundtrip-'));
+  const tempDir = makeTempDir('opws-roundtrip-');
   const placeholderPath = join(tempDir, 'placeholder.bin');
   writeFileSync(
     placeholderPath,
@@ -58,7 +58,7 @@ test('appended template executable exposes a valid discoverable trailer', async 
 });
 
 test('api serializer round trips a schemaVersion 2 reusable trailer', async () => {
-  const tempDir = mkdtempSync(join(tmpdir(), 'opws-roundtrip-v2-'));
+  const tempDir = makeTempDir('opws-roundtrip-v2-');
   const filePath = join(tempDir, 'reusable.exe');
   writeFileSync(
     filePath,

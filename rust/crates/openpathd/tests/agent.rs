@@ -24,7 +24,7 @@ fn options(upstream_port: u16) -> AgentOptions {
     }
 }
 
-async fn start(name: &str) -> (Paths, RunningAgent, Fixture) {
+async fn start(name: &str) -> (TestRoot, RunningAgent, Fixture) {
     let paths = root(name);
     baseline(&paths);
     let (platform, fixture) = platform();

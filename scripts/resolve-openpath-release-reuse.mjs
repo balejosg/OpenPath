@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -150,27 +150,31 @@ function resolveReleaseTagTargetSha({ repoRoot, releaseTag, gitExec }) {
 
 function defaultFetchReleaseAssets({ repoRoot, releaseTag, ghExec }) {
   const assetsRoot = mkdtempSync(join(tmpdir(), 'openpath-reuse-release-assets-'));
-  ghExec(
-    [
-      'release',
-      'download',
-      releaseTag,
-      '--pattern',
-      WINDOWS_TEMPLATE_ASSET,
-      '--pattern',
-      WINDOWS_SIDECAR_ASSET,
-      '--pattern',
-      WINDOWS_PAYLOAD_MANIFEST_ASSET,
-      '--dir',
-      assetsRoot,
-    ],
-    repoRoot
-  );
-  return {
-    templateBytes: readFileSync(join(assetsRoot, WINDOWS_TEMPLATE_ASSET)),
-    sidecarText: readFileSync(join(assetsRoot, WINDOWS_SIDECAR_ASSET), 'utf8'),
-    payloadManifestBytes: readFileSync(join(assetsRoot, WINDOWS_PAYLOAD_MANIFEST_ASSET)),
-  };
+  try {
+    ghExec(
+      [
+        'release',
+        'download',
+        releaseTag,
+        '--pattern',
+        WINDOWS_TEMPLATE_ASSET,
+        '--pattern',
+        WINDOWS_SIDECAR_ASSET,
+        '--pattern',
+        WINDOWS_PAYLOAD_MANIFEST_ASSET,
+        '--dir',
+        assetsRoot,
+      ],
+      repoRoot
+    );
+    return {
+      templateBytes: readFileSync(join(assetsRoot, WINDOWS_TEMPLATE_ASSET)),
+      sidecarText: readFileSync(join(assetsRoot, WINDOWS_SIDECAR_ASSET), 'utf8'),
+      payloadManifestBytes: readFileSync(join(assetsRoot, WINDOWS_PAYLOAD_MANIFEST_ASSET)),
+    };
+  } finally {
+    rmSync(assetsRoot, { recursive: true, force: true });
+  }
 }
 
 /**

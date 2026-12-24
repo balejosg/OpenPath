@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -17,6 +16,7 @@ import {
   verifyLinuxPromotionArtifact,
   verifyWindowsPromotionArtifact,
 } from '../scripts/openpath-promotion-contract.mjs';
+import { makeTempDir } from './support/temp-dir.mjs';
 
 const SOURCE_SHA = '0123456789abcdef0123456789abcdef01234567';
 const PREVIOUS_SOURCE_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -268,7 +268,7 @@ describe('OpenPath promotion contract', () => {
   });
 
   test('publishes a v2 contract create/identical-ok/different-fail without replacing bytes', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'openpath-promotion-contract-'));
+    const directory = makeTempDir('openpath-promotion-contract-');
     const outputPath = join(directory, 'promotion-contracts', 'v2', `${SOURCE_SHA}.json`);
     const contract = buildOpenPathPromotionContractV2({
       openpathSha: SOURCE_SHA,

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -11,6 +10,7 @@ import {
   readWorkflow,
   requireStep,
 } from './helpers/workflow-yaml.mjs';
+import { makeTempDir } from '../support/temp-dir.mjs';
 
 const RUN_URL = 'https://github.com/example/repo/actions/runs/1';
 
@@ -31,7 +31,7 @@ function k6Summary({ p95 = 1.234, failThreshold = false } = {}) {
 }
 
 function harness({ summary, env = {}, responses = [{ ok: true, status: 200 }] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'openpath-load-report-'));
+  const dir = makeTempDir('openpath-load-report-');
   const summaryPath = join(dir, 'k6-summary.json');
   if (summary !== undefined) {
     writeFileSync(summaryPath, typeof summary === 'string' ? summary : JSON.stringify(summary));

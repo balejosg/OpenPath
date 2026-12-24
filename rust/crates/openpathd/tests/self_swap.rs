@@ -2,13 +2,28 @@
 
 use openpathd::self_swap::{previous_path, restore_previous, swap_in};
 use std::fs;
-use std::path::PathBuf;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 
-fn dir(name: &str) -> PathBuf {
+/// A temporary directory that is removed when the test drops it.
+struct TestDir(PathBuf);
+impl Deref for TestDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir(name: &str) -> TestDir {
     let path = std::env::temp_dir().join(format!("openpathd-swap-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
-    path
+    TestDir(path)
 }
 
 #[test]

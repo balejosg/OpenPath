@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { makeTempDir } from '../support/temp-dir.mjs';
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('release quality gate falls back when gh commit-filtered run lookup is empty', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-fallback-'));
+  const tempDir = makeTempDir('openpath-gh-fallback-');
   const fakeGh = path.join(tempDir, 'gh');
   const matchingSha = '93f8d1d585c87342b62d003c4377b65dd0d3ad8e';
 
@@ -81,7 +82,7 @@ process.exit(2);
 });
 
 test('release quality gate ignores a newer cancelled dispatch when the required summary job succeeded', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-cancelled-dispatch-'));
+  const tempDir = makeTempDir('openpath-gh-cancelled-dispatch-');
   const fakeGh = path.join(tempDir, 'gh');
   const matchingSha = 'e88ccd5e7931de41d2d789e81b9b98f32ba2a164';
 
@@ -175,7 +176,7 @@ process.exit(2);
 });
 
 test('release quality gate writes a clear skipped artifact summary when evidence is red', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-red-summary-'));
+  const tempDir = makeTempDir('openpath-gh-red-summary-');
   const fakeGh = path.join(tempDir, 'gh');
   const summaryPath = path.join(tempDir, 'summary.md');
   const matchingSha = '4b90d567a9d20ccbb7c54a5666c96212e833a004';
@@ -252,7 +253,7 @@ process.exit(2);
 });
 
 test('release quality gate accepts a completed summary job inside the in-progress current run', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-current-run-'));
+  const tempDir = makeTempDir('openpath-gh-current-run-');
   const fakeGh = path.join(tempDir, 'gh');
   const matchingSha = '2ffa52a1c20c2a52e5b0d4a3f6f2a4a4c3b1d9e1';
 
@@ -323,7 +324,7 @@ process.exit(2);
 });
 
 test('release quality gate rejects a failed summary job inside the in-progress current run', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-current-run-failure-'));
+  const tempDir = makeTempDir('openpath-gh-current-run-failure-');
   const fakeGh = path.join(tempDir, 'gh');
   const matchingSha = '2ffa52a1c20c2a52e5b0d4a3f6f2a4a4c3b1d9e1';
 
@@ -393,7 +394,7 @@ process.exit(2);
 });
 
 test('release quality gate keeps waiting for an in-progress run that is not the current run', () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), 'openpath-gh-foreign-run-wait-'));
+  const tempDir = makeTempDir('openpath-gh-foreign-run-wait-');
   const fakeGh = path.join(tempDir, 'gh');
   const matchingSha = '2ffa52a1c20c2a52e5b0d4a3f6f2a4a4c3b1d9e1';
 

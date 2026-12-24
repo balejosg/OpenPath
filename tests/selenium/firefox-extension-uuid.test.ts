@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import { waitForFirefoxExtensionUuid } from './firefox-extension-uuid';
+import { makeTempDir } from '../support/temp-dir.mjs';
 
 test('waitForFirefoxExtensionUuid tolerates delayed extension UUID registration', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionId = 'openpath-block-monitor@openpath';
 
@@ -36,7 +36,7 @@ test('waitForFirefoxExtensionUuid tolerates delayed extension UUID registration'
 });
 
 test('waitForFirefoxExtensionUuid retries when prefs.js is temporarily malformed', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionId = 'openpath-block-monitor@openpath';
 
@@ -65,7 +65,7 @@ test('waitForFirefoxExtensionUuid retries when prefs.js is temporarily malformed
 });
 
 test('waitForFirefoxExtensionUuid retries until prefs.js is created', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionId = 'openpath-block-monitor@openpath';
 
@@ -88,7 +88,7 @@ test('waitForFirefoxExtensionUuid retries until prefs.js is created', async () =
 });
 
 test('waitForFirefoxExtensionUuid reports profile diagnostics when UUID stays missing', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionsJsonPath = path.join(tempDir, 'extensions.json');
   const extensionId = 'openpath-block-monitor@openpath';
@@ -124,7 +124,7 @@ test('waitForFirefoxExtensionUuid reports profile diagnostics when UUID stays mi
 });
 
 test('waitForFirefoxExtensionUuid reports empty prefs.js distinctly when UUID prefs never appear', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionId = 'openpath-block-monitor@openpath';
 
@@ -148,7 +148,7 @@ test('waitForFirefoxExtensionUuid reports empty prefs.js distinctly when UUID pr
 });
 
 test('waitForFirefoxExtensionUuid preserves UUID failure when diagnostic files are unreadable', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-firefox-profile-'));
+  const tempDir = makeTempDir('openpath-firefox-profile-');
   const prefsPath = path.join(tempDir, 'prefs.js');
   const extensionsJsonPath = path.join(tempDir, 'extensions.json');
   const addonStartupPath = path.join(tempDir, 'addonStartup.json.lz4');

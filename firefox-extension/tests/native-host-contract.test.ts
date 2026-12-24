@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 import { resolveNativeHostBinary } from './native-host-binary';
+import { makeTempDir } from '../../tests/support/temp-dir.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,7 +74,7 @@ void describe('Firefox native host contract', () => {
 });
 
 void test('get-allowed-paths returns ALLOWED-PATHS lines and get-blocked-paths excludes them', () => {
-  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-allowed-paths-'));
+  const runtimeDir = makeTempDir('openpath-native-host-allowed-paths-');
   const whitelistPath = join(runtimeDir, 'whitelist.txt');
   writeFileSync(
     whitelistPath,

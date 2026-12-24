@@ -111,7 +111,7 @@ set -euo pipefail
 export INSTALL_DIR="${INSTALL_DIR:-/usr/local/lib/openpath}"
 export SCRIPTS_DIR="${SCRIPTS_DIR:-/usr/local/bin}"
 ETC_CONFIG_DIR="${ETC_CONFIG_DIR:-/etc/openpath}"
-VAR_STATE_DIR="${VAR_STATE_DIR:-/tmp/openpath-browser-setup-test-state-$$}"
+VAR_STATE_DIR="${VAR_STATE_DIR:-${BATS_TEST_TMPDIR:?}/openpath-state}"
 LOG_FILE="${LOG_FILE:-/var/log/openpath.log}"
 export FIREFOX_POLICIES="${FIREFOX_POLICIES:-/etc/firefox/policies/policies.json}"
 export FIREFOX_EXTENSIONS_ROOT="${FIREFOX_EXTENSIONS_ROOT:-/usr/share/mozilla/extensions}"

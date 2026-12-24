@@ -15,11 +15,25 @@ use std::time::Duration;
 pub const NOW: i64 = 1_800_000_000; // 2027-01-15T08:00:00Z
 pub const UPSTREAM_ANSWER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 
-pub fn root(name: &str) -> Paths {
+/// Paths under a temporary root that is removed when the test drops it.
+pub struct TestRoot(Paths);
+impl std::ops::Deref for TestRoot {
+    type Target = Paths;
+    fn deref(&self) -> &Paths {
+        &self.0
+    }
+}
+impl Drop for TestRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0.root);
+    }
+}
+
+pub fn root(name: &str) -> TestRoot {
     let path = std::env::temp_dir().join(format!("openpathd-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(path.join("data/runtime-dependency-queue")).unwrap();
-    Paths::new(path)
+    TestRoot(Paths::new(path))
 }
 
 /// Writes a data file the way Windows PowerShell 5.1 does: with a UTF-8 BOM.
