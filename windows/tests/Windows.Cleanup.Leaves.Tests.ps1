@@ -47,7 +47,7 @@ Describe "Cleanup leaves" {
         It "Defines every OpenPath command it calls" {
             $externalCommands = @{
                 'Cleanup.ProcessesAndTasks.ps1' = @()
-                'Cleanup.AppControl.ps1'        = @('Remove-OpenPathNonAdminAppControl')
+                'Cleanup.AppControl.ps1'        = @('Remove-OpenPathNonAdminAppControl', 'Test-OpenPathAppControlMdmPolicyPresent')
                 'Cleanup.Artifacts.ps1'         = @('Remove-OpenPathFirefoxMachineExtensionPolicy')
             }
             foreach ($leafPath in @($script:LeafPaths)) {
@@ -421,6 +421,69 @@ Export-ModuleMember -Function Remove-OpenPathNonAdminAppControl
             Test-OpenPathRestrictedLocalGroupPresent | Should -BeTrue
             $script:groupPresent = $false
             Test-OpenPathRestrictedLocalGroupPresent | Should -BeFalse
+        }
+
+        It "Removes MDM AppLocker instances through the AppControl module even without AppLocker cmdlets" {
+            $moduleDir = Join-Path $TestDrive ('mdm-cleanup-module-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $moduleDir -Force | Out-Null
+            $modulePath = Join-Path $moduleDir 'AppControl.psm1'
+            Set-Content -LiteralPath $modulePath -Encoding ASCII -Value @'
+function Test-OpenPathAppControlMdmPolicyPresent {
+    param([string]$OpenPathRoot)
+    return $true
+}
+function Remove-OpenPathNonAdminAppControl {
+    param([string]$OpenPathRoot, [switch]$Confirm)
+    $global:openPathMdmCleanupRemoved = $true
+    return $true
+}
+Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-OpenPathNonAdminAppControl
+'@
+            $root = Join-Path $TestDrive ('mdm-cleanup-root-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            $hadGetAppLockerPolicy = Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue
+            Remove-Item Function:\Get-AppLockerPolicy -ErrorAction SilentlyContinue
+            $global:openPathMdmCleanupRemoved = $false
+            try {
+                $result = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $root -ModuleCandidatePaths @($modulePath) -WhenCmdletUnavailable Throw
+                $result.Removed | Should -BeTrue
+                $result.MdmPolicyPresent | Should -BeTrue
+                $global:openPathMdmCleanupRemoved | Should -BeTrue
+            }
+            finally {
+                Remove-Module -Name AppControl -Force -ErrorAction SilentlyContinue
+                Remove-Item Function:\Remove-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Item Function:\Test-OpenPathAppControlMdmPolicyPresent -ErrorAction SilentlyContinue
+                Remove-Variable -Name openPathMdmCleanupRemoved -Scope Global -ErrorAction SilentlyContinue
+                if ($hadGetAppLockerPolicy) {
+                    function global:Get-AppLockerPolicy { param([switch]$Local, [switch]$Xml, $ErrorAction) }
+                }
+            }
+        }
+
+        It "Counts only the OpenPath group in the MDM bridge" {
+            if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param($Namespace, $ClassName, $ErrorAction) }
+            }
+            try {
+                Mock Get-CimInstance {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -like '*EXE03') {
+                        return @(
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'EXE' },
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/Other'; InstanceID = 'EXE' }
+                        )
+                    }
+                    if ($ClassName -like '*Script03') {
+                        return @([pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'Script' })
+                    }
+                    return @()
+                }
+                Get-OpenPathManagedMdmAppLockerInstanceCount | Should -Be 2
+            }
+            finally {
+                Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
+            }
         }
     }
 

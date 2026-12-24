@@ -135,6 +135,7 @@ function Copy-OpenPathInstallerRuntime {
     $requiredScriptFiles = @(
         'Apply-RuntimeDependencyQueue.ps1',
         'Enroll-Machine.ps1',
+        'Invoke-OpenPathAppControlSystem.ps1',
         'Invoke-OpenPathAppGrace.ps1',
         'Pre-Install-Validation.ps1',
         'Recover-CaptivePortal.ps1',

@@ -57,6 +57,12 @@ function Get-OpenPathScheduledTaskCatalog {
             Script = 'scripts\Invoke-OpenPathAppGrace.ps1'
             GrantUsersRunAccess = $false
         }
+        AppControlSystem = [PSCustomObject]@{
+            Type = 'AppControlSystem'
+            Name = "$prefix-AppControlSystem"
+            Script = 'scripts\Invoke-OpenPathAppControlSystem.ps1'
+            GrantUsersRunAccess = $false
+        }
     }
 
     [PSCustomObject]@{
@@ -71,7 +77,7 @@ function Get-OpenPathScheduledTaskSpec {
     # returns the descriptor for a single task type by looking up $TaskType in the catalog
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('Update', 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'CaptivePortalRecovery', 'Watchdog', 'Startup', 'SSE', 'AgentUpdate', 'AppGrace')]
+        [ValidateSet('Update', 'RuntimeDependencyApply', 'RuntimeDependencyWorker', 'CaptivePortalRecovery', 'Watchdog', 'Startup', 'SSE', 'AgentUpdate', 'AppGrace', 'AppControlSystem')]
         [string]$TaskType
     )
 

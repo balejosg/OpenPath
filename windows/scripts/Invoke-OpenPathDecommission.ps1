@@ -74,6 +74,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    $cleanupAppControlPath = Join-Path (Join-Path (Join-Path $PSScriptRoot 'lib') 'internal') 'Cleanup.AppControl.ps1'
+    if (Test-Path -LiteralPath $cleanupAppControlPath -PathType Leaf) {
+        . $cleanupAppControlPath
+    }
+}
 
 $script:MaxAttempts = 5
 $script:MaxAckOnlyFirings = 5
@@ -450,6 +456,38 @@ function Get-DecommissionPostconditionFailure {
     }
     if ($tasks.Count -gt 0) {
         return ('scheduled tasks still registered: {0}' -f ((@($tasks | ForEach-Object { [string]$_.TaskName }) | Sort-Object -Unique) -join ', '))
+    }
+    if (Get-Command -Name 'Test-OpenPathRestrictedLocalGroupPresent' -ErrorAction SilentlyContinue) {
+        try {
+            if (Test-OpenPathRestrictedLocalGroupPresent) {
+                return 'OpenPath-Restricted group still exists'
+            }
+        }
+        catch {
+            return "could not inspect the OpenPath-Restricted group: $($_.Exception.Message)"
+        }
+    }
+    if (Get-Command -Name 'Get-OpenPathManagedAppLockerRuleCount' -ErrorAction SilentlyContinue) {
+        try {
+            $rules = Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable ReturnMinusOne
+            if ($rules -gt 0) {
+                return "$rules OpenPath AppLocker rule(s) still exist in the local policy"
+            }
+        }
+        catch {
+            return $_.Exception.Message
+        }
+    }
+    if (Get-Command -Name 'Get-OpenPathManagedMdmAppLockerInstanceCount' -ErrorAction SilentlyContinue) {
+        try {
+            $instances = Get-OpenPathManagedMdmAppLockerInstanceCount -WhenCmdletUnavailable ReturnMinusOne
+            if ($instances -gt 0) {
+                return "$instances OpenPath MDM AppLocker instance(s) still exist"
+            }
+        }
+        catch {
+            return $_.Exception.Message
+        }
     }
     return ''
 }

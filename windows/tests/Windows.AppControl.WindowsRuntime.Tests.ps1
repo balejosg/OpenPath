@@ -138,6 +138,25 @@ Describe 'Windows runtime baseline discovery' {
         $cycled.Status | Should -Be 'failed'
     }
 
+    It 'reports engine liveness from AppLocker event IDs 8002/8004 and ignores 8008-only logs' {
+        if (-not (Get-Command Get-WinEvent -ErrorAction SilentlyContinue)) {
+            function global:Get-WinEvent { param($FilterHashtable, $ErrorAction) }
+        }
+        try {
+            Mock Get-WinEvent { @([pscustomobject]@{ Id = 8004 }) } -ModuleName AppControl.WindowsRuntime
+            (Get-OpenPathAppLockerEngineSignal).Signal | Should -Be 'acting'
+            Mock Get-WinEvent { @([pscustomobject]@{ Id = 8002 }) } -ModuleName AppControl.WindowsRuntime
+            (Get-OpenPathAppLockerEngineSignal).Signal | Should -Be 'acting'
+            Mock Get-WinEvent { @([pscustomobject]@{ Id = 8008 }) } -ModuleName AppControl.WindowsRuntime
+            (Get-OpenPathAppLockerEngineSignal).Signal | Should -Be 'ignored'
+            Mock Get-WinEvent { throw 'no events' } -ModuleName AppControl.WindowsRuntime
+            (Get-OpenPathAppLockerEngineSignal).Signal | Should -Be 'unknown'
+        }
+        finally {
+            Remove-Item Function:\Get-WinEvent -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'rejects denied required runtime packages and altered canonical hashes' {
         $root = [pscustomobject]@{ Name = 'ShellExperienceHost'; PublisherId = 'Microsoft'; Version = '1.0.0.0'; InstallLocation = 'C:\Windows\SystemApps\ShellExperienceHost_1'; Dependencies = @(); AppLockerIdentity = $script:identity }
         $denied = Get-OpenPathWindowsRuntimeBaseline -PackageInventory @($root) -DeniedPackageNames @('ShellExperienceHost') -OsIdentity $script:osClient -WindowsRoot 'C:\Windows' -AppLockerIdentityResolver { param($package) $package.AppLockerIdentity }

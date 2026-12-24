@@ -31,6 +31,9 @@ Describe "AppControl classroom app grace" {
         if (-not (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue)) {
             function global:Get-AppLockerFileInformation { param($Path, $ErrorAction) }
         }
+        if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
+            function global:Get-AuthenticodeSignature { param($LiteralPath, $FilePath, $ErrorAction) }
+        }
         if (-not (Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue)) {
             function global:Test-AppLockerPolicy { param($XmlPolicy, $Path, $User, $ErrorAction) }
         }
@@ -716,6 +719,73 @@ Describe "AppControl classroom app grace" {
             Should -Invoke Invoke-OpenPathAppGraceCycle -Times 1
             $script:LockExits | Should -Be 1
             @($script:Logged | Where-Object { $_.Level -eq 'ERROR' }).Count | Should -Be 0
+        }
+    }
+
+    It "does not close any program and reports appcontrol_running_apps_not_closed without Test-AppLockerPolicy" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 515 -Path "C:\Users\alumno\Downloads\portable.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        )
+        $logs = [System.Collections.Generic.List[string]]::new()
+        Mock Write-OpenPathLog { param($Message, $Level) [void]$logs.Add([string]$Message) }
+        $hadTestAppLocker = Get-Command -Name Test-AppLockerPolicy -ErrorAction SilentlyContinue
+        try {
+            Remove-Item Function:\Test-AppLockerPolicy -ErrorAction SilentlyContinue
+            $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 60
+            @($ledger.entries).Count | Should -Be 0
+            $null = Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(120)
+            $script:TaskkillCalls.Count | Should -Be 0
+            @($logs | Where-Object { $_ -match 'appcontrol_running_apps_not_closed' }).Count | Should -BeGreaterThan 0
+        }
+        finally {
+            if ($hadTestAppLocker) {
+                function global:Test-AppLockerPolicy { param($XmlPolicy, $Path, $User, $ErrorAction) }
+            }
+        }
+    }
+
+    It "evaluates the MDM policy instead of the effective GPO policy in the MDM channel" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $allowedPath = "C:\Program Files\Allowed\app.exe"
+        $script:AllowedPaths = @($allowedPath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 808 -Path $allowedPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        )
+        Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+        Mock Get-OpenPathMdmAppLockerPolicyXml { return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled" /></AppLockerPolicy>' }
+        Mock Get-AppLockerPolicy { throw 'GPO effective policy must not be read in the MDM channel' }
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 60
+
+        @($ledger.entries).Count | Should -Be 0
+        Should -Invoke Get-AppLockerPolicy -Times 0 -Exactly
+    }
+
+    It "gets publisher and product from file signature metadata when Get-AppLockerFileInformation is unavailable" {
+        Mock Get-OpenPathAppGraceFileVersionInfo {
+            [pscustomobject]@{ ProductName = 'Example App'; FileDescription = 'Example App' }
+        }
+        Mock Get-AuthenticodeSignature {
+            [pscustomobject]@{
+                Status = 'Valid'
+                SignerCertificate = [pscustomobject]@{ Subject = 'CN=Example Corp, O=Example Corp, L=Madrid, S=Madrid, C=ES' }
+            }
+        }
+        $savedFileInfo = Get-Command -Name Get-AppLockerFileInformation -ErrorAction SilentlyContinue
+        try {
+            Remove-Item Function:\Get-AppLockerFileInformation -ErrorAction SilentlyContinue
+
+            $identity = Get-OpenPathAppGraceFileIdentity -Path 'C:\Users\alumno\Downloads\example.exe'
+
+            $identity.publisherName | Should -Be 'O=Example Corp, L=Madrid, S=Madrid, C=ES'
+            $identity.productName | Should -Be 'Example App'
+            $identity.requestable | Should -BeTrue
+        }
+        finally {
+            if ($savedFileInfo) {
+                function global:Get-AppLockerFileInformation { param($Path, $ErrorAction) }
+            }
         }
     }
 }

@@ -479,9 +479,33 @@ loaded, inspect group membership and the effective policy before retrying
 AppControl observations are available from
 `Get-OpenPathNonAdminAppControlHealth`. Inspect `Healthy`, `ReasonCodes`, and
 the individual policy/runtime booleans. A running `AppIDSvc` alone is not proof
-of enforcement. OpenPath supports Group Policy AppLocker; effective-policy
-inspection does not include CSP policy, and CSP-only management cannot satisfy
-this health contract.
+of enforcement. OpenPath selects one delivery channel per PC: Group Policy
+AppLocker when the AppLocker management cmdlets exist and the edition/build
+enforces them, otherwise the local MDM WMI bridge when
+`appControlMdmChannelEnabled` is on and the three AppLocker MDM classes exist.
+The MDM channel requires `AppIDSvc` automatic and running before the first
+write; it does not require `applockerfltr` or the PolicyConverter task. Its
+health checks the OpenPath group instances (`Exe`, `Script`, `Appx`), content
+against the desired policy, structural validity and `AppIDSvc`, and reports
+`appcontrol_mdm_policy_absent`, `appcontrol_mdm_policy_mismatch` or
+`appcontrol_mdm_write_failed`. Instances of other MDM groups are never touched.
+On a PC without `Test-AppLockerPolicy` (Windows Home), running student programs
+are not closed when class starts and the health report carries
+`appcontrol_running_apps_not_closed`.
+
+Check the MDM bridge instances as SYSTEM (elevated administrators that are not
+SYSTEM cannot read or write them):
+
+```powershell
+Get-CimInstance -Namespace root\cimv2\mdm\dmmap -ClassName MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03 |
+    Where-Object { $_.ParentID -eq './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath' }
+```
+
+To turn the MDM channel off on a PC (rollback), set
+`"appControlMdmChannelEnabled": false` in `C:\OpenPath\data\config.json`; the
+next AppControl cycle removes the OpenPath MDM instances. Diagnostic event IDs
+from `Microsoft-Windows-AppLocker/EXE and DLL`: 8002 (allowed) and 8004 (blocked)
+show the engine acting; 8008 means this Windows build ignores the policy.
 
 Health reports also carry a bounded `reasonCodes` array, alongside the legacy
 `actions` text. For example, `appcontrol_effective_policy_invalid` identifies an

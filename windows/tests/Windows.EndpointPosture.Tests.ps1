@@ -258,6 +258,8 @@ Describe 'Get-OpenPathAppLockerEditionEnforcementState' {
         @{ EditionId = 'Professional'; Build = '18363'; Revision = '2274'; Expected = 'not-enforced' }
         @{ EditionId = 'ProfessionalEducation'; Build = '19044'; Revision = '1889'; Expected = 'not-enforced' }
         @{ EditionId = 'Core'; Build = '19045'; Revision = '2006'; Expected = 'not-enforced' }
+        @{ EditionId = 'Core'; Build = '19045'; Revision = '2965'; Expected = 'not-enforced' }
+        @{ EditionId = 'CoreSingleLanguage'; Build = '19045'; Revision = '2965'; Expected = 'not-enforced' }
         @{ EditionId = 'Professional'; Build = '22000'; Revision = '1164'; Expected = 'not-enforced' }
         @{ EditionId = 'Professional'; Build = '22000'; Revision = '1165'; Expected = 'enforced' }
         @{ EditionId = 'Professional'; Build = '22621'; Revision = '607'; Expected = 'not-enforced' }
@@ -308,6 +310,12 @@ Describe 'Get-OpenPathAppLockerEditionPosture' {
 }
 
 Describe 'Get-OpenPathOutcomeReasonCodesWithPosture with AppLocker edition' {
+    BeforeAll {
+        if (-not (Get-Command -Name Get-OpenPathAppControlChannel -ErrorAction SilentlyContinue)) {
+            . (Join-Path $script:internalPath 'AppControl.Channel.ps1')
+        }
+    }
+
     BeforeEach {
         Mock Write-OpenPathLog {}
         Mock Test-OpenPathCaptivePortalClassroomDisabled { $false }
@@ -319,6 +327,19 @@ Describe 'Get-OpenPathOutcomeReasonCodesWithPosture with AppLocker edition' {
         @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $true) |
             Should -Be @('appcontrol_edition_not_enforced')
         $script:healthyOutcome.Status | Should -Be 'HEALTHY'
+    }
+
+    It 'does not add the edition finding while the healthy MDM channel is active' {
+        Mock Get-OpenPathAppControlChannel {
+            [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' }
+        }
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{ State = 'not-enforced'; Findings = @('appcontrol_edition_not_enforced') }
+        }
+
+        @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $true -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true })) |
+            Should -Not -Contain 'appcontrol_edition_not_enforced'
+        Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
     }
 
     It 'skips the edition check when the AppLocker boundary is disabled' {

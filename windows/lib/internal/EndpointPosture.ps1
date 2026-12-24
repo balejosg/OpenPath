@@ -151,6 +151,9 @@ function Get-OpenPathAppLockerEditionEnforcementState {
 
     $edition = ([string]$EditionId).Trim()
     if (-not $edition) { return 'unknown' }
+    # Home (Core, CoreSingleLanguage, CoreCountrySpecific) has no GPO AppLocker
+    # management commands surface; it is not an enforced Group Policy edition.
+    if ($edition -match '^Core') { return 'not-enforced' }
     # ProfessionalEducation and ProfessionalWorkstation are Pro editions, so the
     # prefix match must not let them through as Education.
     if ($edition -match '^(Enterprise|Education|IoTEnterprise|Server)') { return 'enforced' }
@@ -262,7 +265,10 @@ function Get-OpenPathOutcomeReasonCodesWithPosture {
 
         # Adds appcontrol_edition_not_enforced when this Windows ignores AppLocker
         # policies. Only meaningful when the non-admin AppLocker boundary is enabled.
-        [bool]$AppControlEnabled = $false
+        [bool]$AppControlEnabled = $false,
+
+        [AllowNull()]
+        [object]$Config = $null
     )
 
     $existingCodes = @()
@@ -272,8 +278,25 @@ function Get-OpenPathOutcomeReasonCodesWithPosture {
 
     if ($AppControlEnabled) {
         try {
-            $editionPosture = Get-OpenPathAppLockerEditionPosture
-            $existingCodes = @(Merge-OpenPathReasonCodes -ReasonCodes $existingCodes -AdditionalReasonCodes @($editionPosture.Findings))
+            $channelConfig = $Config
+            if ($null -eq $channelConfig) {
+                try {
+                    $callerConfig = Get-Variable -Name 'config' -Scope 1 -ValueOnly -ErrorAction Stop
+                    if ($null -ne $callerConfig) { $channelConfig = $callerConfig }
+                }
+                catch { $channelConfig = $null }
+            }
+            $useMdmChannel = $false
+            if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+                $channel = Get-OpenPathAppControlChannel -Config $channelConfig
+                if ($channel.Channel -eq 'Mdm' -and [string]::IsNullOrWhiteSpace([string]$channel.ReasonCode)) {
+                    $useMdmChannel = $true
+                }
+            }
+            if (-not $useMdmChannel) {
+                $editionPosture = Get-OpenPathAppLockerEditionPosture
+                $existingCodes = @(Merge-OpenPathReasonCodes -ReasonCodes $existingCodes -AdditionalReasonCodes @($editionPosture.Findings))
+            }
         }
         catch {
             try { Write-OpenPathLog "Watchdog: Could not evaluate AppLocker edition posture: $_" -Level WARN } catch { }

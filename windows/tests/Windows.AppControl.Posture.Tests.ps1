@@ -25,7 +25,10 @@ $global:PostureTestHealthCodeTexts = @(
     @{ Code = 'appcontrol_recovery_required'; Text = 'AppControl transition is incomplete; repair is deferred' },
     @{ Code = 'appcontrol_recovery_check_unavailable'; Text = 'AppControl recovery check unavailable' },
     @{ Code = 'appcontrol_windows_runtime_inventory_failed'; Text = 'Windows runtime inventory for AppControl failed' },
-    @{ Code = 'appcontrol_inbox_packaged_app_denied'; Text = 'AppControl denies an inbox Microsoft packaged app' }
+    @{ Code = 'appcontrol_inbox_packaged_app_denied'; Text = 'AppControl denies an inbox Microsoft packaged app' },
+    @{ Code = 'appcontrol_mdm_policy_absent'; Text = 'AppControl MDM policy is absent' },
+    @{ Code = 'appcontrol_mdm_policy_mismatch'; Text = 'AppControl MDM policy does not match the desired policy' },
+    @{ Code = 'appcontrol_running_apps_not_closed'; Text = 'Running programs were not closed in this channel' }
 )
 
 Describe 'AppControl intent' {
@@ -310,6 +313,21 @@ Describe 'AppControl posture' {
 
         $posture.BoundaryHealthy | Should -BeFalse
         $posture.NeedsRepair | Should -BeTrue
+    }
+
+    It 'keeps the boundary healthy when only the running-apps informational code is present' {
+        $posture = Get-OpenPathAppControlPosture -Config ([pscustomobject]@{
+                appControlCommitState   = 'committed'
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                activeAppControlProfile = 'ManagedBrowserCompatibility'
+            }) -Observation ([pscustomobject]@{
+                Healthy     = $true
+                ReasonCodes = @('appcontrol_running_apps_not_closed')
+            })
+
+        $posture.BoundaryHealthy | Should -BeTrue
+        $posture.Healthy | Should -BeTrue
+        $posture.ReasonCodes | Should -Contain 'appcontrol_running_apps_not_closed'
     }
 
     It 'decides the profile mismatch for <Profile> and <Active>' -TestCases @(

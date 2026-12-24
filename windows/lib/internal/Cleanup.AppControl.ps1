@@ -54,14 +54,61 @@ function Get-OpenPathManagedAppLockerRuleCount {
     return $count
 }
 
+function Get-OpenPathManagedMdmAppLockerInstanceCount {
+    <#
+    .SYNOPSIS
+        Counts AppLocker MDM bridge instances in the OpenPath group.
+    .DESCRIPTION
+        Runs in the caller context: SYSTEM sees the bridge, an elevated
+        administrator normally does not. Returns -1 (ReturnMinusOne) or throws
+        (Throw) when the CIM cmdlets are unavailable; a query failure throws
+        manual-recovery guidance. Instances of other MDM groups are ignored.
+    #>
+    param(
+        [ValidateSet('ReturnMinusOne', 'Throw')][string]$WhenCmdletUnavailable = 'ReturnMinusOne'
+    )
+
+    if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
+        if ($WhenCmdletUnavailable -eq 'Throw') {
+            throw 'MDM AppLocker bridge is unavailable; manual recovery is required.'
+        }
+        return -1
+    }
+    $namespace = 'root\cimv2\mdm\dmmap'
+    $parentId = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'
+    $classes = @(
+        'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03',
+        'MDM_AppLocker_Script03',
+        'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'
+    )
+    $count = 0
+    foreach ($className in $classes) {
+        try {
+            $instances = @(Get-CimInstance -Namespace $namespace -ClassName $className -ErrorAction Stop)
+        }
+        catch {
+            throw 'Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.'
+        }
+        foreach ($instance in $instances) {
+            if ($null -eq $instance) { continue }
+            if ($instance.PSObject.Properties['ParentID'] -and [string]$instance.ParentID -eq $parentId) {
+                $count++
+            }
+        }
+    }
+    return $count
+}
+
 function Invoke-OpenPathAppLockerFallbackRemoval {
     <#
     .SYNOPSIS
-        Removes OpenPath AppLocker rules through the AppControl owner module.
+        Removes OpenPath AppLocker rules and MDM bridge instances through the AppControl owner module.
     .DESCRIPTION
-        Skips without loading the module when no managed rules exist. Otherwise
-        resolves the first AppControl.psm1 in ModuleCandidatePaths (default:
-        the install root) and fails closed when it is missing or removal does
+        Resolves the first AppControl.psm1 in ModuleCandidatePaths (default:
+        the install root) when the local policy has managed rules or the MDM
+        bridge may hold an OpenPath policy. The module removal handles both
+        channels, including an elevated administrator that must use SYSTEM for
+        the MDM bridge. Fails closed when the module is missing or removal does
         not verify.
     #>
     param(
@@ -70,13 +117,12 @@ function Invoke-OpenPathAppLockerFallbackRemoval {
         [ValidateSet('ReturnMinusOne', 'Throw')][string]$WhenCmdletUnavailable = 'ReturnMinusOne'
     )
 
-    $ruleCount = Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable $WhenCmdletUnavailable
-    if ($ruleCount -eq 0) {
-        return [PSCustomObject]@{
-            RuleCount = 0
-            Removed = $false
-            Skipped = $true
-        }
+    $ruleCount = -1
+    try {
+        $ruleCount = Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable 'ReturnMinusOne'
+    }
+    catch {
+        throw
     }
 
     if ($null -eq $ModuleCandidatePaths -or @($ModuleCandidatePaths).Count -eq 0) {
@@ -91,17 +137,82 @@ function Invoke-OpenPathAppLockerFallbackRemoval {
             break
         }
     }
+
+    if ($ruleCount -eq 0 -and -not $modulePath) {
+        return [PSCustomObject]@{
+            RuleCount = 0
+            MdmPolicyPresent = $false
+            Removed = $false
+            Skipped = $true
+        }
+    }
     if (-not $modulePath) {
+        if ($ruleCount -lt 0 -and $WhenCmdletUnavailable -ne 'Throw') {
+            return [PSCustomObject]@{
+                RuleCount = [int]$ruleCount
+                MdmPolicyPresent = $false
+                Removed = $false
+                Skipped = $true
+            }
+        }
+        if ($ruleCount -lt 0) {
+            throw 'AppLocker policy cmdlet is unavailable; manual recovery is required.'
+        }
         throw 'AppControl owner module is unavailable; manual recovery is required.'
     }
 
     Import-Module $modulePath -Force -Global -ErrorAction Stop
-    if (-not (Remove-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Confirm:$false)) {
-        throw 'Central AppControl removal did not verify; manual recovery is required.'
+    $mdmPolicyPresent = $false
+    if (Get-Command -Name 'Test-OpenPathAppControlMdmPolicyPresent' -ErrorAction SilentlyContinue) {
+        try {
+            $mdmPolicyPresent = [bool](Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot)
+        }
+        catch {
+            $mdmPolicyPresent = $false
+        }
+    }
+    if (($ruleCount -eq 0 -or $ruleCount -lt 0) -and -not $mdmPolicyPresent) {
+        return [PSCustomObject]@{
+            RuleCount = [int]$ruleCount
+            MdmPolicyPresent = $false
+            Removed = $false
+            Skipped = $true
+        }
+    }
+
+    $removed = $false
+    if (Get-Command -Name 'Remove-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue) {
+        $removed = [bool](Remove-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Confirm:$false)
+    }
+    if (-not $removed) {
+        $remainingRules = -1
+        try {
+            $remainingRules = Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable 'ReturnMinusOne'
+        }
+        catch {
+            $remainingRules = -1
+        }
+        $remainingMdm = $false
+        if (Get-Command -Name 'Test-OpenPathAppControlMdmPolicyPresent' -ErrorAction SilentlyContinue) {
+            try { $remainingMdm = [bool](Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot) } catch { $remainingMdm = $false }
+        }
+        if ($remainingRules -gt 0 -or $remainingMdm) {
+            throw 'Central AppControl removal did not verify; manual recovery is required.'
+        }
+        if ($WhenCmdletUnavailable -eq 'Throw' -and $ruleCount -gt 0) {
+            throw 'Central AppControl removal did not verify; manual recovery is required.'
+        }
+        return [PSCustomObject]@{
+            RuleCount = [int]$ruleCount
+            MdmPolicyPresent = [bool]$mdmPolicyPresent
+            Removed = $false
+            Skipped = $true
+        }
     }
 
     return [PSCustomObject]@{
         RuleCount = [int]$ruleCount
+        MdmPolicyPresent = [bool]$mdmPolicyPresent
         Removed = $true
         Skipped = $false
     }

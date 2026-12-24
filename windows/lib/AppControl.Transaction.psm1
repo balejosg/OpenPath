@@ -420,6 +420,18 @@ function Get-OpenPathTransactionStateObject {
         if ($null -eq $state.PSObject.Properties[$field] -or [string]::IsNullOrWhiteSpace([string]$state.$field)) { throw 'appcontrol_recovery_required' }
     }
     if ([int]$state.SchemaVersion -ne 2) { throw 'appcontrol_recovery_required' }
+    $channel = 'GroupPolicy'
+    if ($state.PSObject.Properties['Channel']) {
+        $channelText = [string]$state.Channel
+        if (-not [string]::IsNullOrWhiteSpace($channelText)) {
+            if ($channelText -notin @('GroupPolicy', 'Mdm')) { throw 'appcontrol_recovery_required' }
+            $channel = $channelText
+        }
+        $state.Channel = $channel
+    }
+    else {
+        $state | Add-Member -MemberType NoteProperty -Name Channel -Value $channel -Force
+    }
     if ($state.State -notin $script:TransactionStates) { throw 'appcontrol_recovery_required' }
     if (-not [string]::Equals([IO.Path]::GetFullPath([string]$state.StateFile), [IO.Path]::GetFullPath($Path), [StringComparison]::OrdinalIgnoreCase)) { throw 'appcontrol_recovery_required' }
     try {
@@ -511,6 +523,7 @@ function New-OpenPathAppControlTransaction {
         [Parameter(Mandatory = $true)][string]$LocalPolicyXml,
         [Parameter(Mandatory = $true)][string]$EffectivePolicyXml,
         [string]$Operation = 'apply',
+        [ValidateSet('GroupPolicy', 'Mdm')][string]$Channel = 'GroupPolicy',
         [hashtable]$ConfigurationMetadata = @{}
     )
     $root = Get-OpenPathTransactionRoot -OpenPathRoot $OpenPathRoot
@@ -537,6 +550,7 @@ function New-OpenPathAppControlTransaction {
         SchemaVersion = 2
         TransactionId = $id
         Operation = $Operation
+        Channel = $Channel
         State = 'prepared'
         BeforeLocal = $localPath
         BeforeEffective = $effectivePath
@@ -633,7 +647,7 @@ function Invoke-OpenPathAppControlTransactionRollback {
     catch { return $false }
     try {
         $before = [string](Get-Content -LiteralPath $Transaction.BeforeLocal -Raw -ErrorAction Stop)
-        & $ApplyLocalPolicy $before
+        & $ApplyLocalPolicy $before | Out-Null
         $readback = [string](& $ReadLocalPolicy)
         $same = if ($ComparePolicy) { [bool](& $ComparePolicy $before $readback) } else { $readback.Trim() -eq $before.Trim() }
         if (-not $same) {
@@ -715,7 +729,8 @@ function Invoke-OpenPathAppControlTransactionRecovery {
         [Parameter(Mandatory = $true)][scriptblock]$ApplyLocalPolicy,
         [Parameter(Mandatory = $true)][scriptblock]$ReadLocalPolicy,
         [Parameter(Mandatory = $true)][scriptblock]$ComparePolicy,
-        [scriptblock]$RestoreConfiguration
+        [scriptblock]$RestoreConfiguration,
+        [AllowNull()][hashtable]$ChannelHandlers = $null
     )
     $pending = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
     if ($pending.Count -eq 0) { return [pscustomobject][ordered]@{ Resolved = $true; Pending = @() } }
@@ -741,24 +756,45 @@ function Invoke-OpenPathAppControlTransactionRecovery {
             [void]$unresolved.Add($item)
             continue
         }
+        $itemChannel = 'GroupPolicy'
+        if ($item.PSObject.Properties['Channel'] -and -not [string]::IsNullOrWhiteSpace([string]$item.Channel)) {
+            $itemChannel = [string]$item.Channel
+        }
+        $itemApplyLocalPolicy = $ApplyLocalPolicy
+        $itemReadLocalPolicy = $ReadLocalPolicy
+        $itemComparePolicy = $ComparePolicy
+        $itemRestoreConfiguration = $RestoreConfiguration
+        $allowDriftRecovery = $false
+        if ($null -ne $ChannelHandlers -and $ChannelHandlers.ContainsKey($itemChannel)) {
+            $handlers = $ChannelHandlers[$itemChannel]
+            if ($null -ne $handlers) {
+                if ($handlers.ContainsKey('ApplyLocalPolicy') -and $null -ne $handlers['ApplyLocalPolicy']) { $itemApplyLocalPolicy = $handlers['ApplyLocalPolicy'] }
+                if ($handlers.ContainsKey('ReadLocalPolicy') -and $null -ne $handlers['ReadLocalPolicy']) { $itemReadLocalPolicy = $handlers['ReadLocalPolicy'] }
+                if ($handlers.ContainsKey('ComparePolicy') -and $null -ne $handlers['ComparePolicy']) { $itemComparePolicy = $handlers['ComparePolicy'] }
+                if ($handlers.ContainsKey('RestoreConfiguration') -and $null -ne $handlers['RestoreConfiguration']) { $itemRestoreConfiguration = $handlers['RestoreConfiguration'] }
+                if ($handlers.ContainsKey('AllowDriftRecovery') -and [bool]$handlers['AllowDriftRecovery']) { $allowDriftRecovery = $true }
+            }
+        }
         try {
             # Read before deciding whether the interrupted mutation is
-            # attributable.  Unknown/drifted policy is never overwritten.
-            $current = [string](& $ReadLocalPolicy)
+            # attributable.  Unknown/drifted policy is never overwritten,
+            # except on a channel whose own group is the only state it writes
+            # (the MDM bridge writes Exe, Script and Appx in separate calls).
+            $current = [string](& $itemReadLocalPolicy)
             $before = [string](Get-Content -LiteralPath $item.BeforeLocal -Raw -ErrorAction Stop)
             $candidate = [string](Get-Content -LiteralPath $item.Candidate -Raw -ErrorAction Stop)
-            $currentIsBefore = [bool](& $ComparePolicy $before $current)
-            $currentIsCandidate = [bool](& $ComparePolicy $candidate $current)
-            if (-not $currentIsBefore -and -not $currentIsCandidate) {
+            $currentIsBefore = [bool](& $itemComparePolicy $before $current)
+            $currentIsCandidate = [bool](& $itemComparePolicy $candidate $current)
+            if (-not $currentIsBefore -and -not $currentIsCandidate -and -not $allowDriftRecovery) {
                 throw 'appcontrol_recovery_drift_detected'
             }
             Set-OpenPathAppControlTransactionState -Transaction $item -State 'rollback-attempted' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
-            & $ApplyLocalPolicy $before
-            $readback = [string](& $ReadLocalPolicy)
-            if (-not [bool](& $ComparePolicy $before $readback)) {
+            & $itemApplyLocalPolicy $before | Out-Null
+            $readback = [string](& $itemReadLocalPolicy)
+            if (-not [bool](& $itemComparePolicy $before $readback)) {
                 throw 'appcontrol_rollback_verification_failed'
             }
-            if ($RestoreConfiguration) { & $RestoreConfiguration $item }
+            if ($itemRestoreConfiguration) { & $itemRestoreConfiguration $item }
             Set-OpenPathAppControlTransactionState -Transaction $item -State 'rolled-back' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
         }
         catch {

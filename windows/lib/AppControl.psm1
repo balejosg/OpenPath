@@ -19,7 +19,9 @@ $catalogLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Catalog.ps1'
 $classroomStateLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.ClassroomState.ps1'
 $postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
 $graceLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Grace.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $graceLeafPath)) {
+$channelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Channel.ps1'
+$mdmChannelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.MdmChannel.ps1'
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $graceLeafPath, $channelLeafPath, $mdmChannelLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
@@ -28,6 +30,8 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $classroomStateLeafPath
 . $postureLeafPath
 . $graceLeafPath
+. $channelLeafPath
+. $mdmChannelLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathAppLockerBackupPath = "$script:OpenPathRoot\data\applocker-backup.xml"
@@ -498,6 +502,25 @@ function Get-OpenPathMicrosoftAppxPublisherNames {
     )
 }
 
+function Get-OpenPathSkypeAppxPackageIdentity {
+    <#
+    .SYNOPSIS
+    Returns the single Skype packaged app allowed by the compatibility policy.
+    .DESCRIPTION
+    Windows 10 starts the inbox Skype package at logon. Its signer is not one
+    of the Microsoft DNs above, so without this narrow allow every student sees
+    an AppLocker block notice on logon. ProductName is exact: other packages
+    from the same publisher remain denied.
+    #>
+    [CmdletBinding()]
+    param()
+
+    return [pscustomobject][ordered]@{
+        PublisherName = 'CN=Skype Software Sarl, O=Microsoft Corporation, L=Luxembourg, S=Luxembourg, C=LU'
+        ProductName = 'Microsoft.SkypeApp'
+    }
+}
+
 function Get-OpenPathInboxPackagedAppNames {
     <#
     .SYNOPSIS
@@ -534,14 +557,58 @@ function Get-OpenPathAdministratorUserSids {
         if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) { return @() }
         $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue
         $adminGroupName = if ($adminGroup) { $adminGroup.Name } else { 'Administrators' }
+        $localUserSids = @()
+        if (Get-Command -Name Get-LocalUser -ErrorAction SilentlyContinue) {
+            try {
+                $localUserSids = @(Get-LocalUser -ErrorAction Stop | Where-Object {
+                        $null -ne $_ -and $_.PSObject.Properties['SID'] -and $null -ne $_.SID
+                    } | ForEach-Object {
+                        if ($_.SID -is [string]) { [string]$_.SID }
+                        elseif ($_.SID.PSObject.Properties['Value']) { [string]$_.SID.Value }
+                        else { [string]$_.SID }
+                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
+            catch {
+                $localUserSids = @()
+            }
+        }
+        $localGroupSids = @()
+        try {
+            $localGroupSids = @(Get-LocalGroup -ErrorAction Stop | Where-Object {
+                    $null -ne $_ -and $_.PSObject.Properties['SID'] -and $null -ne $_.SID
+                } | ForEach-Object {
+                    if ($_.SID -is [string]) { [string]$_.SID }
+                    elseif ($_.SID.PSObject.Properties['Value']) { [string]$_.SID.Value }
+                    else { [string]$_.SID }
+                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        }
+        catch {
+            $localGroupSids = @()
+        }
+        $knownGroupRids = @(512, 513, 514, 515, 516, 520, 521, 522, 525, 526, 527, 544, 545, 546, 547, 548, 549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 559, 560, 561, 562, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 590)
+        $memberSids = [System.Collections.Generic.List[string]]::new()
         foreach ($member in @(Get-LocalGroupMember -Group $adminGroupName -ErrorAction Stop)) {
             if ($null -eq $member) { continue }
-            if ($member.PSObject.Properties['ObjectClass']) {
-                if ([string]$member.ObjectClass -ne 'User') { continue }
+            if (-not $member.PSObject.Properties['SID'] -or $null -eq $member.SID) { continue }
+            $sid = if ($member.SID -is [string]) { [string]$member.SID }
+            elseif ($member.SID.PSObject.Properties['Value']) { [string]$member.SID.Value }
+            else { [string]$member.SID }
+            if (-not [string]::IsNullOrWhiteSpace($sid)) { [void]$memberSids.Add($sid) }
+        }
+        $lookupHasMembers = ($localUserSids.Count -gt 0) -and (@($memberSids | Where-Object { $candidateSid = $_; @($localUserSids | Where-Object { $_ -ieq $candidateSid }).Count -gt 0 }).Count -gt 0)
+        foreach ($sid in @($memberSids.ToArray())) {
+            if ($lookupHasMembers) {
+                if (@($localUserSids | Where-Object { $_ -ieq $sid }).Count -gt 0) { $sids += $sid }
+                continue
             }
-            if (-not $member.PSObject.Properties['SID']) { continue }
-            $sid = [string]$member.SID.Value
-            if (-not [string]::IsNullOrWhiteSpace($sid)) { $sids += $sid }
+            if (@($localUserSids | Where-Object { $_ -ieq $sid }).Count -gt 0) { $sids += $sid; continue }
+            if ($sid -match '^S-1-5-32-') { continue }
+            if (@($localGroupSids | Where-Object { $_ -ieq $sid }).Count -gt 0) { continue }
+            if ($sid -match '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-([0-9]+)$') {
+                $rid = [int]$Matches[1]
+                if ($knownGroupRids -contains $rid) { continue }
+            }
+            $sids += $sid
         }
     }
     catch {
@@ -952,6 +1019,7 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         UnapprovedBrowserDenyAppxProducts = @($unapprovedBrowserDenyAppxProducts)
         AlwaysDeniedAppxProducts = @(Get-OpenPathAlwaysDeniedAppxProductNames)
         MicrosoftAppxPublisherNames = @(Get-OpenPathMicrosoftAppxPublisherNames)
+        SkypeAppxPackage = if ($strictProfile) { $null } else { Get-OpenPathSkypeAppxPackageIdentity }
         BlockedWindowsTools = @(@(
             '%WINDIR%\System32\curl.exe',
             '%WINDIR%\SysWOW64\curl.exe',
@@ -1308,6 +1376,9 @@ function New-OpenPathAppLockerPolicyXml {
             $publisherId = ($publisherName -replace '[^0-9A-Za-z]+', '-').Trim('-')
             $appxRules += New-OpenPathFilePublisherRuleXml -Name "$script:OpenPathAppControlRulePrefix Appx users allow Microsoft signed packaged apps $publisherId" -Sid 'S-1-1-0' -Action 'Allow' -PublisherName ([string]$publisherName) -ProductName '*' -BinaryName '*'
         }
+        if ($Spec.PSObject.Properties['SkypeAppxPackage'] -and $null -ne $Spec.SkypeAppxPackage) {
+            $appxRules += New-OpenPathFilePublisherRuleXml -Name "$script:OpenPathAppControlRulePrefix Appx users allow inbox Skype" -Sid $Spec.RestrictedSid -Action 'Allow' -PublisherName ([string]$Spec.SkypeAppxPackage.PublisherName) -ProductName ([string]$Spec.SkypeAppxPackage.ProductName) -BinaryName '*'
+        }
     }
     $ruleCollections += "    <RuleCollection Type=`"Appx`" EnforcementMode=`"$($Spec.EnforcementMode)`">`n$($appxRules -join "`n")`n    </RuleCollection>"
 
@@ -1397,10 +1468,25 @@ function Merge-OpenPathAppLockerPolicyXml {
 function Test-OpenPathAppControlAvailable {
     <#
     .SYNOPSIS
-    Returns true when the required AppLocker management commands are present on this host.
+    Returns true when this host has a usable AppControl channel for the configured switch.
     #>
     [CmdletBinding()]
-    param()
+    param(
+        [AllowNull()]
+        [object]$Config = $null,
+
+        [string]$OpenPathRoot = ''
+    )
+
+    if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+        try {
+            $channel = Get-OpenPathAppControlChannel -Config $Config -OpenPathRoot $OpenPathRoot
+            return [bool]($channel.Channel -ne 'None')
+        }
+        catch {
+            return $false
+        }
+    }
 
     $requiredCommands = @('Set-AppLockerPolicy', 'Get-AppLockerPolicy')
     foreach ($command in $requiredCommands) {
@@ -2242,6 +2328,23 @@ function Test-OpenPathAppLockerBoundaryPolicy {
                 return $false
             }
         }
+        if ($spec.PSObject.Properties['SkypeAppxPackage'] -and $null -ne $spec.SkypeAppxPackage) {
+            $skype = $spec.SkypeAppxPackage
+            if (-not (Test-OpenPathFilePublisherRulePresent -Collection $appxCollection -Action 'Allow' -Sid $spec.RestrictedSid -ProductName ([string]$skype.ProductName) -PublisherName ([string]$skype.PublisherName) -BinaryName '*')) {
+                return $false
+            }
+            $skypeRules = @($appxCollection.FilePublisherRule | Where-Object {
+                    $null -ne $_ -and
+                    $_.GetAttribute('Action') -eq 'Allow' -and
+                    $_.Conditions.FilePublisherCondition.GetAttribute('PublisherName') -eq [string]$skype.PublisherName
+                })
+            if (@($skypeRules | Where-Object {
+                        $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -ne [string]$skype.ProductName -or
+                        $_.Conditions.FilePublisherCondition.GetAttribute('BinaryName') -ne '*'
+                    }).Count -gt 0) {
+                return $false
+            }
+        }
     }
 
     if ($Profile -eq 'ManagedBrowserCompatibility' -and $spec.PSObject.Properties['ClassroomApplicationPublishers']) {
@@ -2318,6 +2421,42 @@ function Test-OpenPathAppLockerBoundaryPolicy {
     }
 
     return $true
+}
+
+function ConvertTo-OpenPathAppControlComparablePolicyXml {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$PolicyXml = '',
+        [string[]]$Types = @('Exe', 'Script', 'Appx')
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PolicyXml)) { return '' }
+    try {
+        $document = New-Object System.Xml.XmlDocument
+        $document.LoadXml($PolicyXml)
+    }
+    catch { return '' }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($type in @($Types)) {
+        $collection = @($document.AppLockerPolicy.RuleCollection | Where-Object {
+                $null -ne $_ -and $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.GetAttribute('Type') -eq [string]$type
+            } | Select-Object -First 1)
+        if ($collection.Count -eq 0) {
+            [void]$lines.Add("$type|missing")
+            continue
+        }
+        $mode = [string]$collection[0].GetAttribute('EnforcementMode')
+        $rules = [System.Collections.Generic.List[string]]::new()
+        foreach ($child in @($collection[0].ChildNodes)) {
+            if ($null -eq $child -or $child.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+            $clone = $child.CloneNode($true)
+            if ($clone.HasAttribute('Id')) { [void]$clone.RemoveAttribute('Id') }
+            [void]$rules.Add((ConvertTo-OpenPathCanonicalXmlNode -Node $clone))
+        }
+        $sorted = $rules.ToArray()
+        [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+        [void]$lines.Add("$type|$mode|" + ($sorted -join "`n"))
+    }
+    return ($lines -join "`n---`n")
 }
 
 function Get-OpenPathNonAdminAppControlHealth {
@@ -2441,6 +2580,148 @@ function Get-OpenPathNonAdminAppControlHealth {
         & $addReasonCode 'appcontrol_recovery_check_unavailable'
     }
 
+    $channelResult = Get-OpenPathAppControlChannelForRoot -OpenPathRoot $OpenPathRoot
+    if ([string]$channelResult.Channel.Channel -eq 'Mdm') {
+        $capabilityAvailable = $true
+        $restrictedTargetValid = $true
+        $identityResolved = $true
+        $validationMode = 'mdm'
+        $appIdentityServiceRunning = [bool](Test-OpenPathAppIdentityServiceRunning)
+        if (-not $appIdentityServiceRunning) {
+            & $addReasonCode 'appcontrol_appidsvc_not_running'
+        }
+        $localPolicyText = ''
+        $readError = ''
+        try {
+            $localPolicyText = [string](Get-OpenPathAppControlMdmPolicyXmlRaw -OpenPathRoot $OpenPathRoot)
+        }
+        catch {
+            $readError = [string]$_
+            Write-OpenPathLog "AppControl MDM policy read failed: $_" -Level WARN
+        }
+        $policyMatchesDesired = $false
+        if ([string]::IsNullOrWhiteSpace($localPolicyText)) {
+            & $addReasonCode 'appcontrol_mdm_policy_absent'
+        }
+        else {
+            $localPolicyPresent = $true
+            try {
+                $localPolicyXml = [xml]$localPolicyText
+                if ($Profile -eq 'StrictApplicationAllowlist') {
+                    if (-not (Get-Command -Name 'Get-OpenPathWindowsRuntimeBaseline' -ErrorAction SilentlyContinue)) {
+                        throw 'appcontrol_windows_runtime_inventory_failed'
+                    }
+                    if ($null -eq $WindowsRuntimeBaseline) {
+                        $WindowsRuntimeBaseline = Get-OpenPathWindowsRuntimeBaseline
+                    }
+                    $windowsRuntimeBaseline = $WindowsRuntimeBaseline
+                    $windowsRuntimeBaselineValid = [bool](Test-OpenPathWindowsRuntimeBaseline -Baseline $windowsRuntimeBaseline)
+                    if (-not $windowsRuntimeBaselineValid) {
+                        throw 'appcontrol_windows_runtime_inventory_failed'
+                    }
+                }
+                $localPolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $localPolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)
+                if ($Profile -eq 'StrictApplicationAllowlist' -and $windowsRuntimeBaselineValid) {
+                    $localPolicyValid = $localPolicyValid -and [bool](Test-OpenPathWindowsRuntimePolicy -WindowsRuntimeBaseline $windowsRuntimeBaseline -PolicyXml $localPolicyXml)
+                }
+                $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications
+                $desiredPolicyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
+                $expectedComparable = ConvertTo-OpenPathAppControlComparablePolicyXml -PolicyXml ([string]$desiredPolicyXml)
+                $actualComparable = ConvertTo-OpenPathAppControlComparablePolicyXml -PolicyXml ([string]$localPolicyText)
+                $policyMatchesDesired = ($expectedComparable -ne '') -and [string]::Equals($expectedComparable, $actualComparable, [System.StringComparison]::Ordinal)
+                if (-not $policyMatchesDesired) {
+                    & $addReasonCode 'appcontrol_mdm_policy_mismatch'
+                }
+                if (-not $localPolicyValid) {
+                    & $addReasonCode 'appcontrol_local_policy_invalid'
+                    if ($Profile -eq 'StrictApplicationAllowlist') {
+                        & $addReasonCode 'strict_required_rule_missing'
+                    }
+                }
+                $effectivePolicyPresent = $localPolicyPresent
+                $effectivePolicyValid = $localPolicyValid -and $policyMatchesDesired
+            }
+            catch {
+                $localPolicyValid = $false
+                & $addReasonCode 'appcontrol_mdm_policy_mismatch'
+                if ($Profile -eq 'StrictApplicationAllowlist') {
+                    & $addReasonCode 'strict_required_rule_missing'
+                }
+                Write-OpenPathLog "AppControl MDM policy validation failed: $_" -Level WARN
+            }
+        }
+        if ($readError) {
+            & $addReasonCode 'appcontrol_mdm_policy_absent'
+        }
+        $runtimeEvaluationAvailable = [bool](Get-Command -Name 'Test-AppLockerPolicy' -ErrorAction SilentlyContinue)
+        if (-not $runtimeEvaluationAvailable) {
+            & $addReasonCode 'appcontrol_running_apps_not_closed'
+        }
+        $engineSignal = [pscustomobject][ordered]@{ Signal = 'unknown'; EventIds = @() }
+        if (Get-Command -Name 'Get-OpenPathAppLockerEngineSignal' -ErrorAction SilentlyContinue) {
+            try {
+                $lastApplyUtc = Get-OpenPathAppControlLastApplyUtc -OpenPathRoot $OpenPathRoot
+                $engineSignal = Get-OpenPathAppLockerEngineSignal -SinceUtc $lastApplyUtc
+                if ([string]$engineSignal.Signal -eq 'ignored') {
+                    Write-OpenPathLog 'AppControl engine reports this Windows ignores the policy (event 8008)' -Level WARN
+                }
+            }
+            catch { }
+        }
+        $runtimeBoundaryValid = [bool]($localPolicyValid -and $policyMatchesDesired)
+        $healthy = [bool]($capabilityAvailable -and $appIdentityServiceRunning -and $localPolicyPresent -and $localPolicyValid -and $policyMatchesDesired -and $pendingRecovery.Count -eq 0 -and ($Profile -ne 'StrictApplicationAllowlist' -or $windowsRuntimeBaselineValid))
+        return [PSCustomObject][ordered]@{
+            Healthy = $healthy
+            Mode = $Mode
+            Profile = $Profile
+            ReasonCodes = @($reasonCodes.ToArray())
+            CapabilityAvailable = $capabilityAvailable
+            RestrictedTargetValid = $restrictedTargetValid
+            AppIdentityServiceRunning = $appIdentityServiceRunning
+            LocalPolicyPresent = $localPolicyPresent
+            LocalPolicyValid = $localPolicyValid
+            EffectivePolicyPresent = $effectivePolicyPresent
+            EffectivePolicyValid = $effectivePolicyValid
+            RuntimeEvaluationAvailable = $runtimeEvaluationAvailable
+            RuntimeBoundaryValid = $runtimeBoundaryValid
+            WindowsRuntimeBaselineValid = $windowsRuntimeBaselineValid
+            WindowsRuntimeValid = $windowsRuntimeBaselineValid
+            TransactionState = if ($pendingRecovery.Count -gt 0) { 'recovery-required' } else { 'clear' }
+            PendingRecovery = @($pendingRecovery)
+            IdentityResolved = $identityResolved
+            ProfileAvailable = $false
+            ValidationMode = $validationMode
+            ExpectedProfile = $Profile
+            RestrictedTargetDetail = 'not-required-mdm'
+            EngineSignal = [string]$engineSignal.Signal
+            EngineEventIds = @($engineSignal.EventIds)
+            GroupSid = $groupSid
+            TargetSid = $resolvedTargetSid
+            ProfilePath = $profilePath
+            Expected = [pscustomobject][ordered]@{
+                RestrictedTarget = 'mdm-channel'
+                AppIdentityService = 'Running'
+                LocalPolicy = 'present-valid'
+                EffectivePolicy = 'present-valid'
+                RuntimeBoundary = 'valid'
+            }
+            Observed = [pscustomobject][ordered]@{
+                RestrictedTarget = 'not-required-mdm'
+                IdentityResolved = $identityResolved
+                ProfileAvailable = $false
+                ValidationMode = $validationMode
+                AppIdentityService = if ($appIdentityServiceRunning) { 'Running' } else { 'not-running-or-unavailable' }
+                LocalPolicyPresent = $localPolicyPresent
+                LocalPolicyValid = $localPolicyValid
+                EffectivePolicyPresent = $effectivePolicyPresent
+                EffectivePolicyValid = $effectivePolicyValid
+                RuntimeDecisions = @()
+                Profile = $Profile
+            }
+            CleanupAttempted = 'not-observed'
+            CleanupSucceeded = 'not-observed'
+        }
+    }
     $capabilityAvailable = [bool](Test-OpenPathAppControlAvailable)
     if (-not $capabilityAvailable) {
         & $addReasonCode 'appcontrol_capability_unavailable'
@@ -3100,7 +3381,9 @@ function Invoke-OpenPathAppControlPolicyConverterActivation {
 
 function Get-OpenPathAppControlInstalledConfig {
     param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
-    $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
+    $onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -or [string]$env:OS -eq 'Windows_NT'
+    if (-not $onWindows -and $OpenPathRoot -match '^[A-Za-z]:') { return $null }
+    $configPath = Join-OpenPathAppControlPath -Base $OpenPathRoot -Parts @('data', 'config.json')
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return $null }
     # config.json is UTF-8 without BOM and carries exact classroom app identities
     # (for example the (R) sign); Windows PowerShell 5.1 would otherwise decode it
@@ -3504,6 +3787,319 @@ function Restore-OpenPathAppControlSecurityConfig {
     finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
 }
 
+function Join-OpenPathAppControlPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$Base,
+        [Parameter(Mandatory = $true)][string[]]$Parts
+    )
+
+    if ($Base -match '^[A-Za-z]:' -or $Base -match '^[\\/]{2}') {
+        $path = $Base.TrimEnd('\', '/')
+        foreach ($part in @($Parts)) {
+            $path += '\' + ([string]$part).Trim('\', '/')
+        }
+        return $path
+    }
+    $path = $Base
+    foreach ($part in @($Parts)) {
+        $path = Join-Path $path ([string]$part)
+    }
+    return $path
+}
+
+function Get-OpenPathAppControlChannelForRoot {
+    [CmdletBinding()]
+    param([string]$OpenPathRoot = $script:OpenPathRoot)
+
+    $installedConfig = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot
+    return [pscustomobject][ordered]@{
+        Config = $installedConfig
+        Channel = Get-OpenPathAppControlChannel -Config $installedConfig -OpenPathRoot $OpenPathRoot
+    }
+}
+
+function Test-OpenPathAppControlOnWindows {
+    [CmdletBinding()]
+    param()
+
+    return ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -or [string]$env:OS -eq 'Windows_NT')
+}
+
+function Test-OpenPathAppControlNeedsSystemExecution {
+    [CmdletBinding()]
+    param()
+
+    if (-not (Test-OpenPathAppControlOnWindows)) { return $false }
+    if (Test-OpenPathAppControlRunningAsSystem) { return $false }
+    return $true
+}
+
+function Get-OpenPathAppControlMdmPolicyXmlRaw {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    if (-not (Test-OpenPathAppControlNeedsSystemExecution)) {
+        return [string](Get-OpenPathMdmAppLockerPolicyXml)
+    }
+    if (Invoke-OpenPathAppControlAsSystem -Action Read -OpenPathRoot $OpenPathRoot) {
+        return [string](Get-OpenPathMdmAppControlLastReadPolicyXml)
+    }
+    throw "appcontrol_mdm_read_failed: $(Get-OpenPathMdmAppControlLastError)"
+}
+
+function Get-OpenPathAppControlMdmPolicyXmlSnapshot {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    $policyXml = [string](Get-OpenPathAppControlMdmPolicyXmlRaw -OpenPathRoot $OpenPathRoot)
+    if ([string]::IsNullOrWhiteSpace($policyXml)) {
+        return '<AppLockerPolicy Version="1" />'
+    }
+    return $policyXml
+}
+
+function Set-OpenPathAppControlMdmPolicy {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$PolicyXml
+    )
+
+    if (Test-OpenPathAppControlNeedsSystemExecution) {
+        if (-not (Invoke-OpenPathAppControlAsSystem -Action Apply -OpenPathRoot $OpenPathRoot -PolicyXml $PolicyXml)) {
+            throw "appcontrol_mdm_write_failed: $(Get-OpenPathMdmAppControlLastError)"
+        }
+        return $true
+    }
+    if (-not (Set-OpenPathMdmAppLockerPolicy -PolicyXml $PolicyXml)) {
+        throw "appcontrol_mdm_write_failed: $(Get-OpenPathMdmAppControlLastError)"
+    }
+    return $true
+}
+
+function Remove-OpenPathAppControlMdmPolicy {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    if (Test-OpenPathAppControlNeedsSystemExecution) {
+        if (-not (Invoke-OpenPathAppControlAsSystem -Action Remove -OpenPathRoot $OpenPathRoot)) {
+            throw "appcontrol_mdm_write_failed: $(Get-OpenPathMdmAppControlLastError)"
+        }
+        return $true
+    }
+    if (-not (Remove-OpenPathMdmAppLockerPolicy)) {
+        throw "appcontrol_mdm_write_failed: $(Get-OpenPathMdmAppControlLastError)"
+    }
+    return $true
+}
+
+function Test-OpenPathAppControlMdmPolicyPresent {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    try {
+        $raw = [string](Get-OpenPathAppControlMdmPolicyXmlRaw -OpenPathRoot $OpenPathRoot)
+        return (-not [string]::IsNullOrWhiteSpace($raw))
+    }
+    catch {
+        return $false
+    }
+}
+
+function Compare-OpenPathAppControlPolicyXml {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('GroupPolicy', 'Mdm')][string]$Channel,
+        [AllowNull()][AllowEmptyString()][string]$Expected = '',
+        [AllowNull()][AllowEmptyString()][string]$Actual = ''
+    )
+
+    if ($Channel -eq 'Mdm') {
+        return [bool](Test-OpenPathMdmPolicyXmlEqual -Expected $Expected -Actual $Actual)
+    }
+    return [bool](Compare-OpenPathAppLockerPolicyXml -Expected $Expected -Actual $Actual)
+}
+
+function Get-OpenPathAppControlTransactionHandlers {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    $script:OpenPathAppControlHandlerRoot = $OpenPathRoot
+    $applyGpo = {
+        param($snapshot)
+        $recoveryPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-appcontrol-recovery-' + [guid]::NewGuid().ToString('N') + '.xml')
+        try {
+            Set-Content -LiteralPath $recoveryPath -Value $snapshot -Encoding UTF8
+            Set-AppLockerPolicy -XMLPolicy $recoveryPath -ErrorAction Stop
+        }
+        finally { Remove-Item -LiteralPath $recoveryPath -Force -ErrorAction SilentlyContinue }
+    }
+    $readGpo = {
+        [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
+    }
+    $compareGpo = {
+        param($expected, $actual)
+        Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
+    }
+    $applyMdm = {
+        param($snapshot)
+        Set-OpenPathAppControlMdmPolicy -OpenPathRoot $script:OpenPathAppControlHandlerRoot -PolicyXml ([string]$snapshot)
+    }
+    $readMdm = {
+        Get-OpenPathAppControlMdmPolicyXmlSnapshot -OpenPathRoot $script:OpenPathAppControlHandlerRoot
+    }
+    $compareMdm = {
+        param($expected, $actual)
+        Compare-OpenPathAppControlPolicyXml -Channel 'Mdm' -Expected $expected -Actual $actual
+    }
+    return @{
+        GroupPolicy = @{
+            ApplyLocalPolicy = $applyGpo
+            ReadLocalPolicy = $readGpo
+            ComparePolicy = $compareGpo
+        }
+        Mdm = @{
+            ApplyLocalPolicy = $applyMdm
+            ReadLocalPolicy = $readMdm
+            ComparePolicy = $compareMdm
+            AllowDriftRecovery = $true
+        }
+    }
+}
+
+function Invoke-OpenPathAppControlRecovery {
+    <#
+    .SYNOPSIS
+        Resolves a pending AppControl transaction journal under the machine lock.
+    #>
+    [CmdletBinding()]
+    param([string]$OpenPathRoot = $script:OpenPathRoot)
+
+    $handlers = Get-OpenPathAppControlTransactionHandlers -OpenPathRoot $OpenPathRoot
+    $lock = $null
+    try {
+        $lock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
+        if (-not $lock.Acquired) { return $false }
+        $recovery = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $OpenPathRoot `
+            -ApplyLocalPolicy $handlers.GroupPolicy.ApplyLocalPolicy `
+            -ReadLocalPolicy $handlers.GroupPolicy.ReadLocalPolicy `
+            -ComparePolicy $handlers.GroupPolicy.ComparePolicy `
+            -ChannelHandlers $handlers `
+            -RestoreConfiguration {
+                param($recoveryTransaction)
+                Restore-OpenPathAppControlSecurityConfig -OpenPathRoot $OpenPathRoot -Transaction $recoveryTransaction
+            }
+        return [bool]$recovery.Resolved
+    }
+    catch {
+        Write-OpenPathLog "AppControl recovery failed: $_" -Level WARN
+        return $false
+    }
+    finally {
+        if ($null -ne $lock) { Exit-OpenPathAppControlTransaction -Lock $lock }
+    }
+}
+
+function Remove-OpenPathGpoAppLockerRulesIfPresent {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    if (-not (Test-OpenPathAppLockerCommandsAvailable)) {
+        return $true
+    }
+    $currentPolicyText = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
+    if ([string]::IsNullOrWhiteSpace($currentPolicyText)) { return $true }
+    $policyXml = [xml]$currentPolicyText
+    $removed = 0
+    foreach ($collection in @($policyXml.AppLockerPolicy.RuleCollection)) {
+        if ($null -eq $collection) { continue }
+        foreach ($rule in @($collection.ChildNodes)) {
+            if ($rule.NodeType -eq [System.Xml.XmlNodeType]::Element -and (Test-OpenPathAppLockerRuleManaged -Rule $rule)) {
+                [void]$collection.RemoveChild($rule)
+                $removed++
+            }
+        }
+    }
+    if ($removed -eq 0) {
+        return $true
+    }
+    $tempPath = Join-Path ([System.IO.Path]::GetTempPath()) ('openpath-appcontrol-gpo-cleanup-' + [guid]::NewGuid().ToString('N') + '.xml')
+    try {
+        $policyXml.Save($tempPath)
+        Set-AppLockerPolicy -XMLPolicy $tempPath -ErrorAction Stop
+        $readback = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
+        if (-not (Compare-OpenPathAppLockerPolicyXml -Expected ([string]$policyXml.OuterXml) -Actual $readback)) {
+            throw 'appcontrol_gpo_cleanup_unverified'
+        }
+        return $true
+    }
+    finally {
+        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Write-OpenPathAppControlLastApply {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    try {
+        $path = Join-OpenPathAppControlPath -Base $OpenPathRoot -Parts @('data', 'appcontrol-last-apply.json')
+        $directory = Split-Path -Path $path -Parent
+        if ($directory -and -not (Test-Path -LiteralPath $directory -PathType Container)) {
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        }
+        $data = [pscustomobject][ordered]@{ appliedAt = [DateTime]::UtcNow.ToString('O') }
+        if (Get-Command -Name 'Write-OpenPathAtomicJsonFile' -ErrorAction SilentlyContinue) {
+            Write-OpenPathAtomicJsonFile -Path $path -Data $data -Depth 4
+        }
+        else {
+            [System.IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+        }
+    }
+    catch { }
+}
+
+function Get-OpenPathAppControlLastApplyUtc {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    $fallback = [DateTimeOffset]::UtcNow.AddHours(-24)
+    try {
+        $path = Join-OpenPathAppControlPath -Base $OpenPathRoot -Parts @('data', 'appcontrol-last-apply.json')
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $fallback }
+        $parsed = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($parsed -and $parsed.PSObject.Properties['appliedAt']) {
+            $value = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse([string]$parsed.appliedAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$value)) {
+                return $value.ToUniversalTime()
+            }
+        }
+    }
+    catch { }
+    return $fallback
+}
+
+function Test-OpenPathAppControlPendingAgentUpdate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OpenPathRoot)
+
+    $updateRoot = Join-OpenPathAppControlPath -Base $OpenPathRoot -Parts @('data', 'agent-update')
+    if (Test-Path -LiteralPath (Join-OpenPathAppControlPath -Base $updateRoot -Parts @('update-journal.json')) -PathType Leaf) {
+        return $true
+    }
+    if (Test-Path -LiteralPath (Join-OpenPathAppControlPath -Base $updateRoot -Parts @('recovery-state.json')) -PathType Leaf) {
+        return $true
+    }
+    $backupsRoot = Join-OpenPathAppControlPath -Base $updateRoot -Parts @('backups')
+    if (Test-Path -LiteralPath $backupsRoot -PathType Container) {
+        $intent = Get-ChildItem -LiteralPath $backupsRoot -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-OpenPathAppControlPath -Base $_.FullName -Parts @('journal-intent.json')) -PathType Leaf } |
+            Select-Object -First 1
+        if ($intent) { return $true }
+    }
+    return $false
+}
+
 function Set-OpenPathNonAdminAppControl {
     <#
     .SYNOPSIS
@@ -3554,7 +4150,38 @@ function Set-OpenPathNonAdminAppControl {
         Write-OpenPathLog 'Administrator privileges required for AppLocker configuration' -Level ERROR
         return $false
     }
-    if (-not (Test-OpenPathAppControlAvailable)) {
+    $preChannel = Get-OpenPathAppControlChannelForRoot -OpenPathRoot $OpenPathRoot
+    $preChannelName = [string]$preChannel.Channel.Channel
+    if ($preChannelName -eq 'None') {
+        if (Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot) {
+            if (-not $PSCmdlet.ShouldProcess('Windows AppLocker', 'Remove OpenPath MDM app control policy')) {
+                Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
+                    New-OpenPathAppControlPreconditionDiagnostic -Substep 'should-process' -ReasonCode 'appcontrol_apply_not_authorized')
+                return $false
+            }
+            $removeLock = $null
+            try {
+                $removeLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
+                if (-not $removeLock.Acquired) { throw 'appcontrol_transaction_busy' }
+                Remove-OpenPathAppControlMdmPolicy -OpenPathRoot $OpenPathRoot | Out-Null
+                Write-OpenPathLog 'OpenPath AppControl MDM policy removed because no channel is enabled'
+            }
+            catch {
+                Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
+                    New-OpenPathAppControlPreconditionDiagnostic -Substep 'capability-check' -ReasonCode 'appcontrol_capability_unavailable')
+                Write-OpenPathLog "Failed to remove OpenPath AppControl MDM policy while the channel is off: $_" -Level WARN
+                return $false
+            }
+            finally {
+                if ($null -ne $removeLock) { Exit-OpenPathAppControlTransaction -Lock $removeLock }
+            }
+        }
+        Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
+            New-OpenPathAppControlPreconditionDiagnostic -Substep 'capability-check' -ReasonCode 'appcontrol_capability_unavailable')
+        Write-OpenPathLog 'AppLocker cmdlets unavailable; non-admin app control not applied' -Level WARN
+        return $false
+    }
+    if (-not (Test-OpenPathAppControlAvailable -Config $preChannel.Config -OpenPathRoot $OpenPathRoot)) {
         Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
             New-OpenPathAppControlPreconditionDiagnostic -Substep 'capability-check' -ReasonCode 'appcontrol_capability_unavailable')
         Write-OpenPathLog 'AppLocker cmdlets unavailable; non-admin app control not applied' -Level WARN
@@ -3572,6 +4199,7 @@ function Set-OpenPathNonAdminAppControl {
     $transactionLock = $null
     $transaction = $null
     $policyPath = $null
+    $handlers = Get-OpenPathAppControlTransactionHandlers -OpenPathRoot $OpenPathRoot
     try {
         try {
             $transactionLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
@@ -3583,20 +4211,7 @@ function Set-OpenPathNonAdminAppControl {
             $diagnosticSubstep = 'transaction-lock'
             throw
         }
-        $recoveryResult = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $OpenPathRoot -ApplyLocalPolicy {
-            param($snapshot)
-            $recoveryPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-recovery-' + [guid]::NewGuid().ToString('N') + '.xml')
-            try {
-                Set-Content -LiteralPath $recoveryPath -Value $snapshot -Encoding UTF8
-                Set-AppLockerPolicy -XMLPolicy $recoveryPath -ErrorAction Stop
-            }
-            finally { Remove-Item -LiteralPath $recoveryPath -Force -ErrorAction SilentlyContinue }
-        } -ReadLocalPolicy {
-            [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        } -ComparePolicy {
-            param($expected, $actual)
-            Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
-        } -RestoreConfiguration {
+        $recoveryResult = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $OpenPathRoot -ApplyLocalPolicy $handlers.GroupPolicy.ApplyLocalPolicy -ReadLocalPolicy $handlers.GroupPolicy.ReadLocalPolicy -ComparePolicy $handlers.GroupPolicy.ComparePolicy -ChannelHandlers $handlers -RestoreConfiguration {
             param($recoveryTransaction)
             Restore-OpenPathAppControlSecurityConfig -OpenPathRoot $OpenPathRoot -Transaction $recoveryTransaction
         }
@@ -3630,6 +4245,7 @@ function Set-OpenPathNonAdminAppControl {
             $installedIntent.ClassroomListHash -ne $requestedListHash) {
             throw 'appcontrol_config_unavailable'
         }
+        $channelName = [string](Get-OpenPathAppControlChannel -Config $installedConfig -OpenPathRoot $OpenPathRoot).Channel
 
         # Group membership is part of this serialized AppControl operation;
         # never reconcile it in a competing installer/watchdog path.
@@ -3638,6 +4254,89 @@ function Set-OpenPathNonAdminAppControl {
             if (-not (Sync-OpenPathRestrictedGroup -CreateIfMissing $true -DiagnosticStatusPath $DiagnosticStatusPath)) {
                 throw 'appcontrol_restricted_group_sync_failed'
             }
+        }
+        if ($channelName -eq 'Mdm') {
+            $diagnosticSubstep = 'mdm-update-pending'
+            if (Test-OpenPathAppControlPendingAgentUpdate -OpenPathRoot $OpenPathRoot) {
+                throw 'appcontrol_update_unconfirmed'
+            }
+            $runtimeBaseline = $null
+            if ($Profile -eq 'StrictApplicationAllowlist') {
+                $diagnosticSubstep = 'runtime-inventory'
+                $runtimeBaseline = Get-OpenPathWindowsRuntimeBaseline
+                if (-not (Test-OpenPathWindowsRuntimeBaseline -Baseline $runtimeBaseline)) {
+                    throw 'appcontrol_windows_runtime_baseline_invalid'
+                }
+            }
+            $diagnosticSubstep = 'policy-generation'
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications
+            $policyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
+            if ($Profile -eq 'StrictApplicationAllowlist' -and
+                -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$policyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)) {
+                throw 'strict_required_rule_missing'
+            }
+            $diagnosticSubstep = 'service-config'
+            Set-OpenPathAppIdentityServiceAutomatic
+            $diagnosticSubstep = 'service-start'
+            Start-Service -Name AppIDSvc -ErrorAction Stop
+            if (-not (Test-OpenPathAppIdentityServiceRunning)) {
+                throw 'AppIDSvc did not reach Running after Start-Service'
+            }
+            $currentPolicyText = Get-OpenPathAppControlMdmPolicyXmlSnapshot -OpenPathRoot $OpenPathRoot
+            $configBefore = [ordered]@{}
+            foreach ($name in @('appControlCommitState', 'activeAppControlProfile', 'appControlTransactionId')) {
+                if ($installedConfig.PSObject.Properties[$name]) { $configBefore[$name] = $installedConfig.$name }
+            }
+            $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml ([string]$currentPolicyText) -EffectivePolicyXml ([string]$currentPolicyText) -Operation 'apply' -Channel 'Mdm' -ConfigurationMetadata @{ profile = $Profile; mode = $Mode; RequireConfigCommit = $true; Before = [pscustomobject]$configBefore }
+            Write-OpenPathAppControlTransactionCandidate -Transaction $transaction -CandidateXml ([string]$policyXml) | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'apply-attempted' | Out-Null
+            $diagnosticSubstep = 'mdm-policy-apply'
+            & $handlers.Mdm.ApplyLocalPolicy ([string]$policyXml) | Out-Null
+            $policyApplied = $true
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'applied' | Out-Null
+
+            $diagnosticSubstep = 'validation'
+            if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId))) {
+                $health = $script:OpenPathLastAppControlHealth
+                if ($null -eq $health) {
+                    $health = [pscustomobject]@{
+                        ReasonCodes = @('appcontrol_health_evaluation_failed')
+                        RestrictedTargetDetail = 'not-observed'
+                        TargetSid = ''
+                        GroupSid = ''
+                        ProfilePath = ''
+                        Expected = [pscustomobject]@{}
+                        Observed = [pscustomobject]@{}
+                        CleanupAttempted = 'not-observed'
+                        CleanupSucceeded = 'not-observed'
+                    }
+                }
+                $failureDiagnostic = New-OpenPathAppControlFailureDiagnostic -Health $health
+                if ($Profile -eq 'StrictApplicationAllowlist' -and
+                    @($failureDiagnostic.ReasonCodes) -notcontains 'strict_transition_failed') {
+                    $failureDiagnostic.ReasonCodes = @($failureDiagnostic.ReasonCodes) + 'strict_transition_failed'
+                }
+                Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic $failureDiagnostic
+                $failureDiagnostic.InternalRollbackAttempted = $true
+                try {
+                    $failureDiagnostic.InternalRollbackSucceeded = Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy $handlers.Mdm.ApplyLocalPolicy -ReadLocalPolicy $handlers.Mdm.ReadLocalPolicy -ComparePolicy $handlers.Mdm.ComparePolicy
+                    Restore-OpenPathAppControlSecurityConfig -OpenPathRoot $OpenPathRoot -Transaction $transaction
+                }
+                catch {
+                    $failureDiagnostic.InternalRollbackSucceeded = $false
+                    Write-OpenPathLog 'AppControl MDM validation failed and the transaction rollback could not be verified' -Level WARN
+                }
+                Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic $failureDiagnostic
+                return $false
+            }
+            Remove-OpenPathGpoAppLockerRulesIfPresent -OpenPathRoot $OpenPathRoot | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'validated' | Out-Null
+            Set-OpenPathAppControlCommittedConfig -OpenPathRoot $OpenPathRoot -Profile $Profile -Mode $Mode -TransactionId $transaction.TransactionId
+            Confirm-OpenPathAppControlTransactionConfigurationCommit -Transaction $transaction | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'committed' | Out-Null
+            Write-OpenPathAppControlLastApply -OpenPathRoot $OpenPathRoot
+            Write-OpenPathLog "OpenPath non-admin app control applied in $Mode mode through the MDM channel"
+            return $true
         }
         $appLockerBackupPath = Join-Path (Join-Path $OpenPathRoot 'data') 'applocker-backup.xml'
         $backupDir = Split-Path $appLockerBackupPath -Parent
@@ -3709,7 +4408,7 @@ function Set-OpenPathNonAdminAppControl {
         foreach ($name in @('appControlCommitState', 'activeAppControlProfile', 'appControlTransactionId')) {
             if ($installedConfig.PSObject.Properties[$name]) { $configBefore[$name] = $installedConfig.$name }
         }
-        $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml ([string]$currentPolicyText) -EffectivePolicyXml $effectivePolicyText -Operation 'apply' -ConfigurationMetadata @{ profile = $Profile; mode = $Mode; RequireConfigCommit = $true; Before = [pscustomobject]$configBefore }
+        $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml ([string]$currentPolicyText) -EffectivePolicyXml $effectivePolicyText -Operation 'apply' -Channel 'GroupPolicy' -ConfigurationMetadata @{ profile = $Profile; mode = $Mode; RequireConfigCommit = $true; Before = [pscustomobject]$configBefore }
         Write-OpenPathAppControlTransactionCandidate -Transaction $transaction -CandidateXml ([string]$mergedPolicyXml.OuterXml) | Out-Null
         Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'apply-attempted' | Out-Null
         $policyPath = Join-Path ([System.IO.Path]::GetTempPath()) "openpath-applocker-$([guid]::NewGuid()).xml"
@@ -3765,15 +4464,8 @@ function Set-OpenPathNonAdminAppControl {
             $failureDiagnostic.InternalRollbackAttempted = $true
             try {
                 if ($null -ne $transaction) {
-                    $failureDiagnostic.InternalRollbackSucceeded = Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy {
-                        param($snapshot)
-                        $rollbackPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-rollback-' + [guid]::NewGuid().ToString('N') + '.xml')
-                        try { Set-Content -LiteralPath $rollbackPath -Value $snapshot -Encoding UTF8; Set-AppLockerPolicy -XMLPolicy $rollbackPath -ErrorAction Stop }
-                        finally { Remove-Item -LiteralPath $rollbackPath -Force -ErrorAction SilentlyContinue }
-                    } -ReadLocalPolicy { [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop) } -ComparePolicy {
-                        param($expected, $actual)
-                        Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
-                    }
+                    $failureHandlers = if ($transaction.PSObject.Properties['Channel'] -and [string]$transaction.Channel -eq 'Mdm') { $handlers.Mdm } else { $handlers.GroupPolicy }
+                    $failureDiagnostic.InternalRollbackSucceeded = Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy $failureHandlers.ApplyLocalPolicy -ReadLocalPolicy $failureHandlers.ReadLocalPolicy -ComparePolicy $failureHandlers.ComparePolicy
                 }
                 else {
                     Set-AppLockerPolicy -XMLPolicy $appLockerBackupPath -ErrorAction Stop
@@ -3791,6 +4483,9 @@ function Set-OpenPathNonAdminAppControl {
             return $false
         }
 
+        if ($channelName -eq 'GroupPolicy' -and (Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot)) {
+            Remove-OpenPathAppControlMdmPolicy -OpenPathRoot $OpenPathRoot | Out-Null
+        }
         if ($null -ne $transaction) {
             Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'validated' | Out-Null
             Set-OpenPathAppControlCommittedConfig -OpenPathRoot $OpenPathRoot -Profile $Profile -Mode $Mode -TransactionId $transaction.TransactionId
@@ -3812,6 +4507,8 @@ function Set-OpenPathNonAdminAppControl {
                 'runtime-preflight' { 'appcontrol_windows_runtime_probe_failed' }
                 'inbox-app-preflight' { 'appcontrol_inbox_packaged_app_denied' }
                 'policy-apply' { 'appcontrol_policy_apply_failed' }
+                'mdm-policy-apply' { 'appcontrol_mdm_write_failed' }
+                'mdm-update-pending' { 'appcontrol_update_unconfirmed' }
                 'service-config' { 'appcontrol_appidsvc_configuration_failed' }
                 'service-start' { 'appcontrol_appidsvc_start_failed' }
                 'filter-driver' { 'appcontrol_filter_driver_start_failed' }
@@ -3874,15 +4571,8 @@ function Set-OpenPathNonAdminAppControl {
                 $failureDiagnostic.InternalRollbackAttempted = $true
                 try {
                     if ($null -ne $transaction) {
-                        $failureDiagnostic.InternalRollbackSucceeded = Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy {
-                            param($snapshot)
-                            $rollbackPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-rollback-' + [guid]::NewGuid().ToString('N') + '.xml')
-                            try { Set-Content -LiteralPath $rollbackPath -Value $snapshot -Encoding UTF8; Set-AppLockerPolicy -XMLPolicy $rollbackPath -ErrorAction Stop }
-                            finally { Remove-Item -LiteralPath $rollbackPath -Force -ErrorAction SilentlyContinue }
-                        } -ReadLocalPolicy { [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop) } -ComparePolicy {
-                            param($expected, $actual)
-                            Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
-                        }
+                        $rollbackHandlers = if ($transaction.PSObject.Properties['Channel'] -and [string]$transaction.Channel -eq 'Mdm') { $handlers.Mdm } else { $handlers.GroupPolicy }
+                        $failureDiagnostic.InternalRollbackSucceeded = Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy $rollbackHandlers.ApplyLocalPolicy -ReadLocalPolicy $rollbackHandlers.ReadLocalPolicy -ComparePolicy $rollbackHandlers.ComparePolicy
                     }
                     else {
                         Set-AppLockerPolicy -XMLPolicy $appLockerBackupPath -ErrorAction Stop
@@ -3954,13 +4644,17 @@ function Test-OpenPathNonAdminAppControlActive {
 function Remove-OpenPathNonAdminAppControl {
     <#
     .SYNOPSIS
-    Removes all OpenPath-managed AppLocker rules from the live policy and saves the cleaned policy.
+    Removes all OpenPath-managed AppLocker rules from the active channel and keeps other rules.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$OpenPathRoot = $script:OpenPathRoot)
 
-    if (-not (Test-OpenPathAppControlAvailable)) {
-        return $false
+    $handlers = Get-OpenPathAppControlTransactionHandlers -OpenPathRoot $OpenPathRoot
+    $commandsAvailable = [bool](Test-OpenPathAppLockerCommandsAvailable)
+    $channelResult = Get-OpenPathAppControlChannelForRoot -OpenPathRoot $OpenPathRoot
+    $mdmPolicyPresent = [bool](Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot)
+    if (-not $commandsAvailable -and -not $mdmPolicyPresent -and [string]$channelResult.Channel.Channel -ne 'Mdm') {
+        return $true
     }
     if (-not $PSCmdlet.ShouldProcess('Windows AppLocker', 'Remove OpenPath non-admin app control rules')) {
         return $false
@@ -3972,47 +4666,57 @@ function Remove-OpenPathNonAdminAppControl {
     try {
         $transactionLock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
         if (-not $transactionLock.Acquired) { return $false }
-        $recoveryResult = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $OpenPathRoot -ApplyLocalPolicy {
-            param($snapshot)
-            $recoveryPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-remove-recovery-' + [guid]::NewGuid().ToString('N') + '.xml')
-            try {
-                Set-Content -LiteralPath $recoveryPath -Value $snapshot -Encoding UTF8
-                Set-AppLockerPolicy -XMLPolicy $recoveryPath -ErrorAction Stop
-            }
-            finally { Remove-Item -LiteralPath $recoveryPath -Force -ErrorAction SilentlyContinue }
-        } -ReadLocalPolicy {
-            [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        } -ComparePolicy {
-            param($expected, $actual)
-            Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
-        }
+        $recoveryResult = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $OpenPathRoot -ApplyLocalPolicy $handlers.GroupPolicy.ApplyLocalPolicy -ReadLocalPolicy $handlers.GroupPolicy.ReadLocalPolicy -ComparePolicy $handlers.GroupPolicy.ComparePolicy -ChannelHandlers $handlers
         if (-not $recoveryResult.Resolved) { return $false }
-        $beforeLocal = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        $beforeEffective = try { [string](Get-AppLockerPolicy -Effective -Xml -ErrorAction Stop) } catch { $beforeLocal }
-        $policyXml = [xml](Get-AppLockerPolicy -Local -Xml)
-        foreach ($collection in @($policyXml.AppLockerPolicy.RuleCollection)) {
-            foreach ($rule in @($collection.ChildNodes)) {
-                if (Test-OpenPathAppLockerRuleManaged -Rule $rule) {
-                    [void]$collection.RemoveChild($rule)
+
+        if ($mdmPolicyPresent -or [string]$channelResult.Channel.Channel -eq 'Mdm') {
+            $beforeMdm = Get-OpenPathAppControlMdmPolicyXmlSnapshot -OpenPathRoot $OpenPathRoot
+            $rawMdm = ''
+            try { $rawMdm = [string](Get-OpenPathAppControlMdmPolicyXmlRaw -OpenPathRoot $OpenPathRoot) } catch { $rawMdm = '' }
+            if (-not [string]::IsNullOrWhiteSpace($rawMdm)) {
+                $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml ([string]$beforeMdm) -EffectivePolicyXml ([string]$beforeMdm) -Operation 'remove' -Channel 'Mdm'
+                $transactionCandidate = '<AppLockerPolicy Version="1" />'
+                Write-OpenPathAppControlTransactionCandidate -Transaction $transaction -CandidateXml $transactionCandidate | Out-Null
+                Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'apply-attempted' | Out-Null
+                Remove-OpenPathAppControlMdmPolicy -OpenPathRoot $OpenPathRoot
+                Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'applied' | Out-Null
+                $readback = Get-OpenPathAppControlMdmPolicyXmlSnapshot -OpenPathRoot $OpenPathRoot
+                if (-not (Compare-OpenPathAppControlPolicyXml -Channel 'Mdm' -Expected $transactionCandidate -Actual $readback)) {
+                    throw 'appcontrol_rollback_verification_failed'
                 }
+                Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'validated' | Out-Null
+                Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'committed' | Out-Null
             }
         }
 
-        $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml $beforeLocal -EffectivePolicyXml $beforeEffective -Operation 'remove'
-        $transactionCandidate = [string]$policyXml.OuterXml
-        Write-OpenPathAppControlTransactionCandidate -Transaction $transaction -CandidateXml $transactionCandidate | Out-Null
-        Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'apply-attempted' | Out-Null
-        $policyPath = Join-Path ([System.IO.Path]::GetTempPath()) "openpath-applocker-remove-$([guid]::NewGuid()).xml"
-        $policyXml.Save($policyPath)
-        Set-AppLockerPolicy -XMLPolicy $policyPath -ErrorAction Stop
-        Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'applied' | Out-Null
-        Remove-Item $policyPath -Force -ErrorAction SilentlyContinue
-        $readback = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
-        if (-not (Compare-OpenPathAppLockerPolicyXml -Expected $transactionCandidate -Actual $readback)) {
-            throw 'appcontrol_rollback_verification_failed'
+        if ($commandsAvailable) {
+            $beforeLocal = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
+            $beforeEffective = try { [string](Get-AppLockerPolicy -Effective -Xml -ErrorAction Stop) } catch { $beforeLocal }
+            $policyXml = [xml](Get-AppLockerPolicy -Local -Xml)
+            foreach ($collection in @($policyXml.AppLockerPolicy.RuleCollection)) {
+                foreach ($rule in @($collection.ChildNodes)) {
+                    if (Test-OpenPathAppLockerRuleManaged -Rule $rule) {
+                        [void]$collection.RemoveChild($rule)
+                    }
+                }
+            }
+
+            $transaction = New-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot -LocalPolicyXml $beforeLocal -EffectivePolicyXml $beforeEffective -Operation 'remove' -Channel 'GroupPolicy'
+            $transactionCandidate = [string]$policyXml.OuterXml
+            Write-OpenPathAppControlTransactionCandidate -Transaction $transaction -CandidateXml $transactionCandidate | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'apply-attempted' | Out-Null
+            $policyPath = Join-Path ([System.IO.Path]::GetTempPath()) "openpath-applocker-remove-$([guid]::NewGuid()).xml"
+            $policyXml.Save($policyPath)
+            Set-AppLockerPolicy -XMLPolicy $policyPath -ErrorAction Stop
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'applied' | Out-Null
+            Remove-Item $policyPath -Force -ErrorAction SilentlyContinue
+            $readback = [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop)
+            if (-not (Compare-OpenPathAppLockerPolicyXml -Expected $transactionCandidate -Actual $readback)) {
+                throw 'appcontrol_rollback_verification_failed'
+            }
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'validated' | Out-Null
+            Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'committed' | Out-Null
         }
-        Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'validated' | Out-Null
-        Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'committed' | Out-Null
         Write-OpenPathLog 'OpenPath non-admin app control rules removed'
         return $true
     }
@@ -4024,15 +4728,8 @@ function Remove-OpenPathNonAdminAppControl {
                     Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'aborted' | Out-Null
                 }
                 elseif ([string]$transactionState.State -in @('apply-attempted', 'applied', 'validated', 'rollback-attempted')) {
-                    Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy {
-                        param($snapshot)
-                        $rollbackPath = Join-Path ([IO.Path]::GetTempPath()) ('openpath-remove-rollback-' + [guid]::NewGuid().ToString('N') + '.xml')
-                        try { Set-Content -LiteralPath $rollbackPath -Value $snapshot -Encoding UTF8; Set-AppLockerPolicy -XMLPolicy $rollbackPath -ErrorAction Stop }
-                        finally { Remove-Item -LiteralPath $rollbackPath -Force -ErrorAction SilentlyContinue }
-                    } -ReadLocalPolicy { [string](Get-AppLockerPolicy -Local -Xml -ErrorAction Stop) } -ComparePolicy {
-                        param($expected, $actual)
-                        Compare-OpenPathAppLockerPolicyXml -Expected $expected -Actual $actual
-                    } | Out-Null
+                    $rollbackHandlers = if ($transaction.PSObject.Properties['Channel'] -and [string]$transaction.Channel -eq 'Mdm') { $handlers.Mdm } else { $handlers.GroupPolicy }
+                    Invoke-OpenPathAppControlTransactionRollback -Transaction $transaction -ApplyLocalPolicy $rollbackHandlers.ApplyLocalPolicy -ReadLocalPolicy $rollbackHandlers.ReadLocalPolicy -ComparePolicy $rollbackHandlers.ComparePolicy | Out-Null
                 }
             }
             catch { Write-OpenPathLog 'OpenPath removal rollback requires manual recovery' -Level WARN }
@@ -4071,6 +4768,7 @@ function Remove-OpenPathRestrictedGroup {
 Export-ModuleMember -Function @(
     'Get-OpenPathAlwaysDeniedAppxProductNames',
     'Get-OpenPathMicrosoftAppxPublisherNames',
+    'Get-OpenPathSkypeAppxPackageIdentity',
     'Test-OpenPathApplicationApprovalCatalog',
     'New-OpenPathNonAdminAppLockerPolicySpec',
     'New-OpenPathAppLockerPolicyXml',
@@ -4079,6 +4777,21 @@ Export-ModuleMember -Function @(
     'Invoke-OpenPathAppLockerPackageEvaluation',
     'Test-OpenPathWindowsRuntimePolicy',
     'Test-OpenPathAppControlAvailable',
+    'Get-OpenPathAppControlChannel',
+    'Get-OpenPathAppControlMdmChannelEnabled',
+    'Test-OpenPathMdmAppLockerClassesAvailable',
+    'Set-OpenPathMdmAppLockerPolicy',
+    'Get-OpenPathMdmAppLockerPolicyXml',
+    'Remove-OpenPathMdmAppLockerPolicy',
+    'Invoke-OpenPathAppControlAsSystem',
+    'Get-OpenPathMdmAppControlLastError',
+    'Get-OpenPathMdmAppControlLastReadPolicyXml',
+    'Get-OpenPathMdmAppControlParentId',
+    'Test-OpenPathAppControlMdmPolicyPresent',
+    'Remove-OpenPathAppControlMdmPolicy',
+    'Test-OpenPathAppControlPendingAgentUpdate',
+    'Invoke-OpenPathAppControlRecovery',
+    'Set-OpenPathAppControlSystemPathAcl',
     'Set-OpenPathNonAdminAppControl',
     'Set-OpenPathAppControlCommittedConfig',
     'Get-OpenPathNonAdminAppControlHealth',

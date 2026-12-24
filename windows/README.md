@@ -49,11 +49,16 @@ installation. Migration requires the restricted group and a verified effective
 boundary before `appControlCommitState` can become `committed`.
 
 AppControl health verifies Application Identity, the restricted student target,
-local and effective AppLocker policy, and representative policy decisions.
-OpenPath uses Group Policy AppLocker: `Get-AppLockerPolicy -Effective` does not
-include CSP-delivered policy. CSP-only enforcement is not a supported substitute
-for this health contract. Policy evaluation is complemented by real standard-user
-execution tests; a healthy XML structure alone is insufficient evidence.
+the active policy channel and representative policy decisions. OpenPath supports
+two channels and selects one per PC: Group Policy AppLocker when the AppLocker
+management cmdlets are present and the Windows edition/build enforces them, or
+the local MDM WMI bridge (`root\cimv2\mdm\dmmap`) on Windows Home and older Pro
+builds that ignore Group Policy AppLocker. The MDM channel is controlled by the
+`appControlMdmChannelEnabled` setting in `data\config.json`; when it is off and
+Group Policy cannot enforce, the boundary reports `appcontrol_edition_not_enforced`
+or `appcontrol_capability_unavailable`. Only one channel carries OpenPath rules
+on a PC. Policy evaluation is complemented by real standard-user execution tests;
+a healthy XML structure alone is insufficient evidence.
 
 The default is a compatibility policy, not a complete application allowlist.
 `%PROGRAMFILES%` remains trusted for centrally installed classroom software;

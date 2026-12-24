@@ -3635,3 +3635,436 @@ Describe "Effective classroom mode in apply" -Tag 'AppControlShardB1' {
         }
     }
 }
+
+Describe 'AppControl MDM channel apply, removal and health' {
+    BeforeAll {
+        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
+        Import-Module "$modulePath\AppControl.psm1" -Force -Global -ErrorAction Stop
+        foreach ($name in @('Test-AppLockerPolicy', 'Get-LocalGroup', 'Get-LocalGroupMember', 'Get-LocalUser', 'Get-LocalGroupMember')) {
+            if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "Function:global:$name" -Value { param() } -Force
+            }
+        }
+        function global:Get-LocalGroup { param($Name, $SID, $ErrorAction) }
+        function global:Get-LocalGroupMember { param($Group, $SID, $ErrorAction) }
+        function global:Get-LocalUser { param($SID, $ErrorAction) }
+    }
+
+    function global:New-TestMdmAppControlRoot {
+        param(
+            [Parameter(Mandatory = $true)][string]$Base,
+            [bool]$MdmEnabled = $true,
+            [string]$Mode = 'Enforced'
+        )
+        $root = Join-Path $Base ('mdm-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+        $config = [pscustomobject][ordered]@{
+            appControlMdmChannelEnabled = $MdmEnabled
+            appControlProfile           = 'ManagedBrowserCompatibility'
+            nonAdminAppControlMode      = $Mode
+            appControlCommitState       = 'pending'
+            activeAppControlProfile     = 'none'
+            installState                = 'complete'
+        }
+        [IO.File]::WriteAllText((Join-Path $root 'data/config.json'), ($config | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+        return $root
+    }
+
+    It 'allows only Microsoft.SkypeApp from the Skype publisher in compatibility mode' {
+        InModuleScope AppControl {
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility
+            $xml = [xml](New-OpenPathAppLockerPolicyXml -Spec $spec)
+            $appx = @($xml.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Appx' })[0]
+            $skypePublisher = 'CN=Skype Software Sarl, O=Microsoft Corporation, L=Luxembourg, S=Luxembourg, C=LU'
+            $rules = @($appx.FilePublisherRule | Where-Object { $_.Conditions.FilePublisherCondition.GetAttribute('PublisherName') -eq $skypePublisher })
+            $rules.Count | Should -Be 1
+            $rules[0].GetAttribute('Action') | Should -Be 'Allow'
+            $rules[0].GetAttribute('UserOrGroupSid') | Should -Be 'S-1-5-21-10-20-30-4242'
+            $rules[0].Conditions.FilePublisherCondition.GetAttribute('ProductName') | Should -Be 'Microsoft.SkypeApp'
+            $rules[0].Conditions.FilePublisherCondition.GetAttribute('BinaryName') | Should -Be '*'
+            Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $xml -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility | Should -BeTrue
+        }
+    }
+
+    It 'applies through MDM after AppIDSvc is automatic and running, without GPO commands, filter or converter' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $script:mdmTrace = [System.Collections.Generic.List[string]]::new()
+            $script:storedMdmPolicy = '<AppLockerPolicy Version="1" />'
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic { $script:mdmTrace.Add('service-config') }
+            Mock Start-Service { $script:mdmTrace.Add('service-start') }
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Set-OpenPathMdmAppLockerPolicy {
+                param($PolicyXml)
+                $script:mdmTrace.Add('mdm-write')
+                $script:storedMdmPolicy = [string]$PolicyXml
+                return $true
+            }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$script:storedMdmPolicy }
+            Mock Get-AppLockerPolicy { throw 'Get-AppLockerPolicy must not be called' }
+            Mock Set-AppLockerPolicy { throw 'Set-AppLockerPolicy must not be called' }
+            Mock Test-AppLockerPolicy { throw 'Test-AppLockerPolicy must not be called' }
+            Mock Start-OpenPathAppLockerFilterDriver { $script:mdmTrace.Add('filter') }
+            Mock Invoke-OpenPathAppControlPolicyConverterActivation { $script:mdmTrace.Add('activation'); [pscustomobject]@{ status = 'observed'; code = 'task-run-observed' } }
+            Mock Test-OpenPathNonAdminAppControlActive { $script:mdmTrace.Add('health'); return $true }
+            Mock Write-OpenPathLog {}
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility -ClassroomApplications @() -Confirm:$false
+
+            $result | Should -BeTrue
+            $traceArray = @($script:mdmTrace)
+            $traceArray.IndexOf('service-config') | Should -BeLessThan $traceArray.IndexOf('mdm-write')
+            $traceArray.IndexOf('service-start') | Should -BeLessThan $traceArray.IndexOf('mdm-write')
+            $traceArray.IndexOf('mdm-write') | Should -BeLessThan $traceArray.IndexOf('health')
+            $traceArray | Should -Not -Contain 'filter'
+            $traceArray | Should -Not -Contain 'activation'
+            $journal = @(Get-ChildItem -LiteralPath (Join-Path $root 'data/appcontrol-transactions') -Directory | Sort-Object LastWriteTimeUtc | Select-Object -Last 1)[0]
+            $state = Get-Content -LiteralPath (Join-Path $journal.FullName 'state.json') -Raw | ConvertFrom-Json
+            $state.Channel | Should -Be 'Mdm'
+            $state.State | Should -Be 'committed'
+        }
+    }
+
+    It 'does not write the MDM policy when AppIDSvc cannot start' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $diagnosticPath = Join-Path $root 'failure.json'
+            $script:mdmWrites = 0
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service { throw 'injected service start failure' }
+            Mock Set-OpenPathMdmAppLockerPolicy { $script:mdmWrites++ ; return $true }
+            Mock Write-OpenPathLog {}
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -DiagnosticStatusPath $diagnosticPath -Confirm:$false
+
+            $result | Should -BeFalse
+            $script:mdmWrites | Should -Be 0
+            $diagnostic = Get-Content -LiteralPath $diagnosticPath -Raw | ConvertFrom-Json
+            @($diagnostic.ReasonCodes) | Should -Contain 'appcontrol_appidsvc_start_failed'
+        }
+    }
+
+    It 'applies MDM, verifies, then removes only OpenPath GPO rules on the GPO to MDM transition' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $script:mdmTrace = [System.Collections.Generic.List[string]]::new()
+            $script:storedMdmPolicy = '<AppLockerPolicy Version="1" />'
+            $script:gpoPolicy = @'
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="1" Name="OpenPath non-admin app control Exe users allow all" UserOrGroupSid="S-1-5-21-10-20-30-4242" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+    <FilePathRule Id="2" Name="Vendor allow rule" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="C:\Vendor\*" /></Conditions></FilePathRule>
+  </RuleCollection>
+</AppLockerPolicy>
+'@
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppLockerCommandsAvailable { $true }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic { $script:mdmTrace.Add('service-config') }
+            Mock Start-Service { $script:mdmTrace.Add('service-start') }
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Set-OpenPathMdmAppLockerPolicy {
+                param($PolicyXml)
+                $script:mdmTrace.Add('mdm-write')
+                $script:storedMdmPolicy = [string]$PolicyXml
+                return $true
+            }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$script:storedMdmPolicy }
+            Mock Get-AppLockerPolicy {
+                param([switch]$Local, [switch]$Effective, [switch]$Xml)
+                $script:mdmTrace.Add('gpo-get')
+                return [string]$script:gpoPolicy
+            }
+            Mock Set-AppLockerPolicy {
+                param($XMLPolicy)
+                $script:mdmTrace.Add('gpo-set')
+                $script:gpoPolicy = Get-Content -LiteralPath $XMLPolicy -Raw
+            }
+            Mock Test-OpenPathNonAdminAppControlActive { $script:mdmTrace.Add('health'); return $true }
+            $script:mdmLogs = [System.Collections.Generic.List[string]]::new()
+            Mock Write-OpenPathLog { [void]$script:mdmLogs.Add([string]$Message) }
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility -ClassroomApplications @() -Confirm:$false
+
+            $result | Should -BeTrue -Because (@($script:mdmLogs) -join ' | ')
+            $traceArray = @($script:mdmTrace)
+            $traceArray.IndexOf('mdm-write') | Should -BeLessThan $traceArray.IndexOf('health')
+            $traceArray.IndexOf('health') | Should -BeLessThan $traceArray.IndexOf('gpo-set')
+            $gpo = [xml]$script:gpoPolicy
+            @($gpo.AppLockerPolicy.RuleCollection.FilePathRule | Where-Object { $_.GetAttribute('Name') -like 'OpenPath non-admin app control*' }).Count | Should -Be 0
+            @($gpo.AppLockerPolicy.RuleCollection.FilePathRule | Where-Object { $_.GetAttribute('Name') -eq 'Vendor allow rule' }).Count | Should -Be 1
+        }
+    }
+
+    It 'does not remove OpenPath GPO rules when the MDM verification fails' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $script:gpoSetCalls = 0
+            $script:storedMdmPolicy = '<AppLockerPolicy Version="1" />'
+            $script:gpoPolicy = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Id="1" Name="OpenPath non-admin app control Exe users allow all" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule></RuleCollection></AppLockerPolicy>'
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppLockerCommandsAvailable { $true }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Set-OpenPathMdmAppLockerPolicy { param($PolicyXml) $script:storedMdmPolicy = [string]$PolicyXml; return $true }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$script:storedMdmPolicy }
+            Mock Get-AppLockerPolicy { return [string]$script:gpoPolicy }
+            Mock Set-AppLockerPolicy { $script:gpoSetCalls++ }
+            Mock Test-OpenPathNonAdminAppControlActive { return $false }
+            $script:mdmLogs = [System.Collections.Generic.List[string]]::new()
+            Mock Write-OpenPathLog { [void]$script:mdmLogs.Add([string]$Message) }
+
+            $verifyResult = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility -ClassroomApplications @() -Confirm:$false
+            $verifyResult | Should -BeFalse -Because (@($script:mdmLogs) -join ' | ')
+
+            $script:gpoSetCalls | Should -Be 0
+        }
+    }
+
+    It 'reports appcontrol_mdm_write_failed and rolls back when the MDM bridge write fails' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $diagnosticPath = Join-Path $root 'mdm-write-failed.json'
+            $script:storedMdmPolicy = '<AppLockerPolicy Version="1" />'
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Set-OpenPathMdmAppLockerPolicy { throw 'injected MDM write failure' }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$script:storedMdmPolicy }
+            Mock Write-OpenPathLog {}
+
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -DiagnosticStatusPath $diagnosticPath -Confirm:$false
+
+            $result | Should -BeFalse
+            $diagnostic = Get-Content -LiteralPath $diagnosticPath -Raw | ConvertFrom-Json
+            @($diagnostic.ReasonCodes) | Should -Contain 'appcontrol_mdm_write_failed'
+        }
+    }
+
+    It 'reports appcontrol_running_apps_not_closed and stays healthy on Home without Test-AppLockerPolicy' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Get-Command { return $null } -ParameterFilter { $Name -eq 'Test-AppLockerPolicy' }
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility
+            $desiredPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$desiredPolicy }
+            Mock Write-OpenPathLog {}
+
+            $health = Get-OpenPathNonAdminAppControlHealth -OpenPathRoot $root
+
+            @($health.ReasonCodes) | Should -Contain 'appcontrol_running_apps_not_closed'
+            $health.Healthy | Should -BeTrue
+        }
+    }
+
+    It 'does not apply MDM while an agent update journal is unconfirmed' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            New-Item -ItemType Directory -Path (Join-Path $root 'data/agent-update') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'data/agent-update/update-journal.json') -Value '{}' -Encoding ASCII
+            $script:mdmWrites = 0
+            Mock Test-AdminPrivileges { $true }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Sync-OpenPathRestrictedGroup { $true }
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Set-OpenPathMdmAppLockerPolicy { $script:mdmWrites++; return $true }
+            Mock Write-OpenPathLog {}
+
+            Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility -ClassroomApplications @() -Confirm:$false | Should -BeFalse
+
+            $script:mdmWrites | Should -Be 0
+        }
+    }
+
+    It 'removes MDM instances when the channel switch is off' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $false
+            $script:mdmRemoved = $false
+            Mock Test-AdminPrivileges { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'None'; ReasonCode = 'appcontrol_capability_unavailable' } }
+            Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled" /></AppLockerPolicy>' }
+            Mock Remove-OpenPathMdmAppLockerPolicy { $script:mdmRemoved = $true; return $true }
+            $script:mdmLogs = [System.Collections.Generic.List[string]]::new()
+            Mock Write-OpenPathLog { [void]$script:mdmLogs.Add([string]$Message) }
+
+            $offResult = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Confirm:$false
+            $offResult | Should -BeFalse -Because (($script:mdmLogs -join ' | ') + " removed=$($script:mdmRemoved)")
+
+            $script:mdmRemoved | Should -BeTrue
+        }
+    }
+
+    It 'removes the MDM policy when control is disabled through Remove-OpenPathNonAdminAppControl' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            $script:storedPolicy = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Id="1" Name="rule" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule></RuleCollection></AppLockerPolicy>'
+            $script:mdmRemoved = $false
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+            Mock Test-OpenPathAppControlNeedsSystemExecution { $false }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$script:storedPolicy }
+            Mock Remove-OpenPathMdmAppLockerPolicy { $script:mdmRemoved = $true; $script:storedPolicy = ''; return $true }
+            Mock Write-OpenPathLog {}
+
+            Remove-OpenPathNonAdminAppControl -OpenPathRoot $root -Confirm:$false | Should -BeTrue
+
+            $script:mdmRemoved | Should -BeTrue
+        }
+    }
+
+    It 'reports MDM health as healthy when instances, content, structure and AppIDSvc are right and ignores applockerfltr' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Test-OpenPathAppLockerFilterDriverRunning { throw 'applockerfltr must not be checked in MDM' }
+            Mock Test-AppLockerPolicy { throw 'Test-AppLockerPolicy must not be called' }
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $root -Mode Enforced -ApprovedBrowsers @('Firefox') -Profile ManagedBrowserCompatibility
+            $desiredPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return [string]$desiredPolicy }
+            Mock Write-OpenPathLog {}
+
+            $health = Get-OpenPathNonAdminAppControlHealth -OpenPathRoot $root
+
+            $health.Healthy | Should -BeTrue
+            $health.ReasonCodes | Should -Not -Contain 'appcontrol_mdm_policy_absent'
+            $health.ReasonCodes | Should -Not -Contain 'appcontrol_mdm_policy_mismatch'
+            $health.ReasonCodes | Should -Not -Contain 'appcontrol_filter_driver_not_running'
+        }
+    }
+
+    It 'reports absent, mismatch and stopped AppIDSvc MDM health reasons' {
+        InModuleScope AppControl -Parameters @{ Root = $TestDrive } {
+            param($Root)
+            $root = New-TestMdmAppControlRoot -Base $Root -MdmEnabled $true
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-21-10-20-30-4242' }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() } }
+            Mock Test-OpenPathAppIdentityServiceRunning { $false }
+            Mock Get-OpenPathMdmAppLockerPolicyXml { return '' }
+            Mock Write-OpenPathLog {}
+
+            $absent = Get-OpenPathNonAdminAppControlHealth -OpenPathRoot $root
+            $absent.Healthy | Should -BeFalse
+            @($absent.ReasonCodes) | Should -Contain 'appcontrol_mdm_policy_absent'
+            @($absent.ReasonCodes) | Should -Contain 'appcontrol_appidsvc_not_running'
+
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Get-OpenPathMdmAppLockerPolicyXml {
+                return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Id="1" Name="wrong" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule></RuleCollection></AppLockerPolicy>'
+            }
+            $mismatch = Get-OpenPathNonAdminAppControlHealth -OpenPathRoot $root
+            $mismatch.Healthy | Should -BeFalse
+            @($mismatch.ReasonCodes) | Should -Contain 'appcontrol_mdm_policy_mismatch'
+            @($mismatch.ReasonCodes) | Should -Not -Contain 'appcontrol_mdm_policy_absent'
+        }
+    }
+
+    It 'returns administrator user SIDs by SID even when ObjectClass is localized, excluding groups' {
+        InModuleScope AppControl {
+            $script:adminSids = @(
+                [pscustomobject]@{ ObjectClass = 'Usuario'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } },
+                [pscustomobject]@{ ObjectClass = 'User'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1002' } },
+                [pscustomobject]@{ ObjectClass = 'texto desconocido'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1003' } },
+                [pscustomobject]@{ ObjectClass = 'Grupo'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } },
+                [pscustomobject]@{ ObjectClass = 'Grupo'; SID = [pscustomobject]@{ Value = 'S-1-5-21-9-9-9-512' } },
+                [pscustomobject]@{ ObjectClass = 'Group'; SID = [pscustomobject]@{ Value = 'S-1-12-1-1-2-3-4' } }
+            )
+            Mock Get-LocalGroup {
+                param($SID, $Name, $ErrorAction)
+                if ($SID -eq 'S-1-5-32-544') { return [pscustomobject]@{ Name = 'Administrators'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } } }
+                return @([pscustomobject]@{ Name = 'Administrators'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } }, [pscustomobject]@{ Name = 'Users'; SID = [pscustomobject]@{ Value = 'S-1-5-32-545' } })
+            }
+            Mock Get-LocalGroupMember { return @($script:adminSids) }
+            Mock Get-LocalUser {
+                return @(
+                    [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } },
+                    [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1002' } },
+                    [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1003' } }
+                )
+            }
+            Mock Write-OpenPathLog {}
+
+            $sids = @(Get-OpenPathAdministratorUserSids)
+
+            @($sids | Sort-Object) | Should -Be @('S-1-5-21-1-2-3-1001', 'S-1-5-21-1-2-3-1002', 'S-1-5-21-1-2-3-1003')
+            $sids | Should -Not -Contain 'S-1-5-32-544'
+            $sids | Should -Not -Contain 'S-1-5-21-9-9-9-512'
+            $sids | Should -Not -Contain 'S-1-12-1-1-2-3-4'
+        }
+    }
+}

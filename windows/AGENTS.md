@@ -30,8 +30,8 @@ so no check may treat them as evidence of the policy. End-to-end harnesses use
 
 Modules in `lib/`:
 
-- `lib/AppControl.psm1`: Applies AppLocker policy for non-admin users on managed endpoints.
-- `lib/AppControl.Transaction.psm1`: serialized AppLocker mutation journal (machine-wide lock, durable journal, recovery inspection).
+- `lib/AppControl.psm1`: Applies AppLocker policy for non-admin users on managed endpoints across the selected Group Policy or MDM channel.
+- `lib/AppControl.Transaction.psm1`: serialized AppLocker mutation journal (machine-wide lock, durable journal with channel metadata, recovery inspection).
 - `lib/AppControl.WindowsRuntime.psm1`: Windows AppX/AppLocker runtime discovery; observation-only.
 - `lib/Browser.psm1`: manages Firefox and Chrome/Edge policies.
 - `lib/Browser.Common.psm1`: OpenPath browser common helpers for Windows.
@@ -64,7 +64,9 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AgentService.Build.ps1`: the switch between the Acrylic and `openpathd` DNS engines (ensure, recovery, fallback) and the trust checks for the staged binary and its scripts.
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
 - `internal/AppControl.Catalog.ps1`: AppControl catalog normalization, never-approvable filtering, and classroom list hash.
+- `internal/AppControl.Channel.ps1`: AppControl delivery channel selection (GroupPolicy, Mdm or None) and MDM switch parsing.
 - `internal/AppControl.ClassroomState.ps1`: classroom free/class state file and desired-state resolution.
+- `internal/AppControl.MdmChannel.ps1`: local MDM WMI bridge (AppLocker Exe/Script/Appx instances) and the one-use SYSTEM executor helper.
 - `internal/AppControl.Posture.ps1`: AppControl posture: intent, observation, verdict, and profile match; leaf helper, never writes.
 - `internal/CapabilityStorage.ps1`
 - `internal/CaptivePortal.AcrylicPolicyTransaction.ps1`
@@ -72,7 +74,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/CaptivePortal.RecoveryRunner.ps1`: SYSTEM-side captive-portal recovery queue runner.
 - `internal/CaptivePortal.RecoveryTransition.ps1`
 - `internal/CaptivePortal.StateFiles.ps1`: single owner of the captive-portal state-file read.
-- `internal/Cleanup.AppControl.ps1`: shared, dependency-free leaf that removes OpenPath-managed AppLocker rules and restricted group.
+- `internal/Cleanup.AppControl.ps1`: shared, dependency-free leaf that removes OpenPath-managed AppLocker rules, MDM bridge instances and restricted group.
 - `internal/Cleanup.Artifacts.ps1`: shared, dependency-free leaf that removes hosts valve blocks, failure-mode artifacts, browser policies, registry keys, and policy-store entries.
 - `internal/Cleanup.ProcessesAndTasks.ps1`: shared, dependency-free leaf that stops OpenPath processes and removes agent scheduled tasks.
 - `internal/Common.Config.ps1`

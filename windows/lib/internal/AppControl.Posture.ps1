@@ -324,7 +324,9 @@ function Get-OpenPathAppControlPosture {
                 Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
         )
     }
-    $boundaryHealthy = [bool]($observationValid -and [bool]$observed.Healthy -and $observationCodes.Count -eq 0)
+    $informationalCodes = @('appcontrol_running_apps_not_closed')
+    $blockingObservationCodes = @($observationCodes | Where-Object { $informationalCodes -notcontains [string]$_ })
+    $boundaryHealthy = [bool]($observationValid -and [bool]$observed.Healthy -and $blockingObservationCodes.Count -eq 0)
 
     $profileMismatch = $false
     if ($intent.Profile -eq 'StrictApplicationAllowlist' -and -not $intent.ActiveProfileRecorded) {
@@ -407,6 +409,10 @@ function Get-OpenPathAppControlPosture {
         'appcontrol_recovery_check_unavailable'      = 'AppControl recovery check unavailable'
         'appcontrol_windows_runtime_inventory_failed' = 'Windows runtime inventory for AppControl failed'
         'appcontrol_inbox_packaged_app_denied'       = 'AppControl denies an inbox Microsoft packaged app'
+        'appcontrol_mdm_policy_absent'               = 'AppControl MDM policy is absent'
+        'appcontrol_mdm_policy_mismatch'             = 'AppControl MDM policy does not match the desired policy'
+        'appcontrol_mdm_write_failed'                = 'AppControl MDM policy write failed'
+        'appcontrol_running_apps_not_closed'         = 'Running programs were not closed in this channel'
         'configuration_unavailable'                  = 'Configuration unavailable for AppControl checks'
     }
 

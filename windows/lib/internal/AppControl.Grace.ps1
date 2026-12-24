@@ -21,6 +21,12 @@ if (-not (Get-Command -Name 'Get-OpenPathAppControlIntent' -ErrorAction Silently
 if (-not (Get-Command -Name 'Get-OpenPathCapabilityStoragePath' -ErrorAction SilentlyContinue)) {
     . (Join-Path $graceLeafRoot 'CapabilityStorage.ps1')
 }
+if (-not (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $graceLeafRoot 'AppControl.Channel.ps1')
+}
+if (-not (Get-Command -Name 'Get-OpenPathMdmAppLockerPolicyXml' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $graceLeafRoot 'AppControl.MdmChannel.ps1')
+}
 
 function ConvertTo-OpenPathAppGraceUtc {
     [CmdletBinding()]
@@ -851,6 +857,47 @@ function ConvertFrom-OpenPathAppGraceFqbnString {
     return $result
 }
 
+function Get-OpenPathAppGraceFileVersionInfo {
+    [CmdletBinding()]
+    param([AllowNull()][string]$Path = '')
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    try {
+        return [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    }
+    catch {
+        return $null
+    }
+}
+
+function ConvertTo-OpenPathAppGracePublisherName {
+    param([AllowNull()][AllowEmptyString()][string]$Subject = '')
+
+    $text = ([string]$Subject).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return '' }
+    $segments = [System.Collections.Generic.List[string]]::new()
+    $current = [System.Text.StringBuilder]::new()
+    $inQuotes = $false
+    for ($index = 0; $index -lt $text.Length; $index++) {
+        $character = $text[$index]
+        if ($character -eq '"' -and ($index -eq 0 -or $text[$index - 1] -ne '\')) {
+            $inQuotes = -not $inQuotes
+            [void]$current.Append($character)
+            continue
+        }
+        if ($character -eq ',' -and -not $inQuotes) {
+            $segments.Add($current.ToString().Trim())
+            [void]$current.Clear()
+            continue
+        }
+        [void]$current.Append($character)
+    }
+    $segments.Add($current.ToString().Trim())
+    $kept = @($segments | Where-Object { $_ -and $_ -notmatch '^CN=' })
+    if ($kept.Count -eq 0) { return $text }
+    return ($kept -join ', ')
+}
+
 function Get-OpenPathAppGraceFileIdentity {
     [CmdletBinding()]
     param([AllowNull()][string]$Path = '')
@@ -859,14 +906,17 @@ function Get-OpenPathAppGraceFileIdentity {
     $productName = ''
     $imageName = Get-OpenPathAppGraceFileName -Path $Path
     $displayName = ''
+    $versionInfo = $null
     if (-not [string]::IsNullOrWhiteSpace($Path)) {
-        try {
-            $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
-            if ($versionInfo -and $versionInfo.FileDescription) {
+        $versionInfo = Get-OpenPathAppGraceFileVersionInfo -Path $Path
+        if ($versionInfo) {
+            if ($versionInfo.PSObject.Properties['FileDescription'] -and $versionInfo.FileDescription) {
                 $displayName = [string]$versionInfo.FileDescription
             }
+            if ($versionInfo.PSObject.Properties['ProductName'] -and $versionInfo.ProductName) {
+                $productName = ([string]$versionInfo.ProductName).Trim()
+            }
         }
-        catch { }
     }
     $appLockerInfo = $null
     if (-not [string]::IsNullOrWhiteSpace($Path) -and (Get-Command -Name 'Get-AppLockerFileInformation' -ErrorAction SilentlyContinue)) {
@@ -903,6 +953,28 @@ function Get-OpenPathAppGraceFileIdentity {
             $publisherName = '-'
         }
     }
+    elseif (-not [string]::IsNullOrWhiteSpace($Path) -and (Get-Command -Name 'Get-AuthenticodeSignature' -ErrorAction SilentlyContinue)) {
+        try {
+            $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+            $signatureStatus = if ($signature -and $signature.PSObject.Properties['Status']) { [string]$signature.Status } else { '' }
+            if ($signatureStatus -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'Invalid')) {
+                $publisherName = '-'
+            }
+            elseif ($signature -and $signature.PSObject.Properties['SignerCertificate'] -and $null -ne $signature.SignerCertificate) {
+                $subject = if ($signature.SignerCertificate.PSObject.Properties['Subject']) { [string]$signature.SignerCertificate.Subject } else { '' }
+                $publisherName = ConvertTo-OpenPathAppGracePublisherName -Subject $subject
+                if ([string]::IsNullOrWhiteSpace($publisherName)) {
+                    $publisherName = '-'
+                }
+            }
+            else {
+                $publisherName = '-'
+            }
+        }
+        catch {
+            $publisherName = '-'
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($productName)) {
         $productName = ''
     }
@@ -930,8 +1002,42 @@ function Get-OpenPathAppGraceFileIdentity {
 
 function Get-OpenPathAppEffectivePolicyXml {
     [CmdletBinding()]
-    param()
+    param([string]$OpenPathRoot = '')
 
+    if ([string]::IsNullOrWhiteSpace($OpenPathRoot)) {
+        if ($script:OpenPathRoot) { $OpenPathRoot = [string]$script:OpenPathRoot }
+        else { $OpenPathRoot = 'C:\OpenPath' }
+    }
+    $config = $null
+    $configPath = if ($OpenPathRoot -match '^[A-Za-z]:' -or $OpenPathRoot -match '^[\\/]{2}') {
+        $OpenPathRoot.TrimEnd('\', '/') + '\data\config.json'
+    }
+    else {
+        Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
+    }
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($configPath, [System.Text.UTF8Encoding]::new($false))
+            if (-not [string]::IsNullOrWhiteSpace($raw)) { $config = $raw | ConvertFrom-Json -ErrorAction Stop }
+        }
+        catch { $config = $null }
+    }
+    $channel = 'GroupPolicy'
+    if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+        try { $channel = [string](Get-OpenPathAppControlChannel -Config $config -OpenPathRoot $OpenPathRoot).Channel } catch { $channel = 'GroupPolicy' }
+    }
+    if ($channel -eq 'Mdm') {
+        try {
+            if (Get-Command -Name 'Get-OpenPathMdmAppLockerPolicyXml' -ErrorAction SilentlyContinue) {
+                $policy = [string](Get-OpenPathMdmAppLockerPolicyXml)
+                if (-not [string]::IsNullOrWhiteSpace($policy)) {
+                    return $policy
+                }
+            }
+        }
+        catch { }
+        return '<AppLockerPolicy Version="1" />'
+    }
     if (Get-Command -Name 'Get-AppLockerPolicy' -ErrorAction SilentlyContinue) {
         try {
             $policy = [string](Get-AppLockerPolicy -Effective -Xml -ErrorAction Stop)
@@ -960,7 +1066,7 @@ function Test-OpenPathProcessAllowedByEffectivePolicy {
         return $false
     }
     if (-not (Get-Command -Name 'Test-AppLockerPolicy' -ErrorAction SilentlyContinue)) {
-        return $false
+        return $true
     }
     if ($null -eq $script:OpenPathAppGracePolicyEvaluationCache) {
         $script:OpenPathAppGracePolicyEvaluationCache = @{}
@@ -1043,8 +1149,21 @@ function Update-OpenPathAppGraceLedger {
             $existingByKey[$key] = $entry
         }
     }
+    if (-not (Get-Command -Name 'Test-AppLockerPolicy' -ErrorAction SilentlyContinue)) {
+        Write-OpenPathLog 'App grace cannot decide allowed programs without Test-AppLockerPolicy: appcontrol_running_apps_not_closed' -Level WARN
+        $emptyLedger = [pscustomobject][ordered]@{
+            schemaVersion     = 1
+            desiredState      = [string]$context.DesiredState
+            classroomListHash = [string]$context.ClassroomListHash
+            classroomPeriod   = [string]$context.ClassroomPeriod
+            featureActive     = [bool]$context.FeatureActive
+            updatedAt         = $now.ToString('o')
+            entries           = @()
+        }
+        return (Write-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot -Ledger $emptyLedger)
+    }
     Reset-OpenPathAppGracePolicyCache
-    $effectivePolicyXml = Get-OpenPathAppEffectivePolicyXml
+    $effectivePolicyXml = Get-OpenPathAppEffectivePolicyXml -OpenPathRoot $OpenPathRoot
     $snapshot = @(Get-OpenPathRestrictedProcessSnapshot)
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($process in $snapshot) {
@@ -1154,8 +1273,13 @@ function Invoke-OpenPathAppGraceEnforcement {
         return @()
     }
 
+    if (-not (Get-Command -Name 'Test-AppLockerPolicy' -ErrorAction SilentlyContinue)) {
+        Write-OpenPathLog 'App grace cannot decide allowed programs without Test-AppLockerPolicy: appcontrol_running_apps_not_closed' -Level WARN
+        $null = Clear-OpenPathAppGraceState -OpenPathRoot $OpenPathRoot
+        return @()
+    }
     Reset-OpenPathAppGracePolicyCache
-    $effectivePolicyXml = Get-OpenPathAppEffectivePolicyXml
+    $effectivePolicyXml = Get-OpenPathAppEffectivePolicyXml -OpenPathRoot $OpenPathRoot
     $snapshot = @(Get-OpenPathRestrictedProcessSnapshot)
     $remaining = [System.Collections.Generic.List[object]]::new()
     $outcomes = [System.Collections.Generic.List[object]]::new()

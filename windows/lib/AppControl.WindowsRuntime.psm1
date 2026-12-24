@@ -385,4 +385,45 @@ function Test-OpenPathWindowsRuntimeBaseline {
     [string]::Equals((Get-OpenPathRuntimeSha256 -Text $canonical), [string]$Baseline.BaseHash, [StringComparison]::OrdinalIgnoreCase)
 }
 
-Export-ModuleMember -Function Get-OpenPathWindowsRuntimeBaseline, Test-OpenPathWindowsRuntimeBaseline, Get-OpenPathWindowsRuntimePackageIdentity, Resolve-OpenPathWindowsRuntimeDependencies
+function Get-OpenPathAppLockerEngineSignal {
+    <#
+    .SYNOPSIS
+        Tells whether the AppLocker engine acted on the policy since a moment.
+    .DESCRIPTION
+        Reads Microsoft-Windows-AppLocker/EXE and DLL events. Event IDs 8002
+        (allowed) or 8004 (blocked) mean the engine is acting; 8008 means this
+        Windows build says the AppLocker component is not available and is
+        ignoring the policy. A missing log or no matching event is unknown.
+    .OUTPUTS
+        PSCustomObject with Signal ('acting', 'ignored' or 'unknown') and EventIds.
+    #>
+    [CmdletBinding()]
+    param(
+        [DateTimeOffset]$SinceUtc = ([DateTimeOffset]::UtcNow.AddHours(-24))
+    )
+
+    if (-not (Get-Command -Name 'Get-WinEvent' -ErrorAction SilentlyContinue)) {
+        return [pscustomobject][ordered]@{ Signal = 'unknown'; EventIds = @() }
+    }
+    try {
+        $events = @(Get-WinEvent -FilterHashtable @{
+                LogName = 'Microsoft-Windows-AppLocker/EXE and DLL'
+                Id = 8002, 8004, 8008
+                StartTime = $SinceUtc.LocalDateTime
+            } -ErrorAction Stop)
+    }
+    catch {
+        return [pscustomobject][ordered]@{ Signal = 'unknown'; EventIds = @() }
+    }
+    $ids = @($events | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Id'] } | ForEach-Object { [int]$_.Id } | Sort-Object -Unique)
+    $signal = 'unknown'
+    if ($ids -contains 8002 -or $ids -contains 8004) {
+        $signal = 'acting'
+    }
+    elseif ($ids -contains 8008) {
+        $signal = 'ignored'
+    }
+    return [pscustomobject][ordered]@{ Signal = $signal; EventIds = @($ids) }
+}
+
+Export-ModuleMember -Function Get-OpenPathWindowsRuntimeBaseline, Test-OpenPathWindowsRuntimeBaseline, Get-OpenPathWindowsRuntimePackageIdentity, Resolve-OpenPathWindowsRuntimeDependencies, Get-OpenPathAppLockerEngineSignal

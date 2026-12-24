@@ -127,6 +127,7 @@ Describe "Installer cleanup helper" {
         $restrictedGroupIndex = $cleanupHelper.IndexOf('Remove-OpenPathInstallerRestrictedGroup')
         $appLockerIndex | Should -BeGreaterThan -1
         $restrictedGroupIndex | Should -BeGreaterThan -1
+        $appLockerIndex | Should -BeLessThan $restrictedGroupIndex
     }
 
     It "Removes the restricted group when cleanup runs and is silent when absent" {
@@ -145,6 +146,17 @@ Describe "Installer cleanup helper" {
             Remove-Item Function:\Remove-LocalGroup -ErrorAction SilentlyContinue
             Remove-Item Variable:\opCleanupRemoveCalls -ErrorAction SilentlyContinue
         }
+    }
+
+    It "Uninstall verifies that no OpenPath MDM policy remains and reports it as critical" {
+        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $content = Get-Content $uninstallPath -Raw
+
+        Assert-ContentContainsAll -Content $content -Needles @(
+            'Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot',
+            'OpenPath AppControl MDM policy remains in the MDM bridge after uninstall.',
+            'Get-OpenPathManagedMdmAppLockerInstanceCount -WhenCmdletUnavailable ReturnMinusOne'
+        )
     }
 
     It "Uninstall removes the restricted group via AppControl when available" {

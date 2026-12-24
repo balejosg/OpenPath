@@ -1,0 +1,113 @@
+#Requires -Modules Pester
+
+Describe 'AppControl channel selection' {
+    BeforeAll {
+        $script:InternalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+        . (Join-Path $script:InternalPath 'EndpointPosture.ps1')
+        . (Join-Path $script:InternalPath 'AppControl.Channel.ps1')
+    }
+
+    BeforeEach {
+        $script:TestCommands = $true
+        $script:TestEdition = 'enforced'
+        $script:TestMdmClasses = $true
+        Mock Test-OpenPathAppLockerCommandsAvailable { [bool]$script:TestCommands }
+        Mock Test-OpenPathMdmAppLockerClassesAvailable { [bool]$script:TestMdmClasses }
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{ State = [string]$script:TestEdition; Findings = @() }
+        }
+    }
+
+    It 'selects <ExpectedChannel> with reason <ExpectedReason> when commands=<Commands>, edition=<Edition>, mdm classes=<Classes>, switch=<Switch>' -TestCases @(
+        @{ Commands = $true; Edition = 'enforced'; Classes = $true; Switch = $true; ExpectedChannel = 'GroupPolicy'; ExpectedReason = '' }
+        @{ Commands = $true; Edition = 'enforced'; Classes = $false; Switch = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = '' }
+        @{ Commands = $true; Edition = 'unknown'; Classes = $false; Switch = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = '' }
+        @{ Commands = $true; Edition = 'not-enforced'; Classes = $true; Switch = $true; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $true; Edition = 'not-enforced'; Classes = $true; Switch = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = 'appcontrol_edition_not_enforced' }
+        @{ Commands = $true; Edition = 'not-enforced'; Classes = $false; Switch = $true; ExpectedChannel = 'GroupPolicy'; ExpectedReason = 'appcontrol_edition_not_enforced' }
+        @{ Commands = $false; Edition = 'enforced'; Classes = $true; Switch = $true; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'not-enforced'; Classes = $true; Switch = $true; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'unknown'; Classes = $true; Switch = $false; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+        @{ Commands = $false; Edition = 'enforced'; Classes = $false; Switch = $true; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+    ) {
+        param($Commands, $Edition, $Classes, $Switch, $ExpectedChannel, $ExpectedReason)
+        $script:TestCommands = $Commands
+        $script:TestEdition = $Edition
+        $script:TestMdmClasses = $Classes
+        $config = [pscustomobject]@{ appControlMdmChannelEnabled = $Switch }
+
+        $result = Get-OpenPathAppControlChannel -Config $config
+
+        $result.Channel | Should -Be $ExpectedChannel
+        $result.ReasonCode | Should -Be $ExpectedReason
+    }
+
+    It 'keeps the MDM channel off when the new config key is absent' {
+        $script:TestCommands = $false
+        $script:TestMdmClasses = $true
+
+        $result = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{})
+
+        $result.Channel | Should -Be 'None'
+        $result.ReasonCode | Should -Be 'appcontrol_capability_unavailable'
+    }
+
+    It 'reports Home Core patched without commands as MDM instead of GroupPolicy' {
+        $script:TestCommands = $false
+        $script:TestMdmClasses = $true
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{ State = (Get-OpenPathAppLockerEditionEnforcementState -EditionId 'Core' -Build '19045' -Revision '2965'); Findings = @() }
+        }
+
+        $result = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true })
+
+        $result.Channel | Should -Be 'Mdm'
+        $result.ReasonCode | Should -Be ''
+        Get-OpenPathAppLockerEditionEnforcementState -EditionId 'Core' -Build '19045' -Revision '2965' | Should -Be 'not-enforced'
+    }
+
+    It 'normalizes a missing MDM switch to off and preserves an explicit true' {
+        . (Join-Path $script:InternalPath 'OpenPathConfig.Model.ps1')
+
+        $default = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ classroomId = 'c1' })
+        $enabled = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true })
+
+        $default.appControlMdmChannelEnabled | Should -BeFalse
+        $enabled.appControlMdmChannelEnabled | Should -BeTrue
+    }
+
+    It 'does not require the AppLocker management cmdlets when MDM is selected' {
+        $script:TestCommands = $false
+        $script:TestMdmClasses = $true
+
+        $channelEnabled = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true })
+        $channelDisabled = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $false })
+        $channelEnabled.Channel | Should -Be 'Mdm'
+        $channelDisabled.Channel | Should -Be 'None'
+    }
+}
+
+Describe 'AppControl MDM channel edition reason suppression' {
+    BeforeAll {
+        $script:InternalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+        . (Join-Path $script:InternalPath 'EndpointPosture.ps1')
+        . (Join-Path $script:InternalPath 'AppControl.Channel.ps1')
+    }
+
+    It 'does not add appcontrol_edition_not_enforced when the MDM channel is active and healthy' {
+        Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+        Mock Test-OpenPathMdmAppLockerClassesAvailable { $true }
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{ State = 'not-enforced'; Findings = @('appcontrol_edition_not_enforced') }
+        }
+        Mock Get-OpenPathOpenClassroomPosture {
+            [pscustomobject]@{ Findings = @() }
+        }
+        $outcome = [pscustomobject]@{ Status = 'HEALTHY'; Actions = 'watchdog_ok'; ReasonCodes = @() }
+
+        $codes = @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $outcome -AppControlEnabled $true -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true }))
+
+        $codes | Should -Not -Contain 'appcontrol_edition_not_enforced'
+        Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
+    }
+}

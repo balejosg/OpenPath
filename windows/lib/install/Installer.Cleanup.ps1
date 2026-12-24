@@ -187,11 +187,15 @@ function Stop-OpenPathInstallerRootedProcess {
 function Remove-OpenPathInstallerAppLockerRules {
     <#
     .SYNOPSIS
-        Removes AppLocker rules whose Name attribute begins with 'OpenPath non-admin app control' from the local policy
+        Removes OpenPath-managed AppLocker rules and MDM bridge instances.
     #>
     param([string]$OpenPathRoot = 'C:\OpenPath')
 
-    $result = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $OpenPathRoot -WhenCmdletUnavailable Throw
+    $moduleCandidates = @(
+        (Join-Path (Split-Path -Path $PSScriptRoot -Parent) 'AppControl.psm1'),
+        (Join-Path $OpenPathRoot 'lib\AppControl.psm1')
+    )
+    $result = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $OpenPathRoot -ModuleCandidatePaths $moduleCandidates -WhenCmdletUnavailable Throw
     return $result
 }
 
@@ -642,6 +646,12 @@ function Invoke-OpenPathInstallRollback {
         if ($residualRuleCount -gt 0) {
             $verifiedNonOperational = $false
             if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback verification warning: $residualRuleCount OpenPath AppLocker rule(s) still present in local policy" }
+        }
+        if (Get-Command -Name 'Test-OpenPathAppControlMdmPolicyPresent' -ErrorAction SilentlyContinue) {
+            if (Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot) {
+                $verifiedNonOperational = $false
+                if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback verification warning: OpenPath MDM AppLocker instances still present' }
+            }
         }
     }
     catch {

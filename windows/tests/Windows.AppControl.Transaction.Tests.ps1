@@ -133,6 +133,41 @@ Describe 'AppControl transaction journal' {
         finally { Exit-OpenPathAppControlTransaction -Lock $first }
     }
 
+    It 'records the channel in the journal and treats a journal without it as GroupPolicy' {
+        $root = Join-Path $TestDrive 'channels'
+        $mdm = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml '<AppLockerPolicy Version="1" />' -EffectivePolicyXml '<AppLockerPolicy Version="1" />' -Channel Mdm
+        (Get-OpenPathAppControlTransaction -StateFile $mdm.StateFile).Channel | Should -Be 'Mdm'
+        (Get-Content -LiteralPath $mdm.StateFile -Raw | ConvertFrom-Json).Channel | Should -Be 'Mdm'
+
+        $legacy = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml '<AppLockerPolicy Version="1" />' -EffectivePolicyXml '<AppLockerPolicy Version="1" />'
+        $state = Get-Content -LiteralPath $legacy.StateFile -Raw | ConvertFrom-Json
+        $state.PSObject.Properties.Remove('Channel')
+        $state | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $legacy.StateFile -Encoding UTF8
+        (Get-OpenPathAppControlTransaction -StateFile $legacy.StateFile).Channel | Should -Be 'GroupPolicy'
+    }
+
+    It 'recovers a partial MDM write only when the channel allows drift recovery' {
+        $root = Join-Path $TestDrive 'partial-mdm'
+        $before = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled" /></AppLockerPolicy>'
+        $tx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml $before -EffectivePolicyXml $before -Channel Mdm
+        Write-OpenPathAppControlTransactionCandidate -Transaction $tx -CandidateXml '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Id="1" Name="new" /></RuleCollection><RuleCollection Type="Script" EnforcementMode="Enabled" /></AppLockerPolicy>' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $tx -State 'apply-attempted' | Out-Null
+        $partial = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Id="1" Name="new" /></RuleCollection></AppLockerPolicy>'
+        $applied = [ref]''
+        $handlers = @{
+            Mdm = @{
+                ApplyLocalPolicy = { param($snapshot) $applied.Value = [string]$snapshot }
+                ReadLocalPolicy = { if ($applied.Value) { $applied.Value } else { $partial } }
+                ComparePolicy = { param($expected, $actual) [string]$expected -eq [string]$actual }
+                AllowDriftRecovery = $true
+            }
+        }
+        $result = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $root -ApplyLocalPolicy { param($snapshot) } -ReadLocalPolicy { 'unused' } -ComparePolicy { param($expected, $actual) $false } -ChannelHandlers $handlers
+        $result.Resolved | Should -BeTrue
+        $applied.Value | Should -Be $before
+        (Get-OpenPathAppControlTransaction -StateFile $tx.StateFile).State | Should -Be 'rolled-back'
+    }
+
     It 'serializes two processes and reports an abandoned owner' {
         $childHost = (Get-Command pwsh -ErrorAction SilentlyContinue)
         if ($null -eq $childHost) { $childHost = Get-Command powershell.exe -ErrorAction SilentlyContinue }
