@@ -697,9 +697,15 @@ function Test-OpenPathNativeHostExecutable {
         $stderrRead = $process.StandardError.BaseStream.ReadAsync($stderrBuffer, 0, $stderrBuffer.Length)
         $message = '{"action":"ping","id":"health-1"}'
         $messageBytes = [System.Text.Encoding]::UTF8.GetBytes($message)
-        $process.StandardInput.BaseStream.Write([System.BitConverter]::GetBytes([int]$messageBytes.Length), 0, 4)
-        $process.StandardInput.BaseStream.Write($messageBytes, 0, $messageBytes.Length)
-        $process.StandardInput.BaseStream.Flush()
+        try {
+            $process.StandardInput.BaseStream.Write([System.BitConverter]::GetBytes([int]$messageBytes.Length), 0, 4)
+            $process.StandardInput.BaseStream.Write($messageBytes, 0, $messageBytes.Length)
+            $process.StandardInput.BaseStream.Flush()
+        }
+        catch [System.IO.IOException] {
+            # The host closed its pipe before the ping was written. Its exit code
+            # and stderr explain why, so carry on: stdout reports the end below.
+        }
         $result.StartMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
         $deadline = (Get-Date).AddSeconds([Math]::Max(1, $TimeoutSeconds))

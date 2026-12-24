@@ -972,6 +972,29 @@ public static class OpenPathPingNoisyFixture {
             ($health.CpuMs -ge 0) | Should -BeTrue
         }
 
+        It 'Keeps the exit diagnosis when the host exits before the ping is written' {
+            if ([System.Environment]::OSVersion.Platform -eq 'Win32NT') {
+                if (-not $script:PingFixtures.ContainsKey('exit')) { Set-ItResult -Skipped -Because $script:PingFixtureSkipReason; return }
+                $fixture = $script:PingFixtures['exit']
+            }
+            else {
+                $fixture = Join-Path $script:Root 'exit-fixture'
+                [System.IO.File]::WriteAllText($fixture, "#!/bin/sh`necho 'fixture-exit-stderr: the host refused to start' >&2`nexit 3`n")
+                & chmod +x $fixture
+            }
+            # Holds the ping back until the host is gone: the order that a fast exit hits by chance.
+            $breakpoint = Set-PSBreakpoint -Variable messageBytes -Mode Write -Action { $null = $process.WaitForExit(10000) }
+            try { $health = Test-OpenPathNativeHostExecutable -ExecutablePath $fixture -TimeoutSeconds 20 }
+            finally { $breakpoint | Remove-PSBreakpoint }
+
+            $breakpoint.HitCount | Should -BeGreaterThan 0
+            $health.Error | Should -Be 'health-check-exited'
+            $health.ExitCode | Should -Be 3
+            $health.HasExited | Should -BeTrue
+            $health.Stderr | Should -Match 'fixture-exit-stderr'
+            $health.StartMs | Should -BeGreaterThan 0
+        }
+
         It 'Reports health-check-timeout with the still-running process and its CPU (Windows only)' {
             if (-not $script:PingFixtures.ContainsKey('hang')) { Set-ItResult -Skipped -Because $script:PingFixtureSkipReason; return }
             $health = Test-OpenPathNativeHostExecutable -ExecutablePath $script:PingFixtures['hang'] -TimeoutSeconds 2
