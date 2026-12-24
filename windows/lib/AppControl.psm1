@@ -21,7 +21,7 @@ $postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
 $graceLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Grace.ps1'
 $channelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Channel.ps1'
 $mdmChannelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.MdmChannel.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $graceLeafPath, $channelLeafPath, $mdmChannelLeafPath)) {
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
@@ -29,9 +29,9 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $catalogLeafPath
 . $classroomStateLeafPath
 . $postureLeafPath
-. $graceLeafPath
 . $channelLeafPath
 . $mdmChannelLeafPath
+. $graceLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathAppLockerBackupPath = "$script:OpenPathRoot\data\applocker-backup.xml"
@@ -603,6 +603,10 @@ function Get-OpenPathAdministratorUserSids {
             }
             if (@($localUserSids | Where-Object { $_ -ieq $sid }).Count -gt 0) { $sids += $sid; continue }
             if ($sid -match '^S-1-5-32-') { continue }
+            # Entra ID group SIDs share the S-1-12 prefix with users and no local
+            # account lookup can prove the object type; never emit them as user
+            # allow rules when the membership lookup is unavailable.
+            if ($sid -match '^S-1-12-') { continue }
             if (@($localGroupSids | Where-Object { $_ -ieq $sid }).Count -gt 0) { continue }
             if ($sid -match '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-([0-9]+)$') {
                 $rid = [int]$Matches[1]

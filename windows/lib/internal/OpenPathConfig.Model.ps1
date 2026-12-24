@@ -98,6 +98,19 @@ function ConvertTo-OpenPathNormalizedConfig {
     if ($failureMode -notin @('protected', 'open')) { $failureMode = 'protected' }
     Set-OpenPathConfigValue -Config $normalized -Name 'failureMode' -Value $failureMode
 
+    # MDM AppLocker channel switch. The first published release keeps it off
+    # unless the operator enables it; a missing key uses that installed default.
+    $mdmChannelValue = Get-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -DefaultValue $false
+    if ($mdmChannelValue -is [string]) {
+        $mdmText = ([string]$mdmChannelValue).Trim().ToLowerInvariant()
+        if ($mdmText -in @('true', '1', 'yes', 'on', 'enabled')) { $mdmChannelEnabled = $true }
+        else { $mdmChannelEnabled = $false }
+    }
+    else {
+        try { $mdmChannelEnabled = [bool]$mdmChannelValue } catch { $mdmChannelEnabled = $false }
+    }
+    Set-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -Value ([bool]$mdmChannelEnabled)
+
     return $normalized
 }
 

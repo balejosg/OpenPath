@@ -4067,4 +4067,29 @@ Describe 'AppControl MDM channel apply, removal and health' {
             $sids | Should -Not -Contain 'S-1-12-1-1-2-3-4'
         }
     }
+
+    It 'excludes domain and Entra groups by SID even when local user lookup is empty' {
+        InModuleScope AppControl {
+            Mock Get-LocalGroup {
+                param($SID, $Name, $ErrorAction)
+                if ($SID -eq 'S-1-5-32-544') { return [pscustomobject]@{ Name = 'Administrators'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } } }
+                return @([pscustomobject]@{ Name = 'Administrators'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } }, [pscustomobject]@{ Name = 'Users'; SID = [pscustomobject]@{ Value = 'S-1-5-32-545' } })
+            }
+            Mock Get-LocalUser { return @() }
+            Mock Get-LocalGroupMember {
+                return @(
+                    [pscustomobject]@{ ObjectClass = 'Usuario'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } },
+                    [pscustomobject]@{ ObjectClass = 'User'; SID = [pscustomobject]@{ Value = 'S-1-5-21-9-9-9-1500' } },
+                    [pscustomobject]@{ ObjectClass = 'Grupo'; SID = [pscustomobject]@{ Value = 'S-1-5-32-544' } },
+                    [pscustomobject]@{ ObjectClass = 'Grupo'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-512' } },
+                    [pscustomobject]@{ ObjectClass = 'Group'; SID = [pscustomobject]@{ Value = 'S-1-12-1-1-2-3-4' } }
+                )
+            }
+            Mock Write-OpenPathLog {}
+
+            $sids = @(Get-OpenPathAdministratorUserSids)
+
+            @($sids | Sort-Object) | Should -Be @('S-1-5-21-1-2-3-1001', 'S-1-5-21-9-9-9-1500')
+        }
+    }
 }

@@ -1327,6 +1327,26 @@ try {
 catch {
     Add-OpenPathUninstallCriticalFailure "AppLocker removal could not be verified: $_"
 }
+if (Get-Command -Name Test-OpenPathAppControlMdmPolicyPresent -ErrorAction SilentlyContinue) {
+    try {
+        if (Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot) {
+            Add-OpenPathUninstallCriticalFailure 'OpenPath AppControl MDM policy remains in the MDM bridge after uninstall.'
+        }
+    }
+    catch {
+        Add-OpenPathUninstallCriticalFailure "AppControl MDM removal could not be verified: $_"
+    }
+}
+elseif (Get-Command -Name Get-OpenPathManagedMdmAppLockerInstanceCount -ErrorAction SilentlyContinue) {
+    try {
+        if ((Get-OpenPathManagedMdmAppLockerInstanceCount -WhenCmdletUnavailable ReturnMinusOne) -gt 0) {
+            Add-OpenPathUninstallCriticalFailure 'OpenPath MDM AppLocker instances remain in the MDM bridge after uninstall.'
+        }
+    }
+    catch {
+        Add-OpenPathUninstallCriticalFailure "AppControl MDM removal could not be verified: $_"
+    }
+}
 
 # Browser policies (still step 4)
 

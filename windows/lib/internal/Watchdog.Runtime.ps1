@@ -791,6 +791,34 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             RecoveryEligibleIssues = @()
         }
     }
+
+    # The channel switch is a rollback mechanism: when it is off (or the PC
+    # selected another channel), remove OpenPath's own MDM instances on the
+    # next cycle even if no repair is needed. Disabling the boundary retires
+    # both channels.
+    if (Get-Command -Name 'Test-OpenPathAppControlMdmPolicyPresent' -ErrorAction SilentlyContinue) {
+        try {
+            $channelDecision = $null
+            if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+                $channelDecision = Get-OpenPathAppControlChannel -Config $Config -OpenPathRoot $OpenPathRoot
+            }
+            $channelNotMdm = $null -eq $channelDecision -or [string]$channelDecision.Channel -ne 'Mdm'
+            if (((-not $intent.Required) -or $channelNotMdm) -and
+                [bool](Test-OpenPathAppControlMdmPolicyPresent -OpenPathRoot $OpenPathRoot)) {
+                if ($intent.Required) {
+                    if (Get-Command -Name 'Remove-OpenPathAppControlMdmPolicy' -ErrorAction SilentlyContinue) {
+                        Remove-OpenPathAppControlMdmPolicy -OpenPathRoot $OpenPathRoot | Out-Null
+                    }
+                }
+                elseif (Get-Command -Name 'Remove-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue) {
+                    Remove-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Confirm:$false | Out-Null
+                }
+            }
+        }
+        catch {
+            Write-OpenPathLog "Watchdog: could not reconcile the OpenPath AppControl MDM policy with the selected channel: $_" -Level WARN
+        }
+    }
     if (-not $intent.Required) {
         return [pscustomobject]@{
             Healthy = $true
@@ -833,7 +861,23 @@ function Invoke-OpenPathWatchdogAppControlHealth {
     $syncAvailable = [bool](Get-Command -Name 'Sync-OpenPathRestrictedGroup' -ErrorAction SilentlyContinue)
     $transitionBlocked = [bool]($intent.InstallState -eq 'installing')
     if (-not $transitionBlocked -and (Get-Command -Name 'Get-OpenPathAppControlPendingRecovery' -ErrorAction SilentlyContinue)) {
-        try { $transitionBlocked = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot).Count -gt 0 } catch { $transitionBlocked = $true }
+        try {
+            $pendingRecoveryItems = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
+            if ($pendingRecoveryItems.Count -gt 0 -and
+                (Get-Command -Name 'Invoke-OpenPathAppControlRecovery' -ErrorAction SilentlyContinue)) {
+                $recovered = [bool](Invoke-OpenPathAppControlRecovery -OpenPathRoot $OpenPathRoot)
+                if ($recovered) {
+                    $pendingRecoveryItems = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
+                }
+            }
+            $transitionBlocked = $pendingRecoveryItems.Count -gt 0
+        }
+        catch { $transitionBlocked = $true }
+    }
+    if (-not $transitionBlocked -and $intent.Required -and
+        (Get-Command -Name 'Test-OpenPathAppControlPendingAgentUpdate' -ErrorAction SilentlyContinue) -and
+        (Test-OpenPathAppControlPendingAgentUpdate -OpenPathRoot $OpenPathRoot)) {
+        $transitionBlocked = $true
     }
     if ($transitionBlocked) {
         & $addCode 'appcontrol_recovery_required'

@@ -129,6 +129,29 @@ Describe 'AppControl MDM channel' {
         $exeList[0].Policy | Should -Match 'caf'
     }
 
+    It 'compares full policies by their MDM collections and ignores Dll and Msi' {
+        $expected = @'
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="Enabled">
+    <FilePathRule Id="44444444-4444-4444-4444-444444444444" Name="dll allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Msi" EnforcementMode="NotConfigured" />
+</AppLockerPolicy>
+'@
+        $actual = @'
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+</AppLockerPolicy>
+'@
+        Test-OpenPathMdmPolicyXmlEqual -Expected $expected -Actual $actual | Should -BeTrue
+        Test-OpenPathMdmPolicyXmlEqual -Expected $expected -Actual ($actual -replace 'exe allow', 'other') | Should -BeFalse
+    }
+
     It 'returns empty XML when no OpenPath policy is present' {
         Get-OpenPathMdmAppLockerPolicyXml | Should -Be ''
     }

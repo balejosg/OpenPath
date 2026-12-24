@@ -95,6 +95,31 @@ function ConvertTo-OpenPathMdmCanonicalXmlText {
     }
 }
 
+function ConvertTo-OpenPathMdmComparableXmlText {
+    param([AllowNull()][AllowEmptyString()][string]$XmlText = '')
+
+    $canonical = ConvertTo-OpenPathMdmCanonicalXmlText -XmlText $XmlText
+    if ($null -eq $canonical) { return $null }
+    try {
+        $document = New-Object System.Xml.XmlDocument
+        $document.PreserveWhitespace = $false
+        $document.LoadXml($canonical)
+        if ($document.DocumentElement -and $document.DocumentElement.LocalName -eq 'AppLockerPolicy') {
+            foreach ($collection in @($document.AppLockerPolicy.RuleCollection)) {
+                if ($null -eq $collection) { continue }
+                $type = [string]$collection.GetAttribute('Type')
+                if ($type -notin @('Exe', 'Script', 'Appx')) {
+                    [void]$collection.ParentNode.RemoveChild($collection)
+                }
+            }
+        }
+        return [string]$document.DocumentElement.OuterXml
+    }
+    catch {
+        return $null
+    }
+}
+
 function Test-OpenPathMdmPolicyXmlEqual {
     param(
         [AllowNull()][AllowEmptyString()][string]$Expected = '',
@@ -103,8 +128,8 @@ function Test-OpenPathMdmPolicyXmlEqual {
 
     if ([string]::IsNullOrWhiteSpace($Expected) -and [string]::IsNullOrWhiteSpace($Actual)) { return $true }
     if ([string]::IsNullOrWhiteSpace($Expected) -or [string]::IsNullOrWhiteSpace($Actual)) { return $false }
-    $expectedCanonical = ConvertTo-OpenPathMdmCanonicalXmlText -XmlText $Expected
-    $actualCanonical = ConvertTo-OpenPathMdmCanonicalXmlText -XmlText $Actual
+    $expectedCanonical = ConvertTo-OpenPathMdmComparableXmlText -XmlText $Expected
+    $actualCanonical = ConvertTo-OpenPathMdmComparableXmlText -XmlText $Actual
     if ($null -eq $expectedCanonical -or $null -eq $actualCanonical) { return $false }
     return [string]::Equals($expectedCanonical, $actualCanonical, [System.StringComparison]::Ordinal)
 }

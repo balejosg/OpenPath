@@ -863,6 +863,15 @@ function Get-OpenPathAppGraceFileVersionInfo {
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
     try {
+        if (Get-Command -Name 'Get-Item' -ErrorAction SilentlyContinue) {
+            $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+            if ($null -ne $item -and $item.PSObject.Properties['VersionInfo'] -and $null -ne $item.VersionInfo) {
+                return $item.VersionInfo
+            }
+        }
+    }
+    catch { }
+    try {
         return [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
     }
     catch {
