@@ -318,6 +318,8 @@ windows/lib/internal/RotateToken.Compat.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/Firewall.psm1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/Network.psm1|windows/tests/Windows.Network.Tests.ps1
 windows/lib/internal/Network.BridgeFilters.ps1|windows/tests/Windows.Network.Tests.ps1
+windows/lib/internal/Network.VmInternet.ps1|windows/tests/Windows.VmInternet.Tests.ps1
+windows/lib/internal/SessionProcess.ps1|windows/tests/Windows.VmInternet.Tests.ps1
 windows/lib/internal/Firewall.Catalog.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Firewall.Policy.ps1|windows/tests/Windows.Tests.ps1,tests/windows-e2e.bats
 windows/lib/internal/Firewall.Teardown.ps1|windows/tests/Windows.Firewall.Teardown.Tests.ps1,windows/tests/Windows.Firewall.Tests.ps1
