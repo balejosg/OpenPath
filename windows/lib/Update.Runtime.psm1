@@ -322,7 +322,9 @@ function Sync-OpenPathMachineClientConfig {
     or classroom appControl differs from the locally persisted value, the local config is updated on disk.
     classroomAppControl is filtered locally; a missing appControl removes the property. vmInternet is stored as
     { blocked, allowedUntil } (ISO UTC text); a successful response without it removes the property, and
-    an API error keeps the last one so an expiry still applies offline. Silently skips on
+    an API error keeps the last one so an expiry still applies offline. requestToken is
+    opaque text that only a successful response changes: it is stored when new and removed when the
+    response carries no usable one. Silently skips on
     network or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
     DecommissionCommandId (the server's decommission directive, or $null; only a positive 200 response
     carries one, so a 401/403, a timeout or a portal page never yields it).
@@ -342,6 +344,8 @@ function Sync-OpenPathMachineClientConfig {
     $machineToken = Get-OpenPathMachineTokenFromWhitelistUrl -WhitelistUrl $whitelistUrl
 
     $decommissionCommandId = $null
+    $currentRequestToken = if ($Config.PSObject.Properties['requestToken']) { [string]$Config.requestToken } else { '' }
+    $incomingRequestToken = ''
 
     if (-not $apiUrl -or -not $machineToken) {
         return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $null }
@@ -441,7 +445,22 @@ function Sync-OpenPathMachineClientConfig {
                 [string]$currentVmInternet.allowedUntil -cne [string]$incomingVmInternet.allowedUntil
         }
 
-        if (-not $domainsChanged -and -not $appControlChanged -and -not $vmInternetChanged) {
+        # Only a confirmed answer may change requestToken: one without a usable token means the
+        # server no longer accepts the stored one. A portal page or any other body keeps it.
+        $requestTokenChanged = $false
+        if ($response.PSObject.Properties['success'] -and $response.success -is [bool] -and $response.success) {
+            if ($response.PSObject.Properties['requestToken'] -and $response.requestToken -is [string] -and
+                -not [string]::IsNullOrWhiteSpace($response.requestToken)) {
+                $incomingRequestToken = [string]$response.requestToken
+                $requestTokenChanged = $incomingRequestToken -cne $currentRequestToken
+            }
+            else {
+                $requestTokenChanged = $null -ne $Config.PSObject.Properties['requestToken']
+            }
+        }
+
+        if (-not $domainsChanged -and -not $appControlChanged -and -not $vmInternetChanged -and
+            -not $requestTokenChanged) {
             return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
@@ -477,10 +496,26 @@ function Sync-OpenPathMachineClientConfig {
             }
         }
 
+        if ($requestTokenChanged) {
+            if (-not $incomingRequestToken) {
+                $Config.PSObject.Properties.Remove('requestToken')
+            }
+            elseif ($Config.PSObject.Properties['requestToken']) {
+                $Config.requestToken = $incomingRequestToken
+            }
+            else {
+                $Config | Add-Member -MemberType NoteProperty -Name 'requestToken' -Value $incomingRequestToken -Force
+            }
+        }
+
         Set-OpenPathConfig -Config $Config | Out-Null
         if ($vmInternetChanged) {
             $summary = if ($null -eq $incomingVmInternet) { 'removed' } else { "blocked=$($incomingVmInternet.blocked) allowedUntil=$($incomingVmInternet.allowedUntil)" }
             Write-OpenPathLog "Machine client config synchronized: vmInternet $summary"
+        }
+        if ($requestTokenChanged) {
+            $change = if ($incomingRequestToken) { 'updated' } else { 'removed' }
+            Write-OpenPathLog "Machine client config synchronized: requestToken $change"
         }
         if ($domainsChanged) {
             Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
@@ -491,7 +526,12 @@ function Sync-OpenPathMachineClientConfig {
         }
     }
     catch {
-        Write-OpenPathLog "Machine client config sync skipped: $_" -Level WARN
+        # A save failure can quote what it was writing.
+        $failure = [string]$_
+        foreach ($secret in @($machineToken, $currentRequestToken, $incomingRequestToken)) {
+            if ($secret) { $failure = $failure.Replace($secret, '[redacted]') }
+        }
+        Write-OpenPathLog "Machine client config sync skipped: $failure" -Level WARN
     }
 
     return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }

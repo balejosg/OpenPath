@@ -989,6 +989,23 @@ public static class OpenPathAbandonedMutexHolder {
                 }
             }
 
+            It "Mirrors a changed requestToken to the native host on a 304 while the classroom is <State>" -ForEach @(
+                @{ State = 'enabled'; Disabled = $false }
+                @{ State = 'disabled'; Disabled = $true }
+            ) {
+                $script:classroomDisabled = $Disabled
+                $script:mirrored = @()
+                function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) [pscustomobject]@{ IsDisabled = $script:classroomDisabled; ProtectedModeEligible = -not $script:classroomDisabled } }
+                function Test-FirewallActive { return $false }
+                function Test-OpenPathAdapterDnsPinnedToLocalResolver { return $false }
+                function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) $script:mirrored += [string]$Config.requestToken }
+                function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) & $Action }
+
+                Handle-OpenPathNotModified -Config ([pscustomobject]@{ requestToken = 'request-token-new' }) -WhitelistPath $script:whitelistPath -StaleFailsafeStatePath $script:stalePath
+
+                $script:mirrored | Should -Be @('request-token-new')
+            }
+
             It "Leaves the fail-safe when the server confirms the cached whitelist, without touching the whitelist file" {
                 Set-Content -Path $script:stalePath -Value '{}'
 
@@ -7723,6 +7740,151 @@ Describe "Machine client config classroom appControl" {
             $reloaded = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $reloaded.classroomAppControl.approvedApplications[0].publisherName | Should -Be 'O=EXAMPLE® CORPORACIÓN, C=ES'
             $reloaded.classroomAppControl.approvedApplications[0].productName | Should -Be 'APLICACIÓN ÑANDÚ®'
+        }
+    }
+}
+
+
+Describe "Machine client config requestToken" {
+    BeforeAll {
+        $script:RuntimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1'
+        Import-Module $script:RuntimePath -Force
+    }
+
+    BeforeEach {
+        InModuleScope Update.Runtime {
+            $script:writes = 0
+            $script:savedConfigs = @()
+            $script:logs = @()
+            $script:reply = $null
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:logs += $Message }
+            function script:Set-OpenPathConfig {
+                param([PSCustomObject]$Config)
+                $script:writes++
+                $script:savedConfigs += ($Config | ConvertTo-Json -Depth 10)
+            }
+            Mock Invoke-RestMethod { $script:reply }
+            function script:New-RequestTokenTestConfig {
+                param([hashtable]$Extra = @{})
+                $config = [pscustomobject]@{
+                    apiUrl = 'https://api.example.test'
+                    whitelistUrl = 'https://api.example.test/w/machine-token/whitelist.txt'
+                    captivePortalDomains = @()
+                }
+                foreach ($name in $Extra.Keys) {
+                    $config | Add-Member -NotePropertyName $name -NotePropertyValue $Extra[$name]
+                }
+                return $config
+            }
+        }
+    }
+
+    It "stores a new requestToken, writes only when it changes and never logs its value" {
+        InModuleScope Update.Runtime {
+            $script:reply = [pscustomobject]@{ success = $true; captivePortalDomains = @(); requestToken = 'request-token-first' }
+
+            $first = Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig)
+            $first.Config.requestToken | Should -BeExactly 'request-token-first'
+            $script:writes | Should -Be 1
+            ($script:savedConfigs[-1] | ConvertFrom-Json).requestToken | Should -BeExactly 'request-token-first'
+
+            $second = Sync-OpenPathMachineClientConfig -Config $first.Config
+            $script:writes | Should -Be 1
+
+            # Opaque text: a change of case is a different token.
+            $script:reply.requestToken = 'Request-Token-First'
+            $third = Sync-OpenPathMachineClientConfig -Config $second.Config
+            $third.Config.requestToken | Should -BeExactly 'Request-Token-First'
+            $script:writes | Should -Be 2
+
+            ($script:logs -join "`n") | Should -Match 'requestToken'
+            ($script:logs -join "`n") | Should -Not -Match 'request-token-first'
+        }
+    }
+
+    It "removes the stored requestToken when a successful response carries <Case>" -ForEach @(
+        @{ Case = 'none'; Reply = '{"success":true,"captivePortalDomains":[]}' }
+        @{ Case = 'an empty one'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":""}' }
+        @{ Case = 'a blank one'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":"   "}' }
+        @{ Case = 'a null one'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":null}' }
+        @{ Case = 'a number'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":12345}' }
+        @{ Case = 'an object'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":{"value":"x"}}' }
+        @{ Case = 'an array'; Reply = '{"success":true,"captivePortalDomains":[],"requestToken":["x"]}' }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Reply = $Reply } {
+            param($Reply)
+            $script:reply = $Reply | ConvertFrom-Json
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig -Extra @{ requestToken = 'request-token-old' })
+
+            $result.Config.PSObject.Properties['requestToken'] | Should -BeNullOrEmpty
+            $script:writes | Should -Be 1
+            ($script:savedConfigs[-1] | ConvertFrom-Json).PSObject.Properties['requestToken'] | Should -BeNullOrEmpty
+            ($script:logs -join "`n") | Should -Match 'requestToken'
+            ($script:logs -join "`n") | Should -Not -Match 'request-token-old'
+        }
+    }
+
+    It "does not write when a successful response has no requestToken and none is stored" {
+        InModuleScope Update.Runtime {
+            $script:reply = [pscustomobject]@{ success = $true; captivePortalDomains = @() }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig)
+
+            $result.Config.PSObject.Properties['requestToken'] | Should -BeNullOrEmpty
+            $script:writes | Should -Be 0
+        }
+    }
+
+    It "keeps the stored requestToken on <Case>" -ForEach @(
+        @{ Case = 'a portal page'; Reply = '<html><body>Sign in to continue</body></html>' }
+        @{ Case = 'a JSON body without success'; Reply = [pscustomobject]@{ status = 'login-required' } }
+        @{ Case = 'success false'; Reply = [pscustomobject]@{ success = $false } }
+        @{ Case = 'success as text'; Reply = [pscustomobject]@{ success = 'false'; requestToken = 'request-token-new' } }
+        @{ Case = 'an empty body'; Reply = $null }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Reply = $Reply } {
+            param($Reply)
+            $script:reply = $Reply
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig -Extra @{ requestToken = 'request-token-old' })
+
+            $result.Config.requestToken | Should -BeExactly 'request-token-old'
+            foreach ($saved in $script:savedConfigs) {
+                ($saved | ConvertFrom-Json).requestToken | Should -BeExactly 'request-token-old'
+            }
+        }
+    }
+
+    It "keeps the stored requestToken when the request fails with <Case>" -ForEach @(
+        @{ Case = 'a timeout'; Message = 'The operation has timed out.' }
+        @{ Case = 'a rejected machine token'; Message = 'Response status code does not indicate success: 401 (Unauthorized).' }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Message = $Message } {
+            param($Message)
+            $script:failure = $Message
+            Mock Invoke-RestMethod { throw $script:failure }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig -Extra @{ requestToken = 'request-token-old' })
+
+            $result.Config.requestToken | Should -BeExactly 'request-token-old'
+            $script:writes | Should -Be 0
+        }
+    }
+
+    It "keeps both the old and the new requestToken out of the log when saving fails" {
+        InModuleScope Update.Runtime {
+            function script:Set-OpenPathConfig {
+                param([PSCustomObject]$Config)
+                # Worst case: the failure quotes the content it could not write.
+                throw "cannot write $($Config | ConvertTo-Json -Compress) over request-token-old"
+            }
+            $script:reply = [pscustomobject]@{ success = $true; captivePortalDomains = @(); requestToken = 'request-token-new' }
+
+            Sync-OpenPathMachineClientConfig -Config (New-RequestTokenTestConfig -Extra @{ requestToken = 'request-token-old' }) | Out-Null
+
+            ($script:logs -join "`n") | Should -Match 'Machine client config sync skipped'
+            ($script:logs -join "`n") | Should -Not -Match 'request-token-(old|new)'
         }
     }
 }

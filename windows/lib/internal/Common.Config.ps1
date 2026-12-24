@@ -327,7 +327,7 @@ function Resolve-OpenPathMachineRegistration {
     )
 
     if (-not $Response.success) {
-        throw "Machine registration failed: $($Response | ConvertTo-Json -Compress)"
+        throw "Machine registration failed: $(ConvertTo-OpenPathRedactedObject -InputObject $Response | ConvertTo-Json -Compress)"
     }
 
     if (-not $Response.whitelistUrl) {
@@ -355,8 +355,16 @@ function Resolve-OpenPathMachineRegistration {
         [string]$MachineName
     }
 
+    # Opaque token for student requests; an older server does not send it.
+    $requestToken = ''
+    if ($Response.PSObject.Properties['requestToken'] -and $Response.requestToken -is [string] -and
+        -not [string]::IsNullOrWhiteSpace($Response.requestToken)) {
+        $requestToken = [string]$Response.requestToken
+    }
+
     return [PSCustomObject]@{
         Success = $true
+        RequestToken = $requestToken
         WhitelistUrl = [string]$Response.whitelistUrl
         Classroom = $resolvedClassroom
         ClassroomId = $resolvedClassroomId

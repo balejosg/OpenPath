@@ -211,6 +211,13 @@ if ($registration.ClassroomId) {
 Set-OpenPathMachineName -Config $config -MachineName $registration.MachineName | Out-Null
 Set-OpenPathConfigValue -Config $config -Name 'apiUrl' -Value $apiBaseUrl
 Set-OpenPathConfigValue -Config $config -Name 'whitelistUrl' -Value $registration.WhitelistUrl
+# Registering again voids the previous request token, so it never outlives this write.
+if ($registration.RequestToken) {
+    Set-OpenPathConfigValue -Config $config -Name 'requestToken' -Value $registration.RequestToken
+}
+elseif ($config.PSObject.Properties['requestToken']) {
+    $config.PSObject.Properties.Remove('requestToken')
+}
 
 Set-OpenPathConfig -Config $config | Out-Null
 
