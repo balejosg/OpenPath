@@ -358,6 +358,7 @@ Export-ModuleMember -Function *
 '@
                 'Network.psm1' = @'
 function Get-OpenPathBridgeFilterCatalog { }
+function Sync-OpenPathVmInternetState { }
 Export-ModuleMember -Function *
 '@
                 'Services.psm1' = @'

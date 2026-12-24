@@ -1365,6 +1365,25 @@ function Split-OpenPathResolverIpsByUpstream {
     }
 }
 
+function Add-OpenPathVmInternetFirewallRules {
+    # Keeps VirtualBox guests cut across a rebuild (Network.VmInternet.ps1). Only for
+    # Set-OpenPathFirewall, which runs with protection active. Never fails the apply.
+    try {
+        if (-not (Get-Command -Name 'Get-OpenPathVmInternetDecision' -ErrorAction SilentlyContinue)) { return }
+        $config = Get-OpenPathConfig
+        if ($config -and $config.PSObject.Properties['enableFirewall'] -and -not [bool]$config.enableFirewall) { return }
+        if (-not (Get-OpenPathVmInternetDecision -Config $config -ProtectionActive $true).Blocked) { return }
+
+        foreach ($rule in @(Get-OpenPathVmInternetFirewallRules -Programs @(Get-OpenPathVmNetworkPrograms) -RulePrefix $script:RulePrefix)) {
+            New-OpenPathFirewallRule -DisplayName $rule.DisplayName -Direction $rule.Direction -Protocol $rule.Protocol `
+                -Action $rule.Action -Profile $rule.Profile -Program $rule.Program -Description $rule.Description | Out-Null
+        }
+    }
+    catch {
+        Write-OpenPathLog "Could not add the virtual machine firewall rules: $_" -Level WARN
+    }
+}
+
 function Set-OpenPathFirewall {
     <#
     .SYNOPSIS
@@ -1392,6 +1411,9 @@ function Set-OpenPathFirewall {
     # while this batch is active, and the finally writes the sorted names once.
     $ownsFirewallManifestBatch = Start-OpenPathFirewallManifestBatch
     try {
+        # First, so virtual machines are cut as early as possible during the rebuild.
+        Add-OpenPathVmInternetFirewallRules
+
         $secondaryDns = Get-OpenPathFirewallSecondaryDns
         $declaredPortalDomains = @()
         $enableKnownDnsIpBlocking = $true

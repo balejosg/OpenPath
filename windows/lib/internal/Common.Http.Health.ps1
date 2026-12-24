@@ -13,6 +13,11 @@ function Test-InternetConnection {
     }
 }
 
+function Get-OpenPathVmInternetPostureStatePath {
+    # Written by Sync-OpenPathVmInternetState (Network.VmInternet.ps1).
+    return Join-Path $script:OpenPathRoot 'data\vm-internet-state.json'
+}
+
 function Get-OpenPathConfigPosture {
     <#
     .SYNOPSIS
@@ -20,7 +25,8 @@ function Get-OpenPathConfigPosture {
     .DESCRIPTION
         Windows reports only the posture keys that exist on this platform.
         Values are canonical posture strings ('true'/'false'), matching the
-        ConfigPosture schema in @openpath/shared.
+        ConfigPosture schema in @openpath/shared. vmInternet (blocked, allowed,
+        none, pending or failed) is omitted while there is no state.
     #>
     param(
         [PSCustomObject]$Config
@@ -45,6 +51,19 @@ function Get-OpenPathConfigPosture {
         $posture['outboundEgressFloorEnabled'] = 'false'
     }
     $posture['failureMode'] = $failureMode
+
+    try {
+        $statePath = Get-OpenPathVmInternetPostureStatePath
+        if (Test-Path -LiteralPath $statePath) {
+            $vmInternet = [string](Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop | ConvertFrom-Json).posture
+            if ($vmInternet -cin @('blocked', 'allowed', 'none', 'pending', 'failed')) {
+                $posture['vmInternet'] = $vmInternet
+            }
+        }
+    }
+    catch {
+        Write-Verbose "Virtual machine Internet state is not readable: $_"
+    }
     return $posture
 }
 

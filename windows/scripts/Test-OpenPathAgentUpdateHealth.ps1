@@ -69,6 +69,7 @@ $requiredCommands = @(
     'Set-LocalDNS',
     'Restart-AcrylicService',
     'Get-OpenPathBridgeFilterCatalog',
+    'Sync-OpenPathVmInternetState',
     'Get-OpenPathTaskStatus',
     'Get-OpenPathBrowserDoctorReport',
     'Test-OpenPathCaptivePortalModeActive',

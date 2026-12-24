@@ -216,7 +216,10 @@ function Test-FirewallActive {
         Checks if whitelist firewall rules are active
     #>
     $rules = Get-NetFirewallRule -DisplayName "$script:RulePrefix-*" -ErrorAction SilentlyContinue
-    $blockRules = $rules | Where-Object { $_.Action -eq 'Block' -and $_.Enabled -eq $true }
+    # The virtual machine rules say nothing about the DNS boundary of the host.
+    $blockRules = @($rules | Where-Object {
+            $_.Action -eq 'Block' -and $_.Enabled -eq $true -and $_.DisplayName -notlike "$script:RulePrefix-Block-VM-*"
+        })
     return ($blockRules.Count -ge 2)
 }
 

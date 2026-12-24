@@ -2032,6 +2032,57 @@ function Invoke-OpenPathWatchdogBridgeFilterStage {
     return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
 }
 
+function Sync-OpenPathWatchdogVmInternet {
+    # Call it inside a lock: the setting is read here because another process may have just
+    # stored a new one. -OnlyCut never opens; it leaves that to the update cycle.
+    param(
+        [string]$OpenPathRoot,
+        [switch]$OnlyCut
+    )
+
+    $currentConfig = Get-OpenPathConfig
+    # Captive portal mode counts as protected, unlike the DNS repair stages.
+    $policyState = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $OpenPathRoot
+    $protectionActive = -not [bool]$policyState.IsDisabled -and -not [bool]$policyState.FailureModeOpenActive
+    if ($OnlyCut -and -not (Get-OpenPathVmInternetDecision -Config $currentConfig -ProtectionActive $protectionActive).Blocked) {
+        return
+    }
+    Sync-OpenPathVmInternetState -Config $currentConfig -ProtectionActive $protectionActive
+}
+
+function Invoke-OpenPathWatchdogVmInternetStage {
+    # Runs every minute so that a permission expires without the server and a computer
+    # that boots with an expired one starts cut. Without the server an update cycle holds
+    # its lock for minutes of retries, so meanwhile this stage still cuts, but never opens.
+    param(
+        [AllowNull()][object]$Config,
+        [string]$OpenPathRoot
+    )
+
+    $reasonCodes = @()
+    if (Get-Command -Name Sync-OpenPathVmInternetState -ErrorAction SilentlyContinue) {
+        try {
+            $run = Invoke-OpenPathEndpointLockScope -Lock UpdateCycle -TimeoutMilliseconds 0 -Action {
+                Sync-OpenPathWatchdogVmInternet -OpenPathRoot $OpenPathRoot
+            }
+            $result = $run.Result
+            if (-not $run.Ran) {
+                $result = Invoke-OpenPathVmInternetExclusive -Action {
+                    Sync-OpenPathWatchdogVmInternet -OpenPathRoot $OpenPathRoot -OnlyCut
+                }
+            }
+            if ($result -and [string]$result.Posture -eq 'failed') {
+                $reasonCodes += 'vm_internet_block_failed'
+            }
+        }
+        catch {
+            Write-OpenPathLog "Watchdog: virtual machine Internet check failed: $_" -Level WARN
+        }
+    }
+
+    return New-OpenPathWatchdogStageResult -Issues @() -ReasonCodes @($reasonCodes) -RecoveryEligibleIssues @() -Facts @{}
+}
+
 function Invoke-OpenPathWatchdogSplitDnsStage {
     # refreshes the split-DNS topology of the active engine when DHCP resolvers drift
     [CmdletBinding()]
@@ -2541,7 +2592,7 @@ function Invoke-OpenPathWatchdogSmartAppControlStage {
 
 function Invoke-OpenPathWatchdogChecks {
     # main body of the per-minute watchdog cycle
-    # checks acrylic, dns resolution, sinkhole, firewall, local dns adapters, split-dns drift,
+    # checks acrylic, dns resolution, sinkhole, firewall, local dns adapters, virtual machine internet, split-dns drift,
     # sse listener, integrity, firefox extension policy, and applocker app control
     # protected-mode checks are gated on the policy state so portal mode and fail-open are respected
     param(
@@ -2605,6 +2656,9 @@ function Invoke-OpenPathWatchdogChecks {
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
     $stage = Invoke-OpenPathWatchdogBridgeFilterStage -Config $Config -PolicyState $facts['PolicyState'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks'] -RepairContext $facts['RepairContext']
+    Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    $stage = Invoke-OpenPathWatchdogVmInternetStage -Config $Config -OpenPathRoot $OpenPathRoot
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
     $stage = Invoke-OpenPathWatchdogSplitDnsStage -Config $Config -WhitelistSections $facts['WhitelistSections'] -ShouldRunProtectedModeChecks $facts['ShouldRunProtectedModeChecks']

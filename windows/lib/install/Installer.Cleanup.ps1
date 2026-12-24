@@ -5,6 +5,8 @@
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.ProcessesAndTasks.ps1')
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.AppControl.ps1')
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Cleanup.Artifacts.ps1')
+# Virtual machine cut: a reinstall or a rollback must not leave the USB drivers disabled.
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Network.VmInternet.ps1')
 # Decommission runner paths and task names (a reinstall cancels a pending decommission).
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Decommission.ps1')
 
@@ -549,6 +551,8 @@ function Invoke-OpenPathInstallerExistingInstallCleanup {
         throw 'A network adapter still points at 127.0.0.1 after the DNS restore, so openpathd was left running. Set the adapter to the DNS of its network and run the installer again.'
     }
     Remove-OpenPathInstallerFirewallRules
+    # Before the folder goes: it holds the original start type of each USB driver.
+    Restore-OpenPathVmInternet -OpenPathRoot $OpenPathRoot
     Remove-OpenPathInstallerAppLockerRules -OpenPathRoot $OpenPathRoot
     Remove-OpenPathInstallerRestrictedGroup
     Invoke-OpenPathInstallerBrowserArtifactsCleanupWithOldModules -OpenPathRoot $OpenPathRoot
@@ -588,6 +592,7 @@ function Invoke-OpenPathInstallRollback {
     try { Stop-OpenPathInstallerScheduledTasks } catch { $rollbackErrors += "tasks: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback task cleanup failed: $_" } }
     try { Restore-OpenPathInstallerDnsSettings } catch { $rollbackErrors += "dns: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback DNS restore failed: $_" } }
     try { Remove-OpenPathInstallerFirewallRules } catch { $rollbackErrors += "firewall: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback firewall cleanup failed: $_" } }
+    try { Restore-OpenPathVmInternet -OpenPathRoot $OpenPathRoot } catch { $rollbackErrors += "vmInternet: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback virtual machine access restore failed: $_" } }
     try { Remove-OpenPathInstallerAppLockerRules -OpenPathRoot $OpenPathRoot } catch { $rollbackErrors += "applocker: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback AppLocker cleanup failed: $_" } }
     try { Remove-OpenPathInstallerRestrictedGroup } catch { $rollbackErrors += "restrictedGroup: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback restricted group cleanup failed: $_" } }
     try { Remove-OpenPathInstallerBrowserArtifacts } catch { $rollbackErrors += "browserArtifacts: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback browser artifacts cleanup failed: $_" } }

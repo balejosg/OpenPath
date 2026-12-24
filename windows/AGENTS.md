@@ -121,7 +121,8 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/NativeHost.CaptivePortalRecoveryQueue.ps1`
 - `internal/NativeHost.Protocol.ps1`
 - `internal/NativeHost.State.ps1`: guards loading the whitelist parser in contexts that imported Common.
-- `internal/Network.BridgeFilters.ps1`
+- `internal/Network.BridgeFilters.ps1`: bridged-adapter mode of virtual machines.
+- `internal/Network.VmInternet.ps1`: cuts or allows Internet and USB of VirtualBox guests (`config.vmInternet`): firewall rules per VirtualBox program, VirtualBox USB drivers, take-back of captured adapters; a machine that keeps one for two minutes is closed after an on-screen notice. Reconciled by the update cycle and, every minute, the watchdog; also loaded by `Firewall.psm1` and the installer cleanup, so it only defines functions.
 - `internal/OpenPathConfig.Model.ps1`
 - `internal/PolicyStore.Owner.ps1`: Windows policy owner detection (RSoP, local Registry.pol, MDM, registry).
 - `internal/PolicyStore.RegistryPol.ps1`: Registry.pol (PReg) and gpt.ini codec for the local GPO store.
@@ -133,6 +134,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/RuntimeDependency.Worker.ps1`: resident SYSTEM worker that applies runtime dependency queue batches in-process.
 - `internal/ScheduledTaskCatalog.ps1`
 - `internal/Services.TaskBuilders.ps1`
+- `internal/SessionProcess.ps1`: runs one executable from SYSTEM as the user of an interactive session, or shows that user a message (C# compiled on first use).
 - `internal/Sse.Coalescer.ps1`: SSE update coalescer mirroring `linux/lib/sse-update-coalescer.sh`.
 - `internal/TaskRunner.ps1`
 - `internal/Update.Script.Apply.ps1`

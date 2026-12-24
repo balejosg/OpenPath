@@ -20,6 +20,9 @@ BeforeAll {
         # not for the watchdog-only bridge-filter repair or fail-count outcome flow.
         'Cli|Get-OpenPathAdaptersWithBridgeFilters' = 'Network module is not part of the Cli profile; bridge filter checks are watchdog-only.'
         'Cli|Disable-OpenPathBridgeFilters' = 'Network module is not part of the Cli profile; bridge filter repair is watchdog-only.'
+        'Cli|Sync-OpenPathVmInternetState' = 'Network module is not part of the Cli profile; the virtual machine reconciler runs in the watchdog and update cycle.'
+        'Cli|Get-OpenPathVmInternetDecision' = 'Same stage, already guarded by Get-Command Sync-OpenPathVmInternetState.'
+        'Cli|Invoke-OpenPathVmInternetExclusive' = 'Same stage, already guarded by Get-Command Sync-OpenPathVmInternetState.'
         'Cli|Get-WatchdogFailCount' = 'Watchdog.FailCount.ps1 is dot-sourced only by Test-DNSHealth.ps1; Cli status reads the file directly.'
         'Cli|Increment-WatchdogFailCount' = 'Watchdog.FailCount.ps1 is dot-sourced only by Test-DNSHealth.ps1.'
         'Cli|Reset-WatchdogFailCount' = 'Watchdog.FailCount.ps1 is dot-sourced only by Test-DNSHealth.ps1.'
@@ -587,6 +590,7 @@ try {
                 'Set-LocalDNS',
                 'Restart-AcrylicService',
                 'Get-OpenPathBridgeFilterCatalog',
+                'Sync-OpenPathVmInternetState',
                 'Get-OpenPathTaskStatus',
                 'Get-OpenPathBrowserDoctorReport',
                 'Test-OpenPathCaptivePortalModeActive',

@@ -27,6 +27,8 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\Common.Integrity.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Network.ps1",
         "$script:OpenPathRoot\lib\internal\Common.Update.ps1",
+        "$script:OpenPathRoot\lib\internal\Network.VmInternet.ps1",
+        "$script:OpenPathRoot\lib\internal\SessionProcess.ps1",
         # openpathd runs as a service, and these scripts decide which binary it is.
         "$script:OpenPathRoot\bin\openpathd.exe",
         "$script:OpenPathRoot\lib\internal\AgentService.Build.ps1",

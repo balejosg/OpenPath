@@ -12,6 +12,9 @@ $script:FirewallHelperRoot = Join-Path $PSScriptRoot 'internal'
 . (Join-Path $script:FirewallHelperRoot 'Firewall.Teardown.ps1')
 . (Join-Path $script:FirewallHelperRoot 'Firewall.Policy.ps1')
 . (Join-Path $script:FirewallHelperRoot 'Firewall.State.ps1')
+# Functions only: a rebuild needs the virtual machine rule descriptors even when
+# Network.psm1 is not loaded.
+. (Join-Path $script:FirewallHelperRoot 'Network.VmInternet.ps1')
 
 Export-ModuleMember -Function @(
     'Get-DefaultDohResolverIps',

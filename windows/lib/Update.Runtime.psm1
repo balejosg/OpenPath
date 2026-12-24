@@ -273,14 +273,56 @@ function ConvertTo-OpenPathMachineClientConfigAppControlSignature {
     return [string]$available + "`n" + ($lines.ToArray() -join "`n")
 }
 
+function ConvertTo-OpenPathMachineClientConfigVmInternet {
+    # { blocked, allowedUntil } as stored locally, or $null when the server sends nothing.
+    # An invalid value is kept as blocked without permission. Valid dates become ISO UTC
+    # text: PowerShell 7 reads them as DateTime, Windows PowerShell 5.1 as strings.
+    param([AllowNull()][object]$VmInternet = $null)
+
+    if ($null -eq $VmInternet) {
+        return $null
+    }
+    if (-not $VmInternet.PSObject.Properties['blocked'] -or $VmInternet.blocked -isnot [bool]) {
+        return [pscustomobject][ordered]@{ blocked = $true; allowedUntil = $null }
+    }
+
+    $until = $null
+    if ($VmInternet.PSObject.Properties['allowedUntil']) {
+        $until = $VmInternet.allowedUntil
+    }
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($until -is [string] -and $until -match '^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})$') {
+        $parsed = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse($until, $culture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+            $until = $parsed
+        }
+    }
+    if ($until -is [DateTime]) {
+        if ($until.Kind -eq [DateTimeKind]::Unspecified) {
+            $until = [DateTime]::SpecifyKind($until, [DateTimeKind]::Utc)
+        }
+        $until = [DateTimeOffset]$until
+    }
+    if ($until -is [DateTimeOffset]) {
+        $until = $until.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $culture)
+    }
+    elseif ($until -isnot [string]) {
+        $until = $null
+    }
+
+    return [pscustomobject][ordered]@{ blocked = [bool]$VmInternet.blocked; allowedUntil = $until }
+}
+
 function Sync-OpenPathMachineClientConfig {
     <#
     .SYNOPSIS
-    Fetches machine client config from the API and updates the local config when captive portal domains or classroom apps have changed.
+    Fetches machine client config from the API and updates the local config when captive portal domains, classroom apps or the virtual machine Internet setting have changed.
     .DESCRIPTION
     Requires both apiUrl and a machine token in the whitelist URL. When the remote captivePortalDomains list
     or classroom appControl differs from the locally persisted value, the local config is updated on disk.
-    classroomAppControl is filtered locally; a missing appControl removes the property. Silently skips on
+    classroomAppControl is filtered locally; a missing appControl removes the property. vmInternet is stored as
+    { blocked, allowedUntil } (ISO UTC text); a successful response without it removes the property, and
+    an API error keeps the last one so an expiry still applies offline. Silently skips on
     network or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
     DecommissionCommandId (the server's decommission directive, or $null; only a positive 200 response
     carries one, so a 401/403, a timeout or a portal page never yields it).
@@ -382,7 +424,24 @@ function Sync-OpenPathMachineClientConfig {
             [bool]$Config.PSObject.Properties['classroomAppControl']
         }
 
-        if (-not $domainsChanged -and -not $appControlChanged) {
+        $incomingVmInternet = $null
+        if ($response.PSObject.Properties['vmInternet']) {
+            $incomingVmInternet = ConvertTo-OpenPathMachineClientConfigVmInternet -VmInternet $response.vmInternet
+        }
+        $currentVmInternet = $null
+        if ($Config.PSObject.Properties['vmInternet']) {
+            $currentVmInternet = ConvertTo-OpenPathMachineClientConfigVmInternet -VmInternet $Config.vmInternet
+        }
+        $vmInternetChanged = if ($null -eq $incomingVmInternet) {
+            [bool]$Config.PSObject.Properties['vmInternet']
+        }
+        else {
+            $null -eq $currentVmInternet -or
+                $currentVmInternet.blocked -ne $incomingVmInternet.blocked -or
+                [string]$currentVmInternet.allowedUntil -cne [string]$incomingVmInternet.allowedUntil
+        }
+
+        if (-not $domainsChanged -and -not $appControlChanged -and -not $vmInternetChanged) {
             return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
@@ -409,7 +468,20 @@ function Sync-OpenPathMachineClientConfig {
             }
         }
 
+        if ($vmInternetChanged) {
+            if ($null -eq $incomingVmInternet) {
+                $Config.PSObject.Properties.Remove('vmInternet')
+            }
+            else {
+                $Config | Add-Member -MemberType NoteProperty -Name 'vmInternet' -Value $incomingVmInternet -Force
+            }
+        }
+
         Set-OpenPathConfig -Config $Config | Out-Null
+        if ($vmInternetChanged) {
+            $summary = if ($null -eq $incomingVmInternet) { 'removed' } else { "blocked=$($incomingVmInternet.blocked) allowedUntil=$($incomingVmInternet.allowedUntil)" }
+            Write-OpenPathLog "Machine client config synchronized: vmInternet $summary"
+        }
         if ($domainsChanged) {
             Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
         }
@@ -1185,6 +1257,30 @@ function Invoke-OpenPathDnsEnginePostCycleEnsure {
     }
 }
 
+function Invoke-OpenPathUpdateVmInternetStage {
+    # Applies the virtual machine Internet setting right after the configuration and the
+    # policy changed. Runs under the UpdateCycle lock; never fails the cycle.
+    param(
+        [AllowNull()][object]$Config,
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot
+    )
+
+    if (-not (Get-Command -Name Sync-OpenPathVmInternetState -ErrorAction SilentlyContinue)) {
+        return
+    }
+
+    try {
+        # Captive portal mode counts as protected; only a disabled classroom or an open
+        # failure mode allows the virtual machines.
+        $policyState = Get-OpenPathCurrentEndpointPolicyState -OpenPathRoot $OpenPathRoot
+        $protectionActive = -not [bool]$policyState.IsDisabled -and -not [bool]$policyState.FailureModeOpenActive
+        $null = Sync-OpenPathVmInternetState -Config $Config -ProtectionActive $protectionActive
+    }
+    catch {
+        Write-OpenPathLog "Virtual machine Internet step failed during update cycle: $_" -Level WARN
+    }
+}
+
 function Invoke-OpenPathUpdateCycle {
     <#
     .SYNOPSIS
@@ -1396,7 +1492,9 @@ function Invoke-OpenPathUpdateCycle {
                 }
             }
             & $writeUpdateStage 'appcontrol'
-            Write-OpenPathLog ("OpenPath update stages totalMs={0} enrollment={1} config-sync={2} portal-state={3} reconcile={4} backup={5} download={6} apply={7} appcontrol={8}" -f `
+            Invoke-OpenPathUpdateVmInternetStage -Config $config -OpenPathRoot $OpenPathRoot
+            & $writeUpdateStage 'vm-internet'
+            Write-OpenPathLog ("OpenPath update stages totalMs={0} enrollment={1} config-sync={2} portal-state={3} reconcile={4} backup={5} download={6} apply={7} appcontrol={8} vm-internet={9}" -f `
                     (@($updateStages.Values) | Measure-Object -Sum).Sum, `
                     $updateStages['enrollment'], `
                     $updateStages['config-sync'], `
@@ -1405,7 +1503,8 @@ function Invoke-OpenPathUpdateCycle {
                     $updateStages['backup'], `
                     $updateStages['download'], `
                     $updateStages['apply'], `
-                    $updateStages['appcontrol'])
+                    $updateStages['appcontrol'], `
+                    $updateStages['vm-internet'])
         }
     }
     catch {

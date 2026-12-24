@@ -1289,6 +1289,11 @@ if (Get-Command -Name Restore-OpenPathOriginalBridgeFilters -ErrorAction Silentl
     Write-Host "  Bridged-adapter filters restored" -ForegroundColor Green
 }
 
+if (Get-Command -Name Restore-OpenPathVmInternet -ErrorAction SilentlyContinue) {
+    Restore-OpenPathVmInternet -OpenPathRoot $OpenPathRoot
+    Write-Host "  Virtual machine Internet and USB restored" -ForegroundColor Green
+}
+
 try {
     if (Get-Command -Name Remove-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
         Remove-OpenPathNonAdminAppControl | Out-Null
