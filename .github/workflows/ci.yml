@@ -253,11 +253,11 @@ jobs:
           if-no-files-found: warn
 
   # ============================================
-  # Real VirtualBox against the bridge-filter code
+  # Real VirtualBox against the bridge-filter and VM Internet code
   # ============================================
-  # The Pester suites mock the adapter cmdlets, so they cannot notice that
-  # VirtualBox registers another filter id. virtualbox-latest.yml runs the same
-  # script weekly against the latest release.
+  # The Pester suites mock Windows, so they cannot notice that VirtualBox
+  # registers another filter id or renames a program or driver.
+  # virtualbox-latest.yml runs the same script weekly against the latest release.
   test-windows-virtualbox:
     name: Windows VirtualBox Bridge (hosted)
     runs-on: windows-2025
@@ -464,6 +464,28 @@ jobs:
           ADMIN_TOKEN: test-admin-token-for-ci
           SHARED_SECRET: test-shared-secret-for-ci
 
+      # Who may give virtual machines unfiltered Internet, and for how long.
+      - name: Run VM Internet control server contracts
+        id: run-vm-internet-server-contracts
+        run: |
+          npm run test:vm-internet --workspace=@openpath/shared
+          npm run test:vm-internet --workspace=@openpath/domain-db
+          npm run test:vm-internet --workspace=@openpath/api
+        env:
+          NODE_ENV: test
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: openpath
+          DB_USER: openpath
+          DB_PASSWORD: openpath_dev
+          JWT_SECRET: test-jwt-secret-for-ci-testing
+          ADMIN_TOKEN: test-admin-token-for-ci
+          SHARED_SECRET: test-shared-secret-for-ci
+
+      - name: Run VM Internet control panel contracts
+        id: run-vm-internet-panel-contracts
+        run: npm run test:vm-internet --workspace=@openpath/react-spa
+
       - name: Build Rust native host (Linux musl)
         uses: ./.github/actions/build-rust-linux
 
@@ -485,6 +507,8 @@ jobs:
              [[ "${{ steps.run-database-migrations.outcome }}" == "success" ]] && \
              [[ "${{ steps.run-token-delivery-contracts.outcome }}" == "success" ]] && \
              [[ "${{ steps.run-public-request-contracts.outcome }}" == "success" ]] && \
+             [[ "${{ steps.run-vm-internet-server-contracts.outcome }}" == "success" ]] && \
+             [[ "${{ steps.run-vm-internet-panel-contracts.outcome }}" == "success" ]] && \
              [[ "${{ steps.run-firefox-extension-tests.outcome }}" == "success" ]]; then
             echo "tests_passed=true" >> "$GITHUB_OUTPUT"
           else

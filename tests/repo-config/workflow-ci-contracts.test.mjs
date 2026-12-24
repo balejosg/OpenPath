@@ -56,6 +56,53 @@ test('delivery contracts run public request regressions before reporting success
   );
 });
 
+test('delivery contracts run the VM Internet control suites before reporting success', () => {
+  const ciWorkflow = readWorkflow('.github/workflows/ci.yml');
+  const deliveryJob = getJob(ciWorkflow, 'test-delivery-contracts', 'ci.yml');
+  const outcomeScript = String(
+    requireStep(deliveryJob, (step) => step?.id === 'job-status', 'ci.yml should record the lane')
+      .run ?? ''
+  );
+
+  // This control decides whether virtual machines get unfiltered Internet, so its server
+  // and panel tests must stop a release, not only turn the coverage workflow red.
+  const suites = [
+    {
+      stepId: 'run-vm-internet-server-contracts',
+      workspaces: ['shared', 'domain-db', 'api'],
+    },
+    { stepId: 'run-vm-internet-panel-contracts', workspaces: ['react-spa'] },
+  ];
+  for (const { stepId, workspaces } of suites) {
+    const step = requireStep(
+      deliveryJob,
+      (candidate) => candidate?.id === stepId,
+      `ci.yml should give the ${stepId} step a stable id`
+    );
+    for (const workspace of workspaces) {
+      assert.ok(
+        String(step.run ?? '').includes(
+          `npm run test:vm-internet --workspace=@openpath/${workspace}`
+        ),
+        `${stepId} should run the ${workspace} suite`
+      );
+      const { scripts } = JSON.parse(readText(`${workspace}/package.json`));
+      const files = String(scripts['test:vm-internet'] ?? '').match(/\S+\.test\.tsx?/g) ?? [];
+      assert.ok(files.length > 0, `${workspace} should expose a focused test:vm-internet suite`);
+      for (const file of files) {
+        assert.ok(
+          existsSync(resolve(projectRoot, workspace, file)),
+          `${workspace} test:vm-internet names a missing file: ${file}`
+        );
+      }
+    }
+    assert.ok(
+      outcomeScript.includes(`steps.${stepId}.outcome`),
+      `ci.yml should include ${stepId} in the delivery-contract lane outcome`
+    );
+  }
+});
+
 test('required Windows CI runs Pester in an untracked child host without success shortcuts', () => {
   const ciWorkflow = readWorkflow('.github/workflows/ci.yml');
   const linuxJob = getJob(ciWorkflow, 'test-linux-dnsmasq', 'ci.yml');
@@ -1137,6 +1184,11 @@ test('CI meets the real VirtualBox: pinned in CI Success, latest release weekly 
   );
   assertAnyStepRunIncludes(job, scriptName, 'ci.yml should run the VirtualBox script');
   assertAnyStepRunIncludes(ciSuccessJob, 'needs.test-windows-virtualbox.outputs.tests_passed');
+  assert.match(
+    readText(scriptPath),
+    /try \{ Assert-ProductCutsVmInternet \}/,
+    'the VirtualBox script should also cut and allow Internet and USB of virtual machines'
+  );
 
   assertAnyStepRunIncludes(weeklyJob, `${scriptName} -Latest`, 'weekly run uses the latest');
   assert.ok(hasTrigger(weekly, 'schedule') && hasTrigger(weekly, 'workflow_dispatch'));

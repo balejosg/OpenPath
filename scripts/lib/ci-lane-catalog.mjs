@@ -377,6 +377,8 @@ export const CI_LANE_CATALOG = {
         output: 'virtualbox_bound',
         rules: [
           { exact: 'windows/lib/internal/Network.BridgeFilters.ps1' },
+          { exact: 'windows/lib/internal/Network.VmInternet.ps1' },
+          { exact: 'windows/lib/internal/SessionProcess.ps1' },
           { exact: 'windows/lib/Network.psm1' },
           { exact: 'tests/e2e/ci/test-windows-virtualbox-bridge.ps1' },
           { exact: '.github/workflows/ci.yml' },
@@ -384,6 +386,8 @@ export const CI_LANE_CATALOG = {
         examples: {
           positive: [
             'windows/lib/internal/Network.BridgeFilters.ps1',
+            'windows/lib/internal/Network.VmInternet.ps1',
+            'windows/lib/internal/SessionProcess.ps1',
             'tests/e2e/ci/test-windows-virtualbox-bridge.ps1',
           ],
           // The real-VirtualBox script does not run the Pester suite.
@@ -396,9 +400,15 @@ export const CI_LANE_CATALOG = {
           { prefix: 'api/' },
           { prefix: 'rust/' },
           { prefix: 'domain-db/' },
+          { prefix: 'shared/' },
           { prefix: 'firefox-extension/' },
           { prefix: 'windows/' },
           { prefix: 'tests/' },
+          // Panel side of the VM Internet control.
+          { prefix: 'react-spa/src/components/classrooms/' },
+          { prefix: 'react-spa/src/views/Classrooms.tsx' },
+          { prefix: 'react-spa/src/i18n/' },
+          { exact: 'react-spa/package.json' },
           { exact: 'scripts/require-release-quality-gate.mjs' },
           { exact: '.github/workflows/ci.yml' },
           { exact: '.github/workflows/e2e-tests.yml' },
@@ -408,8 +418,13 @@ export const CI_LANE_CATALOG = {
           { exact: '.github/workflows/release-scripts.yml' },
         ],
         examples: {
-          positive: ['api/src/routes/health.ts', 'tests/e2e/Windows-E2E.Tests.ps1'],
-          negative: ['linux/lib/dns.sh', 'docs/INDEX.md'],
+          positive: [
+            'api/src/routes/health.ts',
+            'shared/src/vm-internet.ts',
+            'react-spa/src/components/classrooms/ClassroomVmInternetCard.tsx',
+            'tests/e2e/Windows-E2E.Tests.ps1',
+          ],
+          negative: ['linux/lib/dns.sh', 'docs/INDEX.md', 'react-spa/src/views/Groups.tsx'],
         },
       },
     ],

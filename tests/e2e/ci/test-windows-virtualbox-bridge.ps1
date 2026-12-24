@@ -1,6 +1,7 @@
 # Runs the real Network module against a real VirtualBox, so that a renamed
-# bridge filter or program turns CI red. Installs VirtualBox (and leaves it
-# installed), briefly unbinds its filter from the network cards and restores it.
+# bridge filter, program or driver turns CI red. Installs VirtualBox (and leaves
+# it installed), briefly unbinds its filter from the network cards, cuts and
+# allows Internet and USB of its virtual machines, and restores everything.
 # Needs an elevated shell on a disposable machine without C:\OpenPath.
 #
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <this>            pinned version
@@ -244,6 +245,103 @@ function Test-VirtualBoxNames {
     Write-Host "VBoxUSB service: $service"
 }
 
+function Get-VmFirewallRule {
+    @(Get-NetFirewallRule -DisplayName 'OpenPath-DNS-Block-VM-*' -ErrorAction SilentlyContinue)
+}
+
+function Get-DriverStart {
+    # registry Start value (4 = disabled), or $null without the driver
+    param([string]$Name)
+
+    $key = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" -ErrorAction SilentlyContinue
+    if ($key -and $key.PSObject.Properties['Start']) { return [int]$key.Start }
+    return $null
+}
+
+function Assert-VmInternetPosture {
+    param([string]$Expected, [bool]$Blocked, [string]$AllowedUntil)
+
+    $until = if ($AllowedUntil) { $AllowedUntil } else { $null }
+    $config = [pscustomobject]@{ vmInternet = [pscustomobject]@{ blocked = $Blocked; allowedUntil = $until } }
+    $result = Sync-OpenPathVmInternetState -Config $config -ProtectionActive $true -Confirm:$false
+    if ($result.Posture -ne $Expected) {
+        throw "Virtual machine Internet is '$($result.Posture)' ($($result.Reason)), expected '$Expected'"
+    }
+}
+
+function Assert-ProductRepairsNarrowedRule {
+    # Every minute the product only reads the registry. If Windows stored the rules in another way,
+    # that check would never match; if it ignored a condition, a rule that cuts nothing would pass.
+    $isCurrent = {
+        $programs = @(Get-OpenPathVmNetworkPrograms)
+        Test-OpenPathVmInternetFirewallRulesCurrent -Expected @(
+            Get-OpenPathVmInternetFirewallRules -Programs $programs -RulePrefix (Get-OpenPathVmInternetRulePrefix))
+    }
+    if (-not (& (Get-Module Network) $isCurrent)) { throw 'The registry does not show the new rules as the product expects' }
+
+    $conditions = @(
+        @{ Profile = 'Domain' }
+        @{ Protocol = 'TCP'; RemotePort = '9999' }
+        @{ RemoteAddress = '192.0.2.1' }
+        @{ LocalUser = 'O:LSD:(A;;CC;;;S-1-5-18)' }
+        @{ InterfaceType = 'Wireless' }
+    )
+    foreach ($condition in $conditions) {
+        $shown = @($condition.Keys) -join '+'
+        Set-NetFirewallRule -DisplayName @(Get-VmFirewallRule)[0].DisplayName -ErrorAction Stop @condition
+        if (& (Get-Module Network) $isCurrent) { throw "A rule narrowed by $shown passes as correct" }
+        Assert-VmInternetPosture -Expected 'blocked' -Blocked $true
+        if (-not (& (Get-Module Network) $isCurrent)) { throw "A rule narrowed by $shown was not repaired" }
+    }
+}
+
+function Assert-ProductCutsVmInternet {
+    $drivers = @('VBoxUSBMon', 'VBoxUSB')
+    $originalStart = @{}
+    foreach ($driver in $drivers) { $originalStart[$driver] = Get-DriverStart $driver }
+    $past = [DateTime]::UtcNow.AddMinutes(-5).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    $future = [DateTime]::UtcNow.AddHours(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+
+    # Twice: without a permission and after one that expired.
+    foreach ($until in @('', $past)) {
+        Assert-VmInternetPosture -Expected 'blocked' -Blocked $true -AllowedUntil $until
+
+        $rules = @(Get-VmFirewallRule)
+        if ($rules.Count -ne 3) { throw "Expected 3 virtual machine firewall rules, found $($rules.Count)" }
+        foreach ($rule in $rules) {
+            $program = [string](Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program
+            if (-not (Test-Path -LiteralPath $program -PathType Leaf)) { throw "$($rule.DisplayName) points at '$program', which does not exist" }
+            if ("$($rule.Direction) $($rule.Action) $($rule.Enabled)" -ne 'Outbound Block True') {
+                throw "$($rule.DisplayName) is $($rule.Direction) $($rule.Action) enabled=$($rule.Enabled)"
+            }
+        }
+        foreach ($driver in $drivers) {
+            $start = Get-DriverStart $driver
+            if ($null -ne $start -and $start -ne 4) { throw "$driver was not disabled (Start=$start)" }
+        }
+
+        Assert-VmInternetPosture -Expected 'allowed' -Blocked $true -AllowedUntil $future
+        if (@(Get-VmFirewallRule).Count -ne 0) { throw 'Allowing left virtual machine firewall rules behind' }
+        foreach ($driver in $drivers) {
+            $start = Get-DriverStart $driver
+            if ($start -ne $originalStart[$driver]) { throw "$driver was left with Start=$start, it had $($originalStart[$driver])" }
+        }
+    }
+
+    Assert-VmInternetPosture -Expected 'blocked' -Blocked $true
+    Assert-ProductRepairsNarrowedRule
+    Restore-OpenPathVmInternet -Confirm:$false
+    if (@(Get-VmFirewallRule).Count -ne 0) { throw 'Uninstalling left virtual machine firewall rules behind' }
+    if ((Get-DriverStart 'VBoxUSBMon') -ne $originalStart['VBoxUSBMon']) { throw 'Uninstalling left VBoxUSBMon disabled' }
+
+    # VBoxManage runs as the student through this C#, which only Windows compiles.
+    # Starting a program needs SYSTEM and a logged-in user, so that part is not covered.
+    $null = Invoke-OpenPathSessionProcess -SessionId 0 -FilePath "$env:SystemRoot\System32\whoami.exe" -TimeoutSeconds 5
+    if (-not ('OpenPath.SessionProcess' -as [type])) { throw 'The session process C# does not compile here' }
+
+    Write-Host 'Cut, allowed, expired and restored Internet and USB of the virtual machines'
+}
+
 $exitCode = 1
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -273,6 +371,8 @@ try {
     try {
         Import-Module (Join-Path $RepoRoot 'windows\lib\Network.psm1') -Force
         Test-VirtualBoxNames
+        try { Assert-ProductCutsVmInternet }
+        catch { [void]$failures.Add("$_`n$($_.ScriptStackTrace)") }
 
         if ($original.Count -eq 0) {
             [void]$failures.Add('No VirtualBox filter is bound to any network card')
@@ -290,6 +390,8 @@ try {
     }
     finally {
         # A failing step must not skip the rest, nor replace the original error.
+        try { Restore-OpenPathVmInternet -Confirm:$false }
+        catch { [void]$failures.Add("Could not restore the virtual machine access: $_") }
         foreach ($binding in $original) {
             try {
                 if ($binding.Enabled) {

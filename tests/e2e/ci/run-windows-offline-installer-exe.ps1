@@ -413,7 +413,7 @@ function Get-SafeInstallerFailureDiagnostic {
             $rollbackErrorCount = @($document.RollbackResult.Errors).Count
             foreach ($rollbackError in @($document.RollbackResult.Errors)) {
                 $category = ([string]$rollbackError -split ':', 2)[0]
-                if ($category -notin @('tasks', 'dns', 'firewall', 'applocker', 'restrictedGroup', 'browserArtifacts', 'acrylic', 'agentService', 'dnsFailureArtifacts', 'config', 'applockerVerify')) {
+                if ($category -notin @('tasks', 'dns', 'firewall', 'vmInternet', 'applocker', 'restrictedGroup', 'browserArtifacts', 'acrylic', 'agentService', 'dnsFailureArtifacts', 'config', 'applockerVerify')) {
                     throw 'invalid rollback error category'
                 }
                 $rollbackErrorCategories += $category
