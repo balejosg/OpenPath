@@ -13,7 +13,12 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 
 const mockUsePendingDomainRequests = vi.fn<
   (enabled: boolean) => {
-    requests: { id: string; domain: string; requesterEmail: string }[];
+    requests: {
+      id: string;
+      domain: string;
+      requesterEmail: string;
+      machineHostname?: string | null;
+    }[];
     appRequests?: { id: string; classroomId: string; productName: string; displayName: string }[];
     count: number;
     loading: boolean;
@@ -206,6 +211,30 @@ describe('Header', () => {
     fireEvent.click(screen.getByText('youtube.com'));
     expect(onOpenPendingRequests).toHaveBeenCalledWith('r1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('names the computer that sent the request instead of the anonymous requester', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    mockUsePendingDomainRequests.mockReturnValue({
+      requests: [
+        {
+          id: 'r1',
+          domain: 'youtube.com',
+          requesterEmail: 'anonymous',
+          machineHostname: 'aula-pc07--0a1b2c3d4e5f',
+        },
+      ],
+      count: 1,
+      loading: false,
+    });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending approval requests: 1' }));
+    expect(screen.getByText('aula-pc07')).toBeInTheDocument();
+    expect(screen.queryByText('anonymous')).not.toBeInTheDocument();
   });
 
   it('lists pending app requests in the bell dropdown', () => {

@@ -4,6 +4,7 @@ import { useCurrentUser, getRoleDisplayLabel } from '../hooks/useCurrentUser';
 import { usePendingDomainRequests } from '../hooks/usePendingDomainRequests';
 import { useT } from '../i18n/product-i18n';
 import { getRequestDisplayName } from '../lib/local-access-request';
+import { getRequestRequesterName } from '../lib/request-requester';
 
 const MAX_LISTED_PENDING_DOMAIN_REQUESTS = 5;
 
@@ -83,7 +84,7 @@ const Header: React.FC<HeaderProps> = ({
       key: `domain-${request.id}`,
       open: () => openPendingRequests(request.id),
       title: getRequestDisplayName(request.domain, t),
-      subtitle: request.requesterEmail,
+      subtitle: getRequestRequesterName(request, t),
     })),
     ...pendingAppRequests.map((request) => ({
       key: `app-${request.id}`,

@@ -9,7 +9,7 @@ const { mockApprove, mockReject, mockRequests } = vi.hoisted(() => {
       domain: 'old.example.com',
       reason: 'Necesario para clase',
       requesterEmail: 'teacher@example.com',
-      machineHostname: 'host-old',
+      machineHostname: 'host-old--0a1b2c3d4e5f',
       groupId: 'group-1',
       status: 'pending',
       source: 'manual',
@@ -84,6 +84,20 @@ vi.mock('../useDomainRequestsData', () => ({
 }));
 
 describe('useDomainRequestsViewModel', () => {
+  it('names computers without the internal classroom suffix in rows and dialogs', () => {
+    const { result } = renderHook(() => useDomainRequestsViewModel({ canDeleteRequests: false }));
+
+    expect(result.current.table.rows[0]?.machineHostname).toBe('host-old');
+    expect(result.current.table.rows[0]?.sourceSummary).toContain('Host: host-old');
+    expect(result.current.table.rows[0]?.sourceSummary).not.toContain('0a1b2c3d4e5f');
+
+    act(() => {
+      result.current.table.onOpenApprove('req-old-pending');
+    });
+
+    expect(result.current.dialogs.approveModal.request?.machineHostname).toBe('host-old');
+  });
+
   it('exposes render-ready rows and resets filtering through one view-model intent', () => {
     const { result } = renderHook(() => useDomainRequestsViewModel({ canDeleteRequests: false }));
 
