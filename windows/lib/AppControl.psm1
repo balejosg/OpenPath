@@ -877,8 +877,21 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             ([string]$_).Replace('%PROGRAMFILES%', '%PROGRAMFILES%').Replace('%OSDRIVE%\Users\*\AppData\Local', '%OSDRIVE%\Users\*\AppData\Local')
         } | Sort-Object -Unique)
     $unapprovedBrowserDenyAppxProducts = @()
+    $unapprovedBrowserDenyPublishers = @()
     if (-not $approvedBrowserSet.Edge) {
         $unapprovedBrowserDenyAppxProducts = @(Get-OpenPathEdgeAppxProductNames)
+        # Edge ships more copies of msedge.exe than the path denies name:
+        # EdgeCore\<version>, EdgeCore\Optimized and Edge\Application\<version>,
+        # all under the %PROGRAMFILES%\* allow. They share one signature, so deny
+        # that. WebView2 is signed as MSEDGEWEBVIEW2.EXE and stays available to
+        # the applications that embed it.
+        $unapprovedBrowserDenyPublishers = @(
+            [pscustomobject]@{
+                PublisherName = 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+                ProductName = 'MICROSOFT EDGE'
+                BinaryName = 'MSEDGE.EXE'
+            }
+        )
     }
 
     $approvedApplicationPublishers = @()
@@ -1033,6 +1046,7 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         WindowsRuntimeBaseline = $WindowsRuntimeBaseline
         BrowserInventory = $BrowserInventory
         UnapprovedBrowserDenyPaths = @($unapprovedBrowserDenyPaths)
+        UnapprovedBrowserDenyPublishers = @($unapprovedBrowserDenyPublishers)
         UnapprovedBrowserDenyAppxProducts = @($unapprovedBrowserDenyAppxProducts)
         AlwaysDeniedAppxProducts = @(Get-OpenPathAlwaysDeniedAppxProductNames)
         MicrosoftAppxPublisherNames = @(Get-OpenPathMicrosoftAppxPublisherNames)
@@ -1260,6 +1274,14 @@ function New-OpenPathAppLockerPolicyXml {
         foreach ($path in $denyPaths) {
             $pathId = ($path -replace '[^0-9A-Za-z]+', '-').Trim('-')
             $rules += New-OpenPathFilePathRuleXml -CollectionType $collectionType -Name "$script:OpenPathAppControlRulePrefix $collectionType users deny $pathId" -Sid $Spec.RestrictedSid -Action 'Deny' -Path $path
+        }
+        if ($collectionType -eq 'Exe') {
+            foreach ($publisher in @($Spec.UnapprovedBrowserDenyPublishers)) {
+                $publisherId = ("$($publisher.ProductName) $($publisher.BinaryName)" -replace '[^0-9A-Za-z]+', '-').Trim('-')
+                $rules += New-OpenPathFilePublisherRuleXml -Name "$script:OpenPathAppControlRulePrefix $collectionType users deny signed $publisherId" `
+                    -Sid $Spec.RestrictedSid -Action 'Deny' -PublisherName $publisher.PublisherName `
+                    -ProductName $publisher.ProductName -BinaryName $publisher.BinaryName
+            }
         }
 
         $rules += New-OpenPathFilePathRuleXml -CollectionType $collectionType -Name "$script:OpenPathAppControlRulePrefix $collectionType administrators allow all" -Sid $Spec.AdminSid -Action 'Allow' -Path '*'
@@ -2427,6 +2449,13 @@ function Test-OpenPathAppLockerBoundaryPolicy {
     if (-not $approvedSet.Edge) {
         foreach ($path in @($spec.UnapprovedBrowserDenyPaths | Where-Object { $_ -match '\\Microsoft\\Edge\\Application\\msedge\.exe$' })) {
             if (-not (Test-OpenPathFilePathRulePresent -Collection $exeCollection -Action 'Deny' -Sid $spec.RestrictedSid -Path $path)) {
+                return $false
+            }
+        }
+        # A policy written before the signature deny existed must be re-applied, or
+        # the EdgeCore copies stay runnable on already-installed machines.
+        foreach ($publisher in @($spec.UnapprovedBrowserDenyPublishers)) {
+            if (-not (Test-OpenPathFilePublisherRulePresent -Collection $exeCollection -Action 'Deny' -Sid $spec.RestrictedSid -ProductName $publisher.ProductName -PublisherName $publisher.PublisherName -BinaryName $publisher.BinaryName)) {
                 return $false
             }
         }

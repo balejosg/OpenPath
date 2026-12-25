@@ -1052,6 +1052,52 @@ Describe "AppControl Module" {
             }
         }
 
+        It "Denies unapproved Edge by signature so copies outside Edge\Application stay blocked (<ProfileName>)" -ForEach @(
+            @{ ProfileName = 'ManagedBrowserCompatibility' }
+            @{ ProfileName = 'StrictApplicationAllowlist' }
+        ) {
+            # Edge also ships msedge.exe in EdgeCore\<version>, EdgeCore\Optimized and
+            # Edge\Application\<version>, all of them under the %PROGRAMFILES%\* allow.
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Profile $ProfileName
+            [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
+            $exeCollection = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+            $denyRules = @($exeCollection.FilePublisherRule | Where-Object { $null -ne $_ -and $_.GetAttribute('Action') -eq 'Deny' })
+
+            $denyRules.Count | Should -Be 1
+            $denyRules[0].GetAttribute('UserOrGroupSid') | Should -Be $spec.RestrictedSid
+            $condition = $denyRules[0].Conditions.FilePublisherCondition
+            $condition.GetAttribute('PublisherName') | Should -BeExactly 'O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US'
+            $condition.GetAttribute('ProductName') | Should -BeExactly 'MICROSOFT EDGE'
+            # Only the browser: WebView2 (MSEDGEWEBVIEW2.EXE) must stay runnable for other apps.
+            $condition.GetAttribute('BinaryName') | Should -BeExactly 'MSEDGE.EXE'
+            $condition.BinaryVersionRange.GetAttribute('LowSection') | Should -Be '*'
+            $condition.BinaryVersionRange.GetAttribute('HighSection') | Should -Be '*'
+        }
+
+        It "Omits the Edge signature deny when Edge is explicitly approved" {
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -ApprovedBrowsers @('Firefox', 'Edge')
+            [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
+            $exeCollection = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+
+            @($exeCollection.FilePublisherRule | Where-Object { $null -ne $_ -and $_.GetAttribute('Action') -eq 'Deny' }).Count | Should -Be 0
+        }
+
+        It "Rejects an installed policy that lacks the Edge signature deny rule" {
+            # A machine installed before this rule existed must read as invalid so the
+            # watchdog re-applies the policy; otherwise EdgeCore stays runnable there.
+            InModuleScope AppControl {
+                $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath'
+                [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
+                Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $policy -Mode 'Enforced' -OpenPathRoot 'C:\OpenPath' | Should -BeTrue
+
+                $collection = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+                foreach ($denyRule in @($collection.FilePublisherRule | Where-Object { $null -ne $_ -and $_.GetAttribute('Action') -eq 'Deny' })) {
+                    [void]$collection.RemoveChild($denyRule)
+                }
+                Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $policy -Mode 'Enforced' -OpenPathRoot 'C:\OpenPath' | Should -BeFalse
+            }
+        }
+
         It "Allows protected Microsoft WindowsApps launchers and admin-managed Program Files without approving unmanaged browsers" {
             $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath'
             [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
