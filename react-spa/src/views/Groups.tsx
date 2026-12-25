@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CloneGroupModal } from '../components/groups/CloneGroupModal';
 import { CreateGroupModal } from '../components/groups/CreateGroupModal';
+import { GroupQuickSettings } from '../components/groups/GroupQuickSettings';
+import { GroupsFilterBar, type GroupStatusFilter } from '../components/groups/GroupsFilterBar';
 import { GroupsGrid } from '../components/groups/GroupsGrid';
 import { GroupsHeader } from '../components/groups/GroupsHeader';
 import { useToast } from '../components/ui/Toast';
@@ -14,6 +16,23 @@ interface GroupsProps {
 const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => {
   const { ToastContainer } = useToast();
   const viewModel = useGroupsViewModel({ onNavigateToRules });
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<GroupStatusFilter>('all');
+  const [settingsGroup, setSettingsGroup] = useState<{ id: string; name: string } | null>(null);
+
+  const query = search.trim().toLocaleLowerCase();
+  const filteredGroups = viewModel.groups.filter(
+    (group) =>
+      (statusFilter === 'all' || group.status === statusFilter) &&
+      (!query ||
+        [group.name, group.displayName, group.description, group.ownerName].some((value) =>
+          value?.toLocaleLowerCase().includes(query)
+        ))
+  );
+  const clearFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+  };
 
   return (
     <div className="space-y-6">
@@ -28,9 +47,19 @@ const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => 
         headerActions={headerActions}
       />
 
+      <GroupsFilterBar
+        search={search}
+        status={statusFilter}
+        onSearchChange={setSearch}
+        onStatusChange={setStatusFilter}
+      />
+
       <GroupsGrid
         activeView={viewModel.activeView}
-        groups={viewModel.groups}
+        groups={filteredGroups}
+        hiddenByFilters={viewModel.groups.length > 0 && filteredGroups.length === 0}
+        onClearFilters={clearFilters}
+        onOpenSettings={setSettingsGroup}
         loading={viewModel.loading}
         error={viewModel.error}
         admin={viewModel.admin}
@@ -42,6 +71,15 @@ const Groups: React.FC<GroupsProps> = ({ onNavigateToRules, headerActions }) => 
         onNavigateToRules={onNavigateToRules}
         onOpenCloneModal={viewModel.openCloneModal}
       />
+
+      {settingsGroup && (
+        <GroupQuickSettings
+          key={settingsGroup.id}
+          groupId={settingsGroup.id}
+          groupName={settingsGroup.name}
+          onClose={() => setSettingsGroup(null)}
+        />
+      )}
 
       <CreateGroupModal
         isOpen={viewModel.showNewModal}

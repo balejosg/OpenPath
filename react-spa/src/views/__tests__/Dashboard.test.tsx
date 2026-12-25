@@ -501,4 +501,53 @@ describe('Overview', () => {
       });
     });
   });
+
+  it('turns stat cards into navigation buttons when destinations are provided', async () => {
+    const onNavigateToGroups = vi.fn();
+    const onNavigateToDomainRequests = vi.fn();
+
+    renderDashboard({ onNavigateToGroups, onNavigateToDomainRequests });
+
+    await waitFor(() => {
+      expect(screen.getByText('89')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Active groups/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Allowed domains/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Blocked sites/ }));
+    expect(onNavigateToGroups).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole('button', { name: /Pending requests/ }));
+    expect(onNavigateToDomainRequests).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps stat cards static without a destination', async () => {
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText('89')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole('button', { name: /Active groups/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pending requests/ })).not.toBeInTheDocument();
+  });
+
+  it('shows skeletons instead of loading text while stats load', async () => {
+    mockStatsQuery.mockImplementation(
+      () =>
+        new Promise<never>(() => {
+          /* intentionally empty */
+        })
+    );
+
+    renderDashboard();
+
+    expect(screen.getAllByTestId('stat-value-skeleton')).toHaveLength(4);
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.queryByText('Loading classrooms...')).not.toBeInTheDocument();
+    });
+  });
 });

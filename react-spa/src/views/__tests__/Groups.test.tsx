@@ -23,6 +23,8 @@ const mockCreateGroup = vi.fn();
 const mockUpdateGroup = vi.fn();
 const mockLibraryListGroups = vi.fn();
 const mockCloneGroup = vi.fn();
+const mockDeleteGroup = vi.fn();
+const mockDeletionStatus = vi.fn();
 const isAdminMock = vi.fn(() => true);
 const isTeacherMock = vi.fn(() => false);
 const getCurrentUserMock = vi.fn<() => { id: string } | null>(() => ({ id: 'admin-1' }));
@@ -35,6 +37,8 @@ vi.mock('../../lib/trpc', () => ({
       update: { mutate: (input: unknown): unknown => mockUpdateGroup(input) },
       libraryList: { query: (): unknown => mockLibraryListGroups() },
       clone: { mutate: (input: unknown): unknown => mockCloneGroup(input) },
+      delete: { mutate: (input: unknown): unknown => mockDeleteGroup(input) },
+      deletionStatus: { query: (input: unknown): unknown => mockDeletionStatus(input) },
     },
   },
 }));
@@ -279,5 +283,107 @@ describe('Groups view', () => {
     expect(screen.getByRole('button', { name: /my groups/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /library/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /all groups/i })).not.toBeInTheDocument();
+  });
+
+  const filterFixtures = [
+    {
+      id: 'group-a',
+      name: 'primaria',
+      displayName: 'Aula de lengua',
+      whitelistCount: 1,
+      blockedSubdomainCount: 0,
+      blockedPathCount: 0,
+      enabled: true,
+      visibility: 'private',
+      ownerUserId: 'admin-1',
+      ownerName: 'Ada Lovelace',
+    },
+    {
+      id: 'group-b',
+      name: 'secundaria',
+      displayName: 'Aula de ciencias',
+      whitelistCount: 1,
+      blockedSubdomainCount: 0,
+      blockedPathCount: 0,
+      enabled: false,
+      visibility: 'private',
+      ownerUserId: 'admin-1',
+      ownerName: 'Grace Hopper',
+    },
+  ];
+
+  it('filters group cards by name, description and owner', async () => {
+    mockListGroups.mockResolvedValue(filterFixtures);
+    renderGroups();
+    await screen.findByText('primaria');
+    const search = screen.getByRole('searchbox', { name: 'Search groups' });
+
+    for (const [query, visible, hidden] of [
+      ['SECUND', 'secundaria', 'primaria'],
+      ['lengua', 'primaria', 'secundaria'],
+      ['hopper', 'secundaria', 'primaria'],
+    ]) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getByText(visible)).toBeInTheDocument();
+      expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+    }
+  });
+
+  it('filters by status and offers to clear filters when nothing matches', async () => {
+    mockListGroups.mockResolvedValue(filterFixtures);
+    renderGroups();
+    await screen.findByText('primaria');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inactive' }));
+    expect(screen.getByText('secundaria')).toBeInTheDocument();
+    expect(screen.queryByText('primaria')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search groups' }), {
+      target: { value: 'primaria' },
+    });
+    expect(screen.getByText('No groups match these filters.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('primaria')).toBeInTheDocument();
+    expect(screen.getByText('secundaria')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('edits group settings from the card without opening the rules', async () => {
+    const onNavigateToRules = vi.fn();
+    mockDeletionStatus.mockResolvedValue({ canDelete: true, usages: [] });
+    mockUpdateGroup.mockResolvedValue({ id: 'group-1' });
+    renderGroups({ onNavigateToRules });
+    await screen.findByText('grupo-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for grupo-1' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const loadsBeforeSave = mockListGroups.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(mockUpdateGroup).toHaveBeenCalledWith({
+        id: 'group-1',
+        displayName: 'Grupo 1',
+        enabled: true,
+        visibility: 'private',
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(mockListGroups.mock.calls.length).toBeGreaterThan(loadsBeforeSave);
+    expect(onNavigateToRules).not.toHaveBeenCalled();
+  });
+
+  it('offers no quick settings on library cards', async () => {
+    mockLibraryListGroups.mockResolvedValue([
+      { ...filterFixtures[0], id: 'library-1', name: 'biblioteca' },
+    ]);
+    renderGroups();
+    await screen.findByText('grupo-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    await screen.findByText('biblioteca');
+
+    expect(screen.queryByRole('button', { name: /Settings for/ })).not.toBeInTheDocument();
   });
 });

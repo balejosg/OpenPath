@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 import { RulesManagerToolbar } from '../RulesManagerToolbar';
@@ -151,5 +151,30 @@ describe('RulesManagerToolbar', () => {
     expect(screen.getByText('Subdominio bloqueado')).toBeInTheDocument();
     expect(screen.getByText(/\(sugerido\)/)).toBeInTheDocument();
     expect(screen.queryByText('Blocked subdomain')).not.toBeInTheDocument();
+  });
+
+  it('keeps adding a rule, with its hints, apart from searching and exporting', () => {
+    renderToolbar();
+    const creation = within(screen.getByRole('region', { name: 'Add a rule' }));
+
+    expect(creation.getByPlaceholderText('Add domain or URL to allow...')).toBeInTheDocument();
+    expect(creation.getByRole('group', { name: 'Rule action' })).toBeInTheDocument();
+    expect(creation.getByRole('button', { name: /import/i })).toBeInTheDocument();
+    expect(creation.getByText(/Will be added as/i)).toBeInTheDocument();
+    expect(creation.queryByPlaceholderText('Search across 3 rules...')).not.toBeInTheDocument();
+    expect(creation.queryByRole('button', { name: /export/i })).not.toBeInTheDocument();
+  });
+
+  it('shows only the search and export row when read only', () => {
+    renderToolbar({ readOnly: true });
+
+    expect(screen.queryByRole('region', { name: 'Add a rule' })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search across 3 rules...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /export/i })).toBeInTheDocument();
+  });
+
+  it('titles the creation block in Spanish', () => {
+    renderToolbar({}, 'es');
+    expect(screen.getByRole('region', { name: 'Añadir una regla' })).toBeInTheDocument();
   });
 });

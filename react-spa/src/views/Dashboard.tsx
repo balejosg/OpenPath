@@ -8,7 +8,7 @@ import {
   Loader2,
   ShieldCheck,
   ShieldOff,
-  Server,
+  Inbox,
 } from 'lucide-react';
 import { GroupLabel } from '../components/groups/GroupLabel';
 import { DashboardQuickAccessSection } from '../components/dashboard/DashboardQuickAccessSection';
@@ -28,31 +28,68 @@ interface StatCardProps {
   icon: React.ReactNode;
   color: StatCardColor;
   subtext: string;
+  loading: boolean;
+  onClick?: () => void;
 }
 
 interface DashboardProps {
   onNavigateToRules?: (group: { id: string; name: string }) => void;
   onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
+  onNavigateToGroups?: () => void;
+  onNavigateToDomainRequests?: () => void;
 }
 
-const StatCard = ({ title, value, icon, color, subtext }: StatCardProps) => (
-  <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm hover:shadow-md transition-shadow">
-    <div className="flex justify-between items-start mb-4">
-      <div className={`p-2 rounded-lg ${color.bg} ${color.text}`}>{icon}</div>
-      <span
-        className={`text-xs font-medium px-2 py-1 rounded-full ${color.badgeBg} ${color.badgeText}`}
-      >
-        {subtext}
-      </span>
-    </div>
-    <div>
-      <h3 className="text-2xl font-bold text-slate-800">{value}</h3>
-      <p className="text-slate-500 text-sm font-medium">{title}</p>
-    </div>
-  </div>
-);
+const StatCard = ({ title, value, icon, color, subtext, loading, onClick }: StatCardProps) => {
+  const className =
+    'block w-full text-left bg-white border border-slate-200 rounded-lg p-5 shadow-sm transition-shadow';
+  const content = (
+    <>
+      <div className="flex justify-between items-start mb-4">
+        <div className={`p-2 rounded-lg ${color.bg} ${color.text}`}>{icon}</div>
+        {loading ? (
+          <span aria-hidden="true" className="h-6 w-20 animate-pulse rounded-full bg-slate-100" />
+        ) : (
+          <span
+            className={`text-xs font-medium px-2 py-1 rounded-full ${color.badgeBg} ${color.badgeText}`}
+          >
+            {subtext}
+          </span>
+        )}
+      </div>
+      <div>
+        {loading ? (
+          <div
+            data-testid="stat-value-skeleton"
+            aria-hidden="true"
+            className="mb-1 h-7 w-12 animate-pulse rounded bg-slate-200"
+          />
+        ) : (
+          <h3 className="text-2xl font-bold text-slate-800">{value}</h3>
+        )}
+        <p className="text-slate-500 text-sm font-medium">{title}</p>
+      </div>
+    </>
+  );
 
-const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToClassroom }) => {
+  return onClick ? (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${className} hover:shadow-md hover:border-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500`}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+};
+
+const Dashboard: React.FC<DashboardProps> = ({
+  onNavigateToRules,
+  onNavigateToClassroom,
+  onNavigateToGroups,
+  onNavigateToDomainRequests,
+}) => {
   const { locale, t } = useOpenPathI18n();
   const {
     loading,
@@ -195,7 +232,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToCl
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
           title={t('dashboard.stats.activeGroups')}
-          value={loading ? t('common.loadingEllipsis') : String(stats?.groupCount ?? 0)}
+          value={String(stats?.groupCount ?? 0)}
+          loading={loading}
+          onClick={onNavigateToGroups}
           icon={<Folder size={20} />}
           color={{
             bg: 'bg-blue-50',
@@ -207,7 +246,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToCl
         />
         <StatCard
           title={t('dashboard.stats.allowedDomains')}
-          value={loading ? t('common.loadingEllipsis') : String(stats?.whitelistCount ?? 0)}
+          value={String(stats?.whitelistCount ?? 0)}
+          loading={loading}
+          onClick={onNavigateToGroups}
           icon={<CheckCircle size={20} />}
           color={{
             bg: 'bg-emerald-50',
@@ -219,7 +260,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToCl
         />
         <StatCard
           title={t('dashboard.stats.blockedSites')}
-          value={loading ? t('common.loadingEllipsis') : String(stats?.blockedCount ?? 0)}
+          value={String(stats?.blockedCount ?? 0)}
+          loading={loading}
+          onClick={onNavigateToGroups}
           icon={<Ban size={20} />}
           color={{
             bg: 'bg-slate-100',
@@ -231,8 +274,10 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToCl
         />
         <StatCard
           title={t('dashboard.stats.pendingRequests')}
-          value={loading ? t('common.loadingEllipsis') : String(stats?.pendingRequests ?? 0)}
-          icon={<Server size={20} />}
+          value={String(stats?.pendingRequests ?? 0)}
+          loading={loading}
+          onClick={onNavigateToDomainRequests}
+          icon={<Inbox size={20} />}
           color={{
             bg: 'bg-amber-50',
             text: 'text-amber-600',
@@ -251,14 +296,6 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigateToRules, onNavigateToCl
       {error && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-700 text-sm">
           {error}
-        </div>
-      )}
-
-      {/* Loading indicator */}
-      {loading && (
-        <div className="flex items-center justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
-          <span className="ml-2 text-slate-500">{t('dashboard.stats.loading')}</span>
         </div>
       )}
 

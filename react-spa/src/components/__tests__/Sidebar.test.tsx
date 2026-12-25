@@ -153,4 +153,40 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse menu' }));
     expect(onToggleCollapse).toHaveBeenCalledTimes(1);
   });
+
+  it('shows numeric badges with accessible text and caps them at 99+', () => {
+    render(
+      <Sidebar
+        activeTab="dashboard"
+        setActiveTab={setActiveTab}
+        isOpen
+        badges={{ domains: 3, users: 120, groups: 0 }}
+      />
+    );
+
+    // The count is a description: the entry keeps its plain name.
+    const requests = screen.getByRole('button', { name: 'Requests' });
+    expect(requests).toHaveTextContent('3');
+    expect(requests).toHaveAccessibleDescription('3 pending');
+    const users = screen.getByRole('button', { name: 'Users and roles' });
+    expect(users).toHaveTextContent('99+');
+    expect(users).toHaveAccessibleDescription('120 pending');
+    expect(screen.queryByTestId('sidebar-badge-groups')).not.toBeInTheDocument();
+  });
+
+  it('keeps the badge visible when the sidebar is collapsed', () => {
+    render(
+      <Sidebar
+        activeTab="dashboard"
+        setActiveTab={setActiveTab}
+        isOpen
+        collapsed
+        onToggleCollapse={vi.fn()}
+        badges={{ domains: 3 }}
+      />
+    );
+
+    expect(screen.getByTestId('sidebar-badge-domains')).toHaveTextContent('3');
+    expect(screen.getByTestId('sidebar-badge-domains')).toHaveClass('md:absolute');
+  });
 });

@@ -101,6 +101,10 @@ function buildProps(overrides: Partial<React.ComponentProps<typeof ClassroomMach
   };
 }
 
+function openRowMenu(hostname: string) {
+  fireEvent.click(screen.getByRole('button', { name: `More actions for ${hostname}` }));
+}
+
 describe('ClassroomMachinesCard', () => {
   it('opens the exemption form as an accessible dialog that Escape closes', () => {
     render(<ClassroomMachinesCard {...buildProps()} />);
@@ -465,7 +469,9 @@ describe('ClassroomMachinesCard', () => {
     it('opens the dialog from Remove PC and forwards the choice', () => {
       const props = buildProps(withDecommission(null));
       render(<ClassroomMachinesCard {...props} />);
-      fireEvent.click(screen.getAllByRole('button', { name: 'Remove computer' })[0]);
+      expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+      openRowMenu('pc-01');
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Remove computer' }));
       fireEvent.click(screen.getByRole('radio', { name: /remove without uninstalling/i }));
       fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
       expect(props.onForgetMachine).toHaveBeenCalledWith('machine-1');
@@ -475,11 +481,10 @@ describe('ClassroomMachinesCard', () => {
       const props = buildProps(withDecommission(decommission({ state: 'pending' })));
       render(<ClassroomMachinesCard {...props} />);
       expect(screen.getByText(/Uninstall pending since/)).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      openRowMenu('pc-01');
+      expect(screen.getByRole('menuitem', { name: 'Remove without uninstalling' })).toBeEnabled();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel' }));
       expect(props.onCancelDecommission).toHaveBeenCalledWith('machine-1');
-      expect(screen.getAllByRole('button', { name: 'Remove without uninstalling' })).toHaveLength(
-        1
-      );
     });
 
     it('started hides Cancel and shows attempt n/5 with lastError', () => {
@@ -489,9 +494,10 @@ describe('ClassroomMachinesCard', () => {
       render(<ClassroomMachinesCard {...props} />);
       expect(screen.getByText(/Uninstalling… since/)).toBeInTheDocument();
       expect(screen.getByText(/attempt 2\/5 failed: access denied/)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+      openRowMenu('pc-01');
+      expect(screen.queryByRole('menuitem', { name: 'Cancel' })).not.toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: 'Remove without uninstalling' })
+        screen.getByRole('menuitem', { name: 'Remove without uninstalling' })
       ).toBeInTheDocument();
     });
 
@@ -501,9 +507,10 @@ describe('ClassroomMachinesCard', () => {
       );
       render(<ClassroomMachinesCard {...props} />);
       expect(screen.getByText('Uninstall failed: locked')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Remove without uninstalling' }));
+      openRowMenu('pc-01');
+      expect(screen.queryByRole('menuitem', { name: 'Cancel' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /retry/i })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Remove without uninstalling' }));
       expect(props.onForgetMachine).not.toHaveBeenCalled();
       expect(screen.getByRole('radio', { name: /remove without uninstalling/i })).toBeChecked();
       expect(screen.getByText(/it will browse without a filter/)).toBeInTheDocument();
@@ -517,11 +524,7 @@ describe('ClassroomMachinesCard', () => {
         admin: false,
       });
       render(<ClassroomMachinesCard {...props} />);
-      expect(screen.queryByRole('button', { name: 'Remove computer' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole('button', { name: 'Remove without uninstalling' })
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /More actions for/ })).not.toBeInTheDocument();
     });
   });
 
@@ -639,5 +642,49 @@ describe('ClassroomMachinesCard', () => {
 
     expect(onCreateExemption).toHaveBeenNthCalledWith(1, 'machine-1', 'group-x');
     expect(onCreateExemption).toHaveBeenNthCalledWith(2, 'machine-2', 'group-x');
+  });
+
+  it('filters computers with counted diagnostic chips', () => {
+    const classroom = buildClassroom({
+      machines: [
+        {
+          id: 'machine-1',
+          hostname: 'pc-01',
+          lastSeen: null,
+          status: 'online',
+          firefoxRegistration: { registered: 3, targetCount: 3 },
+        },
+        { id: 'machine-2', hostname: 'pc-02', lastSeen: null, status: 'offline' },
+        {
+          id: 'machine-3',
+          hostname: 'pc-03',
+          lastSeen: null,
+          status: 'stale',
+          firefoxRegistration: { registered: 1, targetCount: 3 },
+        },
+      ],
+    });
+    render(<ClassroomMachinesCard {...buildProps({ classroom })} />);
+    const shown = () => screen.queryAllByText(/^pc-0\d$/).map((node) => node.textContent);
+    const chip = (name: RegExp) => screen.getByRole('button', { name });
+
+    expect(chip(/^All\s*3$/)).toHaveAttribute('aria-pressed', 'true');
+    for (const [name, expected] of [
+      [/^Online\s*1$/, ['pc-01']],
+      [/^Offline\s*2$/, ['pc-02', 'pc-03']],
+      [/^Firefox alerts\s*1$/, ['pc-03']],
+      [/^Exempted\s*1$/, ['pc-01']],
+      [/^All\s*3$/, ['pc-01', 'pc-02', 'pc-03']],
+    ] as const) {
+      fireEvent.click(chip(name));
+      expect(shown()).toEqual(expected);
+    }
+  });
+
+  it('keeps exempting as the primary row action beside the menu', () => {
+    render(<ClassroomMachinesCard {...buildProps({ exemptionByMachineId: new Map() })} />);
+    expect(screen.getAllByRole('button', { name: 'Exempt' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /More actions for/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Remove computer' })).not.toBeInTheDocument();
   });
 });

@@ -1,0 +1,51 @@
+import { useEffect, useRef } from 'react';
+import { useGroupSettings } from '../../hooks/useGroupSettings';
+import { useT } from '../../i18n/product-i18n';
+import { GroupSettingsDrawer } from './GroupSettingsDrawer';
+
+interface GroupQuickSettingsProps {
+  groupId: string;
+  groupName: string;
+  onClose: () => void;
+}
+
+/** Settings drawer opened from a group card. Mount it keyed by group id. */
+export function GroupQuickSettings({ groupId, groupName, onClose }: GroupQuickSettingsProps) {
+  const t = useT();
+  const settings = useGroupSettings({ groupId, active: true });
+  const opened = useRef(false);
+  const { metadata, isOpen, open } = settings;
+
+  useEffect(() => {
+    if (!opened.current) {
+      if (!metadata) return;
+      opened.current = true;
+      open();
+      return;
+    }
+    // Closing, saving and deleting all end with the drawer shut.
+    if (!isOpen) onClose();
+  }, [metadata, isOpen, open, onClose]);
+
+  return (
+    <GroupSettingsDrawer
+      isOpen={isOpen}
+      title={t('groups.settingsDrawer.title', { name: groupName })}
+      saving={settings.saving}
+      slug={metadata?.slug}
+      description={settings.description}
+      status={settings.status}
+      visibility={settings.visibility}
+      error={settings.error}
+      onClose={settings.close}
+      onDescriptionChange={settings.setDescription}
+      onStatusChange={settings.setStatus}
+      onVisibilityChange={settings.setVisibility}
+      onSave={() => void settings.save()}
+      deletion={settings.deletion}
+      deleting={settings.deleting}
+      deleteError={settings.deleteError}
+      onDelete={() => void settings.deleteGroup()}
+    />
+  );
+}

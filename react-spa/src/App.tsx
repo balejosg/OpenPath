@@ -16,6 +16,8 @@ import {
 import { OpenPathI18nProvider, useT } from './i18n/product-i18n';
 import { BrandingProvider, useBranding } from './lib/branding';
 import { cn } from './lib/utils';
+import { usePendingDomainRequests } from './hooks/usePendingDomainRequests';
+import { useSidebarCollapsed } from './hooks/useSidebarCollapsed';
 
 const AppContent: React.FC = () => {
   const initialPathname = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -30,7 +32,9 @@ const AppContent: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState(() => getTabFromPathname(initialPathname));
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { collapsed: sidebarCollapsed, toggleCollapsed: toggleSidebarCollapsed } =
+    useSidebarCollapsed();
+  const pendingDomainRequests = usePendingDomainRequests(isAuth && isAdmin());
   const [pendingSelectedClassroomId, setPendingSelectedClassroomId] = useState<string | null>(null);
   const [pendingClassroomDetailTab, setPendingClassroomDetailTab] =
     useState<ClassroomDetailTabRequest | null>(null);
@@ -187,7 +191,8 @@ const AppContent: React.FC = () => {
         setActiveTab={handleSidebarTabChange}
         isOpen={sidebarOpen}
         collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((current) => !current)}
+        onToggleCollapse={toggleSidebarCollapsed}
+        badges={{ domains: pendingDomainRequests.requests.length }}
       />
 
       {/* Overlay */}
@@ -220,6 +225,7 @@ const AppContent: React.FC = () => {
               onNavigateToClassroom={handleNavigateToClassroom}
               onNavigateToRules={handleNavigateToRules}
               onNavigateToGroups={() => handleSidebarTabChange('groups')}
+              onNavigateToDomainRequests={() => handleSidebarTabChange('domains')}
             />
           </div>
         </main>

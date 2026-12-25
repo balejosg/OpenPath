@@ -24,6 +24,8 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   allowDomainRequestsForNonAdmins?: boolean;
+  /** Pending item counts shown next to a navigation entry, keyed by tab id. */
+  badges?: Partial<Record<string, number>>;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
@@ -33,6 +35,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   collapsed = false,
   onToggleCollapse,
   allowDomainRequestsForNonAdmins = false,
+  badges,
 }) => {
   const normalizedActiveTab = activeTab === 'rules' ? 'groups' : activeTab;
   const admin = isAdmin();
@@ -105,34 +108,58 @@ const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation */}
       <div className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setActiveTab(item.id)}
-            aria-current={normalizedActiveTab === item.id ? 'page' : undefined}
-            title={collapsed ? item.label : undefined}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              collapsed ? 'md:justify-center' : ''
-            } ${
-              normalizedActiveTab === item.id
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-900/20'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <span
-              className={
+        {navItems.map((item) => {
+          const badge = badges?.[item.id] ?? 0;
+          const badgeDescriptionId = `sidebar-badge-description-${item.id}`;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setActiveTab(item.id)}
+              aria-current={normalizedActiveTab === item.id ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              aria-describedby={badge > 0 ? badgeDescriptionId : undefined}
+              className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
+                collapsed ? 'md:justify-center' : ''
+              } ${
                 normalizedActiveTab === item.id
-                  ? 'text-white'
-                  : 'text-slate-400 group-hover:text-slate-200'
-              }
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-900/20'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              }`}
             >
-              {item.icon}
-            </span>
-            <span className={`font-medium text-sm ${collapsed ? 'md:hidden' : ''}`}>
-              {item.label}
-            </span>
-          </button>
-        ))}
+              <span
+                className={
+                  normalizedActiveTab === item.id
+                    ? 'text-white'
+                    : 'text-slate-400 group-hover:text-slate-200'
+                }
+              >
+                {item.icon}
+              </span>
+              <span className={`font-medium text-sm ${collapsed ? 'md:hidden' : ''}`}>
+                {item.label}
+              </span>
+              {badge > 0 ? (
+                <>
+                  <span
+                    data-testid={`sidebar-badge-${item.id}`}
+                    aria-hidden="true"
+                    className={`ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-slate-950 ${
+                      collapsed
+                        ? 'md:absolute md:right-0.5 md:top-0.5 md:ml-0 md:min-w-4 md:px-1 md:text-[10px] md:leading-4'
+                        : ''
+                    }`}
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                  {/* Hidden from the name, still read as the button's description. */}
+                  <span id={badgeDescriptionId} className="sr-only" aria-hidden="true">
+                    {t('sidebar.badge.pending', { count: badge })}
+                  </span>
+                </>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
       {/* User Profile / Bottom */}

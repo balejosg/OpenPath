@@ -9,6 +9,12 @@ const testDoubles = vi.hoisted(() => ({
   isAuthenticated: vi.fn(),
   logout: vi.fn(),
   onAuthChange: vi.fn(),
+  usePendingDomainRequests: vi.fn(),
+}));
+
+vi.mock('./hooks/usePendingDomainRequests', () => ({
+  usePendingDomainRequests: (enabled: boolean): unknown =>
+    testDoubles.usePendingDomainRequests(enabled),
 }));
 
 vi.mock('./lib/auth', () => ({
@@ -31,11 +37,15 @@ vi.mock('./components/Sidebar', () => ({
   default: ({
     setActiveTab,
     onToggleCollapse,
+    collapsed,
+    badges,
   }: {
     setActiveTab: (tab: string) => void;
     onToggleCollapse?: () => void;
+    collapsed?: boolean;
+    badges?: Record<string, number>;
   }) => (
-    <nav>
+    <nav data-collapsed={String(collapsed)} data-badges={JSON.stringify(badges)}>
       <button onClick={() => setActiveTab('dashboard')}>Ir dashboard</button>
       <button onClick={() => setActiveTab('classrooms')}>Ir aulas</button>
       <button onClick={() => setActiveTab('groups')}>Ir grupos</button>
@@ -50,19 +60,27 @@ vi.mock('./components/Sidebar', () => ({
 vi.mock('./views/Dashboard', () => ({
   default: ({
     onNavigateToClassroom,
+    onNavigateToGroups,
+    onNavigateToDomainRequests,
   }: {
+    onNavigateToGroups?: () => void;
+    onNavigateToDomainRequests?: () => void;
     onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
   }) => (
-    <button
-      onClick={() =>
-        onNavigateToClassroom?.({
-          id: 'classroom-3',
-          name: 'Informatica 3',
-        })
-      }
-    >
-      Abrir Informatica 3
-    </button>
+    <>
+      <button
+        onClick={() =>
+          onNavigateToClassroom?.({
+            id: 'classroom-3',
+            name: 'Informatica 3',
+          })
+        }
+      >
+        Abrir Informatica 3
+      </button>
+      <button onClick={onNavigateToGroups}>Tarjeta grupos</button>
+      <button onClick={onNavigateToDomainRequests}>Tarjeta solicitudes</button>
+    </>
   ),
 }));
 
@@ -206,6 +224,72 @@ describe('App', () => {
     testDoubles.isAdmin.mockReturnValue(true);
     testDoubles.isAuthenticated.mockReturnValue(true);
     testDoubles.onAuthChange.mockReturnValue(() => undefined);
+    testDoubles.usePendingDomainRequests.mockReturnValue({
+      requests: [],
+      appRequests: [],
+      count: 0,
+      loading: false,
+    });
+    window.localStorage.clear();
+  });
+
+  it('navigates from the dashboard stat cards to groups and requests', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText('Tarjeta grupos'));
+    expect(screen.getByRole('heading', { name: 'Groups' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Tarjeta solicitudes'));
+    expect(screen.getByText('DomainRequests')).toBeInTheDocument();
+  });
+
+  it('passes the pending domain request count to the sidebar', () => {
+    testDoubles.usePendingDomainRequests.mockReturnValue({
+      requests: [{ id: 'r1' }, { id: 'r2' }],
+      appRequests: [{ id: 'a1' }],
+      count: 3,
+      loading: false,
+    });
+
+    render(<App />);
+
+    expect(screen.getByRole('navigation')).toHaveAttribute('data-badges', '{"domains":2}');
+    expect(testDoubles.usePendingDomainRequests).toHaveBeenCalledWith(true);
+  });
+
+  it('does not query pending requests for non-admins', () => {
+    testDoubles.isAdmin.mockReturnValue(false);
+
+    render(<App />);
+
+    expect(testDoubles.usePendingDomainRequests).not.toHaveBeenCalledWith(true);
+  });
+
+  it('remembers the collapsed sidebar across reloads', () => {
+    const { unmount } = render(<App />);
+    fireEvent.click(screen.getByText('Plegar barra'));
+    unmount();
+
+    render(<App />);
+
+    expect(screen.getByRole('navigation')).toHaveAttribute('data-collapsed', 'true');
+  });
+
+  it('keeps working when storage is unavailable', () => {
+    const getItem = vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByText('Plegar barra'));
+
+    expect(screen.getByRole('navigation')).toHaveAttribute('data-collapsed', 'true');
+    getItem.mockRestore();
+    setItem.mockRestore();
   });
 
   it('opens the classrooms view with the classroom selected from the dashboard and updates the route', async () => {

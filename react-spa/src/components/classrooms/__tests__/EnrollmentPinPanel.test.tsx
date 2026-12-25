@@ -59,18 +59,28 @@ describe('EnrollmentPinPanel', () => {
     expect(await screen.findByTestId('enrollment-pin-code')).toHaveTextContent('A7K9-3M2P');
     expect(screen.getByTestId('classroom-enrollment-pin-bar')).toBeInTheDocument();
     expect(screen.getByText(/Expires in (8:00:00|7:59:\d{2})/)).toBeInTheDocument();
+    expect(screen.getByText('Used on 2 computer(s)')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Copy$/ }));
     expect(writeText).toHaveBeenCalledWith('A7K9-3M2P');
 
     await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    expect(spies.generatePin).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Yes, regenerate' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, regenerate' }));
     await waitFor(() =>
       expect(screen.getByTestId('enrollment-pin-code')).toHaveTextContent('BBBB-BBBB')
     );
     expect(spies.generatePin).toHaveBeenCalledWith('classroom-1');
 
     await user.click(screen.getByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(screen.queryByTestId('classroom-enrollment-pin-bar')).toBeNull());
+    expect(spies.revokePin).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, revoke' }));
+    await waitFor(() => expect(screen.queryByTestId('enrollment-pin-code')).toBeNull());
+    expect(screen.getByTestId('classroom-enrollment-pin-bar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate PIN' })).toBeInTheDocument();
     expect(spies.revokePin).toHaveBeenCalledWith('classroom-1');
   });
 
@@ -107,9 +117,11 @@ describe('EnrollmentPinPanel', () => {
     // keep showing the revoked PIN, and other classrooms are untouched.
     const modal = screen.getByTestId('enrollment-pin-panel');
     await user.click(within(modal).getByRole('button', { name: 'Regenerate' }));
+    await user.click(within(modal).getByRole('button', { name: 'Yes, regenerate' }));
     await waitFor(() => expect(codes()).toEqual(['BBBB-BBBB', 'BBBB-BBBB', 'CCCC-CCCC']));
 
     await user.click(within(modal).getByRole('button', { name: 'Revoke' }));
+    await user.click(within(modal).getByRole('button', { name: 'Yes, revoke' }));
     await waitFor(() => expect(codes()).toEqual(['CCCC-CCCC']));
   });
 });

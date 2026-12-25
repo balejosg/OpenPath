@@ -1,4 +1,12 @@
-import { AlertCircle, ArrowRight, Copy, Folder, Loader2, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Copy,
+  Folder,
+  Loader2,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
 import type { GroupCardViewModel, GroupsActiveView } from '../../hooks/useGroupsViewModel';
 import { useT } from '../../i18n/product-i18n';
 
@@ -13,6 +21,9 @@ interface GroupsGridProps {
   onOpenNewModal: () => void;
   onNavigateToRules: (group: { id: string; name: string; readOnly?: boolean }) => void;
   onOpenCloneModal: (groupId: string) => void;
+  hiddenByFilters?: boolean;
+  onClearFilters?: () => void;
+  onOpenSettings?: (group: { id: string; name: string }) => void;
 }
 
 export function GroupsGrid({
@@ -26,6 +37,9 @@ export function GroupsGrid({
   onOpenNewModal,
   onNavigateToRules,
   onOpenCloneModal,
+  hiddenByFilters = false,
+  onClearFilters,
+  onOpenSettings,
 }: GroupsGridProps) {
   const t = useT();
   return (
@@ -45,6 +59,17 @@ export function GroupsGrid({
           <span className="text-red-500 text-sm mt-2 block">{error}</span>
           <button onClick={onRetry} className="text-blue-600 hover:text-blue-800 text-sm mt-2">
             {t('common.retry')}
+          </button>
+        </div>
+      ) : hiddenByFilters ? (
+        <div className="col-span-full text-center py-12 text-slate-500">
+          <p>{t('groups.filters.noResults')}</p>
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium"
+          >
+            {t('groups.filters.clear')}
           </button>
         </div>
       ) : groups.length === 0 ? (
@@ -97,7 +122,7 @@ export function GroupsGrid({
                 >
                   <Folder size={20} />
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <h3 className="font-semibold text-slate-900 text-sm truncate">
                     {activeView === 'library' ? group.displayName : group.name}
                   </h3>
@@ -110,6 +135,20 @@ export function GroupsGrid({
                     </p>
                   )}
                 </div>
+                {activeView !== 'library' && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenSettings({ id: group.id, name: group.name });
+                    }}
+                    className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                    aria-label={t('groups.grid.settingsAria', { name: group.name })}
+                    title={t('groups.grid.settingsAria', { name: group.name })}
+                  >
+                    <Settings size={16} />
+                  </button>
+                )}
               </div>
 
               <div className="space-y-3">

@@ -7,8 +7,19 @@ import { GroupSelect } from '../groups/GroupSelect';
 import { configPostureEntries } from '../../lib/config-posture';
 import { Modal } from '../ui/Modal';
 import RemoveMachineDialog from './RemoveMachineDialog';
+import { MachineRowMenu, type MachineRowMenuItem } from './MachineRowMenu';
+import { FilterChips } from '../ui/FilterChips';
 import EnrollmentPinPanel from './EnrollmentPinPanel';
 import { formatMachineName } from '../../lib/machine-name';
+
+type MachineFilter = 'all' | 'online' | 'offline' | 'firefox' | 'exempt';
+
+type Machine = NonNullable<Classroom['machines']>[number];
+
+function isFirefoxDegraded(machine: Machine): boolean {
+  const registration = machine.firefoxRegistration ?? null;
+  return registration !== null && registration.registered < registration.targetCount;
+}
 
 interface ClassroomMachinesCardProps {
   admin: boolean;
@@ -63,6 +74,7 @@ export default function ClassroomMachinesCard({
   const [removeForceForget, setRemoveForceForget] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [machineFilter, setMachineFilter] = useState<MachineFilter>('all');
   const [selectedMachineIds, setSelectedMachineIds] = useState<Set<string>>(() => new Set());
   const [bulkGroupId, setBulkGroupId] = useState('');
   const removeMachine = removeMachineId
@@ -78,6 +90,7 @@ export default function ClassroomMachinesCard({
 
   useEffect(() => {
     setSearchQuery('');
+    setMachineFilter('all');
     setSelectedMachineIds(new Set());
     setBulkGroupId('');
   }, [classroom.id]);
@@ -86,7 +99,8 @@ export default function ClassroomMachinesCard({
   // otherwise everyone uses the timed exemption dialog.
   const canUseScheduleExemption = hasActiveSchedule && classroom.currentGroupSource === 'schedule';
   const useScheduleExemption = !admin && canUseScheduleExemption;
-  const diagnosticsVisible = admin || showDiagnostics;
+  // Filtering by Firefox alerts must show what the alert is, also to teachers.
+  const diagnosticsVisible = admin || showDiagnostics || machineFilter === 'firefox';
 
   const machines = useMemo(() => classroom.machines ?? [], [classroom.machines]);
 
@@ -100,14 +114,36 @@ export default function ClassroomMachinesCard({
     [machines]
   );
 
+  const matchesFilter = useMemo<Record<MachineFilter, (machine: Machine) => boolean>>(
+    () => ({
+      all: () => true,
+      online: (machine) => machine.status === 'online',
+      offline: (machine) => machine.status !== 'online',
+      firefox: isFirefoxDegraded,
+      exempt: (machine) => exemptionByMachineId.has(machine.id),
+    }),
+    [exemptionByMachineId]
+  );
+
   const filteredMachines = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return machines;
     return machines.filter((machine) => {
+      if (!matchesFilter[machineFilter](machine)) return false;
+      if (!query) return true;
       const displayName = formatMachineName(machine.hostname).toLowerCase();
       return displayName.includes(query) || machine.hostname.toLowerCase().includes(query);
     });
-  }, [machines, searchQuery]);
+  }, [machines, searchQuery, machineFilter, matchesFilter]);
+
+  const filterOptions = (
+    [
+      ['all', t('classrooms.machines.filters.all')],
+      ['online', t('classrooms.machines.filters.online')],
+      ['offline', t('classrooms.machines.filters.offline')],
+      ['firefox', t('classrooms.machines.filters.firefox')],
+      ['exempt', t('classrooms.machines.filters.exempt')],
+    ] as const
+  ).map(([id, label]) => ({ id, label, count: machines.filter(matchesFilter[id]).length }));
 
   const selectableVisibleMachines = useMemo(
     () => filteredMachines.filter((machine) => !exemptionByMachineId.has(machine.id)),
@@ -317,6 +353,13 @@ export default function ClassroomMachinesCard({
             ) : null}
           </div>
 
+          <FilterChips
+            className="mb-3"
+            options={filterOptions}
+            activeId={machineFilter}
+            onChange={(id) => setMachineFilter(id as MachineFilter)}
+          />
+
           {activeSelectedIds.length > 0 ? (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
               <span className="text-xs font-semibold text-blue-800">
@@ -419,9 +462,7 @@ export default function ClassroomMachinesCard({
                       target: firefoxRegistration.targetCount,
                     })
                   : '';
-                const firefoxRegistrationDegraded =
-                  firefoxRegistration !== null &&
-                  firefoxRegistration.registered < firefoxRegistration.targetCount;
+                const firefoxRegistrationDegraded = isFirefoxDegraded(machine);
                 const decommission = machine.decommission ?? null;
                 const decommissionDate = decommission
                   ? new Date(
@@ -437,6 +478,28 @@ export default function ClassroomMachinesCard({
                       date: new Date(firefoxRegistration.lastCheckedAt).toLocaleString(locale),
                     })
                   : undefined;
+
+                const openRemoveDialog = (forceForget: boolean) => {
+                  setRemoveForceForget(forceForget);
+                  setRemoveMachineId(machine.id);
+                };
+                const menuItems: MachineRowMenuItem[] = [];
+                if (decommission?.state === 'pending') {
+                  menuItems.push({
+                    label: t('classrooms.machines.removal.cancelRequest'),
+                    disabled: removalMutating,
+                    onSelect: () => void onCancelDecommission(machine.id),
+                  });
+                }
+                menuItems.push({
+                  label:
+                    decommission === null
+                      ? t('classrooms.machines.removal.remove')
+                      : t('classrooms.machines.removal.forget'),
+                  danger: true,
+                  disabled: removalMutating,
+                  onSelect: () => openRemoveDialog(decommission !== null),
+                });
 
                 return (
                   <div
@@ -521,43 +584,6 @@ export default function ClassroomMachinesCard({
                         </span>
                       )}
 
-                      {admin && decommission?.state === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => void onCancelDecommission(machine.id)}
-                          disabled={removalMutating}
-                          className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-700 disabled:opacity-50"
-                        >
-                          {t('classrooms.machines.removal.cancelRequest')}
-                        </button>
-                      )}
-                      {admin && decommission !== null && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRemoveForceForget(true);
-                            setRemoveMachineId(machine.id);
-                          }}
-                          disabled={removalMutating}
-                          className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
-                        >
-                          {t('classrooms.machines.removal.forget')}
-                        </button>
-                      )}
-                      {admin && decommission === null && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRemoveForceForget(false);
-                            setRemoveMachineId(machine.id);
-                          }}
-                          disabled={removalMutating}
-                          className="px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 disabled:opacity-50"
-                        >
-                          {t('classrooms.machines.removal.remove')}
-                        </button>
-                      )}
-
                       {isExempt ? (
                         <button
                           onClick={() => void onDeleteExemption(machine.id)}
@@ -615,6 +641,13 @@ export default function ClassroomMachinesCard({
                               : t('classrooms.machines.applyGroup')}
                           </button>
                         </div>
+                      )}
+
+                      {admin && (
+                        <MachineRowMenu
+                          label={t('classrooms.machines.rowMenu', { hostname: displayName })}
+                          items={menuItems}
+                        />
                       )}
                     </div>
                   </div>
