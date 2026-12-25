@@ -2,7 +2,8 @@ import { createElement, useCallback, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Ban, Check, PowerOff } from 'lucide-react';
 import { useOpenPathI18n, useT } from '../i18n/product-i18n';
-import { detectRuleType, validateRuleValue } from '../lib/ruleDetection';
+import { detectRuleTypeForIntent, validateRuleValue, type RuleIntent } from '../lib/ruleDetection';
+import type { RuleType } from '../lib/rules';
 import { readMultipleFiles } from '../lib/fileReader';
 import {
   useManagedRulesCollection,
@@ -53,6 +54,7 @@ export function useRulesManagerViewModel({
   onError,
 }: UseRulesManagerViewModelOptions) {
   const { locale, t } = useOpenPathI18n();
+  const [ruleIntent, setRuleIntent] = useState<RuleIntent>('allow');
   const [newValue, setNewValue] = useState('');
   const [inputError, setInputError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -69,13 +71,15 @@ export function useRulesManagerViewModel({
   const viewMode = collection.viewMode.current;
 
   const whitelistDomains = useMemo(() => {
-    return collection.rules.filter((rule) => rule.type === 'whitelist').map((rule) => rule.value);
+    return collection.rules
+      .filter((rule) => rule.type === 'whitelist' && rule.enabled !== false)
+      .map((rule) => rule.value);
   }, [collection.rules]);
 
   const detectedType = useMemo(() => {
     if (!newValue.trim()) return null;
-    return detectRuleType(newValue, whitelistDomains, locale);
-  }, [newValue, whitelistDomains, locale]);
+    return detectRuleTypeForIntent(newValue, ruleIntent, whitelistDomains, locale);
+  }, [newValue, ruleIntent, whitelistDomains, locale]);
 
   const validationError = useMemo(() => {
     if (!newValue.trim() || !detectedType) return '';
@@ -83,12 +87,12 @@ export function useRulesManagerViewModel({
     return result.valid ? '' : (result.error ?? '');
   }, [newValue, detectedType, locale]);
 
-  const handleAddRule = async (readOnly: boolean) => {
+  const submitRule = async (readOnly: boolean, targetValue: string, targetType?: RuleType) => {
     if (readOnly) return;
-    if (!newValue.trim() || adding) return;
+    if (!targetValue.trim() || adding) return;
 
-    if (detectedType) {
-      const validation = validateRuleValue(newValue, detectedType.type, locale);
+    if (targetType) {
+      const validation = validateRuleValue(targetValue, targetType, locale);
       if (!validation.valid) {
         setInputError(validation.error ?? t('rules.validation.invalidFormat'));
         return;
@@ -98,12 +102,27 @@ export function useRulesManagerViewModel({
     setAdding(true);
     setInputError('');
 
-    const succeeded = await collection.actions.addRule(newValue);
+    const succeeded = await collection.actions.addRule(targetValue, targetType);
     if (succeeded) {
       setNewValue('');
     }
 
     setAdding(false);
+  };
+
+  const handleAddRule = async (readOnly: boolean) => {
+    if (detectedType?.alreadyCoveredByRoot) return;
+    await submitRule(readOnly, newValue, detectedType?.type);
+  };
+
+  const handleAddWholeDomain = async (readOnly: boolean) => {
+    if (!detectedType?.extractedHost) return;
+    await submitRule(readOnly, detectedType.extractedHost, 'whitelist');
+  };
+
+  const handleRuleIntentChange = (nextIntent: RuleIntent) => {
+    setRuleIntent(nextIntent);
+    if (inputError) setInputError('');
   };
 
   const handleInputChange = (value: string) => {
@@ -194,6 +213,7 @@ export function useRulesManagerViewModel({
   return {
     viewMode,
     collection,
+    ruleIntent,
     newValue,
     inputError,
     adding,
@@ -206,6 +226,8 @@ export function useRulesManagerViewModel({
     tabs,
     emptyMessage,
     handleAddRule,
+    handleAddWholeDomain,
+    handleRuleIntentChange,
     handleInputChange,
     handleBulkDelete,
     handleDragEnter,

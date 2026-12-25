@@ -47,7 +47,7 @@ export interface UseGroupedRulesManagerReturn {
   hasSelection: boolean;
 
   // Actions
-  addRule: (value: string) => Promise<boolean>;
+  addRule: (value: string, ruleType?: RuleType) => Promise<boolean>;
   deleteRule: (rule: Rule) => Promise<void>;
   bulkDeleteRules: () => Promise<void>;
   bulkCreateRules: (

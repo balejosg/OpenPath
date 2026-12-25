@@ -266,8 +266,10 @@ describe('ClassroomMachinesCard', () => {
     );
 
     const [select] = screen.getAllByLabelText(/apply group|aplicar grupo/i);
+    expect(select).toHaveClass('rounded-lg', 'border');
     fireEvent.change(select, { target: { value: 'group-x' } });
     const [applyButton] = screen.getAllByRole('button', { name: /apply group|aplicar grupo/i });
+    expect(applyButton).toHaveClass('bg-green-600', 'text-white', 'rounded-lg');
     fireEvent.click(applyButton);
 
     expect(onCreateExemption).toHaveBeenCalledWith('machine-1', 'group-x');

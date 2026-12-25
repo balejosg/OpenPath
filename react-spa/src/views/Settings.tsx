@@ -1,13 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { Settings as SettingsIcon, Bell, Shield, Info, AlertCircle, Loader2 } from 'lucide-react';
+import { Settings as SettingsIcon, Globe, Shield, Info, AlertCircle, Loader2 } from 'lucide-react';
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
-import { usePersistentNotificationPrefs } from '../hooks/usePersistentNotificationPrefs';
 import { Modal } from '../components/ui/Modal';
-import { useT } from '../i18n/product-i18n';
+import { useOpenPathI18n, type ProductLocalePreference } from '../i18n/product-i18n';
 
-const Settings: React.FC = () => {
-  const t = useT();
+interface SettingsProps {
+  notificationsSection?: React.ReactNode;
+}
+
+const Settings: React.FC<SettingsProps> = ({ notificationsSection }) => {
+  const { localePreference, setLocalePreference, t } = useOpenPathI18n();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -16,8 +19,6 @@ const Settings: React.FC = () => {
   const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const passwordResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const { prefs, setPrefs } = usePersistentNotificationPrefs();
 
   const clearPasswordResetTimer = () => {
     if (!passwordResetTimerRef.current) return;
@@ -91,6 +92,12 @@ const Settings: React.FC = () => {
     }
   };
 
+  const languageOptions: readonly { value: ProductLocalePreference; label: string }[] = [
+    { value: 'auto', label: t('settings.language.auto') },
+    { value: 'es', label: t('settings.language.es') },
+    { value: 'en', label: t('settings.language.en') },
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -103,54 +110,44 @@ const Settings: React.FC = () => {
         </div>
       </div>
 
+      {notificationsSection ? <div>{notificationsSection}</div> : null}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
           <div className="flex items-center gap-3 mb-4">
             <div className="p-2 bg-blue-50 rounded-lg">
-              <Bell className="text-blue-600" size={20} />
+              <Globe className="text-blue-600" size={20} />
             </div>
-            <h2 className="font-semibold text-slate-800">{t('settings.notifications.title')}</h2>
+            <div>
+              <h2 className="font-semibold text-slate-800">{t('settings.language.title')}</h2>
+              <p className="text-xs text-slate-500">{t('settings.language.description')}</p>
+            </div>
           </div>
-          <div className="space-y-4">
-            <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-sm text-slate-600">
-                {t('settings.notifications.securityAlerts')}
-              </span>
-              <input
-                type="checkbox"
-                checked={prefs.securityAlerts}
-                onChange={(e) =>
-                  setPrefs((previous) => ({ ...previous, securityAlerts: e.target.checked }))
-                }
-                className="w-4 h-4 text-blue-600 rounded"
-              />
-            </label>
-            <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-sm text-slate-600">
-                {t('settings.notifications.domainRequests')}
-              </span>
-              <input
-                type="checkbox"
-                checked={prefs.domainRequests}
-                onChange={(e) =>
-                  setPrefs((previous) => ({ ...previous, domainRequests: e.target.checked }))
-                }
-                className="w-4 h-4 text-blue-600 rounded"
-              />
-            </label>
-            <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-sm text-slate-600">
-                {t('settings.notifications.weeklyReports')}
-              </span>
-              <input
-                type="checkbox"
-                checked={prefs.weeklyReports}
-                onChange={(e) =>
-                  setPrefs((previous) => ({ ...previous, weeklyReports: e.target.checked }))
-                }
-                className="w-4 h-4 text-blue-600 rounded"
-              />
-            </label>
+          <div
+            role="radiogroup"
+            aria-label={t('settings.language.ariaLabel')}
+            className="space-y-2"
+          >
+            {languageOptions.map((option) => (
+              <label
+                key={option.value}
+                className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm cursor-pointer transition-colors ${
+                  localePreference === option.value
+                    ? 'border-blue-300 bg-blue-50 text-blue-900 font-medium'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>{option.label}</span>
+                <input
+                  type="radio"
+                  name="display-language"
+                  value={option.value}
+                  checked={localePreference === option.value}
+                  onChange={() => setLocalePreference(option.value)}
+                  className="h-4 w-4 text-blue-600"
+                />
+              </label>
+            ))}
           </div>
         </div>
 
@@ -177,6 +174,7 @@ const Settings: React.FC = () => {
               </span>
             </div>
             <button
+              type="button"
               onClick={openPasswordModal}
               className="w-full mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium py-2 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors"
             >

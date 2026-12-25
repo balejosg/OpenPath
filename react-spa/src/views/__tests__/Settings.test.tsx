@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 import Settings from '../Settings';
 import Register from '../Register';
 
@@ -36,6 +37,7 @@ describe('Settings View - Change Password', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    window.localStorage.clear();
   });
 
   it('does not render deprecated operational or API token sections', () => {
@@ -210,35 +212,37 @@ describe('Settings View - Change Password', () => {
     expect(screen.getByPlaceholderText('Enter your current password')).toHaveValue('');
   });
 
-  it('persists notification toggles across remounts', async () => {
-    const { unmount } = render(<Settings />);
+  it('switches and persists the display language without rendering disconnected notification toggles', async () => {
+    const { unmount } = render(
+      <OpenPathI18nProvider>
+        <Settings />
+      </OpenPathI18nProvider>
+    );
 
-    const securityAlertsCheckbox = await screen.findByRole('checkbox', {
-      name: 'Security alerts',
-    });
-    const domainRequestsCheckbox = await screen.findByRole('checkbox', {
-      name: 'New domain requests',
-    });
-    const weeklyReportsCheckbox = await screen.findByRole('checkbox', {
-      name: 'Weekly reports',
-    });
-    expect(securityAlertsCheckbox).toBeChecked();
-    expect(domainRequestsCheckbox).toBeChecked();
-    expect(weeklyReportsCheckbox).not.toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'Security alerts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'New domain requests' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Weekly reports' })).not.toBeInTheDocument();
 
-    fireEvent.click(securityAlertsCheckbox);
-    fireEvent.click(domainRequestsCheckbox);
-    fireEvent.click(weeklyReportsCheckbox);
-    expect(securityAlertsCheckbox).not.toBeChecked();
-    expect(domainRequestsCheckbox).not.toBeChecked();
-    expect(weeklyReportsCheckbox).toBeChecked();
+    const spanishRadio = screen.getByRole('radio', { name: 'Español' });
+    expect(screen.getByRole('radio', { name: 'Automatic (browser)' })).toBeChecked();
+
+    fireEvent.click(spanishRadio);
+
+    expect(await screen.findByRole('heading', { name: 'Ajustes' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Español' })).toBeChecked();
 
     unmount();
-    render(<Settings />);
+    render(
+      <OpenPathI18nProvider>
+        <Settings
+          notificationsSection={<div data-testid="custom-notifications">Push alerts</div>}
+        />
+      </OpenPathI18nProvider>
+    );
 
-    expect(await screen.findByRole('checkbox', { name: 'Security alerts' })).not.toBeChecked();
-    expect(await screen.findByRole('checkbox', { name: 'New domain requests' })).not.toBeChecked();
-    expect(await screen.findByRole('checkbox', { name: 'Weekly reports' })).toBeChecked();
+    expect(screen.getByRole('heading', { name: 'Ajustes' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Español' })).toBeChecked();
+    expect(screen.getByTestId('custom-notifications')).toHaveTextContent('Push alerts');
   });
 });
 
@@ -250,6 +254,7 @@ describe('Register View', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    window.localStorage.clear();
   });
 
   it('does not expose Google signup affordances', () => {

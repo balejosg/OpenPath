@@ -9,7 +9,7 @@ interface TeacherTodayFocusPanelProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-  onOpenClassroom: (entry: TeacherScheduleEntry) => void;
+  onOpenClassroom?: (entry: TeacherScheduleEntry) => void;
   onOpenRules: (entry: TeacherScheduleEntry) => void;
   onTakeControl: (entry: TeacherScheduleEntry) => void;
   onReleaseClassroom: (entry: TeacherScheduleEntry) => void;
@@ -89,13 +89,15 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                 {focusEntry.startTime}-{focusEntry.endTime}
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenClassroom(focusEntry)}
-                  className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
-                >
-                  {t('teacher.today.goToClassroom')}
-                </button>
+                {onOpenClassroom ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenClassroom(focusEntry)}
+                    className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                  >
+                    {t('teacher.today.goToClassroom')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => onOpenRules(focusEntry)}

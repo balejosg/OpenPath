@@ -77,6 +77,7 @@ function renderUseTeacherScheduleCommands(
     refetchClassrooms?: () => Promise<unknown>;
     refetchMySchedules?: () => Promise<unknown>;
     onNavigateToRules?: (group: { id: string; name: string }) => void;
+    onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
     update?: MockFn;
     updateOneOff?: MockFn;
     deleteSchedule?: MockFn;
@@ -97,6 +98,7 @@ function renderUseTeacherScheduleCommands(
       refetchClassrooms,
       refetchMySchedules,
       onNavigateToRules: overrides.onNavigateToRules,
+      onNavigateToClassroom: overrides.onNavigateToClassroom,
       reportError,
       trpcClient: {
         classrooms: {
@@ -254,5 +256,26 @@ describe('useTeacherScheduleCommands', () => {
     expect(reportError).toHaveBeenCalledWith('Failed to save schedule:', {
       data: { code: 'CONFLICT' },
     });
+  });
+
+  it('navigates to the classroom and closes any open detail entry when onNavigateToClassroom is provided', () => {
+    const onNavigateToClassroom = vi.fn();
+    const weeklyEntry = makeEntry();
+    const { result } = renderUseTeacherScheduleCommands({ onNavigateToClassroom });
+
+    act(() => {
+      result.current.setSelectedEntry(weeklyEntry);
+    });
+    expect(result.current.selectedEntry).toEqual(weeklyEntry);
+
+    act(() => {
+      result.current.handleOpenClassroom(weeklyEntry);
+    });
+
+    expect(onNavigateToClassroom).toHaveBeenCalledWith({
+      id: 'classroom-1',
+      name: 'Lab A',
+    });
+    expect(result.current.selectedEntry).toBeNull();
   });
 });

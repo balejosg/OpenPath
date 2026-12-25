@@ -13,6 +13,8 @@ const mockExportRules = vi.hoisted(() => ({
 
 const mockViewModel = vi.hoisted(() => ({
   handleAddRule: vi.fn().mockResolvedValue(undefined),
+  handleAddWholeDomain: vi.fn().mockResolvedValue(undefined),
+  handleRuleIntentChange: vi.fn(),
   handleBulkDelete: vi.fn().mockResolvedValue(undefined),
   handleDragEnter: vi.fn(),
   handleDragLeave: vi.fn(),
@@ -137,6 +139,7 @@ vi.mock('../../hooks/useRulesManagerViewModel', () => ({
         },
         refetch: mockViewModel.collectionRefetch,
       },
+      ruleIntent: 'allow' as const,
       newValue: 'new.example.com',
       inputError: '',
       adding: false,
@@ -154,6 +157,8 @@ vi.mock('../../hooks/useRulesManagerViewModel', () => ({
       ],
       emptyMessage: 'No rules configured',
       handleAddRule: mockViewModel.handleAddRule,
+      handleAddWholeDomain: mockViewModel.handleAddWholeDomain,
+      handleRuleIntentChange: mockViewModel.handleRuleIntentChange,
       handleInputChange: mockViewModel.handleInputChange,
       handleBulkDelete: mockViewModel.handleBulkDelete,
       handleDragEnter: mockViewModel.handleDragEnter,

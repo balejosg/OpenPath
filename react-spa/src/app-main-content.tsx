@@ -88,7 +88,10 @@ const AppMainContent: FC<AppMainContentProps> = ({
           onNavigateToClassroom={onNavigateToClassroom}
         />
       ) : (
-        <TeacherDashboard onNavigateToRules={onNavigateToRules} />
+        <TeacherDashboard
+          onNavigateToRules={onNavigateToRules}
+          onNavigateToClassroom={onNavigateToClassroom}
+        />
       );
     case 'classrooms':
       return (
@@ -112,14 +115,24 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <Groups onNavigateToRules={onNavigateToRules} />
       );
     case 'users':
-      return admin ? <UsersView /> : <TeacherDashboard onNavigateToRules={onNavigateToRules} />;
+      return admin ? (
+        <UsersView />
+      ) : (
+        <TeacherDashboard
+          onNavigateToRules={onNavigateToRules}
+          onNavigateToClassroom={onNavigateToClassroom}
+        />
+      );
     case 'settings':
       return <Settings />;
     case 'domains':
       return admin ? (
         <DomainRequests />
       ) : (
-        <TeacherDashboard onNavigateToRules={onNavigateToRules} />
+        <TeacherDashboard
+          onNavigateToRules={onNavigateToRules}
+          onNavigateToClassroom={onNavigateToClassroom}
+        />
       );
     default:
       return admin ? (
@@ -128,7 +141,10 @@ const AppMainContent: FC<AppMainContentProps> = ({
           onNavigateToClassroom={onNavigateToClassroom}
         />
       ) : (
-        <TeacherDashboard onNavigateToRules={onNavigateToRules} />
+        <TeacherDashboard
+          onNavigateToRules={onNavigateToRules}
+          onNavigateToClassroom={onNavigateToClassroom}
+        />
       );
   }
 };

@@ -53,6 +53,7 @@ interface UseTeacherScheduleCommandsParams {
   refetchClassrooms: () => Promise<unknown>;
   refetchMySchedules: () => Promise<unknown>;
   onNavigateToRules?: (group: { id: string; name: string }) => void;
+  onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
   trpcClient?: TeacherScheduleCommandsTrpc;
   reportError?: (message: string, err: unknown) => void;
 }
@@ -73,6 +74,7 @@ export function useTeacherScheduleCommands({
   refetchClassrooms,
   refetchMySchedules,
   onNavigateToRules,
+  onNavigateToClassroom,
   trpcClient = defaultTrpc,
   reportError = defaultReportError,
 }: UseTeacherScheduleCommandsParams) {
@@ -101,9 +103,21 @@ export function useTeacherScheduleCommands({
     [onNavigateToRules]
   );
 
-  const handleOpenClassroom = useCallback((entry: TeacherScheduleEntry) => {
-    setSelectedEntry(entry);
-  }, []);
+  const handleOpenClassroom = useCallback(
+    (entry: TeacherScheduleEntry) => {
+      if (onNavigateToClassroom) {
+        setSelectedEntry(null);
+        setScheduleError('');
+        onNavigateToClassroom({
+          id: entry.classroomId,
+          name: entry.classroomName,
+        });
+        return;
+      }
+      setSelectedEntry(entry);
+    },
+    [onNavigateToClassroom]
+  );
 
   const handleTakeControl = useCallback(
     async (entry: TeacherScheduleEntry) => {

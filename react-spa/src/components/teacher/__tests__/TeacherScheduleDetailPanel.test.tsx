@@ -142,4 +142,11 @@ describe('TeacherScheduleDetailPanel', () => {
 
     expect(screen.queryByText('Schedule details')).not.toBeInTheDocument();
   });
+
+  it('hides the Go to classroom button when no classroom navigation handler is provided', () => {
+    render(<TeacherScheduleDetailPanel {...buildProps({ onOpenClassroom: undefined })} />);
+
+    expect(screen.queryByRole('button', { name: 'Go to classroom' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View rules' })).toBeInTheDocument();
+  });
 });

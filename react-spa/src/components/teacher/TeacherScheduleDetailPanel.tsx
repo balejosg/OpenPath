@@ -9,7 +9,7 @@ export interface TeacherScheduleDetailPanelProps {
   isSaving: boolean;
   error: string;
   onClose: () => void;
-  onOpenClassroom: (entry: TeacherScheduleEntry) => void;
+  onOpenClassroom?: (entry: TeacherScheduleEntry) => void;
   onOpenRules: (entry: TeacherScheduleEntry) => void;
   onTakeControl: (entry: TeacherScheduleEntry) => void;
   onReleaseClassroom: (entry: TeacherScheduleEntry) => void;
@@ -88,14 +88,16 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
             {t('teacher.detail.classActions')}
           </h4>
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => onOpenClassroom(entry)}
-              className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {t('teacher.today.goToClassroom')}
-            </button>
+            {onOpenClassroom ? (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => onOpenClassroom(entry)}
+                className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {t('teacher.today.goToClassroom')}
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={isSaving}

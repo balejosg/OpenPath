@@ -65,10 +65,12 @@ vi.mock('../useGroupedRulesManager', () => ({
   }),
 }));
 
-const detectRuleTypeMock = vi.hoisted(() =>
-  vi.fn((_value: string, _domains?: string[], _locale?: string) => ({
+const detectRuleTypeForIntentMock = vi.hoisted(() =>
+  vi.fn((_value: string, _intent?: string, _domains?: string[], _locale?: string) => ({
     type: 'whitelist' as const,
+    cleanedValue: _value,
     confidence: 'high' as const,
+    reason: 'Domain to add to the allowlist',
   }))
 );
 const validateRuleValueMock = vi.hoisted(() =>
@@ -78,7 +80,7 @@ const validateRuleValueMock = vi.hoisted(() =>
 );
 
 vi.mock('../../lib/ruleDetection', () => ({
-  detectRuleType: detectRuleTypeMock,
+  detectRuleTypeForIntent: detectRuleTypeForIntentMock,
   validateRuleValue: validateRuleValueMock,
 }));
 
@@ -104,15 +106,15 @@ describe('useRulesManagerViewModel', () => {
       result.current.handleViewModeChange('hierarchical');
     });
 
-    expect(addRule).toHaveBeenCalledWith('example.com');
+    expect(addRule).toHaveBeenCalledWith('example.com', 'whitelist');
     await waitFor(() => {
       expect(groupedRefetch).toHaveBeenCalled();
     });
     expect(result.current.viewMode).toBe('hierarchical');
   });
 
-  it('passes the active locale to live detection and validation', () => {
-    detectRuleTypeMock.mockClear();
+  it('passes the active intent and locale to live detection and validation', () => {
+    detectRuleTypeForIntentMock.mockClear();
     validateRuleValueMock.mockClear();
     validateRuleValueMock.mockReturnValueOnce({
       valid: false,
@@ -137,7 +139,7 @@ describe('useRulesManagerViewModel', () => {
       result.current.handleInputChange('goo gle.com');
     });
 
-    expect(detectRuleTypeMock).toHaveBeenCalledWith('goo gle.com', [], 'es');
+    expect(detectRuleTypeForIntentMock).toHaveBeenCalledWith('goo gle.com', 'allow', [], 'es');
     expect(validateRuleValueMock).toHaveBeenCalledWith('goo gle.com', 'whitelist', 'es');
     expect(result.current.validationError).toBe(
       'Formato de dominio inválido. Ejemplo válido: example.com'

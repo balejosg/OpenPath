@@ -17,11 +17,13 @@ import {
 import { DangerConfirmDialog, ConfirmDialog } from '../components/ui/ConfirmDialog';
 import type { GroupLike } from '../components/groups/GroupLabel';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
+import { useScheduleBoundaryInvalidation } from '../hooks/useScheduleBoundaryInvalidation';
 import { useTeacherDashboardViewModel } from '../hooks/useTeacherDashboardViewModel';
 import { useTeacherScheduleCommands } from '../hooks/useTeacherScheduleCommands';
 
 interface TeacherDashboardProps {
   onNavigateToRules?: (group: { id: string; name: string }) => void;
+  onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
 }
 
 function toEditableGroups(groups: readonly GroupLike[]): GroupLike[] {
@@ -31,10 +33,30 @@ function toEditableGroups(groups: readonly GroupLike[]): GroupLike[] {
   }));
 }
 
-const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigateToRules }) => {
+const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
+  onNavigateToRules,
+  onNavigateToClassroom,
+}) => {
   const t = useT();
   const viewModel = useTeacherDashboardViewModel();
+  const [now, setNow] = useState(() => new Date());
   const [weekMonday, setWeekMonday] = useState(() => getWeekMonday(new Date()));
+
+  const allSchedulesForBoundaries = useMemo(
+    () => [...viewModel.weeklySchedules, ...viewModel.oneOffSchedules],
+    [viewModel.weeklySchedules, viewModel.oneOffSchedules]
+  );
+
+  useScheduleBoundaryInvalidation({
+    schedules: allSchedulesForBoundaries,
+    enabled: import.meta.env.MODE !== 'test',
+    onBoundary: () => {
+      setNow(new Date());
+      void viewModel.refetchClassrooms();
+    },
+  });
+
+  const currentWeekMonday = useMemo(() => getWeekMonday(now), [now]);
 
   const entries = useMemo(
     () =>
@@ -53,13 +75,40 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigateToRules }
       weekMonday,
     ]
   );
-  const focus = useMemo(() => getTeacherScheduleFocus(entries, new Date()), [entries]);
+
+  const todayEntries = useMemo(() => {
+    if (weekMonday.getTime() === currentWeekMonday.getTime()) {
+      return entries;
+    }
+
+    return buildTeacherScheduleEntries({
+      weeklySchedules: viewModel.weeklySchedules,
+      oneOffSchedules: viewModel.oneOffSchedules,
+      classroomNameMap: viewModel.classroomNameMap,
+      groupNameMap: viewModel.groupDisplayNameMap,
+      weekMonday: currentWeekMonday,
+    });
+  }, [
+    weekMonday,
+    currentWeekMonday,
+    entries,
+    viewModel.weeklySchedules,
+    viewModel.oneOffSchedules,
+    viewModel.classroomNameMap,
+    viewModel.groupDisplayNameMap,
+  ]);
+
+  const focus = useMemo(() => getTeacherScheduleFocus(todayEntries, now), [todayEntries, now]);
   const editableGroups = useMemo(() => toEditableGroups(viewModel.groups), [viewModel.groups]);
   const scheduleCommands = useTeacherScheduleCommands({
     refetchClassrooms: viewModel.refetchClassrooms,
     refetchMySchedules: viewModel.refetchMySchedules,
     onNavigateToRules,
+    onNavigateToClassroom,
   });
+  const handleOpenClassroom = onNavigateToClassroom
+    ? scheduleCommands.handleOpenClassroom
+    : undefined;
 
   const currentWeeklySchedule =
     scheduleCommands.editingEntry?.kind === 'weekly'
@@ -84,7 +133,7 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigateToRules }
         loading={viewModel.schedulesLoading}
         error={viewModel.schedulesError}
         onRetry={() => void viewModel.refetchMySchedules()}
-        onOpenClassroom={scheduleCommands.handleOpenClassroom}
+        onOpenClassroom={handleOpenClassroom}
         onOpenRules={scheduleCommands.handleOpenRules}
         onTakeControl={(entry) => void scheduleCommands.handleTakeControl(entry)}
         onReleaseClassroom={(entry) => void scheduleCommands.handleReleaseClassroom(entry)}
@@ -125,7 +174,7 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigateToRules }
         isSaving={scheduleCommands.scheduleSaving}
         error={scheduleCommands.scheduleError}
         onClose={scheduleCommands.closeDetailPanel}
-        onOpenClassroom={scheduleCommands.handleOpenClassroom}
+        onOpenClassroom={handleOpenClassroom}
         onOpenRules={scheduleCommands.handleOpenRules}
         onTakeControl={(entry) => void scheduleCommands.handleTakeControl(entry)}
         onReleaseClassroom={(entry) => void scheduleCommands.handleReleaseClassroom(entry)}

@@ -1,7 +1,11 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export const SUPPORTED_PRODUCT_LOCALES = ['en', 'es'] as const;
 export type ProductLocale = (typeof SUPPORTED_PRODUCT_LOCALES)[number];
+export type ProductLocalePreference = 'auto' | ProductLocale;
+
+export const PRODUCT_LOCALE_STORAGE_KEY = 'openpath.locale';
+export const PRODUCT_LOCALE_CHANGE_EVENT = 'openpath:locale-change';
 
 export const productI18nCatalogs = {
   en: {
@@ -379,6 +383,12 @@ export const productI18nCatalogs = {
       'The selection includes files on the computer or local servers. Approving here opens all of them permanently.',
     'settings.title': 'Settings',
     'settings.subtitle': 'Manage your essential preferences',
+    'settings.language.title': 'Language',
+    'settings.language.description': 'Choose the display language for this browser.',
+    'settings.language.auto': 'Automatic (browser)',
+    'settings.language.es': 'Español',
+    'settings.language.en': 'English',
+    'settings.language.ariaLabel': 'Display language',
     'settings.notifications.title': 'Notifications',
     'settings.notifications.securityAlerts': 'Security alerts',
     'settings.notifications.domainRequests': 'New domain requests',
@@ -468,6 +478,8 @@ export const productI18nCatalogs = {
     'rules.type.allowedPath.badge': 'Allowed path',
     'rules.type.allowedPath.export': 'Allowed path',
     'rules.detect.pathReason': 'Contains a path (/)',
+    'rules.detect.allowedPathReason': 'Specific URL to allow',
+    'rules.detect.blockedSubdomainReason': 'Subdomain to block',
     'rules.detect.subdomainExistingReason':
       '"{rootDomain}" is already allowed, so this subdomain will be blocked',
     'rules.detect.wildcardExistingReason': 'Wildcard pattern to block subdomains of "{baseRoot}"',
@@ -719,6 +731,15 @@ export const productI18nCatalogs = {
     'rules.manager.treeLabel': 'Tree',
     'rules.manager.searchPlaceholder': 'Search across {count} rules...',
     'rules.manager.addPlaceholder': 'Add domain, subdomain, or path...',
+    'rules.manager.addPlaceholderAllow': 'Add domain or URL to allow...',
+    'rules.manager.addPlaceholderBlock': 'Add subdomain or path to block...',
+    'rules.manager.intentAriaLabel': 'Rule action',
+    'rules.manager.intentAllow': 'Allow',
+    'rules.manager.intentBlock': 'Block',
+    'rules.manager.allowWholeDomain': 'Allow all of {domain}',
+    'rules.manager.alreadyCovered': '"{value}" is already allowed by "{rootDomain}".',
+    'rules.manager.blockInstead': 'Block it instead?',
+    'rules.manager.switchToBlock': 'Switch to Block',
     'rules.manager.importTitle': 'Import multiple rules',
     'rules.manager.willBeAddedAs': 'Will be added as:',
     'rules.manager.suggested': '(suggested)',
@@ -1342,6 +1363,12 @@ export const productI18nCatalogs = {
       'La selección incluye archivos del equipo o servidores locales. Al aprobar desde aquí se abrirán todos de forma permanente.',
     'settings.title': 'Ajustes',
     'settings.subtitle': 'Gestiona tus preferencias esenciales',
+    'settings.language.title': 'Idioma',
+    'settings.language.description': 'Elige el idioma de la interfaz en este navegador.',
+    'settings.language.auto': 'Automático (navegador)',
+    'settings.language.es': 'Español',
+    'settings.language.en': 'English',
+    'settings.language.ariaLabel': 'Idioma de la interfaz',
     'settings.notifications.title': 'Notificaciones',
     'settings.notifications.securityAlerts': 'Alertas de seguridad',
     'settings.notifications.domainRequests': 'Nuevas solicitudes de dominio',
@@ -1431,6 +1458,8 @@ export const productI18nCatalogs = {
     'rules.type.allowedPath.badge': 'Ruta permitida',
     'rules.type.allowedPath.export': 'Ruta permitida',
     'rules.detect.pathReason': 'Contiene una ruta (/)',
+    'rules.detect.allowedPathReason': 'URL concreta a permitir',
+    'rules.detect.blockedSubdomainReason': 'Subdominio a bloquear',
     'rules.detect.subdomainExistingReason':
       '"{rootDomain}" ya está permitido, así que se bloqueará este subdominio',
     'rules.detect.wildcardExistingReason':
@@ -1693,6 +1722,15 @@ export const productI18nCatalogs = {
     'rules.manager.treeLabel': 'Árbol',
     'rules.manager.searchPlaceholder': 'Buscar entre {count} reglas...',
     'rules.manager.addPlaceholder': 'Añadir dominio, subdominio o ruta...',
+    'rules.manager.addPlaceholderAllow': 'Añadir dominio o URL a permitir...',
+    'rules.manager.addPlaceholderBlock': 'Añadir subdominio o ruta a bloquear...',
+    'rules.manager.intentAriaLabel': 'Acción de la regla',
+    'rules.manager.intentAllow': 'Permitir',
+    'rules.manager.intentBlock': 'Bloquear',
+    'rules.manager.allowWholeDomain': 'Permitir todo {domain}',
+    'rules.manager.alreadyCovered': '"{value}" ya está permitido por "{rootDomain}".',
+    'rules.manager.blockInstead': '¿Querías bloquearlo?',
+    'rules.manager.switchToBlock': 'Cambiar a Bloquear',
     'rules.manager.importTitle': 'Importar varias reglas',
     'rules.manager.willBeAddedAs': 'Se añadirá como:',
     'rules.manager.suggested': '(sugerido)',
@@ -1948,6 +1986,8 @@ export type ProductT = (key: ProductI18nKey, params?: ProductI18nParams) => stri
 
 interface ProductI18nContextValue {
   locale: ProductLocale;
+  localePreference: ProductLocalePreference;
+  setLocalePreference: (preference: ProductLocalePreference) => void;
   t: ProductT;
 }
 
@@ -1955,6 +1995,40 @@ const ProductI18nContext = createContext<ProductI18nContextValue | null>(null);
 
 function isProductLocale(locale: string): locale is ProductLocale {
   return SUPPORTED_PRODUCT_LOCALES.includes(locale as ProductLocale);
+}
+
+export function getStoredProductLocalePreference(): ProductLocalePreference {
+  if (typeof window === 'undefined') {
+    return 'auto';
+  }
+
+  try {
+    const raw = window.localStorage.getItem(PRODUCT_LOCALE_STORAGE_KEY);
+    if (raw && isProductLocale(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return 'auto';
+}
+
+export function setStoredProductLocalePreference(preference: ProductLocalePreference): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    if (preference === 'auto') {
+      window.localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, preference);
+    }
+    window.dispatchEvent(new CustomEvent(PRODUCT_LOCALE_CHANGE_EVENT, { detail: preference }));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function getBrowserLocaleCandidates(): string[] {
@@ -2011,13 +2085,45 @@ interface OpenPathI18nProviderProps {
 }
 
 export function OpenPathI18nProvider({ children, locale }: OpenPathI18nProviderProps) {
-  const resolvedLocale = resolveProductLocale(locale);
+  const [storedPreference, setStoredPreference] = useState<ProductLocalePreference>(() =>
+    getStoredProductLocalePreference()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleLocaleChange = () => {
+      setStoredPreference(getStoredProductLocalePreference());
+    };
+
+    window.addEventListener(PRODUCT_LOCALE_CHANGE_EVENT, handleLocaleChange);
+    window.addEventListener('storage', handleLocaleChange);
+    return () => {
+      window.removeEventListener(PRODUCT_LOCALE_CHANGE_EVENT, handleLocaleChange);
+      window.removeEventListener('storage', handleLocaleChange);
+    };
+  }, []);
+
+  const hasExplicitLocale = locale !== undefined && locale !== null;
+  const resolvedLocale = hasExplicitLocale
+    ? resolveProductLocale(locale)
+    : storedPreference === 'auto'
+      ? resolveProductLocale()
+      : storedPreference;
+
+  const setLocalePreference = useCallback((preference: ProductLocalePreference) => {
+    setStoredPreference(preference);
+    setStoredProductLocalePreference(preference);
+  }, []);
+
   const value = useMemo<ProductI18nContextValue>(
     () => ({
       locale: resolvedLocale,
+      localePreference: storedPreference,
+      setLocalePreference,
       t: (key, params) => translateProductText(resolvedLocale, key, params),
     }),
-    [resolvedLocale]
+    [resolvedLocale, storedPreference, setLocalePreference]
   );
 
   return <ProductI18nContext.Provider value={value}>{children}</ProductI18nContext.Provider>;
@@ -2029,9 +2135,12 @@ export function useOpenPathI18n(): ProductI18nContextValue {
     return value;
   }
 
-  const locale = resolveProductLocale();
+  const storedPreference = getStoredProductLocalePreference();
+  const locale = storedPreference === 'auto' ? resolveProductLocale() : storedPreference;
   return {
     locale,
+    localePreference: storedPreference,
+    setLocalePreference: setStoredProductLocalePreference,
     t: (key, params) => translateProductText(locale, key, params),
   };
 }

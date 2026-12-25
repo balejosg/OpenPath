@@ -32,9 +32,10 @@ export function useManagedRulesActions({
   const { locale } = useOpenPathI18n();
 
   const addRule = useCallback(
-    async (value: string): Promise<boolean> => {
+    async (value: string, ruleType?: RuleType): Promise<boolean> => {
       return addRuleWithDetection(value, {
         groupId,
+        ruleType,
         onToast,
         fetchRules: refetchRules,
         fetchCounts: refetchCounts,

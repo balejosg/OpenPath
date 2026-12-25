@@ -104,6 +104,28 @@ describe('rules-actions', () => {
     expect(fetchCounts).toHaveBeenCalledTimes(1);
   });
 
+  it('uses explicit ruleType without re-running legacy auto-detection', async () => {
+    mockCreateRule.mockResolvedValue({ id: 'r2' });
+
+    await expect(
+      addRuleWithDetection('https://es.wikipedia.org/wiki/Fotosintesis', {
+        ...params,
+        ruleType: 'allowed_path',
+      })
+    ).resolves.toBe(true);
+
+    expect(mockListRules).not.toHaveBeenCalled();
+    expect(mockCreateRule).toHaveBeenCalledWith({
+      groupId: 'g1',
+      type: 'allowed_path',
+      value: 'es.wikipedia.org/wiki/fotosintesis',
+    });
+    expect(onToast).toHaveBeenCalledWith(
+      '"es.wikipedia.org/wiki/fotosintesis" added as Allowed path',
+      'success'
+    );
+  });
+
   it('bulkCreateRulesAction: toasts success and refetches', async () => {
     mockBulkCreateRules.mockResolvedValue({ count: 2 });
 

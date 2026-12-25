@@ -44,7 +44,7 @@ export interface ManagedRulesSelection {
 }
 
 export interface ManagedRulesActions {
-  addRule: (value: string) => Promise<boolean>;
+  addRule: (value: string, ruleType?: RuleType) => Promise<boolean>;
   deleteRule: (rule: Rule) => Promise<void>;
   bulkDeleteRules: () => Promise<void>;
   bulkCreateRules: (

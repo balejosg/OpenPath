@@ -194,7 +194,68 @@ describe('RulesManager View', () => {
     fireEvent.click(addButton);
 
     await waitFor(() => {
-      expect(mockAddRule).toHaveBeenCalledWith('localhost');
+      expect(mockAddRule).toHaveBeenCalledWith('localhost', 'whitelist');
+    });
+  });
+
+  it('allows a pasted URL as allowed_path instead of silently blocking it', async () => {
+    mockAddRule.mockClear();
+    render(<RulesManager {...defaultProps} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/add domain/i), {
+      target: { value: 'https://es.wikipedia.org/wiki/Fotosintesis' },
+    });
+
+    expect(screen.getByText('Allowed path')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Allow all of es.wikipedia.org' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /add/i }));
+
+    await waitFor(() => {
+      expect(mockAddRule).toHaveBeenCalledWith(
+        'https://es.wikipedia.org/wiki/Fotosintesis',
+        'allowed_path'
+      );
+    });
+  });
+
+  it('adds the extracted host as whitelist when clicking Allow all of domain', async () => {
+    mockAddRule.mockClear();
+    render(<RulesManager {...defaultProps} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/add domain/i), {
+      target: { value: 'https://es.wikipedia.org/wiki/Fotosintesis' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Allow all of es.wikipedia.org' }));
+
+    await waitFor(() => {
+      expect(mockAddRule).toHaveBeenCalledWith('es.wikipedia.org', 'whitelist');
+    });
+  });
+
+  it('warns when a subdomain is already covered in allow mode and supports switching to block', async () => {
+    mockAddRule.mockClear();
+    render(<RulesManager {...defaultProps} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/add domain/i), {
+      target: { value: 'classroom.google.com' },
+    });
+
+    expect(
+      screen.getByText('"classroom.google.com" is already allowed by "google.com".')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Block it instead?' }));
+    expect(screen.getByText('Blocked subdomain')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add/i })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /add/i }));
+    await waitFor(() => {
+      expect(mockAddRule).toHaveBeenCalledWith('classroom.google.com', 'blocked_subdomain');
     });
   });
 });

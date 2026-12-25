@@ -390,7 +390,7 @@ describe('TeacherDashboard', () => {
     expect(screen.getAllByText('Examen - Lab B').length).toBeGreaterThan(0);
   });
 
-  it('resets the selected week when pressing Today', async () => {
+  it('resets the selected week when pressing Today and keeps Today schedule intact across weeks', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
       expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
@@ -404,11 +404,39 @@ describe('TeacherDashboard', () => {
         screen.queryByRole('button', { name: 'View details Examen - Lab B 12:00-13:00' })
       ).not.toBeInTheDocument();
     });
+    expect(screen.getByText('Current class')).toBeInTheDocument();
+    expect(screen.queryByText('No more classes scheduled today.')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(
       await screen.findByRole('button', { name: 'View details Examen - Lab B 12:00-13:00' })
     ).toBeInTheDocument();
+  });
+
+  it('navigates directly to the classroom from Today focus and from the schedule detail modal', async () => {
+    const onNavigateToClassroom = vi.fn();
+    await renderTeacherDashboardReady({ onNavigateToClassroom });
+    await waitFor(() => {
+      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+    });
+
+    const todayGoToClassroom = await screen.findByRole('button', { name: 'Go to classroom' });
+    fireEvent.click(todayGoToClassroom);
+
+    expect(onNavigateToClassroom).toHaveBeenCalledWith({ id: 'classroom-1', name: 'Lab A' });
+    expect(screen.queryByRole('dialog', { name: 'Schedule details' })).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View details Investigacion - Lab A 09:00-10:00' })
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Schedule details' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Go to classroom' }));
+
+    expect(onNavigateToClassroom).toHaveBeenCalledTimes(2);
+    expect(onNavigateToClassroom).toHaveBeenLastCalledWith({ id: 'classroom-1', name: 'Lab A' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Schedule details' })).not.toBeInTheDocument();
+    });
   });
 
   it('shows prior-week entries when pressing previous week', async () => {

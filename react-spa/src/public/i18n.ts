@@ -1,13 +1,18 @@
 export {
   OpenPathI18nProvider,
+  PRODUCT_LOCALE_CHANGE_EVENT,
+  PRODUCT_LOCALE_STORAGE_KEY,
   SUPPORTED_PRODUCT_LOCALES,
+  getStoredProductLocalePreference,
   productI18nCatalogs,
   resolveProductLocale,
+  setStoredProductLocalePreference,
   translateProductText,
   useOpenPathI18n,
   useT,
   type ProductI18nKey,
   type ProductI18nParams,
   type ProductLocale,
+  type ProductLocalePreference,
   type ProductT,
 } from '../i18n/product-i18n';

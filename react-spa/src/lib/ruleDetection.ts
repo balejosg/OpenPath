@@ -27,11 +27,22 @@ import {
 
 export { getRuleTypeBadge, getRuleTypeLabel } from './rules';
 
+export type RuleIntent = 'allow' | 'block';
+
 export interface DetectionResult {
   type: RuleType;
   cleanedValue: string;
   confidence: 'high' | 'medium';
   reason: string;
+}
+
+export interface RuleIntentDetectionResult extends DetectionResult {
+  /** Set when in 'allow' mode and input is a subdomain already covered by a whitelisted root domain. */
+  alreadyCoveredByRoot?: string;
+  /** Set when in 'allow' mode and input is a URL with a path whose host can be allowed as a whole domain. */
+  extractedHost?: string;
+  /** Suggested opposite intent when the input pattern matches the other mode (e.g., wildcard in allow mode). */
+  suggestedIntent?: RuleIntent;
 }
 
 export interface ValidationResult {
@@ -147,6 +158,98 @@ export function detectRuleType(
     cleanedValue: domainCleaned,
     confidence: 'high',
     reason: translateProductText(locale, 'rules.detect.whitelistReason'),
+  };
+}
+
+/**
+ * Resolve a user's input under an explicit Allow/Block intent so pasting a URL
+ * or typing a subdomain in Allow mode never silently turns into a block rule.
+ */
+export function detectRuleTypeForIntent(
+  value: string,
+  intent: RuleIntent,
+  existingWhitelistDomains: string[] = [],
+  locale: ProductLocale = 'en'
+): RuleIntentDetectionResult {
+  const cleanedWithPath = cleanRuleValue(value, true);
+
+  if (intent === 'allow') {
+    if (cleanedWithPath.startsWith('file:')) {
+      return {
+        type: 'whitelist',
+        cleanedValue: cleanRuleValue(value, false),
+        confidence: 'high',
+        reason: translateProductText(locale, 'rules.detect.whitelistReason'),
+      };
+    }
+
+    const slashIndex = cleanedWithPath.indexOf('/');
+    const hasNonEmptyPath = slashIndex !== -1 && cleanedWithPath.slice(slashIndex + 1).length > 0;
+    if (hasNonEmptyPath) {
+      const hostPart = cleanedWithPath.slice(0, slashIndex);
+      const extractedHost = validateRuleValueShared(hostPart, 'whitelist').valid
+        ? hostPart
+        : undefined;
+      return {
+        type: 'allowed_path',
+        cleanedValue: cleanedWithPath,
+        confidence: 'high',
+        reason: translateProductText(locale, 'rules.detect.allowedPathReason'),
+        extractedHost,
+      };
+    }
+
+    const domainCleaned = cleanRuleValue(value, false);
+    if (domainCleaned.startsWith('*.')) {
+      return {
+        type: 'whitelist',
+        cleanedValue: domainCleaned,
+        confidence: 'medium',
+        reason: translateProductText(locale, 'rules.detect.wildcardReason'),
+        suggestedIntent: 'block',
+      };
+    }
+
+    const rootDomain = extractRootDomain(domainCleaned);
+    const normalizedExisting = existingWhitelistDomains.map((d) => d.toLowerCase());
+    if (normalizedExisting.includes(rootDomain) && domainCleaned !== rootDomain) {
+      return {
+        type: 'whitelist',
+        cleanedValue: domainCleaned,
+        confidence: 'high',
+        reason: translateProductText(locale, 'rules.manager.alreadyCovered', {
+          value: domainCleaned,
+          rootDomain,
+        }),
+        alreadyCoveredByRoot: rootDomain,
+        suggestedIntent: 'block',
+      };
+    }
+
+    return {
+      type: 'whitelist',
+      cleanedValue: domainCleaned,
+      confidence: 'high',
+      reason: translateProductText(locale, 'rules.detect.whitelistReason'),
+    };
+  }
+
+  // Block intent
+  if (cleanedWithPath.includes('/') && !cleanedWithPath.startsWith('file:')) {
+    return {
+      type: 'blocked_path',
+      cleanedValue: cleanedWithPath,
+      confidence: 'high',
+      reason: translateProductText(locale, 'rules.detect.pathReason'),
+    };
+  }
+
+  const domainCleaned = cleanRuleValue(value, false);
+  return {
+    type: 'blocked_subdomain',
+    cleanedValue: domainCleaned,
+    confidence: 'high',
+    reason: translateProductText(locale, 'rules.detect.blockedSubdomainReason'),
   };
 }
 

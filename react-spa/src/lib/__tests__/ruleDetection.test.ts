@@ -3,6 +3,7 @@ import {
   cleanRuleValue,
   extractRootDomain,
   detectRuleType,
+  detectRuleTypeForIntent,
   getRuleTypeLabel,
   getRuleTypeBadge,
   categorizeRule,
@@ -180,6 +181,55 @@ describe('ruleDetection', () => {
       it('handles mixed case in existing whitelist', () => {
         const result = detectRuleType('ads.google.com', ['GOOGLE.COM']);
         expect(result.type).toBe('blocked_subdomain');
+      });
+    });
+  });
+
+  describe('detectRuleTypeForIntent', () => {
+    it('treats a pasted URL with path as allowed_path with extractedHost in allow mode', () => {
+      const result = detectRuleTypeForIntent(
+        'https://es.wikipedia.org/wiki/Fotosintesis',
+        'allow',
+        [],
+        'es'
+      );
+      expect(result.type).toBe('allowed_path');
+      expect(result.cleanedValue).toBe('es.wikipedia.org/wiki/fotosintesis');
+      expect(result.extractedHost).toBe('es.wikipedia.org');
+    });
+
+    it('treats a pasted URL with only a trailing slash as whitelist in allow mode', () => {
+      const result = detectRuleTypeForIntent('https://es.wikipedia.org/', 'allow', []);
+      expect(result.type).toBe('whitelist');
+      expect(result.cleanedValue).toBe('es.wikipedia.org');
+      expect(result.extractedHost).toBeUndefined();
+    });
+
+    it('flags subdomains already covered by a whitelisted root instead of inverting to block', () => {
+      const result = detectRuleTypeForIntent('classroom.google.com', 'allow', ['google.com'], 'en');
+      expect(result.type).toBe('whitelist');
+      expect(result.alreadyCoveredByRoot).toBe('google.com');
+      expect(result.suggestedIntent).toBe('block');
+    });
+
+    it('suggests switching to block when a wildcard is entered in allow mode', () => {
+      const result = detectRuleTypeForIntent('*.ads.example.com', 'allow', []);
+      expect(result.type).toBe('whitelist');
+      expect(result.suggestedIntent).toBe('block');
+    });
+
+    it('maps paths and subdomains to block rule types in block mode', () => {
+      expect(detectRuleTypeForIntent('https://facebook.com/gaming', 'block', [])).toMatchObject({
+        type: 'blocked_path',
+        cleanedValue: 'facebook.com/gaming',
+      });
+      expect(detectRuleTypeForIntent('ads.google.com', 'block', ['google.com'])).toMatchObject({
+        type: 'blocked_subdomain',
+        cleanedValue: 'ads.google.com',
+      });
+      expect(detectRuleTypeForIntent('*.ads.example.com', 'block', [])).toMatchObject({
+        type: 'blocked_subdomain',
+        cleanedValue: '*.ads.example.com',
       });
     });
   });

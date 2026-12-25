@@ -37,6 +37,7 @@ describe('GroupsGrid', () => {
     fireEvent.click(screen.getByRole('button', { name: /view/i }));
     fireEvent.click(screen.getByRole('button', { name: /clone/i }));
 
+    expect(onNavigateToRules).toHaveBeenCalledTimes(1);
     expect(onNavigateToRules).toHaveBeenCalledWith({
       id: 'library-1',
       name: 'Biblioteca',
@@ -45,7 +46,7 @@ describe('GroupsGrid', () => {
     expect(onOpenCloneModal).toHaveBeenCalledWith('library-1');
   });
 
-  it('navigates directly to domains from a my-group card', () => {
+  it('navigates to domains when clicking the card or action and renders no dead overflow button', () => {
     const onNavigateToRules = vi.fn();
 
     render(
@@ -75,7 +76,13 @@ describe('GroupsGrid', () => {
       />
     );
 
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText('Active')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('grupo-1'));
+    expect(onNavigateToRules).toHaveBeenNthCalledWith(1, { id: 'group-1', name: 'grupo-1' });
+
     fireEvent.click(screen.getByRole('button', { name: /manage domains/i }));
-    expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'group-1', name: 'grupo-1' });
+    expect(onNavigateToRules).toHaveBeenNthCalledWith(2, { id: 'group-1', name: 'grupo-1' });
   });
 });

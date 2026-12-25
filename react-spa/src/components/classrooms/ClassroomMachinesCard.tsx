@@ -314,7 +314,7 @@ export default function ClassroomMachinesCard({
                       {mutating ? t('common.loadingEllipsis') : t('classrooms.machines.exempt')}
                     </button>
                   ) : (
-                    <div className="machine-exempt-controls">
+                    <div className="machine-exempt-controls flex flex-wrap items-center gap-2">
                       <label className="sr-only" htmlFor={`grp-${machine.id}`}>
                         {t('classrooms.machines.applyGroup')}
                       </label>
@@ -332,10 +332,12 @@ export default function ClassroomMachinesCard({
                         includeNoneOption
                         noneLabel={t('classrooms.machines.groupSelect.unrestricted')}
                         inactiveBehavior="hide"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:opacity-50"
                       />
                       <button
                         type="button"
                         disabled={mutating || loadingExemptions}
+                        className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
                         onClick={() =>
                           void onCreateExemption(
                             machine.id,

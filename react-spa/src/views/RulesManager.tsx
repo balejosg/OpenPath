@@ -88,6 +88,7 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
         readOnly={readOnly}
         search={collection.search}
         countsAll={collection.counts.all}
+        ruleIntent={viewModel.ruleIntent}
         newValue={viewModel.newValue}
         adding={viewModel.adding}
         loading={collection.loading}
@@ -96,9 +97,13 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
         rulesCount={collection.rules.length}
         detectedType={viewModel.detectedType}
         onSearchChange={collection.setSearch}
+        onRuleIntentChange={viewModel.handleRuleIntentChange}
         onInputChange={viewModel.handleInputChange}
         onAddRule={() => {
           void viewModel.handleAddRule(readOnly);
+        }}
+        onAddWholeDomain={() => {
+          void viewModel.handleAddWholeDomain(readOnly);
         }}
         onAddKeyDown={(event) => {
           if (event.key === 'Enter' && !viewModel.adding && viewModel.newValue.trim()) {

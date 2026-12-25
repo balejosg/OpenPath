@@ -1,13 +1,4 @@
-import {
-  AlertCircle,
-  ArrowRight,
-  Copy,
-  Folder,
-  Loader2,
-  MoreHorizontal,
-  ShieldCheck,
-} from 'lucide-react';
-import { getEsActiveInactiveLabel } from '../../lib/status';
+import { AlertCircle, ArrowRight, Copy, Folder, Loader2, ShieldCheck } from 'lucide-react';
 import type { GroupCardViewModel, GroupsActiveView } from '../../hooks/useGroupsViewModel';
 import { useT } from '../../i18n/product-i18n';
 
@@ -81,117 +72,134 @@ export function GroupsGrid({
           ) : null}
         </div>
       ) : (
-        groups.map((group) => (
-          <div
-            key={group.id}
-            className="bg-white border border-slate-200 rounded-lg p-5 hover:border-blue-300 transition-all group relative shadow-sm hover:shadow-md"
-          >
-            <div className="absolute top-4 right-4 opacity-100">
-              <button className="text-slate-400 hover:text-slate-600 p-1 hover:bg-slate-100 rounded">
-                <MoreHorizontal size={18} />
-              </button>
-            </div>
+        groups.map((group) => {
+          const openRules = () => {
+            if (activeView === 'library') {
+              onNavigateToRules({
+                id: group.id,
+                name: group.displayName,
+                readOnly: true,
+              });
+              return;
+            }
+            onNavigateToRules({ id: group.id, name: group.name });
+          };
 
-            <div className="flex items-start gap-4 mb-4">
-              <div
-                className={`p-3 rounded-lg ${group.status === 'Active' ? 'bg-blue-50 text-blue-600' : 'bg-slate-100 text-slate-500'}`}
-              >
-                <Folder size={20} />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-900 text-sm">
-                  {activeView === 'library' ? group.displayName : group.name}
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 line-clamp-1">
-                  {activeView === 'library' ? group.name : group.description}
-                </p>
-                {activeView === 'all' && !group.isOwn && (
-                  <p className="text-xs text-slate-400 mt-1 truncate">
-                    {group.ownerName ?? t('groups.grid.ownerUnassigned')}
+          return (
+            <div
+              key={group.id}
+              onClick={openRules}
+              className="bg-white border border-slate-200 rounded-lg p-5 hover:border-blue-300 transition-all group relative shadow-sm hover:shadow-md cursor-pointer"
+            >
+              <div className="flex items-start gap-4 mb-4">
+                <div
+                  className={`p-3 rounded-lg ${group.status === 'Active' ? 'bg-blue-50 text-blue-600' : 'bg-slate-100 text-slate-500'}`}
+                >
+                  <Folder size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-slate-900 text-sm truncate">
+                    {activeView === 'library' ? group.displayName : group.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+                    {activeView === 'library' ? group.name : group.description}
                   </p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex justify-between items-center text-sm py-2 border-t border-slate-100 border-b">
-                <span className="text-slate-500 flex items-center gap-2 text-xs">
-                  <ShieldCheck size={14} /> {t('groups.grid.allowedDomains')}
-                </span>
-                <span className="font-medium text-slate-900">{group.domainCount}</span>
-              </div>
-
-              <div className="flex justify-between items-center pt-1">
-                <div className="flex items-center gap-2">
-                  {activeView === 'all' && group.isOwn && (
-                    <span className="text-xs px-2 py-0.5 rounded-full border font-medium border-blue-200 bg-blue-50 text-blue-700">
-                      {t('groups.grid.yours')}
-                    </span>
+                  {activeView === 'all' && !group.isOwn && (
+                    <p className="text-xs text-slate-400 mt-1 truncate">
+                      {group.ownerName ?? t('groups.grid.ownerUnassigned')}
+                    </p>
                   )}
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full border font-medium ${group.status === 'Active' ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
-                  >
-                    {getEsActiveInactiveLabel(group.status)}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex justify-between items-center text-sm py-2 border-t border-slate-100 border-b">
+                  <span className="text-slate-500 flex items-center gap-2 text-xs">
+                    <ShieldCheck size={14} /> {t('groups.grid.allowedDomains')}
                   </span>
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full border font-medium ${group.visibility === 'instance_public' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-slate-200 bg-slate-100 text-slate-600'}`}
-                    title={
-                      group.visibility === 'instance_public'
-                        ? t('groups.grid.visibilityPublicTitle')
-                        : t('groups.grid.visibilityPrivateTitle')
-                    }
-                  >
-                    {group.visibility === 'instance_public'
-                      ? t('groups.grid.visibilityPublic')
-                      : t('groups.grid.visibilityPrivate')}
-                  </span>
+                  <span className="font-medium text-slate-900">{group.domainCount}</span>
                 </div>
 
-                {activeView === 'library' ? (
+                <div className="flex justify-between items-center pt-1">
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() =>
-                        onNavigateToRules({
-                          id: group.id,
-                          name: group.displayName,
-                          readOnly: true,
-                        })
-                      }
-                      className="text-xs text-slate-700 hover:text-slate-900 flex items-center gap-1 font-medium"
-                      title={t('groups.grid.viewRulesTitle')}
+                    {activeView === 'all' && group.isOwn && (
+                      <span className="text-xs px-2 py-0.5 rounded-full border font-medium border-blue-200 bg-blue-50 text-blue-700">
+                        {t('groups.grid.yours')}
+                      </span>
+                    )}
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full border font-medium ${group.status === 'Active' ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
                     >
-                      <ArrowRight size={12} /> {t('common.view')}
-                    </button>
-                    <button
-                      onClick={() => onOpenCloneModal(group.id)}
-                      disabled={group.status !== 'Active'}
-                      className={`text-xs flex items-center gap-1 font-medium ${
-                        group.status === 'Active'
-                          ? 'text-blue-600 hover:text-blue-800'
-                          : 'text-slate-400 cursor-not-allowed'
-                      }`}
+                      {group.status === 'Active'
+                        ? t('common.status.active')
+                        : t('common.status.inactive')}
+                    </span>
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full border font-medium ${group.visibility === 'instance_public' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-slate-200 bg-slate-100 text-slate-600'}`}
                       title={
-                        group.status === 'Active'
-                          ? t('groups.grid.cloneTitle')
-                          : t('groups.grid.cloneInactiveTitle')
+                        group.visibility === 'instance_public'
+                          ? t('groups.grid.visibilityPublicTitle')
+                          : t('groups.grid.visibilityPrivateTitle')
                       }
                     >
-                      <Copy size={12} /> {t('common.clone')}
-                    </button>
+                      {group.visibility === 'instance_public'
+                        ? t('groups.grid.visibilityPublic')
+                        : t('groups.grid.visibilityPrivate')}
+                    </span>
                   </div>
-                ) : (
-                  <button
-                    onClick={() => onNavigateToRules({ id: group.id, name: group.name })}
-                    className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-medium transition-opacity"
-                    title={t('groups.grid.manageDomains')}
-                  >
-                    {t('groups.grid.manageDomains')} <ArrowRight size={12} />
-                  </button>
-                )}
+
+                  {activeView === 'library' ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openRules();
+                        }}
+                        className="text-xs text-slate-700 hover:text-slate-900 flex items-center gap-1 font-medium"
+                        title={t('groups.grid.viewRulesTitle')}
+                      >
+                        <ArrowRight size={12} /> {t('common.view')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenCloneModal(group.id);
+                        }}
+                        disabled={group.status !== 'Active'}
+                        className={`text-xs flex items-center gap-1 font-medium ${
+                          group.status === 'Active'
+                            ? 'text-blue-600 hover:text-blue-800'
+                            : 'text-slate-400 cursor-not-allowed'
+                        }`}
+                        title={
+                          group.status === 'Active'
+                            ? t('groups.grid.cloneTitle')
+                            : t('groups.grid.cloneInactiveTitle')
+                        }
+                      >
+                        <Copy size={12} /> {t('common.clone')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openRules();
+                      }}
+                      className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-medium transition-opacity"
+                      title={t('groups.grid.manageDomains')}
+                    >
+                      {t('groups.grid.manageDomains')} <ArrowRight size={12} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { cleanRuleValueForType } from '@openpath/shared/rules-validation';
 import { trpc } from './trpc';
 import { detectRuleType } from './ruleDetection';
 import { isDuplicateError } from './error-utils';
@@ -9,6 +10,7 @@ export type ToastFn = (message: string, type: 'success' | 'error', undoAction?: 
 
 export interface AddRuleWithDetectionParams {
   groupId: string;
+  ruleType?: RuleType;
   onToast: ToastFn;
   fetchRules: () => Promise<void>;
   fetchCounts: () => Promise<void>;
@@ -72,29 +74,39 @@ export async function addRuleWithDetection(
   const trimmed = value.trim();
   if (!trimmed) return false;
 
-  // Get existing whitelist for detection
-  const existingWhitelist = await trpc.groups.listRules.query({
-    groupId: params.groupId,
-    type: 'whitelist',
-  });
-  const whitelistDomains = existingWhitelist.map((r) => r.value);
+  let targetType: RuleType;
+  let cleanedValue: string;
 
-  // Detect type
-  const detected = detectRuleType(trimmed, whitelistDomains, params.locale);
+  if (params.ruleType) {
+    targetType = params.ruleType;
+    cleanedValue = cleanRuleValueForType(trimmed, targetType);
+  } else {
+    // Get existing whitelist for detection
+    const existingWhitelist = await trpc.groups.listRules.query({
+      groupId: params.groupId,
+      type: 'whitelist',
+    });
+    const whitelistDomains = existingWhitelist.map((r) => r.value);
+
+    // Detect type
+    const detected = detectRuleType(trimmed, whitelistDomains, params.locale);
+    targetType = detected.type;
+    cleanedValue = detected.cleanedValue;
+  }
 
   try {
     const result = await trpc.groups.createRule.mutate({
       groupId: params.groupId,
-      type: detected.type,
-      value: detected.cleanedValue,
+      type: targetType,
+      value: cleanedValue,
     });
 
     const created = readCreatedFlag(result);
     if (created === false) {
       params.onToast(
         params.t('rulesActions.alreadyExists', {
-          value: detected.cleanedValue,
-          badge: getRuleTypeBadge(detected.type, params.locale),
+          value: cleanedValue,
+          badge: getRuleTypeBadge(targetType, params.locale),
         }),
         'error'
       );
@@ -103,8 +115,8 @@ export async function addRuleWithDetection(
 
     params.onToast(
       params.t('rulesActions.added', {
-        value: detected.cleanedValue,
-        badge: getRuleTypeBadge(detected.type, params.locale),
+        value: cleanedValue,
+        badge: getRuleTypeBadge(targetType, params.locale),
       }),
       'success'
     );
@@ -117,8 +129,8 @@ export async function addRuleWithDetection(
     if (isDuplicateError(err)) {
       params.onToast(
         params.t('rulesActions.alreadyExists', {
-          value: detected.cleanedValue,
-          badge: getRuleTypeBadge(detected.type, params.locale),
+          value: cleanedValue,
+          badge: getRuleTypeBadge(targetType, params.locale),
         }),
         'error'
       );
