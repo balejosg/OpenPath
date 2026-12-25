@@ -2364,3 +2364,321 @@ void test('background runtime suppresses get-local-hosts when native host is tam
     harness.restoreGlobals();
   }
 });
+
+void test('background runtime catches up after stale signed-policy race and reconciles open self-host tab', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const signEnvelope = async (
+    seq: number,
+    policyVersion: string,
+    loopbackDecision: 'allowed' | 'blocked'
+  ): Promise<Record<string, unknown>> => {
+    const nowMs = Date.now();
+    const payload = {
+      schemaVersion: 1,
+      seq,
+      issuedAt: new Date(nowMs - 5_000).toISOString(),
+      expiresAt: new Date(nowMs + 600_000).toISOString(),
+      policyVersion,
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision,
+      localContentDecision: 'blocked' as const,
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    };
+    const payloadB64Url = b64u(new TextEncoder().encode(JSON.stringify(payload)));
+    const sig = new Uint8Array(
+      await globalThis.crypto.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        keyPair.privateKey,
+        new TextEncoder().encode(payloadB64Url)
+      )
+    );
+    return {
+      schemaVersion: 1,
+      alg: 'ES256',
+      keyId,
+      payloadB64Url,
+      signatureB64Url: b64u(sig),
+    };
+  };
+
+  const envAllow = await signEnvelope(1, 'signed-v1', 'allowed');
+  const envBlock = await signEnvelope(2, 'signed-v2', 'blocked');
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'allowed',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+
+  let policyVersion = 'signed-v1';
+  let currentEnvelope: Record<string, unknown> = envAllow;
+  const openTabs = [{ id: 12, url: 'http://192.168.1.35:18080/s4c-allow' }];
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    openTabs,
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy', 'local-hosts'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        return { success: true, action: 'get-signed-policy', envelope: currentEnvelope };
+      }
+      if (message.action === 'get-policy-version') {
+        return { success: true, version: policyVersion };
+      }
+      if (message.action === 'get-local-hosts') {
+        return {
+          success: true,
+          action: 'get-local-hosts',
+          ips: ['192.168.1.35'],
+          hostnames: ['op-w11-pro', 'op-w11-pro.local'],
+        };
+      }
+      if (message.action === 'check') {
+        return {
+          success: true,
+          results: ((message.domains as string[] | undefined) ?? []).map((domain) => ({
+            domain,
+            in_whitelist: true,
+            policy_active: true,
+            policy_decision: 'allowed',
+            policy_reason: 'allowlist',
+            policy_version: policyVersion,
+          })),
+        };
+      }
+      return undefined;
+    },
+  });
+
+  const intervalCallbacks: { ms: number; fn: () => void }[] = [];
+  try {
+    globalThis.setInterval = ((fn: () => void, ms: number) => {
+      intervalCallbacks.push({ ms, fn });
+      return 1 as unknown as ReturnType<typeof setInterval>;
+    }) as typeof setInterval;
+    const runtime = createBackgroundRuntime(harness.browser, {
+      signedPolicyCatchupDelayMs: 40,
+    });
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.equal(harness.tabUpdates.length, 0);
+
+    // Simulate the S4c race: whitelist.txt advances to signed-v2 while signed-policy.json is still seq=1 (allowed).
+    policyVersion = 'signed-v2';
+    const reconcileTick = intervalCallbacks.find((entry) => entry.ms === 5_000);
+    assert.ok(reconcileTick, 'expected 5s tab reconciliation interval');
+    reconcileTick.fn();
+    await waitForAsyncRuntime();
+    assert.equal(harness.tabUpdates.length, 0);
+
+    // Now signed-policy.json finishes updating to seq=2 (blocked). The catch-up refresh must apply it
+    // and reconcile the already-open self-host tab automatically.
+    currentEnvelope = envBlock;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 120);
+    });
+    await waitForAsyncRuntime();
+
+    const redirected = harness.tabUpdates.filter((update) => update.tabId === 12);
+    assert.equal(redirected.length, 1);
+    assert.match(redirected[0]?.update.url ?? '', /LOOPBACK_NOT_ALLOWED%3A192\.168\.1\.35/);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime reconciles already-open tab when selfHostsController discovers a new local IP', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const nowMs = Date.now();
+  const payload = {
+    schemaVersion: 1,
+    seq: 1,
+    issuedAt: new Date(nowMs - 5_000).toISOString(),
+    expiresAt: new Date(nowMs + 600_000).toISOString(),
+    policyVersion: 'signed-v1',
+    policyActive: true,
+    disabled: false,
+    failOpen: false,
+    captivePortalActive: false,
+    embeddedOnlyGuardDisabled: false,
+    blockedPaths: [],
+    allowedPaths: [],
+    blockedSubdomains: [],
+    loopbackDecision: 'blocked' as const,
+    localContentDecision: 'blocked' as const,
+    embeddedOnlyDomains: [],
+    captivePortalDomains: [],
+  };
+  const payloadB64Url = b64u(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      keyPair.privateKey,
+      new TextEncoder().encode(payloadB64Url)
+    )
+  );
+  const envelope = {
+    schemaVersion: 1,
+    alg: 'ES256',
+    keyId,
+    payloadB64Url,
+    signatureB64Url: b64u(sig),
+  };
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+
+  let localIps = ['192.168.1.35'];
+  const onlineListeners: (() => void)[] = [];
+  const origAddEventListener = globalThis.addEventListener;
+  globalThis.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject) => {
+    if (type === 'online' && typeof listener === 'function') {
+      onlineListeners.push(listener as () => void);
+    }
+  }) as typeof globalThis.addEventListener;
+
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    openTabs: [{ id: 15, url: 'http://192.168.56.20:18080/' }],
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy', 'local-hosts'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        return { success: true, action: 'get-signed-policy', envelope };
+      }
+      if (message.action === 'get-policy-version') {
+        return { success: true, version: 'signed-v1' };
+      }
+      if (message.action === 'get-local-hosts') {
+        return {
+          success: true,
+          action: 'get-local-hosts',
+          ips: localIps,
+          hostnames: ['op-w11-pro', 'op-w11-pro.local'],
+        };
+      }
+      if (message.action === 'check') {
+        return {
+          success: true,
+          results: ((message.domains as string[] | undefined) ?? []).map((domain) => ({
+            domain,
+            in_whitelist: true,
+            policy_active: true,
+            policy_decision: 'allowed',
+            policy_reason: 'allowlist',
+            policy_version: 'signed-v1',
+          })),
+        };
+      }
+      return undefined;
+    },
+  });
+
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.equal(harness.tabUpdates.length, 0);
+
+    // A network event discovers the new local IP while the tab is already open.
+    localIps = ['192.168.1.35', '192.168.56.20'];
+    for (const listener of onlineListeners) {
+      listener();
+    }
+    await waitForAsyncRuntime();
+
+    const redirected = harness.tabUpdates.filter((update) => update.tabId === 15);
+    assert.equal(redirected.length, 1);
+    assert.match(redirected[0]?.update.url ?? '', /LOOPBACK_NOT_ALLOWED%3A192\.168\.56\.20/);
+  } finally {
+    globalThis.addEventListener = origAddEventListener;
+    harness.restoreGlobals();
+  }
+});

@@ -506,6 +506,31 @@ export function createBackgroundLoopbackPolicyController(
 export interface BackgroundSelfHostsControllerOptions {
   getLocalHosts: () => Promise<{ ips: string[]; hostnames: string[] } | null>;
   intervalMs?: number;
+  onSelfHostsChanged?: (snapshot: SelfHostSnapshot) => void;
+}
+
+export function areSelfHostSnapshotsEqual(
+  left: SelfHostSnapshot,
+  right: SelfHostSnapshot
+): boolean {
+  const leftIps = new Set(left.ips);
+  const rightIps = new Set(right.ips);
+  const leftHosts = new Set(left.hostnames);
+  const rightHosts = new Set(right.hostnames);
+  if (leftIps.size !== rightIps.size || leftHosts.size !== rightHosts.size) {
+    return false;
+  }
+  for (const ip of leftIps) {
+    if (!rightIps.has(ip)) {
+      return false;
+    }
+  }
+  for (const hostname of leftHosts) {
+    if (!rightHosts.has(hostname)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export interface BackgroundSelfHostsController {
@@ -532,7 +557,12 @@ export function createBackgroundSelfHostsController(
       if (!response) {
         return false;
       }
-      snapshot = createSelfHostSnapshot(response);
+      const previous = snapshot;
+      const next = createSelfHostSnapshot(response);
+      snapshot = next;
+      if (previous !== null && !areSelfHostSnapshotsEqual(previous, next)) {
+        options.onSelfHostsChanged?.(next);
+      }
       return true;
     } catch (error) {
       logger.info('[Monitor] Failed to refresh self hosts', {

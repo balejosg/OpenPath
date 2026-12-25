@@ -545,3 +545,45 @@ void test('selfHostsController preserves last valid snapshot across null and err
   assert.equal(await controller.refresh(), false);
   assert.equal(isLoopbackOrSelfHostname('aula-pc09', controller.getSelfHosts()), true);
 });
+
+void test('selfHostsController notifies onSelfHostsChanged only when snapshot changes after initial load', async () => {
+  let payload: { ips: string[]; hostnames: string[] } = {
+    ips: ['192.168.1.35'],
+    hostnames: ['op-w11-pro', 'op-w11-pro.local'],
+  };
+  let changes = 0;
+  const controller = createBackgroundSelfHostsController({
+    getLocalHosts: () => Promise.resolve(payload),
+    onSelfHostsChanged: () => {
+      changes += 1;
+    },
+  });
+
+  // Initial load establishes baseline without firing change notification.
+  assert.equal(await controller.refresh(), true);
+  assert.equal(changes, 0);
+
+  // Identical set (even reordered) does not fire.
+  payload = {
+    ips: ['192.168.1.35'],
+    hostnames: ['op-w11-pro.local', 'op-w11-pro'],
+  };
+  assert.equal(await controller.refresh(), true);
+  assert.equal(changes, 0);
+
+  // Added IP fires once.
+  payload = {
+    ips: ['192.168.1.35', '192.168.56.20'],
+    hostnames: ['op-w11-pro', 'op-w11-pro.local'],
+  };
+  assert.equal(await controller.refresh(), true);
+  assert.equal(changes, 1);
+
+  // Removed IP fires once.
+  payload = {
+    ips: ['192.168.1.35'],
+    hostnames: ['op-w11-pro', 'op-w11-pro.local'],
+  };
+  assert.equal(await controller.refresh(), true);
+  assert.equal(changes, 2);
+});

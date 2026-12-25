@@ -36,6 +36,7 @@ export interface NativeTrustController {
   startRefreshLoop: () => void;
   isManaged: () => boolean;
   getState: () => NativeTrustState;
+  getLastVerifiedSeq: () => number;
   getActiveSnapshot: () => PolicySnapshot | null;
   getTamperReason: () => string | null;
   evaluateRequest: (details: {
@@ -250,6 +251,7 @@ export function createNativeTrustController(
     startRefreshLoop,
     isManaged: (): boolean => trustConfig !== null,
     getState: (): NativeTrustState => state,
+    getLastVerifiedSeq: (): number => lastVerifiedSeq,
     getActiveSnapshot: (): PolicySnapshot | null => activeSnapshot,
     getTamperReason: (): string | null => tamperReason,
     evaluateRequest,

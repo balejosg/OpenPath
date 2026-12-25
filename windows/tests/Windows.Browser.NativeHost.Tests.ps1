@@ -4237,6 +4237,24 @@ Describe "Native host state sync for the embedded-only guard" {
             Should -Be @('live.example', 'noexpiry.example', 'nullexpiry.example', 'offset.example')
     }
 
+    It "syncs the signed policy envelope before mirroring whitelist.txt" {
+        $script:callOrder = [System.Collections.Generic.List[string]]::new()
+        $wlSource = Join-Path $script:syncData 'whitelist.txt'
+        Set-Content -LiteralPath $wlSource -Value "## WHITELIST`nexample.edu`n" -Encoding UTF8
+        $wlMirror = Join-Path $script:syncRoot 'browser-extension\firefox\native\whitelist.txt'
+        Remove-Item -LiteralPath $wlMirror -Force -ErrorAction SilentlyContinue
+
+        Mock -ModuleName Browser.FirefoxNativeHost Sync-OpenPathSignedPolicyEnvelope {
+            param($Config, $WhitelistPath, $OpenPathRoot)
+            $mirrorExists = Test-Path -LiteralPath (Join-Path $OpenPathRoot 'browser-extension\firefox\native\whitelist.txt')
+            $script:callOrder.Add("sign:mirrorExists=$mirrorExists")
+        }
+
+        & $script:invokeSync | Should -BeTrue
+        $script:callOrder | Should -Be @('sign:mirrorExists=False')
+        Test-Path -LiteralPath $wlMirror | Should -BeTrue
+    }
+
     It "copies the navigation guard kill switch as a boolean (<Case>)" -TestCases @(
         @{ Case = 'missing'; Value = $null; Expected = $false }
         @{ Case = 'true'; Value = $true; Expected = $true }

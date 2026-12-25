@@ -220,17 +220,28 @@ function Sync-OpenPathFirefoxNativeHostState {
     $whitelistMirrorPath = Get-OpenPathFirefoxNativeWhitelistMirrorPath
     if ($ClearWhitelist) {
         Remove-Item $whitelistMirrorPath -Force -ErrorAction SilentlyContinue
-    }
-    elseif (Test-Path $WhitelistPath) {
-        Copy-Item $WhitelistPath -Destination $whitelistMirrorPath -Force
-    }
-
-    if (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue) {
-        try {
-            Sync-OpenPathSignedPolicyEnvelope -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $script:OpenPathRoot | Out-Null
+        if (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue) {
+            try {
+                Sync-OpenPathSignedPolicyEnvelope -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $script:OpenPathRoot | Out-Null
+            }
+            catch {
+                Write-OpenPathLog "Firefox signed policy envelope sync failed: $_" -Level WARN
+            }
         }
-        catch {
-            Write-OpenPathLog "Firefox signed policy envelope sync failed: $_" -Level WARN
+    }
+    else {
+        # Update the signed envelope before mirroring whitelist.txt so get-policy-version
+        # never observes a new policy version while signed-policy.json still holds the old one.
+        if (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue) {
+            try {
+                Sync-OpenPathSignedPolicyEnvelope -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $script:OpenPathRoot | Out-Null
+            }
+            catch {
+                Write-OpenPathLog "Firefox signed policy envelope sync failed: $_" -Level WARN
+            }
+        }
+        if (Test-Path $WhitelistPath) {
+            Copy-Item $WhitelistPath -Destination $whitelistMirrorPath -Force
         }
     }
 

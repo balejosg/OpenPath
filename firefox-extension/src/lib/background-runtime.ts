@@ -95,9 +95,11 @@ interface CaptivePortalBrowserApi {
 }
 
 const NATIVE_HOST_NAME = 'whitelist_native_host';
+const SIGNED_POLICY_CATCHUP_DELAY_MS = 3_000;
 interface BackgroundRuntimeOptions {
   hostName?: string;
   now?: () => number;
+  signedPolicyCatchupDelayMs?: number;
 }
 
 interface BackgroundRuntime {
@@ -249,6 +251,35 @@ export function createBackgroundRuntime(
     }
   }
 
+  const signedPolicyCatchupDelayMs =
+    options.signedPolicyCatchupDelayMs ?? SIGNED_POLICY_CATCHUP_DELAY_MS;
+  let runtimeInitialized = false;
+  let reconcilingPolicyVersionChange = false;
+  let lastAppliedSignedPolicyKey = '';
+  let signedPolicyCatchupTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearSignedPolicyCatchupTimer(): void {
+    if (signedPolicyCatchupTimer !== null) {
+      clearTimeout(signedPolicyCatchupTimer);
+      signedPolicyCatchupTimer = null;
+    }
+  }
+
+  function scheduleSignedPolicyCatchup(): void {
+    clearSignedPolicyCatchupTimer();
+    signedPolicyCatchupTimer = setTimeout(() => {
+      signedPolicyCatchupTimer = null;
+      void nativeTrustController.refresh();
+    }, signedPolicyCatchupDelayMs);
+    if (
+      typeof signedPolicyCatchupTimer === 'object' &&
+      'unref' in signedPolicyCatchupTimer &&
+      typeof signedPolicyCatchupTimer.unref === 'function'
+    ) {
+      signedPolicyCatchupTimer.unref();
+    }
+  }
+
   const navigationState = createNavigationState();
   const nativeTrustController = createNativeTrustController({
     browserApi: browser,
@@ -274,6 +305,15 @@ export function createBackgroundRuntime(
             : 'local-content-not-allowed',
         version,
       });
+      const nextKey = `${version}|${snapshot.loopbackDecision}|${snapshot.localContentDecision}`;
+      const changed = lastAppliedSignedPolicyKey !== '' && nextKey !== lastAppliedSignedPolicyKey;
+      lastAppliedSignedPolicyKey = nextKey;
+      if (changed) {
+        clearSignedPolicyCatchupTimer();
+        if (runtimeInitialized && !reconcilingPolicyVersionChange) {
+          void tabReconciliationController.refresh(true);
+        }
+      }
     },
     onStateChange: (trustState, reason) => {
       if (trustState === 'tampered') {
@@ -311,6 +351,15 @@ export function createBackgroundRuntime(
       nativeTrustController.getState() === 'tampered'
         ? Promise.resolve(null)
         : nativeMessagingClient.getLocalHosts(),
+    onSelfHostsChanged: () => {
+      if (
+        runtimeInitialized &&
+        !reconcilingPolicyVersionChange &&
+        loopbackPolicyController.getVerdict()?.decision === 'blocked'
+      ) {
+        void tabReconciliationController.refresh(true);
+      }
+    },
   });
 
   const embeddedOnlyNavigationGuard = createEmbeddedOnlyNavigationGuard({
@@ -336,16 +385,30 @@ export function createBackgroundRuntime(
     getLoopbackPolicyVerdict: () => loopbackPolicyController.getVerdict(),
     getSelfHosts: () => selfHostsController.getSelfHosts(),
     onPolicyVersionChange: async () => {
-      blockedScreenConfirmer.clearCache();
-      void selfHostsController.refresh();
-      if (nativeTrustController.isManaged()) {
-        await nativeTrustController.refresh();
-        return;
+      reconcilingPolicyVersionChange = true;
+      try {
+        blockedScreenConfirmer.clearCache();
+        if (nativeTrustController.isManaged()) {
+          const prevSeq = nativeTrustController.getLastVerifiedSeq();
+          const prevSignedKey = lastAppliedSignedPolicyKey;
+          await Promise.all([selfHostsController.refresh(), nativeTrustController.refresh()]);
+          if (
+            nativeTrustController.getState() === 'verified' &&
+            nativeTrustController.getLastVerifiedSeq() === prevSeq &&
+            lastAppliedSignedPolicyKey === prevSignedKey
+          ) {
+            scheduleSignedPolicyCatchup();
+          }
+          return;
+        }
+        await Promise.all([
+          selfHostsController.refresh(),
+          loopbackPolicyController.refresh(false),
+          localContentPolicyController.refresh(false),
+        ]);
+      } finally {
+        reconcilingPolicyVersionChange = false;
       }
-      await Promise.all([
-        loopbackPolicyController.refresh(false),
-        localContentPolicyController.refresh(false),
-      ]);
     },
     queryTabs: () => browser.tabs.query({}),
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
@@ -836,6 +899,7 @@ export function createBackgroundRuntime(
       localContentPolicyController.startRefreshLoop();
     }
     await tabReconciliationController.init();
+    runtimeInitialized = true;
     selfHostsController.startRefreshLoop();
     tabReconciliationController.startRefreshLoop();
     logger.info('[Blocking Monitor] Background script v2.0.0 (MV3) loaded');
