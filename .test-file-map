@@ -20,7 +20,7 @@ api/src/trpc/routers/groups/management.ts|api/tests/groups-auth.test.ts,api/test
 api/src/trpc/routers/groups/rules.ts|api/tests/groups-rule-ops.test.ts,api/tests/groups-teacher-access.test.ts
 api/src/trpc/routers/auth.ts|api/tests/auth-registration.test.ts,api/tests/auth-google-login.test.ts,api/tests/auth-session.test.ts,api/tests/auth-password.test.ts,api/tests/auth-admin-guards.test.ts
 api/src/trpc/routers/push.ts|api/tests/push-vapid.test.ts,api/tests/push-subscription.test.ts,api/tests/push-status.test.ts,api/tests/push-unsubscribe.test.ts
-api/src/trpc/routers/schedules.ts|api/tests/schedules-time-utils.test.ts,api/tests/schedules-crud.test.ts,api/tests/schedules-query.test.ts,api/tests/schedules-current.test.ts
+api/src/trpc/routers/schedules.ts|api/tests/schedules-time-utils.test.ts,api/tests/schedules-crud.test.ts,api/tests/schedules-query.test.ts,api/tests/schedules-current.test.ts,api/tests/schedules-router.test.ts
 api/src/trpc/routers/healthcheck.ts|api/tests/healthcheck-live.test.ts,api/tests/healthcheck-ready.test.ts,api/tests/healthcheck-surface.test.ts
 api/src/routes/machines.ts|api/tests/machines-enrollment-routes.test.ts,api/tests/machines-delivery-routes.test.ts,api/tests/machines-events-routes.test.ts
 api/src/routes/machines/helpers.ts|api/tests/machines-enrollment-routes.test.ts,api/tests/machines-delivery-routes.test.ts,api/tests/machines-events-routes.test.ts

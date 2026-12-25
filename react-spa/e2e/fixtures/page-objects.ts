@@ -532,7 +532,7 @@ export class RulesManagerPage {
     this.page = page;
     this.rulesTable = page.locator('table');
     this.searchInput = page.getByPlaceholder(/Buscar en|Search across/i);
-    this.addRuleInput = page.getByPlaceholder(/Añadir dominio|Add domain, subdomain, or path/i);
+    this.addRuleInput = page.getByPlaceholder(/Añadir dominio|Add domain/i);
     this.addRuleButton = page.getByRole('button', { name: /Añadir|Add/i });
   }
 
