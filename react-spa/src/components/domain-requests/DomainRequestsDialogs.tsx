@@ -18,7 +18,7 @@ const DURATION_OPTIONS: readonly {
     | 'domainRequests.dialogs.duration.twoHours'
     | 'domainRequests.dialogs.duration.endOfDay';
 }[] = [
-  // Shortest first; permanent stays the default selection even though it is listed last.
+  // Shortest first; the dialog opens on a temporary option, permanent is opt-in.
   { value: 'class', labelKey: 'domainRequests.dialogs.duration.class' },
   { value: '1h', labelKey: 'domainRequests.dialogs.duration.oneHour' },
   { value: '2h', labelKey: 'domainRequests.dialogs.duration.twoHours' },

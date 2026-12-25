@@ -195,6 +195,7 @@ describe('ClassroomDetailPane', () => {
     fireEvent.click(screen.getByRole('button', { name: /install computers/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Restrict' }));
     fireEvent.click(screen.getByRole('button', { name: 'Exempt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
     fireEvent.change(screen.getByLabelText('Hours'), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Mantenimiento' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create exemption' }));

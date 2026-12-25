@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Trash2 } from 'lucide-react';
 import type { Classroom, CurrentGroupSource } from '../../types';
 import {
@@ -9,6 +9,7 @@ import {
   type GroupLike,
 } from '../groups/GroupLabel';
 import { GroupSelect } from '../groups/GroupSelect';
+import { Button } from '../ui/Button';
 import { useT, type ProductT } from '../../i18n/product-i18n';
 
 interface ClassroomConfigCardProps {
@@ -26,7 +27,15 @@ interface ClassroomConfigCardProps {
   onOpenDeleteDialog: () => void;
   onRequestActiveGroupChange: (next: string) => void;
   onDefaultGroupChange: (next: string) => void | Promise<void>;
-  onCaptivePortalDomainsChange: (domains: string[]) => void | Promise<void>;
+  /** Resolving to `false` means the domains were not saved. */
+  onCaptivePortalDomainsChange: (domains: string[]) => unknown;
+}
+
+function parseDomainList(value: string): string[] {
+  return value
+    .split(',')
+    .map((domain) => domain.trim())
+    .filter(Boolean);
 }
 
 function getSourcePhrase(source: CurrentGroupSource, t: ProductT): string {
@@ -81,9 +90,52 @@ export default function ClassroomConfigCard({
   const captivePortalDomains = classroom.captivePortalDomains ?? [];
   const [captivePortalEnabled, setCaptivePortalEnabled] = useState(captivePortalDomains.length > 0);
 
+  // Typing stays local; the remote list only replaces the draft when it changes.
+  const remoteDomains = captivePortalDomains.join(', ');
+  const [draftDomains, setDraftDomains] = useState(remoteDomains);
+  const [domainsSaving, setDomainsSaving] = useState(false);
+  const [domainsSaveFailed, setDomainsSaveFailed] = useState(false);
+  const classroomIdRef = useRef(classroom.id);
+  classroomIdRef.current = classroom.id;
+
   useEffect(() => {
     setCaptivePortalEnabled(captivePortalDomains.length > 0);
-  }, [captivePortalDomains.length]);
+  }, [classroom.id, captivePortalDomains.length]);
+
+  useEffect(() => {
+    setDraftDomains(remoteDomains);
+    setDomainsSaveFailed(false);
+  }, [classroom.id, remoteDomains]);
+
+  useEffect(() => {
+    setDomainsSaving(false);
+  }, [classroom.id]);
+
+  const canSaveDomains =
+    captivePortalEnabled &&
+    !domainsSaving &&
+    parseDomainList(draftDomains).join(', ') !== remoteDomains;
+
+  const saveDomains = async () => {
+    if (!canSaveDomains) return;
+    const savingClassroomId = classroom.id;
+    const domains = parseDomainList(draftDomains);
+    setDomainsSaving(true);
+    setDomainsSaveFailed(false);
+    let saved: boolean;
+    try {
+      saved = (await onCaptivePortalDomainsChange(domains)) !== false;
+    } catch {
+      saved = false;
+    }
+    if (classroomIdRef.current !== savingClassroomId) return;
+    setDomainsSaving(false);
+    if (saved) {
+      setDraftDomains(domains.join(', '));
+    } else {
+      setDomainsSaveFailed(true);
+    }
+  };
 
   const defaultGroupSummaryLabel = defaultGroupSelectValue
     ? resolveGroupDisplayNameFromLookup({
@@ -236,6 +288,8 @@ export default function ClassroomConfigCard({
                 const enabled = event.currentTarget.checked;
                 setCaptivePortalEnabled(enabled);
                 if (!enabled) {
+                  setDraftDomains('');
+                  setDomainsSaveFailed(false);
                   void onCaptivePortalDomainsChange([]);
                 }
               }}
@@ -243,20 +297,38 @@ export default function ClassroomConfigCard({
             />
             {t('classrooms.detail.captivePortal.enabled')}
           </label>
-          <input
-            aria-label={t('classrooms.detail.captivePortal.domains')}
-            disabled={!captivePortalEnabled}
-            value={captivePortalDomains.join(', ')}
-            onChange={(event) => {
-              void onCaptivePortalDomainsChange(
-                event.currentTarget.value
-                  .split(',')
-                  .map((domain) => domain.trim())
-                  .filter(Boolean)
-              );
-            }}
-            className="mt-3 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:bg-slate-50 disabled:text-slate-500"
-          />
+          <div className="mt-3 flex gap-2">
+            <input
+              aria-label={t('classrooms.detail.captivePortal.domains')}
+              disabled={!captivePortalEnabled || domainsSaving}
+              value={draftDomains}
+              onChange={(event) => {
+                setDraftDomains(event.currentTarget.value);
+                setDomainsSaveFailed(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void saveDomains();
+                }
+              }}
+              className="min-w-0 flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:bg-slate-50 disabled:text-slate-500"
+            />
+            <Button
+              type="button"
+              disabled={!canSaveDomains}
+              isLoading={domainsSaving}
+              onClick={() => void saveDomains()}
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+          {domainsSaveFailed && (
+            <p role="alert" className="mt-2 text-xs text-red-600 flex items-start gap-1">
+              <AlertCircle size={12} className="mt-0.5 flex-shrink-0" />
+              <span>{t('classrooms.detail.captivePortal.saveError')}</span>
+            </p>
+          )}
         </div>
       ) : null}
 

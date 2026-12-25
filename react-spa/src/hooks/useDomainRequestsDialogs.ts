@@ -60,8 +60,11 @@ export function useDomainRequestsDialogs({
 
   const setApproveUnblock = (checked: boolean) => {
     setApproveUnblockState(checked);
+    // Lifting a block is permanent; undoing that returns to the temporary default.
     if (checked) {
       setApproveDuration(DEFAULT_APPROVAL_DURATION);
+    } else if (approveModal.request) {
+      setApproveDuration(getInitialApprovalDuration(approveModal.request));
     }
   };
 

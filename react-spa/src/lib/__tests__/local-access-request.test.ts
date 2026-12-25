@@ -20,15 +20,9 @@ describe('local access requests', () => {
     expect(getLocalApprovalWarning('example.com', t)).toBeNull();
   });
 
-  it('starts local approvals limited to the class when there is one', () => {
-    for (const domain of ['file://', 'localhost']) {
-      expect(getInitialApprovalDuration({ domain, classDurationAvailable: true })).toBe('class');
-      expect(getInitialApprovalDuration({ domain, classDurationAvailable: false })).toBe(
-        'permanent'
-      );
-    }
-    expect(
-      getInitialApprovalDuration({ domain: 'example.com', classDurationAvailable: true })
-    ).toBe('permanent');
+  it('always starts an approval with a temporary duration', () => {
+    expect(getInitialApprovalDuration({ classDurationAvailable: true })).toBe('class');
+    expect(getInitialApprovalDuration({ classDurationAvailable: false })).toBe('1h');
+    expect(getInitialApprovalDuration({})).toBe('1h');
   });
 });

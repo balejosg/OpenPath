@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FileUp, Info } from 'lucide-react';
 import { useT } from '../i18n/product-i18n';
 import { BulkActionBar } from '../components/BulkActionBar';
@@ -8,7 +8,9 @@ import { RulesManagerPagination } from '../components/rules-manager/RulesManager
 import { RulesManagerTableSection } from '../components/rules-manager/RulesManagerTableSection';
 import { RulesManagerToolbar } from '../components/rules-manager/RulesManagerToolbar';
 import { useToast } from '../components/ui/Toast';
-import { exportRules } from '../lib/exportRules';
+import { exportRules, type ExportFormat } from '../lib/exportRules';
+import { reportError } from '../lib/reportError';
+import { trpc } from '../lib/trpc';
 import { useRulesManagerViewModel } from '../hooks/useRulesManagerViewModel';
 import { useGroupSettings } from '../hooks/useGroupSettings';
 import { GroupSettingsDrawer } from '../components/groups/GroupSettingsDrawer';
@@ -40,7 +42,22 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
     onError: toastError,
   });
   const { collection } = viewModel;
+  const [exporting, setExporting] = useState(false);
   const settings = useGroupSettings({ groupId, active: !readOnly, onDeleted: onBack });
+
+  // The table holds one page, so the export asks for the whole group.
+  const handleExport = async (format: ExportFormat) => {
+    setExporting(true);
+    try {
+      const allRules = await trpc.groups.listRules.query({ groupId });
+      exportRules(allRules, format, `${groupName}-rules`);
+    } catch (err) {
+      reportError('Failed to export rules:', err);
+      toastError(t('rulesManager.exportError'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div
@@ -91,10 +108,10 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
         ruleIntent={viewModel.ruleIntent}
         newValue={viewModel.newValue}
         adding={viewModel.adding}
-        loading={collection.loading}
+        loading={collection.loading || exporting}
         inputError={viewModel.inputError}
         validationError={viewModel.validationError}
-        rulesCount={collection.rules.length}
+        rulesCount={collection.counts.all}
         detectedType={viewModel.detectedType}
         onSearchChange={collection.setSearch}
         onRuleIntentChange={viewModel.handleRuleIntentChange}
@@ -112,7 +129,7 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
           }
         }}
         onOpenImport={viewModel.openImportModal}
-        onExport={(format) => exportRules(collection.rules, format, `${groupName}-rules`)}
+        onExport={(format) => void handleExport(format)}
       />
 
       <RulesManagerTableSection

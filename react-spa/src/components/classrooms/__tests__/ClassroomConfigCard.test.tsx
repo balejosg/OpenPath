@@ -1,5 +1,5 @@
 import type React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Classroom } from '../../../types';
 import ClassroomConfigCard from '../ClassroomConfigCard';
@@ -132,21 +132,104 @@ describe('ClassroomConfigCard', () => {
     expect(props.onRequestActiveGroupChange).toHaveBeenCalledWith('__free_browsing__');
   });
 
-  it('renders and edits captive portal domain settings', () => {
+  it('keeps captive portal typing local and saves the cleaned list once', async () => {
     const props = buildProps({
       classroom: buildClassroom({ captivePortalDomains: ['login.example.test'] }),
     });
     render(<ClassroomConfigCard {...props} />);
 
     expect(screen.getByLabelText('This network uses a captive portal')).toBeChecked();
-    fireEvent.change(screen.getByLabelText('Captive portal domains'), {
-      target: { value: 'login.example.test, wifi.example.test' },
-    });
+    const input = screen.getByLabelText('Captive portal domains');
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
 
+    for (const value of ['login.example.test,', 'login.example.test, ', 'login.example.test, w']) {
+      fireEvent.change(input, { target: { value } });
+      expect(input).toHaveValue(value);
+    }
+    fireEvent.change(input, {
+      target: { value: ' login.example.test, wifi.example.test, ' },
+    });
+    expect(props.onCaptivePortalDomainsChange).not.toHaveBeenCalled();
+
+    fireEvent.click(save);
+
+    await waitFor(() => expect(input).toHaveValue('login.example.test, wifi.example.test'));
+    expect(props.onCaptivePortalDomainsChange).toHaveBeenCalledTimes(1);
     expect(props.onCaptivePortalDomainsChange).toHaveBeenCalledWith([
       'login.example.test',
       'wifi.example.test',
     ]);
+  });
+
+  it('saves captive portal domains on Enter and keeps the draft when saving fails', async () => {
+    const onCaptivePortalDomainsChange = vi.fn().mockResolvedValue(false);
+    render(
+      <ClassroomConfigCard
+        {...buildProps({
+          classroom: buildClassroom({ captivePortalDomains: ['login.example.test'] }),
+          onCaptivePortalDomainsChange,
+        })}
+      />
+    );
+    const input = screen.getByLabelText('Captive portal domains');
+
+    fireEvent.change(input, { target: { value: 'not a domain' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the domains');
+    expect(input).toHaveValue('not a domain');
+    expect(onCaptivePortalDomainsChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('resyncs the captive portal draft only when the classroom or its remote domains change', () => {
+    const classroom = buildClassroom({ captivePortalDomains: ['login.example.test'] });
+    const props = buildProps({ classroom });
+    const { rerender } = render(<ClassroomConfigCard {...props} />);
+    const input = screen.getByLabelText('Captive portal domains');
+    fireEvent.change(input, { target: { value: 'draft.example.test' } });
+
+    rerender(
+      <ClassroomConfigCard
+        {...props}
+        classroom={{ ...classroom, captivePortalDomains: ['login.example.test'] }}
+      />
+    );
+    expect(input).toHaveValue('draft.example.test');
+
+    rerender(
+      <ClassroomConfigCard
+        {...props}
+        classroom={{ ...classroom, captivePortalDomains: ['other.example.test'] }}
+      />
+    );
+    expect(input).toHaveValue('other.example.test');
+
+    fireEvent.change(input, { target: { value: 'draft.example.test' } });
+    rerender(
+      <ClassroomConfigCard
+        {...props}
+        classroom={{
+          ...classroom,
+          id: 'classroom-2',
+          captivePortalDomains: ['other.example.test'],
+        }}
+      />
+    );
+    expect(input).toHaveValue('other.example.test');
+  });
+
+  it('clears captive portal domains when the portal is switched off', () => {
+    const props = buildProps({
+      classroom: buildClassroom({ captivePortalDomains: ['login.example.test'] }),
+    });
+    render(<ClassroomConfigCard {...props} />);
+
+    fireEvent.click(screen.getByLabelText('This network uses a captive portal'));
+
+    expect(props.onCaptivePortalDomainsChange).toHaveBeenCalledWith([]);
+    expect(screen.getByLabelText('Captive portal domains')).toHaveValue('');
   });
 
   it('lets admins enable captive portal editing before domains exist', () => {

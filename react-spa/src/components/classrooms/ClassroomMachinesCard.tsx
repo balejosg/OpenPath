@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Download, Loader2, Monitor, Search, Wrench, X } from 'lucide-react';
+import { AlertCircle, Download, Loader2, Monitor, Search, Wrench } from 'lucide-react';
 import type { Classroom, ClassroomExemption } from '../../types';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import type { GroupLike } from '../groups/GroupLabel';
 import { GroupSelect } from '../groups/GroupSelect';
 import { configPostureEntries } from '../../lib/config-posture';
+import { Modal } from '../ui/Modal';
 import RemoveMachineDialog from './RemoveMachineDialog';
 import EnrollmentPinPanel from './EnrollmentPinPanel';
 import { formatMachineName } from '../../lib/machine-name';
@@ -645,68 +646,63 @@ export default function ClassroomMachinesCard({
         />
       )}
 
-      {operationalMachineIds.length > 0 && (
-        <div className="fixed inset-0 z-50 bg-slate-900/30 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-sm p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="font-semibold text-slate-900">
-                {operationalMachineIds.length > 1
-                  ? t('classrooms.machines.exemptSelectedTitle', {
-                      count: operationalMachineIds.length,
-                    })
-                  : t('classrooms.machines.exemptMachine')}
-              </h4>
+      <Modal
+        isOpen={operationalMachineIds.length > 0}
+        onClose={closeOperationalModal}
+        title={
+          operationalMachineIds.length > 1
+            ? t('classrooms.machines.exemptSelectedTitle', {
+                count: operationalMachineIds.length,
+              })
+            : t('classrooms.machines.exemptMachine')
+        }
+        closeLabel={t('classrooms.machines.close')}
+        className="max-w-sm"
+      >
+        <div className="mb-3">
+          <span className="block text-xs font-medium text-slate-600 mb-1.5">
+            {t('classrooms.machines.durationPresetsLabel')}
+          </span>
+          <div
+            role="group"
+            aria-label={t('classrooms.machines.durationPresetsLabel')}
+            className="flex flex-wrap gap-1.5"
+          >
+            {(
+              [
+                { id: '15m', label: t('classrooms.machines.preset.15m') },
+                { id: '30m', label: t('classrooms.machines.preset.30m') },
+                { id: '1h', label: t('classrooms.machines.preset.1h') },
+                { id: '2h', label: t('classrooms.machines.preset.2h') },
+                ...(canUseScheduleExemption
+                  ? [{ id: 'class' as const, label: t('classrooms.machines.preset.classEnd') }]
+                  : []),
+                { id: 'custom', label: t('classrooms.machines.preset.custom') },
+              ] as const
+            ).map((preset) => (
               <button
+                key={preset.id}
                 type="button"
-                onClick={closeOperationalModal}
-                className="text-slate-500 hover:text-slate-700 p-1"
-                aria-label={t('classrooms.machines.close')}
+                aria-pressed={durationPreset === preset.id}
+                onClick={() => {
+                  setDurationPreset(preset.id);
+                  if (preset.id === '1h') setDurationHours('1');
+                  if (preset.id === '2h') setDurationHours('2');
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  durationPreset === preset.id
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
               >
-                <X size={18} />
+                {preset.label}
               </button>
-            </div>
+            ))}
+          </div>
+        </div>
 
-            <div className="mb-3">
-              <span className="block text-xs font-medium text-slate-600 mb-1.5">
-                {t('classrooms.machines.durationPresetsLabel')}
-              </span>
-              <div
-                role="group"
-                aria-label={t('classrooms.machines.durationPresetsLabel')}
-                className="flex flex-wrap gap-1.5"
-              >
-                {(
-                  [
-                    { id: '15m', label: t('classrooms.machines.preset.15m') },
-                    { id: '30m', label: t('classrooms.machines.preset.30m') },
-                    { id: '1h', label: t('classrooms.machines.preset.1h') },
-                    { id: '2h', label: t('classrooms.machines.preset.2h') },
-                    ...(canUseScheduleExemption
-                      ? [{ id: 'class' as const, label: t('classrooms.machines.preset.classEnd') }]
-                      : []),
-                  ] as const
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={durationPreset === preset.id}
-                    onClick={() => {
-                      setDurationPreset(preset.id);
-                      if (preset.id === '1h') setDurationHours('1');
-                      if (preset.id === '2h') setDurationHours('2');
-                    }}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      durationPreset === preset.id
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+        {durationPreset === 'custom' ? (
+          <>
             <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="hours">
               {t('classrooms.machines.hours')}
             </label>
@@ -718,78 +714,72 @@ export default function ClassroomMachinesCard({
               max={24}
               step={1}
               value={durationHours}
-              onChange={(event) => {
-                setDurationPreset('custom');
-                setDurationHours(event.target.value);
-              }}
+              onChange={(event) => setDurationHours(event.target.value)}
               className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm mb-3"
             />
-            <label
-              className="block text-sm font-medium text-slate-700 mb-1"
-              htmlFor="exemption-group"
-            >
-              {t('classrooms.machines.group')}
+          </>
+        ) : null}
+        <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="exemption-group">
+          {t('classrooms.machines.group')}
+        </label>
+        <GroupSelect
+          id="exemption-group"
+          value={operationalGroupId}
+          onChange={setOperationalGroupId}
+          groups={groups}
+          includeNoneOption
+          noneLabel={t('classrooms.machines.groupSelect.unrestricted')}
+          inactiveBehavior="hide"
+          className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm mb-3"
+        />
+        {durationPreset !== 'class' ? (
+          <>
+            <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="reason">
+              {t('classrooms.machines.reason')}
             </label>
-            <GroupSelect
-              id="exemption-group"
-              value={operationalGroupId}
-              onChange={setOperationalGroupId}
-              groups={groups}
-              includeNoneOption
-              noneLabel={t('classrooms.machines.groupSelect.unrestricted')}
-              inactiveBehavior="hide"
-              className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm mb-3"
-            />
-            {durationPreset !== 'class' ? (
-              <>
-                <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="reason">
-                  {t('classrooms.machines.reason')}
-                </label>
-                <div
-                  role="group"
-                  aria-label={t('classrooms.machines.reasonPresetsLabel')}
-                  className="mb-2 flex flex-wrap gap-1.5"
+            <div
+              role="group"
+              aria-label={t('classrooms.machines.reasonPresetsLabel')}
+              className="mb-2 flex flex-wrap gap-1.5"
+            >
+              {reasonPresets.map((presetReason) => (
+                <button
+                  key={presetReason}
+                  type="button"
+                  onClick={() => setReason(presetReason)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50"
                 >
-                  {reasonPresets.map((presetReason) => (
-                    <button
-                      key={presetReason}
-                      type="button"
-                      onClick={() => setReason(presetReason)}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50"
-                    >
-                      {presetReason}
-                    </button>
-                  ))}
-                </div>
-                <textarea
-                  id="reason"
-                  aria-label={t('classrooms.machines.reason')}
-                  value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm min-h-20 mb-4"
-                />
-              </>
-            ) : null}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeOperationalModal}
-                className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={submitOperationalExemption}
-                disabled={!canSubmitOperational}
-                className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-50"
-              >
-                {t('classrooms.machines.createExemption')}
-              </button>
+                  {presetReason}
+                </button>
+              ))}
             </div>
-          </div>
+            <textarea
+              id="reason"
+              aria-label={t('classrooms.machines.reason')}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm min-h-20 mb-4"
+            />
+          </>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={closeOperationalModal}
+            className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            onClick={submitOperationalExemption}
+            disabled={!canSubmitOperational}
+            className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-50"
+          >
+            {t('classrooms.machines.createExemption')}
+          </button>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

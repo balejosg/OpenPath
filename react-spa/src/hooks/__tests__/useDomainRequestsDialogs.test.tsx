@@ -291,4 +291,29 @@ describe('useDomainRequestsDialogs', () => {
       duration: 'permanent',
     });
   });
+
+  it('opens web domain approvals as temporary and restores that after undoing an unblock', () => {
+    const { result } = renderHook(() =>
+      useDomainRequestsDialogs({
+        approveRequest: vi.fn(),
+        rejectRequest: vi.fn(),
+        deleteRequest: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.openApproveModal(request);
+    });
+    expect(result.current.approveDuration).toBe('1h');
+
+    act(() => {
+      result.current.setApproveUnblock(true);
+    });
+    expect(result.current.approveDuration).toBe('permanent');
+
+    act(() => {
+      result.current.setApproveUnblock(false);
+    });
+    expect(result.current.approveDuration).toBe('1h');
+  });
 });

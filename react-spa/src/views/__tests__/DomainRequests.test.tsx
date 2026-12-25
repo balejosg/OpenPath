@@ -131,7 +131,7 @@ describe('DomainRequests - Original group approval', () => {
         id: 'req-1',
         scope: 'family',
         unblock: false,
-        duration: 'permanent',
+        duration: '1h',
       });
     });
   });

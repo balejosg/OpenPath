@@ -81,7 +81,7 @@ export const useClassroomConfigActions = ({
 
   const handleCaptivePortalDomainsChange = useCallback(
     async (captivePortalDomains: string[]) => {
-      if (!selectedClassroom) return;
+      if (!selectedClassroom) return false;
 
       try {
         setClassroomConfigError('');
@@ -94,6 +94,7 @@ export const useClassroomConfigActions = ({
         if (updated) {
           setSelectedClassroom(updated);
         }
+        return true;
       } catch (err) {
         reportError('Failed to update captive portal domains:', err);
         setClassroomConfigError(
@@ -102,6 +103,7 @@ export const useClassroomConfigActions = ({
             fallback: 'Unable to update captive portal domains. Try again.',
           })
         );
+        return false;
       }
     },
     [selectedClassroom, refetchClassrooms, setSelectedClassroom]

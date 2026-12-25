@@ -102,6 +102,36 @@ function buildProps(overrides: Partial<React.ComponentProps<typeof ClassroomMach
 }
 
 describe('ClassroomMachinesCard', () => {
+  it('opens the exemption form as an accessible dialog that Escape closes', () => {
+    render(<ClassroomMachinesCard {...buildProps()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Exempt' }));
+
+    expect(screen.getByRole('dialog', { name: 'Exempt computer' })).toHaveAttribute(
+      'aria-modal',
+      'true'
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exempt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows the hours field only for a custom duration', () => {
+    render(<ClassroomMachinesCard {...buildProps()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Exempt' }));
+    expect(screen.queryByLabelText('Hours')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Hours')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /15 min/i }));
+    expect(screen.queryByLabelText('Hours')).not.toBeInTheDocument();
+  });
+
   it('renders exemptions and forwards machine actions', () => {
     const props = buildProps();
     render(<ClassroomMachinesCard {...props} />);
@@ -114,7 +144,7 @@ describe('ClassroomMachinesCard', () => {
 
     expect(props.onOpenEnrollModal).toHaveBeenCalledTimes(1);
     expect(props.onDeleteExemption).toHaveBeenCalledWith('machine-1');
-    expect(screen.getByLabelText('Hours')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
     fireEvent.change(screen.getByLabelText('Hours'), { target: { value: '3' } });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Mantenimiento' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create exemption' }));
@@ -241,6 +271,7 @@ describe('ClassroomMachinesCard', () => {
     const groupSelect = screen.getByLabelText('Group');
     expect(screen.queryByRole('option', { name: 'Group Off' })).not.toBeInTheDocument();
     fireEvent.change(groupSelect, { target: { value: 'group-x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
     fireEvent.change(screen.getByLabelText('Hours'), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Examen' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create exemption' }));

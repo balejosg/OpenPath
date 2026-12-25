@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RulesManager } from '../RulesManager';
 
 const mockToast = vi.hoisted(() => ({
@@ -9,6 +9,12 @@ const mockToast = vi.hoisted(() => ({
 
 const mockExportRules = vi.hoisted(() => ({
   exportRules: vi.fn(),
+}));
+
+const mockListRules = vi.hoisted(() => vi.fn());
+
+vi.mock('../../lib/trpc', () => ({
+  trpc: { groups: { listRules: { query: mockListRules } } },
 }));
 
 const mockViewModel = vi.hoisted(() => ({
@@ -182,9 +188,13 @@ describe('RulesManager wiring', () => {
     vi.clearAllMocks();
     mockGroupSettings.metadata = null;
     mockGroupSettings.isOpen = false;
+    mockListRules.mockResolvedValue([
+      { id: 'rule-1', groupId: 'group-1', type: 'whitelist', value: 'example.com' },
+      { id: 'rule-51', groupId: 'group-1', type: 'whitelist', value: 'page-two.example.com' },
+    ]);
   });
 
-  it('passes collection callbacks to toolbar, table, pagination and bulk actions', () => {
+  it('passes collection callbacks to toolbar, table, pagination and bulk actions', async () => {
     render(<RulesManager groupId="group-1" groupName="Wiring Group" onBack={vi.fn()} />);
 
     expect(mockToast.success).toHaveBeenCalledWith('saved', undefined);
@@ -213,9 +223,15 @@ describe('RulesManager wiring', () => {
     expect(mockViewModel.openImportModal).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: /export/i }));
+    expect(screen.getByText('Export 51 rules')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /csv/i }));
+    await waitFor(() => expect(mockExportRules.exportRules).toHaveBeenCalled());
+    expect(mockListRules).toHaveBeenCalledWith({ groupId: 'group-1' });
     expect(mockExportRules.exportRules).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.objectContaining({ value: 'example.com' })]),
+      [
+        expect.objectContaining({ value: 'example.com' }),
+        expect.objectContaining({ value: 'page-two.example.com' }),
+      ],
       'csv',
       'Wiring Group-rules'
     );
@@ -241,6 +257,19 @@ describe('RulesManager wiring', () => {
 
     fireEvent.click(screen.getByTitle('Cancel selection'));
     expect(mockViewModel.collectionClearSelection).toHaveBeenCalled();
+  });
+
+  it('reports a failed export instead of downloading a partial list', async () => {
+    mockListRules.mockRejectedValue(new Error('offline'));
+    render(<RulesManager groupId="group-1" groupName="Wiring Group" onBack={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /export/i }));
+    fireEvent.click(screen.getByRole('button', { name: /csv/i }));
+
+    await waitFor(() =>
+      expect(mockToast.error).toHaveBeenCalledWith('Could not export the rules. Try again.')
+    );
+    expect(mockExportRules.exportRules).not.toHaveBeenCalled();
   });
 
   it('uses read-only mode to disable mutable page handlers', () => {

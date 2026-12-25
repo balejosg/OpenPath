@@ -58,7 +58,7 @@ interface ClassroomDetailPaneProps {
   onOpenDeleteDialog: () => void;
   onRequestActiveGroupChange: (next: string) => void;
   onDefaultGroupChange: (next: string) => void | Promise<void>;
-  onCaptivePortalDomainsChange: (domains: string[]) => void | Promise<void>;
+  onCaptivePortalDomainsChange: (domains: string[]) => unknown;
   onOpenEnrollModal: () => void | Promise<void>;
   onCreateExemption: (machineId: string, groupId: string | null) => void | Promise<void>;
   onCreateOperationalExemption: (
