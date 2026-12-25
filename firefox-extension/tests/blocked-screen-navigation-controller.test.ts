@@ -742,3 +742,170 @@ void describe('blocked screen navigation controller', () => {
     assert.deepEqual(recoveryCalls, []);
   });
 });
+
+interface PendingCheck {
+  resolve: (blocked: boolean) => void;
+  reject: (error: Error) => void;
+  url: string;
+}
+
+/** Every native check stays pending until the test answers it. */
+function createPendingPreflightFixture(recoverPortal = false): {
+  checks: PendingCheck[];
+  controller: ReturnType<typeof createBlockedScreenNavigationController>;
+  error: (url: string) => Promise<void>;
+  preflight: (url: string) => Promise<void>;
+  recoveries: string[];
+  redirects: string[];
+} {
+  const checks: PendingCheck[] = [];
+  const recoveries: string[] = [];
+  const redirects: string[] = [];
+  const controller = createBlockedScreenNavigationController({
+    addBlockedDomain: () => undefined,
+    confirmBlockedScreenNavigation: ({ url }) =>
+      new Promise<boolean>((resolve, reject) => {
+        checks.push({ resolve, reject, url });
+      }),
+    getCurrentTabUrl: () => Promise.resolve('about:blank'),
+    recoverCaptivePortalNavigation: ({ error }) => {
+      recoveries.push(error);
+      return Promise.resolve(recoverPortal);
+    },
+    redirectToBlockedScreen: ({ hostname }) => {
+      redirects.push(hostname);
+      return Promise.resolve();
+    },
+  });
+  return {
+    checks,
+    controller,
+    error: (url) =>
+      controller.handleBlockedScreenNavigationError(
+        { error: 'NS_ERROR_CONNECTION_REFUSED', tabId: 4, type: 'main_frame', url },
+        { recordBlockedDomain: true, requestType: 'main_frame' }
+      ),
+    preflight: (url) =>
+      controller
+        .handleNativePolicyNavigationPreflight({ frameId: 0, tabId: 4, url })
+        .catch(() => undefined),
+    recoveries,
+    redirects,
+  };
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+const BLOCKED_PAGE = 'http://blocked.example/lesson';
+
+void describe('navigation error during a pending preflight', () => {
+  for (const [name, answer] of [
+    ['answers "not blocked"', (check?: PendingCheck): void => check?.resolve(false)],
+    ['fails', (check?: PendingCheck): void => check?.reject(new Error('native host gone'))],
+  ] as const) {
+    void test(`is checked again when the preflight ${name}`, async () => {
+      const { checks, error, preflight, redirects } = createPendingPreflightFixture();
+      preflight(BLOCKED_PAGE);
+      await settle();
+      error(BLOCKED_PAGE);
+      await settle();
+      assert.equal(checks.length, 1);
+
+      answer(checks[0]);
+      await settle();
+      assert.equal(checks.length, 2);
+      checks[1]?.resolve(true);
+      await settle();
+
+      assert.deepEqual(redirects, ['blocked.example']);
+    });
+  }
+
+  void test('does not check or redirect twice when the preflight blocks', async () => {
+    const { checks, error, preflight, redirects } = createPendingPreflightFixture();
+    preflight(BLOCKED_PAGE);
+    await settle();
+    error(BLOCKED_PAGE);
+    checks[0]?.resolve(true);
+    await settle();
+
+    assert.equal(checks.length, 1);
+    assert.deepEqual(redirects, ['blocked.example']);
+  });
+
+  // Firefox announces some loads twice; the checks can end in any order.
+  for (const order of [
+    [0, 1],
+    [1, 0],
+  ] as const) {
+    void test(`survives a second preflight, checks ending ${order.join(' then ')}`, async () => {
+      const { checks, error, preflight, redirects } = createPendingPreflightFixture();
+      preflight(BLOCKED_PAGE);
+      await settle();
+      error(BLOCKED_PAGE);
+      await settle();
+      preflight(BLOCKED_PAGE);
+      await settle();
+      for (const index of order) {
+        checks[index]?.resolve(false);
+        await settle();
+      }
+      assert.equal(checks.length, 3);
+      checks[2]?.resolve(true);
+      await settle();
+
+      assert.deepEqual(redirects, ['blocked.example']);
+    });
+  }
+
+  for (const [name, leave] of [
+    ['another page', 'http://allowed.example/'],
+    ['a page of the extension', 'moz-extension://unit-test/popup.html'],
+  ] as const) {
+    void test(`is dropped when the tab went to ${name} meanwhile`, async () => {
+      const { checks, error, preflight, redirects } = createPendingPreflightFixture();
+      preflight(BLOCKED_PAGE);
+      await settle();
+      error(BLOCKED_PAGE);
+      await settle();
+      preflight(leave);
+      await settle();
+      checks[0]?.reject(new Error('native host gone'));
+      checks[1]?.resolve(false);
+      await settle();
+
+      assert.deepEqual(
+        checks.filter(({ url }) => url === BLOCKED_PAGE).length,
+        1,
+        'the page left behind was checked again'
+      );
+      assert.deepEqual(redirects, []);
+    });
+  }
+
+  void test('is dropped when the tab was closed meanwhile', async () => {
+    const { checks, controller, error, preflight, redirects } = createPendingPreflightFixture();
+    preflight(BLOCKED_PAGE);
+    await settle();
+    error(BLOCKED_PAGE);
+    await settle();
+    controller.disposeTab(4);
+    checks[0]?.reject(new Error('native host gone'));
+    await settle();
+
+    assert.equal(checks.length, 1);
+    assert.deepEqual(redirects, []);
+  });
+
+  void test('does not repeat a captive portal recovery the preflight completed', async () => {
+    const { checks, error, preflight, recoveries, redirects } = createPendingPreflightFixture(true);
+    preflight(BLOCKED_PAGE);
+    await settle();
+    error(BLOCKED_PAGE);
+    checks[0]?.resolve(false);
+    await settle();
+
+    assert.equal(checks.length, 1);
+    assert.deepEqual(recoveries, ['OPENPATH_NATIVE_POLICY_BLOCKED']);
+    assert.deepEqual(redirects, []);
+  });
+});

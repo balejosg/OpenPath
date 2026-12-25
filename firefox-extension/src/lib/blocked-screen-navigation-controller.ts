@@ -48,6 +48,14 @@ export interface NativeBlockedScreenConfirmation {
 
 type NativeBlockedScreenConfirmationResult = boolean | NativeBlockedScreenConfirmation;
 
+/** The check made when a navigation starts, kept for the errors that arrive meanwhile. */
+interface PreflightAttempt {
+  done: Promise<void>;
+  /** The blocked screen is on the tab, or a captive portal recovery took over. */
+  handled: boolean;
+  settled: boolean;
+}
+
 type CaptivePortalRecoveryHandler = (
   context: ConfirmBlockedScreenContext,
   options?: CaptivePortalRecoveryOptions
@@ -192,6 +200,7 @@ export function createBlockedScreenNavigationController(
     deps.getBlockedScreenUrl ?? ((): string => `moz-extension://openpath/${BLOCKED_SCREEN_PATH}`);
   const navigationState = deps.navigationState ?? createNavigationState();
   const recoverCaptivePortalNavigation = deps.recoverCaptivePortalNavigation;
+  const latestPreflights = new Map<number, PreflightAttempt>();
 
   async function tabAlreadyShowsBlockedScreen(
     context: ConfirmBlockedScreenContext
@@ -206,6 +215,7 @@ export function createBlockedScreenNavigationController(
     }
   }
 
+  /** Resolves to true when the navigation needs nothing else. */
   async function redirectToBlockedScreenOnce(
     context: ConfirmBlockedScreenContext,
     optionsForRedirect: {
@@ -213,11 +223,11 @@ export function createBlockedScreenNavigationController(
       recordBlockedDomain?: boolean;
       requireNativeConfirmation: boolean;
     }
-  ): Promise<void> {
-    if (!navigationState.reserveRedirect(optionsForRedirect.identity)) return;
+  ): Promise<boolean> {
+    if (!navigationState.reserveRedirect(optionsForRedirect.identity)) return false;
     try {
       if (await tabAlreadyShowsBlockedScreen(context)) {
-        return;
+        return true;
       }
 
       if (optionsForRedirect.requireNativeConfirmation) {
@@ -226,12 +236,15 @@ export function createBlockedScreenNavigationController(
         );
         if (!confirmation.blocked) {
           if (!navigationState.isCurrent(optionsForRedirect.identity)) {
-            return;
+            return false;
           }
-          await recoverCaptivePortalNavigationIfEligible(context, recoverCaptivePortalNavigation, {
-            isCurrentNavigation: () => navigationState.isCurrent(optionsForRedirect.identity),
-          });
-          return;
+          return await recoverCaptivePortalNavigationIfEligible(
+            context,
+            recoverCaptivePortalNavigation,
+            {
+              isCurrentNavigation: () => navigationState.isCurrent(optionsForRedirect.identity),
+            }
+          );
         }
 
         if (
@@ -241,7 +254,7 @@ export function createBlockedScreenNavigationController(
             isCurrentNavigation: () => navigationState.isCurrent(optionsForRedirect.identity),
           }))
         ) {
-          return;
+          return true;
         }
       } else if (
         navigationState.isCurrent(optionsForRedirect.identity) &&
@@ -249,11 +262,11 @@ export function createBlockedScreenNavigationController(
           isCurrentNavigation: () => navigationState.isCurrent(optionsForRedirect.identity),
         }))
       ) {
-        return;
+        return true;
       }
 
       if (!navigationState.isCurrent(optionsForRedirect.identity)) {
-        return;
+        return false;
       }
 
       if (optionsForRedirect.recordBlockedDomain) {
@@ -271,6 +284,7 @@ export function createBlockedScreenNavigationController(
         origin: context.origin,
       });
       navigationState.markShown(optionsForRedirect.identity);
+      return true;
     } catch (error) {
       logger.warn('[Monitor] No se pudo confirmar pantalla de bloqueo', {
         tabId: context.tabId,
@@ -306,11 +320,39 @@ export function createBlockedScreenNavigationController(
     }
 
     const identity = navigationState.begin(context.tabId, context.url, 'preflight');
-    await redirectToBlockedScreenOnce(context, {
+    const redirect = redirectToBlockedScreenOnce(context, {
       identity,
       recordBlockedDomain: true,
       requireNativeConfirmation: true,
     });
+    const attempt: PreflightAttempt = { done: Promise.resolve(), handled: false, settled: false };
+    attempt.done = redirect.then(
+      (handled) => {
+        attempt.handled = handled;
+        attempt.settled = true;
+      },
+      () => {
+        attempt.settled = true;
+      }
+    );
+    latestPreflights.set(context.tabId, attempt);
+    await redirect;
+  }
+
+  /**
+   * An error that arrives during a preflight cannot reserve the redirect, and Firefox reports it
+   * only once. A preflight can end without an answer (a failed check, or one discarded because the
+   * policy changed meanwhile), so the error waits for the last one of its tab.
+   */
+  async function waitForPendingPreflight(tabId: number): Promise<'none' | 'handled' | 'unhandled'> {
+    let attempt = latestPreflights.get(tabId);
+    if (!attempt || attempt.settled) return 'none';
+    for (;;) {
+      await attempt.done;
+      const latest = latestPreflights.get(tabId);
+      if (!latest || latest === attempt) return attempt.handled ? 'handled' : 'unhandled';
+      attempt = latest;
+    }
   }
 
   async function handleBlockedScreenNavigationError(
@@ -352,11 +394,15 @@ export function createBlockedScreenNavigationController(
     }
 
     if (shouldConfirmBlockedScreenNavigation(details)) {
+      const preflight = await waitForPendingPreflight(context.tabId);
+      if (preflight === 'handled') return;
       const existing = navigationState.get(context.tabId);
       // Error events name a `view-source:` load by its plain URL.
       const samePage =
         existing !== null && unwrapViewerUrl(existing.url) === unwrapViewerUrl(context.url);
       if (existing?.source === 'preflight' && !samePage) return;
+      // The tab left the page while the error was waiting.
+      if (preflight === 'unhandled' && !samePage) return;
       const identity = samePage
         ? existing
         : navigationState.begin(context.tabId, context.url, 'error');
@@ -370,6 +416,7 @@ export function createBlockedScreenNavigationController(
 
   return {
     disposeTab: (tabId): void => {
+      latestPreflights.delete(tabId);
       navigationState.dispose(tabId);
     },
     handleBlockedScreenNavigationError,
