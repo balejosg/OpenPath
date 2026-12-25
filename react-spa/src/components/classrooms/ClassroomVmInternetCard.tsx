@@ -7,6 +7,7 @@ import { APPROVAL_DURATIONS } from '../../lib/approval-duration';
 import { trpc } from '../../lib/trpc';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { formatMachineName } from '../../lib/machine-name';
 
 type VmInternetDuration = Exclude<ApprovalDuration, 'permanent'>;
 
@@ -208,13 +209,15 @@ function VmInternetCardContent({
           <p className="break-words text-amber-700">
             {t(
               `classroomVmInternet.machines.pending${machines.pending.length === 1 ? 'Singular' : 'Plural'}`,
-              { hostnames: machines.pending.join(', ') }
+              { hostnames: machines.pending.map(formatMachineName).join(', ') }
             )}
           </p>
         ) : null}
         {machines.failed.length > 0 ? (
           <p className="break-words text-red-600">
-            {t('classroomVmInternet.machines.failed', { hostnames: machines.failed.join(', ') })}
+            {t('classroomVmInternet.machines.failed', {
+              hostnames: machines.failed.map(formatMachineName).join(', '),
+            })}
           </p>
         ) : null}
       </div>

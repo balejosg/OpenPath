@@ -27,7 +27,7 @@ const { mockApprove, mockReject, mockRequests } = vi.hoisted(() => {
       domain: 'new.example.com',
       reason: 'Extension request',
       requesterEmail: 'teacher@example.com',
-      machineHostname: 'host-new',
+      machineHostname: 'host-new--0a1b2c3d4e5f',
       groupId: 'group-2',
       status: 'pending',
       source: 'firefox-extension',
@@ -124,6 +124,9 @@ describe('useDomainRequestsViewModel', () => {
 
     expect(result.current.table.rows.map((row) => row.domain)).toEqual(['new.example.com']);
     expect(result.current.table.emptyState).toBeNull();
+    expect(result.current.table.rows[0]?.machineHostname).toBe('host-new');
+    expect(result.current.table.rows[0]?.sourceSummary).toContain('host-new');
+    expect(result.current.table.rows[0]?.sourceSummary).not.toContain('0a1b2c3d4e5f');
 
     act(() => {
       result.current.table.onClearFilters();

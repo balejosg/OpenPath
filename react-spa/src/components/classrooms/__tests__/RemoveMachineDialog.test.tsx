@@ -6,7 +6,7 @@ const NOW = new Date('2026-12-05T12:00:00.000Z');
 
 function setup(lastSeen: string | null) {
   const props = {
-    machine: { id: 'machine-1', hostname: 'pc-01', lastSeen },
+    machine: { id: 'machine-1', hostname: 'pc-01--0a1b2c3d4e5f', lastSeen },
     busy: false,
     onRequestDecommission: vi.fn(),
     onForgetMachine: vi.fn(),

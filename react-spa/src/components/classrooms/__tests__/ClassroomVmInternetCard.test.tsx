@@ -255,8 +255,8 @@ describe('ClassroomVmInternetCard', () => {
           blocked: 3,
           allowed: 1,
           withoutVirtualBox: 2,
-          pending: ['pc04'],
-          failed: ['pc05', 'pc06'],
+          pending: ['pc04--0a1b2c3d4e5f'],
+          failed: ['pc05--0a1b2c3d4e5f', 'pc06--0a1b2c3d4e5f'],
           unconfirmed: 0,
         },
       })

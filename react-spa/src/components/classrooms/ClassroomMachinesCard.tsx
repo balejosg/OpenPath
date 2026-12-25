@@ -7,6 +7,7 @@ import { GroupSelect } from '../groups/GroupSelect';
 import { configPostureEntries } from '../../lib/config-posture';
 import RemoveMachineDialog from './RemoveMachineDialog';
 import EnrollmentPinPanel from './EnrollmentPinPanel';
+import { formatMachineName } from '../../lib/machine-name';
 
 interface ClassroomMachinesCardProps {
   admin: boolean;
@@ -194,7 +195,7 @@ export default function ClassroomMachinesCard({
                   <div className={`w-2.5 h-2.5 rounded-full ${statusColor}`} />
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-slate-900 truncate">
-                      {machine.hostname}
+                      {formatMachineName(machine.hostname)}
                     </p>
                     <p className="text-xs text-slate-500 truncate">
                       {machineStatusLabel}

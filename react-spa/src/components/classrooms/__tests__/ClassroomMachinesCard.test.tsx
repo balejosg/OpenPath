@@ -45,7 +45,7 @@ function buildClassroom(overrides: Partial<Classroom> = {}): Classroom {
     machines: [
       {
         id: 'machine-1',
-        hostname: 'pc-01',
+        hostname: 'pc-01--0a1b2c3d4e5f',
         lastSeen: '2026-03-06T08:00:00.000Z',
         status: 'online',
       },

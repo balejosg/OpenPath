@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
+import { formatMachineName } from '../../lib/machine-name';
 
 const UNINSTALL_RECENCY_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -82,7 +83,7 @@ export default function RemoveMachineDialog({
             <X size={18} />
           </button>
         </div>
-        <p className="text-sm font-medium text-slate-900">{machine.hostname}</p>
+        <p className="text-sm font-medium text-slate-900">{formatMachineName(machine.hostname)}</p>
         <p className="text-xs text-slate-500 mb-4">{lastSeenLabel}</p>
 
         <div className="space-y-3 mb-5">

@@ -13,6 +13,7 @@ import {
 } from './useDomainRequestsState';
 import { useOpenPathI18n } from '../i18n/product-i18n';
 import { getCurrentUser, isAdmin } from '../lib/auth';
+import { formatMachineName } from '../lib/machine-name';
 
 interface UseDomainRequestsViewModelOptions {
   canDeleteRequests: boolean;
@@ -115,7 +116,9 @@ export function useDomainRequestsViewModel({
     return {
       domain: request.domain,
       groupName: state.getGroupName(request.groupId),
-      machineHostname: request.machineHostname ?? t('domainRequests.machine.unknown'),
+      machineHostname: request.machineHostname
+        ? formatMachineName(request.machineHostname)
+        : t('domainRequests.machine.unknown'),
       ...(request.blockCause ? { blockCause: request.blockCause } : {}),
       ...(request.classDurationAvailable !== undefined
         ? { classDurationAvailable: request.classDurationAvailable }
@@ -167,7 +170,7 @@ export function useDomainRequestsViewModel({
       sourceSummary,
       request.originHost ? t('domainRequests.source.origin', { origin: request.originHost }) : null,
       request.machineHostname
-        ? t('domainRequests.source.host', { host: request.machineHostname })
+        ? t('domainRequests.source.host', { host: formatMachineName(request.machineHostname) })
         : null,
       request.errorType ? t('domainRequests.source.error', { error: request.errorType }) : null,
     ].filter(Boolean);
@@ -179,7 +182,7 @@ export function useDomainRequestsViewModel({
       id: request.id,
       domain: request.domain,
       reason: request.reason,
-      machineHostname: request.machineHostname ?? '—',
+      machineHostname: request.machineHostname ? formatMachineName(request.machineHostname) : '—',
       groupName: state.getGroupName(request.groupId),
       isOwnGroup,
       groupOwnerName: group?.ownerName ?? null,

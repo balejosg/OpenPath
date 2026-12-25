@@ -44,7 +44,7 @@ function buildRequest(overrides: Partial<ClassroomAppRequest> = {}): ClassroomAp
     clientVersion: '1.0.0',
     status: 'pending',
     requestCount: 2,
-    machineHostnames: ['pc01', 'pc02'],
+    machineHostnames: ['pc01--0a1b2c3d4e5f', 'pc02--0a1b2c3d4e5f'],
     createdAt: '2026-12-18T09:00:00.000Z',
     updatedAt: '2026-12-18T09:00:00.000Z',
     resolvedAt: null,
@@ -140,6 +140,7 @@ describe('ClassroomAppsCard', () => {
     const secondary = screen.getByTestId('app-request-secondary');
     expect(secondary).toHaveTextContent('Visual Studio Code');
     expect(secondary).toHaveTextContent('Code.exe');
+    expect(screen.getByText('Requested from 2 PC(s): pc01, pc02')).toBeInTheDocument();
   });
 
   it('does not let a misleading display name replace the signed product identity', async () => {

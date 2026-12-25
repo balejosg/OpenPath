@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
 import { normalizeSearchTerm, useNormalizedSearch } from './useNormalizedSearch';
 import type { DomainRequestGroup } from './useDomainRequestsData';
+import { formatMachineName } from '../lib/machine-name';
 
 export type SortOption = 'pending' | 'newest' | 'oldest';
 export type SourceFilter = 'all' | 'firefox-extension' | 'manual';
@@ -68,7 +69,9 @@ export function useDomainRequestsState({
         const matchesSearch =
           !normalizedSearchTerm ||
           normalizeSearchTerm(req.domain).includes(normalizedSearchTerm) ||
-          normalizeSearchTerm(req.machineHostname ?? '').includes(normalizedSearchTerm);
+          normalizeSearchTerm(formatMachineName(req.machineHostname ?? '')).includes(
+            normalizedSearchTerm
+          );
 
         if (!matchesSearch) return false;
         if (statusFilter !== 'all' && req.status !== statusFilter) return false;

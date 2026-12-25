@@ -12,6 +12,7 @@ import { PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY } from '../../hooks/usePending
 import { trpc } from '../../lib/trpc';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { formatMachineName } from '../../lib/machine-name';
 
 export interface ClassroomAppsClient {
   listApprovedApps(input: { classroomId: string }): Promise<ClassroomApprovedApp[]>;
@@ -189,7 +190,10 @@ export default function ClassroomAppsCard({
                       <p className="mt-1 text-xs text-slate-500">
                         {t('classroomApps.requests.machines', {
                           count: request.requestCount,
-                          machines: request.machineHostnames.slice(0, 3).join(', '),
+                          machines: request.machineHostnames
+                            .slice(0, 3)
+                            .map(formatMachineName)
+                            .join(', '),
                         })}
                       </p>
                     ) : null}
