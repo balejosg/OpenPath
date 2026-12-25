@@ -28,6 +28,10 @@ if (-not (Get-Command -Name 'Get-OpenPathMdmAppLockerPolicyXml' -ErrorAction Sil
     . (Join-Path $graceLeafRoot 'AppControl.MdmChannel.ps1')
 }
 
+if (-not (Get-Command -Name 'Get-OpenPathLocalGroupMemberSids' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $graceLeafRoot 'LocalGroupMembers.ps1')
+}
+
 function ConvertTo-OpenPathAppGraceUtc {
     [CmdletBinding()]
     param(
@@ -701,7 +705,7 @@ function Get-OpenPathAppGraceMemberSids {
         if ($null -ne $group -and (Get-Command -Name 'Get-LocalGroupMember' -ErrorAction SilentlyContinue)) {
             $groupName = if ($group.PSObject.Properties['Name']) { [string]$group.Name } else { $FallbackName }
             if (-not [string]::IsNullOrWhiteSpace($groupName)) {
-                try { $groupMembers = @(Get-LocalGroupMember -Group $groupName -ErrorAction Stop) } catch { $groupMembers = @() }
+                try { $groupMembers = @(Get-OpenPathLocalGroupMemberSids -GroupName $groupName) } catch { $groupMembers = @() }
             }
         }
     }

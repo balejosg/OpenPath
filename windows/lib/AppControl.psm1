@@ -19,13 +19,15 @@ $catalogLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Catalog.ps1'
 $classroomStateLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.ClassroomState.ps1'
 $postureLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1'
 $graceLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Grace.ps1'
+$groupMembersLeafPath = Join-Path $PSScriptRoot 'internal\LocalGroupMembers.ps1'
 $channelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Channel.ps1'
 $mdmChannelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.MdmChannel.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath)) {
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath, $groupMembersLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
 }
+. $groupMembersLeafPath
 . $catalogLeafPath
 . $classroomStateLeafPath
 . $postureLeafPath
@@ -34,6 +36,7 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $graceLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
+$script:OpenPathRestrictedGroupSyncReasonCode = ''
 $script:OpenPathAppLockerBackupPath = "$script:OpenPathRoot\data\applocker-backup.xml"
 
 function ConvertTo-OpenPathXmlAttribute {
@@ -110,6 +113,11 @@ function Get-OpenPathRestrictedGroupSid {
     }
 }
 
+function Get-OpenPathRestrictedGroupSyncReasonCode {
+    # Why the last Sync-OpenPathRestrictedGroup call could not read a group; empty otherwise.
+    return $script:OpenPathRestrictedGroupSyncReasonCode
+}
+
 function Sync-OpenPathRestrictedGroup {
     <#
     .SYNOPSIS
@@ -128,6 +136,7 @@ function Sync-OpenPathRestrictedGroup {
         [string]$DiagnosticStatusPath = ''
     )
 
+    $script:OpenPathRestrictedGroupSyncReasonCode = ''
     if (-not (Get-Command -Name Get-LocalGroup -ErrorAction SilentlyContinue)) {
         Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
             New-OpenPathAppControlPreconditionDiagnostic -Substep 'restricted-group-capability' -ReasonCode 'appcontrol_restricted_group_capability_unavailable')
@@ -158,42 +167,24 @@ function Sync-OpenPathRestrictedGroup {
         }
     }
 
-    $adminGroupName = $null
+    $adminMembers = @()
     try {
-        if (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue) {
-            $adminGroupObj = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue
-            if ($adminGroupObj) {
-                $adminGroupName = $adminGroupObj.Name
-            }
-        }
-    }
-    catch {}
-    if (-not $adminGroupName) {
-        $adminGroupName = 'Administrators'
-    }
-
-    $adminMembers = $null
-    try {
-        $adminMembers = @(Get-LocalGroupMember -Group $adminGroupName -ErrorAction Stop | ForEach-Object { [string]$_.SID.Value })
+        $adminMembers = @(Get-OpenPathLocalAdminUserSids)
     }
     catch {
+        $script:OpenPathRestrictedGroupSyncReasonCode = 'appcontrol_administrator_inventory_failed'
         Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
             New-OpenPathAppControlPreconditionDiagnostic -Substep 'administrator-inventory' -ReasonCode 'appcontrol_administrator_inventory_failed')
         Write-OpenPathLog "Unable to reconcile OpenPath-Restricted because Administrators membership could not be enumerated: $_" -Level WARN
         return $false
     }
-    if ($null -eq $adminMembers) {
-        Write-OpenPathLog "Unable to reconcile OpenPath-Restricted because Administrators membership could not be enumerated" -Level WARN
-        return $false
-    }
 
-    $existingMemberObjects = @()
     $existingMembers = @()
     try {
-        $existingMemberObjects = @(Get-LocalGroupMember -Group 'OpenPath-Restricted' -ErrorAction Stop)
-        $existingMembers = @($existingMemberObjects | ForEach-Object { [string]$_.SID.Value })
+        $existingMembers = @(Get-OpenPathLocalGroupMemberSids -GroupName 'OpenPath-Restricted')
     }
     catch {
+        $script:OpenPathRestrictedGroupSyncReasonCode = 'appcontrol_restricted_group_inventory_failed'
         Write-OpenPathAppControlDiagnosticFile -Path $DiagnosticStatusPath -Diagnostic (
             New-OpenPathAppControlPreconditionDiagnostic -Substep 'restricted-group-inventory' -ReasonCode 'appcontrol_restricted_group_inventory_failed')
         Write-OpenPathLog "Failed to enumerate OpenPath-Restricted members: $_" -Level WARN
@@ -222,7 +213,7 @@ function Sync-OpenPathRestrictedGroup {
         }
 
         # Verify postcondition: ensure every enabled non-admin user is actually in OpenPath-Restricted
-        $finalMembers = @(Get-LocalGroupMember -Group 'OpenPath-Restricted' -ErrorAction Stop | ForEach-Object { [string]$_.SID.Value })
+        $finalMembers = @(Get-OpenPathLocalGroupMemberSids -GroupName 'OpenPath-Restricted')
         $restrictedAdministrators = @($finalMembers | Where-Object { $_ -in $adminMembers })
         if ($restrictedAdministrators.Count -gt 0) {
             Write-OpenPathLog 'Failed to sync OpenPath-Restricted membership: administrator remains in restricted group' -Level WARN
@@ -555,8 +546,6 @@ function Get-OpenPathAdministratorUserSids {
     $sids = @()
     try {
         if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) { return @() }
-        $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue
-        $adminGroupName = if ($adminGroup) { $adminGroup.Name } else { 'Administrators' }
         $localUserSids = @()
         if (Get-Command -Name Get-LocalUser -ErrorAction SilentlyContinue) {
             try {
@@ -587,14 +576,7 @@ function Get-OpenPathAdministratorUserSids {
         }
         $knownGroupRids = @(512, 513, 514, 515, 516, 520, 521, 522, 525, 526, 527, 544, 545, 546, 547, 548, 549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 559, 560, 561, 562, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 590)
         $memberSids = [System.Collections.Generic.List[string]]::new()
-        foreach ($member in @(Get-LocalGroupMember -Group $adminGroupName -ErrorAction Stop)) {
-            if ($null -eq $member) { continue }
-            if (-not $member.PSObject.Properties['SID'] -or $null -eq $member.SID) { continue }
-            $sid = if ($member.SID -is [string]) { [string]$member.SID }
-            elseif ($member.SID.PSObject.Properties['Value']) { [string]$member.SID.Value }
-            else { [string]$member.SID }
-            if (-not [string]::IsNullOrWhiteSpace($sid)) { [void]$memberSids.Add($sid) }
-        }
+        foreach ($sid in @(Get-OpenPathLocalAdminUserSids)) { [void]$memberSids.Add($sid) }
         $lookupHasMembers = ($localUserSids.Count -gt 0) -and (@($memberSids | Where-Object { $candidateSid = $_; @($localUserSids | Where-Object { $_ -ieq $candidateSid }).Count -gt 0 }).Count -gt 0)
         foreach ($sid in @($memberSids.ToArray())) {
             if ($lookupHasMembers) {
@@ -1878,7 +1860,17 @@ function Get-OpenPathRestrictedIdentity {
         throw (New-OpenPathAppControlTargetException -Message 'OpenPath-Restricted has no resolvable SID' -Detail 'group-sid-unresolvable')
     }
 
-    $members = @(Get-LocalGroupMember -Group 'OpenPath-Restricted' -ErrorAction Stop)
+    try {
+        $members = @(Get-LocalGroupMember -Group 'OpenPath-Restricted' -ErrorAction Stop)
+    }
+    catch {
+        # An unresolvable member breaks the cmdlet and is useless as a representative
+        # student, so real local accounts go first.
+        $memberSids = @(Get-OpenPathLocalGroupMemberSids -GroupName 'OpenPath-Restricted')
+        $localSids = @(try { Get-LocalUser -ErrorAction Stop | ForEach-Object { Get-OpenPathSidString -Value $_.SID } } catch { })
+        $orderedSids = @($memberSids | Where-Object { $_ -in $localSids }) + @($memberSids | Where-Object { $_ -notin $localSids })
+        $members = @($orderedSids | ForEach-Object { [pscustomobject]@{ SID = $_ } })
+    }
     if ($members.Count -eq 0) {
         throw (New-OpenPathAppControlTargetException -Message 'OpenPath-Restricted has no members available for AppControl validation' -Detail 'group-empty' -GroupSid $groupSid)
     }
@@ -4845,6 +4837,7 @@ Export-ModuleMember -Function @(
     'Remove-OpenPathNonAdminAppControl',
     'Get-OpenPathRestrictedGroupSid',
     'Sync-OpenPathRestrictedGroup',
+    'Get-OpenPathRestrictedGroupSyncReasonCode',
     'Remove-OpenPathRestrictedGroup',
     'Get-OpenPathAppControlPendingRecovery',
     # Re-exported from the nested AppControl.Transaction module so script

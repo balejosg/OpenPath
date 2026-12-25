@@ -3198,6 +3198,62 @@ Describe "AppControl Module" {
             @($global:opAddedMembers).Count | Should -Be 0
         }
 
+        It "Adds a new student through ADSI when an unresolvable SID breaks <Broken>" -TestCases @(
+            @{ Broken = 'Administrators' }
+            @{ Broken = 'OpenPath-Restricted' }
+        ) {
+            param($Broken)
+            $global:opAddedMembers = @()
+            $global:opBrokenGroup = $Broken
+            function global:Get-LocalGroup { param($Name, $SID) [pscustomobject]@{ Name = $(if ($SID) { 'Administrators' } else { 'OpenPath-Restricted' }); SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-2000' } } }
+            function global:Get-LocalGroupMember {
+                param($Group)
+                if ($Group -eq $global:opBrokenGroup) { throw 'Failed to compare two elements in the array.' }
+                if ($Group -eq 'Administrators') { return [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } } }
+                if ('student' -in $global:opAddedMembers) { [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } } }
+            }
+            Mock Get-OpenPathLocalGroupMemberSidsFromAdsi {
+                param($GroupName)
+                'S-1-5-21-9-9-9-9999'
+                if ($GroupName -eq 'Administrators') { 'S-1-5-21-1-2-3-500' }
+                elseif ('student' -in $global:opAddedMembers) { 'S-1-5-21-1-2-3-1001' }
+            } -ModuleName AppControl
+            function global:Get-LocalUser {
+                @(
+                    [pscustomobject]@{ Name = 'admin';   Enabled = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } },
+                    [pscustomobject]@{ Name = 'student'; Enabled = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+                )
+            }
+            function global:Add-LocalGroupMember { param($Group, $Member) $global:opAddedMembers += [string]$Member }
+            try {
+                Sync-OpenPathRestrictedGroup -CreateIfMissing $true | Should -BeTrue
+                @($global:opAddedMembers) | Should -Be @('student')
+                Get-OpenPathRestrictedGroupSyncReasonCode | Should -BeNullOrEmpty
+            }
+            finally { Remove-Variable -Name opBrokenGroup -Scope Global -ErrorAction SilentlyContinue }
+        }
+
+        It "Adds nobody and names the cause when the administrators cannot be read at all" {
+            $global:opAddedMembers = @()
+            function global:Get-LocalGroup { [pscustomobject]@{ Name = 'Administrators'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-2000' } } }
+            function global:Get-LocalGroupMember { throw 'cmdlet failed' }
+            Mock Get-OpenPathLocalGroupMemberSidsFromAdsi { throw 'adsi failed' } -ModuleName AppControl
+            function global:Get-LocalUser { [pscustomobject]@{ Name = 'admin'; Enabled = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } } }
+            function global:Add-LocalGroupMember { param($Group, $Member) $global:opAddedMembers += [string]$Member }
+
+            Sync-OpenPathRestrictedGroup -CreateIfMissing $true | Should -BeFalse
+            @($global:opAddedMembers).Count | Should -Be 0
+            Get-OpenPathRestrictedGroupSyncReasonCode | Should -Be 'appcontrol_administrator_inventory_failed'
+        }
+
+        It "Validates AppLocker with a real local student, not with the unresolvable SID" {
+            function global:Get-LocalGroup { [pscustomobject]@{ Name = 'OpenPath-Restricted'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-2000' } } }
+            function global:Get-LocalGroupMember { throw 'Failed to compare two elements in the array.' }
+            function global:Get-LocalUser { [pscustomobject]@{ Name = 'student'; Enabled = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } } }
+            Mock Get-OpenPathLocalGroupMemberSidsFromAdsi { @('S-1-5-21-9-9-9-9999', 'S-1-5-21-1-2-3-1001') } -ModuleName AppControl
+            InModuleScope AppControl { (Get-OpenPathRestrictedIdentity).UserSid | Should -Be 'S-1-5-21-1-2-3-1001' }
+        }
+
         It "Never adds enabled admin accounts to OpenPath-Restricted" {
             $global:opAddedMembers = @()
             function global:Get-LocalGroup { [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } } }

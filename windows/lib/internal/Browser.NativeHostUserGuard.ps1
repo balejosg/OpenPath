@@ -8,6 +8,9 @@
 if (-not (Get-Command -Name 'Get-OpenPathCapabilityStoragePath' -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'CapabilityStorage.ps1')
 }
+if (-not (Get-Command -Name 'Get-OpenPathLocalAdminUserSids' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'LocalGroupMembers.ps1')
+}
 
 function Get-OpenPathLoadedUserHiveSids {
     # Returns loaded non-system user SIDs under HKEY_USERS (mockable for tests).
@@ -27,49 +30,6 @@ function Get-OpenPathLoadedUserHiveSids {
     catch {
         return @()
     }
-}
-
-function Get-OpenPathLocalAdminSidsFromCmdlet {
-    # Windows PowerShell throws here when the group holds a SID it cannot resolve.
-    $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction Stop
-    return @(
-        Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop |
-            Where-Object { $_.SID } |
-            ForEach-Object { [string]$_.SID.Value }
-    )
-}
-
-function Get-OpenPathLocalAdminSidsFromAdsi {
-    # Lists the same members through ADSI, which tolerates unresolvable SIDs. The group
-    # name is localized, so it is always resolved from the well-known SID.
-    $groupSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-    $groupName = $groupSid.Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
-    $group = [ADSI]"WinNT://$env:COMPUTERNAME/$groupName,group"
-    return @(
-        foreach ($member in @($group.Invoke('Members'))) {
-            $sidBytes = $member.GetType().InvokeMember(
-                'objectSid', [System.Reflection.BindingFlags]::GetProperty, $null, $member, $null)
-            [System.Security.Principal.SecurityIdentifier]::new([byte[]]$sidBytes, 0).Value
-        }
-    )
-}
-
-function Get-OpenPathLocalAdminUserSids {
-    # Returns SIDs of local Administrators (S-1-5-32-544) members (mockable for tests).
-    # Throws when they cannot be read: an empty list would make every administrator look
-    # like a student. The group is never really empty, so empty counts as unreadable.
-    $failures = @()
-    foreach ($reader in 'Get-OpenPathLocalAdminSidsFromCmdlet', 'Get-OpenPathLocalAdminSidsFromAdsi') {
-        try {
-            $sids = @(& $reader | Where-Object { $_ })
-            if ($sids.Count -gt 0) { return $sids }
-            $failures += "${reader}: empty"
-        }
-        catch {
-            $failures += "${reader}: $($_.Exception.Message)"
-        }
-    }
-    throw "Could not read the local administrators ($($failures -join '; '))"
 }
 
 function Get-OpenPathNativeHostUserDenyRights {

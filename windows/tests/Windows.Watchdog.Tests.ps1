@@ -4292,6 +4292,16 @@ Describe 'AppControl transaction final findings' {
         $result.Healthy | Should -BeFalse
         $result.ReasonCodes | Should -Contain 'appcontrol_group_sync_failed'
     }
+    It 'reports why the group sync failed next to the generic code' {
+        function global:Get-OpenPathRestrictedGroupSyncReasonCode { 'appcontrol_administrator_inventory_failed' }
+        try {
+            $global:opTransactionInitiallyHealthy = $false
+            $result = Invoke-OpenPathWatchdogAppControlHealth -Config ([pscustomobject]@{ appControlCommitState = 'committed' }) -OpenPathRoot $TestDrive -GroupSyncFailed $true
+            $result.ReasonCodes | Should -Contain 'appcontrol_group_sync_failed'
+            $result.ReasonCodes | Should -Contain 'appcontrol_administrator_inventory_failed'
+        }
+        finally { Remove-Item Function:\Get-OpenPathRestrictedGroupSyncReasonCode -ErrorAction SilentlyContinue }
+    }
     It 'preserves a missing group after a successful policy repair' {
         $global:opTransactionInitiallyHealthy = $false
         $global:opTransactionGroupMissing = $true

@@ -48,6 +48,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\AppControl.MdmChannel.ps1",
         "$script:OpenPathRoot\lib\internal\AppControl.Posture.ps1",
         "$script:OpenPathRoot\lib\internal\AppControl.Grace.ps1",
+        "$script:OpenPathRoot\lib\internal\LocalGroupMembers.ps1",
         "$script:OpenPathRoot\lib\internal\Tray.Build.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointStateReconciler.ps1",
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.ps1",

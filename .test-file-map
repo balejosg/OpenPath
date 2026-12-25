@@ -418,4 +418,5 @@ scripts/assert-wedu-captive-portal-result.mjs|tests/wedu-captive-portal-result.t
 scripts/run-wedu-captive-portal-lab-ci.sh|tests/wedu-captive-portal-lab-ci.bats,tests/windows-runner-direct.test.mjs
 windows/lib/internal/PolicySigning.ps1|windows/tests/Windows.PolicySigning.Tests.ps1
 windows/lib/internal/Browser.NativeHostUserGuard.ps1|windows/tests/Windows.Browser.NativeHostUserGuard.Tests.ps1
+windows/lib/internal/LocalGroupMembers.ps1|windows/tests/Windows.LocalGroupMembers.Tests.ps1,windows/tests/Windows.AppControl.Tests.ps1,windows/tests/Windows.Browser.NativeHostUserGuard.Tests.ps1
 linux/libexec/policy-sign.py|tests/policy_signing.bats

@@ -1050,6 +1050,10 @@ function Invoke-OpenPathWatchdogAppControlHealth {
     # Add these independent findings after selecting the final policy snapshot.
     if ($groupReconciliationFailed) {
         & $addCode 'appcontrol_group_sync_failed'
+        if (Get-Command -Name 'Get-OpenPathRestrictedGroupSyncReasonCode' -ErrorAction SilentlyContinue) {
+            $groupSyncReasonCode = [string](Get-OpenPathRestrictedGroupSyncReasonCode)
+            if ($groupSyncReasonCode) { & $addCode $groupSyncReasonCode }
+        }
         & $addIssue 'OpenPath-Restricted group membership reconciliation failed'
         & $addRecoveryIssue 'OpenPath-Restricted group membership reconciliation failed'
     }

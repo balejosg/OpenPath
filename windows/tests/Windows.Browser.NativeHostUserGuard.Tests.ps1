@@ -66,24 +66,6 @@ Describe 'Windows HKU native host user guard' {
         ($rights -band [System.Security.AccessControl.RegistryRights]::QueryValues) | Should -Be 0
     }
 
-    It 'falls back to ADSI when Get-LocalGroupMember cannot list the administrators' {
-        Mock Get-OpenPathLocalAdminSidsFromCmdlet { throw 'Failed to compare two elements in the array.' }
-        Mock Get-OpenPathLocalAdminSidsFromAdsi { @('S-1-5-21-1-2-3-500', 'S-1-5-21-1-2-3-1001') }
-        Get-OpenPathLocalAdminUserSids | Should -Be @('S-1-5-21-1-2-3-500', 'S-1-5-21-1-2-3-1001')
-    }
-
-    It 'throws instead of reporting no administrators when neither reader works' {
-        Mock Get-OpenPathLocalAdminSidsFromCmdlet { throw 'cmdlet failed' }
-        Mock Get-OpenPathLocalAdminSidsFromAdsi { throw 'adsi failed' }
-        { Get-OpenPathLocalAdminUserSids } | Should -Throw '*administrators*'
-    }
-
-    It 'treats an empty administrators list as unreadable' {
-        Mock Get-OpenPathLocalAdminSidsFromCmdlet { }
-        Mock Get-OpenPathLocalAdminSidsFromAdsi { }
-        { Get-OpenPathLocalAdminUserSids } | Should -Throw '*administrators*'
-    }
-
     It 'repairs existing keys but pins no new hive while the administrators are unknown' {
         $script:PinnedSids = @()
         Mock Get-OpenPathLoadedUserHiveSids { @('S-1-5-21-1-2-3-1000', 'S-1-5-21-1-2-3-1001') }

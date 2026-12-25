@@ -115,6 +115,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/Firewall.Policy.ps1`
 - `internal/Firewall.State.ps1`
 - `internal/Firewall.Teardown.ps1`: single owner of reverting OpenPath firewall state.
+- `internal/LocalGroupMembers.ps1`: single owner of local group member reads, with an ADSI fallback for unresolvable SIDs.
 - `internal/NativeHost.Actions.Bootstrap.ps1`
 - `internal/NativeHost.Actions.CaptivePortal.ps1`
 - `internal/NativeHost.Actions.MessageDispatch.ps1`
