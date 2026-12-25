@@ -206,6 +206,21 @@ Describe "Watchdog Script" {
             Mock Write-OpenPathLog { [void]$global:WdLogs.Add("$Level|$Message") }
             Mock Get-OpenPathPolicyValueOwner { $global:WdOwner }
             Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Sync-OpenPathFirefoxNetworkAutoconfig' }
+            # The real guard writes to every loaded HKEY_USERS hive of the test machine.
+            Mock Sync-OpenPathFirefoxNativeHostUserGuard { $true }
+        }
+
+        It "Pins the native host of every user from the modules the watchdog loads" {
+            # Only Browser.psm1 is imported, as in Test-DNSHealth.ps1: a missing re-export
+            # makes the Get-Command guard skip the pinning without any warning.
+            Import-Module (Join-Path $script:LibRoot 'Browser.psm1') -Force -Global -ErrorAction Stop
+            Mock Sync-OpenPathFirefoxManagedExtensionPolicy { [pscustomobject]@{ Changed = $false } }
+
+            Invoke-OpenPathWatchdogFirefoxPolicySync
+
+            Should -Invoke Sync-OpenPathFirefoxNativeHostUserGuard -Times 1 -Exactly -ParameterFilter {
+                $ManifestPath -like '*whitelist_native_host.json'
+            }
         }
 
         It "Only the first of two watchdog cycles bumps the GPO version" {

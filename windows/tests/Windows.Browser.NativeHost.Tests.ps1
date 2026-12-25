@@ -3577,6 +3577,12 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         $exported | Should -Contain "Get-OpenPathFirefoxNativeHostCompiledHealth"
     }
 
+    It "Re-exports the manifest path that the watchdog user guard needs" {
+        Import-Module $browserModulePath -Force -Global -ErrorAction Stop
+        $exported = @((Get-Module -Name "Browser" | Select-Object -Last 1).ExportedFunctions.Keys)
+        $exported | Should -Contain "Get-OpenPathFirefoxNativeHostManifestPath"
+    }
+
     Context "Non-blocking ensure lock (Phase 8c)" {
         BeforeAll {
             Import-Module $nativeHostModulePath -Force -Global -ErrorAction Stop

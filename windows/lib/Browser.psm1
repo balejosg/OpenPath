@@ -666,6 +666,8 @@ Export-ModuleMember -Function @(
     # them.
     'Invoke-OpenPathFirefoxNativeHostCompiledEnsure',
     'Get-OpenPathFirefoxNativeHostCompiledHealth',
+    # The watchdog re-pins the per-user native host key through this path.
+    'Get-OpenPathFirefoxNativeHostManifestPath',
     'Unregister-OpenPathFirefoxNativeHost',
     'Sync-OpenPathFirefoxManagedExtensionPolicy',
     'Test-OpenPathFirefoxManagedExtensionReady',
