@@ -296,7 +296,7 @@ Describe "Browser Module - Chromium Policy" {
             Mock Remove-OpenPathManagedPolicyValue { [PSCustomObject]@{ Removed = $true; FailureCode = '' } } -ModuleName Browser
             Mock Get-OpenPathPolicyValueOwner { [PSCustomObject]@{ Owner = 'None'; GpoName = ''; Evidence = @() } } -ModuleName Browser
             Mock Sync-OpenPathFirefoxManagedExtensionPolicy { return $true } -ModuleName Browser
-            Mock Remove-OpenPathFirefoxMachineExtensionPolicy { throw 'Firefox managed extension policy should be preserved' } -ModuleName Browser.FirefoxPolicy
+            Mock Get-OpenPathFirefoxMachineExtensionSettingsState { throw 'Firefox managed extension policy should be preserved' } -ModuleName Browser.FirefoxPolicy
             Mock Remove-OpenPathManagedPolicyValue { throw 'Firefox hardening policies should be preserved' } -ModuleName Browser.FirefoxPolicy
             Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
 
@@ -304,7 +304,7 @@ Describe "Browser Module - Chromium Policy" {
 
             Should -Invoke Remove-OpenPathManagedPolicyValue -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
 
-            Should -Invoke Remove-OpenPathFirefoxMachineExtensionPolicy -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
+            Should -Invoke Get-OpenPathFirefoxMachineExtensionSettingsState -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
             Should -Invoke Sync-OpenPathFirefoxManagedExtensionPolicy -ModuleName Browser -Times 1 -Exactly
             @($script:removedBrowserPolicyPaths | Where-Object { $_ -like '*Mozilla Firefox*distribution*policies.json' }).Count | Should -Be 0
         }
@@ -336,7 +336,11 @@ Describe "Browser Module - Chromium Policy" {
                     param([string]$Message, [string]$Level)
                     $script:logCalls += [PSCustomObject]@{ Message = $Message; Level = $Level }
                 } -ModuleName Browser
-                Mock Remove-OpenPathFirefoxMachineExtensionPolicy { $true } -ModuleName Browser.FirefoxPolicy
+                # Remove-BrowserPolicy calls the extension removal module-qualified, which skips a mock of
+                # that function; without this the test reads the real registry of the machine.
+                Mock Get-OpenPathFirefoxMachineExtensionSettingsState {
+                    [PSCustomObject]@{ Writable = $true; Settings = [ordered]@{}; Source = 'None'; Type = ''; Reason = '' }
+                } -ModuleName Browser.FirefoxPolicy
                 Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
                 $script:firefoxValueRemovals = @()
                 $script:firefoxValueRemoveResult = $null
