@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import WeeklyCalendar from '../WeeklyCalendar';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
 import { getWeekMonday } from '../teacher/teacher-schedule-model';
@@ -31,6 +31,23 @@ describe('WeeklyCalendar Component', () => {
     expect(screen.getByText('Time')).toBeInTheDocument();
     expect(screen.getByText('Monday')).toBeInTheDocument();
     expect(screen.getByText('Friday')).toBeInTheDocument();
+  });
+
+  it('shows the grid from md upwards and the daily list below it', () => {
+    render(
+      <WeeklyCalendar
+        schedules={[]}
+        groups={groups}
+        onAddClick={vi.fn()}
+        onEditClick={vi.fn()}
+        onDeleteClick={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('weekly-calendar-scroll')).toHaveClass('hidden', 'md:block');
+    const mobile = screen.getByTestId('weekly-calendar-mobile');
+    expect(mobile).toHaveClass('md:hidden');
+    expect(within(mobile).getByRole('region', { name: 'Monday' })).toBeInTheDocument();
   });
 
   it('calls onAddClick when clicking an hour cell', () => {

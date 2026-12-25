@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DomainRequestsTableModel } from '../../../hooks/useDomainRequestsViewModel';
 import { DomainRequestsTable } from '../DomainRequestsTable';
@@ -52,7 +52,17 @@ function buildModel(overrides: Partial<DomainRequestsTableModel> = {}): DomainRe
   };
 }
 
+/** Desktop table and phone cards share the DOM and are switched with CSS. */
+const desktop = () => within(screen.getByTestId('domain-requests-desktop'));
+
 describe('DomainRequestsTable', () => {
+  it('shows the table from md upwards and the cards below it', () => {
+    render(<DomainRequestsTable model={buildModel()} />);
+
+    expect(screen.getByTestId('domain-requests-desktop')).toHaveClass('hidden', 'md:block');
+    expect(screen.getByTestId('domain-requests-mobile')).toHaveClass('md:hidden');
+  });
+
   it('renders the no-requests empty state', () => {
     render(
       <DomainRequestsTable
@@ -78,8 +88,8 @@ describe('DomainRequestsTable', () => {
       <DomainRequestsTable model={buildModel({ rows: [{ ...pendingRow, domain: 'file://' }] })} />
     );
 
-    expect(screen.getByTestId('domain-name')).toHaveTextContent('Files on the computer');
-    expect(screen.getByLabelText('Select Files on the computer')).toBeInTheDocument();
+    expect(desktop().getByTestId('domain-name')).toHaveTextContent('Files on the computer');
+    expect(desktop().getByLabelText('Select Files on the computer')).toBeInTheDocument();
   });
 
   it('renders the filtered empty state and clears filters', () => {
@@ -131,11 +141,11 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    fireEvent.click(screen.getByLabelText('Bulk select page'));
-    fireEvent.click(screen.getByLabelText('Select example.com'));
-    fireEvent.click(screen.getByTitle('Approve'));
-    fireEvent.click(screen.getByTitle('Reject'));
-    fireEvent.click(screen.getByTitle('Delete'));
+    fireEvent.click(desktop().getByLabelText('Bulk select page'));
+    fireEvent.click(desktop().getByLabelText('Select example.com'));
+    fireEvent.click(desktop().getByTitle('Approve'));
+    fireEvent.click(desktop().getByTitle('Reject'));
+    fireEvent.click(desktop().getByTitle('Delete'));
 
     expect(onToggleSelectPage).toHaveBeenCalled();
     expect(onToggleRequest).toHaveBeenCalledWith('req-1');
@@ -153,7 +163,7 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.getByText('Bloqueado por regla *.google.com')).toBeInTheDocument();
+    expect(desktop().getByText('Bloqueado por regla *.google.com')).toBeInTheDocument();
 
     rerender(
       <DomainRequestsTable
@@ -163,7 +173,7 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.queryByText(/Bloqueado por regla/)).not.toBeInTheDocument();
+    expect(desktop().queryByText(/Bloqueado por regla/)).not.toBeInTheDocument();
   });
 
   it('shows Your group badges and author metadata when ownership is shown', () => {
@@ -192,9 +202,9 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.getByText('Your group')).toBeInTheDocument();
-    expect(screen.getByText('Teacher Two')).toBeInTheDocument();
-    expect(screen.getByText('No owner')).toBeInTheDocument();
+    expect(desktop().getByText('Your group')).toBeInTheDocument();
+    expect(desktop().getByText('Teacher Two')).toBeInTheDocument();
+    expect(desktop().getByText('No owner')).toBeInTheDocument();
   });
 
   it('can hide delete actions while keeping approve and reject available', () => {
@@ -206,9 +216,9 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.getByTitle('Approve')).toBeInTheDocument();
-    expect(screen.getByTitle('Reject')).toBeInTheDocument();
-    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+    expect(desktop().getByTitle('Approve')).toBeInTheDocument();
+    expect(desktop().getByTitle('Reject')).toBeInTheDocument();
+    expect(desktop().queryByTitle('Delete')).not.toBeInTheDocument();
   });
 
   it('renders reviewed rows without selection or review actions and hides empty pagination', () => {
@@ -239,12 +249,12 @@ describe('DomainRequestsTable', () => {
       />
     );
 
-    expect(screen.getByText('approved.example')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Select approved.example')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Approve')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Reject')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Delete')).toBeInTheDocument();
-    expect(screen.queryByText(/Mostrando/)).not.toBeInTheDocument();
+    expect(desktop().getByText('approved.example')).toBeInTheDocument();
+    expect(desktop().queryByLabelText('Select approved.example')).not.toBeInTheDocument();
+    expect(desktop().queryByTitle('Approve')).not.toBeInTheDocument();
+    expect(desktop().queryByTitle('Reject')).not.toBeInTheDocument();
+    expect(desktop().getByTitle('Delete')).toBeInTheDocument();
+    expect(desktop().queryByText(/Mostrando/)).not.toBeInTheDocument();
   });
 
   it('dispatches pagination updates and disables boundary controls', () => {

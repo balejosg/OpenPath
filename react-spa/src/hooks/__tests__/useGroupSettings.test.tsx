@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGroupSettings } from '../useGroupSettings';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 
 const mockRefetch = vi.fn().mockResolvedValue(undefined);
 const mockUpdate = vi.fn();
@@ -44,6 +45,7 @@ describe('useGroupSettings', () => {
   it('exposes metadata from the allowed groups cache when active', () => {
     const { result } = renderHook(() => useGroupSettings({ groupId: 'group-1', active: true }));
     expect(result.current.metadata).toEqual({
+      slug: 'grupo-1',
       displayName: 'Grupo 1',
       status: 'Active',
       visibility: 'private',
@@ -92,6 +94,29 @@ describe('useGroupSettings', () => {
       expect(result.current.error).toBe('Review the group settings before saving.')
     );
     expect(result.current.isOpen).toBe(true);
+  });
+
+  it.each([
+    ['BAD_REQUEST', 'Revisa los ajustes del grupo antes de guardar.'],
+    ['FORBIDDEN', 'No tienes permiso para modificar este grupo.'],
+    ['INTERNAL_SERVER_ERROR', 'No se pudo actualizar el grupo. Inténtalo de nuevo.'],
+  ])('translates the %s save error', async (code, message) => {
+    localStorage.setItem('openpath.locale', 'es');
+    try {
+      mockUpdate.mockRejectedValueOnce({ data: { code } });
+      const { result } = renderHook(() => useGroupSettings({ groupId: 'group-1', active: true }), {
+        wrapper: OpenPathI18nProvider,
+      });
+
+      act(() => result.current.open());
+      await act(async () => {
+        await result.current.save();
+      });
+
+      expect(result.current.error).toBe(message);
+    } finally {
+      localStorage.removeItem('openpath.locale');
+    }
   });
 
   it('loads the deletion status when opened', async () => {

@@ -27,6 +27,7 @@ interface AppMainContentProps {
   onInitialSelectedClassroomIdConsumed: () => void;
   onNavigateToClassroom: (classroom: { id: string; name: string }) => void;
   onNavigateToRules: (group: SelectedGroup) => void;
+  onNavigateToGroups?: () => void;
 }
 
 export function getTitleForTab(
@@ -79,6 +80,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
   onInitialSelectedClassroomIdConsumed,
   onNavigateToClassroom,
   onNavigateToRules,
+  onNavigateToGroups,
 }) => {
   switch (activeTab) {
     case 'dashboard':
@@ -91,6 +93,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
+          onNavigateToGroups={onNavigateToGroups}
         />
       );
     case 'classrooms':
@@ -121,6 +124,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
+          onNavigateToGroups={onNavigateToGroups}
         />
       );
     case 'settings':
@@ -132,6 +136,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
+          onNavigateToGroups={onNavigateToGroups}
         />
       );
     default:
@@ -144,6 +149,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
+          onNavigateToGroups={onNavigateToGroups}
         />
       );
   }

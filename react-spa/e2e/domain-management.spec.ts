@@ -150,6 +150,13 @@ async function deleteDomainRequestViaApi(page: Page, requestId: string): Promise
   });
 }
 
+/** The page opens on pending requests; reviewed ones only stay listed under "all". */
+async function showAllStatuses(page: Page): Promise<void> {
+  await page
+    .getByRole('combobox', { name: /Filter by status|Filtrar por estado/i })
+    .selectOption('all');
+}
+
 function getRequestRow(page: Page, domain: string) {
   return page.locator('[data-testid="request-row"]').filter({ hasText: domain }).first();
 }
@@ -180,6 +187,7 @@ test.describe('Domain Request Management', () => {
     try {
       const requestsPage = new DomainRequestsPage(page);
       await requestsPage.goto();
+      await showAllStatuses(page);
       const pendingRow = getRequestRow(page, request.domain);
 
       await expect(pendingRow).toHaveAttribute('data-status', 'pending');
@@ -200,6 +208,7 @@ test.describe('Domain Request Management', () => {
     try {
       const requestsPage = new DomainRequestsPage(page);
       await requestsPage.goto();
+      await showAllStatuses(page);
       const pendingRow = getRequestRow(page, request.domain);
 
       await expect(pendingRow).toHaveAttribute('data-status', 'pending');

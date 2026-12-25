@@ -1,5 +1,5 @@
 import type { GroupVisibility } from '@openpath/shared';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { AlertCircle, Loader2, Trash2 } from 'lucide-react';
 import { useT } from '../../i18n/product-i18n';
 import type { GroupDeleteError, GroupDeletionState } from '../../hooks/useGroupSettings';
@@ -40,6 +40,8 @@ export function GroupSettingsForm({
   onDelete,
 }: GroupSettingsFormProps) {
   const t = useT();
+  const displayNameId = useId();
+  const displayNameHintId = useId();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const showDeleteSection =
     onDelete !== undefined && deletion?.kind === 'ready' && deletion.canDelete;
@@ -64,14 +66,20 @@ export function GroupSettingsForm({
         <p className="text-xs text-slate-500">{t('groups.configureModal.slug', { slug })}</p>
       )}
       <div>
-        <label className="block text-sm font-medium text-slate-700 mb-1">
-          {t('groups.configureModal.descriptionLabel')}
+        <label htmlFor={displayNameId} className="block text-sm font-medium text-slate-700 mb-1">
+          {t('groups.configureModal.displayNameLabel')}
         </label>
-        <textarea
+        <input
+          type="text"
+          id={displayNameId}
+          aria-describedby={displayNameHintId}
           value={description}
           onChange={(event) => onDescriptionChange(event.target.value)}
-          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none h-20 resize-none"
+          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
         />
+        <p id={displayNameHintId} className="mt-1 text-xs text-slate-500">
+          {t('groups.configureModal.displayNameHint')}
+        </p>
       </div>
       <div>
         <label className="block text-sm font-medium text-slate-700 mb-2">

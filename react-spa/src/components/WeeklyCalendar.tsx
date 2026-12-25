@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { WeeklyCalendarDayColumn } from './weekly-calendar/WeeklyCalendarDayColumn';
+import { WeeklyCalendarMobileList } from './weekly-calendar/WeeklyCalendarMobileList';
 import { WeeklyCalendarHeader } from './weekly-calendar/WeeklyCalendarHeader';
 import { DAYS, HOURS, START_HOUR, type WeeklyCalendarGroupInfo } from './weekly-calendar/shared';
 import { useWeeklyCalendarLayout } from './weekly-calendar/useWeeklyCalendarLayout';
@@ -70,9 +71,8 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
       <div
         data-testid="weekly-calendar-scroll"
         className={cn(
-          fillAvailable
-            ? 'max-h-[520px] overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1'
-            : 'max-h-[520px] md:max-h-[640px] overflow-y-auto'
+          'hidden md:block overflow-y-auto',
+          fillAvailable ? 'max-h-[520px] lg:max-h-none lg:min-h-0 lg:flex-1' : 'max-h-[640px]'
         )}
       >
         <div
@@ -115,6 +115,20 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
           ))}
         </div>
       </div>
+
+      <WeeklyCalendarMobileList
+        byDay={byDay}
+        oneOffByDay={oneOffByDay}
+        weekDates={weekDates}
+        todayKey={todayKey}
+        groupColorMap={groupColorMap}
+        groupNameMap={groupNameMap}
+        onAddClick={onAddClick}
+        onEditClick={onEditClick}
+        onDeleteClick={onDeleteClick}
+        onOneOffEditClick={onOneOffEditClick}
+        onOneOffDeleteClick={onOneOffDeleteClick}
+      />
     </div>
   );
 };

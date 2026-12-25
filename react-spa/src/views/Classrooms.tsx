@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClassroomVmInternetStatus } from '@openpath/shared';
 import { MonitorCog, Trash2 } from 'lucide-react';
 
@@ -11,6 +11,7 @@ import ClassroomVmInternetCard, {
   getClassroomVmInternetStateLine,
 } from '../components/classrooms/ClassroomVmInternetCard';
 import ClassroomDetailPane, {
+  type ClassroomDetailTab,
   type ClassroomDetailTabRequest,
 } from '../components/classrooms/ClassroomDetailPane';
 import ClassroomListPane from '../components/classrooms/ClassroomListPane';
@@ -31,6 +32,14 @@ interface ClassroomsProps {
    * object for every request (for example, each click on an application request in the bell).
    */
   initialDetailTab?: ClassroomDetailTabRequest | null;
+  /**
+   * Called when the classroom shown in the detail pane changes, including the automatic
+   * first selection, so a host can mirror it (for example, in the URL). `null` means that
+   * the shown classroom went away; it is not reported while the list is still loading.
+   */
+  onSelectedClassroomChange?: (classroomId: string | null) => void;
+  /** Called when the visible detail tab changes; the initial default tab is not reported. */
+  onActiveTabChange?: (tab: ClassroomDetailTab) => void;
   renderWindowsInstallAction?: (classroomId: string) => React.ReactNode;
   renderEnrollmentPinPanel?: (classroomId: string, variant: 'bar' | 'modal') => React.ReactNode;
   /**
@@ -45,6 +54,8 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
   initialDetailTab = null,
+  onSelectedClassroomChange,
+  onActiveTabChange,
   renderWindowsInstallAction,
   renderEnrollmentPinPanel,
   canDeleteClassroom,
@@ -97,6 +108,14 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       onInitialSelectedClassroomIdConsumed?.();
     }
   }, [initialSelectedClassroomId, onInitialSelectedClassroomIdConsumed]);
+
+  const shownClassroomId = selectedClassroom?.id ?? null;
+  const reportedClassroomIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (reportedClassroomIdRef.current === shownClassroomId) return;
+    reportedClassroomIdRef.current = shownClassroomId;
+    onSelectedClassroomChange?.(shownClassroomId);
+  }, [onSelectedClassroomChange, shownClassroomId]);
 
   const {
     activeGroupOverwriteConfirm,
@@ -265,6 +284,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           }
           requestedTab={selectedClassroom ? requestedDetailTab : null}
           onRequestedTabApplied={handleRequestedDetailTabApplied}
+          onActiveTabChange={onActiveTabChange}
           enrollmentPinPanel={machinesPinPanel}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}

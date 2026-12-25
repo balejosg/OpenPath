@@ -727,6 +727,41 @@ describe('Classrooms', () => {
     );
   });
 
+  it('reports the shown classroom and tab so a host can mirror them', async () => {
+    const room = {
+      defaultGroupId: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      status: 'operational',
+      machineCount: 0,
+      onlineMachineCount: 0,
+    };
+    mockClassroomsListQuery.mockResolvedValue([
+      { ...room, id: 'classroom-1', name: 'Aula A', displayName: 'Aula A' },
+      { ...room, id: 'classroom-2', name: 'Aula B', displayName: 'Aula B' },
+    ]);
+    const onSelectedClassroomChange = vi.fn();
+    const onActiveTabChange = vi.fn();
+
+    renderClassrooms({
+      initialSelectedClassroomId: 'classroom-2',
+      onSelectedClassroomChange,
+      onActiveTabChange,
+    });
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Aula B' })).toBeInTheDocument();
+    expect(onSelectedClassroomChange.mock.calls).toEqual([['classroom-2']]);
+
+    fireEvent.click(screen.getByText('Aula A'));
+    await waitFor(() => {
+      expect(onSelectedClassroomChange).toHaveBeenLastCalledWith('classroom-1');
+    });
+
+    expect(onActiveTabChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: /Schedule/i }));
+    expect(onActiveTabChange.mock.calls).toEqual([['schedule']]);
+  });
+
   it('does not reapply a requested detail tab after the user switches tabs and selection reloads', async () => {
     mockClassroomsListQuery.mockResolvedValue([
       {

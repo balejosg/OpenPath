@@ -186,7 +186,8 @@ export function useDomainRequestsState({
 
   const hasActiveFilters =
     normalizedSearchTerm.length > 0 ||
-    statusFilter !== 'all' ||
+    statusFilter === 'approved' ||
+    statusFilter === 'rejected' ||
     sourceFilter !== 'all' ||
     groupFilter !== '';
   const canBulkSelectInPage = pendingIdsInPage.length > 0;

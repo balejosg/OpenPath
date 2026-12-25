@@ -45,7 +45,9 @@ export default function DomainRequests({ canDeleteRequests = true }: DomainReque
       {!viewModel.loading && viewModel.pendingCount > 0 && (
         <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="font-medium text-slate-700">Pendientes: {viewModel.pendingCount}</span>
+            <span className="font-medium text-slate-700">
+              {t('domainRequests.pendingSummary', { count: viewModel.pendingCount })}
+            </span>
           </div>
         </div>
       )}

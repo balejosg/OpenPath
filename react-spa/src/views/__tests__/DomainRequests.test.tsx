@@ -20,6 +20,11 @@ focusManager.setEventListener((handleFocus) => {
   };
 });
 
+/** Desktop table and phone cards share the DOM and are switched with CSS. */
+const table = () => within(screen.getByTestId('domain-requests-desktop'));
+const findInTable = async (text: string) =>
+  within(await screen.findByTestId('domain-requests-desktop')).findByText(text);
+
 let queryClient: ReturnType<typeof renderWithQueryClient>['queryClient'] | null = null;
 
 function renderDomainRequests() {
@@ -113,7 +118,7 @@ describe('DomainRequests - Original group approval', () => {
   it('approves the whole family by default and shows original group', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
+    await findInTable('example.com');
     fireEvent.click(screen.getByTitle('Approve'));
 
     expect(await screen.findByText(/original group/i)).toBeInTheDocument();
@@ -128,6 +133,42 @@ describe('DomainRequests - Original group approval', () => {
         unblock: false,
         duration: 'permanent',
       });
+    });
+  });
+
+  it('opens on pending requests and keeps all statuses selectable', async () => {
+    renderDomainRequests();
+
+    await findInTable('example.com');
+    const statusFilter = screen.getByRole('combobox', { name: 'Filter by status' });
+    expect(statusFilter).toHaveValue('pending');
+    expect(mockListRequests).toHaveBeenCalledWith({ status: 'pending' });
+
+    fireEvent.change(statusFilter, { target: { value: 'all' } });
+
+    await waitFor(() => {
+      expect(mockListRequests).toHaveBeenCalledWith({});
+    });
+    expect(statusFilter).toHaveValue('all');
+  });
+
+  it('says everything is up to date when nothing is pending', async () => {
+    mockListRequests.mockResolvedValue([]);
+    renderDomainRequests();
+
+    expect(await screen.findByText('All caught up')).toBeInTheDocument();
+    expect(screen.queryByText('No requests match the selected filters')).not.toBeInTheDocument();
+  });
+
+  it('approves from the phone cards', async () => {
+    renderDomainRequests();
+
+    const cards = within(await screen.findByTestId('domain-requests-mobile'));
+    fireEvent.click(cards.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => {
+      expect(mockApprove).toHaveBeenCalledWith(expect.objectContaining({ id: 'req-1' }));
     });
   });
 
@@ -148,8 +189,8 @@ describe('DomainRequests - Original group approval', () => {
   it('clears bulk reject reason when clearing selection', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
-    fireEvent.click(screen.getByLabelText('Select example.com'));
+    await findInTable('example.com');
+    fireEvent.click(table().getByLabelText('Select example.com'));
 
     const reasonInput = screen.getByPlaceholderText('Bulk rejection reason (optional)');
     fireEvent.change(reasonInput, { target: { value: 'No aplica' } });
@@ -163,8 +204,8 @@ describe('DomainRequests - Original group approval', () => {
   it('asks confirmation before bulk approve', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
-    fireEvent.click(screen.getByLabelText('Select example.com'));
+    await findInTable('example.com');
+    fireEvent.click(table().getByLabelText('Select example.com'));
     fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
 
     expect(mockApprove).not.toHaveBeenCalled();
@@ -181,8 +222,8 @@ describe('DomainRequests - Original group approval', () => {
   it('asks confirmation before bulk reject', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
-    fireEvent.click(screen.getByLabelText('Select example.com'));
+    await findInTable('example.com');
+    fireEvent.click(table().getByLabelText('Select example.com'));
     fireEvent.click(screen.getByRole('button', { name: 'Reject selected' }));
 
     expect(mockReject).not.toHaveBeenCalled();
@@ -199,7 +240,7 @@ describe('DomainRequests - Original group approval', () => {
   it('clears search and restores the table when using clear button', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
+    await findInTable('example.com');
 
     const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
     fireEvent.change(searchInput, { target: { value: 'zzzz-not-found' } });
@@ -209,25 +250,25 @@ describe('DomainRequests - Original group approval', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
 
     expect(searchInput).toHaveValue('');
-    expect(screen.getByText('example.com')).toBeInTheDocument();
+    expect(table().getByText('example.com')).toBeInTheDocument();
   });
 
   it('matches search even with extra spaces and uppercase text', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
+    await findInTable('example.com');
 
     const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
     fireEvent.change(searchInput, { target: { value: '   EXAMPLE.COM   ' } });
 
-    expect(screen.getByText('example.com')).toBeInTheDocument();
+    expect(table().getByText('example.com')).toBeInTheDocument();
     expect(screen.queryByText('No requests match the selected filters')).not.toBeInTheDocument();
   });
 
   it('keeps filters visible and allows clearing when source filter has no matches', async () => {
     renderDomainRequests();
 
-    await screen.findByText('example.com');
+    await findInTable('example.com');
 
     const sourceFilter = screen.getByRole('combobox', { name: 'Filter by source' });
     fireEvent.change(sourceFilter, { target: { value: 'firefox-extension' } });
@@ -240,7 +281,7 @@ describe('DomainRequests - Original group approval', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 
     expect(sourceFilter).toHaveValue('all');
-    expect(screen.getByText('example.com')).toBeInTheDocument();
+    expect(table().getByText('example.com')).toBeInTheDocument();
   });
 
   it('disables bulk selection header in approved filter with contextual title', async () => {
@@ -280,14 +321,14 @@ describe('DomainRequests - Original group approval', () => {
 
     renderDomainRequests();
 
-    await screen.findByText('pending.example.com');
+    await findInTable('pending.example.com');
 
     const statusFilter = screen.getByRole('combobox', { name: 'Filter by status' });
     fireEvent.change(statusFilter, { target: { value: 'approved' } });
 
-    await screen.findByText('approved.example.com');
+    await findInTable('approved.example.com');
 
-    const bulkSelectHeader = screen.getByRole('checkbox', { name: 'Bulk select page' });
+    const bulkSelectHeader = table().getByRole('checkbox', { name: 'Bulk select page' });
     expect(bulkSelectHeader).toBeDisabled();
     expect(bulkSelectHeader).toHaveAttribute(
       'title',
@@ -378,16 +419,16 @@ describe('DomainRequests - Original group approval', () => {
     expect(allButton).toHaveAttribute('aria-pressed', 'false');
     expect(myButton).toHaveTextContent('1');
     expect(allButton).toHaveTextContent('3');
-    expect(await screen.findByText('own.example.com')).toBeInTheDocument();
+    expect(await findInTable('own.example.com')).toBeInTheDocument();
     expect(screen.queryByText('other.example.com')).not.toBeInTheDocument();
-    expect(screen.getByText('Your group')).toBeInTheDocument();
+    expect(table().getByText('Your group')).toBeInTheDocument();
 
     fireEvent.click(allButton);
 
     expect(allButton).toHaveAttribute('aria-pressed', 'true');
-    expect(await screen.findByText('other.example.com')).toBeInTheDocument();
+    expect(await findInTable('other.example.com')).toBeInTheDocument();
     expect(screen.getAllByText('Teacher Two').length).toBeGreaterThan(0);
-    expect(screen.getByText('No owner')).toBeInTheDocument();
+    expect(table().getByText('No owner')).toBeInTheDocument();
   });
 
   it('opens admins with no own groups on All groups', async () => {
@@ -464,7 +505,7 @@ describe('DomainRequests - Original group approval', () => {
       target: { value: 'approved' },
     });
 
-    expect(await screen.findByText('approved.example.com')).toBeInTheDocument();
+    expect(await findInTable('approved.example.com')).toBeInTheDocument();
     expect(screen.queryByText('pending.example.com')).not.toBeInTheDocument();
     expect(myButton).toHaveTextContent('1');
     expect(screen.getByRole('button', { name: /all groups/i })).toHaveTextContent('1');

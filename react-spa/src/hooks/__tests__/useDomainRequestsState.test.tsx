@@ -65,4 +65,18 @@ describe('useDomainRequestsState', () => {
     expect(result.current.selectedRequestIds).toEqual(['req-1']);
     expect(result.current.getGroupName('group-2')).toBe('Grupo 2');
   });
+
+  it('does not count the default pending view as an active filter', () => {
+    const { result, rerender } = renderHook(
+      ({ statusFilter }: { statusFilter: 'pending' | 'all' | 'approved' }) =>
+        useDomainRequestsState({ requests: [], groups: [], statusFilter }),
+      { initialProps: { statusFilter: 'pending' as 'pending' | 'all' | 'approved' } }
+    );
+
+    expect(result.current.hasActiveFilters).toBe(false);
+    rerender({ statusFilter: 'all' });
+    expect(result.current.hasActiveFilters).toBe(false);
+    rerender({ statusFilter: 'approved' });
+    expect(result.current.hasActiveFilters).toBe(true);
+  });
 });

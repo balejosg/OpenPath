@@ -420,4 +420,21 @@ describe('ClassroomDetailPane', () => {
     expect(onRequestedTabApplied).toHaveBeenCalledTimes(1);
     expect(onRequestedTabApplied).toHaveBeenCalledWith(requestedTab);
   });
+
+  it('reports tab changes from clicks and requests but not the initial tab', () => {
+    const onActiveTabChange = vi.fn();
+    const { rerender } = render(<ClassroomDetailPane {...buildProps({ onActiveTabChange })} />);
+    expect(onActiveTabChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: /computers|machines|equipos/i }));
+    expect(onActiveTabChange).toHaveBeenLastCalledWith('machines');
+
+    rerender(
+      <ClassroomDetailPane
+        {...buildProps({ onActiveTabChange, requestedTab: { tab: 'schedule' } })}
+      />
+    );
+    expect(onActiveTabChange).toHaveBeenLastCalledWith('schedule');
+    expect(onActiveTabChange).toHaveBeenCalledTimes(2);
+  });
 });

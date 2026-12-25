@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import AppMainContent, { getTitleForTab, getTitleForTabLocale } from '../app-main-content';
 
@@ -8,7 +8,9 @@ vi.mock('../views/Dashboard', () => ({
 }));
 
 vi.mock('../views/TeacherDashboard', () => ({
-  default: () => <div>Teacher dashboard view</div>,
+  default: ({ onNavigateToGroups }: { onNavigateToGroups?: () => void }) => (
+    <button onClick={onNavigateToGroups}>Teacher dashboard view</button>
+  ),
 }));
 
 vi.mock('../views/Classrooms', () => ({
@@ -103,6 +105,14 @@ describe('app-main-content', () => {
 
     rerender(<AppMainContent {...baseProps} admin={false} activeTab="dashboard" />);
     expect(screen.getByText('Teacher dashboard view')).toBeInTheDocument();
+  });
+
+  it('lets the teacher dashboard open the groups section', () => {
+    const onNavigateToGroups = vi.fn();
+    render(<AppMainContent {...baseProps} admin={false} onNavigateToGroups={onNavigateToGroups} />);
+
+    fireEvent.click(screen.getByText('Teacher dashboard view'));
+    expect(onNavigateToGroups).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to groups when rules tab has no selected group', () => {

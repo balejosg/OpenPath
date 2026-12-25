@@ -7,6 +7,7 @@ import { TeacherActiveClassroomsCard } from '../components/teacher/TeacherActive
 import { TeacherClassroomControlCard } from '../components/teacher/TeacherClassroomControlCard';
 import { TeacherDashboardCalendar } from '../components/teacher/TeacherDashboardCalendar';
 import { TeacherDashboardHero } from '../components/teacher/TeacherDashboardHero';
+import { TeacherGettingStartedCard } from '../components/teacher/TeacherGettingStartedCard';
 import { TeacherScheduleDetailPanel } from '../components/teacher/TeacherScheduleDetailPanel';
 import { TeacherTodayFocusPanel } from '../components/teacher/TeacherTodayFocusPanel';
 import {
@@ -24,6 +25,7 @@ import { useTeacherScheduleCommands } from '../hooks/useTeacherScheduleCommands'
 interface TeacherDashboardProps {
   onNavigateToRules?: (group: { id: string; name: string }) => void;
   onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
+  onNavigateToGroups?: () => void;
 }
 
 function toEditableGroups(groups: readonly GroupLike[]): GroupLike[] {
@@ -36,6 +38,7 @@ function toEditableGroups(groups: readonly GroupLike[]): GroupLike[] {
 const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   onNavigateToRules,
   onNavigateToClassroom,
+  onNavigateToGroups,
 }) => {
   const t = useT();
   const viewModel = useTeacherDashboardViewModel();
@@ -127,6 +130,18 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     ? scheduleCommands.handleOpenClassroom
     : undefined;
 
+  const hasGroups = viewModel.groups.length > 0;
+  const hasSchedules = allSchedulesForBoundaries.length > 0;
+  const showGettingStarted =
+    !viewModel.classroomsLoading &&
+    !viewModel.groupsLoading &&
+    !viewModel.schedulesLoading &&
+    !viewModel.classroomsError &&
+    !viewModel.groupsError &&
+    !viewModel.schedulesError &&
+    (!hasGroups || !hasSchedules);
+  const firstClassroom = classroomOptions.at(0);
+
   const currentWeeklySchedule =
     scheduleCommands.editingEntry?.kind === 'weekly'
       ? (scheduleCommands.editingEntry.schedule as ScheduleWithPermissions)
@@ -144,6 +159,22 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         classroomsError={viewModel.classroomsError}
         onRetry={() => void viewModel.refetchClassrooms()}
       />
+
+      {showGettingStarted ? (
+        <TeacherGettingStartedCard
+          hasGroups={hasGroups}
+          hasFavorites={viewModel.favoriteClassroomIds.size > 0}
+          hasSchedules={hasSchedules}
+          hasClassrooms={firstClassroom !== undefined}
+          onOpenGroups={onNavigateToGroups}
+          onOpenClassrooms={
+            onNavigateToClassroom && firstClassroom
+              ? () => onNavigateToClassroom(firstClassroom)
+              : undefined
+          }
+          onBookSchedule={firstClassroom ? () => scheduleCommands.openCreateWeekly() : undefined}
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <TeacherTodayFocusPanel

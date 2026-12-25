@@ -116,7 +116,9 @@ export default function ClassroomScheduleCard({
             onOneOffDeleteClick={onRequestOneOffScheduleDelete}
             fillAvailable={fillAvailable}
           />
-          <p className="mt-3 text-xs text-slate-500">{t('classrooms.schedule.tip')}</p>
+          <p className="mt-3 hidden md:block text-xs text-slate-500">
+            {t('classrooms.schedule.tip')}
+          </p>
 
           <div
             className={cn(

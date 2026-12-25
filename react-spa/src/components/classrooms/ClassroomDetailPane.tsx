@@ -33,6 +33,8 @@ interface ClassroomDetailPaneProps {
   requestedTab?: ClassroomDetailTabRequest | null;
   /** Called once a requested tab has been applied so the host can clear that request. */
   onRequestedTabApplied?: (requestedTab: ClassroomDetailTabRequest) => void;
+  /** Called when the visible tab changes (user, request or reset); not on the initial tab. */
+  onActiveTabChange?: (tab: ClassroomDetailTab) => void;
   enrollmentPinPanel?: React.ReactNode;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
@@ -93,6 +95,7 @@ export default function ClassroomDetailPane({
   classroomAppsPendingCount,
   requestedTab = null,
   onRequestedTabApplied,
+  onActiveTabChange,
   enrollmentPinPanel,
   allowedGroups,
   calendarGroupsForDisplay,
@@ -149,6 +152,13 @@ export default function ClassroomDetailPane({
     setActiveTab(requestedTab.tab);
     onRequestedTabApplied?.(requestedTab);
   }, [hasAppsTab, onRequestedTabApplied, requestedTab]);
+
+  const reportedTabRef = React.useRef(activeTab);
+  React.useEffect(() => {
+    if (reportedTabRef.current === activeTab) return;
+    reportedTabRef.current = activeTab;
+    onActiveTabChange?.(activeTab);
+  }, [activeTab, onActiveTabChange]);
 
   if (!selectedClassroom) {
     return (

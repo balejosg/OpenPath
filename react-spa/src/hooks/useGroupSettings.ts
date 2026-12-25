@@ -3,6 +3,7 @@ import type { GroupVisibility } from '@openpath/shared';
 import { reportError } from '../lib/reportError';
 import { getTrpcErrorCode, resolveTrpcErrorMessage } from '../lib/error-utils';
 import { trpc } from '../lib/trpc';
+import { useT } from '../i18n/product-i18n';
 import { useAllowedGroups } from './useAllowedGroups';
 
 export type GroupDeletionStatus = Awaited<ReturnType<typeof trpc.groups.deletionStatus.query>>;
@@ -21,6 +22,8 @@ export type GroupDeletionState =
 export type GroupDeleteError = 'in-use' | 'forbidden' | 'failed';
 
 export interface GroupSettingsMetadata {
+  /** Immutable technical identifier; only displayName can be edited. */
+  slug: string;
   displayName: string;
   status: 'Active' | 'Inactive';
   visibility: GroupVisibility;
@@ -33,6 +36,7 @@ interface UseGroupSettingsOptions {
 }
 
 export function useGroupSettings({ groupId, active, onDeleted }: UseGroupSettingsOptions) {
+  const t = useT();
   const { groupById, refetch } = useAllowedGroups();
   const [isOpen, setIsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -58,6 +62,7 @@ export function useGroupSettings({ groupId, active, onDeleted }: UseGroupSetting
   const group = active ? groupById.get(groupId) : undefined;
   const metadata: GroupSettingsMetadata | null = group
     ? {
+        slug: group.name,
         displayName: group.displayName || group.name,
         status: group.enabled ? 'Active' : 'Inactive',
         visibility: (group.visibility as GroupVisibility | undefined) ?? 'private',
@@ -96,9 +101,9 @@ export function useGroupSettings({ groupId, active, onDeleted }: UseGroupSetting
       reportError('Failed to update group:', err);
       setError(
         resolveTrpcErrorMessage(err, {
-          badRequest: 'Review the group settings before saving.',
-          forbidden: 'You do not have permission to update this group.',
-          fallback: 'Unable to update group. Try again.',
+          badRequest: t('groups.configureModal.error.badRequest'),
+          forbidden: t('groups.configureModal.error.forbidden'),
+          fallback: t('groups.configureModal.error.failed'),
         })
       );
     } finally {

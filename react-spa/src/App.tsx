@@ -219,6 +219,7 @@ const AppContent: React.FC = () => {
               onInitialSelectedClassroomIdConsumed={handlePendingSelectedClassroomIdConsumed}
               onNavigateToClassroom={handleNavigateToClassroom}
               onNavigateToRules={handleNavigateToRules}
+              onNavigateToGroups={() => handleSidebarTabChange('groups')}
             />
           </div>
         </main>

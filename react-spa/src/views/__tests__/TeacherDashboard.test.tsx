@@ -927,6 +927,39 @@ describe('TeacherDashboard', () => {
     expect(screen.getByRole('option', { name: 'Free browsing (no group)' })).toBeInTheDocument();
   });
 
+  it('guides teachers without groups or schedules and books a schedule from the card', async () => {
+    mockGroupsListQuery.mockResolvedValue([]);
+    mockListMineQuery.mockResolvedValue({ schedules: [], oneOffSchedules: [] });
+    const onNavigateToGroups = vi.fn();
+    const onNavigateToClassroom = vi.fn();
+    await renderTeacherDashboardReady({ onNavigateToGroups, onNavigateToClassroom });
+
+    const card = within(await screen.findByTestId('teacher-getting-started'));
+    fireEvent.click(card.getByRole('button', { name: 'Go to groups' }));
+    expect(onNavigateToGroups).toHaveBeenCalledTimes(1);
+    fireEvent.click(card.getByRole('button', { name: 'Go to classrooms' }));
+    expect(onNavigateToClassroom).toHaveBeenCalledWith({ id: 'classroom-1', name: 'Lab A' });
+
+    fireEvent.click(card.getByRole('button', { name: 'Book a weekly schedule' }));
+    expect(await screen.findByTestId('schedule-form-modal')).toBeInTheDocument();
+  });
+
+  it('does not show the getting started card once there are groups and schedules', async () => {
+    await renderTeacherDashboardReady();
+
+    expect(await screen.findByText('Current class')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'View details Investigacion - Lab A 09:00-10:00' });
+    expect(screen.queryByTestId('teacher-getting-started')).not.toBeInTheDocument();
+  });
+
+  it('does not show the getting started card when schedules fail to load', async () => {
+    mockListMineQuery.mockRejectedValue(new Error('boom'));
+    await renderTeacherDashboardReady();
+
+    expect((await screen.findAllByText('Unable to load your schedules')).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('teacher-getting-started')).not.toBeInTheDocument();
+  });
+
   it('shows retry UI when classroom loading fails and triggers a refetch', async () => {
     mockClassroomsListQuery.mockRejectedValueOnce(new Error('boom'));
     mockClassroomsListQuery.mockResolvedValueOnce([]);

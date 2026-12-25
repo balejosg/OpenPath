@@ -38,6 +38,18 @@ describe('GroupSettingsForm', () => {
     expect(props.onCancel).toHaveBeenCalled();
   });
 
+  it('tells the editable display name apart from the technical identifier', () => {
+    renderForm();
+
+    expect(screen.getByLabelText('Display name')).toHaveValue('Grupo 1');
+    expect(screen.getByLabelText('Display name')).toHaveAccessibleDescription(
+      /technical identifier stays the same/i
+    );
+    expect(
+      screen.getByText('Technical identifier (cannot be changed): grupo-1')
+    ).toBeInTheDocument();
+  });
+
   it('shows the error and disables the buttons while saving', () => {
     renderForm({ saving: true, error: 'Boom' });
     expect(screen.getByText('Boom')).toBeInTheDocument();
@@ -47,8 +59,9 @@ describe('GroupSettingsForm', () => {
 
   it('omits the slug hint when slug is not provided', () => {
     renderForm({ slug: undefined });
-    const slugParagraph = document.querySelector('p.text-xs.text-slate-500');
-    expect(slugParagraph?.textContent ?? '').not.toContain('Slug:');
+    expect(
+      screen.queryByText(/Technical identifier \(cannot be changed\)/)
+    ).not.toBeInTheDocument();
   });
 
   it('activates and privatizes the group from an inactive/public starting state', () => {

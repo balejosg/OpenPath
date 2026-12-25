@@ -182,6 +182,7 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
           isOpen={settings.isOpen}
           title={t('groups.settingsDrawer.title', { name: groupName })}
           saving={settings.saving}
+          slug={settings.metadata?.slug}
           description={settings.description}
           status={settings.status}
           visibility={settings.visibility}

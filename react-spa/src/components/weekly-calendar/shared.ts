@@ -1,4 +1,6 @@
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
+import type { ProductT } from '../../i18n/product-i18n';
+import { resolveGroupDisplayName } from '../groups/GroupLabel';
 
 export const DAYS = [
   { key: 1, short: 'Mon', full: 'Monday' },
@@ -7,6 +9,14 @@ export const DAYS = [
   { key: 4, short: 'Thu', full: 'Thursday' },
   { key: 5, short: 'Fri', full: 'Friday' },
 ] as const;
+
+export const DAY_LABEL_KEYS = {
+  1: 'teacher.day.monday',
+  2: 'teacher.day.tuesday',
+  3: 'teacher.day.wednesday',
+  4: 'teacher.day.thursday',
+  5: 'teacher.day.friday',
+} as const;
 
 export const START_HOUR = 7;
 export const END_HOUR = 21;
@@ -92,6 +102,25 @@ export interface WeeklyCalendarDayColumnProps {
   onDeleteClick: (schedule: ScheduleWithPermissions) => void;
   onOneOffEditClick?: (schedule: OneOffScheduleWithPermissions) => void;
   onOneOffDeleteClick?: (schedule: OneOffScheduleWithPermissions) => void;
+}
+
+/** Group name shown on a schedule, hiding unknown ids from people who cannot edit it. */
+export function resolveScheduleGroupName(params: {
+  groupId: string;
+  groupDisplayName: string | null | undefined;
+  groupNameMap: ReadonlyMap<string, string>;
+  canEdit: boolean;
+  t: ProductT;
+}): string {
+  const { groupId, groupDisplayName, groupNameMap, canEdit, t } = params;
+  const knownName = groupNameMap.get(groupId) ?? groupDisplayName;
+  return resolveGroupDisplayName({
+    groupId,
+    group: knownName ? { id: groupId, name: knownName, displayName: knownName } : null,
+    source: 'schedule',
+    revealUnknownId: canEdit,
+    t,
+  });
 }
 
 export function minutesToPx(minutes: number, rowHeight: number): number {

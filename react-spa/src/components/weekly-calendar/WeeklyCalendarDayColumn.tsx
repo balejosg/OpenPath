@@ -1,7 +1,6 @@
 import React from 'react';
 import { Edit2, Plus, Trash2 } from 'lucide-react';
 import { parseTimeOfDayToMinutes } from '../../lib/time-of-day';
-import { resolveGroupDisplayName } from '../groups/GroupLabel';
 import {
   END_HOUR,
   GROUP_COLORS,
@@ -9,6 +8,7 @@ import {
   RESERVED_COLOR,
   START_HOUR,
   minutesToPx,
+  resolveScheduleGroupName,
   type WeeklyCalendarDayColumnProps,
 } from './shared';
 import { useT } from '../../i18n/product-i18n';
@@ -152,15 +152,11 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
   const height = minutesToPx(durationMin, rowHeight);
   const colorIdx = groupColorMap.get(groupId) ?? 0;
   const color = canEdit ? (GROUP_COLORS[colorIdx] ?? GROUP_COLORS[0]) : RESERVED_COLOR;
-  const knownGroupName = groupNameMap.get(groupId) ?? groupDisplayName ?? null;
-  const group = knownGroupName
-    ? { id: groupId, name: knownGroupName, displayName: knownGroupName }
-    : null;
-  const groupName = resolveGroupDisplayName({
+  const groupName = resolveScheduleGroupName({
     groupId,
-    group,
-    source: 'schedule',
-    revealUnknownId: canEdit,
+    groupDisplayName,
+    groupNameMap,
+    canEdit,
     t,
   });
   const kindLabel = oneOff ? `${t('classrooms.schedule.oneOff')} · ` : '';

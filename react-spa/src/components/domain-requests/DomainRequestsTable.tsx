@@ -2,6 +2,7 @@ import { CheckCircle, CheckCircle2, Clock, Search, Trash2, XCircle } from 'lucid
 import type { DomainRequestsTableModel } from '../../hooks/useDomainRequestsViewModel';
 import { useT } from '../../i18n/product-i18n';
 import { getRequestDisplayName } from '../../lib/local-access-request';
+import { DomainRequestsCards } from './DomainRequestsCards';
 
 interface DomainRequestsTableProps {
   model: DomainRequestsTableModel;
@@ -42,7 +43,12 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
 
   return (
     <>
-      <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+      <DomainRequestsCards model={model} />
+
+      <div
+        data-testid="domain-requests-desktop"
+        className="hidden md:block bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden"
+      >
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50 border-b border-slate-200">

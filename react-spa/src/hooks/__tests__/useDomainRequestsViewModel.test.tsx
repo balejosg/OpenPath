@@ -87,6 +87,16 @@ describe('useDomainRequestsViewModel', () => {
   it('exposes render-ready rows and resets filtering through one view-model intent', () => {
     const { result } = renderHook(() => useDomainRequestsViewModel({ canDeleteRequests: false }));
 
+    expect(result.current.filters.statusFilter).toBe('pending');
+    expect(result.current.table.rows.map((row) => row.domain)).toEqual([
+      'old.example.com',
+      'new.example.com',
+    ]);
+
+    act(() => {
+      result.current.filters.onStatusFilterChange('all');
+    });
+
     expect(result.current.table.rows.map((row) => row.domain)).toEqual([
       'old.example.com',
       'new.example.com',
@@ -134,11 +144,10 @@ describe('useDomainRequestsViewModel', () => {
 
     expect(result.current.filters.searchTerm).toBe('');
     expect(result.current.filters.sourceFilter).toBe('all');
-    expect(result.current.filters.statusFilter).toBe('all');
+    expect(result.current.filters.statusFilter).toBe('pending');
     expect(result.current.table.rows.map((row) => row.domain)).toEqual([
       'old.example.com',
       'new.example.com',
-      'approved.example.com',
     ]);
   });
 
@@ -153,7 +162,7 @@ describe('useDomainRequestsViewModel', () => {
       result.current.filters.onPageSizeChange(1);
     });
 
-    expect(result.current.table.pagination.totalPages).toBe(3);
+    expect(result.current.table.pagination.totalPages).toBe(2);
 
     act(() => {
       result.current.table.pagination.onChangePage(2);

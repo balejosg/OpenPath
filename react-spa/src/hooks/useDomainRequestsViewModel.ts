@@ -15,6 +15,9 @@ import { useOpenPathI18n } from '../i18n/product-i18n';
 import { getCurrentUser, isAdmin } from '../lib/auth';
 import { formatMachineName } from '../lib/machine-name';
 
+/** Teachers land on the requests they can act on; 'all' stays one click away. */
+const DEFAULT_STATUS_FILTER: RequestStatus | 'all' = 'pending';
+
 interface UseDomainRequestsViewModelOptions {
   canDeleteRequests: boolean;
 }
@@ -53,7 +56,7 @@ export function useDomainRequestsViewModel({
 }: UseDomainRequestsViewModelOptions) {
   const { locale, t } = useOpenPathI18n();
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>(DEFAULT_STATUS_FILTER);
   const admin = isAdmin();
   const currentUserId = getCurrentUser()?.id ?? null;
 
@@ -150,7 +153,7 @@ export function useDomainRequestsViewModel({
   };
 
   const clearFilters = () => {
-    setStatusFilter('all');
+    setStatusFilter(DEFAULT_STATUS_FILTER);
     state.setSourceFilter('all');
     state.setGroupFilter('');
     clearSearch();
