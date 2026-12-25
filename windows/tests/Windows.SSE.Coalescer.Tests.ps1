@@ -281,14 +281,14 @@ Describe "Sse.Coalescer" {
             $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
 
-            # Starts lowered, so the first connection after start does not add an extra cycle.
-            $initIndex = $content.IndexOf('$missedEventsPossible = $false')
+            # Starts raised: the first connection catches up as well.
+            $initIndex = $content.IndexOf('$missedEventsPossible = $true')
             $loopIndex = $content.IndexOf('while ($true)')
             $initIndex | Should -BeGreaterThan -1
             $initIndex | Should -BeLessThan $loopIndex
 
             # Raised on every lost connection.
-            $content | Should -Match '\$missedEventsPossible = \$true\s+Write-OpenPathLog "SSE: Connection lost'
+            $content | Should -Match '\$missedEventsPossible = \$true\s+\$reconnecting = \$true\s+Write-OpenPathLog "SSE: Connection lost'
 
             # The next "connected" event lowers it and runs one coalesced whitelist update
             # followed by one coalesced canary self-update check.
@@ -296,7 +296,73 @@ Describe "Sse.Coalescer" {
             $catchUpIndex = $content.IndexOf('if ($missedEventsPossible) {')
             $connectedIndex | Should -BeGreaterThan -1
             $catchUpIndex | Should -BeGreaterThan $connectedIndex
-            $content | Should -Match 'if \(\$missedEventsPossible\) \{\s+\$missedEventsPossible = \$false\s+Write-OpenPathLog "SSE: Reconnected after an outage - triggering catch-up update"\s+Invoke-DebouncedUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown\s+Invoke-DebouncedAgentUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown'
+            $content | Should -Match 'if \(\$missedEventsPossible\) \{\s+\$missedEventsPossible = \$false\s+Write-OpenPathLog "SSE: Changes may have been missed while disconnected - triggering catch-up update"\s+Invoke-DebouncedUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown\s+if \(\$reconnecting\) \{\s+Invoke-DebouncedAgentUpdate -CooldownSeconds \$sseConfig\.UpdateCooldown'
+        }
+
+        It "Start-SSEListener.ps1 refreshes the whitelist on every connection, including the first one" {
+            # Runs the real connection loop against a local server that accepts two
+            # connections, answers "connected" and hangs up. An approval published before
+            # the first connection was never delivered, so that connection must catch up too.
+            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($listenerPath, [ref]$null, [ref]$null)
+            $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-SSEConnection'
+                }, $true)
+
+            $server = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $server.Start()
+            $port = $server.LocalEndpoint.Port
+            $serverShell = [powershell]::Create()
+            $null = $serverShell.AddScript({
+                    param($Server)
+                    foreach ($attempt in 1..2) {
+                        $client = $Server.AcceptTcpClient()
+                        $stream = $client.GetStream()
+                        $requestReader = [System.IO.StreamReader]::new($stream)
+                        while ($requestReader.ReadLine()) { }
+                        $body = "HTTP/1.1 200 OK`r`nContent-Type: text/event-stream`r`nConnection: close`r`n`r`ndata: {`"event`":`"connected`"}`n`n"
+                        $bytes = [System.Text.Encoding]::ASCII.GetBytes($body)
+                        $stream.Write($bytes, 0, $bytes.Length)
+                        $client.Close()
+                    }
+                }).AddArgument($server)
+            $serverRun = $serverShell.BeginInvoke()
+
+            $calls = [System.Collections.Generic.List[string]]::new()
+            function Get-SSEConfig { @{ WhitelistUrl = 'configured'; ReconnectMin = 1; ReconnectMax = 1; UpdateCooldown = 10 } }
+            function Get-SSEUrl { param($WhitelistUrl) "http://127.0.0.1:$port/api/machines/events" }
+            function Get-MachineToken { param($WhitelistUrl) 'token' }
+            function Write-OpenPathLog { param([string]$Message, [string]$Level) }
+            function Invoke-DebouncedUpdate { param([int]$CooldownSeconds) $calls.Add('whitelist') }
+            function Invoke-DebouncedAgentUpdate { param([int]$CooldownSeconds) $calls.Add('agent') }
+            # The loop never returns: leave it after the second connection is lost.
+            function Start-Sleep {
+                param([int]$Seconds)
+                $calls.Add('lost')
+                if (@($calls | Where-Object { $_ -eq 'lost' }).Count -ge 2) { throw 'stop the listener loop' }
+            }
+
+            try {
+                . ([scriptblock]::Create($definition.Extent.Text))
+                { Start-SSEConnection } | Should -Throw 'stop the listener loop'
+            }
+            finally {
+                $server.Stop()
+                try { $null = $serverShell.EndInvoke($serverRun) } catch { $null = $_ }
+                $serverShell.Dispose()
+            }
+
+            # The startup check already covered canary releases for the first connection.
+            $calls -join ',' | Should -Be 'whitelist,lost,whitelist,agent,lost'
+        }
+
+        It "Start-SSEListener.ps1 outwaits a slow running cycle instead of dropping the change" {
+            # Turning the filter on takes over a minute; the 45 s default would skip the cycle
+            # of an approval that arrives meanwhile, and nothing would retry it.
+            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $content = Get-Content $listenerPath -Raw
+            $content | Should -Match 'Invoke-OpenPathUpdateCycle -OpenPathRoot \$OpenPathRoot -TriggerSource SSE -LockWaitTimeoutSeconds 300'
         }
 
         It "Start-SSEListener.ps1 checks once for a canary release at startup" {

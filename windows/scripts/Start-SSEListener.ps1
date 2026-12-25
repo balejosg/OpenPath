@@ -160,7 +160,9 @@ function Start-OpenPathSseUpdateProcess {
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         Write-OpenPathLog "SSE: Starting in-process OpenPath update"
-        [int]$exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $OpenPathRoot -TriggerSource SSE
+        # A cycle that turns the filter on holds the lock for over a minute. Skipping this
+        # one would lose the change that triggered it, so wait well past the 45 s default.
+        [int]$exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $OpenPathRoot -TriggerSource SSE -LockWaitTimeoutSeconds 300
         $stopwatch.Stop()
         if ($exitCode -ne 0) {
             Write-OpenPathLog "SSE: In-process OpenPath update failed with exit code $exitCode after $($stopwatch.ElapsedMilliseconds)ms" -Level WARN
@@ -274,10 +276,13 @@ function Start-SSEConnection {
     $sseUrl = Get-SSEUrl -WhitelistUrl $sseConfig.WhitelistUrl
     $machineToken = Get-MachineToken -WhitelistUrl $sseConfig.WhitelistUrl
     $backoff = $sseConfig.ReconnectMin
-    # Set once a connection drops: rule changes and canary releases published while
-    # disconnected (sleep, Wi-Fi down) were never delivered, so the next successful
-    # connect must catch up explicitly.
-    $missedEventsPossible = $false
+    # Raised whenever there is no connection: rule changes published meanwhile (startup,
+    # sleep, Wi-Fi down) were never delivered, so the next successful connect must catch
+    # up explicitly. That includes the first one: the startup canary check runs before it
+    # and can take minutes, and an approval given then would wait for the periodic cycle.
+    $missedEventsPossible = $true
+    # Canary releases need it only after a drop: the startup check covers the first connect.
+    $reconnecting = $false
 
     Write-OpenPathLog "SSE listener starting (endpoint: $sseUrl)"
 
@@ -347,9 +352,11 @@ function Start-SSEConnection {
                         Write-OpenPathLog "SSE: Connected to API - listening for rule changes"
                         if ($missedEventsPossible) {
                             $missedEventsPossible = $false
-                            Write-OpenPathLog "SSE: Reconnected after an outage - triggering catch-up update"
+                            Write-OpenPathLog "SSE: Changes may have been missed while disconnected - triggering catch-up update"
                             Invoke-DebouncedUpdate -CooldownSeconds $sseConfig.UpdateCooldown
-                            Invoke-DebouncedAgentUpdate -CooldownSeconds $sseConfig.UpdateCooldown
+                            if ($reconnecting) {
+                                Invoke-DebouncedAgentUpdate -CooldownSeconds $sseConfig.UpdateCooldown
+                            }
                         }
                     }
                 }
@@ -368,6 +375,7 @@ function Start-SSEConnection {
 
         # Reconnect with exponential backoff
         $missedEventsPossible = $true
+        $reconnecting = $true
         Write-OpenPathLog "SSE: Connection lost - reconnecting in ${backoff}s"
         Start-Sleep -Seconds $backoff
 

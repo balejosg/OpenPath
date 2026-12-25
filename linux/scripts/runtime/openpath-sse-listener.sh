@@ -159,6 +159,8 @@ run_sse_listener() {
                     trigger_update
                 elif echo "$payload" | grep -q '"connected"' 2>/dev/null; then
                     log "✓ SSE: Connected to API — listening for rule changes"
+                    # Changes published while disconnected were never delivered.
+                    trigger_update
                 fi
             fi
         done
