@@ -1,4 +1,5 @@
 import { StudentPolicyServerClient } from './student-policy-client';
+import { runEmbeddedOnlyNavigationScenarios } from './embedded-only-navigation-scenarios';
 import { StudentPolicyDriver } from './student-policy-driver';
 import {
   getDiagnosticsDir,
@@ -39,6 +40,7 @@ type StudentPolicySuite =
   | 'dns-evidence-matrix-v2'
   | 'browser-dependency-observability-spike'
   | 'linux-runtime-dependency-apply'
+  | 'linux-embedded-only-navigation'
   | 'request-lifecycle'
   | 'path-blocking'
   | 'exemptions';
@@ -112,6 +114,12 @@ export function getStudentPolicyPhasePlan(
         name: 'linux-runtime-dependency-apply',
         suite: 'linux-runtime-dependency-apply',
         useBrowser: true,
+      },
+      {
+        // The scenario owns its Firefox session: it needs its own preferences.
+        name: 'linux-embedded-only-navigation',
+        suite: 'linux-embedded-only-navigation',
+        useBrowser: false,
       },
     ];
   }
@@ -216,6 +224,11 @@ export async function runStudentPolicySuite(
 
           if (phase.suite === 'linux-runtime-dependency-apply') {
             await runLinuxRuntimeDependencyApplyScenario(client, driver, mode);
+            return;
+          }
+
+          if (phase.suite === 'linux-embedded-only-navigation') {
+            await runEmbeddedOnlyNavigationScenarios(client, driver.scenario, diagnosticsDir);
             return;
           }
 

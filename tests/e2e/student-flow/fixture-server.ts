@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { createEmbeddedOnlyFixtureRouter } from './embedded-only-fixtures.js';
 
 export interface StudentFixtureHosts {
   portal: string;
@@ -479,7 +480,13 @@ function routeFontHost(pathname: string, res: ServerResponse): void {
 export function createStudentFixtureRequestHandler(
   fixtures: StudentFixtureHosts = getStudentFixtureHosts()
 ): http.RequestListener {
+  const serveEmbeddedOnlyFixture = createEmbeddedOnlyFixtureRouter();
+
   return (req, res) => {
+    if (serveEmbeddedOnlyFixture(req, res)) {
+      return;
+    }
+
     const host = getRequestHost(req);
     const pathname = new URL(req.url ?? '/', `http://${req.headers.host ?? fixtures.portal}`)
       .pathname;

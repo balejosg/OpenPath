@@ -159,6 +159,12 @@ export class StudentPolicyDriver implements StudentPolicyDriverState {
 
   private readonly headless: boolean;
 
+  private readonly preferences: Record<string, string | number | boolean>;
+
+  private readonly systemAccess: boolean;
+
+  private readonly keepUserPrompts: boolean;
+
   private driver: WebDriver | null = null;
 
   private extensionUuid: string | null = null;
@@ -173,6 +179,9 @@ export class StudentPolicyDriver implements StudentPolicyDriverState {
       options.extensionPath ?? optionalEnv('OPENPATH_EXTENSION_PATH') ?? DEFAULT_EXTENSION_PATH;
     this.firefoxBinaryPath = options.firefoxBinaryPath ?? optionalEnv('OPENPATH_FIREFOX_BINARY');
     this.headless = options.headless ?? normalizeBoolean(optionalEnv('CI'), true);
+    this.preferences = options.preferences ?? {};
+    this.systemAccess = options.systemAccess ?? false;
+    this.keepUserPrompts = options.keepUserPrompts ?? false;
   }
 
   public async setup(): Promise<void> {
@@ -194,13 +203,26 @@ export class StudentPolicyDriver implements StudentPolicyDriverState {
     options.setPreference('xpinstall.signatures.required', false);
     options.setPreference('extensions.blocklist.enabled', false);
     options.setPreference('extensions.experiments.enabled', true);
+    for (const [name, value] of Object.entries(this.preferences)) {
+      options.setPreference(name, value);
+    }
 
     if (this.headless) {
       options.addArguments('-headless');
     }
 
+    if (this.keepUserPrompts) {
+      options.set('unhandledPromptBehavior', { beforeUnload: 'ignore', default: 'ignore' });
+      // A classic session accepts "leave page?" on its own; only a BiDi one shows it.
+      options.set('webSocketUrl', true);
+    }
+
     allowFirefoxExtensionPageNavigation();
-    this.driver = await new Builder().forBrowser('firefox').setFirefoxOptions(options).build();
+    const builder = new Builder().forBrowser('firefox').setFirefoxOptions(options);
+    if (this.systemAccess) {
+      builder.setFirefoxService(new firefox.ServiceBuilder().addArguments('--allow-system-access'));
+    }
+    this.driver = await builder.build();
     await this.driver
       .manage()
       .setTimeouts({ implicit: 2_000, pageLoad: DEFAULT_BLOCKED_TIMEOUT_MS, script: 15_000 });

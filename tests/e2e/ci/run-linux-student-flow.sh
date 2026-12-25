@@ -12,6 +12,10 @@ MACHINE_NAME="${OPENPATH_STUDENT_MACHINE_NAME:-linux-student-e2e}"
 ARTIFACTS_DIR="${OPENPATH_STUDENT_ARTIFACTS_DIR:-$PROJECT_ROOT/tests/e2e/artifacts/linux-student-policy}"
 STUDENT_HOST_SUFFIX="${OPENPATH_STUDENT_HOST_SUFFIX:-127.0.0.1.sslip.io}"
 STUDENT_SCENARIO_GROUP="${OPENPATH_STUDENT_SCENARIO_GROUP:-}"
+# Same overrides docker-compose.test.yml reads, so parallel checkouts never share
+# (or tear down) each other's test database.
+export OPENPATH_TEST_DB_CONTAINER="${OPENPATH_TEST_DB_CONTAINER:-openpath-test-db}"
+export OPENPATH_TEST_DB_PORT="${OPENPATH_TEST_DB_PORT:-5433}"
 # The agent now ships fast-fail ON by default (defaults.conf SINKHOLE_FAST_FAIL=1),
 # so every lane run installs it ON with NO override. This variable only gates the
 # lane's fast-fail TIMING assertion, which needs the iptables REJECT
@@ -210,6 +214,9 @@ cleanup() {
         kill "$API_PID" >/dev/null 2>&1 || true
     fi
 
+    # The installed agent locks /etc/resolv.conf as immutable. Docker bind mounts
+    # that file, and cannot remove the container (it stays "Dead") until unlocked.
+    docker exec "$CONTAINER_NAME" chattr -i /etc/resolv.conf >/dev/null 2>&1 || true
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 
     if [[ "$_started_test_db" == true ]]; then
@@ -334,8 +341,8 @@ wait_for_postgres() {
     local sleep_seconds=1
 
     for ((i = 1; i <= attempts; i += 1)); do
-        if docker exec openpath-test-db pg_isready -U openpath -d openpath_test >/dev/null 2>&1 &&
-            docker exec openpath-test-db psql -U openpath -d openpath_test -tAc 'SELECT 1' >/dev/null 2>&1; then
+        if docker exec "$OPENPATH_TEST_DB_CONTAINER" pg_isready -U openpath -d openpath_test >/dev/null 2>&1 &&
+            docker exec "$OPENPATH_TEST_DB_CONTAINER" psql -U openpath -d openpath_test -tAc 'SELECT 1' >/dev/null 2>&1; then
             return 0
         fi
         sleep "$sleep_seconds"
@@ -417,31 +424,34 @@ reserve_runtime_ports() {
 
 create_context() {
     local tmp
+    # The product under test (agent and extension). Defaults to this checkout;
+    # pointing it at another tree runs the current scenarios against that build.
+    local product_root="${OPENPATH_STUDENT_PRODUCT_ROOT:-$PROJECT_ROOT}"
     tmp="$(mktemp -d -t openpath-student-e2e-context.XXXXXXXX)"
 
     mkdir -p "$tmp/linux" "$tmp/runtime" "$tmp/windows" "$tmp/tests/e2e" "$tmp/tests/selenium" "$tmp/firefox-extension"
 
-    cp -a "$PROJECT_ROOT/linux/." "$tmp/linux/"
+    cp -a "$product_root/linux/." "$tmp/linux/"
     cp -a "$PROJECT_ROOT/runtime/." "$tmp/runtime/"
     cp -a "$PROJECT_ROOT/windows/." "$tmp/windows/"
     cp -a "$PROJECT_ROOT/tests/e2e/." "$tmp/tests/e2e/"
     cp -a "$PROJECT_ROOT/tests/selenium/." "$tmp/tests/selenium/"
 
-    require_file "$PROJECT_ROOT/firefox-extension/manifest.json"
-    require_dir "$PROJECT_ROOT/firefox-extension/_locales"
-    require_dir "$PROJECT_ROOT/firefox-extension/dist"
-    require_dir "$PROJECT_ROOT/firefox-extension/popup"
-    require_dir "$PROJECT_ROOT/firefox-extension/blocked"
-    require_dir "$PROJECT_ROOT/firefox-extension/native"
-    require_dir "$PROJECT_ROOT/firefox-extension/icons"
+    require_file "$product_root/firefox-extension/manifest.json"
+    require_dir "$product_root/firefox-extension/_locales"
+    require_dir "$product_root/firefox-extension/dist"
+    require_dir "$product_root/firefox-extension/popup"
+    require_dir "$product_root/firefox-extension/blocked"
+    require_dir "$product_root/firefox-extension/native"
+    require_dir "$product_root/firefox-extension/icons"
 
-    cp -a "$PROJECT_ROOT/firefox-extension/manifest.json" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/_locales" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/dist" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/popup" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/blocked" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/native" "$tmp/firefox-extension/"
-    cp -a "$PROJECT_ROOT/firefox-extension/icons" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/manifest.json" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/_locales" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/dist" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/popup" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/blocked" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/native" "$tmp/firefox-extension/"
+    cp -a "$product_root/firefox-extension/icons" "$tmp/firefox-extension/"
 
     require_file "$PROJECT_ROOT/VERSION"
     require_file "$PROJECT_ROOT/runtime/browser-policy-spec.json"
@@ -466,7 +476,7 @@ initialize_test_database() {
     (
         cd "$PROJECT_ROOT"
         DB_HOST=localhost \
-        DB_PORT=5433 \
+        DB_PORT="$OPENPATH_TEST_DB_PORT" \
         DB_NAME=openpath_test \
         DB_USER=openpath \
         DB_PASSWORD=openpath_test \
@@ -480,8 +490,14 @@ prepare_workspace() {
         cd "$PROJECT_ROOT"
         npm run build --workspace=@openpath/shared
         npm run build --workspace=@openpath/domain-db
-        npm run build:cached --workspace=@openpath/firefox-extension
-        prepare_firefox_release_artifacts
+        if [[ -n "${OPENPATH_STUDENT_PRODUCT_ROOT:-}" ]]; then
+            # The other tree comes already built; this checkout's extension is not
+            # under test, so it is neither built nor packaged.
+            echo "OPENPATH_STUDENT_PRODUCT_ROOT is set: the agent and the extension under test come from $OPENPATH_STUDENT_PRODUCT_ROOT, not from $PROJECT_ROOT."
+        else
+            npm run build:cached --workspace=@openpath/firefox-extension
+            prepare_firefox_release_artifacts
+        fi
     )
 }
 
@@ -533,6 +549,9 @@ start_api_server() {
     local data_dir="$ARTIFACTS_DIR/api-data"
     mkdir -p "$data_dir"
 
+    # With OPENPATH_STUDENT_PRODUCT_ROOT the release directory the API serves is
+    # still this checkout's. It does not matter: that mode never selects the
+    # managed extension, so the agent installs the one of the product tree.
     echo "Starting API on host port $API_PORT..."
     (
         cd "$PROJECT_ROOT"
@@ -540,7 +559,7 @@ start_api_server() {
         JWT_SECRET=openpath-student-policy-secret \
         SHARED_SECRET=openpath-student-policy-shared \
         DB_HOST=localhost \
-        DB_PORT=5433 \
+        DB_PORT="$OPENPATH_TEST_DB_PORT" \
         DB_NAME=openpath_test \
         DB_USER=openpath \
         DB_PASSWORD=openpath_test \
@@ -1041,6 +1060,7 @@ run_student_suite() {
         -e OPENPATH_ENABLE_SSE_COMMAND='systemctl start openpath-sse-listener.service' \
         -e OPENPATH_STUDENT_MODE="$mode" \
         -e OPENPATH_STUDENT_COVERAGE_PROFILE="$coverage_profile" \
+        -e OPENPATH_EMBEDDED_ONLY_CASES="${OPENPATH_EMBEDDED_ONLY_CASES:-}" \
         -e CI=true \
         "${docker_env_args[@]}" \
         "$CONTAINER_NAME" \

@@ -95,6 +95,12 @@ export interface StudentPolicyDriverOptions {
   extensionPath?: string;
   firefoxBinaryPath?: string;
   headless?: boolean;
+  /** Extra Firefox preferences for this session. */
+  preferences?: Record<string, string | number | boolean>;
+  /** Lets WebDriver switch to Firefox's own UI context. */
+  systemAccess?: boolean;
+  /** Leaves page dialogs open instead of answering them for the user. */
+  keepUserPrompts?: boolean;
 }
 
 export interface RunResult {

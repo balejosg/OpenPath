@@ -553,7 +553,7 @@ test('browser dependency observability spike plans a browser-only diagnostic pha
   );
 });
 
-test('linux runtime dependency apply plans a browser-only diagnostic phase', () => {
+test('linux runtime dependency apply plans the apply and embedded-only navigation phases', () => {
   assert.deepEqual(
     getStudentPolicyPhasePlan('sse', 'linux-runtime-dependency-apply').map(
       ({ name, suite, useBrowser }) => ({
@@ -567,6 +567,12 @@ test('linux runtime dependency apply plans a browser-only diagnostic phase', () 
         name: 'linux-runtime-dependency-apply',
         suite: 'linux-runtime-dependency-apply',
         useBrowser: true,
+      },
+      {
+        // The scenario owns its Firefox session: it needs its own preferences.
+        name: 'linux-embedded-only-navigation',
+        suite: 'linux-embedded-only-navigation',
+        useBrowser: false,
       },
     ]
   );
