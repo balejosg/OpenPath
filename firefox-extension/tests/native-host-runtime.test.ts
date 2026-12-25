@@ -1015,7 +1015,7 @@ void test('native host announces persistent transport capabilities and honours r
 });
 
 void test('native host returns sorted non-loopback local hosts and own hostname', () => {
-  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-local-hosts-'));
+  const runtimeDir = makeTempDir('openpath-native-host-local-hosts-');
   setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
   const env = baseEnv(runtimeDir);
   const response = runNativeHostOnce(env, { action: 'get-local-hosts' }) as {
@@ -1043,7 +1043,7 @@ void test('native host returns sorted non-loopback local hosts and own hostname'
 });
 
 void test('native host marks only exactly learned domains as embedded-only', () => {
-  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-navigation-'));
+  const runtimeDir = makeTempDir('openpath-native-host-navigation-');
   setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
   const env = baseEnv(runtimeDir);
   const learned = 'dep-k4t9.example';
