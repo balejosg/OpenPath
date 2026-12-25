@@ -15,8 +15,7 @@ use windows_sys::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
 };
 use windows_sys::Win32::System::SystemInformation::{
-    ComputerNameDnsFullyQualified, ComputerNameDnsHostname, ComputerNameNetBIOS,
-    GetComputerNameExW,
+    ComputerNameDnsFullyQualified, ComputerNameDnsHostname, ComputerNameNetBIOS, GetComputerNameExW,
 };
 
 /// True when a non-loopback adapter is up and has a real gateway. Any API error

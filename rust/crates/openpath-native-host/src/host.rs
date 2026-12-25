@@ -22,8 +22,9 @@ use openpath_core::overlay::{
     entry_is_ready, entry_state, entry_state as overlay_entry_state, OverlayDocument,
 };
 use openpath_core::policy::{
-    embedded_only, linux_policy_version, local_content_verdict, windows_policy_version_with_markers,
-    DecisionKind, GuardSuspension, PolicySnapshot, PreparedPolicy,
+    embedded_only, linux_policy_version, local_content_verdict,
+    windows_policy_version_with_markers, DecisionKind, GuardSuspension, PolicySnapshot,
+    PreparedPolicy,
 };
 use openpath_core::runtime_dependency::{
     has_sensitive_field, normalize_message_host, parse_mode, queue_request_payload,
@@ -1588,19 +1589,20 @@ impl Host {
                     })
                 }
             }
-            "get-signed-policy" => match crate::paths::read_json_object(&self.paths.signed_policy_path)
-            {
-                Some(envelope) => json!({
-                    "success": true,
-                    "action": "get-signed-policy",
-                    "envelope": Value::Object(envelope),
-                }),
-                None => json!({
-                    "success": false,
-                    "action": "get-signed-policy",
-                    "error": "signed-policy-unavailable",
-                }),
-            },
+            "get-signed-policy" => {
+                match crate::paths::read_json_object(&self.paths.signed_policy_path) {
+                    Some(envelope) => json!({
+                        "success": true,
+                        "action": "get-signed-policy",
+                        "envelope": Value::Object(envelope),
+                    }),
+                    None => json!({
+                        "success": false,
+                        "action": "get-signed-policy",
+                        "error": "signed-policy-unavailable",
+                    }),
+                }
+            }
             "update-whitelist" => {
                 let domains = message_domains(message);
                 let (value, _) = self.update_whitelist_action(&domains);

@@ -2008,14 +2008,14 @@ fn navigation_policy_capability_is_announced_with_everything_else_disabled() {
     navigation.set_state("embeddedOnlyNavigationGuardDisabled", json!(true));
     let pong = navigation.host().send(&json!({"action": "ping"}));
     assert_eq!(
-      pong["capabilities"],
-      json!([
-          "runtime-dependency-check-batch",
-          "message-id-echo",
-          "signed-policy",
-          "navigation-policy",
-          "local-hosts"
-      ])
+        pong["capabilities"],
+        json!([
+            "runtime-dependency-check-batch",
+            "message-id-echo",
+            "signed-policy",
+            "navigation-policy",
+            "local-hosts"
+        ])
     );
 }
 
@@ -2250,7 +2250,9 @@ fn get_local_hosts_returns_sorted_non_loopback_ips_and_hostnames() {
     sorted_ips.sort();
     sorted_ips.dedup();
     assert_eq!(ips, sorted_ips);
-    assert!(!ips.iter().any(|ip| ip == "127.0.0.1" || ip == "::1" || ip == "0.0.0.0" || ip == "::"));
+    assert!(!ips
+        .iter()
+        .any(|ip| ip == "127.0.0.1" || ip == "::1" || ip == "0.0.0.0" || ip == "::"));
 
     let hostnames: Vec<String> = response["hostnames"]
         .as_array()
