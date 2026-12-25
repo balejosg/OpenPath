@@ -129,7 +129,7 @@ export function UsersTable({
                     </div>
                   </td>
                   <td className="px-6 py-3 text-right">
-                    <div className="flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
                       <button
                         onClick={() => onOpenEditModal(user)}
                         aria-label={t('users.table.editUserAriaLabel', { name: user.name })}

@@ -15,7 +15,7 @@ describe('DomainRequestsFilters', () => {
     render(
       <DomainRequestsFilters
         searchInputRef={createRef<HTMLInputElement>()}
-        searchTerm=""
+        searchTerm="old"
         statusFilter="all"
         sortBy="pending"
         sourceFilter="all"
@@ -99,5 +99,31 @@ describe('DomainRequestsFilters', () => {
       target: { value: 'group-1' },
     });
     expect(onGroupFilterChange).toHaveBeenCalledWith('group-1');
+  });
+
+  it('offers to clear the search only when there is something to clear, and wraps filters', () => {
+    const props = {
+      searchInputRef: createRef<HTMLInputElement>(),
+      statusFilter: 'all' as const,
+      sortBy: 'pending' as const,
+      sourceFilter: 'all' as const,
+      pageSize: 20,
+      onSearchChange: vi.fn(),
+      onStatusFilterChange: vi.fn(),
+      onSortChange: vi.fn(),
+      onSourceFilterChange: vi.fn(),
+      onPageSizeChange: vi.fn(),
+      onClearSearch: vi.fn(),
+    };
+    const { rerender } = render(<DomainRequestsFilters {...props} searchTerm="" />);
+
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Filter by status' }).parentElement).toHaveClass(
+      'flex-wrap'
+    );
+
+    rerender(<DomainRequestsFilters {...props} searchTerm="x" />);
+
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeInTheDocument();
   });
 });

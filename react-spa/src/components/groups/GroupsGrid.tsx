@@ -113,7 +113,17 @@ export function GroupsGrid({
           return (
             <div
               key={group.id}
+              role="button"
+              tabIndex={0}
+              aria-label={activeView === 'library' ? group.displayName : group.name}
               onClick={openRules}
+              onKeyDown={(event) => {
+                // Keys pressed on the buttons inside the card belong to those buttons.
+                if (event.target !== event.currentTarget) return;
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                openRules();
+              }}
               className="bg-white border border-slate-200 rounded-lg p-5 hover:border-blue-300 transition-all group relative shadow-sm hover:shadow-md cursor-pointer"
             >
               <div className="flex items-start gap-4 mb-4">

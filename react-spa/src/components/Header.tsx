@@ -11,6 +11,8 @@ const MAX_LISTED_PENDING_DOMAIN_REQUESTS = 5;
 interface HeaderProps {
   onMenuClick: () => void;
   title: string;
+  /** Short text shown under the title to say which context the user is working in. */
+  contextLabel?: string;
   /**
    * Opens the approval flow. Called with a request id when the user picks one pending
    * request from the bell, or without one for "view all". When omitted, the bell shows
@@ -27,6 +29,7 @@ interface HeaderProps {
 const Header: React.FC<HeaderProps> = ({
   onMenuClick,
   title,
+  contextLabel,
   onOpenPendingRequests,
   onOpenAppRequest,
 }) => {
@@ -106,6 +109,14 @@ const Header: React.FC<HeaderProps> = ({
         </button>
         <div>
           <h1 className="text-xl font-semibold text-slate-800 tracking-tight">{title}</h1>
+          {contextLabel ? (
+            <p
+              data-testid="header-context-label"
+              className="max-w-[12rem] truncate text-xs text-slate-500 md:max-w-xs"
+            >
+              {contextLabel}
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -121,13 +132,13 @@ const Header: React.FC<HeaderProps> = ({
                 aria-haspopup="true"
                 aria-expanded={notificationsOpen}
                 title={bellLabel}
-                className="relative text-slate-400 hover:text-blue-600 transition-colors"
+                className="relative p-2 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-blue-600 transition-colors"
               >
                 <Bell size={20} />
                 {pendingCount > 0 && (
                   <span
                     data-testid="header-pending-requests-badge"
-                    className="absolute -top-1.5 -right-2 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-[1.125rem] text-center"
+                    className="absolute top-0 right-0 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-[1.125rem] text-center"
                   >
                     {pendingCount > 99 ? '99+' : pendingCount}
                   </span>

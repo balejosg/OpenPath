@@ -70,4 +70,32 @@ describe('ClassroomListPane favorites', () => {
     expect(props.onToggleFavoriteClassroom).toHaveBeenCalledWith('classroom-2');
     expect(props.onSelectClassroom).not.toHaveBeenCalled();
   });
+
+  it('lets a classroom card be focused and selected with Enter or Space', () => {
+    const props = buildProps();
+    render(<ClassroomListPane {...props} />);
+
+    const card = screen.getByRole('button', { name: 'Aula 2' });
+    expect(card).toHaveAttribute('tabindex', '0');
+    expect(card).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Aula 1' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyDown(card, { key: ' ' });
+    fireEvent.keyDown(card, { key: 'a' });
+
+    expect(props.onSelectClassroom).toHaveBeenCalledTimes(2);
+    expect(props.onSelectClassroom).toHaveBeenCalledWith('classroom-2');
+  });
+
+  it('does not select the classroom for keys pressed on the favorite toggle', () => {
+    const props = buildProps();
+    render(<ClassroomListPane {...props} />);
+
+    fireEvent.keyDown(screen.getByTestId('classroom-favorite-toggle-classroom-2'), {
+      key: 'Enter',
+    });
+
+    expect(props.onSelectClassroom).not.toHaveBeenCalled();
+  });
 });

@@ -93,17 +93,19 @@ export function DomainRequestsFilters({
             }}
             className="w-full pl-10 pr-24 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
-          <button
-            type="button"
-            onClick={onClearSearch}
-            aria-label={t('domainRequests.filters.clearSearchAria')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-xs px-2 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
-          >
-            {t('domainRequests.filters.clearSearch')}
-          </button>
+          {searchTerm.length > 0 ? (
+            <button
+              type="button"
+              onClick={onClearSearch}
+              aria-label={t('domainRequests.filters.clearSearchAria')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-xs px-2 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+            >
+              {t('domainRequests.filters.clearSearch')}
+            </button>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Filter size={18} className="text-slate-400" />
           {admin && onGroupFilterChange && (
             <select

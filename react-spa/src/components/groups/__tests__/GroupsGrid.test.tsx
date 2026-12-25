@@ -76,7 +76,8 @@ describe('GroupsGrid', () => {
       />
     );
 
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    // The card itself and its single action.
+    expect(screen.getAllByRole('button')).toHaveLength(2);
     expect(screen.getByText('Active')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('grupo-1'));
@@ -84,5 +85,45 @@ describe('GroupsGrid', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /manage domains/i }));
     expect(onNavigateToRules).toHaveBeenNthCalledWith(2, { id: 'group-1', name: 'grupo-1' });
+  });
+
+  it('opens the rules from the focused card with Enter or Space, not from its buttons', () => {
+    const onNavigateToRules = vi.fn();
+
+    render(
+      <GroupsGrid
+        activeView="my"
+        groups={[
+          {
+            id: 'group-1',
+            name: 'grupo-1',
+            displayName: 'Grupo 1',
+            description: 'Grupo 1',
+            domainCount: 3,
+            status: 'Active',
+            visibility: 'private',
+            isOwn: true,
+            ownerName: 'Admin',
+          },
+        ]}
+        loading={false}
+        error={null}
+        admin
+        teacherCanCreateGroups={false}
+        onRetry={vi.fn()}
+        onOpenNewModal={vi.fn()}
+        onNavigateToRules={onNavigateToRules}
+        onOpenCloneModal={vi.fn()}
+      />
+    );
+
+    const card = screen.getByRole('button', { name: 'grupo-1' });
+    expect(card).toHaveAttribute('tabindex', '0');
+
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyDown(card, { key: ' ' });
+    fireEvent.keyDown(screen.getByTitle(/manage domains/i), { key: 'Enter' });
+
+    expect(onNavigateToRules).toHaveBeenCalledTimes(2);
   });
 });

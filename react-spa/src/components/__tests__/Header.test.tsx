@@ -401,4 +401,31 @@ describe('Header', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('shows the context label under the title when provided', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" contextLabel="North School" />);
+
+    expect(screen.getByTestId('header-context-label')).toHaveTextContent('North School');
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+  });
+
+  it('renders no context label by default', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
+
+    expect(screen.queryByTestId('header-context-label')).not.toBeInTheDocument();
+  });
+
+  it('gives the notifications bell a padded click target', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
+    );
+
+    expect(screen.getByRole('button', { name: /pending/i })).toHaveClass('p-2', 'rounded-lg');
+  });
 });

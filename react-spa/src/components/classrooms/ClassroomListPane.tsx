@@ -108,7 +108,18 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
             return (
               <div
                 key={room.id}
+                role="button"
+                tabIndex={0}
+                aria-label={room.name}
+                aria-pressed={selectedClassroomId === room.id}
                 onClick={() => onSelectClassroom(room.id)}
+                onKeyDown={(event) => {
+                  // Keys pressed on the buttons inside the card belong to those buttons.
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  onSelectClassroom(room.id);
+                }}
                 className={`p-4 rounded-lg border transition-all ${
                   selectedClassroomId === room.id
                     ? 'cursor-default bg-blue-50 border-blue-200 ring-1 ring-blue-200 shadow-sm'
