@@ -51,6 +51,7 @@ cp "$LINUX_DIR/lib/"*.sh "$BUILD_DIR/usr/local/lib/openpath/lib/"
 # (sourced only by defaults.conf) -- every OPENPATH_* operator override no-ops.
 cp "$LINUX_DIR/lib/defaults.conf" "$BUILD_DIR/usr/local/lib/openpath/lib/"
 cp "$LINUX_DIR/libexec/browser-json.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
+cp "$LINUX_DIR/libexec/policy-sign.py" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/libexec/openpath-decommission.sh" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/../runtime/browser-policy-spec.json" "$BUILD_DIR/usr/local/lib/openpath/libexec/"
 cp "$LINUX_DIR/uninstall.sh" "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"
@@ -93,6 +94,7 @@ fi
 cp "$RUST_NATIVE_HOST_BIN" "$BUILD_DIR/usr/local/lib/openpath/openpath-native-host"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/lib/"*.sh
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/browser-json.py"
+chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/policy-sign.py"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/libexec/openpath-decommission.sh"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/openpath-native-host"
 chmod +x "$BUILD_DIR/usr/local/lib/openpath/uninstall.sh"

@@ -633,6 +633,20 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "installer and deb package stage every libexec helper that load_libraries requires" {
+    local helpers helper
+    helpers="$(sed -n 's/^    for helper_runtime in \(.*\); do$/\1/p' "$PROJECT_DIR/linux/lib/common.sh")"
+    [ -n "$helpers" ]
+
+    for helper in $helpers; do
+        run grep -E "^ *cp \"[^\"]*/$helper\" \"\\\$INSTALL_DIR/libexec/\"" "$PROJECT_DIR/linux/lib/install-core-steps.sh"
+        [ "$status" -eq 0 ] || { echo "installer does not stage $helper"; return 1; }
+
+        run grep -E "^cp \"[^\"]*/$helper\" \"\\\$BUILD_DIR/usr/local/lib/openpath/libexec/\"" "$PROJECT_DIR/linux/scripts/build/build-deb.sh"
+        [ "$status" -eq 0 ] || { echo "deb package does not stage $helper"; return 1; }
+    done
+}
+
 @test "linux runtime stages runtime dependency apply assets" {
     run grep -nF '$INSTALLER_SOURCE_DIR/build-rust/openpath-native-host' "$PROJECT_DIR/linux/lib/install-core-steps.sh"
     [ "$status" -eq 0 ]
