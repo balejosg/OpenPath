@@ -376,7 +376,7 @@ Describe "Firewall Module" {
             }
         }
 
-        It "Creates program-scoped resolver blocks for upstream DNS and skips invalid DoH resolver entries" {
+        It "Blocks DoH to the upstream resolvers for every program and skips invalid DoH resolver entries" {
             Mock Get-OpenPathConfig {
                 [PSCustomObject]@{
                     enableKnownDnsIpBlocking = $true
@@ -388,15 +388,18 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
-                    (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '443' -and $_.Program
-                }).Count | Should -BeGreaterThan 0
+            # No DNS engine uses port 443, so no program needs it on an upstream.
+            foreach ($protocol in @('TCP', 'UDP')) {
+                $upstreamDoh = @(Get-CapturedFirewallRules | Where-Object {
+                        (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '443' -and $_.Protocol -eq $protocol
+                    })
+                $upstreamDoh.Count | Should -Be 1
+                $upstreamDoh[0].Action | Should -Be 'Block'
+                $upstreamDoh[0].Program | Should -BeNullOrEmpty
+            }
             (@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53' -and $_.Program
                 }).Count | Should -BeGreaterThan 0
-            (@(Get-CapturedFirewallRules) | Where-Object {
-                    (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '443' -and -not $_.Program
-                }).Count | Should -Be 0
             (@(Get-CapturedFirewallRules) | Where-Object { (Test-FirewallRuleTargetsAddress $_ 'invalid-ip') -and $_.RemotePort -eq '443' }).Count | Should -Be 0
 
             (@(Get-CapturedFirewallRules) | Where-Object {
@@ -914,6 +917,114 @@ Describe "Firewall Module" {
             $result | Should -BeTrue
 
             (@(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like '*DefaultDeny*' })).Count | Should -Be 0
+        }
+    }
+
+    Context "Student DNS blocking" {
+        BeforeAll {
+            if (-not (Get-Command -Name Get-NetFirewallRule -ErrorAction SilentlyContinue)) {
+                function global:Get-NetFirewallRule { param([string]$DisplayName) }
+            }
+            $script:studentSid = 'S-1-5-21-1-2-3-1005'
+        }
+
+        BeforeEach {
+            Initialize-FirewallRuleCaptureMocks
+            Mock Get-OpenPathConfig { [PSCustomObject]@{ primaryDNS = '8.8.8.8' } } -ModuleName Firewall
+            Mock Resolve-OpenPathEgressFloorRestrictedSid { 'S-1-5-21-1-2-3-1005' } -ModuleName Firewall
+            Mock Get-NetFirewallRule {
+                Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like $DisplayName }
+            } -ModuleName Firewall
+        }
+
+        It "Blocks port 53 to every non-loopback address for students, upstreams included" {
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like 'OpenPath-DNS-Block-Student*' })
+            $rules.Count | Should -Be 4
+            foreach ($protocol in @('UDP', 'TCP')) {
+                $user = @($rules | Where-Object { $_.DisplayName -eq "OpenPath-DNS-Block-StudentDns-$protocol-53" })
+                $app = @($rules | Where-Object { $_.DisplayName -eq "OpenPath-DNS-Block-StudentAppContainerDns-$protocol-53" })
+                $user.Count | Should -Be 1
+                $app.Count | Should -Be 1
+                $user[0].LocalUser | Should -Be "D:(A;;CC;;;$script:studentSid)"
+                $user[0].Package | Should -BeNullOrEmpty
+                $app[0].LocalUser | Should -Be "D:(A;;CC;;;$script:studentSid)(A;;CC;;;AC)"
+                $app[0].Package | Should -Be '*'
+                foreach ($rule in @($user[0], $app[0])) {
+                    $rule.Protocol | Should -Be $protocol
+                    $rule.Action | Should -Be 'Block'
+                    $rule.Direction | Should -Be 'Outbound'
+                    $rule.RemotePort | Should -Be '53'
+                    $rule.Program | Should -BeNullOrEmpty
+                    $rule.RemoteAddress | Should -Be '0.0.0.0-126.255.255.255 128.0.0.0-255.255.255.255'
+                }
+            }
+        }
+
+        It "Never blocks port 53 to the upstreams for a rule without a user" {
+            # The DNS engines run as SYSTEM: Block beats Allow, so an unscoped rule would stop them.
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $unscoped = @(Get-CapturedFirewallRules | Where-Object {
+                    $_.Action -eq 'Block' -and $_.RemotePort -eq '53' -and $_.Direction -eq 'Outbound' -and -not $_.LocalUser -and -not $_.Program
+                })
+            $unscoped.Count | Should -BeGreaterThan 0
+            foreach ($rule in $unscoped) {
+                Test-FirewallRuleTargetsAddress $rule '8.8.8.8' | Should -BeFalse
+                $rule.RemoteAddress | Should -Not -Be '0.0.0.0-126.255.255.255 128.0.0.0-255.255.255.255'
+            }
+        }
+
+        It "Still builds the rest of the firewall when the restricted group cannot be resolved" {
+            Mock Resolve-OpenPathEgressFloorRestrictedSid { throw 'missing' } -ModuleName Firewall
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules)
+            @($rules | Where-Object { $_.DisplayName -like '*Block-Student*' }).Count | Should -Be 0
+            @($rules | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS-*' }).Count | Should -Be 2
+            @($rules | Where-Object { $_.DisplayName -like '*Block-DoH-Upstream-*' }).Count | Should -Be 2
+            Should -Invoke Write-OpenPathLog -ModuleName Firewall -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*student DNS*' }
+        }
+
+        It "Follows the default-deny DNS and DoH switches" {
+            Mock Get-OpenPathConfig { [PSCustomObject]@{ dnsEgressDefaultDeny = $false; enableDohIpBlocking = $false } } -ModuleName Firewall
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like '*Block-Student*' -or $_.DisplayName -like '*Block-DoH*' }).Count | Should -Be 0
+        }
+
+        It "Adds only the missing rules to a firewall built by an older version" {
+            @(Get-OpenPathMissingClientDnsFirewallRules).Count | Should -Be 6
+
+            Add-OpenPathMissingClientDnsFirewallRules | Should -BeTrue
+            @(Get-CapturedFirewallRules).Count | Should -Be 6
+            @(Get-OpenPathMissingClientDnsFirewallRules).Count | Should -Be 0
+
+            Add-OpenPathMissingClientDnsFirewallRules | Should -BeTrue
+            @(Get-CapturedFirewallRules).Count | Should -Be 6
+            Should -Invoke Remove-OpenPathFirewall -ModuleName Firewall -Times 0 -Exactly
+        }
+
+        It "Keeps adding the other rules when Windows rejects one" {
+            InModuleScope Firewall {
+                Mock New-OpenPathFirewallRule { $script:createdNames += $DisplayName; if ($DisplayName -like '*StudentAppContainer*') { throw 'rejected' } }
+                $script:createdNames = @()
+                Add-OpenPathMissingClientDnsFirewallRules | Should -BeFalse
+                $script:createdNames.Count | Should -Be 6
+            }
+        }
+
+        It "Does not take the student rules alone for an active firewall" {
+            Mock Get-NetFirewallRule {
+                foreach ($name in @('Block-StudentDns-UDP-53', 'Block-StudentDns-TCP-53', 'Block-DoH-Upstream-TCP443')) {
+                    [PSCustomObject]@{ DisplayName = "OpenPath-DNS-$name"; Action = 'Block'; Enabled = $true }
+                }
+            } -ModuleName Firewall
+
+            Test-FirewallActive | Should -BeFalse
         }
     }
 

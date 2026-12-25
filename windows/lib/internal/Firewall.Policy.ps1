@@ -1340,9 +1340,10 @@ function Split-OpenPathResolverIpsByUpstream {
     .SYNOPSIS
         Validates resolver IPs and splits them into upstream resolvers and the rest.
     .DESCRIPTION
-        Upstream resolvers stay reachable for Acrylic, so they are blocked per bypass
-        client program; every other resolver is blocked for everyone. Invalid entries
-        are logged and dropped so one bad value cannot fail a whole grouped rule.
+        Upstream resolvers stay reachable on port 53 for the DNS engines, so there they
+        are blocked per bypass client program and per student; every other resolver is
+        blocked for everyone. Invalid entries are logged and dropped so one bad value
+        cannot fail a whole grouped rule.
     #>
     param(
         [object[]]$ResolverIps = @(),
@@ -1363,6 +1364,140 @@ function Split-OpenPathResolverIpsByUpstream {
         Upstream = [string[]]$upstream.ToArray()
         Other = [string[]]$other.ToArray()
     }
+}
+
+function Get-OpenPathConfiguredDohResolverIps {
+    param([AllowNull()][object]$Config)
+
+    if ($Config -and $Config.PSObject.Properties['dohResolverIps'] -and $Config.dohResolverIps) {
+        $configured = @($Config.dohResolverIps | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() })
+        if ($configured.Count -gt 0) { return $configured }
+    }
+    return @(Get-DefaultDohResolverIps)
+}
+
+function Get-OpenPathClientDnsFirewallRules {
+    <#
+    .SYNOPSIS
+        Builds the rules that keep clients away from the DNS upstreams.
+    .DESCRIPTION
+        The upstreams must stay reachable for the DNS engines (SYSTEM) and for the
+        Windows DNS client (NetworkService), and Block beats Allow, so port 53 cannot be
+        closed for everyone. These rules close it for the restricted group only, whatever
+        the program. AppContainer tokens need the AC entry to match (see
+        Get-OpenPathStudentEgressFloorRules). No DNS engine uses port 443, so DoH to the
+        upstreams is closed without a user.
+    .OUTPUTS
+        PSCustomObject[] rule descriptors.
+    #>
+    param(
+        [AllowNull()][object]$Config,
+        [string]$UpstreamDNS = '8.8.8.8',
+        [switch]$Quiet
+    )
+
+    $enabled = {
+        param([string]$Name)
+        -not ($Config -and $Config.PSObject.Properties[$Name]) -or [bool]$Config.$Name
+    }
+
+    if (& $enabled 'dnsEgressDefaultDeny') {
+        $restrictedSid = ''
+        try { $restrictedSid = [string](Resolve-OpenPathEgressFloorRestrictedSid) }
+        catch {
+            if (-not $Quiet) { Write-OpenPathLog "The student DNS block rules were not created, the restricted group is unavailable: $_" -Level WARN }
+        }
+
+        if ($restrictedSid -match '^S-1-\d+(-\d+)+$') {
+            $studentSddl = "D:(A;;CC;;;$restrictedSid)"
+            $addresses = @(Get-OpenPathDnsEgressBlockRanges)
+            foreach ($protocol in @('UDP', 'TCP')) {
+                [PSCustomObject]@{
+                    DisplayName = "$script:RulePrefix-Block-StudentDns-$protocol-53"
+                    Protocol = $protocol; RemotePort = 53; RemoteAddress = $addresses
+                    LocalUser = $studentSddl; Package = ''
+                    Description = "Block DNS over $protocol/53 from any program of a restricted user"
+                }
+                [PSCustomObject]@{
+                    DisplayName = "$script:RulePrefix-Block-StudentAppContainerDns-$protocol-53"
+                    Protocol = $protocol; RemotePort = 53; RemoteAddress = $addresses
+                    LocalUser = "$studentSddl(A;;CC;;;AC)"; Package = '*'
+                    Description = "Block DNS over $protocol/53 from AppContainer apps of a restricted user"
+                }
+            }
+        }
+    }
+
+    if (& $enabled 'enableDohIpBlocking') {
+        # Invalid entries were already logged by Set-OpenPathFirewall.
+        $resolvers = @(Get-OpenPathConfiguredDohResolverIps -Config $Config | Where-Object { Test-OpenPathFirewallIpAddress -Address ([string]$_) })
+        $upstreamResolvers = (Split-OpenPathResolverIpsByUpstream -ResolverIps $resolvers -UpstreamIps @($UpstreamDNS, (Get-OpenPathFirewallSecondaryDns -Config $Config))).Upstream
+        if ($upstreamResolvers.Count -gt 0) {
+            foreach ($protocol in @('TCP', 'UDP')) {
+                [PSCustomObject]@{
+                    DisplayName = "$script:RulePrefix-Block-DoH-Upstream-$($protocol)443"
+                    Protocol = $protocol; RemotePort = 443; RemoteAddress = $upstreamResolvers
+                    LocalUser = ''; Package = ''
+                    Description = "Block the upstream DoH resolvers over $protocol/443"
+                }
+            }
+        }
+    }
+}
+
+function New-OpenPathClientDnsFirewallRules {
+    # Never throws: a rule that this Windows rejects must not undo the rest of the firewall.
+    param([AllowNull()][AllowEmptyCollection()][object[]]$Rules)
+
+    $complete = $true
+    foreach ($rule in @($Rules | Where-Object { $_ })) {
+        try {
+            New-OpenPathFirewallRule -DisplayName $rule.DisplayName -Direction Outbound -Protocol $rule.Protocol `
+                -RemoteAddress $rule.RemoteAddress -RemotePort $rule.RemotePort -Action Block -Profile Any `
+                -LocalUser $rule.LocalUser -Package $rule.Package -Description $rule.Description | Out-Null
+        }
+        catch {
+            $complete = $false
+            Write-OpenPathLog "Could not create the firewall rule $($rule.DisplayName): $_" -Level WARN
+        }
+    }
+    return $complete
+}
+
+function Get-OpenPathMissingClientDnsFirewallRules {
+    <#
+    .SYNOPSIS
+        Returns the client DNS block rules that the current firewall does not have.
+    .DESCRIPTION
+        A firewall built by an older version, or before the restricted group existed,
+        lacks them and still counts as active.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $config = Get-OpenPathConfig
+    $upstream = if ($config -and $config.PSObject.Properties['primaryDNS'] -and $config.primaryDNS) { [string]$config.primaryDNS } else { '8.8.8.8' }
+    $expected = @(Get-OpenPathClientDnsFirewallRules -Config $config -UpstreamDNS $upstream -Quiet)
+    if ($expected.Count -eq 0) { return @() }
+
+    $installed = @(Get-NetFirewallRule -DisplayName "$script:RulePrefix-Block-*" -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.DisplayName })
+    return @($expected | Where-Object { $installed -notcontains $_.DisplayName })
+}
+
+function Add-OpenPathMissingClientDnsFirewallRules {
+    <#
+    .SYNOPSIS
+        Adds the missing client DNS block rules without rebuilding the firewall.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    if (-not (Test-AdminPrivileges)) {
+        Write-OpenPathLog 'Administrator privileges required for the client DNS block rules' -Level WARN
+        return $false
+    }
+    if (-not $PSCmdlet.ShouldProcess('Windows Firewall', 'Add the missing client DNS block rules')) { return $false }
+    return (New-OpenPathClientDnsFirewallRules -Rules @(Get-OpenPathMissingClientDnsFirewallRules))
 }
 
 function Add-OpenPathVmInternetFirewallRules {
@@ -1423,7 +1558,7 @@ function Set-OpenPathFirewall {
         # User-scoped outbound egress floor (docs/windows-egress-floor.md). DEFAULT OFF.
         $outboundEgressFloorEnabled = $false
         $egressFloorConfig = $null
-        $dohResolvers = Get-DefaultDohResolverIps
+        $dohResolvers = Get-OpenPathConfiguredDohResolverIps
         $resolverBypassClients = Get-DefaultResolverBypassClientPrograms
         $vpnPorts = Get-DefaultVpnBlockRules
         $torPorts = Get-DefaultTorBlockPorts
@@ -1452,12 +1587,7 @@ function Set-OpenPathFirewall {
                     Write-OpenPathLog "obsolete egress floor key $obsoleteKey ignored (the egress floor is user-scoped and no longer uses IP or system-program lists)" -Level WARN
                 }
             }
-            if ($config.PSObject.Properties['dohResolverIps'] -and $config.dohResolverIps) {
-                $configuredResolvers = @($config.dohResolverIps | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() })
-                if ($configuredResolvers.Count -gt 0) {
-                    $dohResolvers = $configuredResolvers
-                }
-            }
+            $dohResolvers = Get-OpenPathConfiguredDohResolverIps -Config $config
             if ($config.PSObject.Properties['vpnBlockRules'] -and $config.vpnBlockRules) {
                 $configuredVpnRules = @()
                 foreach ($rule in @($config.vpnBlockRules)) {
@@ -1677,15 +1807,6 @@ function Set-OpenPathFirewall {
                         -Action Block -Profile Any -Description "Block $($resolverSplit.Other.Count) DoH resolvers over $protocol/443" | Out-Null
                     $dohRuleCount++
                 }
-                if ($resolverSplit.Upstream.Count -gt 0) {
-                    foreach ($clientProgram in @($resolverBypassClients)) {
-                        $clientId = ([System.IO.Path]::GetFileNameWithoutExtension($clientProgram)) -replace '[^0-9A-Za-z]', '-'
-                        New-OpenPathFirewallRule -DisplayName "$script:RulePrefix-Block-DoH-Upstream-$clientId-$($protocol)443" `
-                            -Direction Outbound -Protocol $protocol -RemoteAddress $resolverSplit.Upstream -RemotePort 443 `
-                            -Action Block -Program $clientProgram -Profile Any -Description "Block the upstream DoH resolvers from $clientProgram over $protocol/443" | Out-Null
-                        $dohRuleCount++
-                    }
-                }
             }
 
             Write-OpenPathLog "Added $dohRuleCount DoH egress block rules"
@@ -1693,6 +1814,9 @@ function Set-OpenPathFirewall {
         else {
             Write-OpenPathLog 'DoH IP blocking disabled by configuration' -Level WARN
         }
+
+        $clientDnsRules = @(Get-OpenPathClientDnsFirewallRules -Config $egressFloorConfig -UpstreamDNS $UpstreamDNS)
+        $null = New-OpenPathClientDnsFirewallRules -Rules $clientDnsRules
 
         foreach ($vpn in @($vpnPorts)) {
             $vpnProtocol = ([string]$vpn.Protocol).Trim().ToUpperInvariant()

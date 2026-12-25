@@ -216,9 +216,13 @@ function Test-FirewallActive {
         Checks if whitelist firewall rules are active
     #>
     $rules = Get-NetFirewallRule -DisplayName "$script:RulePrefix-*" -ErrorAction SilentlyContinue
-    # The virtual machine rules say nothing about the DNS boundary of the host.
+    # The virtual machine rules say nothing about the DNS boundary of the host, and the
+    # client DNS rules can be added on their own.
     $blockRules = @($rules | Where-Object {
-            $_.Action -eq 'Block' -and $_.Enabled -eq $true -and $_.DisplayName -notlike "$script:RulePrefix-Block-VM-*"
+            $_.Action -eq 'Block' -and $_.Enabled -eq $true -and
+            $_.DisplayName -notlike "$script:RulePrefix-Block-VM-*" -and
+            $_.DisplayName -notlike "$script:RulePrefix-Block-Student*" -and
+            $_.DisplayName -notlike "$script:RulePrefix-Block-DoH-Upstream-*"
         })
     return ($blockRules.Count -ge 2)
 }

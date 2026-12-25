@@ -373,6 +373,72 @@ Describe "Watchdog check stages" {
             }
         }
 
+        Context "student DNS rules missing from an active firewall" {
+            BeforeEach {
+                $script:addedDnsRules = 0
+                $script:missingDnsRules = @('rule')
+                $script:lockOutcome = 'ran'
+                $script:lockReason = 'unset'
+                $script:portalActive = $false
+                function global:Test-FirewallActive { return $true }
+                function global:Get-OpenPathMissingClientDnsFirewallRules { return $script:missingDnsRules }
+                function global:Add-OpenPathMissingClientDnsFirewallRules { $script:addedDnsRules++; return $true }
+                function global:Test-OpenPathCaptivePortalModeActive { param([switch]$SkipExpiredRestore) return $script:portalActive }
+                Mock Invoke-OpenPathEndpointLockScope {
+                    param($Lock, $TimeoutMilliseconds, $Recheck, $Action)
+                    if ($script:lockOutcome -eq 'ran') {
+                        $script:lockReason = [string](& $Recheck)
+                        if (-not $script:lockReason) { $null = & $Action }
+                    }
+                }
+                $script:invokeStage = {
+                    param([bool]$ShouldRun = $true)
+                    Invoke-OpenPathWatchdogFirewallStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $ShouldRun -RepairContext ([pscustomobject]@{})
+                }
+            }
+
+            AfterEach {
+                Remove-Item Function:\Get-OpenPathMissingClientDnsFirewallRules, Function:\Add-OpenPathMissingClientDnsFirewallRules, Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
+            }
+
+            It "adds them without reporting an issue" {
+                $result = & $script:invokeStage
+                $script:addedDnsRules | Should -Be 1
+                @($result.Issues).Count | Should -Be 0
+            }
+
+            It "does nothing when none is missing" {
+                $script:missingDnsRules = @()
+                $null = & $script:invokeStage
+                $script:addedDnsRules | Should -Be 0
+                $script:lockReason | Should -Be 'unset'
+            }
+
+            It "does nothing outside protected mode" {
+                $null = & $script:invokeStage $false
+                $script:addedDnsRules | Should -Be 0
+            }
+
+            It "leaves it for the next cycle while an update runs" {
+                $script:lockOutcome = 'lock_busy'
+                $null = & $script:invokeStage
+                $script:addedDnsRules | Should -Be 0
+            }
+
+            It "does nothing when protection ended before the lock was taken" {
+                function global:Test-FirewallActive { $script:activeReads++; return ($script:activeReads -eq 1) }
+                $script:activeReads = 0
+                $null = & $script:invokeStage
+                $script:addedDnsRules | Should -Be 0
+            }
+
+            It "does nothing when a captive portal opened before the lock was taken" {
+                $script:portalActive = $true
+                $null = & $script:invokeStage
+                $script:addedDnsRules | Should -Be 0
+            }
+        }
+
         It "repairs adapters missing local DNS" {
             Mock Get-OpenPathActiveIpv4AdaptersMissingLocalDns { @([pscustomobject]@{ Name = 'Ethernet' }) }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { param($PolicyState, $DnsResolutionHealthy, $DnsSinkholeHealthy, $FirewallActive, $LocalDnsConfigured, $AffectedLocalDnsAdapterNames, $BridgeFiltersDetected)

@@ -1970,6 +1970,25 @@ function Invoke-OpenPathWatchdogSinkholeStage {
     return New-OpenPathWatchdogStageResult -Issues $issues -RecoveryEligibleIssues $recoveryEligibleIssues
 }
 
+function Repair-OpenPathWatchdogClientDnsRules {
+    # A firewall built before the client DNS block rules existed still counts as active, so
+    # nothing would rebuild it. Adds only them, and never while an update cycle runs: that
+    # cycle may be removing the firewall.
+    if (-not (Get-Command -Name 'Get-OpenPathMissingClientDnsFirewallRules' -ErrorAction SilentlyContinue)) { return }
+    if (@(Get-OpenPathMissingClientDnsFirewallRules).Count -eq 0) { return }
+
+    $null = Invoke-OpenPathEndpointLockScope -Lock UpdateCycle -TimeoutMilliseconds 0 -Recheck {
+        if ((Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) -and
+            (Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore)) { return 'protection_no_longer_applies' }
+        if (-not (Test-FirewallActive)) { return 'protection_no_longer_applies' }
+        return ''
+    } -Action {
+        if (Add-OpenPathMissingClientDnsFirewallRules) {
+            Write-OpenPathLog 'Watchdog: added the missing client DNS block rules'
+        }
+    }
+}
+
 function Invoke-OpenPathWatchdogFirewallStage {
     # probes and repairs the OpenPath firewall rules
     [CmdletBinding()]
@@ -1997,6 +2016,9 @@ function Invoke-OpenPathWatchdogFirewallStage {
             $issues += @($repairPlan.Issues)
             $recoveryEligibleIssues += @($repairPlan.RecoveryEligibleIssues)
             Invoke-OpenPathWatchdogProtectedModeRepair -RepairPlan $repairPlan -Context $RepairContext | Out-Null
+        }
+        elseif ($ShouldRunProtectedModeChecks) {
+            Repair-OpenPathWatchdogClientDnsRules
         }
     }
     catch {

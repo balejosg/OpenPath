@@ -62,6 +62,8 @@ Initialize-OpenPathScriptSession `
     'Test-FirewallActive',
     'Get-AcrylicPath',
     'Set-OpenPathFirewall',
+    'Get-OpenPathMissingClientDnsFirewallRules',
+    'Add-OpenPathMissingClientDnsFirewallRules',
     'Test-OpenPathStudentEgressFloorDrift',
     'Set-OpenPathStudentEgressFloor',
     'Get-OpenPathEgressFloorStudentProgramsFromConfig',
