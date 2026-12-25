@@ -2118,3 +2118,249 @@ void test('background runtime refreshes signed policy when the persistent port r
     harness.restoreGlobals();
   }
 });
+
+void test('background runtime fetches local hosts on port ready in managed mode and blocks own LAN IP and hostname', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const nowMs = Date.now();
+  const payload = {
+    schemaVersion: 1,
+    seq: 1,
+    issuedAt: new Date(nowMs - 5_000).toISOString(),
+    expiresAt: new Date(nowMs + 600_000).toISOString(),
+    policyVersion: 'signed-v1',
+    policyActive: true,
+    disabled: false,
+    failOpen: false,
+    captivePortalActive: false,
+    embeddedOnlyGuardDisabled: false,
+    blockedPaths: [],
+    allowedPaths: [],
+    blockedSubdomains: [],
+    loopbackDecision: 'blocked' as const,
+    localContentDecision: 'blocked' as const,
+    embeddedOnlyDomains: [],
+    captivePortalDomains: [],
+  };
+  const payloadB64Url = b64u(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      keyPair.privateKey,
+      new TextEncoder().encode(payloadB64Url)
+    )
+  );
+  const envelope = {
+    schemaVersion: 1,
+    alg: 'ES256',
+    keyId,
+    payloadB64Url,
+    signatureB64Url: b64u(sig),
+  };
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+  let localHostsCalls = 0;
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy', 'local-hosts'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        return { success: true, action: 'get-signed-policy', envelope };
+      }
+      if (message.action === 'get-policy-version') {
+        return { success: true, version: 'signed-v1' };
+      }
+      if (message.action === 'get-local-hosts') {
+        localHostsCalls += 1;
+        return {
+          success: true,
+          action: 'get-local-hosts',
+          ips: ['172.23.1.50'],
+          hostnames: ['aula-pc09', 'aula-pc09.local'],
+        };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.ok(localHostsCalls >= 1);
+    assert.ok(harness.webRequestBeforeRequestListener);
+
+    const ownIp = harness.webRequestBeforeRequestListener({
+      frameId: 0,
+      method: 'GET',
+      requestId: 'lh-1',
+      tabId: 1,
+      type: 'main_frame',
+      url: 'http://172.23.1.50:8080/proxy',
+    }) as { redirectUrl?: string };
+    assert.match(ownIp.redirectUrl ?? '', /LOOPBACK_NOT_ALLOWED/);
+
+    const ownName = harness.webRequestBeforeRequestListener({
+      frameId: 0,
+      method: 'GET',
+      requestId: 'lh-2',
+      tabId: 1,
+      type: 'main_frame',
+      url: 'http://aula-pc09:8080/proxy',
+    }) as { redirectUrl?: string };
+    assert.match(ownName.redirectUrl ?? '', /LOOPBACK_NOT_ALLOWED/);
+
+    const gateway = harness.webRequestBeforeRequestListener({
+      frameId: 0,
+      method: 'GET',
+      requestId: 'lh-3',
+      tabId: 1,
+      type: 'main_frame',
+      url: 'http://172.23.0.1/',
+    });
+    assert.equal(gateway, undefined);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime suppresses get-local-hosts when native host is tampered', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+  let localHostsCallsAfterTamper = 0;
+  let tampered = false;
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy', 'local-hosts'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        tampered = true;
+        return {
+          success: true,
+          action: 'get-signed-policy',
+          envelope: {
+            schemaVersion: 1,
+            alg: 'ES256',
+            keyId,
+            payloadB64Url: 'bad',
+            signatureB64Url: 'bad',
+          },
+        };
+      }
+      if (message.action === 'get-policy-version') {
+        return { success: true, version: 'v-tamper' };
+      }
+      if (message.action === 'get-local-hosts') {
+        if (tampered) {
+          localHostsCallsAfterTamper += 1;
+        }
+        return { success: true, action: 'get-local-hosts', ips: ['172.23.1.50'], hostnames: [] };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.equal(tampered, true);
+    const before = localHostsCallsAfterTamper;
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage(
+      { action: 'triggerWhitelistUpdate', domains: ['example.edu'] },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    assert.equal(localHostsCallsAfterTamper, before);
+  } finally {
+    harness.restoreGlobals();
+  }
+});

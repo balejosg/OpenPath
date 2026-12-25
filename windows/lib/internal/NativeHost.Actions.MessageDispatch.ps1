@@ -124,6 +124,10 @@ function Invoke-NativeHostMessageAction {
             }
         }
 
+        'get-local-hosts' {
+            return (Get-NativeHostLocalHosts -State $State)
+        }
+
         'get-machine-token' {
             $token = Get-NativeHostMachineToken -State $State
             if (-not $token) {

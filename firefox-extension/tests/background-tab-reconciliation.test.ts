@@ -1177,3 +1177,57 @@ void test('a forced refresh that examines every tab leaves nothing to repeat', a
 
   assert.strictEqual(harness.policyQueries.length, 2);
 });
+
+void test('reconciliation redirects an open tab pointing to the machine own LAN IP when loopback is blocked', async () => {
+  const harness = createEmbeddedHarness({
+    open: { 7: 'http://172.23.1.50:8080/proxy', 8: 'http://172.23.0.1/portal' },
+  });
+  const selfHosts = {
+    ips: ['172.23.1.50'],
+    hostnames: ['aula-pc09', 'aula-pc09.local'],
+    targets: new Set(['172.23.1.50', 'aula-pc09', 'aula-pc09.local']),
+  };
+  const controller = createBackgroundTabReconciliationController({
+    getPolicyVersion: () => Promise.resolve({ success: true, version: 'v1' }),
+    checkDomains: () =>
+      Promise.resolve({
+        success: true,
+        results: [
+          {
+            domain: '172.23.1.50',
+            inWhitelist: false,
+            policyDecision: 'blocked',
+            policyVersion: 'v1',
+          },
+          {
+            domain: '172.23.0.1',
+            inWhitelist: false,
+            policyDecision: 'blocked',
+            policyVersion: 'v1',
+          },
+        ],
+      }),
+    getCurrentTabUrl: (tabId) => Promise.resolve(harness.tabUrls.get(tabId)),
+    getLoopbackPolicyVerdict: () => ({
+      decision: 'blocked',
+      reason: 'loopback-not-allowed',
+      version: 'v1',
+    }),
+    getSelfHosts: () => selfHosts,
+    queryTabs: () =>
+      Promise.resolve([
+        { id: 7, url: 'http://172.23.1.50:8080/proxy' } as Tabs.Tab,
+        { id: 8, url: 'http://172.23.0.1/portal' } as Tabs.Tab,
+      ]),
+    redirectToBlockedScreen: (redirect) => {
+      harness.redirects.push(redirect);
+      return Promise.resolve();
+    },
+  });
+
+  await controller.refresh(true);
+
+  assert.deepStrictEqual(harness.redirects, [
+    { tabId: 7, hostname: '172.23.1.50', error: 'LOOPBACK_NOT_ALLOWED:172.23.1.50' },
+  ]);
+});

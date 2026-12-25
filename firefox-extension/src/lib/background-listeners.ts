@@ -34,8 +34,9 @@ import {
 import {
   evaluateLocalNetworkSubresourcePolicy,
   evaluateLoopbackPolicy,
-  isLoopbackHostname,
+  isLoopbackOrSelfHostname,
   type LoopbackPolicyVerdict,
+  type SelfHostSnapshot,
 } from './background-loopback-policy.js';
 import type { OpenPathDependencyObservationEventInput } from './dependency-observation-diagnostics.js';
 import type { NavigationState } from './navigation-state.js';
@@ -116,6 +117,7 @@ interface BackgroundListenersOptions {
   waitForLocalContentPolicyVerdict?: () => Promise<LocalContentPolicyVerdict | null>;
   /** Phase 2E E1: current persistent transport state for hold diagnostics. */
   getLoopbackPolicyVerdict?: () => LoopbackPolicyVerdict | null;
+  getSelfHosts?: () => SelfHostSnapshot | null;
   getTransportState?: () => string;
   /** Phase 2E E1: records a held dependency request and its outcome. */
   recordExtensionDiagnostic?: (event: {
@@ -652,12 +654,14 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       });
       const extensionOrigin = options.browser.runtime.getURL('/');
       const loopbackVerdict = options.getLoopbackPolicyVerdict?.() ?? null;
+      const selfHosts = options.getSelfHosts?.() ?? null;
       const result =
         options.evaluateNativeTamper?.(details) ??
         options.evaluateBlockedPath(details) ??
         evaluateLoopbackPolicy(details, {
           extensionOrigin,
           verdict: loopbackVerdict,
+          selfHosts,
         }) ??
         evaluateLocalNetworkSubresourcePolicy(details, {
           extensionOrigin,
@@ -923,7 +927,10 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
         frameId: details.frameId,
         ...(navigationHost ? { anchorHost: navigationHost } : {}),
       });
-      if (!navigationHost || !isLoopbackHostname(navigationHost)) {
+      if (
+        !navigationHost ||
+        !isLoopbackOrSelfHostname(navigationHost, options.getSelfHosts?.() ?? null)
+      ) {
         void blockedScreenNavigation
           .handleNativePolicyNavigationPreflight({
             frameId: details.frameId,

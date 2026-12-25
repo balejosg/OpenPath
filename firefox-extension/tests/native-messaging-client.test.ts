@@ -85,6 +85,7 @@ await describe('native messaging client', async () => {
       recordBrowserActivity: 'record-browser-activity',
       getSignedPolicy: 'get-signed-policy',
       getNavigationPolicy: 'get-navigation-policy',
+      getLocalHosts: 'get-local-hosts',
     });
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);
@@ -1578,5 +1579,76 @@ await describe('native messaging client persistent transport', async () => {
       version: 'v1',
     });
     assert.equal(ensureCalls, 2);
+  });
+
+  await test('getLocalHosts returns self hosts when capable, null when unsupported or failing, and kicks reconnect on backoff', async () => {
+    const capableStub = createFakeTransportStub({
+      capabilities: [NATIVE_HOST_CAPABILITIES.localHosts],
+      callImpl: () =>
+        Promise.resolve({
+          success: true,
+          action: 'get-local-hosts',
+          ips: ['172.23.1.50', 42],
+          hostnames: ['aula-pc09', 'aula-pc09.local', null],
+        }),
+    });
+    const capable = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: capableStub.transport,
+    });
+    assert.deepEqual(await capable.getLocalHosts(), {
+      ips: ['172.23.1.50'],
+      hostnames: ['aula-pc09', 'aula-pc09.local'],
+    });
+
+    const unsupportedStub = createFakeTransportStub({
+      capabilities: [NATIVE_HOST_CAPABILITIES.navigationPolicy],
+      callImpl: () => Promise.resolve({ success: true, ips: ['1.2.3.4'], hostnames: ['x'] }),
+    });
+    const unsupported = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: unsupportedStub.transport,
+    });
+    assert.equal(await unsupported.getLocalHosts(), null);
+
+    const failingStub = createFakeTransportStub({
+      capabilities: [NATIVE_HOST_CAPABILITIES.localHosts],
+      callImpl: () => Promise.resolve({ success: false, error: 'boom' }),
+    });
+    const failing = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: failingStub.transport,
+    });
+    assert.equal(await failing.getLocalHosts(), null);
+
+    let ensureCalls = 0;
+    const backoffTransport: PersistentNativeTransport = {
+      ensureConnected: () => {
+        ensureCalls += 1;
+        return Promise.resolve(false);
+      },
+      waitUntilReady: () => Promise.resolve(false),
+      isConnecting: () => false,
+      isReady: () => false,
+      supports: () => false,
+      getProtocolVersion: () => 2,
+      onReady: () => () => undefined,
+      getCapabilities: () => new Set(),
+      getLastDisconnectError: () => null,
+      getState: () => 'backoff',
+      call: () => Promise.reject(new Error('not ready')),
+      markUnhealthy: () => undefined,
+      shutdown: () => undefined,
+    };
+    const backoffClient = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: backoffTransport,
+    });
+    assert.equal(await backoffClient.getLocalHosts(), null);
+    assert.equal(ensureCalls, 1);
   });
 });

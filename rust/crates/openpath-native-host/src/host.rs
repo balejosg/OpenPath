@@ -551,6 +551,7 @@ impl Host {
         capabilities.push("signed-policy");
         // Announced whatever the kill switches say: they are read on every call.
         capabilities.push("navigation-policy");
+        capabilities.push("local-hosts");
         if !transport_disabled {
             capabilities.push("runtime-dependency-auto-reload");
         }
@@ -1494,6 +1495,16 @@ impl Host {
                 "action": "get-hostname",
                 "hostname": self.machine_name(state),
             }),
+            "get-local-hosts" => {
+                let extra = vec![self.machine_name(state)];
+                let local = platform::local_hosts(&extra);
+                json!({
+                    "success": true,
+                    "action": "get-local-hosts",
+                    "ips": local.ips,
+                    "hostnames": local.hostnames,
+                })
+            }
             "get-machine-token" => {
                 let token = self.machine_token(state);
                 if token.is_empty() {

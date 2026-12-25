@@ -341,6 +341,42 @@ The loopback class is defined identically in the native hosts and the extension:
 - IPv6 (classified by the extension, which receives bracketed `URL.hostname`
   values): `::1`, `::`, `::ffff:127.0.0.0/104` and `::ffff:0.0.0.0`.
 
+In addition, the native hosts announce the `local-hosts` capability and serve
+`get-local-hosts` (read-only, chatty, always announced regardless of kill
+switches). It returns the machine's own non-loopback unicast IP addresses and
+hostnames from OS interfaces only (no environment override):
+
+```json
+{ "action": "get-local-hosts" }
+```
+
+```json
+{
+  "success": true,
+  "action": "get-local-hosts",
+  "ips": ["172.23.1.50", "192.168.56.1", "fe80::1"],
+  "hostnames": ["aula-pc09", "aula-pc09.lan", "aula-pc09.local"]
+}
+```
+
+IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are normalized to dotted IPv4,
+loopback and unspecified addresses are omitted, and IPv6 scope IDs are stripped.
+Hostnames are lowercased without trailing dots; `localhost`, `*.localhost`, IP
+literals, and malformed values are skipped; and each accepted name also contributes
+its short first label and `<short>.local`. Both lists are sorted and deduplicated.
+
+The extension refreshes `get-local-hosts` over the persistent port when the port
+becomes ready, on policy version changes, on browser `online` events, and every
+60 s, keeping the last valid snapshot on transient failures. While the
+`localhost` verdict is `blocked`, `evaluateLoopbackPolicy`, `onBeforeNavigate`
+preflight skipping, and tab reconciliation treat those self-assigned IPs and
+hostnames identically to loopback (`LOOPBACK_NOT_ALLOWED:<host>`), so a student
+cannot reach a local proxy through the PC's own LAN IP, virtual host-only IP, or
+hostname, while other LAN hosts (captive portals, gateways, printers, intranets)
+stay reachable. Older native hosts without `local-hosts` degrade cleanly to the
+classic loopback class. While the extension's managed-trust controller is in
+`tampered` state, `get-local-hosts` is suppressed.
+
 Policy decision order is: unknown snapshot -> disabled policy (`policy-inactive`)
 -> `protected-infrastructure` -> loopback rule -> blocked-subdomain ->
 whitelist-domain -> runtime dependency -> captive portal -> default deny. A

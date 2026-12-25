@@ -15,6 +15,12 @@ import {
   LOCAL_CONTENT_NOT_ALLOWED_REASON,
   type LocalContentPolicyVerdict,
 } from './background-local-content-policy.js';
+import {
+  isLoopbackOrSelfHostname,
+  LOOPBACK_NOT_ALLOWED_REASON,
+  type LoopbackPolicyVerdict,
+  type SelfHostSnapshot,
+} from './background-loopback-policy.js';
 import { unwrapViewerUrl } from './path-blocking.js';
 
 export const TAB_RECONCILE_INTERVAL_MS = 5000;
@@ -43,6 +49,8 @@ interface BackgroundTabReconciliationControllerOptions {
   checkDomains: (domains: string[]) => Promise<VerifyResponse>;
   getCurrentTabUrl?: (tabId: number) => Promise<string | null | undefined>;
   getLocalContentPolicyVerdict?: () => LocalContentPolicyVerdict | null;
+  getLoopbackPolicyVerdict?: () => LoopbackPolicyVerdict | null;
+  getSelfHosts?: () => SelfHostSnapshot | null;
   navigationState?: NavigationState;
   queryTabs: () => Promise<Tabs.Tab[]>;
   redirectToBlockedScreen: (redirect: BlockedTabRedirect) => Promise<void>;
@@ -321,6 +329,29 @@ export function createBackgroundTabReconciliationController(
         if (result && permitsPolicyRedirect(normalizePolicyDecision(result), policyVersion)) {
           disallowed.add(openTab.host);
           await redirectDisallowedTab(openTab);
+        } else if (
+          options.getLoopbackPolicyVerdict?.()?.decision === 'blocked' &&
+          isLoopbackOrSelfHostname(openTab.host, options.getSelfHosts?.() ?? null)
+        ) {
+          disallowed.add(openTab.host);
+          try {
+            if (
+              !options.embeddedOnly?.guard.isRedirecting(openTab.tabId) &&
+              (await isStillOn(openTab.identity))
+            ) {
+              await redirectOnce(openTab.identity, {
+                tabId: openTab.tabId,
+                hostname: openTab.host,
+                error: `${LOOPBACK_NOT_ALLOWED_REASON}:${openTab.host}`,
+              });
+            }
+          } catch (error) {
+            logger.warn('[Monitor] No se pudo redirigir la pestaña de host local', {
+              tabId: openTab.tabId,
+              host: openTab.host,
+              error: getErrorMessage(error),
+            });
+          }
         } else {
           allowed.push(openTab);
         }

@@ -30,8 +30,10 @@ void test('runtime dependency protocol exports stable native-host constants', ()
     recordBrowserActivity: 'record-browser-activity',
     getSignedPolicy: 'get-signed-policy',
     getNavigationPolicy: 'get-navigation-policy',
+    getLocalHosts: 'get-local-hosts',
   });
   assert.equal(NATIVE_HOST_CAPABILITIES.navigationPolicy, 'navigation-policy');
+  assert.equal(NATIVE_HOST_CAPABILITIES.localHosts, 'local-hosts');
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_CACHE_TTL_MS, 60 * 1000);

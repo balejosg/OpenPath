@@ -14,6 +14,7 @@ export const RUNTIME_DEPENDENCY_ACTIONS = {
   recordBrowserActivity: 'record-browser-activity',
   getSignedPolicy: 'get-signed-policy',
   getNavigationPolicy: 'get-navigation-policy',
+  getLocalHosts: 'get-local-hosts',
 } as const;
 
 /** Hosts per `get-navigation-policy` query (the native host's `MAX_DOMAINS`). */
@@ -73,6 +74,7 @@ export const NATIVE_HOST_CAPABILITIES = {
   browserActivity: 'browser-activity',
   signedPolicy: 'signed-policy',
   navigationPolicy: 'navigation-policy',
+  localHosts: 'local-hosts',
 } as const;
 
 export type NativeHostCapability =

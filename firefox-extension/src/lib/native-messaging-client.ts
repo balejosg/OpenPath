@@ -120,6 +120,12 @@ export interface NavigationPolicyVerdict {
   policyVersion: string;
 }
 
+/** This machine's own non-loopback unicast IPs and hostnames. */
+export interface NativeLocalHostsResponse {
+  ips: string[];
+  hostnames: string[];
+}
+
 interface NavigationPolicyResponse {
   success?: unknown;
   error?: unknown;
@@ -202,6 +208,11 @@ export interface NativeMessagingClient {
   getNavigationPolicy: (
     hosts: string[]
   ) => Promise<ReadonlyMap<string, NavigationPolicyVerdict> | null>;
+  /**
+   * Lists this machine's non-loopback unicast IPs and hostnames over the
+   * persistent port. Resolves `null` when unavailable or unsupported.
+   */
+  getLocalHosts: () => Promise<NativeLocalHostsResponse | null>;
   /** Subscribes to the persistent port becoming ready (also after reconnecting). */
   onTransportReady: (listener: () => void) => () => void;
   /**
@@ -401,6 +412,35 @@ export function createNativeMessagingClient(options: {
         answered.get(navigationPolicyHostKey(host)) ?? { embeddedOnly: false, policyVersion: '' },
       ])
     );
+  }
+
+  async function getLocalHosts(): Promise<NativeLocalHostsResponse | null> {
+    if (!transport.isReady() || !transport.supports(NATIVE_HOST_CAPABILITIES.localHosts)) {
+      if (!transport.isReady() && transport.getState() === 'backoff') {
+        void transport.ensureConnected();
+      }
+      return null;
+    }
+    try {
+      const response = (await transport.call(
+        { action: RUNTIME_DEPENDENCY_ACTIONS.getLocalHosts },
+        { timeoutMs: NATIVE_TRANSPORT_CHEAP_READ_TIMEOUT_MS }
+      )) as { success?: unknown; ips?: unknown; hostnames?: unknown; error?: unknown };
+      if (response.success !== true) {
+        logger.info('[Monitor] Local hosts query unsuccessful', { error: response.error });
+        return null;
+      }
+      const ips = Array.isArray(response.ips)
+        ? response.ips.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+      const hostnames = Array.isArray(response.hostnames)
+        ? response.hostnames.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+      return { ips, hostnames };
+    } catch (error) {
+      logger.info('[Monitor] Local hosts query failed', { error: getErrorMessage(error) });
+      return null;
+    }
   }
 
   function getTransportState(): string {
@@ -1124,6 +1164,7 @@ export function createNativeMessagingClient(options: {
     getSignedPolicy,
     getTransportState,
     getNavigationPolicy,
+    getLocalHosts,
     onRuntimeDependencyApplied,
     onTransportReady: (listener: () => void): (() => void) => transport.onReady(listener),
     recordBrowserActivity,

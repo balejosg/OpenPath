@@ -33,6 +33,91 @@ pub fn embedded_version() -> &'static str {
     option_env!("OPENPATH_EMBEDDED_VERSION").unwrap_or("4.2.1")
 }
 
+/// Self-assigned local IP addresses and hostnames governed by the `localhost`
+/// policy rule (closes local proxy access via LAN IP or machine hostname).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalHosts {
+    pub ips: Vec<String>,
+    pub hostnames: Vec<String>,
+}
+
+/// Normalizes raw adapter IP addresses and computer names into canonical,
+/// sorted, deduplicated lists suitable for `get-local-hosts`.
+pub fn normalize_local_hosts<I, H>(raw_ips: I, raw_hostnames: H) -> LocalHosts
+where
+    I: IntoIterator<Item = IpAddr>,
+    H: IntoIterator<Item = String>,
+{
+    let mut ips: Vec<String> = Vec::new();
+    for ip in raw_ips {
+        match ip {
+            IpAddr::V4(v4) => {
+                if !v4.is_loopback() && !v4.is_unspecified() {
+                    ips.push(v4.to_string());
+                }
+            }
+            IpAddr::V6(v6) => {
+                if v6.is_loopback() || v6.is_unspecified() {
+                    continue;
+                }
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    if !v4.is_loopback() && !v4.is_unspecified() {
+                        ips.push(v4.to_string());
+                    }
+                } else {
+                    ips.push(v6.to_string().to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    ips.sort();
+    ips.dedup();
+
+    let mut hostnames: Vec<String> = Vec::new();
+    for raw in raw_hostnames {
+        let host = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty()
+            || host == "localhost"
+            || host.ends_with(".localhost")
+            || host.parse::<IpAddr>().is_ok()
+            || host
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '/' || ch == ':')
+        {
+            continue;
+        }
+        hostnames.push(host.clone());
+        let short = host.split('.').next().unwrap_or("");
+        if !short.is_empty() && short != "localhost" {
+            hostnames.push(short.to_string());
+            hostnames.push(format!("{short}.local"));
+        }
+    }
+    hostnames.sort();
+    hostnames.dedup();
+
+    LocalHosts { ips, hostnames }
+}
+
+/// Enumerates this machine's non-loopback unicast IPs and own hostnames.
+/// Deliberately reads OS interfaces only (never an environment override).
+pub fn local_hosts(extra_hostnames: &[String]) -> LocalHosts {
+    #[cfg(windows)]
+    let (raw_ips, mut raw_names) = (
+        crate::windows_network::local_unicast_ips(),
+        crate::windows_network::local_computer_names(),
+    );
+    #[cfg(unix)]
+    let (raw_ips, mut raw_names) = (
+        crate::unix_network::local_unicast_ips(),
+        crate::unix_network::local_computer_names(),
+    );
+    #[cfg(not(any(windows, unix)))]
+    let (raw_ips, mut raw_names): (Vec<IpAddr>, Vec<String>) = (Vec::new(), vec![hostname()]);
+    raw_names.extend(extra_hostnames.iter().cloned());
+    normalize_local_hosts(raw_ips, raw_names)
+}
+
 /// Generates a 32-hex request id compatible with `Guid.NewGuid().ToString("N")`.
 pub fn new_request_id_32hex() -> String {
     let counter = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -1014,5 +1099,38 @@ mod tests {
         assert_eq!(parsed["taskLastResult"], 0);
         assert_eq!(parsed["taskLastResultHex"], "0x00000000");
         assert_eq!(parsed["taskNumberOfMissedRuns"], 1);
+    }
+
+    #[test]
+    fn normalize_local_hosts_excludes_loopback_maps_v4_and_expands_hostnames() {
+        let raw_ips: Vec<IpAddr> = vec![
+            "127.0.0.1".parse().unwrap(),
+            "::1".parse().unwrap(),
+            "0.0.0.0".parse().unwrap(),
+            "::".parse().unwrap(),
+            "::ffff:127.0.0.1".parse().unwrap(),
+            "::ffff:172.23.1.50".parse().unwrap(),
+            "172.23.1.50".parse().unwrap(),
+            "192.168.56.1".parse().unwrap(),
+            "fe80::1".parse().unwrap(),
+            "2001:DB8::1".parse().unwrap(),
+        ];
+        let raw_names = vec![
+            "  AULA-PC09.LAN. ".to_string(),
+            "localhost".to_string(),
+            "app.localhost".to_string(),
+            "172.23.1.50".to_string(),
+            "bad host/name".to_string(),
+            "aula-pc09".to_string(),
+        ];
+        let normalized = normalize_local_hosts(raw_ips, raw_names);
+        assert_eq!(
+            normalized.ips,
+            vec!["172.23.1.50", "192.168.56.1", "2001:db8::1", "fe80::1"]
+        );
+        assert_eq!(
+            normalized.hostnames,
+            vec!["aula-pc09", "aula-pc09.lan", "aula-pc09.local"]
+        );
     }
 }

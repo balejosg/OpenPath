@@ -266,6 +266,7 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
             "message-id-echo",
             "signed-policy",
             "navigation-policy",
+            "local-hosts",
             "runtime-dependency-auto-reload",
             "extension-diagnostics",
             "browser-activity"
@@ -2012,7 +2013,8 @@ fn navigation_policy_capability_is_announced_with_everything_else_disabled() {
           "runtime-dependency-check-batch",
           "message-id-echo",
           "signed-policy",
-          "navigation-policy"
+          "navigation-policy",
+          "local-hosts"
       ])
     );
 }
@@ -2228,4 +2230,38 @@ fn navigation_policy_updates_windows_version_for_portal_and_fail_open_markers() 
         &json!({"mode": "open", "expiresAt": "2001-01-01T00:00:00.0000000Z"}).to_string(),
     );
     assert_eq!(policy_version(&mut host), before);
+}
+
+#[test]
+fn get_local_hosts_returns_sorted_non_loopback_ips_and_hostnames() {
+    let fixture = build_fixture("local-hosts", false, false);
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({"action": "get-local-hosts"}));
+    assert_eq!(response["success"], true);
+    assert_eq!(response["action"], "get-local-hosts");
+
+    let ips: Vec<String> = response["ips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect();
+    let mut sorted_ips = ips.clone();
+    sorted_ips.sort();
+    sorted_ips.dedup();
+    assert_eq!(ips, sorted_ips);
+    assert!(!ips.iter().any(|ip| ip == "127.0.0.1" || ip == "::1" || ip == "0.0.0.0" || ip == "::"));
+
+    let hostnames: Vec<String> = response["hostnames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect();
+    let mut sorted_names = hostnames.clone();
+    sorted_names.sort();
+    sorted_names.dedup();
+    assert_eq!(hostnames, sorted_names);
+    assert!(!hostnames.iter().any(|name| name == "localhost"));
+    assert!(hostnames.iter().any(|name| name.ends_with(".local")));
 }

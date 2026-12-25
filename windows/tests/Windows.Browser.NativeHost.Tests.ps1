@@ -4309,3 +4309,53 @@ Describe "Native host state sync for the embedded-only guard" {
         Test-Path -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') | Should -BeFalse
     }
 }
+
+Describe 'Local hosts enumeration (#56)' {
+    BeforeAll {
+        $script:localHostsHelperPath = Join-Path $PSScriptRoot '..\lib\internal\NativeHost.Actions.Shared.ps1'
+        . $script:localHostsHelperPath
+    }
+
+    It 'normalizes IPs and hostnames matching the Rust native host' {
+        $formatted = Format-NativeHostLocalHosts `
+            -RawIps @(
+                '127.0.0.1',
+                '::1',
+                '0.0.0.0',
+                '::',
+                '::ffff:127.0.0.1',
+                '::ffff:172.23.1.50',
+                '172.23.1.50',
+                '192.168.56.1',
+                'fe80::1%12',
+                '2001:DB8::1'
+            ) `
+            -RawHostnames @(
+                '  AULA-PC09.LAN. ',
+                'localhost',
+                'app.localhost',
+                '172.23.1.50',
+                'bad host/name',
+                'aula-pc09'
+            )
+
+        @($formatted.ips) | Should -Be @('172.23.1.50', '192.168.56.1', '2001:db8::1', 'fe80::1')
+        @($formatted.hostnames) | Should -Be @('aula-pc09', 'aula-pc09.lan', 'aula-pc09.local')
+    }
+
+    It 'announces local-hosts capability, marks get-local-hosts chatty, and excludes loopback' {
+        $script:OpenPathRoot = $TestDrive
+        Test-NativeHostChattyAction -Action 'get-local-hosts' | Should -BeTrue
+        @(Get-NativeHostCapabilities) | Should -Contain 'local-hosts'
+
+        $response = Get-NativeHostLocalHosts -State ([PSCustomObject]@{ machineName = 'Aula-PC09' })
+        $response.success | Should -BeTrue
+        $response.action | Should -Be 'get-local-hosts'
+        @($response.ips) | Should -Not -Contain '127.0.0.1'
+        @($response.ips) | Should -Not -Contain '::1'
+        @($response.ips) | Should -Not -Contain '0.0.0.0'
+        @($response.ips) | Should -Not -Contain '::'
+        @($response.hostnames) | Should -Contain 'aula-pc09'
+        @($response.hostnames) | Should -Contain 'aula-pc09.local'
+    }
+}

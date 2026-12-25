@@ -4,10 +4,13 @@ import { test } from 'node:test';
 
 import {
   createBackgroundLoopbackPolicyController,
+  createBackgroundSelfHostsController,
+  createSelfHostSnapshot,
   evaluateLocalNetworkSubresourcePolicy,
   evaluateLoopbackPolicy,
   isLocalNetworkTargetHostname,
   isLoopbackHostname,
+  isLoopbackOrSelfHostname,
   LOOPBACK_NOT_ALLOWED_REASON,
 } from '../src/lib/background-loopback-policy.js';
 import type { VerifyResponse } from '../src/lib/native-messaging-client.js';
@@ -453,4 +456,92 @@ void test('local-network subresource policy respects verdicts, top-level documen
     ),
     null
   );
+});
+
+void test('evaluateLoopbackPolicy blocks own LAN IPs and hostnames while keeping other LAN hosts reachable', () => {
+  const selfHosts = createSelfHostSnapshot({
+    ips: ['172.23.1.50', '192.168.56.1', '2001:db8::1', 'fe80::1'],
+    hostnames: ['aula-pc09', 'aula-pc09.lan', 'aula-pc09.local'],
+  });
+  const blockedOptions = {
+    extensionOrigin: 'moz-extension://ext-id/',
+    verdict: { decision: 'blocked' as const, reason: 'loopback-not-allowed', version: 'v1' },
+    selfHosts,
+  };
+
+  for (const url of [
+    'http://172.23.1.50:8080/proxy',
+    'http://192.168.56.1:8080/',
+    'http://[::ffff:172.23.1.50]:8080/',
+    'http://[2001:0db8:0000:0000:0000:0000:0000:0001]:8080/',
+    'http://[fe80::1]:8080/',
+    'http://aula-pc09:8080/',
+    'http://AULA-PC09.:8080/',
+    'http://aula-pc09.local:8080/',
+    'http://aula-pc09.lan:8080/',
+  ]) {
+    const mainFrame = evaluateLoopbackPolicy({ type: 'main_frame', url }, blockedOptions);
+    assert.ok(mainFrame?.redirectUrl, `expected main_frame redirect for ${url}`);
+    assert.ok(mainFrame.reason.startsWith(`${LOOPBACK_NOT_ALLOWED_REASON}:`));
+
+    const sub = evaluateLoopbackPolicy({ type: 'xmlhttprequest', url }, blockedOptions);
+    assert.equal(sub?.cancel, true, `expected subresource cancel for ${url}`);
+  }
+
+  // Other LAN hosts (gateways, captive portals, intranets) stay reachable.
+  for (const url of [
+    'http://172.23.0.1/',
+    'http://192.168.1.1/login',
+    'http://moodle.local/',
+    'http://aula-pc10:8080/',
+  ]) {
+    assert.equal(evaluateLoopbackPolicy({ type: 'main_frame', url }, blockedOptions), null, url);
+  }
+
+  // Teacher allowing localhost also allows own IP and hostname.
+  const allowedOptions = {
+    ...blockedOptions,
+    verdict: { decision: 'allowed' as const, reason: 'loopback', version: 'v2' },
+  };
+  assert.equal(
+    evaluateLoopbackPolicy({ type: 'main_frame', url: 'http://172.23.1.50:8080/' }, allowedOptions),
+    null
+  );
+  assert.equal(
+    evaluateLoopbackPolicy({ type: 'main_frame', url: 'http://aula-pc09:8080/' }, allowedOptions),
+    null
+  );
+
+  // Without selfHosts snapshot, classic loopback remains blocked.
+  assert.equal(isLoopbackOrSelfHostname('172.23.1.50', null), false);
+  assert.equal(isLoopbackOrSelfHostname('127.0.0.1', null), true);
+  assert.ok(
+    evaluateLoopbackPolicy(
+      { type: 'main_frame', url: 'http://127.0.0.1:8080/' },
+      { ...blockedOptions, selfHosts: null }
+    )?.redirectUrl
+  );
+});
+
+void test('selfHostsController preserves last valid snapshot across null and errors', async () => {
+  let mode: 'ok' | 'null' | 'throw' = 'ok';
+  const controller = createBackgroundSelfHostsController({
+    getLocalHosts: () => {
+      if (mode === 'null') return Promise.resolve(null);
+      if (mode === 'throw') return Promise.reject(new Error('port closed'));
+      return Promise.resolve({ ips: ['172.23.1.50'], hostnames: ['aula-pc09', 'aula-pc09.local'] });
+    },
+  });
+
+  assert.equal(controller.getSelfHosts(), null);
+  assert.equal(await controller.refresh(), true);
+  assert.equal(isLoopbackOrSelfHostname('172.23.1.50', controller.getSelfHosts()), true);
+
+  mode = 'null';
+  assert.equal(await controller.refresh(), false);
+  assert.equal(isLoopbackOrSelfHostname('172.23.1.50', controller.getSelfHosts()), true);
+
+  mode = 'throw';
+  assert.equal(await controller.refresh(), false);
+  assert.equal(isLoopbackOrSelfHostname('aula-pc09', controller.getSelfHosts()), true);
 });

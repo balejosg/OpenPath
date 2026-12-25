@@ -982,6 +982,7 @@ void test('native host announces persistent transport capabilities and honours r
     'message-id-echo',
     'signed-policy',
     'navigation-policy',
+    'local-hosts',
     'runtime-dependency-auto-reload',
     'extension-diagnostics',
     'browser-activity',
@@ -999,6 +1000,7 @@ void test('native host announces persistent transport capabilities and honours r
     'message-id-echo',
     'signed-policy',
     'navigation-policy',
+    'local-hosts',
     'runtime-dependency-auto-reload',
     'browser-activity',
   ]);
@@ -1015,7 +1017,36 @@ void test('native host announces persistent transport capabilities and honours r
     'message-id-echo',
     'signed-policy',
     'navigation-policy',
+    'local-hosts',
   ]);
+});
+
+void test('native host returns sorted non-loopback local hosts and own hostname', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-local-hosts-'));
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const env = baseEnv(runtimeDir);
+  const response = runNativeHostOnce(env, { action: 'get-local-hosts' }) as {
+    success?: boolean;
+    action?: string;
+    ips?: string[];
+    hostnames?: string[];
+  };
+
+  assert.equal(response.success, true);
+  assert.equal(response.action, 'get-local-hosts');
+  assert.ok(Array.isArray(response.ips));
+  assert.ok(Array.isArray(response.hostnames));
+  assert.deepEqual(response.ips, [...new Set(response.ips)].sort());
+  assert.deepEqual(response.hostnames, [...new Set(response.hostnames)].sort());
+  assert.equal(response.ips.includes('127.0.0.1'), false);
+  assert.equal(response.ips.includes('::1'), false);
+  assert.equal(response.ips.includes('0.0.0.0'), false);
+  assert.equal(response.ips.includes('::'), false);
+  assert.equal(response.hostnames.includes('localhost'), false);
+  assert.ok(
+    response.hostnames.some((name) => name.endsWith('.local')),
+    `expected at least one .local hostname, got ${JSON.stringify(response.hostnames)}`
+  );
 });
 
 void test('native host marks only exactly learned domains as embedded-only', () => {

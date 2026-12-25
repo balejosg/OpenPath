@@ -458,6 +458,42 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
+    Context 'Local hosts parity' {
+        It 'Returns sorted non-loopback IPs and hostnames including .local' {
+            $lhFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-hosts-reference')
+            $cases = @(@{ name = 'local-hosts'; message = @{ action = 'get-local-hosts' } })
+            $refResponses = @(Invoke-NativeHostParitySession `
+                    -FilePath $script:ParityHostCommand.FilePath `
+                    -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $lhFixture.Native 'OpenPath-NativeHost.ps1')) `
+                    -Cases $cases `
+                    -PerMessageTimeoutSeconds 60)
+            $res = $refResponses[0].response
+            $res.success | Should -BeTrue
+            $res.action | Should -Be 'get-local-hosts'
+            @($res.ips) | Should -Not -Contain '127.0.0.1'
+            @($res.ips) | Should -Not -Contain '::1'
+            @($res.ips) | Should -Not -Contain '0.0.0.0'
+            @($res.ips) | Should -Not -Contain '::'
+            @($res.hostnames) | Should -Not -Contain 'localhost'
+            (@($res.hostnames) | Where-Object { $_ -like '*.local' }).Count | Should -BeGreaterThan 0
+
+            if ($script:ParityPrebuiltAvailable) {
+                $candFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-hosts-candidate')
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $candFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
+                $candResponses = @(Invoke-NativeHostParitySession `
+                        -FilePath $compiled `
+                        -Cases $cases `
+                        -PerMessageTimeoutSeconds 60)
+                $difference = Compare-NativeHostParityValue `
+                    -Reference $refResponses[0].response `
+                    -Candidate $candResponses[0].response `
+                    -MaskedKeys $script:ParityMaskedKeys `
+                    -ListFields $script:ParityListFields
+                $difference | Should -Be ''
+            }
+        }
+    }
+
     Context 'Hook mechanism (Phase 5.3 P1)' {
         It 'Runs BeforeCaseScripts before the matching case on every platform' {
             # The mechanism must be exercised on Linux too: the producer suite

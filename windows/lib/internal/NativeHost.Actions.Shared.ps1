@@ -313,7 +313,8 @@ $script:NativeHostChattyActions = @(
     'get-allowed-paths',
     'report-extension-diagnostics',
     'record-browser-activity',
-    'get-navigation-policy'
+    'get-navigation-policy',
+    'get-local-hosts'
 )
 
 function Test-NativeHostChattyAction {
@@ -447,6 +448,7 @@ function Get-NativeHostCapabilities {
     $capabilities.Add('signed-policy')
     # Read-only query, announced even when the guard is switched off: the answer says so.
     $capabilities.Add('navigation-policy')
+    $capabilities.Add('local-hosts')
     if (-not (Test-NativeHostPersistentTransportDisabled)) {
         $capabilities.Add('runtime-dependency-auto-reload')
     }
@@ -457,6 +459,139 @@ function Get-NativeHostCapabilities {
         $capabilities.Add('browser-activity')
     }
     return $capabilities.ToArray()
+}
+
+function Format-NativeHostLocalHosts {
+    <#
+    .SYNOPSIS
+    Normalizes raw adapter IP addresses and hostnames into sorted, deduplicated
+    canonical arrays for get-local-hosts (matching the Rust native host).
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object[]]$RawIps = @(),
+        [AllowNull()][string[]]$RawHostnames = @()
+    )
+
+    $ipSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($candidate in @($RawIps)) {
+        if ($null -eq $candidate) { continue }
+        $addr = $null
+        if ($candidate -is [System.Net.IPAddress]) {
+            $addr = $candidate
+        }
+        else {
+            $text = ([string]$candidate).Trim()
+            $zoneIndex = $text.IndexOf('%')
+            if ($zoneIndex -ge 0) { $text = $text.Substring(0, $zoneIndex) }
+            if (-not [System.Net.IPAddress]::TryParse($text, [ref]$addr)) { continue }
+        }
+        if ($addr.IsIPv4MappedToIPv6) {
+            $addr = $addr.MapToIPv4()
+        }
+        if ([System.Net.IPAddress]::IsLoopback($addr) -or
+            $addr.Equals([System.Net.IPAddress]::Any) -or
+            $addr.Equals([System.Net.IPAddress]::IPv6Any)) {
+            continue
+        }
+        if ($addr.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+            $normalizedIp = ([System.Net.IPAddress]::new($addr.GetAddressBytes())).ToString().ToLowerInvariant()
+        }
+        else {
+            $normalizedIp = $addr.ToString()
+        }
+        [void]$ipSet.Add($normalizedIp)
+    }
+
+    $hostSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($rawName in @($RawHostnames)) {
+        if ($null -eq $rawName) { continue }
+        $name = ([string]$rawName).Trim().TrimEnd('.').ToLowerInvariant()
+        if (-not $name -or $name -eq 'localhost' -or $name.EndsWith('.localhost', [System.StringComparison]::Ordinal)) {
+            continue
+        }
+        $parsedIp = $null
+        if ([System.Net.IPAddress]::TryParse($name, [ref]$parsedIp)) { continue }
+        if ($name -match '[\s\x00-\x1f\x7f/:]') { continue }
+        [void]$hostSet.Add($name)
+        $short = ($name -split '\.')[0]
+        if ($short -and $short -ne 'localhost') {
+            [void]$hostSet.Add($short)
+            [void]$hostSet.Add("$short.local")
+        }
+    }
+
+    $ips = @($ipSet) | Sort-Object -CaseSensitive
+    $hostnames = @($hostSet) | Sort-Object -CaseSensitive
+    return @{
+        ips       = @($ips)
+        hostnames = @($hostnames)
+    }
+}
+
+function Get-NativeHostLocalHosts {
+    <#
+    .SYNOPSIS
+    Enumerates this machine's non-loopback unicast IPs and own hostnames.
+    Reads OS interfaces only (never an environment override).
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][PSCustomObject]$State = $null)
+
+    $rawIps = [System.Collections.Generic.List[object]]::new()
+    try {
+        foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($nic.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::Down -or
+                $nic.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::NotPresent) {
+                continue
+            }
+            $props = $nic.GetIPProperties()
+            foreach ($unicast in $props.UnicastAddresses) {
+                if ($null -ne $unicast -and $null -ne $unicast.Address) {
+                    $rawIps.Add($unicast.Address)
+                }
+            }
+        }
+    }
+    catch {
+        # Best-effort enumeration; keep any addresses already collected.
+    }
+
+    $rawNames = [System.Collections.Generic.List[string]]::new()
+    try {
+        $dnsHost = [System.Net.Dns]::GetHostName()
+        if ($dnsHost) { $rawNames.Add($dnsHost) }
+    }
+    catch { }
+    try {
+        if ([Environment]::MachineName) { $rawNames.Add([Environment]::MachineName) }
+    }
+    catch { }
+    try {
+        $ipProps = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        if ($ipProps.HostName) {
+            $rawNames.Add($ipProps.HostName)
+            if ($ipProps.DomainName) {
+                $rawNames.Add("$($ipProps.HostName).$($ipProps.DomainName)")
+            }
+        }
+    }
+    catch { }
+    if ($State -and (Get-Command -Name 'Get-NativeHostMachineName' -ErrorAction SilentlyContinue)) {
+        try {
+            $machineName = Get-NativeHostMachineName -State $State
+            if ($machineName) { $rawNames.Add($machineName) }
+        }
+        catch { }
+    }
+
+    $formatted = Format-NativeHostLocalHosts -RawIps $rawIps.ToArray() -RawHostnames $rawNames.ToArray()
+    return @{
+        success   = $true
+        action    = 'get-local-hosts'
+        ips       = @($formatted.ips)
+        hostnames = @($formatted.hostnames)
+    }
 }
 
 function Get-NativeHostSignedPolicyPath {

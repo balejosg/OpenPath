@@ -4,7 +4,10 @@ import { createBackgroundMessageHandler } from './background-message-handler.js'
 import { createBackgroundPathRulesController } from './background-path-rules.js';
 import { createBackgroundSubdomainRulesController } from './background-subdomain-rules.js';
 import { createBackgroundAllowedPathRulesController } from './background-allowed-path-rules.js';
-import { createBackgroundLoopbackPolicyController } from './background-loopback-policy.js';
+import {
+  createBackgroundLoopbackPolicyController,
+  createBackgroundSelfHostsController,
+} from './background-loopback-policy.js';
 import {
   createBackgroundLocalContentPolicyController,
   type LocalContentPolicyResponse,
@@ -303,6 +306,13 @@ export function createBackgroundRuntime(
       ? Promise.resolve(null)
       : nativeMessagingClient.getNavigationPolicy(hosts);
 
+  const selfHostsController = createBackgroundSelfHostsController({
+    getLocalHosts: () =>
+      nativeTrustController.getState() === 'tampered'
+        ? Promise.resolve(null)
+        : nativeMessagingClient.getLocalHosts(),
+  });
+
   const embeddedOnlyNavigationGuard = createEmbeddedOnlyNavigationGuard({
     extensionOrigin,
     getNavigationPolicy,
@@ -323,8 +333,11 @@ export function createBackgroundRuntime(
     getCurrentTabUrl: async (tabId) => (await browser.tabs.get(tabId)).url,
     navigationState,
     getLocalContentPolicyVerdict: () => localContentPolicyController.getVerdict(),
+    getLoopbackPolicyVerdict: () => loopbackPolicyController.getVerdict(),
+    getSelfHosts: () => selfHostsController.getSelfHosts(),
     onPolicyVersionChange: async () => {
       blockedScreenConfirmer.clearCache();
+      void selfHostsController.refresh();
       if (nativeTrustController.isManaged()) {
         await nativeTrustController.refresh();
         return;
@@ -724,10 +737,16 @@ export function createBackgroundRuntime(
     // Tabs loaded while the port was down were never asked about: re-examine them.
     nativeMessagingClient.onTransportReady(() => {
       void tabReconciliationController.refresh(true);
+      void selfHostsController.refresh();
       if (nativeTrustController.isManaged()) {
         void nativeTrustController.refresh();
       }
     });
+    if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener('online', () => {
+        void selfHostsController.refresh();
+      });
+    }
     // Pre-warm the native connection so the first blocked-screen confirmation does not pay the
     // connect() cost while the user waits for the page. Fire-and-forget; warmUp never throws.
     void nativeMessagingClient.warmUp();
@@ -785,6 +804,7 @@ export function createBackgroundRuntime(
       getLocalContentPolicyVerdict: () => localContentPolicyController.getVerdict(),
       waitForLocalContentPolicyVerdict: () => localContentPolicyController.waitForVerdict(2000),
       getLoopbackPolicyVerdict: () => loopbackPolicyController.getVerdict(),
+      getSelfHosts: () => selfHostsController.getSelfHosts(),
       getTransportState: () => nativeMessagingClient.getTransportState(),
       recordExtensionDiagnostic,
       prewarmNativeTransport: () => {
@@ -816,6 +836,7 @@ export function createBackgroundRuntime(
       localContentPolicyController.startRefreshLoop();
     }
     await tabReconciliationController.init();
+    selfHostsController.startRefreshLoop();
     tabReconciliationController.startRefreshLoop();
     logger.info('[Blocking Monitor] Background script v2.0.0 (MV3) loaded');
   }

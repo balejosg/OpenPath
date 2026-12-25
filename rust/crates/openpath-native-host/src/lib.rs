@@ -13,6 +13,8 @@ pub mod logging;
 pub mod overlay_cli;
 pub mod paths;
 pub mod platform;
+#[cfg(unix)]
+mod unix_network;
 #[cfg(windows)]
 mod windows_network;
 #[cfg(windows)]

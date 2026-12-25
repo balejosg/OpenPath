@@ -67,6 +67,96 @@ export interface LoopbackPolicyVerdict {
   version: string;
 }
 
+export interface SelfHostSnapshot {
+  ips: readonly string[];
+  hostnames: readonly string[];
+  targets: ReadonlySet<string>;
+}
+
+/**
+ * Canonicalizes a self-assigned IP address or hostname so URL.hostname values
+ * match reliably regardless of casing, trailing dots, brackets, zone IDs, or
+ * compressed/IPv4-mapped IPv6 representations.
+ */
+export function canonicalizeSelfHostTarget(rawHost: string): string | null {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed) {
+    return null;
+  }
+  const unbracketed =
+    trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
+  const zoneIndex = unbracketed.indexOf('%');
+  const candidate = zoneIndex >= 0 ? unbracketed.slice(0, zoneIndex) : unbracketed;
+  if (!candidate) {
+    return null;
+  }
+
+  const ipv4 = parseIpv4(candidate);
+  if (ipv4) {
+    return ipv4.join('.');
+  }
+  if (candidate.includes(':')) {
+    const ipv6 = parseIpv6(candidate);
+    if (!ipv6) {
+      return null;
+    }
+    const firstFiveZero = ipv6.slice(0, 5).every((group) => group === 0);
+    if (firstFiveZero && ipv6[5] === 0xffff) {
+      const high = ipv6[6] ?? 0;
+      const low = ipv6[7] ?? 0;
+      return `${((high >> 8) & 0xff).toString()}.${(high & 0xff).toString()}.${((low >> 8) & 0xff).toString()}.${(low & 0xff).toString()}`;
+    }
+    return ipv6.map((group) => group.toString(16).padStart(4, '0')).join(':');
+  }
+
+  const normalized = candidate.replace(/\.+$/, '');
+  if (!normalized || /[\s/:]/.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+export function createSelfHostSnapshot(input: {
+  ips?: readonly string[];
+  hostnames?: readonly string[];
+}): SelfHostSnapshot {
+  const ips = [...(input.ips ?? [])];
+  const hostnames = [...(input.hostnames ?? [])];
+  const targets = new Set<string>();
+  for (const raw of ips) {
+    const canonical = canonicalizeSelfHostTarget(raw);
+    if (canonical) {
+      targets.add(canonical);
+    }
+  }
+  for (const raw of hostnames) {
+    const canonical = canonicalizeSelfHostTarget(raw);
+    if (canonical) {
+      targets.add(canonical);
+    }
+  }
+  return { ips, hostnames, targets };
+}
+
+export function isSelfHost(hostname: string, selfHosts?: SelfHostSnapshot | null): boolean {
+  if (!selfHosts || selfHosts.targets.size === 0) {
+    return false;
+  }
+  const canonical = canonicalizeSelfHostTarget(hostname);
+  return canonical !== null && selfHosts.targets.has(canonical);
+}
+
+/**
+ * True for both the classic loopback class and any IP/hostname currently
+ * assigned to this machine itself.
+ */
+export function isLoopbackOrSelfHostname(
+  hostname: string,
+  selfHosts?: SelfHostSnapshot | null
+): boolean {
+  return isLoopbackHostname(hostname) || isSelfHost(hostname, selfHosts);
+}
+
 export interface LoopbackPolicyRequest {
   type?: string;
   url: string;
@@ -142,7 +232,11 @@ function extractSafeOriginHostname(
 
 export function evaluateLoopbackPolicy(
   details: LoopbackPolicyRequest,
-  options: { extensionOrigin?: string; verdict?: LoopbackPolicyVerdict | null }
+  options: {
+    extensionOrigin?: string;
+    verdict?: LoopbackPolicyVerdict | null;
+    selfHosts?: SelfHostSnapshot | null;
+  }
 ): LoopbackPolicyOutcome | null {
   const verdict = options.verdict;
   if (verdict?.decision !== 'blocked') {
@@ -165,7 +259,7 @@ export function evaluateLoopbackPolicy(
     return null;
   }
   const hostname = parsed.hostname.toLowerCase();
-  if (!hostname || !isLoopbackHostname(hostname)) {
+  if (!hostname || !isLoopbackOrSelfHostname(hostname, options.selfHosts)) {
     return null;
   }
 
@@ -406,5 +500,73 @@ export function createBackgroundLoopbackPolicyController(
     init: scheduler.init,
     refresh,
     startRefreshLoop: scheduler.startRefreshLoop,
+  };
+}
+
+export interface BackgroundSelfHostsControllerOptions {
+  getLocalHosts: () => Promise<{ ips: string[]; hostnames: string[] } | null>;
+  intervalMs?: number;
+}
+
+export interface BackgroundSelfHostsController {
+  getSelfHosts: () => SelfHostSnapshot | null;
+  refresh: () => Promise<boolean>;
+  startRefreshLoop: () => void;
+  stopRefreshLoop: () => void;
+}
+
+/**
+ * Periodically refreshes this machine's own non-loopback IPs and hostnames.
+ * Preserves the last valid snapshot when a refresh returns `null` or fails.
+ */
+export function createBackgroundSelfHostsController(
+  options: BackgroundSelfHostsControllerOptions
+): BackgroundSelfHostsController {
+  const intervalMs = options.intervalMs ?? LOOPBACK_POLICY_REFRESH_INTERVAL_MS;
+  let snapshot: SelfHostSnapshot | null = null;
+  let refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  async function refresh(): Promise<boolean> {
+    try {
+      const response = await options.getLocalHosts();
+      if (!response) {
+        return false;
+      }
+      snapshot = createSelfHostSnapshot(response);
+      return true;
+    } catch (error) {
+      logger.info('[Monitor] Failed to refresh self hosts', {
+        error: getErrorMessage(error),
+      });
+      return false;
+    }
+  }
+
+  function stopRefreshLoop(): void {
+    if (refreshTimer !== null) {
+      clearInterval(refreshTimer);
+      refreshTimer = null;
+    }
+  }
+
+  function startRefreshLoop(): void {
+    stopRefreshLoop();
+    refreshTimer = setInterval(() => {
+      void refresh();
+    }, intervalMs);
+    if (
+      typeof refreshTimer === 'object' &&
+      'unref' in refreshTimer &&
+      typeof refreshTimer.unref === 'function'
+    ) {
+      refreshTimer.unref();
+    }
+  }
+
+  return {
+    getSelfHosts: () => snapshot,
+    refresh,
+    startRefreshLoop,
+    stopRefreshLoop,
   };
 }

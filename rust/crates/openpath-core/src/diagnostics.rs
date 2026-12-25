@@ -182,6 +182,7 @@ pub fn is_chatty_action(action: &str) -> bool {
             | "get-blocked-subdomains"
             | "get-allowed-paths"
             | "get-navigation-policy"
+            | "get-local-hosts"
             | "report-extension-diagnostics"
             | "record-browser-activity"
     )
@@ -276,5 +277,6 @@ mod tests {
     #[test]
     fn navigation_policy_reads_are_aggregated() {
         assert!(is_chatty_action("get-navigation-policy"));
+        assert!(is_chatty_action("get-local-hosts"));
     }
 }
