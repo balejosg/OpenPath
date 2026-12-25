@@ -102,6 +102,7 @@ mutate_firefox_policies() {
     # browser-json.py mutate-firefox-policies
     OPENPATH_BLOCKED_PATHS="$(printf '%s\n' "${BLOCKED_PATHS[@]}")" \
     OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS="${FIREFOX_DISABLE_DEVELOPER_TOOLS:-${OPENPATH_FIREFOX_DISABLE_DEVELOPER_TOOLS:-0}}" \
+    OPENPATH_FIREFOX_3RDPARTY_JSON="${OPENPATH_FIREFOX_3RDPARTY_JSON:-}" \
     run_browser_json_helper \
         mutate-firefox-policies \
         --policies-file "$FIREFOX_POLICIES" \
@@ -116,6 +117,43 @@ mutate_firefox_policies() {
     fi
 
     return "$status"
+}
+
+sync_firefox_signed_policy() {
+    local helper_path="${OPENPATH_POLICY_SIGN_HELPER:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/libexec/policy-sign.py}"
+    local etc_dir="${ETC_CONFIG_DIR:-/etc/openpath}"
+    local state_dir="${VAR_STATE_DIR:-/var/lib/openpath}"
+    local key_file="${OPENPATH_POLICY_SIGNING_KEY_PATH:-$etc_dir/policy-signing-key.pem}"
+    local seq_file="${OPENPATH_POLICY_SIGNING_SEQ_PATH:-$etc_dir/policy-signing-seq}"
+    local out_file="${OPENPATH_SIGNED_POLICY_PATH:-$state_dir/signed-policy.json}"
+    local whitelist_file="${WHITELIST_FILE:-$state_dir/whitelist.txt}"
+    local overlay_file="${RUNTIME_DEPENDENCY_OVERLAY_FILE:-$state_dir/runtime-dependency-overlay.json}"
+    local captive_file="${CAPTIVE_PORTAL_STATE_FILE:-$state_dir/captive-portal.state}"
+    local overrides_file="${OPENPATH_OVERRIDES_CONF:-$etc_dir/overrides.conf}"
+    local trust_conf="${OPENPATH_NATIVE_HOST_TRUST_CONF:-$etc_dir/native-host-trust.conf}"
+    local third_party_out="${1:-}"
+
+    if [ ! -f "$helper_path" ] || ! command -v openssl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+        return 1
+    fi
+
+    local args=(
+        sign-policy
+        --key-file "$key_file"
+        --seq-file "$seq_file"
+        --whitelist-file "$whitelist_file"
+        --output-file "$out_file"
+        --overlay-file "$overlay_file"
+        --captive-active-file "$captive_file"
+        --overrides-file "$overrides_file"
+        --trust-conf "$trust_conf"
+        --native-host-expected "${OPENPATH_NATIVE_HOST_EXPECTED:-true}"
+    )
+    if [ -n "$third_party_out" ]; then
+        args+=(--third-party-out "$third_party_out")
+    fi
+
+    python3 "$helper_path" "${args[@]}"
 }
 
 get_policies_hash() {

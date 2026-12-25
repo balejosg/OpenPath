@@ -8,6 +8,14 @@ Import-Module "$PSScriptRoot\RequestSetup.State.psm1" -ErrorAction Stop
 . (Join-Path $PSScriptRoot 'internal\NativeHost.ArtifactCatalog.ps1')
 . (Join-Path $PSScriptRoot 'internal\NativeHost.Build.ps1')
 . (Join-Path $PSScriptRoot 'internal\AppControl.Posture.ps1')
+$policySigningHelperPath = Join-Path $PSScriptRoot 'internal\PolicySigning.ps1'
+if (Test-Path -LiteralPath $policySigningHelperPath -PathType Leaf) {
+    . $policySigningHelperPath
+}
+$nativeHostUserGuardHelperPath = Join-Path $PSScriptRoot 'internal\Browser.NativeHostUserGuard.ps1'
+if (Test-Path -LiteralPath $nativeHostUserGuardHelperPath -PathType Leaf) {
+    . $nativeHostUserGuardHelperPath
+}
 
 function Get-OpenPathFirefoxNativeHostName {
     # returns the fixed native messaging host identifier registered with Firefox
@@ -208,6 +216,15 @@ function Sync-OpenPathFirefoxNativeHostState {
     }
     elseif (Test-Path $WhitelistPath) {
         Copy-Item $WhitelistPath -Destination $whitelistMirrorPath -Force
+    }
+
+    if (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue) {
+        try {
+            Sync-OpenPathSignedPolicyEnvelope -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $script:OpenPathRoot | Out-Null
+        }
+        catch {
+            Write-OpenPathLog "Firefox signed policy envelope sync failed: $_" -Level WARN
+        }
     }
 
     return $true
@@ -684,6 +701,14 @@ function Register-OpenPathFirefoxNativeHost {
     }
 
     Sync-OpenPathFirefoxNativeHostState -Config $Config -ClearWhitelist:$ClearWhitelist | Out-Null
+    if (Get-Command -Name 'Sync-OpenPathFirefoxNativeHostUserGuard' -ErrorAction SilentlyContinue) {
+        try {
+            Sync-OpenPathFirefoxNativeHostUserGuard -ManifestPath $manifestPath -OpenPathRoot $script:OpenPathRoot | Out-Null
+        }
+        catch {
+            Write-OpenPathLog "Firefox native host HKU guard sync failed: $_" -Level WARN
+        }
+    }
     # Phase 8: truthful availability state after the fresh manifest is in place.
     Write-OpenPathNativeHostFallbackState -Config $Config -BuildResult $buildResult
     return $true
@@ -695,13 +720,20 @@ function Unregister-OpenPathFirefoxNativeHost {
     foreach ($registryPath in Get-OpenPathFirefoxNativeHostRegistryPaths) {
         Remove-OpenPathRegistryKeyIfPresent -RegistryPath $registryPath
     }
+    if (Get-Command -Name 'Remove-OpenPathFirefoxNativeHostUserGuard' -ErrorAction SilentlyContinue) {
+        try {
+            Remove-OpenPathFirefoxNativeHostUserGuard -ManifestPath (Get-OpenPathFirefoxNativeHostManifestPath) -OpenPathRoot $script:OpenPathRoot | Out-Null
+        }
+        catch { }
+    }
     try { Remove-OpenPathNativeHostExecutableArtifacts -NativeRoot (Get-OpenPathFirefoxNativeHostRoot) } catch { }
 
     $paths = @(
         (Get-OpenPathFirefoxNativeHostManifestPath),
         @((Get-OpenPathNativeHostArtifactNames) | ForEach-Object { Join-Path (Get-OpenPathFirefoxNativeHostRoot) $_ }),
         (Get-OpenPathFirefoxNativeStatePath),
-        (Get-OpenPathFirefoxNativeWhitelistMirrorPath)
+        (Get-OpenPathFirefoxNativeWhitelistMirrorPath),
+        (Get-OpenPathCapabilityStoragePath -Name FirefoxNativeHostSignedPolicy -OpenPathRoot $script:OpenPathRoot)
     )
 
     foreach ($path in $paths) {

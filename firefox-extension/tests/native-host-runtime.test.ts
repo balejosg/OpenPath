@@ -980,6 +980,7 @@ void test('native host announces persistent transport capabilities and honours r
     'runtime-dependency-enqueue',
     'runtime-dependency-check-batch',
     'message-id-echo',
+    'signed-policy',
     'runtime-dependency-auto-reload',
     'extension-diagnostics',
     'browser-activity',
@@ -995,6 +996,7 @@ void test('native host announces persistent transport capabilities and honours r
     'runtime-dependency-enqueue',
     'runtime-dependency-check-batch',
     'message-id-echo',
+    'signed-policy',
     'runtime-dependency-auto-reload',
     'browser-activity',
   ]);
@@ -1009,6 +1011,7 @@ void test('native host announces persistent transport capabilities and honours r
   assert.deepEqual(transportOff.capabilities, [
     'runtime-dependency-check-batch',
     'message-id-echo',
+    'signed-policy',
   ]);
 });
 

@@ -61,6 +61,7 @@ export interface PersistentNativeTransport {
   getProtocolVersion: () => number;
   /** Current lifecycle state, for diagnostics and tests. */
   getState: () => PersistentNativeTransportState;
+  getLastDisconnectError: () => string | null;
   getCapabilities: () => ReadonlySet<string>;
   /** Sends an id-correlated message over the port; rejects when the port is unusable. */
   call: (message: Record<string, unknown>, options?: { timeoutMs?: number }) => Promise<unknown>;
@@ -155,6 +156,7 @@ export function createPersistentNativeTransport(
   let nextReconnectAt = 0;
   let stopped = false;
   let lastHostMessageAt = now();
+  let lastDisconnectError: string | null = null;
   let livenessProbeInFlight = false;
   const pendingCalls = new Map<number, PendingCall>();
 
@@ -199,13 +201,22 @@ export function createPersistentNativeTransport(
       // Stale listener from a port we already replaced/tore down.
       return;
     }
+    const rawPortError = (target as Runtime.Port & { error?: unknown }).error;
+    lastDisconnectError =
+      rawPortError instanceof Error
+        ? rawPortError.toString()
+        : typeof rawPortError === 'string'
+          ? rawPortError
+          : null;
     port = null;
     capabilities = new Set();
     protocolVersion = 0;
     setState('backoff');
     scheduleReconnect();
     rejectAllPendingCalls('native port disconnected');
-    logger.info('[Monitor] Native host port disconnected');
+    logger.info('[Monitor] Native host port disconnected', {
+      ...(lastDisconnectError ? { portError: lastDisconnectError } : {}),
+    });
   }
 
   function handleMessage(target: Runtime.Port, message: unknown): void {
@@ -463,6 +474,7 @@ export function createPersistentNativeTransport(
     supports: (capability: string): boolean => state === 'ready' && capabilities.has(capability),
     getProtocolVersion: (): number => protocolVersion,
     getCapabilities: (): ReadonlySet<string> => capabilities,
+    getLastDisconnectError: (): string | null => lastDisconnectError,
     getState: (): PersistentNativeTransportState => state,
     call,
     markUnhealthy: (reason: string): void => {

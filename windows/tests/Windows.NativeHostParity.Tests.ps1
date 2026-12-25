@@ -300,6 +300,60 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
+    Context 'Signed policy envelope parity' {
+        It 'Returns signed-policy-unavailable when missing or malformed and the envelope object when present' {
+            $signedFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'signed-policy-reference')
+            $signedPath = Join-Path $signedFixture.Native 'signed-policy.json'
+            $validEnvelopeJson = '{"schemaVersion":1,"alg":"ES256","keyId":"0123456789abcdef","payloadB64Url":"eyJhIjoxfQ","signatureB64Url":"AAAA"}'
+            $cases = @(
+                @{ name = 'signed-missing'; message = @{ action = 'get-signed-policy' } },
+                @{ name = 'signed-valid'; message = @{ action = 'get-signed-policy' } },
+                @{ name = 'signed-malformed'; message = @{ action = 'get-signed-policy' } }
+            )
+            $hooks = @{
+                'signed-valid'     = { [IO.File]::WriteAllText($signedPath, $validEnvelopeJson, [Text.UTF8Encoding]::new($false)) }.GetNewClosure()
+                'signed-malformed' = { [IO.File]::WriteAllText($signedPath, '{invalid', [Text.UTF8Encoding]::new($false)) }.GetNewClosure()
+            }
+            $refResponses = @(Invoke-NativeHostParitySession `
+                    -FilePath $script:ParityHostCommand.FilePath `
+                    -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $signedFixture.Native 'OpenPath-NativeHost.ps1')) `
+                    -Cases $cases `
+                    -PerMessageTimeoutSeconds 60 `
+                    -BeforeCaseScripts $hooks)
+            $refResponses[0].response.success | Should -BeFalse
+            $refResponses[0].response.action | Should -Be 'get-signed-policy'
+            $refResponses[0].response.error | Should -Be 'signed-policy-unavailable'
+            $refResponses[1].response.success | Should -BeTrue
+            $refResponses[1].response.action | Should -Be 'get-signed-policy'
+            $refResponses[1].response.envelope.keyId | Should -Be '0123456789abcdef'
+            $refResponses[2].response.success | Should -BeFalse
+            $refResponses[2].response.error | Should -Be 'signed-policy-unavailable'
+
+            if ($script:ParityPrebuiltAvailable) {
+                $candFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'signed-policy-candidate')
+                $candSignedPath = Join-Path $candFixture.Native 'signed-policy.json'
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $candFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
+                $candHooks = @{
+                    'signed-valid'     = { [IO.File]::WriteAllText($candSignedPath, $validEnvelopeJson, [Text.UTF8Encoding]::new($false)) }.GetNewClosure()
+                    'signed-malformed' = { [IO.File]::WriteAllText($candSignedPath, '{invalid', [Text.UTF8Encoding]::new($false)) }.GetNewClosure()
+                }
+                $candResponses = @(Invoke-NativeHostParitySession `
+                        -FilePath $compiled `
+                        -Cases $cases `
+                        -PerMessageTimeoutSeconds 60 `
+                        -BeforeCaseScripts $candHooks)
+                for ($index = 0; $index -lt $cases.Count; $index++) {
+                    $difference = Compare-NativeHostParityValue `
+                        -Reference $refResponses[$index].response `
+                        -Candidate $candResponses[$index].response `
+                        -MaskedKeys $script:ParityMaskedKeys `
+                        -ListFields $script:ParityListFields
+                    $difference | Should -Be '' -Because $cases[$index].name
+                }
+            }
+        }
+    }
+
     Context 'Hook mechanism (Phase 5.3 P1)' {
         It 'Runs BeforeCaseScripts before the matching case on every platform' {
             # The mechanism must be exercised on Linux too: the producer suite

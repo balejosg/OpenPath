@@ -1,4 +1,5 @@
 import {
+  NATIVE_HOST_TAMPERED_REASON,
   buildBlockedScreenContextFromSearch,
   buildGetBlockedPageContextMessage,
   buildGetRecentBlockedDomainRequestStatusMessage,
@@ -80,7 +81,9 @@ function setFeedback(text: string): void {
 
 function applyBlockedReasonMessage(error: string): void {
   let messageKey: string | null = null;
-  if (isLocalContentBlockedError(error)) {
+  if (error === NATIVE_HOST_TAMPERED_REASON) {
+    messageKey = 'blockedNativeHostTamperedMessage';
+  } else if (isLocalContentBlockedError(error)) {
     messageKey = 'blockedLocalContentMessage';
   } else if (isLoopbackBlockedError(error)) {
     messageKey = 'blockedLoopbackMessage';
@@ -616,6 +619,18 @@ export function main(): void {
   const isLocalContent = isLocalContentBlockedError(context.error);
   const reasonInput = getElement('request-reason') as HTMLInputElement | null;
   const submitBtn = getElement('submit-unblock-request') as HTMLButtonElement | null;
+  if (context.error === NATIVE_HOST_TAMPERED_REASON) {
+    if (reasonInput) {
+      reasonInput.hidden = true;
+      reasonInput.disabled = true;
+    }
+    if (submitBtn) {
+      submitBtn.hidden = true;
+      submitBtn.disabled = true;
+    }
+    setText('blocked-domain', context.blockedDomain);
+    return;
+  }
   if (!reasonInput || !submitBtn) {
     setText('blocked-domain', context.blockedDomain);
     return;

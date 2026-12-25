@@ -399,3 +399,42 @@ They are defined in `firefox-extension/src/lib/blocked-screen-contract.ts` and h
 
 - The `get-blocked-paths` response schema is not typed in a dedicated TS interface; the response
   is consumed as `unknown` and cast at call sites in `background-runtime.ts`.
+
+---
+
+## Native Host Trust Anchor and Signed Policy Envelopes (`get-signed-policy`)
+
+Firefox resolves `NativeMessagingHosts` in user scope (`HKCU` on Windows,
+`~/.mozilla/native-messaging-hosts/` on Linux) before machine scope, with no enterprise policy to
+disable user scope. To protect against missing/broken overrides and spoofed user-scope hosts:
+
+1. **Managed storage trust anchor (`3rdparty.Extensions`):**
+   - Windows: `HKLM\SOFTWARE\Policies\Mozilla\Firefox\3rdparty\Extensions`, value
+     `openpath-block-monitor@openpath`, type `REG_MULTI_SZ` (written via `PolicyStore.psm1`), plus
+     a copy in `distribution\policies.json`.
+   - Linux: `policies.3rdparty.Extensions["openpath-block-monitor@openpath"]` in `policies.json`.
+   - Fields: `schemaVersion: 1`, `managed: true`, `killSwitch`, `keyId` (first 16 hex chars of
+     `SHA-256(raw65PubKey)`), `publicKey` (raw 65-byte uncompressed P-256 point, base64url),
+     `nativeHostExpected`, and `startupPolicy` baseline snapshot.
+   - Kill switch: `firefoxNativeHostTrustDisabled` in Windows `config.json` or
+     `/etc/openpath/native-host-trust.conf` on Linux.
+2. **Signed policy envelopes (`signed-policy` capability, `get-signed-policy` action):**
+   - The privileged agent generates an ES256 (ECDSA P-256 SHA-256) key pair once inside
+     restricted storage (`data\policy-signing-key.json` under `RestrictedRoot` on Windows,
+     `/etc/openpath/policy-signing-key.pem` mode `0600` on Linux).
+   - Every policy sync and watchdog cycle signs a monotonic `seq` + 600 s TTL snapshot into
+     `signed-policy.json` (raw 64-byte IEEE P1363 signature over UTF-8 `payloadB64Url`).
+   - Both native hosts (Rust and PowerShell fallback) announce capability `signed-policy` and
+     serve `{ action: "get-signed-policy" }` (chatty action) returning
+     `{ success: true, action: "get-signed-policy", envelope }` or
+     `{ success: false, action: "get-signed-policy", error: "signed-policy-unavailable" }`.
+3. **Extension verification and failure policy:**
+   - Seeds rule controllers immediately from `startupPolicy` when `managed && !killSwitch`.
+   - Verifies envelopes via WebCrypto ECDSA P-256 SHA-256 (`keyId`, `seq >= lastVerifiedSeq`,
+     `now <= expiresAt`).
+   - Invalid signature, key mismatch, sequence rollback, or malformed envelope triggers strict
+     `NATIVE_HOST_TAMPERED` blocking for governed top-level navigations (exempting extension pages
+     and declared `captivePortalDomains`).
+   - Missing/disconnected host or expired envelope keeps the last verified or `startupPolicy`
+     baseline (never drops to empty rules) and raises a warning badge only when
+     `nativeHostExpected` is `true`.

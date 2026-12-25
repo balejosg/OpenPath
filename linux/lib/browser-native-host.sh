@@ -191,3 +191,32 @@ remove_firefox_extension() {
 
     log "✓ Firefox extension removed"
 }
+
+# Scans user home directories for unauthorized Firefox native-messaging-host or
+# managed-storage overrides, logs native_host_user_override_detected, and removes
+# them. Defense-in-depth alongside 3rdparty policies and signed envelopes.
+clean_user_firefox_native_host_overrides() {
+    local homes_root="${OPENPATH_USER_HOMES_ROOT:-/home}"
+    local ext_id="${FIREFOX_MANAGED_EXTENSION_ID:-openpath-block-monitor@openpath}"
+    local host_file="whitelist_native_host.json"
+    local found=0
+
+    [ -d "$homes_root" ] || return 0
+
+    local home_dir
+    for home_dir in "$homes_root"/*; do
+        [ -d "$home_dir" ] || continue
+        local candidate
+        for candidate in \
+            "$home_dir/.mozilla/native-messaging-hosts/$host_file" \
+            "$home_dir/.mozilla/managed-storage/${ext_id}.json"; do
+            if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+                log "⚠ native_host_user_override_detected: removing unauthorized override $candidate"
+                rm -f "$candidate" 2>/dev/null || true
+                found=$((found + 1))
+            fi
+        done
+    done
+
+    return 0
+}

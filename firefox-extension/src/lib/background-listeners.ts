@@ -86,6 +86,9 @@ interface BackgroundListenersOptions {
   evaluateAllowedPath: (
     details: WebRequest.OnBeforeRequestDetailsType
   ) => { cancel?: boolean; redirectUrl?: string; reason?: string } | null;
+  evaluateNativeTamper?: (
+    details: WebRequest.OnBeforeRequestDetailsType
+  ) => { cancel?: boolean; redirectUrl?: string; reason?: string } | null;
   confirmBlockedScreenNavigation?: (
     context: ConfirmBlockedScreenContext
   ) => Promise<boolean | NativeBlockedScreenConfirmation>;
@@ -632,6 +635,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       const extensionOrigin = options.browser.runtime.getURL('/');
       const loopbackVerdict = options.getLoopbackPolicyVerdict?.() ?? null;
       const result =
+        options.evaluateNativeTamper?.(details) ??
         options.evaluateBlockedPath(details) ??
         evaluateLoopbackPolicy(details, {
           extensionOrigin,

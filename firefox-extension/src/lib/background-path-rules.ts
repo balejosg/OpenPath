@@ -19,6 +19,7 @@ interface BackgroundPathRulesControllerOptions {
 }
 
 interface BackgroundPathRulesController {
+  applyVerifiedRules: (paths: string[], version: string) => void;
   evaluateRequest: (
     details: WebRequest.OnBeforeRequestDetailsType
   ) => ReturnType<typeof evaluatePathBlocking>;
@@ -153,7 +154,20 @@ export function createBackgroundPathRulesController(
     };
   }
 
+  function applyVerifiedRules(paths: string[], version: string): void {
+    blockedPathRulesState = {
+      version,
+      rules: compileBlockedPathRules(paths, {
+        maxRules: MAX_BLOCKED_PATH_RULES,
+        onTruncated: ({ provided, capped }) => {
+          logger.warn('[Monitor] Reglas de ruta truncadas', { provided, capped });
+        },
+      }),
+    };
+  }
+
   return {
+    applyVerifiedRules,
     evaluateRequest,
     forceRefresh,
     getDebugState,

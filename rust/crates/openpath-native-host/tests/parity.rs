@@ -264,6 +264,7 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
             "runtime-dependency-enqueue",
             "runtime-dependency-check-batch",
             "message-id-echo",
+            "signed-policy",
             "runtime-dependency-auto-reload",
             "extension-diagnostics",
             "browser-activity"
@@ -314,6 +315,32 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
     assert_eq!(local_content["policy_decision"], "blocked");
     assert_eq!(local_content["policy_reason"], "local-content-not-allowed");
     assert_eq!(local_content["policy_version"], version);
+
+    let signed_missing = host.send(&json!({"action": "get-signed-policy"}));
+    assert_eq!(signed_missing["success"], false);
+    assert_eq!(signed_missing["action"], "get-signed-policy");
+    assert_eq!(signed_missing["error"], "signed-policy-unavailable");
+    write_text(
+        &fixture.native.join("signed-policy.json"),
+        &json!({
+            "schemaVersion": 1,
+            "alg": "ES256",
+            "seq": 2,
+            "payloadB64Url": "eyJhIjoxfQ",
+            "signatureB64Url": "AAAA"
+        })
+        .to_string(),
+    );
+    let signed_ok = host.send(&json!({"action": "get-signed-policy"}));
+    assert_eq!(signed_ok["success"], true);
+    assert_eq!(signed_ok["action"], "get-signed-policy");
+    assert_eq!(signed_ok["envelope"]["seq"], 2);
+    write_text(&fixture.native.join("signed-policy.json"), "{invalid");
+    let signed_bad = host.send(&json!({"action": "get-signed-policy"}));
+    assert_eq!(signed_bad["success"], false);
+    assert_eq!(signed_bad["action"], "get-signed-policy");
+    assert_eq!(signed_bad["error"], "signed-policy-unavailable");
+    let _ = fs::remove_file(fixture.native.join("signed-policy.json"));
 
     let check = host.send(&json!({
         "action": "check",

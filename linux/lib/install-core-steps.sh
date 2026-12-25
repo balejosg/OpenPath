@@ -176,7 +176,7 @@ step_install_dependencies() {
     DEBIAN_FRONTEND=noninteractive apt_install_with_retry "base dependencies" \
         apt-get install -y \
         iptables ipset curl iproute2 \
-        libcap2-bin dnsutils conntrack python3
+        libcap2-bin dnsutils conntrack python3 openssl
 
     RUNLEVEL=1 apt_install_with_retry "dnsmasq" \
         apt-get install -y dnsmasq

@@ -135,3 +135,27 @@ npm run verify:security
 ```
 
 Use [`../SECURITY.md`](../SECURITY.md) for disclosure workflow; this file is the operator hardening checklist.
+
+## Firefox Native Host User-Scope Override Defense
+
+Firefox checks per-user native messaging host registrations before machine-level entries on both
+Windows (`HKCU\Software\Mozilla\NativeMessagingHosts`) and Linux
+(`~/.mozilla/native-messaging-hosts/`). OpenPath defends this surface in three layers:
+
+- **Trusted policy anchor (`3rdparty.Extensions`):** Written by SYSTEM/root (immune to user-scope
+  `ManagedStorage` overrides) carrying the machine ES256 public key and startup baseline snapshot.
+- **Signed policy envelopes (`ES256`, 300 s TTL):** Signed only by SYSTEM/root with a private key in
+  restricted storage and forwarded verbatim by the native host via `get-signed-policy`. Invalid
+  signatures, key mismatches, or sequence rollbacks trigger strict `NATIVE_HOST_TAMPERED` blocking.
+- **OS-level override guard and telemetry:**
+  - Windows: `Browser.NativeHostUserGuard.ps1` audits loaded non-admin `HKEY_USERS` hives, deletes
+    `WOW6432Node` overrides, pins `HKU\<SID>\Software\Mozilla\NativeMessagingHosts\whitelist_native_host`
+    owned by `SYSTEM` with Deny `Delete, WriteKey, ChangePermissions`, and reports
+    `native_host_user_override_detected` when tampering is found.
+  - Linux: `clean_user_firefox_native_host_overrides` scans user homes for unauthorized
+    `whitelist_native_host.json` and `managed-storage` files, logs
+    `native_host_user_override_detected`, and removes them.
+
+Operators can roll back the extension trust gate with `firefoxNativeHostTrustDisabled: true` in
+Windows `data\config.json` or `OPENPATH_NATIVE_HOST_TRUST_DISABLED=1` in
+`/etc/openpath/native-host-trust.conf` on Linux (applied on the next Firefox restart).

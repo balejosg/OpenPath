@@ -294,6 +294,7 @@ export function createCachedPolicyRefreshScheduler(
 }
 
 export interface BackgroundLoopbackPolicyController {
+  applyVerifiedVerdict: (nextVerdict: LoopbackPolicyVerdict) => void;
   forceRefresh: () => Promise<{ success: boolean; error?: string }>;
   getVerdict: () => LoopbackPolicyVerdict | null;
   init: () => Promise<void>;
@@ -394,7 +395,12 @@ export function createBackgroundLoopbackPolicyController(
     }
   }
 
+  function applyVerifiedVerdict(nextVerdict: LoopbackPolicyVerdict): void {
+    verdict = nextVerdict;
+  }
+
   return {
+    applyVerifiedVerdict,
     forceRefresh,
     getVerdict: () => verdict,
     init: scheduler.init,

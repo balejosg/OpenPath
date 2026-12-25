@@ -838,6 +838,22 @@ void describe('blocked page entrypoint', () => {
       { action: 'verifyDomains', domains: ['es.wikipedia.org', 'wikipedia.org'] }
     );
   });
+
+  void test('shows tamper message and hides unblock form on NATIVE_HOST_TAMPERED', () => {
+    const { elements } = installSubmitFixture({
+      blockedDomain: 'example.edu',
+      error: 'NATIVE_HOST_TAMPERED',
+    });
+
+    main();
+
+    assert.equal(elements.get('blocked-domain')?.textContent, 'example.edu');
+    assert.equal(elements.get('request-reason')?.hidden, true);
+    assert.equal(elements.get('request-reason')?.disabled, true);
+    assert.equal(elements.get('submit-unblock-request')?.hidden, true);
+    assert.equal(elements.get('submit-unblock-request')?.disabled, true);
+    assert.ok((elements.get('blocked-error')?.textContent ?? '').length > 0);
+  });
 });
 
 function installSubmitFixture(options: {

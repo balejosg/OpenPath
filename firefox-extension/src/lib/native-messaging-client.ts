@@ -154,6 +154,17 @@ export interface NativeMessagingClient {
   isExtensionDiagnosticsCapable: () => boolean;
   /** True when the host announced the local browser-activity capability. */
   isBrowserActivityCapable: () => boolean;
+  /** True when the host announced signed-policy envelope support. */
+  isSignedPolicyCapable: () => boolean;
+  /** Returns the latest disconnect port.error string, if any. */
+  getLastPortError: () => string | null;
+  /** Reads the current signed policy envelope verbatim over cheap-read IPC. */
+  getSignedPolicy: () => Promise<{
+    success?: boolean;
+    action?: string;
+    envelope?: unknown;
+    error?: string;
+  }>;
   /** Current persistent transport state (diagnostics/tests). */
   getTransportState: () => string;
   /** Phase 2E E1: best-effort diagnostic batch over the persistent port. */
@@ -260,6 +271,32 @@ export function createNativeMessagingClient(options: {
     return (
       isPersistentTransportReady() && transport.supports(NATIVE_HOST_CAPABILITIES.browserActivity)
     );
+  }
+
+  function isSignedPolicyCapable(): boolean {
+    return (
+      isPersistentTransportReady() && transport.supports(NATIVE_HOST_CAPABILITIES.signedPolicy)
+    );
+  }
+
+  function getLastPortError(): string | null {
+    return transport.getLastDisconnectError();
+  }
+
+  async function getSignedPolicy(): Promise<{
+    success?: boolean;
+    action?: string;
+    envelope?: unknown;
+    error?: string;
+  }> {
+    return (await sendCheapRead({
+      action: RUNTIME_DEPENDENCY_ACTIONS.getSignedPolicy,
+    })) as {
+      success?: boolean;
+      action?: string;
+      envelope?: unknown;
+      error?: string;
+    };
   }
 
   async function recordBrowserActivity(): Promise<unknown> {
@@ -987,6 +1024,9 @@ export function createNativeMessagingClient(options: {
     isExtensionDiagnosticsCapable,
     isPersistentTransportPending,
     isPersistentTransportReady,
+    isSignedPolicyCapable,
+    getLastPortError,
+    getSignedPolicy,
     getTransportState,
     onRuntimeDependencyApplied,
     recordBrowserActivity,

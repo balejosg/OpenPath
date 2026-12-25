@@ -27,6 +27,7 @@ void test('runtime dependency protocol exports stable native-host constants', ()
     checkLocal: 'check-local-runtime-dependency',
     reportExtensionDiagnostics: 'report-extension-diagnostics',
     recordBrowserActivity: 'record-browser-activity',
+    getSignedPolicy: 'get-signed-policy',
   });
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);

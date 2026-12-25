@@ -45,6 +45,7 @@ function createRuntimeHarnessWithOptions(options: {
   blockedPaths?: string[];
   captivePortalCanonicalUrl?: string;
   captivePortalState?: string;
+  managedStorage?: unknown;
   nativeMessageResponder?: (message: unknown) => unknown;
   openTabs?: { id: number; url: string }[];
 }): {
@@ -192,6 +193,9 @@ function createRuntimeHarnessWithOptions(options: {
       local: {
         get: () => Promise.resolve({}),
         set: () => Promise.resolve(),
+      },
+      managed: {
+        get: () => Promise.resolve(options.managedStorage),
       },
       sync: {
         get: () => Promise.resolve({}),
@@ -1388,6 +1392,122 @@ void test('background runtime refreshes the loopback verdict at startup and afte
     );
     await waitForAsyncRuntime();
     assert.equal(countNativeChecks(harness.nativeMessages, 'localhost'), 3);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime in managed mode routes refreshes through get-signed-policy only', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const nowMs = Date.now();
+  const payload = {
+    schemaVersion: 1,
+    seq: 1,
+    issuedAt: new Date(nowMs - 5_000).toISOString(),
+    expiresAt: new Date(nowMs + 600_000).toISOString(),
+    policyVersion: 'signed-v1',
+    policyActive: true,
+    disabled: false,
+    failOpen: false,
+    captivePortalActive: false,
+    embeddedOnlyGuardDisabled: false,
+    blockedPaths: [],
+    allowedPaths: [],
+    blockedSubdomains: [],
+    loopbackDecision: 'blocked' as const,
+    localContentDecision: 'blocked' as const,
+    embeddedOnlyDomains: [],
+    captivePortalDomains: [],
+  };
+  const payloadB64Url = b64u(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      keyPair.privateKey,
+      new TextEncoder().encode(payloadB64Url)
+    )
+  );
+  const envelope = {
+    schemaVersion: 1,
+    alg: 'ES256',
+    keyId,
+    payloadB64Url,
+    signatureB64Url: b64u(sig),
+  };
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    nativeMessageResponder: (message) => {
+      if ((message as { action?: string }).action === 'get-signed-policy') {
+        return { success: true, action: 'get-signed-policy', envelope };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage(
+      { action: 'triggerWhitelistUpdate', domains: ['example.edu'] },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    harness.runtimeMessage(
+      { action: 'verifyLocalContentAccess' },
+      { tab: { id: 5 } },
+      (response) => {
+        harness.responses.push(response);
+      }
+    );
+    await waitForAsyncRuntime();
+    const actions = harness.nativeMessages.map((m) => (m as { action?: string }).action);
+    assert.ok(actions.filter((a) => a === 'get-signed-policy').length >= 3);
+    assert.equal(actions.includes('get-blocked-paths'), false);
+    assert.equal(actions.includes('get-blocked-subdomains'), false);
+    assert.equal(actions.includes('get-allowed-paths'), false);
+    assert.equal(actions.includes('get-local-content-policy'), false);
   } finally {
     harness.restoreGlobals();
   }

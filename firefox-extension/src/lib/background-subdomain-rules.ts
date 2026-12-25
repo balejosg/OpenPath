@@ -19,6 +19,7 @@ interface BackgroundSubdomainRulesControllerOptions {
 }
 
 interface BackgroundSubdomainRulesController {
+  applyVerifiedRules: (subdomains: string[], version: string) => void;
   evaluateRequest: (
     details: WebRequest.OnBeforeRequestDetailsType
   ) => ReturnType<typeof evaluateSubdomainBlocking>;
@@ -139,7 +140,20 @@ export function createBackgroundSubdomainRulesController(
     };
   }
 
+  function applyVerifiedRules(subdomains: string[], version: string): void {
+    state = {
+      version,
+      rules: compileBlockedSubdomainRules(subdomains, {
+        maxRules: MAX_BLOCKED_SUBDOMAIN_RULES,
+        onTruncated: ({ provided, capped }) => {
+          logger.warn('[Monitor] Reglas de subdominio truncadas', { provided, capped });
+        },
+      }),
+    };
+  }
+
   return {
+    applyVerifiedRules,
     evaluateRequest,
     forceRefresh,
     getDebugState,

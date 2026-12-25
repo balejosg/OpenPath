@@ -547,6 +547,7 @@ impl Host {
         }
         capabilities.push("runtime-dependency-check-batch");
         capabilities.push("message-id-echo");
+        capabilities.push("signed-policy");
         if !transport_disabled {
             capabilities.push("runtime-dependency-auto-reload");
         }
@@ -1472,6 +1473,19 @@ impl Host {
                     })
                 }
             }
+            "get-signed-policy" => match crate::paths::read_json_object(&self.paths.signed_policy_path)
+            {
+                Some(envelope) => json!({
+                    "success": true,
+                    "action": "get-signed-policy",
+                    "envelope": Value::Object(envelope),
+                }),
+                None => json!({
+                    "success": false,
+                    "action": "get-signed-policy",
+                    "error": "signed-policy-unavailable",
+                }),
+            },
             "update-whitelist" => {
                 let domains = message_domains(message);
                 let (value, _) = self.update_whitelist_action(&domains);
@@ -3476,6 +3490,7 @@ mod tests {
             whitelist_path: root.join("whitelist.txt"),
             config_path: root.join("config.json"),
             overlay_path: root.join("overlay.json"),
+            signed_policy_path: root.join("signed-policy.json"),
             queue_dir: root.join("queue"),
             worker_state_path: root.join("worker-state.json"),
             captive_marker_path: root.join("captive-portal-active.json"),

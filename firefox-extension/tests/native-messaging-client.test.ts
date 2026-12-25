@@ -83,6 +83,7 @@ await describe('native messaging client', async () => {
       checkLocal: 'check-local-runtime-dependency',
       reportExtensionDiagnostics: 'report-extension-diagnostics',
       recordBrowserActivity: 'record-browser-activity',
+      getSignedPolicy: 'get-signed-policy',
     });
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);
@@ -994,6 +995,7 @@ await describe('native messaging client persistent transport', async () => {
       supports: (capability) => ready && capabilitySet.has(capability),
       getProtocolVersion: () => 2,
       getCapabilities: () => capabilitySet,
+      getLastDisconnectError: () => null,
       getState: () =>
         ready ? ('ready' as const) : connecting ? ('connecting' as const) : ('idle' as const),
       call: (message, callOption) => {

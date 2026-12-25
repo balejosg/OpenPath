@@ -147,6 +147,7 @@ pub struct HostPaths {
     pub recovery_progress_dir: PathBuf,
     pub log_path: PathBuf,
     pub activity_path: PathBuf,
+    pub signed_policy_path: PathBuf,
     pub system_disabled_flag: PathBuf,
     pub transport_conf: PathBuf,
     pub diagnostics_conf: PathBuf,
@@ -271,6 +272,13 @@ impl HostPaths {
                 }
             };
 
+        let signed_policy_path = env_path("OPENPATH_SIGNED_POLICY_PATH").unwrap_or_else(|| {
+            if windows_layout {
+                native_root.join("signed-policy.json")
+            } else {
+                data_dir.join("signed-policy.json")
+            }
+        });
         let system_disabled_flag = env_path("OPENPATH_SYSTEM_DISABLED_FLAG")
             .unwrap_or_else(|| data_dir.join("system-disabled.flag"));
         let transport_conf = env_path("OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF")
@@ -304,6 +312,7 @@ impl HostPaths {
             recovery_progress_dir,
             log_path,
             activity_path,
+            signed_policy_path,
             system_disabled_flag,
             transport_conf,
             diagnostics_conf,

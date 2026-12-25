@@ -147,6 +147,10 @@ function Invoke-NativeHostMessageAction {
             return (Invoke-NativeHostLocalContentPolicyAction -Sections $sections)
         }
 
+        'get-signed-policy' {
+            return (Invoke-NativeHostSignedPolicyAction)
+        }
+
         'update-whitelist' {
             $domains = Get-NativeHostValidDomains -Domains @($Message.domains)
             return (Invoke-UpdateTask -Domains $domains)

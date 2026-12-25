@@ -5,6 +5,10 @@ $script:OpenPathRoot = Resolve-OpenPathWindowsRoot
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\Browser.Common.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\PolicyStore.psm1" -ErrorAction Stop
+$policySigningHelperPath = Join-Path $PSScriptRoot 'internal\PolicySigning.ps1'
+if (Test-Path -LiteralPath $policySigningHelperPath -PathType Leaf) {
+    . $policySigningHelperPath
+}
 
 $script:OpenPathFirefoxStagedXpiLastFailureReason = ''
 $script:OpenPathFirefoxStagedXpiWarnedReasons = @{}
@@ -2020,6 +2024,116 @@ function Sync-OpenPathFirefoxHardeningPolicy {
     return $changed
 }
 
+function Get-OpenPathFirefoxThirdPartyExtensionsPolicyStoreKey {
+    <#
+    .SYNOPSIS
+    Returns the policy-store key holding Firefox 3rdparty extension managed-storage objects.
+    #>
+    return 'Software\Policies\Mozilla\Firefox\3rdparty\Extensions'
+}
+
+function Sync-OpenPathFirefoxThirdPartyPolicy {
+    <#
+    .SYNOPSIS
+    Writes the OpenPath 3rdparty managed-storage trust anchor as REG_MULTI_SZ via PolicyStore.
+    .DESCRIPTION
+    Verified in the 2026-12-25 Windows spike: Firefox reads HKLM\SOFTWARE\Policies\Mozilla\Firefox\
+    3rdparty\Extensions\<extension-id> (REG_MULTI_SZ) intact (>86 KB) and prioritizes it wholly over
+    HKCU\Software\Mozilla\ManagedStorage\<extension-id>. Other extensions' values are untouched.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [AllowNull()][object]$Config = $null,
+        [Parameter(Mandatory = $true)][string]$ExtensionId,
+        [AllowNull()][object]$ThirdPartyPolicy = $null,
+        [switch]$PassThru
+    )
+
+    $outcome = [PSCustomObject]@{ Applied = $false; Changed = $false; Policy = $null }
+    if (-not $PSCmdlet.ShouldProcess($ExtensionId, 'Write Firefox 3rdparty managed-storage policy')) {
+        if ($PassThru) { return $outcome }
+        return $false
+    }
+
+    if (-not $ThirdPartyPolicy) {
+        if (-not (Get-Command -Name 'New-OpenPathFirefoxThirdPartyPolicyObject' -ErrorAction SilentlyContinue)) {
+            if ($PassThru) { return $outcome }
+            return $false
+        }
+        $ThirdPartyPolicy = New-OpenPathFirefoxThirdPartyPolicyObject -Config $Config -OpenPathRoot $script:OpenPathRoot
+    }
+    if (-not $ThirdPartyPolicy) {
+        if ($PassThru) { return $outcome }
+        return $false
+    }
+    $outcome.Policy = $ThirdPartyPolicy
+
+    $compactJson = [string]($ThirdPartyPolicy | ConvertTo-Json -Depth 12 -Compress)
+    $storeKey = Get-OpenPathFirefoxThirdPartyExtensionsPolicyStoreKey
+    try {
+        $result = Set-OpenPathManagedPolicyValue `
+            -Key $storeKey `
+            -ValueName $ExtensionId `
+            -Type MultiString `
+            -Value ([string[]]@($compactJson))
+        if ($result.FailureCode -eq 'policy-externally-managed') {
+            Write-OpenPathLog "Firefox 3rdparty policy for $ExtensionId is managed by $($result.Owner) ($($result.GpoName)); OpenPath cannot write it" -Level WARN
+        }
+        elseif ($result.Applied) {
+            $outcome.Applied = $true
+            $outcome.Changed = ([bool]$result.Changed -or [bool]$result.RegistryChanged)
+            if ($outcome.Changed) {
+                Write-OpenPathLog "Firefox 3rdparty managed-storage policy written for $ExtensionId"
+            }
+        }
+        else {
+            Write-OpenPathLog "Failed to write Firefox 3rdparty policy for ${ExtensionId}: $($result.FailureCode)" -Level WARN
+        }
+    }
+    catch {
+        Write-OpenPathLog "Failed to write Firefox 3rdparty policy for ${ExtensionId}: $_" -Level WARN
+    }
+
+    if ($PassThru) { return $outcome }
+    return $outcome.Applied
+}
+
+function Remove-OpenPathFirefoxThirdPartyPolicy {
+    <#
+    .SYNOPSIS
+    Removes OpenPath's 3rdparty managed-storage value when OpenPath wrote it, leaving foreign extensions untouched.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$ExtensionId = ''
+    )
+
+    if (-not $ExtensionId) {
+        $ExtensionId = Get-OpenPathDefaultFirefoxExtensionId
+    }
+    if (-not $PSCmdlet.ShouldProcess($ExtensionId, 'Remove Firefox 3rdparty managed-storage policy')) {
+        return [PSCustomObject]@{ FailureCodes = @(); Skipped = @($ExtensionId) }
+    }
+
+    $storeKey = Get-OpenPathFirefoxThirdPartyExtensionsPolicyStoreKey
+    try {
+        if (-not (Get-OpenPathPolicyStoreOriginal -Key $storeKey -ValueName $ExtensionId)) {
+            return [PSCustomObject]@{ FailureCodes = @(); Skipped = @($ExtensionId) }
+        }
+        $removal = Remove-OpenPathManagedPolicyValue -Key $storeKey -ValueName $ExtensionId
+        if ($removal -and $removal.FailureCode) {
+            Write-OpenPathLog "Could not remove Firefox 3rdparty policy for ${ExtensionId}: $($removal.FailureCode)" -Level WARN
+            return [PSCustomObject]@{ FailureCodes = @([string]$removal.FailureCode); Skipped = @() }
+        }
+        Write-OpenPathLog "Firefox 3rdparty managed-storage policy removed for $ExtensionId"
+        return [PSCustomObject]@{ FailureCodes = @(); Skipped = @() }
+    }
+    catch {
+        Write-OpenPathLog "Failed to remove Firefox 3rdparty policy for ${ExtensionId}: $_" -Level WARN
+        return [PSCustomObject]@{ FailureCodes = @('exception'); Skipped = @() }
+    }
+}
+
 function Remove-OpenPathFirefoxHardeningPolicy {
     <#
     .SYNOPSIS
@@ -2027,6 +2141,7 @@ function Remove-OpenPathFirefoxHardeningPolicy {
     .DESCRIPTION
     Every value is attempted. DisableDeveloperTools is opt-in, so it is removed only when the store
     recorded that OpenPath wrote it; otherwise it may be the administrator's and is reported in Skipped.
+    Also removes OpenPath's 3rdparty managed-storage value when owned by OpenPath.
     Returns { FailureCodes; Skipped }, FailureCodes listing the values that could not be removed. The
     policy key itself and any other value in it are never touched.
     #>
@@ -2054,6 +2169,10 @@ function Remove-OpenPathFirefoxHardeningPolicy {
                 Write-OpenPathLog "Failed to remove Firefox machine policy ${valueName}: $_" -Level WARN
                 $failureCodes.Add('exception')
             }
+        }
+        $thirdPartyRemoval = Remove-OpenPathFirefoxThirdPartyPolicy
+        foreach ($code in @($thirdPartyRemoval.FailureCodes)) {
+            if ($code) { $failureCodes.Add([string]$code) }
         }
     }
 
@@ -2102,6 +2221,7 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
     }
     $signedExtensionWarningWritten = $false
 
+    $thirdPartyPolicy = $null
     if ($managedExtensionPolicy) {
         $machinePolicy = Set-OpenPathFirefoxMachineExtensionPolicy -ManagedExtensionPolicy $managedExtensionPolicy -PassThru
         if ($machinePolicy.Applied) {
@@ -2109,6 +2229,18 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
         }
         if ($machinePolicy.Changed) {
             $outcome.Changed = $true
+        }
+        if (Get-Command -Name 'New-OpenPathFirefoxThirdPartyPolicyObject' -ErrorAction SilentlyContinue) {
+            try {
+                $thirdPartySync = Sync-OpenPathFirefoxThirdPartyPolicy -Config $Config -ExtensionId ([string]$managedExtensionPolicy.ExtensionId) -PassThru
+                $thirdPartyPolicy = $thirdPartySync.Policy
+                if ($thirdPartySync.Changed) {
+                    $outcome.Changed = $true
+                }
+            }
+            catch {
+                Write-OpenPathLog "Failed to sync Firefox 3rdparty policy: $_" -Level WARN
+            }
         }
     }
     else {
@@ -2134,18 +2266,24 @@ function Sync-OpenPathFirefoxManagedExtensionPolicy {
 
         if ($managedExtensionPolicy) {
             # Ordered so the serialized file is byte-stable and an unchanged cycle can skip the write.
-            $policies = [ordered]@{
-                policies = [ordered]@{
-                    ExtensionSettings = [ordered]@{
-                        ([string]$managedExtensionPolicy.ExtensionId) = [ordered]@{
-                            installation_mode = 'force_installed'
-                            install_url = $managedExtensionPolicy.InstallUrl
-                            private_browsing = $true
-                        }
-                        '*' = New-OpenPathFirefoxBlockOtherAddonsEntry
+            $policyBody = [ordered]@{
+                ExtensionSettings = [ordered]@{
+                    ([string]$managedExtensionPolicy.ExtensionId) = [ordered]@{
+                        installation_mode = 'force_installed'
+                        install_url = $managedExtensionPolicy.InstallUrl
+                        private_browsing = $true
+                    }
+                    '*' = New-OpenPathFirefoxBlockOtherAddonsEntry
+                }
+            }
+            if ($thirdPartyPolicy) {
+                $policyBody['3rdparty'] = [ordered]@{
+                    Extensions = [ordered]@{
+                        ([string]$managedExtensionPolicy.ExtensionId) = $thirdPartyPolicy
                     }
                 }
             }
+            $policies = [ordered]@{ policies = $policyBody }
         }
         else {
             $policiesPath = "$firefoxPath\policies.json"
@@ -2195,5 +2333,8 @@ Export-ModuleMember -Function @(
     'Remove-OpenPathFirefoxMachineExtensionPolicy',
     'Sync-OpenPathFirefoxManagedExtensionPolicy',
     'Sync-OpenPathFirefoxHardeningPolicy',
-    'Remove-OpenPathFirefoxHardeningPolicy'
+    'Remove-OpenPathFirefoxHardeningPolicy',
+    'Get-OpenPathFirefoxThirdPartyExtensionsPolicyStoreKey',
+    'Sync-OpenPathFirefoxThirdPartyPolicy',
+    'Remove-OpenPathFirefoxThirdPartyPolicy'
 )

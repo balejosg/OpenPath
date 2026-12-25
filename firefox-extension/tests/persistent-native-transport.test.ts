@@ -18,6 +18,7 @@ async function flushMicrotasks(): Promise<void> {
 interface FakePort {
   name: string;
   sent: unknown[];
+  error?: unknown;
   onMessage: {
     addListener: (callback: (message: unknown) => void) => void;
     removeListener: (callback: unknown) => void;
@@ -412,5 +413,19 @@ await describe('persistent native transport', async () => {
     await transport.ensureConnected();
     transport.shutdown();
     await assert.rejects(transport.call({ action: 'ping' }), /not ready|shut down/);
+  });
+
+  await test('captures port.error into getLastDisconnectError on disconnect', async () => {
+    const harness = createHarness({ pingResponse: capablePing });
+    const transport = createTransport(harness);
+    await transport.ensureConnected();
+    const port = harness.ports[0];
+    assert.ok(port, 'expected a connected port');
+    port.error = new Error('No such native application whitelist_native_host');
+    port.emitDisconnect();
+    assert.equal(
+      transport.getLastDisconnectError(),
+      'Error: No such native application whitelist_native_host'
+    );
   });
 });

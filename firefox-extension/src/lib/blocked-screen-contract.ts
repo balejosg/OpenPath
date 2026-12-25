@@ -4,6 +4,7 @@ export const SUBMIT_BLOCKED_DOMAIN_REQUEST_ACTION = 'submitBlockedDomainRequest'
 export const GET_RECENT_BLOCKED_DOMAIN_REQUEST_STATUS_ACTION =
   'getRecentBlockedDomainRequestStatus' as const;
 export const GET_BLOCKED_PAGE_CONTEXT_ACTION = 'getBlockedPageContext' as const;
+export const NATIVE_HOST_TAMPERED_REASON = 'NATIVE_HOST_TAMPERED' as const;
 
 export interface BlockedScreenContext {
   blockedDomain: string;

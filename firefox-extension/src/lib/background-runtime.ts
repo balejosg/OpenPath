@@ -49,6 +49,7 @@ import {
 } from './dependency-observation-diagnostics.js';
 import { t } from './i18n.js';
 import { createBlockedScreenConfirmer } from './blocked-screen-confirmer.js';
+import { createNativeTrustController } from './native-trust-controller.js';
 import {
   drainExtensionDiagnostics,
   onExtensionDiagnostic,
@@ -239,6 +240,43 @@ export function createBackgroundRuntime(
   }
 
   const navigationState = createNavigationState();
+  const nativeTrustController = createNativeTrustController({
+    browserApi: browser,
+    extensionOrigin,
+    getSignedPolicy: () => nativeMessagingClient.getSignedPolicy(),
+    isSignedPolicyCapable: () => nativeMessagingClient.isSignedPolicyCapable(),
+    getLastPortError: () => nativeMessagingClient.getLastPortError(),
+    onSnapshotApplied: (snapshot) => {
+      const version = snapshot.policyVersion || 'signed-snapshot';
+      blockedPathRulesController.applyVerifiedRules(snapshot.blockedPaths, version);
+      blockedSubdomainRulesController.applyVerifiedRules(snapshot.blockedSubdomains, version);
+      allowedPathRulesController.applyVerifiedRules(snapshot.allowedPaths, version);
+      loopbackPolicyController.applyVerifiedVerdict({
+        decision: snapshot.loopbackDecision,
+        reason: snapshot.loopbackDecision === 'allowed' ? 'signed-policy' : 'loopback-not-allowed',
+        version,
+      });
+      localContentPolicyController.applyVerifiedVerdict({
+        decision: snapshot.localContentDecision,
+        reason:
+          snapshot.localContentDecision === 'allowed'
+            ? 'signed-policy'
+            : 'local-content-not-allowed',
+        version,
+      });
+    },
+    onStateChange: (trustState, reason) => {
+      if (trustState === 'tampered') {
+        void browser.action.setBadgeText({ text: '!' });
+        void browser.action.setBadgeBackgroundColor({ color: '#b91c1c' });
+      } else if (trustState === 'degraded-startup' && reason) {
+        void browser.action.setBadgeText({ text: '!' });
+        void browser.action.setBadgeBackgroundColor({ color: '#d97706' });
+      } else if (trustState === 'verified') {
+        void browser.action.setBadgeText({ text: '' });
+      }
+    },
+  });
   const tabReconciliationController = createBackgroundTabReconciliationController({
     getPolicyVersion,
     checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
@@ -247,6 +285,10 @@ export function createBackgroundRuntime(
     getLocalContentPolicyVerdict: () => localContentPolicyController.getVerdict(),
     onPolicyVersionChange: async () => {
       blockedScreenConfirmer.clearCache();
+      if (nativeTrustController.isManaged()) {
+        await nativeTrustController.refresh();
+        return;
+      }
       await Promise.all([
         loopbackPolicyController.refresh(false),
         localContentPolicyController.refresh(false),
@@ -428,6 +470,11 @@ export function createBackgroundRuntime(
       nativeRequestConfig,
       pathRules: blockedPathRulesController.getDebugState(),
       subdomainRules: blockedSubdomainRulesController.getDebugState(),
+      nativeTrust: {
+        managed: nativeTrustController.isManaged(),
+        state: nativeTrustController.getState(),
+        tamperReason: nativeTrustController.getTamperReason(),
+      },
     };
   }
 
@@ -469,13 +516,19 @@ export function createBackgroundRuntime(
     const nativeUpdate = await nativeMessagingClient
       .requestLocalWhitelistUpdate([hostname])
       .catch(() => false);
-    const [pathRefresh, subdomainRefresh] = await Promise.all([
-      blockedPathRulesController.refresh(true).catch(() => false),
-      blockedSubdomainRulesController.refresh(true).catch(() => false),
-      loopbackPolicyController.refresh(true).catch(() => false),
-      localContentPolicyController.refresh(true).catch(() => false),
-    ]);
-    const success = nativeUpdate && pathRefresh && subdomainRefresh;
+    let success: boolean;
+    if (nativeTrustController.isManaged()) {
+      const signedOk = (await nativeTrustController.refresh()) === 'verified';
+      success = nativeUpdate && signedOk;
+    } else {
+      const [pathRefresh, subdomainRefresh] = await Promise.all([
+        blockedPathRulesController.refresh(true).catch(() => false),
+        blockedSubdomainRulesController.refresh(true).catch(() => false),
+        loopbackPolicyController.refresh(true).catch(() => false),
+        localContentPolicyController.refresh(true).catch(() => false),
+      ]);
+      success = nativeUpdate && pathRefresh && subdomainRefresh;
+    }
 
     setDomainStatus(tabId, hostname, {
       state: success ? 'autoApproved' : 'localUpdateError',
@@ -486,8 +539,36 @@ export function createBackgroundRuntime(
 
     return { success };
   }
-  const forceBlockedPathRulesRefresh = blockedPathRulesController.forceRefresh;
-  const forceBlockedSubdomainRulesRefresh = blockedSubdomainRulesController.forceRefresh;
+  const forceBlockedPathRulesRefresh = async (): Promise<{
+    success: boolean;
+    error?: string;
+  }> => {
+    if (nativeTrustController.isManaged()) {
+      const trustState = await nativeTrustController.refresh();
+      return {
+        success: trustState === 'verified',
+        ...(trustState !== 'verified'
+          ? { error: nativeTrustController.getTamperReason() ?? trustState }
+          : {}),
+      };
+    }
+    return await blockedPathRulesController.forceRefresh();
+  };
+  const forceBlockedSubdomainRulesRefresh = async (): Promise<{
+    success: boolean;
+    error?: string;
+  }> => {
+    if (nativeTrustController.isManaged()) {
+      const trustState = await nativeTrustController.refresh();
+      return {
+        success: trustState === 'verified',
+        ...(trustState !== 'verified'
+          ? { error: nativeTrustController.getTamperReason() ?? trustState }
+          : {}),
+      };
+    }
+    return await blockedSubdomainRulesController.forceRefresh();
+  };
 
   const handleRuntimeMessage = createBackgroundMessageHandler({
     clearBlockedDomains,
@@ -537,18 +618,31 @@ export function createBackgroundRuntime(
         // Policy just changed: drop cached block decisions so a freshly-allowed domain is not held
         // on the blocked screen by a stale "blocked" verdict.
         blockedScreenConfirmer.clearCache();
-        await Promise.all([
-          blockedPathRulesController.refresh(true),
-          blockedSubdomainRulesController.refresh(true),
-          allowedPathRulesController.refresh(true),
-          loopbackPolicyController.refresh(true),
-          localContentPolicyController.refresh(true),
-        ]);
+        if (nativeTrustController.isManaged()) {
+          await nativeTrustController.refresh();
+        } else {
+          await Promise.all([
+            blockedPathRulesController.refresh(true),
+            blockedSubdomainRulesController.refresh(true),
+            allowedPathRulesController.refresh(true),
+            loopbackPolicyController.refresh(true),
+            localContentPolicyController.refresh(true),
+          ]);
+        }
       }
       return response;
     },
     verifyDomains: checkDomainsWithNative,
     verifyLocalContentAccess: async () => {
+      if (nativeTrustController.isManaged()) {
+        const trustState = await nativeTrustController.refresh();
+        const ok = trustState === 'verified' || trustState === 'degraded-startup';
+        return {
+          success: ok,
+          allowed: ok && localContentPolicyController.getVerdict()?.decision === 'allowed',
+          ...(ok ? {} : { error: nativeTrustController.getTamperReason() ?? trustState }),
+        };
+      }
       const refreshed = await localContentPolicyController.forceRefresh();
       return {
         ...refreshed,
@@ -617,6 +711,7 @@ export function createBackgroundRuntime(
       evaluateBlockedPath: blockedPathRulesController.evaluateRequest,
       evaluateBlockedSubdomain: blockedSubdomainRulesController.evaluateRequest,
       evaluateAllowedPath: allowedPathRulesController.evaluateRequest,
+      evaluateNativeTamper: nativeTrustController.evaluateRequest,
       confirmBlockedScreenNavigation: blockedScreenConfirmer.confirm,
       recoverCaptivePortalNavigation,
       handleRuntimeMessage,
@@ -663,17 +758,22 @@ export function createBackgroundRuntime(
       runtimeDependencyAutoReload.noteDependencyReady(input);
     });
     await registerCaptivePortalListeners();
-    await blockedPathRulesController.init();
-    await blockedSubdomainRulesController.init();
-    await allowedPathRulesController.init();
-    await loopbackPolicyController.init();
-    await localContentPolicyController.init();
+    await nativeTrustController.init();
+    if (nativeTrustController.isManaged()) {
+      nativeTrustController.startRefreshLoop();
+    } else {
+      await blockedPathRulesController.init();
+      await blockedSubdomainRulesController.init();
+      await allowedPathRulesController.init();
+      await loopbackPolicyController.init();
+      await localContentPolicyController.init();
+      blockedPathRulesController.startRefreshLoop();
+      blockedSubdomainRulesController.startRefreshLoop();
+      allowedPathRulesController.startRefreshLoop();
+      loopbackPolicyController.startRefreshLoop();
+      localContentPolicyController.startRefreshLoop();
+    }
     await tabReconciliationController.init();
-    blockedPathRulesController.startRefreshLoop();
-    blockedSubdomainRulesController.startRefreshLoop();
-    allowedPathRulesController.startRefreshLoop();
-    loopbackPolicyController.startRefreshLoop();
-    localContentPolicyController.startRefreshLoop();
     tabReconciliationController.startRefreshLoop();
     logger.info('[Blocking Monitor] Background script v2.0.0 (MV3) loaded');
   }

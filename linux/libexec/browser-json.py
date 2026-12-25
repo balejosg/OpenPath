@@ -387,6 +387,25 @@ def cmd_mutate_firefox_policies(args: argparse.Namespace) -> int:
         if ext_id not in locked:
             locked.append(ext_id)
 
+        third_party_path = (
+            getattr(args, "third_party_json", None)
+            or os.environ.get("OPENPATH_FIREFOX_3RDPARTY_JSON", "").strip()
+        )
+        if third_party_path:
+            try:
+                tp_data = json.loads(Path(third_party_path).read_text(encoding="utf-8"))
+                if isinstance(tp_data, dict):
+                    tp_root = policy_root.setdefault("3rdparty", {})
+                    if isinstance(tp_root, dict):
+                        tp_exts = tp_root.setdefault("Extensions", {})
+                        if isinstance(tp_exts, dict):
+                            tp_exts[ext_id] = tp_data
+            except Exception as exc:
+                print(
+                    f"Warning: Failed to read 3rdparty policy {third_party_path}: {exc}",
+                    file=sys.stderr,
+                )
+
         print(f"Extension {ext_id} added to policies")
     elif action == "remove_managed_extension":
         extension_settings = policy_root.get("ExtensionSettings", {})
@@ -433,6 +452,16 @@ def cmd_mutate_firefox_policies(args: argparse.Namespace) -> int:
 
             if not extensions:
                 policy_root.pop("Extensions", None)
+
+        tp_root = policy_root.get("3rdparty")
+        if isinstance(tp_root, dict):
+            tp_exts = tp_root.get("Extensions")
+            if isinstance(tp_exts, dict):
+                tp_exts.pop(ext_id, None)
+                if not tp_exts:
+                    tp_root.pop("Extensions", None)
+            if not tp_root:
+                policy_root.pop("3rdparty", None)
     else:
         raise SystemExit(f"Unsupported Firefox policy action: {action}")
 
@@ -517,6 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
     mutate_firefox.add_argument("--extension-id")
     mutate_firefox.add_argument("--install-entry")
     mutate_firefox.add_argument("--install-url")
+    mutate_firefox.add_argument("--third-party-json")
     mutate_firefox.set_defaults(func=cmd_mutate_firefox_policies)
 
     chromium_policy = subparsers.add_parser("write-chromium-policy")

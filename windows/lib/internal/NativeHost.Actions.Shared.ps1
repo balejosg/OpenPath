@@ -307,6 +307,7 @@ $script:NativeHostChattyActions = @(
     'check-local-runtime-dependency',
     'get-policy-version',
     'get-local-content-policy',
+    'get-signed-policy',
     'get-blocked-paths',
     'get-blocked-subdomains',
     'get-allowed-paths',
@@ -417,6 +418,7 @@ function Get-NativeHostCapabilities {
     }
     $capabilities.Add('runtime-dependency-check-batch')
     $capabilities.Add('message-id-echo')
+    $capabilities.Add('signed-policy')
     if (-not (Test-NativeHostPersistentTransportDisabled)) {
         $capabilities.Add('runtime-dependency-auto-reload')
     }
@@ -427,6 +429,57 @@ function Get-NativeHostCapabilities {
         $capabilities.Add('browser-activity')
     }
     return $capabilities.ToArray()
+}
+
+function Get-NativeHostSignedPolicyPath {
+    if ($env:OPENPATH_SIGNED_POLICY_PATH) {
+        return $env:OPENPATH_SIGNED_POLICY_PATH
+    }
+    if ($script:NativeRoot) {
+        return (Join-Path $script:NativeRoot 'signed-policy.json')
+    }
+    return (Join-Path $script:OpenPathRoot 'browser-extension\firefox\native\signed-policy.json')
+}
+
+function Invoke-NativeHostSignedPolicyAction {
+    $signedPolicyPath = Get-NativeHostSignedPolicyPath
+    if (-not $signedPolicyPath -or -not (Test-Path -LiteralPath $signedPolicyPath -PathType Leaf)) {
+        return @{
+            success = $false
+            action  = 'get-signed-policy'
+            error   = 'signed-policy-unavailable'
+        }
+    }
+    try {
+        $raw = Get-Content -LiteralPath $signedPolicyPath -Raw -ErrorAction Stop
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            return @{
+                success = $false
+                action  = 'get-signed-policy'
+                error   = 'signed-policy-unavailable'
+            }
+        }
+        $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($null -eq $parsed -or $parsed -isnot [PSCustomObject]) {
+            return @{
+                success = $false
+                action  = 'get-signed-policy'
+                error   = 'signed-policy-unavailable'
+            }
+        }
+        return @{
+            success  = $true
+            action   = 'get-signed-policy'
+            envelope = $parsed
+        }
+    }
+    catch {
+        return @{
+            success = $false
+            action  = 'get-signed-policy'
+            error   = 'signed-policy-unavailable'
+        }
+    }
 }
 
 function Test-NativeHostExtensionDiagnosticsDisabled {

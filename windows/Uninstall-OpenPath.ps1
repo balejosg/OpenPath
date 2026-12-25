@@ -1404,6 +1404,12 @@ Remove-OpenPathFirefoxDistributionPolicies -OnError Continue | Out-Null
 # The Firefox function runs first so it can still read the entries it has to hand to the store.
 $browserPolicyStoreAvailable = [bool](Get-Command -Name Remove-BrowserPolicy -ErrorAction SilentlyContinue)
 Remove-OpenPathFirefoxManagedExtension -EntryRemovedByStore:$browserPolicyStoreAvailable
+if (Get-Command -Name Remove-OpenPathPolicySigningArtifacts -ErrorAction SilentlyContinue) {
+    Remove-OpenPathPolicySigningArtifacts
+}
+if (Get-Command -Name Remove-OpenPathFirefoxNativeHostUserGuard -ErrorAction SilentlyContinue) {
+    Remove-OpenPathFirefoxNativeHostUserGuard | Out-Null
+}
 
 $browserPolicyRemovedViaStore = $false
 if ($browserPolicyStoreAvailable) {

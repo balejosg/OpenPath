@@ -19,6 +19,7 @@ interface BackgroundAllowedPathRulesControllerOptions {
 }
 
 export interface BackgroundAllowedPathRulesController {
+  applyVerifiedRules: (paths: string[], version: string) => void;
   evaluateRequest: (
     details: WebRequest.OnBeforeRequestDetailsType
   ) => ReturnType<typeof evaluateAllowedPath>;
@@ -144,5 +145,23 @@ export function createBackgroundAllowedPathRulesController(
     };
   }
 
-  return { evaluateRequest, forceRefresh, getDebugState, init, refresh, startRefreshLoop };
+  function applyVerifiedRules(paths: string[], version: string): void {
+    const { rules, managedHosts } = compileAllowedPathRules(paths, {
+      maxRules: MAX_ALLOWED_PATH_RULES,
+      onTruncated: ({ provided, capped }) => {
+        logger.warn('[Monitor] Reglas allowed-path truncadas', { provided, capped });
+      },
+    });
+    state = { version, rules, managedHosts };
+  }
+
+  return {
+    applyVerifiedRules,
+    evaluateRequest,
+    forceRefresh,
+    getDebugState,
+    init,
+    refresh,
+    startRefreshLoop,
+  };
 }

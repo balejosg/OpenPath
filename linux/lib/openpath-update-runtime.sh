@@ -45,8 +45,23 @@ has_config_changed() {
 
 sync_runtime_browser_integrations() {
     require_openpath_request_setup_complete "runtime browser integration" || return 1
+    if declare -F clean_user_firefox_native_host_overrides >/dev/null 2>&1; then
+        clean_user_firefox_native_host_overrides || true
+    fi
+    local third_party_tmp=""
+    if declare -F sync_firefox_signed_policy >/dev/null 2>&1; then
+        third_party_tmp="$(mktemp /tmp/openpath-3rdparty.XXXXXX 2>/dev/null || true)"
+        if [ -n "$third_party_tmp" ] && sync_firefox_signed_policy "$third_party_tmp"; then
+            export OPENPATH_FIREFOX_3RDPARTY_JSON="$third_party_tmp"
+        elif [ -n "$third_party_tmp" ]; then
+            rm -f "$third_party_tmp" 2>/dev/null || true
+            third_party_tmp=""
+        fi
+    fi
     generate_chromium_policies
     sync_firefox_managed_extension_policy "/usr/share/openpath/firefox-release" || true
+    unset OPENPATH_FIREFOX_3RDPARTY_JSON
+    [ -n "$third_party_tmp" ] && rm -f "$third_party_tmp" 2>/dev/null || true
 }
 
 resolve_captive_portal_preflight() {

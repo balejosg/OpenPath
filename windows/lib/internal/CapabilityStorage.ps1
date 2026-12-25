@@ -45,7 +45,10 @@ function Get-OpenPathCapabilityStoragePath {
             'FirefoxNativeHostState',
             'FirefoxNativeHostWhitelistMirror',
             'StudentAppControlState',
-            'StudentAppGraceRoot'
+            'StudentAppGraceRoot',
+            'PolicySigningKey',
+            'FirefoxNativeHostSignedPolicy',
+            'FirefoxNativeHostUserGuardState'
         )]
         [string]$Name,
 
@@ -104,6 +107,24 @@ function Get-OpenPathCapabilityStoragePath {
         }
         'StudentAppGraceRoot' {
             return (Join-OpenPathCapabilityStoragePath -Parent $OpenPathRoot -Child 'student\grace')
+        }
+        'PolicySigningKey' {
+            if ($env:OPENPATH_POLICY_SIGNING_KEY_PATH) {
+                return $env:OPENPATH_POLICY_SIGNING_KEY_PATH
+            }
+            return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStorageRoot -OpenPathRoot $OpenPathRoot) -Child 'policy-signing-key.json')
+        }
+        'FirefoxNativeHostSignedPolicy' {
+            if ($env:OPENPATH_SIGNED_POLICY_PATH) {
+                return $env:OPENPATH_SIGNED_POLICY_PATH
+            }
+            return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStoragePath -Name FirefoxNativeHostRoot -OpenPathRoot $OpenPathRoot) -Child 'signed-policy.json')
+        }
+        'FirefoxNativeHostUserGuardState' {
+            if ($env:OPENPATH_NATIVE_HOST_USER_GUARD_STATE_PATH) {
+                return $env:OPENPATH_NATIVE_HOST_USER_GUARD_STATE_PATH
+            }
+            return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStorageRoot -OpenPathRoot $OpenPathRoot) -Child 'native-host-user-guard.json')
         }
     }
 }

@@ -120,6 +120,7 @@ export interface NativeLocalContentPolicyVersionResponse {
 }
 
 export interface BackgroundLocalContentPolicyController {
+  applyVerifiedVerdict: (nextVerdict: LocalContentPolicyVerdict) => void;
   forceRefresh: () => Promise<{ success: boolean; error?: string }>;
   getVerdict: () => LocalContentPolicyVerdict | null;
   init: () => Promise<void>;
@@ -286,7 +287,13 @@ export function createBackgroundLocalContentPolicyController(options: {
     }
   }
 
+  function applyVerifiedVerdict(nextVerdict: LocalContentPolicyVerdict): void {
+    verdict = nextVerdict;
+    notifyWaiters();
+  }
+
   return {
+    applyVerifiedVerdict,
     forceRefresh,
     getVerdict: () => verdict,
     init: scheduler.init,

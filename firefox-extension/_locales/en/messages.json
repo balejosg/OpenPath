@@ -88,6 +88,9 @@
   "blockedLocalContentMessage": {
     "message": "Files from this computer cannot be opened in this class"
   },
+  "blockedNativeHostTamperedMessage": {
+    "message": "Browser protection detected invalid policy data from the local helper. Navigation is paused until the computer is restored."
+  },
   "blockedLocalContentApproved": { "message": "Request approved. Open the file again." },
   "blockedLocalContentApprovedWaiting": {
     "message": "Request approved, but the permission has not arrived at this computer yet. Try to open the file again in a few minutes."

@@ -12,6 +12,14 @@ function Invoke-OpenPathWatchdogFirefoxPolicySync {
     # Also tracks the owner of Firefox ExtensionSettings and warns once per owner change to a
     # domain GPO or MDM, which OpenPath cannot override. Never throws.
     $firefoxKey = 'Software\Policies\Mozilla\Firefox'
+    if (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue) {
+        try {
+            Sync-OpenPathSignedPolicyEnvelope | Out-Null
+        }
+        catch {
+            Write-OpenPathLog "Watchdog: signed policy envelope refresh failed: $_" -Level WARN
+        }
+    }
     try {
         $firefoxPolicySync = Sync-OpenPathFirefoxManagedExtensionPolicy -PassThru
         if ($firefoxPolicySync.Changed) {
@@ -19,6 +27,13 @@ function Invoke-OpenPathWatchdogFirefoxPolicySync {
         }
         if (Get-Command -Name 'Sync-OpenPathFirefoxNetworkAutoconfig' -ErrorAction SilentlyContinue) {
             Sync-OpenPathFirefoxNetworkAutoconfig | Out-Null
+        }
+        if ((Get-Command -Name 'Sync-OpenPathFirefoxNativeHostUserGuard' -ErrorAction SilentlyContinue) -and
+            (Get-Command -Name 'Get-OpenPathFirefoxNativeHostManifestPath' -ErrorAction SilentlyContinue)) {
+            $manifestPath = Get-OpenPathFirefoxNativeHostManifestPath
+            if ($manifestPath) {
+                Sync-OpenPathFirefoxNativeHostUserGuard -ManifestPath $manifestPath | Out-Null
+            }
         }
     }
     catch {
@@ -93,6 +108,16 @@ $watchdogGraceLeafPath = Join-Path $PSScriptRoot 'AppControl.Grace.ps1'
 if ((Test-Path -LiteralPath $watchdogGraceLeafPath -PathType Leaf) -and
     -not (Get-Command -Name 'Invoke-OpenPathAppGraceEnforcement' -ErrorAction SilentlyContinue)) {
     . $watchdogGraceLeafPath
+}
+$watchdogPolicySigningPath = Join-Path $PSScriptRoot 'PolicySigning.ps1'
+if ((Test-Path -LiteralPath $watchdogPolicySigningPath -PathType Leaf) -and
+    -not (Get-Command -Name 'Sync-OpenPathSignedPolicyEnvelope' -ErrorAction SilentlyContinue)) {
+    . $watchdogPolicySigningPath
+}
+$watchdogUserGuardPath = Join-Path $PSScriptRoot 'Browser.NativeHostUserGuard.ps1'
+if ((Test-Path -LiteralPath $watchdogUserGuardPath -PathType Leaf) -and
+    -not (Get-Command -Name 'Sync-OpenPathFirefoxNativeHostUserGuard' -ErrorAction SilentlyContinue)) {
+    . $watchdogUserGuardPath
 }
 . (Join-Path $PSScriptRoot 'Watchdog.CaptivePortalPolicy.ps1')
 
@@ -2586,6 +2611,11 @@ function Invoke-OpenPathWatchdogNativeHostStage {
             $nativeHostHealth = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $Config
             if ($nativeHostHealth.BoundaryActive -and $nativeHostHealth.ReasonCode) {
                 & $addReasonCode ([string]$nativeHostHealth.ReasonCode)
+            }
+        }
+        if (Get-Command -Name 'Get-OpenPathFirefoxNativeHostUserGuardTamperActive' -ErrorAction SilentlyContinue) {
+            if (Get-OpenPathFirefoxNativeHostUserGuardTamperActive) {
+                & $addReasonCode 'native_host_user_override_detected'
             }
         }
     }

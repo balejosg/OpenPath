@@ -415,3 +415,6 @@ tests/e2e/ci/run-windows-captive-portal-wedu-lab.ps1|windows/tests/Windows.E2EDn
 tests/e2e/ci/run-windows-captive-portal-navigation.ps1|windows/tests/Windows.E2EDnsEngine.Tests.ps1,tests/windows-runner-direct.test.mjs
 scripts/assert-wedu-captive-portal-result.mjs|tests/wedu-captive-portal-result.test.mjs
 scripts/run-wedu-captive-portal-lab-ci.sh|tests/wedu-captive-portal-lab-ci.bats,tests/windows-runner-direct.test.mjs
+windows/lib/internal/PolicySigning.ps1|windows/tests/Windows.PolicySigning.Tests.ps1
+windows/lib/internal/Browser.NativeHostUserGuard.ps1|windows/tests/Windows.Browser.NativeHostUserGuard.Tests.ps1
+linux/libexec/policy-sign.py|tests/policy_signing.bats

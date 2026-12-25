@@ -92,6 +92,9 @@
   "blockedLocalContentMessage": {
     "message": "No se pueden abrir archivos de este equipo en esta clase"
   },
+  "blockedNativeHostTamperedMessage": {
+    "message": "La protección del navegador detectó datos de política no válidos en el auxiliar local. La navegación queda detenida hasta restaurar el equipo."
+  },
   "blockedLocalContentApproved": { "message": "Solicitud aprobada. Vuelve a abrir el archivo." },
   "blockedLocalContentApprovedWaiting": {
     "message": "Solicitud aprobada, pero el permiso aún no ha llegado a este equipo. Vuelve a abrir el archivo dentro de unos minutos."

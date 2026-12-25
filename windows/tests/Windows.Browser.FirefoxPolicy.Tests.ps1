@@ -27,6 +27,7 @@ Describe "Browser Module - Firefox Policy" {
             [PSCustomObject]@{ Owner = 'None'; GpoName = $null; Evidence = @() }
         } -ModuleName Browser.FirefoxPolicy
         Mock Get-OpenPathPolicyStoreOriginal { $null } -ModuleName Browser.FirefoxPolicy
+        Mock New-OpenPathFirefoxThirdPartyPolicyObject { $null } -ModuleName Browser.FirefoxPolicy
     }
 
     Context "Firefox hardening machine policies" {
@@ -247,7 +248,7 @@ Describe "Browser Module - Firefox Policy" {
             $result = Remove-OpenPathFirefoxHardeningPolicy
 
             $script:firefoxKeyValues.ContainsKey('DisableDeveloperTools') | Should -BeTrue
-            @($result.FailureCodes) | Should -Be @('exception')
+            @($result.FailureCodes) | Should -Be @('exception', 'exception')
         }
     }
 
@@ -2600,5 +2601,98 @@ Describe "Browser Module - Firefox hardening policy through the policy store" {
         (Get-OpenPathManagedPolicyValue -Key 'Software\Policies\Mozilla\Firefox' -ValueName 'DisableDeveloperTools').Source | Should -Be 'None'
         (Get-OpenPathManagedPolicyValue -Key 'Software\Policies\Mozilla\Firefox' -ValueName 'DisableSafeMode').Value | Should -Be 1
         Sync-OpenPathFirefoxHardeningPolicy -Config ([PSCustomObject]@{}) | Should -BeFalse
+    }
+}
+
+Describe "Firefox 3rdparty managed-storage policy" {
+    BeforeEach {
+        $script:tpStore = @{}
+        $script:tpOriginals = @{}
+        $script:tpExtId = 'openpath-block-monitor@openpath'
+        $script:tpKey = Get-OpenPathFirefoxThirdPartyExtensionsPolicyStoreKey
+
+        Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
+        Mock Set-OpenPathManagedPolicyValue {
+            param([string]$Key, [string]$ValueName, [string]$Type, [object]$Value)
+            $full = "$Key\$ValueName"
+            $existing = $script:tpStore[$full]
+            $changed = ($null -eq $existing -or $existing.Type -ne $Type -or (($existing.Value -join "`n") -ne ($Value -join "`n")))
+            $script:tpStore[$full] = [PSCustomObject]@{ Key = $Key; ValueName = $ValueName; Type = $Type; Value = $Value }
+            if (-not $script:tpOriginals.ContainsKey($full)) {
+                $script:tpOriginals[$full] = [PSCustomObject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+            }
+            [PSCustomObject]@{ Applied = $true; Changed = $changed; RegistryChanged = $false; Owner = 'LocalGpo'; GpoName = $null; FailureCode = '' }
+        } -ModuleName Browser.FirefoxPolicy
+        Mock Get-OpenPathPolicyStoreOriginal {
+            param([string]$Key, [string]$ValueName)
+            $script:tpOriginals["$Key\$ValueName"]
+        } -ModuleName Browser.FirefoxPolicy
+        Mock Remove-OpenPathManagedPolicyValue {
+            param([string]$Key, [string]$ValueName)
+            $full = "$Key\$ValueName"
+            $removed = $script:tpStore.Remove($full)
+            $script:tpOriginals.Remove($full)
+            [PSCustomObject]@{ Removed = $removed; Restored = $false; FailureCode = '' }
+        } -ModuleName Browser.FirefoxPolicy
+    }
+
+    It "Writes MultiString JSON idempotently and preserves foreign extensions" {
+        $foreignFull = "$script:tpKey\foreign@example.org"
+        $script:tpStore[$foreignFull] = [PSCustomObject]@{ Key = $script:tpKey; ValueName = 'foreign@example.org'; Type = 'MultiString'; Value = @('{"foreign":true}') }
+        $policy = [ordered]@{ schemaVersion = 1; managed = $true; keyId = '0123456789abcdef'; publicKey = 'BAEC'; nativeHostExpected = $true; startupPolicy = [ordered]@{ policyVersion = 'v1'; policyActive = $true } }
+
+        $first = Sync-OpenPathFirefoxThirdPartyPolicy -ExtensionId $script:tpExtId -ThirdPartyPolicy $policy -PassThru
+        $first.Applied | Should -BeTrue
+        $first.Changed | Should -BeTrue
+        $entry = $script:tpStore["$script:tpKey\$script:tpExtId"]
+        $entry.Type | Should -Be 'MultiString'
+        ($entry.Value[0] | ConvertFrom-Json).keyId | Should -Be '0123456789abcdef'
+
+        $second = Sync-OpenPathFirefoxThirdPartyPolicy -ExtensionId $script:tpExtId -ThirdPartyPolicy $policy -PassThru
+        $second.Applied | Should -BeTrue
+        $second.Changed | Should -BeFalse
+        $script:tpStore.ContainsKey($foreignFull) | Should -BeTrue
+    }
+
+    It "Removes only OpenPath-owned 3rdparty value and leaves foreign values untouched" {
+        $foreignFull = "$script:tpKey\foreign@example.org"
+        $script:tpStore[$foreignFull] = [PSCustomObject]@{ Key = $script:tpKey; ValueName = 'foreign@example.org'; Type = 'MultiString'; Value = @('{"foreign":true}') }
+        $policy = [ordered]@{ schemaVersion = 1; managed = $true; keyId = '0123456789abcdef' }
+        Sync-OpenPathFirefoxThirdPartyPolicy -ExtensionId $script:tpExtId -ThirdPartyPolicy $policy | Out-Null
+
+        $removed = Remove-OpenPathFirefoxThirdPartyPolicy -ExtensionId $script:tpExtId
+        @($removed.FailureCodes).Count | Should -Be 0
+        $script:tpStore.ContainsKey("$script:tpKey\$script:tpExtId") | Should -BeFalse
+        $script:tpStore.ContainsKey($foreignFull) | Should -BeTrue
+
+        $foreignResult = Remove-OpenPathFirefoxThirdPartyPolicy -ExtensionId 'foreign@example.org'
+        @($foreignResult.Skipped) | Should -Be @('foreign@example.org')
+        $script:tpStore.ContainsKey($foreignFull) | Should -BeTrue
+    }
+
+    It "Embeds 3rdparty policy into distribution policies.json" {
+        $script:capturedPoliciesJson = ''
+        $policyObj = [ordered]@{ schemaVersion = 1; managed = $true; keyId = 'deadbeefcafebabe' }
+
+        Mock New-OpenPathFirefoxThirdPartyPolicyObject { $policyObj } -ModuleName Browser.FirefoxPolicy
+        Mock Set-OpenPathFirefoxMachineExtensionPolicy { [PSCustomObject]@{ Applied = $true; Changed = $false } } -ModuleName Browser.FirefoxPolicy
+        Mock Sync-OpenPathFirefoxHardeningPolicy { $false } -ModuleName Browser.FirefoxPolicy
+        Mock Get-OpenPathFirefoxManagedExtensionPolicy {
+            [PSCustomObject]@{ ExtensionId = $script:tpExtId; InstallUrl = 'https://example.invalid/ext.xpi' }
+        } -ModuleName Browser.FirefoxPolicy
+        Mock Test-Path {
+            param([string]$Path)
+            return ($Path -like '*firefox.exe')
+        } -ModuleName Browser.FirefoxPolicy
+        Mock New-Item { [PSCustomObject]@{ FullName = 'mock-dist' } } -ModuleName Browser.FirefoxPolicy
+        Mock Write-OpenPathUtf8NoBomFile {
+            param([string]$Path, [string]$Value)
+            if ($Path -like '*policies.json') { $script:capturedPoliciesJson = $Value }
+        } -ModuleName Browser.FirefoxPolicy
+
+        Sync-OpenPathFirefoxManagedExtensionPolicy -Config ([PSCustomObject]@{}) | Out-Null
+        $script:capturedPoliciesJson | Should -Not -BeNullOrEmpty
+        $policiesJson = $script:capturedPoliciesJson | ConvertFrom-Json
+        $policiesJson.policies.'3rdparty'.Extensions.($script:tpExtId).keyId | Should -Be 'deadbeefcafebabe'
     }
 }

@@ -40,7 +40,7 @@ function ConvertTo-OpenPathRedactedObject {
         return $InputObject
     }
 
-    $secretNames = @('requestToken', 'machineToken', 'enrollmentToken', 'healthApiSecret')
+    $secretNames = @('requestToken', 'machineToken', 'enrollmentToken', 'healthApiSecret', 'privateD_B64Url')
 
     if ($InputObject -is [System.Collections.IDictionary]) {
         $redacted = [ordered]@{}

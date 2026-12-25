@@ -177,6 +177,7 @@ pub fn is_chatty_action(action: &str) -> bool {
         "check-local-runtime-dependency"
             | "get-policy-version"
             | "get-local-content-policy"
+            | "get-signed-policy"
             | "get-blocked-paths"
             | "get-blocked-subdomains"
             | "get-allowed-paths"

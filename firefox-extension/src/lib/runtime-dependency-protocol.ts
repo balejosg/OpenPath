@@ -12,6 +12,7 @@ export const RUNTIME_DEPENDENCY_ACTIONS = {
   checkLocal: 'check-local-runtime-dependency',
   reportExtensionDiagnostics: 'report-extension-diagnostics',
   recordBrowserActivity: 'record-browser-activity',
+  getSignedPolicy: 'get-signed-policy',
 } as const;
 
 /** Phase 2E E1: diagnostics batching limits (also enforced by the hosts). */
@@ -66,6 +67,7 @@ export const NATIVE_HOST_CAPABILITIES = {
   autoReload: 'runtime-dependency-auto-reload',
   extensionDiagnostics: 'extension-diagnostics',
   browserActivity: 'browser-activity',
+  signedPolicy: 'signed-policy',
 } as const;
 
 export type NativeHostCapability =
