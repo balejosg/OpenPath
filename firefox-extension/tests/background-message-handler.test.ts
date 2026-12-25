@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe, mock, test } from 'node:test';
 
 import {
   buildSubmitBlockedDomainInput,
   createBackgroundMessageHandler,
+  VERIFY_NAVIGATION_POLICY_WAIT_MS,
 } from '../src/lib/background-message-handler.js';
 import { SUBMIT_BLOCKED_DOMAIN_REQUEST_ACTION } from '../src/lib/blocked-screen-contract.js';
 
@@ -96,6 +97,7 @@ function createHandlerFixture(
     recordOpenPathDependencyObservationEvent: () => undefined,
     getSystemHostname: () => Promise.resolve({ success: true, hostname: 'lab-pc-01' }),
     isNativeHostAvailable: () => Promise.resolve(true),
+    getNavigationPolicy: () => Promise.resolve(null),
     retryLocalUpdate: () => Promise.resolve({ success: true }),
     submitBlockedDomainRequest: (input) =>
       Promise.resolve({
@@ -805,5 +807,90 @@ await describe('background message handler', async () => {
     const response = await handler({ action: 'notSupported', tabId: 1 }, {});
 
     assert.deepEqual(response, { error: 'Unknown action' });
+  });
+
+  for (const action of ['verifyDomains', 'checkWithNative']) {
+    await test(`${action} says which hosts only work inside other pages`, async () => {
+      const queries: string[][] = [];
+      const handler = createHandlerFixture({
+        getNavigationPolicy: (hosts) => {
+          queries.push(hosts);
+          return Promise.resolve(
+            new Map(hosts.map((host) => [host, { embeddedOnly: host.startsWith('dep-') }]))
+          );
+        },
+      });
+      const domains = ['dep-7a1.example', 'open-7a1.example'];
+
+      assert.deepEqual(await handler({ action, domains }, {}), {
+        success: true,
+        results: [
+          { domain: 'dep-7a1.example', inWhitelist: true, embeddedOnly: true },
+          { domain: 'open-7a1.example', inWhitelist: true, embeddedOnly: false },
+        ],
+      });
+      assert.deepEqual(queries, [domains]);
+    });
+  }
+
+  for (const [name, getNavigationPolicy] of [
+    ['is not available', (): Promise<null> => Promise.resolve(null)],
+    ['fails', (): Promise<never> => Promise.reject(new Error('host said no'))],
+  ] as const) {
+    await test(`verify keeps the check answer when the navigation policy ${name}`, async () => {
+      const handler = createHandlerFixture({ getNavigationPolicy });
+
+      assert.deepEqual(
+        await handler({ action: 'verifyDomains', domains: ['dep-8b2.example'] }, {}),
+        { success: true, results: [{ domain: 'dep-8b2.example', inWhitelist: true }] }
+      );
+    });
+  }
+
+  await test('verify does not wait for a slow navigation policy', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const handler = createHandlerFixture({
+        getNavigationPolicy: () => new Promise(() => undefined),
+      });
+      let response: unknown;
+      void handler({ action: 'checkWithNative', domains: ['dep-9c3.example'] }, {}).then(
+        (value) => {
+          response = value;
+        }
+      );
+      const settle = (): Promise<void> =>
+        new Promise((resolve): void => {
+          setImmediate(resolve);
+        });
+
+      await settle();
+      mock.timers.tick(VERIFY_NAVIGATION_POLICY_WAIT_MS - 1);
+      await settle();
+      assert.equal(response, undefined);
+      mock.timers.tick(1);
+      await settle();
+
+      assert.deepEqual(response, {
+        success: true,
+        results: [{ domain: 'dep-9c3.example', inWhitelist: true }],
+      });
+      assert.equal(VERIFY_NAVIGATION_POLICY_WAIT_MS, 1_500);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  await test('a failed check is answered without waiting for the navigation policy', async () => {
+    const handler = createHandlerFixture({
+      getNavigationPolicy: () => new Promise(() => undefined),
+      verifyDomains: () => Promise.resolve({ success: false, results: [], error: 'no host' }),
+    });
+
+    assert.deepEqual(await handler({ action: 'verifyDomains', domains: ['dep-0d4.example'] }, {}), {
+      success: false,
+      results: [],
+      error: 'no host',
+    });
   });
 });

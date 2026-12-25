@@ -11,6 +11,7 @@ Import-Module "$modulePath\lib\Common.psm1" -ErrorAction SilentlyContinue
 . (Join-Path $PSScriptRoot 'internal\AcrylicConfigWriter.ps1')
 . (Join-Path $PSScriptRoot 'internal\CaptivePortal.AcrylicPolicyTransaction.ps1')
 . (Join-Path $PSScriptRoot 'internal\CaptivePortal.StateFiles.ps1')
+. (Join-Path $PSScriptRoot 'internal\AgentPublicState.ps1')
 $runtimeDependencyOverlayPath = Join-Path $PSScriptRoot 'internal\RuntimeDependency.Overlay.ps1'
 if (Test-Path $runtimeDependencyOverlayPath -ErrorAction SilentlyContinue) {
     . $runtimeDependencyOverlayPath
@@ -352,6 +353,7 @@ function Set-OpenPathCaptivePortalMarker {
 
         # openpathd takes its policy from this file: a torn write must not be possible.
         Write-OpenPathAtomicTextFile -Path $script:CaptivePortalStatePath -Content $payload
+        Set-OpenPathCaptivePortalPublicState -ExpiresAt $expiresUtc -OpenPathRoot $script:OpenPathRoot
         return $true
     }
     catch {
@@ -1684,11 +1686,13 @@ function Clear-OpenPathCaptivePortalMarker {
         Boolean
     #>
     if (-not (Test-Path -LiteralPath $script:CaptivePortalStatePath -ErrorAction SilentlyContinue)) {
+        Clear-OpenPathCaptivePortalPublicState -OpenPathRoot $script:OpenPathRoot
         return $true
     }
 
     try {
         Remove-Item -LiteralPath $script:CaptivePortalStatePath -Force -ErrorAction Stop
+        Clear-OpenPathCaptivePortalPublicState -OpenPathRoot $script:OpenPathRoot
         return $true
     }
     catch {

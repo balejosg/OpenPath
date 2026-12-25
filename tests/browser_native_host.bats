@@ -426,3 +426,100 @@ assert process.wait(timeout=5) == 0
 PYFIXTURE
     [ "$status" -eq 0 ]
 }
+
+@test "native host navigation policy follows the facts the Linux agent publishes" {
+    local tmp="$TEST_TMP_DIR/navigation-policy"
+    local etc="$tmp/etc" state="$tmp/state"
+    mkdir -p "$etc" "$state" "$tmp/home"
+    local suffix="$RANDOM$RANDOM"
+    local anchor="anchor-$suffix.example"
+    local dependency="dep-$suffix.example"
+    printf '## WHITELIST\n%s\n' "$anchor" > "$state/whitelist.txt"
+    printf '{"version":1,"generation":1,"appliedGeneration":1,"entries":[{"anchorHost":"%s","dependencyHost":"%s","requestTypes":["script"],"generation":1,"expiresAt":"2099-01-01T00:00:00Z"}]}\n' \
+        "$anchor" "$dependency" > "$state/runtime-dependency-overlay.json"
+
+    local binary
+    binary="$(openpath_native_host_binary)"
+
+    local client="$tmp/client.py"
+    cat > "$client" <<'PYFIXTURE'
+import json
+import struct
+import subprocess
+import sys
+
+binary, action, domain = sys.argv[1:4]
+body = json.dumps({"action": action, "domains": [domain]}).encode("utf-8")
+reply = subprocess.run(
+    [binary], input=struct.pack("<i", len(body)) + body, capture_output=True, timeout=10, check=True
+).stdout
+response = json.loads(reply[4 : 4 + struct.unpack("<i", reply[:4])[0]])
+assert response["success"] is True, response
+result = response["results"][0]
+if action == "get-navigation-policy":
+    print("%s %s" % (str(result["embedded_only"]).lower(), result["policy_version"]))
+else:
+    result.pop("policy_version")
+    print(json.dumps(response, sort_keys=True))
+PYFIXTURE
+
+    ask() {
+        env -u CAPTIVE_PORTAL_SPLIT_DNS_HOSTS -u OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS \
+            HOME="$tmp/home" OPENPATH_ETC_DIR="$etc" OPENPATH_DATA_DIR="$state" \
+            OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" \
+            OPENPATH_NATIVE_HOST_UPDATE_SCRIPT=/bin/true OPENPATH_AGENT_CONTROL_SOCKET="$tmp/agent.sock" \
+            OPENPATH_DISABLE_DNS_LOOKUP=1 OPENPATH_DISABLE_PORTAL_PROBE=1 \
+            python3 -I "$client" "$binary" "$1" "$dependency"
+    }
+
+    # The writers below are the agent's own code, pointed at the temporary layout.
+    agent() {
+        ETC_CONFIG_DIR="$etc" VAR_STATE_DIR="$state" bash -c '
+            source "$1/linux/lib/common.sh"
+            source "$1/linux/lib/captive-portal.sh"
+            log() { :; }
+            PROJECT_LIB="$1/linux/lib"
+            eval "$2"
+        ' _ "$PROJECT_DIR" "$1"
+    }
+
+    local verdict version check_before
+    read -r verdict version <<<"$(ask get-navigation-policy)"
+    [ "$verdict" = "true" ]
+    [ -n "$version" ]
+    check_before="$(ask check)"
+    [ -n "$check_before" ]
+
+    local current current_version
+    # Portal in progress, written by the real marker writer.
+    agent 'write_portal_mode_marker "$(date +%s)"'
+    read -r current current_version <<<"$(ask get-navigation-policy)"
+    [ "$current" = "false" ]
+    [ "$current_version" != "$version" ]
+    [ "$(ask check)" = "$check_before" ]
+
+    printf '1000\nexpires=1001\n' > "$state/captive-portal-active.state"
+    [ "$(ask get-navigation-policy)" = "true $version" ]
+    rm -f "$state/captive-portal-active.state"
+
+    # Declared portal domain, published by the real projection.
+    agent "CAPTIVE_PORTAL_SPLIT_DNS_HOSTS=$dependency publish_captive_portal_domains"
+    [ "$(ask get-navigation-policy)" = "false $version" ]
+    [ "$(ask check)" = "$check_before" ]
+    agent 'CAPTIVE_PORTAL_SPLIT_DNS_HOSTS= publish_captive_portal_domains'
+    [ "$(ask get-navigation-policy)" = "true $version" ]
+
+    # Fail-open, then recovery by reactivating the firewall.
+    printf '{\n    "status": "FAIL_OPEN"\n}\n' > "$state/health-status"
+    [ "$(ask get-navigation-policy)" = "false $version" ]
+    [ "$(ask check)" = "$check_before" ]
+    agent 'source "$PROJECT_LIB/firewall.sh"; clear_fail_open_health_status'
+    [ "$(ask get-navigation-policy)" = "true $version" ]
+
+    # Operator kill switch.
+    echo "disabled" > "$etc/embedded-only-navigation-guard.conf"
+    read -r current current_version <<<"$(ask get-navigation-policy)"
+    [ "$current" = "false" ]
+    [ "$current_version" != "$version" ]
+    [ "$(ask check)" = "$check_before" ]
+}

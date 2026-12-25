@@ -65,12 +65,14 @@ login) and lets the host answer many messages from one process.
   - `runtime-dependency-enqueue`
   - `runtime-dependency-check-batch`
   - `message-id-echo`
+  - `navigation-policy` (announced whatever the retirement switches say; see
+    _Navigation policy_)
   - `runtime-dependency-auto-reload`
 - Actions served over the port: `ping`,
   `allow-local-runtime-dependency(-batch)` with `mode: "enqueue"`,
   `check-local-runtime-dependency` (batch) and the cheap periodic reads
   (`get-policy-version`, `get-blocked-paths`, `get-blocked-subdomains`,
-  `get-allowed-paths`). Everything else (`check`, `update-whitelist`,
+  `get-allowed-paths`, `get-navigation-policy`). Everything else (`check`, `update-whitelist`,
   captive-portal recovery, `get-config`, `get-machine-token`, ...) stays
   one-shot so a slow action never blocks the port.
 - Requests over the port are correlated by the echoed `id`; a request timeout
@@ -102,6 +104,7 @@ login) and lets the host answer many messages from one process.
 | `get-blocked-subdomains`               | Extension -> Host | Request: _(none)_ / Response: `{ success, action?: 'get-blocked-subdomains', subdomains?, count?, hash?, mtime?, source?, error? }`                                                                                                                                                                                                                                                                                                   | `firefox-extension/src/lib/native-messaging-client.ts::NativeBlockedSubdomainsResponse` (response interface)                                                                                                                              | `windows/lib/internal/NativeHost.Actions.Shared.ps1::Get-NativeHostBlockedSubdomainResponse` (invoked from `Invoke-NativeHostMessageAction` `'get-blocked-subdomains'` branch)                                                                                                                                                                             |
 | `check`                                | Extension -> Host | Request: `{ action: 'check', domains: string[], error?: string, source?: string }` / Response: `{ success, results: NativeCheckResult[] }` where each result adds `{ policy_decision: 'allowed' \| 'blocked' \| 'unknown', policy_reason, policy_version }` and preserves `{ domain, in_whitelist, policy_active, portal_recovery_eligible?, portal_recovery_signal?, resolves?, resolved_ip?, error? }`                              | `firefox-extension/src/lib/native-messaging-client.ts::NativeCheckResponse`, `NativeCheckResult`, `checkDomains()`                                                                                                                        | `windows/lib/internal/NativeHost.Actions.MessageDispatch.ps1::Invoke-NativeHostCheckAction`                                                                                                                                                                                                                                                                |
 | `get-policy-version`                   | Extension -> Host | Request: `{ action: 'get-policy-version' }` / Response: `{ success: true, action, version }` or `{ success: false, error }`. The opaque revision identifies the same local inputs used by `check`.                                                                                                                                                                                                                                    | `firefox-extension/src/lib/background-tab-reconciliation.ts::NativePolicyVersionResponse`                                                                                                                                                 | `windows/lib/internal/NativeHost.Actions.MessageDispatch.ps1::Invoke-NativeHostMessageAction` (`'get-policy-version'` branch)                                                                                                                                                                                                                              |
+| `get-navigation-policy`                | Extension -> Host | Request: `{ action: 'get-navigation-policy', domains: string[] }` / Response: `{ success: true, action, results: [{ domain, embedded_only: boolean, policy_version }] }`. See _Navigation policy_.                                                                                                                                                                                                                                    | `firefox-extension/src/lib/native-messaging-client.ts::getNavigationPolicy`, `NavigationPolicyVerdict`                                                                                                                                    | Windows: `windows/lib/internal/NativeHost.Actions.MessageDispatch.ps1::Invoke-NativeHostNavigationPolicyAction`; unified Rust: `rust/crates/openpath-native-host/src/host.rs::navigation_policy_action`                                                                                                                                                    |
 | `update-whitelist`                     | Extension -> Host | Request: `{ action: 'update-whitelist', domains?: string[] }` / Response: `{ success }`                                                                                                                                                                                                                                                                                                                                               | `firefox-extension/src/lib/native-messaging-client.ts::requestLocalWhitelistUpdate`                                                                                                                                                       | `windows/lib/internal/NativeHost.Actions.RuntimeDependency.ps1::Invoke-UpdateTask` (invoked from `Invoke-NativeHostMessageAction` `'update-whitelist'` branch)                                                                                                                                                                                             |
 | `allow-local-runtime-dependency`       | Extension -> Host | Request: `{ action: 'allow-local-runtime-dependency', anchorHost: string, dependencyHost: string, requestType: string, mode?: 'blocking'                                                                                                                                                                                                                                                                                              | 'enqueue', id?: string }`/ Response:`{ success, action: 'allow-local-runtime-dependency', anchorHost?, dependencyHost?, requestType?, skipped?, reason?, runtimeDependencyState?: 'ready' \| 'pending' \| 'denied' \| 'error', queued? }` | `firefox-extension/src/lib/runtime-dependency-protocol.ts::RUNTIME_DEPENDENCY_ACTIONS.allowLocal`; `firefox-extension/src/lib/native-messaging-client.ts::sendSingleLocalRuntimeDependency`                                                                                                                                                                | `windows/lib/internal/NativeHost.Actions.RuntimeDependency.ps1::Invoke-NativeHostLocalRuntimeDependencyAction` (invoked via `$script:OpenPathRuntimeDependencyActionAllowLocal`); constant defined in `windows/lib/internal/RuntimeDependency.Protocol.ps1`           |
 | `allow-local-runtime-dependency-batch` | Extension -> Host | Request: `{ action: 'allow-local-runtime-dependency-batch', entries: LocalRuntimeDependencyInput[], mode?: 'blocking'                                                                                                                                                                                                                                                                                                                 | 'enqueue', id?: string }`/ Response:`{ success, action: 'allow-local-runtime-dependency-batch', results?: NativeResponse[] }`                                                                                                             | `firefox-extension/src/lib/runtime-dependency-protocol.ts::RUNTIME_DEPENDENCY_ACTIONS.allowLocalBatch`; `firefox-extension/src/lib/native-messaging-client.ts::flushRuntimeDependencyBatch`                                                                                                                                                                | `windows/lib/internal/NativeHost.Actions.RuntimeDependency.ps1::Invoke-NativeHostLocalRuntimeDependencyBatchAction` (invoked via `$script:OpenPathRuntimeDependencyActionAllowLocalBatch`); constant defined in `windows/lib/internal/RuntimeDependency.Protocol.ps1` |
@@ -254,6 +257,73 @@ budget does not discard a response; a still-current navigation may use it until 
 logical hard limit. Neither timeout creates a blocked verdict.
 
 ---
+
+---
+
+## Navigation policy (`get-navigation-policy`)
+
+A light, read-only question per domain: is it available **only** because it was
+learned as a runtime dependency (`embedded_only: true`)? Such a domain may load
+inside another page but is not meant to be opened as a top-level page. `check`
+is unaffected: its fields, decisions and reasons do not change.
+
+```json
+{ "action": "get-navigation-policy", "domains": ["dep-k4t9.example"] }
+```
+
+```json
+{
+  "success": true,
+  "action": "get-navigation-policy",
+  "results": [
+    { "domain": "dep-k4t9.example", "embedded_only": true, "policy_version": "<version>" }
+  ]
+}
+```
+
+- `domains` is validated like `check`: invalid entries are dropped, at most 50.
+- An unreadable policy still answers `success: true`, with `embedded_only: false`
+  and `policy_version: ""`.
+- `embedded_only` is `true` only for an exact, applied, unexpired learned domain
+  that the `check` decision order would allow as `runtime-dependency-exact`.
+
+| Situation                                                              | `embedded_only` |
+| ---------------------------------------------------------------------- | --------------- |
+| Learned domain, policy active                                          | `true`          |
+| Learned in the overlay but not yet in the Windows state copy           | `true`          |
+| Learned domain that is, or is under, a declared portal domain          | `false`         |
+| Captive portal in progress according to the agent                      | `false`         |
+| Kill switch set, policy inactive, or policy unreadable                 | `false`         |
+| DNS failure mode `open` active                                         | `false`         |
+| Protected infrastructure, loopback or any literal IP                   | `false`         |
+| Host matching a blocked-subdomain rule                                 | `false`         |
+| Subdomain of a learned domain, expired entry, or entry not applied yet | `false`         |
+| Domain allowed by the whitelist, or not allowed at all                 | `false`         |
+
+Local inputs, all read on every call. The host resolves no DNS, probes nothing,
+triggers no portal recovery and writes nothing:
+
+| Input            | Windows layout                                                   | Linux layout                                                      |
+| ---------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Learned domains  | overlay; `runtimeDependencyDomains` in the state only without it | overlay                                                           |
+| Declared portals | `captivePortalDomains` (state and config)                        | config plus `/etc/openpath/captive-portal-domains.conf`           |
+| Portal running   | `data\captive-portal-public.json` (`active`, `expiresAt`)        | `/var/lib/openpath/captive-portal-active.state` (`expires=`)      |
+| Failure mode     | `data\dns-failure-mode-public.json` (`mode: "open"`)             | `/var/lib/openpath/health-status` (`status: "FAIL_OPEN"`)         |
+| Kill switch      | `embeddedOnlyNavigationGuardDisabled` in `native-state.json`     | `disabled` in `/etc/openpath/embedded-only-navigation-guard.conf` |
+
+The overlay counts when it parses as a JSON object. On Linux,
+`captive-portal-domains.conf` holds one host per line (`#` starts a comment) and
+feeds only this action. A portal marker without a valid `expires=` line counts as
+in progress.
+
+`policy_version` is the `get-policy-version` revision. On Linux it additionally
+changes while the kill switch is on or a portal is in progress (so it does for
+`check` too). On Windows it covers the whitelist and `native-state.json`, so it
+also changes with the kill switch.
+
+Mixed versions: an old agent does not announce `navigation-policy`, so the
+extension does not ask; an old extension never calls the action. The capability
+is announced whatever the kill switches say.
 
 ---
 

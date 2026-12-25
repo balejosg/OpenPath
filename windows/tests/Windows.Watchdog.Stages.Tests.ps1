@@ -1012,3 +1012,105 @@ Describe "Watchdog check stages" {
         }
     }
 }
+
+Describe "Watchdog cycle public state reconcile" {
+    BeforeAll {
+        . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1")
+        if (-not (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue)) {
+            function global:Write-OpenPathLog { param($Message, $Level) }
+        }
+    }
+
+    BeforeEach {
+        foreach ($name in @('OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH', 'OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        }
+        $script:cycleRoot = Join-Path $TestDrive ('cycle-' + [Guid]::NewGuid().ToString('N'))
+        $script:cycleData = Join-Path $script:cycleRoot 'data'
+        New-Item -ItemType Directory -Path $script:cycleData -Force | Out-Null
+        $script:portalPublic = Join-Path $script:cycleData 'captive-portal-public.json'
+        $script:modePublic = Join-Path $script:cycleData 'dns-failure-mode-public.json'
+
+        foreach ($name in @(
+                'TaskHealth', 'PolicyState', 'InstallState', 'EgressFloorInvariant', 'AcrylicService', 'DnsResolution',
+                'DnsProxy', 'Sinkhole', 'Firewall', 'LocalDns', 'BridgeFilter', 'VmInternet', 'SplitDns', 'EgressFloor',
+                'ResidentTask', 'Integrity', 'AppControl', 'AppGrace', 'NativeHost', 'SmartAppControl')) {
+            Mock "Invoke-OpenPathWatchdog${name}Stage" {
+                [pscustomobject]@{
+                    Issues = @()
+                    ReasonCodes = @()
+                    RecoveryEligibleIssues = @()
+                    Facts = @{
+                        PolicyState = [pscustomobject]@{ FailOpenActive = $false }
+                        ShouldRunProtectedModeChecks = $false
+                        ShouldRunDnsProxyChecks = $false
+                        DnsResolutionHealthy = $true
+                        RepairContext = [pscustomobject]@{}
+                    }
+                }
+            }
+        }
+        Mock Invoke-OpenPathCaptivePortalPassthroughEmergencyChecks { [pscustomobject]@{ Issues = @('cycle marker') } }
+        Mock Invoke-OpenPathWatchdogFirefoxPolicySync { }
+        Mock Set-OpenPathCapabilityStorageAcl { }
+        Mock Test-OpenPathCapabilityStorageAcl { $true }
+        Mock Write-OpenPathLog { }
+
+        $script:runCycle = {
+            Invoke-OpenPathWatchdogChecks `
+                -Config $null `
+                -PortalModeActive $false `
+                -OpenPathRoot $script:cycleRoot `
+                -StaleFailsafeStatePath (Join-Path $script:cycleData 'stale-failsafe-state.json')
+        }
+    }
+
+    It "removes a projection that no longer has its original" {
+        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:portalPublic, '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
+
+        $null = & $script:runCycle
+
+        Test-Path -LiteralPath $script:modePublic | Should -BeFalse
+        Test-Path -LiteralPath $script:portalPublic | Should -BeFalse
+    }
+
+    It "writes nothing when the projections are up to date" {
+        [IO.File]::WriteAllText((Join-Path $script:cycleData 'dns-failure-mode.json'), '{"mode":"open"}')
+        [IO.File]::WriteAllText((Join-Path $script:cycleData 'captive-portal-active.json'), '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
+        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:portalPublic, '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
+        $stamp = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        foreach ($path in @($script:modePublic, $script:portalPublic)) { [IO.File]::SetLastWriteTimeUtc($path, $stamp) }
+
+        $null = & $script:runCycle
+
+        foreach ($path in @($script:modePublic, $script:portalPublic)) {
+            [IO.File]::GetLastWriteTimeUtc($path) | Should -Be $stamp
+        }
+        Should -Invoke Set-OpenPathCapabilityStorageAcl -Times 0 -Exactly
+    }
+
+    It "restores a missing student read ACE without rewriting the projection" {
+        [IO.File]::WriteAllText((Join-Path $script:cycleData 'dns-failure-mode.json'), '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        $stamp = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($script:modePublic, $stamp)
+        Mock Test-OpenPathCapabilityStorageAcl { $false }
+
+        $null = & $script:runCycle
+
+        [IO.File]::GetLastWriteTimeUtc($script:modePublic) | Should -Be $stamp
+        Should -Invoke Set-OpenPathCapabilityStorageAcl -Times 1 -Exactly -ParameterFilter { $Profile -eq 'StudentStateRead' }
+    }
+
+    It "logs a reconcile failure and still returns the cycle result" {
+        Mock Sync-OpenPathPublicStateProjections { throw 'disk gone' }
+
+        $result = & $script:runCycle
+
+        $result.Issues | Should -Contain 'cycle marker'
+        Should -Invoke Sync-OpenPathPublicStateProjections -Times 1 -Exactly -ParameterFilter { $OpenPathRoot -eq $script:cycleRoot }
+        Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*public state*disk gone*' }
+    }
+}

@@ -563,3 +563,26 @@ void test('captive portal recovery uses explicit reconcile operations for Firefo
     ]
   );
 });
+
+void test('retries the page, not its source, after recovering a view-source navigation', async () => {
+  const retries: string[] = [];
+  const controller = createCaptivePortalRecoveryController({
+    getPortalState: () => Promise.resolve('locked_portal'),
+    recoverCaptivePortalNavigation: () => Promise.resolve({ success: true }),
+    retryNavigation: (_tabId, url) => {
+      retries.push(url);
+      return Promise.resolve();
+    },
+    sleep: () => Promise.resolve(),
+  });
+
+  await controller.recoverNavigation({
+    tabId: 3,
+    hostname: 'dep-8c1c.example',
+    url: 'view-source:http://dep-8c1c.example/page',
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.disposeTab(3);
+
+  assert.deepEqual(retries, ['http://dep-8c1c.example/page']);
+});

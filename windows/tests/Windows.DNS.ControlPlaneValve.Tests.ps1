@@ -325,6 +325,52 @@ Describe "DNS control-plane valve" {
             (Test-Path $script:hostsPath) | Should -BeFalse
         }
 
+        It "Publishes the open mode to students and withdraws it when the valve records protected mode" {
+            Mock Restore-OriginalDNS { } -ModuleName DNS
+            Mock Set-OpenPathCapabilityStorageAcl { } -ModuleName DNS
+            $publicPath = Join-Path $script:valveRoot 'data\dns-failure-mode-public.json'
+            [PSCustomObject]@{
+                capturedAt = [DateTimeOffset]::UtcNow.ToString('o')
+                hosts = [ordered]@{ 'api.openpath.example.invalid' = @('203.0.113.10') }
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cachePath -Encoding UTF8
+
+            Enable-OpenPathDnsFailureOpenMode -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot | Out-Null
+
+            (Get-Content -LiteralPath $publicPath -Raw).Trim() | Should -BeExactly '{"mode":"open"}'
+            Should -Invoke Set-OpenPathCapabilityStorageAcl -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
+                $Path -eq $publicPath -and $Profile -eq 'StudentStateRead'
+            }
+
+            Enable-OpenPathControlPlaneValve -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot -HostsPath $script:hostsPath | Out-Null
+
+            (Read-OpenPathDnsFailureModeState -OpenPathRoot $script:valveRoot).mode | Should -Be 'protected'
+            Test-Path -LiteralPath $publicPath | Should -BeFalse
+        }
+
+        It "Withdraws the public open mode when the failure mode state is removed" {
+            Mock Set-OpenPathCapabilityStorageAcl { } -ModuleName DNS
+            $publicPath = Join-Path $script:valveRoot 'data\dns-failure-mode-public.json'
+            '{"mode":"open"}' | Set-Content -LiteralPath $publicPath -Encoding UTF8
+            '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:valveRoot 'data\dns-failure-mode.json') -Encoding UTF8
+
+            (Disable-OpenPathControlPlaneValve -OpenPathRoot $script:valveRoot -HostsPath $script:hostsPath).Success | Should -BeTrue
+
+            Test-Path -LiteralPath $publicPath | Should -BeFalse
+        }
+
+        It "Keeps recording open mode when the public projection cannot be protected" {
+            Mock Restore-OriginalDNS { } -ModuleName DNS
+            Mock Set-OpenPathCapabilityStorageAcl { throw 'acl denied' } -ModuleName DNS
+
+            $result = Enable-OpenPathDnsFailureOpenMode -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot
+
+            $result.Activated | Should -BeTrue
+            (Read-OpenPathDnsFailureModeState -OpenPathRoot $script:valveRoot).mode | Should -Be 'open'
+            Should -Invoke Write-OpenPathLog -ModuleName DNS -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -match 'public state'
+            }
+        }
+
         It "Restores protected mode on exit unless whitelist fail-open suppresses it" {
             Mock Restore-OriginalDNS { } -ModuleName DNS
             Mock Restore-OpenPathProtectedMode { $true } -ModuleName Common

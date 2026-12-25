@@ -111,6 +111,11 @@ function ConvertTo-OpenPathNormalizedConfig {
     }
     Set-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -Value ([bool]$mdmChannelEnabled)
 
+    # Kill switch of the embedded-only navigation guard; a missing key keeps the rule active.
+    $navigationGuardValue = Get-OpenPathConfigValue -Config $normalized -Name 'embeddedOnlyNavigationGuardDisabled' -DefaultValue $false
+    $navigationGuardDisabled = ([string]$navigationGuardValue).Trim().ToLowerInvariant() -in @('1', 'true', 'yes', 'on', 'disabled')
+    Set-OpenPathConfigValue -Config $normalized -Name 'embeddedOnlyNavigationGuardDisabled' -Value ([bool]$navigationGuardDisabled)
+
     return $normalized
 }
 

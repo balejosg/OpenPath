@@ -1080,3 +1080,134 @@ EOF
     [[ "$output" == *"MOCK_ACTIVATE"* ]]
     [[ "$output" != *"MOCK_DEACTIVATE"* ]]
 }
+
+# ============== facts published for the native host ==============
+
+_source_portal_facts_libs() {
+    export ETC_CONFIG_DIR="$TEST_TMP_DIR/etc"
+    export VAR_STATE_DIR="$TEST_TMP_DIR/state"
+    mkdir -p "$ETC_CONFIG_DIR" "$VAR_STATE_DIR"
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/captive-portal.sh"
+    log() { echo "$1"; }
+}
+
+@test "publish_captive_portal_domains writes one normalized host per line with mode 0644" {
+    export OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS=" Login-A.example. ,, login-b.example"
+    _source_portal_facts_libs
+    umask 077
+
+    publish_captive_portal_domains
+
+    local target="$ETC_CONFIG_DIR/captive-portal-domains.conf"
+    [ "$(cat "$target")" = $'login-a.example\nlogin-b.example' ]
+    [ "$(stat -c %a "$target")" = "644" ]
+    [ "$(find "$ETC_CONFIG_DIR" -type f | wc -l)" -eq 1 ]
+}
+
+@test "publish_captive_portal_domains replaces the file only when its content changes" {
+    export OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS="login-a.example"
+    _source_portal_facts_libs
+    local target="$ETC_CONFIG_DIR/captive-portal-domains.conf"
+
+    publish_captive_portal_domains
+    touch -d '2000-01-01 00:00:00' "$target"
+    local first_inode
+    first_inode=$(stat -c %i "$target")
+
+    publish_captive_portal_domains
+    [ "$(stat -c %i "$target")" = "$first_inode" ]
+    [ "$(stat -c %Y "$target")" -lt 1000000000 ]
+
+    CAPTIVE_PORTAL_SPLIT_DNS_HOSTS="login-c.example"
+    publish_captive_portal_domains
+    [ "$(cat "$target")" = "login-c.example" ]
+    [ "$(stat -c %i "$target")" != "$first_inode" ]
+}
+
+@test "publish_captive_portal_domains removes the file when nothing is declared" {
+    export OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS=""
+    export OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF="$TEST_TMP_DIR/custom-domains.conf"
+    _source_portal_facts_libs
+    echo "old-portal.example" > "$OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF"
+
+    publish_captive_portal_domains
+
+    [ ! -e "$OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF" ]
+}
+
+@test "publish_captive_portal_domains logs a failed write" {
+    export OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS="login-a.example"
+    export OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF="$TEST_TMP_DIR/not-a-directory/domains.conf"
+    _source_portal_facts_libs
+    touch "$TEST_TMP_DIR/not-a-directory"
+
+    run publish_captive_portal_domains
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"captive portal domains"* ]]
+}
+
+@test "write_portal_mode_marker leaves a marker only root can write and everyone can read" {
+    _source_portal_facts_libs
+    local mask
+    for mask in 077 000; do
+        rm -f "$CAPTIVE_PORTAL_STATE_FILE"
+        umask "$mask"
+        write_portal_mode_marker "$(date +%s)"
+        [ "$(stat -c %a "$CAPTIVE_PORTAL_STATE_FILE")" = "644" ]
+    done
+}
+
+@test "init_directories keeps the state directory traversable and not writable by others" {
+    _source_portal_facts_libs
+    export LOG_FILE="$TEST_TMP_DIR/log/openpath.log"
+    umask 077
+    rmdir "$VAR_STATE_DIR"
+
+    init_directories
+
+    [ "$(stat -c %a "$VAR_STATE_DIR")" = "755" ]
+}
+
+@test "captive portal detector publishes the declared domains at start and survives a failure" {
+    local helper="$TEST_TMP_DIR/run-detector-main.sh"
+    awk '/^main\(\) \{/,/^}/' "$PROJECT_DIR/linux/scripts/runtime/captive-portal-detector.sh" > "$helper"
+
+    run bash -c '
+        set -eo pipefail
+        source "$1"
+        log() { echo "$1"; }
+        publish_captive_portal_domains() { echo "published"; return 1; }
+        is_portal_mode_active() { return 1; }
+        get_captive_portal_state() { echo "loop-reached" >&2; kill -TERM $$; }
+        main
+    ' _ "$helper"
+
+    [[ "$output" == *"published"* ]]
+    [[ "$output" == *"loop-reached"* ]]
+}
+
+@test "uninstall removes the navigation guard files and keeps other configuration" {
+    local etc="$TEST_TMP_DIR/etc-uninstall"
+    mkdir -p "$etc"
+    touch "$etc/captive-portal-domains.conf" "$etc/embedded-only-navigation-guard.conf" "$etc/overrides.conf"
+    local helper="$TEST_TMP_DIR/uninstall-helper.sh"
+    awk '/^openpath_remove_navigation_guard_files\(\) \{/,/^}/' "$PROJECT_DIR/linux/uninstall.sh" > "$helper"
+    source "$helper"
+
+    openpath_remove_navigation_guard_files "$etc"
+
+    [ ! -e "$etc/captive-portal-domains.conf" ]
+    [ ! -e "$etc/embedded-only-navigation-guard.conf" ]
+    [ -e "$etc/overrides.conf" ]
+    grep -qx 'openpath_remove_navigation_guard_files /etc/openpath' "$PROJECT_DIR/linux/uninstall.sh"
+}
+
+@test "self-update preserves the operator's navigation guard kill switch" {
+    local helper="$TEST_TMP_DIR/preserve-list.sh"
+    awk '/^PRESERVE_FILES=\(/,/^\)/' "$PROJECT_DIR/linux/scripts/runtime/openpath-self-update.sh" > "$helper"
+    source "$helper"
+
+    printf '%s\n' "${PRESERVE_FILES[@]}" | grep -qx '/etc/openpath/embedded-only-navigation-guard.conf'
+}

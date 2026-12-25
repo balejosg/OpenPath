@@ -72,6 +72,9 @@
     "message": "Host nativo v$VERSION$",
     "placeholders": { "version": { "content": "$1" } }
   },
+  "popupEmbeddedOnly": {
+    "message": "SOLO DENTRO DE OTRAS PÁGINAS"
+  },
   "popupNativeHostConnectError": { "message": "No se pudo conectar con el host nativo" },
   "popupLocalUpdateRetrying": { "message": "Reintentando la actualización local" },
   "popupLocalUpdateCompleted": { "message": "Actualización local completada" },
@@ -88,6 +91,9 @@
   },
   "blockedLoopbackMessage": {
     "message": "Las páginas de este equipo (localhost) no están permitidas en esta clase"
+  },
+  "blockedEmbeddedOnlyMessage": {
+    "message": "Este sitio solo se usa dentro de otras páginas, así que no se puede abrir directamente. Si lo necesitas, puedes pedir que lo revisen. La solicitud quedará pendiente hasta que la aprueben."
   },
   "blockedLocalContentMessage": {
     "message": "No se pueden abrir archivos de este equipo en esta clase"

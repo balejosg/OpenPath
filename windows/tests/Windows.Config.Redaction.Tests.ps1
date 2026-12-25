@@ -179,6 +179,27 @@ Describe "OpenPath Config Model" {
         $config.PSObject.Properties["whitelistUrl"] | Should -Not -BeNullOrEmpty
     }
 
+    It "Normalizes the embedded-only navigation guard kill switch to a boolean (<Case>)" -TestCases @(
+        @{ Case = 'missing'; Value = $null; Expected = $false }
+        @{ Case = 'true'; Value = $true; Expected = $true }
+        @{ Case = 'false'; Value = $false; Expected = $false }
+        @{ Case = 'text true'; Value = ' TRUE '; Expected = $true }
+        @{ Case = 'text disabled'; Value = 'disabled'; Expected = $true }
+        @{ Case = 'text false'; Value = 'false'; Expected = $false }
+        @{ Case = 'number one'; Value = 1; Expected = $true }
+    ) {
+        param($Case, $Value, $Expected)
+        $inputConfig = [PSCustomObject]@{}
+        if ($null -ne $Value) {
+            $inputConfig | Add-Member -NotePropertyName 'embeddedOnlyNavigationGuardDisabled' -NotePropertyValue $Value
+        }
+
+        $config = ConvertTo-OpenPathNormalizedConfig -Config $inputConfig
+
+        $config.embeddedOnlyNavigationGuardDisabled | Should -BeOfType [bool]
+        $config.embeddedOnlyNavigationGuardDisabled | Should -Be $Expected
+    }
+
     It "Accepts existing classroomId request setup configs as valid" {
         $config = ConvertTo-OpenPathNormalizedConfig -Config ([PSCustomObject]@{
                 apiUrl = "https://school.example"

@@ -21,7 +21,8 @@ export type ExtensionDiagnosticKind =
   | 'navigation'
   | 'hold'
   | 'hold-outcome'
-  | 'reload-decision';
+  | 'reload-decision'
+  | 'navigation-guard';
 
 export interface ExtensionDiagnosticEventInput {
   /** Epoch milliseconds at recording time (defaults to Date.now()). */

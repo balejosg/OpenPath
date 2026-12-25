@@ -11,6 +11,7 @@ import {
   LOCAL_RUNTIME_DEPENDENCY_QUEUE_SOURCE,
   LOCAL_RUNTIME_DEPENDENCY_QUEUE_VERSION,
   LOCAL_RUNTIME_DEPENDENCY_QUEUED_DEDUPE_TTL_MS,
+  NATIVE_HOST_CAPABILITIES,
   RUNTIME_DEPENDENCY_ACTIONS,
   createRuntimeDependencyCacheKey,
   createRuntimeDependencyPendingKey,
@@ -28,7 +29,9 @@ void test('runtime dependency protocol exports stable native-host constants', ()
     reportExtensionDiagnostics: 'report-extension-diagnostics',
     recordBrowserActivity: 'record-browser-activity',
     getSignedPolicy: 'get-signed-policy',
+    getNavigationPolicy: 'get-navigation-policy',
   });
+  assert.equal(NATIVE_HOST_CAPABILITIES.navigationPolicy, 'navigation-policy');
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);
   assert.equal(LOCAL_RUNTIME_DEPENDENCY_CACHE_TTL_MS, 60 * 1000);

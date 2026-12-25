@@ -10,6 +10,8 @@ export interface NavigationState {
   dispose: (tabId: number) => void;
   get: (tabId: number) => NavigationIdentity | null;
   isCurrent: (identity: NavigationIdentity) => boolean;
+  /** A preflight or error path holds or showed the redirect of another URL. */
+  isRedirectingElsewhere: (tabId: number, url: string) => boolean;
   markShown: (identity: NavigationIdentity) => boolean;
   match: (tabId: number, url: string) => NavigationIdentity | null;
   releaseRedirect: (identity: NavigationIdentity) => void;
@@ -50,6 +52,15 @@ export function createNavigationState(): NavigationState {
     },
     isCurrent(identity: NavigationIdentity): boolean {
       return current(identity) !== null;
+    },
+    isRedirectingElsewhere(tabId: number, url: string): boolean {
+      const entry = entries.get(tabId);
+      return (
+        entry !== undefined &&
+        entry.url !== url &&
+        entry.source !== 'reconciliation' &&
+        entry.redirect !== 'idle'
+      );
     },
     markShown(identity: NavigationIdentity): boolean {
       const entry = current(identity);

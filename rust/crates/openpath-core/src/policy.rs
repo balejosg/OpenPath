@@ -4,6 +4,7 @@ use crate::domains;
 use crate::whitelist::{has_local_content_rule, has_loopback_rule, WhitelistSections};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::net::IpAddr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecisionKind {
@@ -252,6 +253,43 @@ pub fn decide(snapshot: &PolicySnapshot, domain: &str) -> PolicyDecision {
     PreparedPolicy::new(snapshot).decide(domain)
 }
 
+/// Facts, gathered by the host, that suspend the embedded-only navigation guard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuardSuspension {
+    pub kill_switch: bool,
+    pub portal_in_progress: bool,
+    pub failure_mode_open: bool,
+}
+
+/// For each domain, whether it is reachable ONLY because it was learned as a
+/// runtime dependency. `learned` replaces the snapshot's dependency list, and
+/// the verdict follows the `check` decision order, so any rule that decides
+/// first wins. Literal IPs and declared portal domains are never embedded-only,
+/// although that order would reach a learned entry before the portal rule.
+pub fn embedded_only(
+    snapshot: &PolicySnapshot,
+    windows_layout: bool,
+    learned: Vec<String>,
+    declared_portal_domains: &[String],
+    suspension: GuardSuspension,
+    domains: &[String],
+) -> Vec<bool> {
+    let suspended =
+        suspension.kill_switch || suspension.portal_in_progress || suspension.failure_mode_open;
+    let mut snapshot = snapshot.clone();
+    snapshot.runtime_dependencies = learned;
+    let prepared = PreparedPolicy::new_for_platform(&snapshot, windows_layout);
+    domains
+        .iter()
+        .map(|domain| {
+            !suspended
+                && domain.parse::<IpAddr>().is_err()
+                && !domains::host_matches_any(domain, declared_portal_domains)
+                && prepared.decide(domain).reason == "runtime-dependency-exact"
+        })
+        .collect()
+}
+
 /// Local-content verdict derived from the same snapshot as `check`.
 /// Returns `(policy_decision, policy_reason)`.
 pub fn local_content_verdict(snapshot: &PolicySnapshot) -> (&'static str, &'static str) {
@@ -343,5 +381,109 @@ mod tests {
             local_content_verdict(&policy),
             ("allowed", "policy-inactive")
         );
+    }
+
+    const GUARD_POLICY: &str =
+        "## WHITELIST\nexample.com\nlocalhost\n## BLOCKED-SUBDOMAINS\nbad.dep-host.test\n";
+
+    fn guard(
+        policy: &PolicySnapshot,
+        learned: &[&str],
+        portal: &[&str],
+        suspension: GuardSuspension,
+        domain: &str,
+    ) -> bool {
+        let owned = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let verdicts = [true, false].map(|windows_layout| {
+            embedded_only(
+                policy,
+                windows_layout,
+                owned(learned),
+                &owned(portal),
+                suspension,
+                &owned(&[domain]),
+            )
+        });
+        assert_eq!(verdicts[0], verdicts[1], "layouts disagree for {domain}");
+        verdicts[0] == [true]
+    }
+
+    #[test]
+    fn embedded_only_is_true_for_an_exact_learned_domain_only() {
+        let policy = snapshot(GUARD_POLICY);
+        let none = GuardSuspension::default();
+        let learned = ["dep-host.test"];
+        assert!(guard(&policy, &learned, &[], none, "dep-host.test"));
+        assert!(!guard(&policy, &learned, &[], none, "sub.dep-host.test"));
+        assert!(!guard(&policy, &learned, &[], none, "example.com"));
+        assert!(!guard(&policy, &learned, &[], none, "other.test"));
+        // The snapshot's own list is replaced, not merged.
+        assert!(!guard(&policy, &learned, &[], none, "exact.example"));
+    }
+
+    #[test]
+    fn embedded_only_is_false_whenever_another_rule_decides_first() {
+        let policy = snapshot(GUARD_POLICY);
+        let none = GuardSuspension::default();
+        for domain in [
+            "github.com",
+            "localhost",
+            "app.localhost",
+            "127.0.0.1",
+            "127.9.8.7",
+            "::1",
+            "10.20.30.40",
+            "192.0.2.7",
+            "bad.dep-host.test",
+            "cdn.example.com",
+        ] {
+            assert!(!guard(&policy, &[domain], &[], none, domain), "{domain}");
+        }
+        let portal = ["portal.test"];
+        for domain in ["portal.test", "login.portal.test"] {
+            assert!(
+                !guard(&policy, &[domain], &portal, none, domain),
+                "{domain}"
+            );
+        }
+        assert!(guard(
+            &policy,
+            &["notportal.test"],
+            &portal,
+            none,
+            "notportal.test"
+        ));
+    }
+
+    #[test]
+    fn embedded_only_is_false_while_the_guard_is_suspended_or_the_policy_is_not_enforcing() {
+        let policy = snapshot(GUARD_POLICY);
+        let learned = ["dep-host.test"];
+        let none = GuardSuspension::default();
+        for suspension in [
+            GuardSuspension {
+                kill_switch: true,
+                ..none
+            },
+            GuardSuspension {
+                portal_in_progress: true,
+                ..none
+            },
+            GuardSuspension {
+                failure_mode_open: true,
+                ..none
+            },
+        ] {
+            assert!(!guard(&policy, &learned, &[], suspension, "dep-host.test"));
+        }
+        let mut inactive = policy.clone();
+        inactive.active = false;
+        assert!(!guard(&inactive, &learned, &[], none, "dep-host.test"));
+        let disabled = snapshot("# DESACTIVADO\n## WHITELIST\n");
+        assert!(!guard(&disabled, &learned, &[], none, "dep-host.test"));
+        let mut unreadable = policy.clone();
+        unreadable.known = false;
+        unreadable.version = String::new();
+        assert!(!guard(&unreadable, &learned, &[], none, "dep-host.test"));
     }
 }

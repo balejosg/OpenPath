@@ -28,7 +28,9 @@ import {
   NATIVE_TRANSPORT_CHECK_TIMEOUT_MS,
   NATIVE_TRANSPORT_CHEAP_READ_TIMEOUT_MS,
   NATIVE_TRANSPORT_ENQUEUE_TIMEOUT_MS,
+  NATIVE_TRANSPORT_NAVIGATION_POLICY_TIMEOUT_MS,
   NATIVE_TRANSPORT_PROBE_TIMEOUT_MS,
+  NAVIGATION_POLICY_MAX_DOMAINS,
   RUNTIME_DEPENDENCY_ACTIONS,
   createRuntimeDependencyCacheKey,
   createRuntimeDependencyPendingKey,
@@ -83,6 +85,8 @@ export interface VerifyResult {
   portalRecoverySignal?: string;
   resolves?: boolean;
   resolvedIp?: string;
+  /** Only usable inside other pages. Absent when the navigation policy is unknown. */
+  embeddedOnly?: boolean;
   error?: string;
 }
 
@@ -107,6 +111,24 @@ export interface CaptivePortalRecoveryResponse extends NativeResponse {
   requestId?: string;
   state?: string;
   triggerHost?: string;
+}
+
+/** What the native policy says about opening a host as a top-level page. */
+export interface NavigationPolicyVerdict {
+  /** The host is only available because it was learned as a page dependency. */
+  embeddedOnly: boolean;
+  policyVersion: string;
+}
+
+interface NavigationPolicyResponse {
+  success?: unknown;
+  error?: unknown;
+  results?: { domain?: unknown; embedded_only?: unknown; policy_version?: unknown }[];
+}
+
+/** The host answers with normalised names (lowercase, no trailing dot). */
+function navigationPolicyHostKey(host: string): string {
+  return host.toLowerCase().replace(/\.+$/, '');
 }
 
 interface LocalRuntimeDependencyBatchResponse extends NativeResponse {
@@ -171,6 +193,17 @@ export interface NativeMessagingClient {
   reportExtensionDiagnostics: (events: unknown[]) => Promise<unknown>;
   /** Best-effort local browser-activity heartbeat over the persistent port. */
   recordBrowserActivity: () => Promise<unknown>;
+  /**
+   * Asks which hosts are only available as page dependencies, over the
+   * persistent port only. Resolves `null` (not available) at once when the port
+   * is not ready or the host did not announce `navigation-policy`; rejects when
+   * the exchange fails.
+   */
+  getNavigationPolicy: (
+    hosts: string[]
+  ) => Promise<ReadonlyMap<string, NavigationPolicyVerdict> | null>;
+  /** Subscribes to the persistent port becoming ready (also after reconnecting). */
+  onTransportReady: (listener: () => void) => () => void;
   /**
    * True when the port is ready or a connect/probe is still in flight, i.e. the
    * persistent budget family should apply (the decision is not known yet).
@@ -308,6 +341,62 @@ export function createNativeMessagingClient(options: {
         action: RUNTIME_DEPENDENCY_ACTIONS.recordBrowserActivity,
       },
       { timeoutMs: BROWSER_ACTIVITY_HOST_TIMEOUT_MS }
+    );
+  }
+
+  async function getNavigationPolicy(
+    hosts: string[]
+  ): Promise<ReadonlyMap<string, NavigationPolicyVerdict> | null> {
+    if (!transport.isReady() || !transport.supports(NATIVE_HOST_CAPABILITIES.navigationPolicy)) {
+      return null;
+    }
+    const batches: string[][] = [];
+    for (let start = 0; start < hosts.length; start += NAVIGATION_POLICY_MAX_DOMAINS) {
+      batches.push(hosts.slice(start, start + NAVIGATION_POLICY_MAX_DOMAINS));
+    }
+    let responses: NavigationPolicyResponse[];
+    try {
+      responses = (await Promise.all(
+        batches.map((domains) =>
+          transport.call(
+            { action: RUNTIME_DEPENDENCY_ACTIONS.getNavigationPolicy, domains },
+            { timeoutMs: NATIVE_TRANSPORT_NAVIGATION_POLICY_TIMEOUT_MS }
+          )
+        )
+      )) as NavigationPolicyResponse[];
+    } catch (error) {
+      logger.info('[Monitor] Navigation policy query failed', {
+        hosts,
+        error: getErrorMessage(error),
+      });
+      throw error;
+    }
+    const failed = responses.find((response) => response.success !== true);
+    if (failed) {
+      logger.info('[Monitor] Navigation policy query unsuccessful', {
+        hosts,
+        error: failed.error,
+      });
+      // Not `null`: the policy is there and asking again can work.
+      throw new Error(
+        typeof failed.error === 'string' ? failed.error : 'Navigation policy query unsuccessful'
+      );
+    }
+
+    const answered = new Map<string, NavigationPolicyVerdict>();
+    for (const result of responses.flatMap((response) => response.results ?? [])) {
+      if (typeof result.domain === 'string') {
+        answered.set(navigationPolicyHostKey(result.domain), {
+          embeddedOnly: result.embedded_only === true,
+          policyVersion: typeof result.policy_version === 'string' ? result.policy_version : '',
+        });
+      }
+    }
+    return new Map(
+      hosts.map((host) => [
+        host,
+        answered.get(navigationPolicyHostKey(host)) ?? { embeddedOnly: false, policyVersion: '' },
+      ])
     );
   }
 
@@ -1028,7 +1117,9 @@ export function createNativeMessagingClient(options: {
     getLastPortError,
     getSignedPolicy,
     getTransportState,
+    getNavigationPolicy,
     onRuntimeDependencyApplied,
+    onTransportReady: (listener: () => void): (() => void) => transport.onReady(listener),
     recordBrowserActivity,
     recoverCaptivePortalNavigation,
     reportExtensionDiagnostics,

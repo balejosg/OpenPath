@@ -1,6 +1,11 @@
 import type { WebRequest } from 'webextension-polyfill';
 import { getErrorMessage, logger } from './logger.js';
-import { BLOCKED_SCREEN_PATH, extractHostname, isExtensionUrl } from './path-blocking.js';
+import {
+  BLOCKED_SCREEN_PATH,
+  extractHostname,
+  isExtensionUrl,
+  unwrapViewerUrl,
+} from './path-blocking.js';
 import {
   createNavigationState,
   type NavigationIdentity,
@@ -348,11 +353,13 @@ export function createBlockedScreenNavigationController(
 
     if (shouldConfirmBlockedScreenNavigation(details)) {
       const existing = navigationState.get(context.tabId);
-      if (existing?.source === 'preflight' && existing.url !== context.url) return;
-      const identity =
-        existing?.url === context.url
-          ? existing
-          : navigationState.begin(context.tabId, context.url, 'error');
+      // Error events name a `view-source:` load by its plain URL.
+      const samePage =
+        existing !== null && unwrapViewerUrl(existing.url) === unwrapViewerUrl(context.url);
+      if (existing?.source === 'preflight' && !samePage) return;
+      const identity = samePage
+        ? existing
+        : navigationState.begin(context.tabId, context.url, 'error');
       await redirectToBlockedScreenOnce(context, {
         identity,
         recordBlockedDomain: optionsForError.recordBlockedDomain,

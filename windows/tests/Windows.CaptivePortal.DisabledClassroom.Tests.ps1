@@ -223,6 +223,54 @@ Describe 'Captive portal recovery while the classroom is disabled' {
             }
         }
 
+        It 'publishes only active and expiresAt to students every time the marker is written' {
+            Mock -ModuleName CaptivePortal Set-OpenPathCapabilityStorageAcl {}
+            $publicPath = Join-Path $script:root 'data/captive-portal-public.json'
+            $readExpiry = {
+                param([string]$Path)
+                [regex]::Match((Get-Content -LiteralPath $Path -Raw), '"expiresAt"\s*:\s*"([^"]+)"').Groups[1].Value
+            }
+
+            foreach ($ttl in @(60, 600)) {
+                InModuleScope CaptivePortal -Parameters @{ Ttl = $ttl } {
+                    param($Ttl)
+                    Set-OpenPathCaptivePortalMarker -State 'Portal' -AllowedHosts 'portal.example' -UpstreamDns '10.0.0.1' -TtlSeconds $Ttl
+                } | Should -BeTrue
+
+                $content = (Get-Content -LiteralPath $publicPath -Raw).Trim()
+                $content | Should -Match '^\{"active":true,"expiresAt":"[^"]+Z"\}$'
+                (& $readExpiry $publicPath) | Should -BeExactly (& $readExpiry $script:markerPath)
+            }
+            Should -Invoke -ModuleName CaptivePortal Set-OpenPathCapabilityStorageAcl -Times 2 -Exactly -ParameterFilter {
+                $Profile -eq 'StudentStateRead'
+            }
+        }
+
+        It 'keeps the marker write when the public projection fails' {
+            Mock -ModuleName CaptivePortal Set-OpenPathCapabilityStorageAcl { throw 'acl denied' }
+
+            InModuleScope CaptivePortal { Set-OpenPathCaptivePortalMarker -State 'Portal' } | Should -BeTrue
+
+            Test-Path -LiteralPath $script:markerPath | Should -BeTrue
+            Should -Invoke -ModuleName CaptivePortal Write-OpenPathLog -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -match 'public state'
+            }
+        }
+
+        It 'removes the public projection with the marker (<Case>)' -TestCases @(
+            @{ Case = 'marker present'; HasMarker = $true }
+            @{ Case = 'marker already absent'; HasMarker = $false }
+        ) {
+            param($Case, $HasMarker)
+            $publicPath = Join-Path $script:root 'data/captive-portal-public.json'
+            Set-Content -LiteralPath $publicPath -Value '{}'
+            if ($HasMarker) { Set-Content -LiteralPath $script:markerPath -Value '{}' }
+
+            InModuleScope CaptivePortal { Clear-OpenPathCaptivePortalMarker } | Should -BeTrue
+
+            Test-Path -LiteralPath $publicPath | Should -BeFalse
+        }
+
         It 'reports success when the marker is already absent' {
             InModuleScope CaptivePortal { Clear-OpenPathCaptivePortalMarker } | Should -BeTrue
         }

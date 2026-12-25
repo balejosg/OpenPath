@@ -61,6 +61,7 @@ interruptible_sleep() {
 # Main loop
 main() {
     log "[CAPTIVE] Starting captive portal detector"
+    publish_captive_portal_domains || true
 
     if is_portal_mode_active; then
         if close_expired_portal_mode; then

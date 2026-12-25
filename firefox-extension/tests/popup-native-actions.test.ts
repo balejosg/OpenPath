@@ -119,4 +119,21 @@ await describe('popup native actions', async () => {
       ]
     );
   });
+
+  await test('does not report an embedded-only domain as allowed', () => {
+    assert.deepEqual(
+      buildVerifyResultViewModels([
+        { domain: 'dep-1c9a.example', inWhitelist: true, embeddedOnly: true },
+        { domain: 'open-1c9a.example', inWhitelist: true, embeddedOnly: false },
+      ]),
+      [
+        {
+          domain: 'dep-1c9a.example',
+          statusClass: 'status-blocked',
+          statusText: 'ONLY INSIDE OTHER PAGES',
+        },
+        { domain: 'open-1c9a.example', statusClass: 'status-allowed', statusText: 'ALLOWED' },
+      ]
+    );
+  });
 });

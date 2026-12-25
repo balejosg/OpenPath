@@ -13,7 +13,11 @@ export const RUNTIME_DEPENDENCY_ACTIONS = {
   reportExtensionDiagnostics: 'report-extension-diagnostics',
   recordBrowserActivity: 'record-browser-activity',
   getSignedPolicy: 'get-signed-policy',
+  getNavigationPolicy: 'get-navigation-policy',
 } as const;
+
+/** Hosts per `get-navigation-policy` query (the native host's `MAX_DOMAINS`). */
+export const NAVIGATION_POLICY_MAX_DOMAINS = 50;
 
 /** Phase 2E E1: diagnostics batching limits (also enforced by the hosts). */
 export const EXTENSION_DIAGNOSTICS_INTERVAL_MS = 2_000;
@@ -68,6 +72,7 @@ export const NATIVE_HOST_CAPABILITIES = {
   extensionDiagnostics: 'extension-diagnostics',
   browserActivity: 'browser-activity',
   signedPolicy: 'signed-policy',
+  navigationPolicy: 'navigation-policy',
 } as const;
 
 export type NativeHostCapability =
@@ -97,6 +102,8 @@ export const NATIVE_TRANSPORT_REQUEST_TIMEOUT_MS = 10_000;
 export const NATIVE_TRANSPORT_ENQUEUE_TIMEOUT_MS = 10_000;
 export const NATIVE_TRANSPORT_CHECK_TIMEOUT_MS = 5_000;
 export const NATIVE_TRANSPORT_CHEAP_READ_TIMEOUT_MS = 5_000;
+/** Longer than the guard's 4 s hold, so a slow verdict can still block late. */
+export const NATIVE_TRANSPORT_NAVIGATION_POLICY_TIMEOUT_MS = 10_000;
 /**
  * Liveness rule (Phase 2D D1): a timed-out call only marks the port dead when
  * the host has been completely silent for this long and a probe ping also

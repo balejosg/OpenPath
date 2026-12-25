@@ -64,9 +64,33 @@ export function buildBlockedScreenRedirectUrl(payload: {
   return redirectUrl.toString();
 }
 
+const VIEW_SOURCE_PREFIXES = /^(?:view-source:)+/i;
+const READER_VIEW_PREFIX = /^about:reader\?/i;
+
+/** Whether the URL is Reader View, which fetches and renders the article itself. */
+export function isReaderViewUrl(url: string): boolean {
+  return READER_VIEW_PREFIX.test(url.replace(VIEW_SOURCE_PREFIXES, ''));
+}
+
+/**
+ * The page a `view-source:` or Reader View URL shows; any other string, a Reader
+ * View without a web article included, is returned as it is.
+ */
+export function unwrapViewerUrl(url: string): string {
+  const inner = url.replace(VIEW_SOURCE_PREFIXES, '');
+  if (!READER_VIEW_PREFIX.test(inner)) {
+    return inner;
+  }
+  const query = inner.replace(READER_VIEW_PREFIX, '').split('#')[0];
+  const article = new URLSearchParams(query).get('url');
+  // Parsed, not matched: `https:host` and a leading space name the same address.
+  const target = article && URL.canParse(article) ? new URL(article) : null;
+  return target?.protocol === 'http:' || target?.protocol === 'https:' ? target.href : inner;
+}
+
 export function extractHostname(url: string): string | null {
   try {
-    const urlObj = new URL(url);
+    const urlObj = new URL(unwrapViewerUrl(url));
     return urlObj.hostname;
   } catch {
     return null;

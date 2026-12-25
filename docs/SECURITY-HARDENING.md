@@ -77,6 +77,47 @@ anchor until entries expire or are evicted. The limits bound and record abuse;
 they do not prove that a dependency was actually requested by the anchor. This
 is an accepted residual, not a complete authorization boundary.
 
+## Learned dependencies opened as pages
+
+A learned dependency is a domain the agent allows only because an allowed page
+needed it (Windows and Linux). It still resolves, so allowed pages can load
+resources from it. In Firefox it no longer opens as a top-level page: typed, from
+a link, a redirect or a new window, in a tab already open when the class starts,
+through back/forward, in Reader View, or served by a service worker, it shows the
+blocked screen (`EMBEDDED_ONLY_NAVIGATION`).
+
+Residual risk, still open:
+
+- an iframe on an allowed page can still show it;
+- its content can still be downloaded from the console of an allowed page;
+- the rule lives in the Firefox extension: Edge or any other program can use the
+  domain;
+- documents that are not pages (PDF, images other than SVG, plain text, JSON,
+  downloads) open by design;
+- defeating the extension or the native host removes the rule;
+- a page served by a service worker or the back/forward cache may be visible for
+  an instant before it is replaced;
+- if the page asks "leave this page?" (`beforeunload`) when it is about to be
+  replaced and the student chooses to stay, it stays;
+- "back" to an address last shown as a file, answered this time by a service
+  worker with HTML, can stay on screen until it is reloaded;
+- if the native host is down, the page passes. If it has not answered in 4 s, the
+  page also passes, and is replaced if a late answer arrives. A failed query is
+  repeated a limited number of times while the page is on screen; if the host
+  stays down, the page stays;
+- on Linux, a subdomain of a learned domain resolves in `dnsmasq` and this rule
+  does not match it. The ordinary `check` blocks it when it is opened directly or
+  by a redirect that crosses sites. A server redirect inside the same site leaves
+  it open until the next policy change (measured with Firefox ESR);
+- the native host trusts the environment of the Firefox process that starts it.
+  This affects every native-host rule, not only this one;
+- the rule is suspended during a captive portal, while DNS filtering has failed
+  open, and by its kill switch. Declared captive-portal domains and IP addresses
+  are never covered.
+
+An allowed-path rule does not grant its domain: with only the path rule, a
+learned domain stays blocked.
+
 ## Machine credentials
 
 Each enrolled machine has two credentials, both issued by the server.

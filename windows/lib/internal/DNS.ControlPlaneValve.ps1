@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'AgentPublicState.ps1')
+
 function Get-OpenPathControlPlaneHostsPath {
     <#
     .SYNOPSIS
@@ -490,6 +492,7 @@ function Enable-OpenPathControlPlaneValve {
         valveHosts = @($valveHosts)
     }
     Write-OpenPathAtomicJsonFile -Path (Get-OpenPathDnsFailureModeStatePath -OpenPathRoot $OpenPathRoot) -Data $state -Depth 5
+    Clear-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot
     Clear-OpenPathDnsClientCache | Out-Null
 
     $result.Activated = $true
@@ -533,6 +536,7 @@ function Disable-OpenPathControlPlaneValve {
         Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
         $result.Changed = $true
     }
+    Clear-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot
 
     if ($result.Changed) {
         Clear-OpenPathDnsClientCache | Out-Null
@@ -582,6 +586,7 @@ function Enable-OpenPathDnsFailureOpenMode {
             valveHosts = @()
         }
         Write-OpenPathAtomicJsonFile -Path (Get-OpenPathDnsFailureModeStatePath -OpenPathRoot $OpenPathRoot) -Data $state -Depth 5
+        Set-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot
         Clear-OpenPathDnsClientCache | Out-Null
 
         $result.Activated = $true

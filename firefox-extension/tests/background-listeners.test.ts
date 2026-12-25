@@ -7,6 +7,11 @@ import {
   resolveLocalRuntimeDependencySoftTimeoutMs,
   type RuntimeDependencyCancellationContext,
 } from '../src/lib/background-listeners.js';
+import {
+  createEmbeddedOnlyNavigationGuard,
+  type EmbeddedOnlyNavigationGuard,
+} from '../src/lib/embedded-only-navigation-guard.js';
+import { createNavigationState, type NavigationState } from '../src/lib/navigation-state.js';
 
 interface BlockedScreenContext {
   tabId: number;
@@ -65,6 +70,7 @@ function createListenerHarness(
     evaluateBlockedSubdomain?: EvaluateBlockedSubdomain;
     handleRuntimeMessage?: (message: unknown, sender: unknown) => unknown;
     recoverCaptivePortalNavigation?: (context: ConfirmBlockedScreenContext) => Promise<boolean>;
+    redirectFailure?: Error;
     allowLocalRuntimeDependency?: (input: {
       anchorHost: string;
       dependencyHost: string;
@@ -92,8 +98,17 @@ function createListenerHarness(
     prewarmNativeTransport?: () => void;
     shouldCancelPendingRuntimeDependency?: () => boolean;
     usesPersistentBudgets?: () => boolean;
+    embeddedOnlyNavigationGuard?: EmbeddedOnlyNavigationGuard;
+    navigationState?: NavigationState;
   } = {}
 ): {
+  clearedTabs: number[];
+  headersRegistration: { filter: unknown; extraInfoSpec: unknown }[];
+  completedFilters: unknown[];
+  webRequestHeaders: ((details: unknown) => unknown) | null;
+  webRequestCompleted: ((details: unknown) => void) | null;
+  historyStateUpdated: ((details: unknown) => void) | null;
+  tabRemoved: ((tabId: number) => void) | null;
   addedBlocks: BlockedScreenContext[];
   autoAllowCalls: unknown[];
   cancelledRuntimeDependencies: RuntimeDependencyCancellationContext[];
@@ -127,6 +142,13 @@ function createListenerHarness(
   const mainFrameNavigations: { tabId: number; url: string }[] = [];
   const mainFrameRequests: { tabId: number; url: string; method?: string }[] = [];
   const navigationCommits: { tabId: number; url: string }[] = [];
+  const clearedTabs: number[] = [];
+  const headersRegistration: { filter: unknown; extraInfoSpec: unknown }[] = [];
+  const completedFilters: unknown[] = [];
+  let webRequestHeaders: ((details: unknown) => unknown) | null = null;
+  let webRequestCompleted: ((details: unknown) => void) | null = null;
+  let historyStateUpdated: ((details: unknown) => void) | null = null;
+  let tabRemoved: ((tabId: number) => void) | null = null;
   let webRequestBefore: WebRequestBeforeListener | null = null;
   let webRequestError: WebRequestErrorListener | null = null;
   let webNavigationBefore: WebNavigationBeforeListener | null = null;
@@ -151,6 +173,22 @@ function createListenerHarness(
           webRequestError = listener;
         },
       },
+      onHeadersReceived: {
+        addListener: (
+          listener: (details: unknown) => unknown,
+          filter: unknown,
+          extraInfoSpec: unknown
+        ) => {
+          webRequestHeaders = listener;
+          headersRegistration.push({ filter, extraInfoSpec });
+        },
+      },
+      onCompleted: {
+        addListener: (listener: (details: unknown) => void, filter: unknown) => {
+          webRequestCompleted = listener;
+          completedFilters.push(filter);
+        },
+      },
     },
     webNavigation: {
       onBeforeNavigate: {
@@ -171,7 +209,9 @@ function createListenerHarness(
         },
       },
       onHistoryStateUpdated: {
-        addListener: () => undefined,
+        addListener: (listener: (details: unknown) => void) => {
+          historyStateUpdated = listener;
+        },
       },
     },
     runtime: {
@@ -193,7 +233,9 @@ function createListenerHarness(
           url: options.currentTabUrl ?? undefined,
         }),
       onRemoved: {
-        addListener: () => undefined,
+        addListener: (listener: (tabId: number) => void) => {
+          tabRemoved = listener;
+        },
       },
     },
   } as unknown as Browser;
@@ -208,7 +250,13 @@ function createListenerHarness(
       });
     },
     browser,
-    clearTabRuntimeState: () => undefined,
+    clearTabRuntimeState: (tabId: number) => {
+      clearedTabs.push(tabId);
+    },
+    ...(options.embeddedOnlyNavigationGuard
+      ? { embeddedOnlyNavigationGuard: options.embeddedOnlyNavigationGuard }
+      : {}),
+    ...(options.navigationState ? { navigationState: options.navigationState } : {}),
     disposeTab: () => undefined,
     evaluateBlockedPath:
       options.evaluateBlockedPath ?? ((): ReturnType<EvaluateBlockedPath> => null),
@@ -264,7 +312,7 @@ function createListenerHarness(
     },
     redirectToBlockedScreen: (context: BlockedScreenContext) => {
       redirects.push(context);
-      return Promise.resolve();
+      return options.redirectFailure ? Promise.reject(options.redirectFailure) : Promise.resolve();
     },
     confirmBlockedScreenNavigation: async (context: ConfirmBlockedScreenContext) => {
       confirmCalls.push(context);
@@ -284,6 +332,21 @@ function createListenerHarness(
   registerBackgroundListeners(listenerOptions);
 
   return {
+    clearedTabs,
+    headersRegistration,
+    completedFilters,
+    get webRequestHeaders(): ((details: unknown) => unknown) | null {
+      return webRequestHeaders;
+    },
+    get webRequestCompleted(): ((details: unknown) => void) | null {
+      return webRequestCompleted;
+    },
+    get historyStateUpdated(): ((details: unknown) => void) | null {
+      return historyStateUpdated;
+    },
+    get tabRemoved(): ((tabId: number) => void) | null {
+      return tabRemoved;
+    },
     addedBlocks,
     autoAllowCalls,
     localRuntimeDependencyCalls,
@@ -2342,5 +2405,425 @@ void describe('background listeners runtime dependency cancellation', () => {
       { tabId: 5, url: 'https://www.reddit.com/', method: 'GET' },
     ]);
     assert.deepEqual(harness.navigationCommits, [{ tabId: 5, url: 'https://www.reddit.com/' }]);
+  });
+});
+
+void describe('embedded-only navigation guard wiring', () => {
+  const PAGE_URL = 'http://dep-4f1a.example/page';
+  const BLOCKED_PREFIX = 'moz-extension://unit-test/blocked/blocked.html';
+
+  function createGuardedHarness(
+    options: {
+      confirm?: () => Promise<boolean>;
+      embeddedOnly?: boolean;
+      redirectFailure?: Error;
+    } = {}
+  ): {
+    harness: ReturnType<typeof createListenerHarness>;
+    guard: EmbeddedOnlyNavigationGuard;
+    guardBlocks: string[];
+    guardTabRedirects: number[];
+    request: (url?: string, extra?: Record<string, unknown>) => void;
+    headers: (url?: string) => Promise<unknown>;
+    navigate: (url?: string) => void;
+  } {
+    const navigationState = createNavigationState();
+    const guardBlocks: string[] = [];
+    const guardTabRedirects: number[] = [];
+    const guard = createEmbeddedOnlyNavigationGuard({
+      extensionOrigin: 'moz-extension://unit-test/',
+      getNavigationPolicy: (hosts) =>
+        Promise.resolve(
+          new Map(hosts.map((host) => [host, { embeddedOnly: options.embeddedOnly ?? true }]))
+        ),
+      addBlockedDomain: (_tabId, hostname) => {
+        guardBlocks.push(hostname);
+      },
+      saveBlockedPageContext: () => undefined,
+      redirectToBlockedScreen: ({ tabId }) => {
+        guardTabRedirects.push(tabId);
+        return Promise.resolve();
+      },
+      getCurrentTabUrl: () => Promise.resolve(undefined),
+      navigationState,
+    });
+    const harness = createListenerHarness({
+      embeddedOnlyNavigationGuard: guard,
+      navigationState,
+      ...(options.confirm ? { confirmBlockedScreenNavigation: options.confirm } : {}),
+      ...(options.redirectFailure ? { redirectFailure: options.redirectFailure } : {}),
+    });
+
+    return {
+      harness,
+      guard,
+      guardBlocks,
+      guardTabRedirects,
+      request: (url = PAGE_URL, extra = {}): void => {
+        harness.webRequestBefore?.({
+          frameId: 0,
+          method: 'GET',
+          requestId: 'nav-1',
+          tabId: 4,
+          type: 'main_frame',
+          url,
+          ...extra,
+        } as WebRequest.OnBeforeRequestDetailsType);
+      },
+      headers: (url = PAGE_URL) =>
+        Promise.resolve(
+          harness.webRequestHeaders?.({
+            tabId: 4,
+            frameId: 0,
+            requestId: 'nav-1',
+            type: 'main_frame',
+            url,
+            statusCode: 200,
+            responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+          })
+        ),
+      navigate: (url = PAGE_URL): void => {
+        harness.webNavigationBefore?.({ frameId: 0, tabId: 4, url });
+      },
+    };
+  }
+
+  void test('forgets the noted redirect when the preflight could not show it', async () => {
+    const { guard, harness, navigate } = createGuardedHarness({
+      confirm: () => Promise.resolve(true),
+      redirectFailure: new Error('tab is busy'),
+    });
+
+    navigate();
+    await waitForAsyncListeners();
+
+    assert.equal(harness.redirects.length, 1);
+    assert.equal(guard.isRedirecting(4), false);
+  });
+
+  void test('passes on that a commit comes from history', async () => {
+    const { guard, harness, navigate, request } = createGuardedHarness({ embeddedOnly: false });
+    const commit = (transitionQualifiers: string[]): void => {
+      harness.webNavigationCommitted?.({
+        frameId: 0,
+        tabId: 4,
+        url: PAGE_URL,
+        transitionQualifiers,
+      } as { frameId: number; tabId: number; url: string });
+    };
+    navigate();
+    request();
+    await harness.webRequestHeaders?.({
+      tabId: 4,
+      frameId: 0,
+      requestId: 'nav-1',
+      type: 'main_frame',
+      url: PAGE_URL,
+      statusCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'image/png' }],
+    });
+    commit([]);
+
+    // Loaded again, then left by "back" before the answer.
+    navigate();
+    request(PAGE_URL, { requestId: 'nav-2' });
+    commit(['forward_back']);
+
+    assert.equal(guard.getDocumentKind(4, PAGE_URL), 'document');
+  });
+
+  void test('registers a blocking main_frame header listener only with a guard', () => {
+    const { harness } = createGuardedHarness();
+
+    assert.deepEqual(harness.headersRegistration, [
+      {
+        filter: { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] },
+        extraInfoSpec: ['blocking', 'responseHeaders'],
+      },
+    ]);
+    assert.deepEqual(harness.completedFilters, [
+      { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] },
+    ]);
+    assert.equal(createListenerHarness().webRequestHeaders, null);
+  });
+
+  void test('blocks the held response, whatever the method', async () => {
+    for (const method of ['GET', 'POST']) {
+      const { headers, navigate, request, guardBlocks } = createGuardedHarness();
+      navigate();
+      request(PAGE_URL, { method });
+
+      const response = (await headers()) as { redirectUrl?: string };
+
+      assert.ok(response.redirectUrl?.startsWith(BLOCKED_PREFIX));
+      assert.match(response.redirectUrl ?? '', /error=EMBEDDED_ONLY_NAVIGATION/);
+      assert.deepEqual(guardBlocks, ['dep-4f1a.example']);
+    }
+  });
+
+  void test('keeps the block through the events Firefox emits after the redirect', async () => {
+    const confirmed: string[] = [];
+    const { harness, headers, navigate, request, guardTabRedirects } = createGuardedHarness({
+      confirm: () => {
+        confirmed.push('check');
+        return Promise.resolve(false);
+      },
+    });
+    navigate();
+    request();
+    await headers();
+    const clearedBefore = harness.clearedTabs.length;
+
+    harness.webRequestError?.({
+      requestId: 'nav-1',
+      tabId: 4,
+      frameId: 0,
+      type: 'main_frame',
+      url: PAGE_URL,
+      error: 'NS_BINDING_ABORTED',
+    } as WebRequest.OnErrorOccurredDetailsType);
+    harness.webNavigationError?.({
+      tabId: 4,
+      frameId: 0,
+      url: PAGE_URL,
+      error: 'NS_BINDING_ABORTED',
+    });
+    const extensionUrl = `${BLOCKED_PREFIX}?domain=dep-4f1a.example`;
+    navigate(extensionUrl);
+    harness.webNavigationCommitted?.({ frameId: 0, tabId: 4, url: extensionUrl });
+    await waitForAsyncListeners();
+
+    assert.equal(harness.clearedTabs.length, clearedBefore);
+    assert.deepEqual(harness.redirects, []);
+    assert.deepEqual(guardTabRedirects, []);
+  });
+
+  void test('a preflight that answers after the guard cannot redirect again', async () => {
+    let finishPreflight: (blocked: boolean) => void = () => undefined;
+    const { harness, headers, navigate, request } = createGuardedHarness({
+      confirm: () =>
+        new Promise<boolean>((resolve) => {
+          finishPreflight = resolve;
+        }),
+    });
+    navigate();
+    await waitForAsyncListeners();
+    request();
+    await headers();
+
+    finishPreflight(true);
+    await waitForAsyncListeners();
+
+    assert.deepEqual(harness.redirects, []);
+    assert.deepEqual(harness.addedBlocks, []);
+  });
+
+  void test('adds nothing when the preflight redirected before the headers', async () => {
+    const { harness, headers, navigate, request, guardBlocks, guardTabRedirects } =
+      createGuardedHarness({ confirm: () => Promise.resolve(true) });
+    navigate();
+    request();
+    await waitForAsyncListeners();
+    assert.equal(harness.redirects.length, 1);
+
+    assert.deepEqual(await headers(), {});
+    assert.deepEqual(guardBlocks, []);
+    assert.deepEqual(guardTabRedirects, []);
+  });
+
+  void test('forwards request end and tab removal so no state stays behind', async () => {
+    const { harness, guard, headers, navigate, request } = createGuardedHarness({
+      embeddedOnly: false,
+    });
+    navigate();
+    request();
+    await headers();
+    harness.webRequestCompleted?.({ requestId: 'nav-1', tabId: 4, type: 'main_frame' });
+    request(PAGE_URL, { requestId: 'nav-2' });
+    harness.webRequestError?.({
+      requestId: 'nav-2',
+      tabId: 4,
+      frameId: 0,
+      type: 'main_frame',
+      url: PAGE_URL,
+      error: 'NS_BINDING_ABORTED',
+    } as WebRequest.OnErrorOccurredDetailsType);
+    harness.tabRemoved?.(4);
+
+    assert.deepEqual(guard.getDebugState(), { pendingQueries: 0, tabs: 0 });
+  });
+
+  void test('never sends subresources to the guard', () => {
+    const { guard, request } = createGuardedHarness();
+
+    request('http://cdn-9c2b.example/pixel.png', { type: 'image', frameId: 0 });
+    request('http://cdn-9c2b.example/frame', { type: 'sub_frame', frameId: 2 });
+
+    assert.deepEqual(guard.getDebugState(), { pendingQueries: 0, tabs: 0 });
+  });
+});
+
+void describe('view-source tabs are handled as the page they show', () => {
+  void test('the preflight blocks a view-source load of a blocked host', async () => {
+    const url = 'view-source:http://dep-77aa.example/page';
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () => Promise.resolve(true),
+      currentTabUrl: url,
+    });
+
+    harness.webNavigationBefore?.({ frameId: 0, tabId: 6, url });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(
+      harness.confirmCalls.map((call) => [call.hostname, call.url]),
+      [['dep-77aa.example', url]]
+    );
+    assert.equal(harness.redirects.length, 1);
+    assert.deepEqual(harness.mainFrameNavigations, [{ tabId: 6, url }]);
+  });
+
+  void test('a view-source tab anchors the requests made from it', async () => {
+    const harness = createListenerHarness();
+
+    harness.webNavigationBefore?.({
+      frameId: 0,
+      tabId: 6,
+      url: 'view-source:http://dep-5c5c.example/page',
+    });
+    harness.webRequestBefore?.({
+      frameId: 0,
+      method: 'GET',
+      requestId: 'sub-1',
+      tabId: 6,
+      type: 'script',
+      url: 'http://cdn-5c5c.example/a.js',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    await waitForAsyncListeners();
+
+    assert.deepEqual(
+      harness.localRuntimeDependencyCalls.map(
+        (call) => (call as { anchorHost: string }).anchorHost
+      ),
+      ['dep-5c5c.example']
+    );
+  });
+
+  void test('a blocked view-source load counts for the tab badge', async () => {
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () => Promise.resolve(true),
+    });
+
+    harness.webNavigationBefore?.({
+      frameId: 0,
+      tabId: 6,
+      url: 'view-source:http://dep-6c1c.example/page',
+    });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(
+      harness.addedBlocks.map((block) => [block.tabId, block.hostname]),
+      [[6, 'dep-6c1c.example']]
+    );
+  });
+
+  void test('a view-source load starts the captive-portal recovery hosts of the tab', async () => {
+    const recoveries: unknown[] = [];
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () =>
+        Promise.resolve({ blocked: true, portalRecoveryEligible: true }),
+      recoverCaptivePortalNavigation: (context) => {
+        recoveries.push((context as { portalRecoveryHosts?: string[] }).portalRecoveryHosts);
+        return Promise.resolve(true);
+      },
+    });
+    const url = 'http://dep-7c7c.example/page';
+
+    harness.webNavigationBefore?.({ frameId: 0, tabId: 6, url: `view-source:${url}` });
+    await waitForAsyncListeners();
+    harness.webRequestBefore?.({
+      frameId: 0,
+      method: 'GET',
+      requestId: 'sub-1',
+      tabId: 6,
+      type: 'script',
+      url: 'http://cdn-7c7c.example/a.js',
+    } as WebRequest.OnBeforeRequestDetailsType);
+    harness.webNavigationError?.({
+      tabId: 6,
+      frameId: 0,
+      url,
+      error: 'NS_ERROR_UNKNOWN_HOST',
+    });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(recoveries.at(-1), ['dep-7c7c.example', 'cdn-7c7c.example']);
+  });
+
+  void test('a view-source load of loopback is skipped like the plain URL', async () => {
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () => Promise.resolve(true),
+    });
+
+    harness.webNavigationBefore?.({
+      frameId: 0,
+      tabId: 6,
+      url: 'view-source:http://localhost/page',
+    });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(harness.confirmCalls, []);
+  });
+});
+
+void test('a history update reaches the embedded-only guard', () => {
+  const updates: unknown[] = [];
+  const harness = createListenerHarness({
+    embeddedOnlyNavigationGuard: {
+      handleHistoryStateUpdated: (details: unknown) => {
+        updates.push(details);
+      },
+    } as unknown as EmbeddedOnlyNavigationGuard,
+  });
+  const details = { frameId: 0, tabId: 6, url: 'http://dep-8c8c.example/robots.txt' };
+
+  harness.historyStateUpdated?.(details);
+
+  assert.deepEqual(updates, [details]);
+});
+
+void describe('Reader View tabs are handled as the article they show', () => {
+  const url = `about:reader?url=${encodeURIComponent('http://dep-9d9d.example/article')}`;
+
+  void test('the preflight blocks the article of a blocked host', async () => {
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () => Promise.resolve(true),
+      currentTabUrl: url,
+    });
+
+    harness.webNavigationBefore?.({ frameId: 0, tabId: 6, url });
+    await waitForAsyncListeners();
+
+    assert.deepEqual(
+      harness.confirmCalls.map((call) => [call.hostname, call.url]),
+      [['dep-9d9d.example', url]]
+    );
+    assert.deepEqual(
+      harness.redirects.map((redirect) => [redirect.tabId, redirect.hostname]),
+      [[6, 'dep-9d9d.example']]
+    );
+  });
+
+  void test('the article of an allowed host is left alone', async () => {
+    const harness = createListenerHarness({
+      confirmBlockedScreenNavigation: () => Promise.resolve(false),
+      currentTabUrl: url,
+    });
+
+    harness.webNavigationBefore?.({ frameId: 0, tabId: 6, url });
+    await waitForAsyncListeners();
+
+    assert.equal(harness.confirmCalls.length, 1);
+    assert.deepEqual(harness.redirects, []);
+    assert.deepEqual(harness.addedBlocks, []);
   });
 });

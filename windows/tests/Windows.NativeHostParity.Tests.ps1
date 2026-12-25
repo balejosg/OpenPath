@@ -354,6 +354,98 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         }
     }
 
+    Context 'Navigation policy parity' {
+        It 'Applies the same embedded-only verdicts under every suspension and fallback' {
+            $domains = @(
+                'overlaydep.parity.invalid', 'exactdep.parity.invalid', 'sub.overlaydep.parity.invalid',
+                'pendingdep.parity.invalid', 'expireddep.parity.invalid', 'anchor1.parity.invalid',
+                'blocked9.parity.invalid', 'portal.parity.invalid', 'login.portal.parity.invalid',
+                'api.parity.invalid', 'app.localhost', '10.1.2.3', '::1', 'OverlayDep.parity.invalid.'
+            )
+            $ask = @{ action = 'get-navigation-policy'; domains = $domains }
+            $names = @(
+                'active', 'portal-projection', 'portal-projection-expired', 'failure-open',
+                'kill-switch', 'overlay-malformed', 'policy-inactive', 'policy-unreadable'
+            )
+            $cases = @($names | ForEach-Object { @{ name = $_; message = $ask } })
+            $encoding = [System.Text.UTF8Encoding]::new($false)
+
+            $runSession = {
+                param([pscustomobject]$Fixture, [string]$FilePath, [string[]]$Arguments)
+                $data = $Fixture.Data
+                $statePath = Join-Path $Fixture.Native 'native-state.json'
+                $whitelistPath = Join-Path $Fixture.Native 'whitelist.txt'
+                $overlayPath = Join-Path $data 'runtime-dependency-overlay.json'
+                $portalPath = Join-Path $data 'captive-portal-public.json'
+                $failurePath = Join-Path $data 'dns-failure-mode-public.json'
+                $write = { param($Path, $Text) [System.IO.File]::WriteAllText($Path, $Text, $encoding) }
+
+                $overlay = Get-Content -LiteralPath $overlayPath -Raw | ConvertFrom-Json
+                foreach ($name in @('blocked9', 'portal', 'login.portal', 'api', 'sub.blocked9')) {
+                    $overlay.entries += [pscustomobject]@{ dependencyHost = "$name.parity.invalid"; anchorHost = 'anchor1.parity.invalid'; generation = 1; expiresAt = '2099-01-01T00:00:00Z' }
+                }
+                $overlay.entries += [pscustomobject]@{ dependencyHost = 'expireddep.parity.invalid'; anchorHost = 'anchor1.parity.invalid'; generation = 1; expiresAt = '2001-01-01T00:00:00Z' }
+                & $write $overlayPath ($overlay | ConvertTo-Json -Depth 6)
+
+                $hooks = @{}
+                $hooks['portal-projection'] = { & $write $portalPath '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
+                $hooks['portal-projection-expired'] = { & $write $portalPath '{"active":true,"expiresAt":"2001-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
+                $hooks['failure-open'] = { & $write $failurePath '{"mode":"open"}' }.GetNewClosure()
+                $hooks['kill-switch'] = {
+                    Remove-Item -LiteralPath $failurePath -Force
+                    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+                    $state | Add-Member -NotePropertyName 'embeddedOnlyNavigationGuardDisabled' -NotePropertyValue $true -Force
+                    & $write $statePath ($state | ConvertTo-Json -Depth 6)
+                }.GetNewClosure()
+                $hooks['overlay-malformed'] = {
+                    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+                    $state.embeddedOnlyNavigationGuardDisabled = $false
+                    & $write $statePath ($state | ConvertTo-Json -Depth 6)
+                    & $write $overlayPath '{"entries":['
+                }.GetNewClosure()
+                $hooks['policy-inactive'] = { & $write $whitelistPath "# DESACTIVADO`n## WHITELIST`nanchor1.parity.invalid`n" }.GetNewClosure()
+                $hooks['policy-unreadable'] = { Remove-Item -LiteralPath $whitelistPath -Force }.GetNewClosure()
+
+                return @(Invoke-NativeHostParitySession -FilePath $FilePath -Arguments $Arguments -Cases $cases `
+                        -PerMessageTimeoutSeconds 60 -BeforeCaseScripts $hooks)
+            }
+
+            $reference = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'navigation-reference')
+            $referenceResponses = @(& $runSession $reference $script:ParityHostCommand.FilePath (@($script:ParityHostCommand.Arguments) + (Join-Path $reference.Native 'OpenPath-NativeHost.ps1')))
+
+            $embedded = @{}
+            foreach ($entry in $referenceResponses) {
+                $entry.response.success | Should -BeTrue -Because $entry.name
+                $embedded[$entry.name] = @($entry.response.results | Where-Object { $_.embedded_only } | ForEach-Object { $_.domain }) -join ' '
+                @($entry.response.results).Count | Should -Be ($domains.Count - 1) -Because "$($entry.name): ::1 is not a domain"
+            }
+            $embedded['active'] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid'
+            $embedded['portal-projection'] | Should -BeExactly ''
+            $embedded['portal-projection-expired'] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid'
+            $embedded['failure-open'] | Should -BeExactly ''
+            $embedded['kill-switch'] | Should -BeExactly ''
+            $embedded['overlay-malformed'] | Should -BeExactly 'exactdep.parity.invalid'
+            $embedded['policy-inactive'] | Should -BeExactly ''
+            $embedded['policy-unreadable'] | Should -BeExactly ''
+            @($referenceResponses[-1].response.results | ForEach-Object { $_.policy_version } | Sort-Object -Unique) -join '' | Should -BeExactly ''
+
+            if ($script:ParityPrebuiltAvailable) {
+                $candidate = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'navigation-candidate')
+                $compiled = Build-NativeHostParityExecutable -NativeRoot $candidate.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
+                $compiled | Should -Not -BeNullOrEmpty
+                $candidateResponses = @(& $runSession $candidate $compiled @())
+                for ($index = 0; $index -lt $cases.Count; $index++) {
+                    $difference = Compare-NativeHostParityValue `
+                        -Reference $referenceResponses[$index].response `
+                        -Candidate $candidateResponses[$index].response `
+                        -MaskedKeys $script:ParityMaskedKeys `
+                        -ListFields $script:ParityListFields
+                    $difference | Should -Be '' -Because $cases[$index].name
+                }
+            }
+        }
+    }
+
     Context 'Hook mechanism (Phase 5.3 P1)' {
         It 'Runs BeforeCaseScripts before the matching case on every platform' {
             # The mechanism must be exercised on Linux too: the producer suite

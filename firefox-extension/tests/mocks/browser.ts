@@ -164,6 +164,22 @@ export const mockBrowser = {
         // No-op
       },
     },
+    onHeadersReceived: {
+      addListener: (_callback: unknown, _filter: unknown, _extraInfoSpec?: unknown): void => {
+        // No-op
+      },
+      removeListener: (_callback: unknown): void => {
+        // No-op
+      },
+    },
+    onCompleted: {
+      addListener: (_callback: unknown, _filter: unknown): void => {
+        // No-op
+      },
+      removeListener: (_callback: unknown): void => {
+        // No-op
+      },
+    },
   },
 
   webNavigation: {

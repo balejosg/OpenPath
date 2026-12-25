@@ -265,6 +265,7 @@ fn parity_sequence_covers_all_actions_and_protocol_rules() {
             "runtime-dependency-check-batch",
             "message-id-echo",
             "signed-policy",
+            "navigation-policy",
             "runtime-dependency-auto-reload",
             "extension-diagnostics",
             "browser-activity"
@@ -1466,4 +1467,720 @@ proptest! {
         let messages = parse_frames_for_test(&stream);
         prop_assert!(messages.is_empty());
     }
+}
+
+// ---------------------------------------------------------------------------
+// get-navigation-policy
+// ---------------------------------------------------------------------------
+
+const LEARNED: &str = "dep-q7m2.example";
+const FAR_FUTURE: &str = "2099-01-01T00:00:00.0000000Z";
+const LONG_AGO: &str = "2001-01-01T00:00:00.0000000Z";
+
+/// `false` is the Windows layout (with `native-state.json`), `true` the Linux one.
+fn layouts() -> &'static [bool] {
+    if cfg!(windows) {
+        &[false]
+    } else {
+        &[false, true]
+    }
+}
+
+struct Navigation {
+    fixture: Fixture,
+    linux: bool,
+}
+
+impl Navigation {
+    fn new(label: &str, linux: bool) -> Self {
+        let fixture = build_fixture(&format!("nav-{label}-{linux}"), false, false);
+        if linux {
+            fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+        }
+        let navigation = Self { fixture, linux };
+        navigation.learn(&[LEARNED]);
+        navigation
+    }
+
+    fn learn(&self, hosts: &[&str]) {
+        let entries: Vec<(&str, i64, &str)> =
+            hosts.iter().map(|host| (*host, 1, FAR_FUTURE)).collect();
+        self.write_overlay(&entries);
+    }
+
+    fn write_overlay(&self, entries: &[(&str, i64, &str)]) {
+        let entries: Vec<Value> = entries
+            .iter()
+            .map(|(host, generation, expires_at)| {
+                json!({
+                    "dependencyHost": host,
+                    "anchorHost": "anchor1.parity.invalid",
+                    "requestType": "script",
+                    "generation": generation,
+                    "expiresAt": expires_at
+                })
+            })
+            .collect();
+        self.write_data(
+            "runtime-dependency-overlay.json",
+            &json!({"version": 1, "generation": 2, "appliedGeneration": 2, "entries": entries})
+                .to_string(),
+        );
+    }
+
+    fn write_data(&self, name: &str, text: &str) {
+        write_text(&self.fixture.data.join(name), text);
+    }
+
+    fn write_etc(&self, name: &str, text: &str) {
+        write_text(&self.fixture.root.join("etc").join(name), text);
+    }
+
+    fn set_state(&self, key: &str, value: Value) {
+        let path = self.fixture.native.join("native-state.json");
+        let mut state: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        state[key] = value;
+        write_text(&path, &state.to_string());
+    }
+
+    fn declare_portal(&self, host: &str) {
+        if self.linux {
+            self.write_etc(
+                "captive-portal-domains.conf",
+                &format!("# declared portals\n\n  {}.\n", host.to_ascii_uppercase()),
+            );
+        } else {
+            self.set_state("captivePortalDomains", json!([host]));
+        }
+    }
+
+    fn host(&self) -> HostProcess {
+        self.host_with_env(&[])
+    }
+
+    fn host_with_env(&self, extra: &[(&str, &str)]) -> HostProcess {
+        let etc = self.fixture.root.join("etc").to_string_lossy().to_string();
+        let flag = self
+            .fixture
+            .data
+            .join("system-disabled.flag")
+            .to_string_lossy()
+            .to_string();
+        let mut env = vec![
+            ("OPENPATH_ETC_DIR", etc.as_str()),
+            ("OPENPATH_SYSTEM_DISABLED_FLAG", flag.as_str()),
+            ("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS", ""),
+        ];
+        env.extend_from_slice(extra);
+        HostProcess::spawn_with_env(&self.fixture, &[], &env)
+    }
+}
+
+fn navigation_results(host: &mut HostProcess, domains: &[&str]) -> Vec<Value> {
+    let response = host.send(&json!({"action": "get-navigation-policy", "domains": domains}));
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(response["action"], "get-navigation-policy", "{response}");
+    response["results"].as_array().unwrap().clone()
+}
+
+fn embedded_only_of(host: &mut HostProcess, domains: &[&str]) -> Vec<bool> {
+    let results = navigation_results(host, domains);
+    assert_eq!(results.len(), domains.len());
+    results
+        .iter()
+        .zip(domains)
+        .map(|(result, domain)| {
+            assert_eq!(result["domain"], *domain);
+            result["embedded_only"].as_bool().unwrap()
+        })
+        .collect()
+}
+
+fn is_embedded_only(host: &mut HostProcess, domain: &str) -> bool {
+    embedded_only_of(host, &[domain])[0]
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn navigation_policy_learned_domain_is_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("learned", linux);
+        assert!(is_embedded_only(&mut navigation.host(), LEARNED), "{linux}");
+    }
+}
+
+#[test]
+fn navigation_policy_trusts_the_overlay_over_a_lagging_native_state() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("lagging", linux);
+        let mut host = navigation.host();
+        assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
+        if !linux {
+            let check = host.send(&json!({"action": "check", "domains": [LEARNED]}));
+            assert_eq!(check["results"][0]["policy_decision"], "blocked");
+            assert_eq!(check["results"][0]["policy_reason"], "default-deny");
+        }
+    }
+}
+
+#[test]
+fn navigation_policy_falls_back_to_native_state_without_a_usable_overlay() {
+    let navigation = Navigation::new("fallback", false);
+    let stored = "dep-stored.example";
+    navigation.set_state("runtimeDependencyDomains", json!([stored]));
+    let mut host = navigation.host();
+    // A readable overlay is the authority: the state list is ignored.
+    assert_eq!(
+        embedded_only_of(&mut host, &[stored, LEARNED]),
+        [false, true]
+    );
+    for broken in ["{\"entries\": [", "", "[]"] {
+        navigation.write_data("runtime-dependency-overlay.json", broken);
+        assert_eq!(
+            embedded_only_of(&mut host, &[stored, LEARNED]),
+            [true, false],
+            "{broken:?}"
+        );
+    }
+    fs::remove_file(
+        navigation
+            .fixture
+            .data
+            .join("runtime-dependency-overlay.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        embedded_only_of(&mut host, &[stored, LEARNED]),
+        [true, false]
+    );
+}
+
+#[test]
+fn navigation_policy_declared_portal_domains_are_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("portal-domain", linux);
+        let portal = "portal-w3.example";
+        let child = "login.portal-w3.example";
+        navigation.learn(&[portal, child, LEARNED]);
+        let mut host = navigation.host();
+        assert_eq!(
+            embedded_only_of(&mut host, &[portal, child, LEARNED]),
+            [true, true, true]
+        );
+        navigation.declare_portal(portal);
+        assert_eq!(
+            embedded_only_of(&mut host, &[portal, child, LEARNED]),
+            [false, false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn navigation_policy_portal_domains_file_can_be_relocated() {
+    let navigation = Navigation::new("portal-conf", true);
+    let file = navigation.fixture.root.join("declared.conf");
+    write_text(&file, &format!("{LEARNED} # trailing comment\n"));
+    let file = file.to_string_lossy().to_string();
+    let mut host =
+        navigation.host_with_env(&[("OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF", file.as_str())]);
+    assert!(!is_embedded_only(&mut host, LEARNED));
+}
+
+#[test]
+fn navigation_policy_is_suspended_while_a_windows_portal_is_in_progress() {
+    // The fixture ships an active `captive-portal-active.json`; this action must
+    // ignore it and read only the public projection.
+    let navigation = Navigation::new("portal-windows", false);
+    let mut host = navigation.host();
+    assert!(is_embedded_only(&mut host, LEARNED));
+    let marker = |active: bool, expires_at: &str| {
+        json!({"active": active, "expiresAt": expires_at}).to_string()
+    };
+    navigation.write_data("captive-portal-public.json", &marker(true, FAR_FUTURE));
+    assert!(!is_embedded_only(&mut host, LEARNED));
+    for inactive in [marker(true, LONG_AGO), marker(false, FAR_FUTURE)] {
+        navigation.write_data("captive-portal-public.json", &inactive);
+        assert!(is_embedded_only(&mut host, LEARNED), "{inactive}");
+    }
+    let moved = navigation.fixture.root.join("portal.json");
+    write_text(&moved, &marker(true, FAR_FUTURE));
+    let moved = moved.to_string_lossy().to_string();
+    let mut relocated =
+        navigation.host_with_env(&[("OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH", moved.as_str())]);
+    assert!(!is_embedded_only(&mut relocated, LEARNED));
+}
+
+#[cfg(unix)]
+#[test]
+fn navigation_policy_is_suspended_while_a_linux_portal_is_in_progress() {
+    let navigation = Navigation::new("portal-linux", true);
+    let mut host = navigation.host();
+    assert!(is_embedded_only(&mut host, LEARNED));
+    let now = unix_now();
+    let cases = [
+        (
+            format!("{now}\nexpires={}\nmono_start=1\n", now + 600),
+            false,
+        ),
+        (format!("{now}\nexpires={}\n", now - 1), true),
+        (format!("{now}\n"), false),
+        (String::new(), true),
+    ];
+    for (marker, expected) in &cases {
+        navigation.write_data("captive-portal-active.state", marker);
+        assert_eq!(
+            is_embedded_only(&mut host, LEARNED),
+            *expected,
+            "{marker:?}"
+        );
+    }
+    let moved = navigation.fixture.root.join("portal.state");
+    write_text(&moved, &format!("{now}\n"));
+    let moved = moved.to_string_lossy().to_string();
+    let mut relocated = navigation.host_with_env(&[("CAPTIVE_PORTAL_STATE_FILE", moved.as_str())]);
+    assert!(!is_embedded_only(&mut relocated, LEARNED));
+}
+
+#[test]
+fn navigation_policy_kill_switch_is_evaluated_on_every_call() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("kill-switch", linux);
+        let mut host = navigation.host();
+        assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
+        if linux {
+            navigation.write_etc("embedded-only-navigation-guard.conf", "disabled\n");
+            assert!(!is_embedded_only(&mut host, LEARNED));
+            navigation.write_etc("embedded-only-navigation-guard.conf", "disabled=0\n");
+            assert!(is_embedded_only(&mut host, LEARNED));
+            let moved = navigation.fixture.root.join("guard.conf");
+            write_text(&moved, "disabled\n");
+            let moved = moved.to_string_lossy().to_string();
+            let mut relocated = navigation.host_with_env(&[(
+                "OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF",
+                moved.as_str(),
+            )]);
+            assert!(!is_embedded_only(&mut relocated, LEARNED));
+        } else {
+            for on in [json!(true), json!("on")] {
+                navigation.set_state("embeddedOnlyNavigationGuardDisabled", on);
+                assert!(!is_embedded_only(&mut host, LEARNED));
+            }
+            navigation.set_state("embeddedOnlyNavigationGuardDisabled", json!(false));
+            assert!(is_embedded_only(&mut host, LEARNED));
+        }
+    }
+}
+
+#[test]
+fn navigation_policy_is_false_for_an_inactive_or_unreadable_policy() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("inactive", linux);
+        let mut host = navigation.host();
+        assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
+
+        let flag = navigation.fixture.data.join("system-disabled.flag");
+        write_text(&flag, "");
+        assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
+        fs::remove_file(&flag).unwrap();
+
+        let whitelist = navigation.fixture.native.join("whitelist.txt");
+        write_text(&whitelist, "# DESACTIVADO\n## WHITELIST\n");
+        assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
+
+        fs::remove_file(&whitelist).unwrap();
+        let results = navigation_results(&mut host, &[LEARNED]);
+        assert_eq!(
+            results,
+            [json!({"domain": LEARNED, "embedded_only": false, "policy_version": ""})],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_is_suspended_while_dns_failure_mode_is_open() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("failure-mode", linux);
+        let mut host = navigation.host();
+        assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
+        let (name, variable, open, closed) = if linux {
+            (
+                "health-status",
+                "OPENPATH_HEALTH_STATUS_FILE",
+                json!({"status": "FAIL_OPEN", "fail_count": 3}),
+                json!({"status": "PROTECTED", "fail_count": 3}),
+            )
+        } else {
+            (
+                "dns-failure-mode-public.json",
+                "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
+                json!({"mode": "Open"}),
+                json!({"mode": "protected"}),
+            )
+        };
+        navigation.write_data(name, &open.to_string());
+        assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
+        for not_open in [closed.to_string(), "{broken".to_string()] {
+            navigation.write_data(name, &not_open);
+            assert!(is_embedded_only(&mut host, LEARNED), "{not_open}");
+        }
+        let moved = navigation.fixture.root.join("mode.json");
+        write_text(&moved, &open.to_string());
+        let moved = moved.to_string_lossy().to_string();
+        let mut relocated = navigation.host_with_env(&[(variable, moved.as_str())]);
+        assert!(!is_embedded_only(&mut relocated, LEARNED), "{linux}");
+    }
+}
+
+#[test]
+fn navigation_policy_protected_infrastructure_is_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("protected", linux);
+        // `api.parity.invalid` is the configured control plane.
+        if linux {
+            navigation.write_etc("api-url.conf", "https://api.parity.invalid\n");
+        }
+        let hosts = ["github.com", "api.parity.invalid", LEARNED];
+        navigation.learn(&hosts);
+        assert_eq!(
+            embedded_only_of(&mut navigation.host(), &hosts),
+            [false, false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_loopback_and_literal_ips_are_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("loopback", linux);
+        let hosts = [
+            "app.localhost",
+            "127.0.0.1",
+            "127.9.8.7",
+            "10.20.30.40",
+            "192.0.2.7",
+        ];
+        navigation.learn(&hosts);
+        let mut host = navigation.host();
+        assert_eq!(embedded_only_of(&mut host, &hosts), [false; 5], "{linux}");
+        // Not a valid query domain: dropped, exactly as `check` drops it.
+        assert!(navigation_results(&mut host, &["::1"]).is_empty());
+    }
+}
+
+#[test]
+fn navigation_policy_blocked_subdomain_is_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("blocked-subdomain", linux);
+        navigation.learn(&["blocked9.parity.invalid", LEARNED]);
+        assert_eq!(
+            embedded_only_of(
+                &mut navigation.host(),
+                &["blocked9.parity.invalid", LEARNED]
+            ),
+            [false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_subdomain_of_a_learned_domain_is_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("child", linux);
+        let child = format!("deeper.{LEARNED}");
+        assert_eq!(
+            embedded_only_of(&mut navigation.host(), &[&child, LEARNED]),
+            [false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_expired_or_unapplied_entries_are_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("stale", linux);
+        navigation.write_overlay(&[
+            ("dep-expired.example", 1, LONG_AGO),
+            ("dep-garbled.example", 1, "tomorrow"),
+            ("dep-pending.example", 3, FAR_FUTURE),
+            (LEARNED, 2, FAR_FUTURE),
+        ]);
+        assert_eq!(
+            embedded_only_of(
+                &mut navigation.host(),
+                &[
+                    "dep-expired.example",
+                    "dep-garbled.example",
+                    "dep-pending.example",
+                    LEARNED
+                ]
+            ),
+            [false, false, false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_whitelisted_or_unknown_domains_are_not_embedded_only() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("whitelisted", linux);
+        navigation.learn(&["depwhitelisted.parity.invalid", LEARNED]);
+        assert_eq!(
+            embedded_only_of(
+                &mut navigation.host(),
+                &[
+                    "depwhitelisted.parity.invalid",
+                    "anchor1.parity.invalid",
+                    "dep-unknown.example",
+                    LEARNED
+                ]
+            ),
+            [false, false, false, true],
+            "{linux}"
+        );
+    }
+}
+
+#[test]
+fn navigation_policy_response_validates_domains_like_check_and_echoes_the_id() {
+    let navigation = Navigation::new("shape", false);
+    let mut host = navigation.host();
+    let version = host.send(&json!({"action": "get-policy-version"}))["version"].clone();
+    let response = host.send(&json!({
+        "action": "get-navigation-policy",
+        "id": "nav-1",
+        "domains": [" DEP-Q7M2.example. ", "not a host", "https://x.example/p", 7, "dep-unknown.example"]
+    }));
+    assert_eq!(
+        response,
+        json!({
+            "success": true,
+            "action": "get-navigation-policy",
+            "id": "nav-1",
+            "results": [
+                {"domain": LEARNED, "embedded_only": true, "policy_version": version},
+                {"domain": "dep-unknown.example", "embedded_only": false, "policy_version": version}
+            ]
+        })
+    );
+    let many: Vec<String> = (0..60).map(|index| format!("h{index}.example")).collect();
+    let capped = host.send(&json!({"action": "get-navigation-policy", "domains": many}));
+    assert_eq!(capped["results"].as_array().unwrap().len(), 50);
+    let empty = host.send(&json!({"action": "get-navigation-policy"}));
+    assert_eq!(empty["success"], true);
+    assert_eq!(empty["results"], json!([]));
+}
+
+#[test]
+fn navigation_policy_capability_is_announced_with_everything_else_disabled() {
+    let navigation = Navigation::new("capability", false);
+    navigation.write_data(
+        "config.json",
+        &json!({
+            "runtimeDependencyPersistentTransportDisabled": true,
+            "extensionDiagnosticsDisabled": true
+        })
+        .to_string(),
+    );
+    navigation.set_state("embeddedOnlyNavigationGuardDisabled", json!(true));
+    let pong = navigation.host().send(&json!({"action": "ping"}));
+    assert_eq!(
+        pong["capabilities"],
+        json!([
+            "runtime-dependency-check-batch",
+            "message-id-echo",
+            "navigation-policy"
+        ])
+    );
+}
+
+fn files_under(dir: &Path, into: &mut Vec<(PathBuf, Vec<u8>)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(&path, into);
+        } else if path.file_name().unwrap() != "native-host.log" {
+            into.push((path.clone(), fs::read(&path).unwrap()));
+        }
+    }
+    into.sort();
+}
+
+#[test]
+fn navigation_policy_writes_nothing_and_logs_no_domains() {
+    for &linux in layouts() {
+        let navigation = Navigation::new("read-only", linux);
+        let mut before = Vec::new();
+        files_under(&navigation.fixture.root, &mut before);
+        let mut host = navigation.host();
+        for _ in 0..3 {
+            assert!(is_embedded_only(&mut host, LEARNED));
+        }
+        assert_eq!(host.close_and_wait(), Some(0));
+        let mut after = Vec::new();
+        files_under(&navigation.fixture.root, &mut after);
+        assert_eq!(before, after, "{linux}");
+        let log =
+            fs::read_to_string(navigation.fixture.root.join("native-host.log")).unwrap_or_default();
+        assert!(!log.contains(LEARNED), "{log}");
+        assert!(!log.contains("Action: get-navigation-policy"), "{log}");
+    }
+}
+
+const CHECK_GOLDEN_DOMAINS: [&str; 8] = [
+    "anchor1.parity.invalid",
+    "blocked9.parity.invalid",
+    "exactdep.parity.invalid",
+    "overlaydep.parity.invalid",
+    "portal.parity.invalid",
+    "unlisted1.parity.invalid",
+    "127.0.0.1",
+    "localhost",
+];
+
+/// Captured from the host as it was before `get-navigation-policy` existed.
+const WINDOWS_GOLDEN_VERSION: &str =
+    "96f62b940586fcc557a07ac3a46d67b6723daaa7098919448fe9d567f3d47190";
+const LINUX_GOLDEN_VERSION: &str =
+    "33b5e2087b326b1e731c0c3488df25be7a49d1fafbd39f7f72a6e192189e0446";
+
+fn check_golden(linux: bool) -> Value {
+    let allowed = |reason: &'static str| ("allowed", reason);
+    let blocked = |reason: &'static str| ("blocked", reason);
+    let state_dep = |linux: bool| {
+        if linux {
+            blocked("default-deny")
+        } else {
+            allowed("runtime-dependency-exact")
+        }
+    };
+    let decisions = [
+        allowed("whitelist-domain"),
+        blocked("blocked-subdomain"),
+        state_dep(linux),
+        state_dep(!linux),
+        if linux {
+            blocked("default-deny")
+        } else {
+            allowed("captive-portal-domain")
+        },
+        blocked("default-deny"),
+        blocked("loopback-not-allowed"),
+        blocked("loopback-not-allowed"),
+    ];
+    let results: Vec<Value> = CHECK_GOLDEN_DOMAINS
+        .iter()
+        .zip(decisions)
+        .map(|(domain, (decision, reason))| {
+            let permitted = decision == "allowed";
+            let mut result = json!({
+                "domain": domain,
+                "in_whitelist": permitted,
+                "policy_active": true,
+                "policy_decision": decision,
+                "policy_reason": reason,
+                "policy_version": if linux { LINUX_GOLDEN_VERSION } else { WINDOWS_GOLDEN_VERSION },
+                "portal_recovery_eligible": !permitted,
+                "portal_recovery_signal": "marker",
+                "resolved_ip": null
+            });
+            if linux {
+                result["resolves"] = json!(false);
+            }
+            result
+        })
+        .collect();
+    json!({"action": "check", "success": true, "results": results})
+}
+
+#[test]
+fn navigation_policy_leaves_check_unchanged() {
+    for &linux in layouts() {
+        let fixture = build_fixture(&format!("nav-check-{linux}"), false, false);
+        if linux {
+            fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+        }
+        let navigation = Navigation { fixture, linux };
+        if linux {
+            // Declared portals from the file feed only the new action.
+            navigation.write_etc("captive-portal-domains.conf", "unlisted1.parity.invalid\n");
+        }
+        let mut host = navigation.host();
+        let check = json!({"action": "check", "domains": CHECK_GOLDEN_DOMAINS});
+        assert_eq!(host.send(&check), check_golden(linux), "{linux}");
+        navigation_results(&mut host, &CHECK_GOLDEN_DOMAINS);
+        assert_eq!(host.send(&check), check_golden(linux), "{linux}");
+    }
+}
+
+fn policy_version(host: &mut HostProcess) -> String {
+    host.send(&json!({"action": "get-policy-version"}))["version"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn navigation_policy_linux_version_changes_only_while_the_guard_is_suspended() {
+    let fixture = build_fixture("nav-version-linux", false, false);
+    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let navigation = Navigation {
+        fixture,
+        linux: true,
+    };
+    let mut host = navigation.host();
+    assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
+    navigation.write_etc("embedded-only-navigation-guard.conf", "disabled=0\n");
+    navigation.write_data("captive-portal-active.state", "1\nexpires=2\n");
+    navigation.write_data("health-status", "{\"status\": \"FAIL_OPEN\"}");
+    assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
+
+    navigation.write_etc("embedded-only-navigation-guard.conf", "disabled\n");
+    let guard_disabled = policy_version(&mut host);
+    navigation.write_data("captive-portal-active.state", "1\n");
+    let both = policy_version(&mut host);
+    fs::remove_file(
+        navigation
+            .fixture
+            .root
+            .join("etc/embedded-only-navigation-guard.conf"),
+    )
+    .unwrap();
+    let portal = policy_version(&mut host);
+    let versions = [LINUX_GOLDEN_VERSION, &guard_disabled, &both, &portal];
+    for (index, version) in versions.iter().enumerate() {
+        assert!(!versions[index + 1..].contains(version), "{versions:?}");
+    }
+    assert_eq!(
+        navigation_results(&mut host, &["dep-unknown.example"])[0]["policy_version"],
+        portal
+    );
+    fs::remove_file(navigation.fixture.data.join("captive-portal-active.state")).unwrap();
+    assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
+}
+
+#[test]
+fn navigation_policy_leaves_the_windows_version_alone() {
+    let navigation = Navigation::new("version-windows", false);
+    let mut host = navigation.host();
+    let before = policy_version(&mut host);
+    navigation.write_data(
+        "captive-portal-public.json",
+        &json!({"active": true, "expiresAt": FAR_FUTURE}).to_string(),
+    );
+    navigation.write_data("dns-failure-mode-public.json", "{\"mode\": \"open\"}");
+    assert_eq!(policy_version(&mut host), before);
 }

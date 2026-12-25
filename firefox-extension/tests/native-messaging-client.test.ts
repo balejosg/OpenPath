@@ -84,6 +84,7 @@ await describe('native messaging client', async () => {
       reportExtensionDiagnostics: 'report-extension-diagnostics',
       recordBrowserActivity: 'record-browser-activity',
       getSignedPolicy: 'get-signed-policy',
+      getNavigationPolicy: 'get-navigation-policy',
     });
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_DELAY_MS, 25);
     assert.equal(LOCAL_RUNTIME_DEPENDENCY_BATCH_MAX_ENTRIES, 20);
@@ -994,6 +995,7 @@ await describe('native messaging client persistent transport', async () => {
       isReady: () => ready,
       supports: (capability) => ready && capabilitySet.has(capability),
       getProtocolVersion: () => 2,
+      onReady: () => () => undefined,
       getCapabilities: () => capabilitySet,
       getLastDisconnectError: () => null,
       getState: () =>
@@ -1387,5 +1389,159 @@ await describe('native messaging client persistent transport', async () => {
     const [firstResponse, secondResponse] = await Promise.all([first, second]);
     assert.equal(firstResponse.runtimeDependencyState, 'ready');
     assert.equal(secondResponse.runtimeDependencyState, 'ready');
+  });
+
+  await test('getNavigationPolicy is not available until the port is ready and capable', async () => {
+    const stubs = [
+      createFakeTransportStub({
+        ready: false,
+        capabilities: [NATIVE_HOST_CAPABILITIES.navigationPolicy],
+      }),
+      createFakeTransportStub({
+        ready: false,
+        connecting: true,
+        capabilities: [NATIVE_HOST_CAPABILITIES.navigationPolicy],
+      }),
+      createFakeTransportStub({ capabilities: [NATIVE_HOST_CAPABILITIES.idEcho] }),
+    ];
+    for (const { transport, calls } of stubs) {
+      const { browser, messages } = createRecordingBrowserStub(() => ({ success: true }));
+      const client = createNativeMessagingClient({
+        browserApi: browser,
+        hostName: 'whitelist_native_host',
+        persistentTransport: transport,
+      });
+
+      assert.equal(await client.getNavigationPolicy(['dep.example']), null);
+      assert.equal(calls.length, 0);
+      assert.equal(messages.length, 0, 'sendNativeMessage must never be used');
+    }
+  });
+
+  function createNavigationPolicyClient(
+    callImpl: (message: Record<string, unknown>) => Promise<unknown>,
+    ready = true
+  ): ReturnType<typeof createFakeTransportStub> & {
+    client: ReturnType<typeof createNativeMessagingClient>;
+    logged: unknown[][];
+  } {
+    const logged: unknown[][] = [];
+    const stub = createFakeTransportStub({
+      ready,
+      capabilities: [NATIVE_HOST_CAPABILITIES.navigationPolicy],
+      callImpl,
+    });
+    const client = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: stub.transport,
+      logger: {
+        info: (...args: unknown[]): void => {
+          logged.push(args);
+        },
+        error: (...args: unknown[]): void => {
+          logged.push(args);
+        },
+      },
+    });
+    return { ...stub, client, logged };
+  }
+
+  await test('getNavigationPolicy reads embedded_only strictly and defaults missing hosts', async () => {
+    const { client, calls, callOptions } = createNavigationPolicyClient(() =>
+      Promise.resolve({
+        success: true,
+        results: [
+          { domain: 'dep.example', embedded_only: true, policy_version: 'v7' },
+          { domain: 'open.example', embedded_only: 'true', policy_version: 'v7' },
+          { domain: 'upper.example', embedded_only: true, policy_version: 'v7' },
+        ],
+      })
+    );
+    const hosts = ['dep.example', 'open.example', 'Upper.Example.', 'absent.example'];
+
+    const result = await client.getNavigationPolicy(hosts);
+
+    assert.deepEqual(calls, [{ action: 'get-navigation-policy', domains: hosts }]);
+    // Longer than the 4 s hold, so a slow answer can still block late.
+    assert.deepEqual(callOptions, [{ timeoutMs: 10_000 }]);
+    assert.deepEqual(
+      [...(result ?? [])],
+      [
+        ['dep.example', { embeddedOnly: true, policyVersion: 'v7' }],
+        ['open.example', { embeddedOnly: false, policyVersion: 'v7' }],
+        ['Upper.Example.', { embeddedOnly: true, policyVersion: 'v7' }],
+        ['absent.example', { embeddedOnly: false, policyVersion: '' }],
+      ]
+    );
+  });
+
+  await test('getNavigationPolicy splits hosts into batches of 50', async () => {
+    const { client, calls } = createNavigationPolicyClient((message) =>
+      Promise.resolve({
+        success: true,
+        results: (message.domains as string[]).map((domain) => ({
+          domain,
+          embedded_only: true,
+          policy_version: 'v1',
+        })),
+      })
+    );
+    const hosts = Array.from({ length: 120 }, (_value, index) => `dep-${index.toString()}.example`);
+
+    const result = await client.getNavigationPolicy(hosts);
+
+    assert.deepEqual(
+      calls.map((call) => (call.domains as string[]).length),
+      [50, 50, 20]
+    );
+    assert.equal(result?.size, 120);
+    assert.equal(result.get('dep-119.example')?.embeddedOnly, true);
+  });
+
+  await test('getNavigationPolicy with no hosts sends nothing and still tells availability', async () => {
+    const available = createNavigationPolicyClient(() => Promise.resolve({ success: true }));
+    const unavailable = createNavigationPolicyClient(
+      () => Promise.resolve({ success: true }),
+      false
+    );
+
+    assert.deepEqual([...((await available.client.getNavigationPolicy([])) ?? [null])], []);
+    assert.equal(await unavailable.client.getNavigationPolicy([]), null);
+    assert.equal(available.calls.length, 0);
+  });
+
+  await test('getNavigationPolicy rejects when the host answers with a failure', async () => {
+    const { client, logged } = createNavigationPolicyClient(() =>
+      Promise.resolve({ success: false, error: 'Unknown action' })
+    );
+    const hosts = Array.from({ length: 60 }, (_value, index) => `dep-${index.toString()}.example`);
+
+    // Unlike "not available" (null), this is worth asking again.
+    await assert.rejects(client.getNavigationPolicy(hosts), /Unknown action/);
+    assert.deepEqual(logged, [
+      ['[Monitor] Navigation policy query unsuccessful', { hosts, error: 'Unknown action' }],
+    ]);
+  });
+
+  await test('getNavigationPolicy rejects when the port call fails', async () => {
+    const { client, logged } = createNavigationPolicyClient(() =>
+      Promise.reject(new Error('timed out'))
+    );
+
+    await assert.rejects(client.getNavigationPolicy(['dep.example']), /timed out/);
+    assert.deepEqual(logged, [
+      ['[Monitor] Navigation policy query failed', { hosts: ['dep.example'], error: 'timed out' }],
+    ]);
+  });
+
+  await test('getNavigationPolicy logs nothing when it is merely not available', async () => {
+    const { client, logged } = createNavigationPolicyClient(
+      () => Promise.resolve({ success: true }),
+      false
+    );
+
+    assert.equal(await client.getNavigationPolicy(['dep.example']), null);
+    assert.deepEqual(logged, []);
   });
 });

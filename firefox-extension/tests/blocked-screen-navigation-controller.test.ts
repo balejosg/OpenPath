@@ -59,6 +59,37 @@ void describe('blocked screen navigation controller', () => {
     ]);
   });
 
+  void test('the error of a view-source load is matched to its preflight', async () => {
+    const confirmed: string[] = [];
+    const controller = createBlockedScreenNavigationController({
+      addBlockedDomain: () => undefined,
+      confirmBlockedScreenNavigation: (context) => {
+        confirmed.push(context.error);
+        return Promise.resolve(false);
+      },
+      getCurrentTabUrl: () => Promise.resolve(undefined),
+      redirectToBlockedScreen: () => Promise.resolve(),
+    });
+
+    await controller.handleNativePolicyNavigationPreflight({
+      frameId: 0,
+      tabId: 4,
+      url: 'view-source:https://dep-9c1c.example/lesson',
+    });
+    // Firefox reports the error with the plain URL.
+    await controller.handleBlockedScreenNavigationError(
+      {
+        error: 'NS_ERROR_UNKNOWN_HOST',
+        tabId: 4,
+        type: 'main_frame',
+        url: 'https://dep-9c1c.example/lesson',
+      },
+      { recordBlockedDomain: true }
+    );
+
+    assert.deepEqual(confirmed, ['OPENPATH_NATIVE_POLICY_BLOCKED', 'NS_ERROR_UNKNOWN_HOST']);
+  });
+
   void test('duplicate redirect window suppresses late duplicate errors', async () => {
     const redirects: BlockedScreenContext[] = [];
     const controller = createBlockedScreenNavigationController({

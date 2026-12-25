@@ -4,6 +4,14 @@
 # firewall-runtime.sh - Firewall activation, persistence, and cache helpers
 ################################################################################
 
+# The watchdog's FAIL_OPEN status must not outlive the open firewall: the native
+# host reads it, and the watchdog only rewrites it on its next cycle.
+clear_fail_open_health_status() {
+    local health_file="${OPENPATH_HEALTH_STATUS_FILE:-${VAR_STATE_DIR:-/var/lib/openpath}/health-status}"
+    grep -q '"status": *"FAIL_OPEN"' "$health_file" 2>/dev/null || return 0
+    rm -f "$health_file" 2>/dev/null || log_warn "Could not clear the stale FAIL_OPEN status in $health_file"
+}
+
 activate_firewall() {
     log "Activating restrictive firewall..."
 
@@ -112,6 +120,7 @@ activate_firewall() {
         return 1
     fi
 
+    clear_fail_open_health_status
     log "Restrictive firewall activated (DNS: $PRIMARY_DNS, GW: ${gateway:-none})"
     return 0
 }

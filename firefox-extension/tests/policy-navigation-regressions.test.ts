@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Tabs } from 'webextension-polyfill';
+import type { Browser, Tabs, WebRequest } from 'webextension-polyfill';
 
+import { createBackgroundAllowedPathRulesController } from '../src/lib/background-allowed-path-rules.js';
+import { registerBackgroundListeners } from '../src/lib/background-listeners.js';
+import { createBackgroundPathRulesController } from '../src/lib/background-path-rules.js';
+import { createBackgroundSubdomainRulesController } from '../src/lib/background-subdomain-rules.js';
 import { createBackgroundTabReconciliationController } from '../src/lib/background-tab-reconciliation.js';
 import { createBlockedScreenNavigationController } from '../src/lib/blocked-screen-navigation-controller.js';
+import { createEmbeddedOnlyNavigationGuard } from '../src/lib/embedded-only-navigation-guard.js';
+import { createNavigationState } from '../src/lib/navigation-state.js';
 import type { VerifyResponse } from '../src/lib/native-messaging-client.js';
 
 const BLOCKED_URL = 'https://blocked.example/lesson';
@@ -237,3 +243,100 @@ void test('REG-07: reconciliation revalidates a tab after the native check', asy
   await refresh;
   assert.equal(harness.redirects.length, 0);
 });
+
+const LEARNED_HOST = 'dep-2e9c.example';
+
+async function firstDecisionForLearnedHost(url: string): Promise<{
+  redirectUrl: string;
+  policyQueries: string[][];
+}> {
+  const extensionOrigin = 'moz-extension://unit-test/';
+  const pathRules = createBackgroundPathRulesController({
+    extensionOrigin,
+    getBlockedPaths: () =>
+      Promise.resolve({ success: true, paths: [`${LEARNED_HOST}/games*`], hash: 'p1' }),
+  });
+  const subdomainRules = createBackgroundSubdomainRulesController({
+    extensionOrigin,
+    getBlockedSubdomains: () =>
+      Promise.resolve({ success: true, subdomains: [`ads.${LEARNED_HOST}`], hash: 's1' }),
+  });
+  const allowedPathRules = createBackgroundAllowedPathRulesController({
+    extensionOrigin,
+    getAllowedPaths: () =>
+      Promise.resolve({ success: true, paths: [`docs.${LEARNED_HOST}/course*`], hash: 'a1' }),
+  });
+  await Promise.all([pathRules.refresh(), subdomainRules.refresh(), allowedPathRules.refresh()]);
+
+  const policyQueries: string[][] = [];
+  const navigationState = createNavigationState();
+  const embeddedOnlyNavigationGuard = createEmbeddedOnlyNavigationGuard({
+    extensionOrigin,
+    getNavigationPolicy: (hosts) => {
+      policyQueries.push(hosts);
+      return Promise.resolve(new Map(hosts.map((host) => [host, { embeddedOnly: true }])));
+    },
+    addBlockedDomain: () => undefined,
+    saveBlockedPageContext: () => undefined,
+    redirectToBlockedScreen: () => Promise.resolve(),
+    getCurrentTabUrl: () => Promise.resolve(undefined),
+    navigationState,
+  });
+  let beforeRequest: ((details: unknown) => unknown) | undefined;
+  const ignore = { addListener: (): void => undefined };
+  registerBackgroundListeners({
+    addBlockedDomain: () => undefined,
+    browser: {
+      webRequest: {
+        onBeforeRequest: {
+          addListener: (listener: (details: unknown) => unknown): void => {
+            beforeRequest = listener;
+          },
+        },
+        onHeadersReceived: ignore,
+        onCompleted: ignore,
+        onErrorOccurred: ignore,
+      },
+      webNavigation: {
+        onBeforeNavigate: ignore,
+        onErrorOccurred: ignore,
+        onHistoryStateUpdated: ignore,
+      },
+      runtime: { getURL: (path: string) => `${extensionOrigin}${path}`, onMessage: ignore },
+      tabs: { onRemoved: ignore },
+    } as unknown as Browser,
+    clearTabRuntimeState: () => undefined,
+    disposeTab: () => undefined,
+    embeddedOnlyNavigationGuard,
+    evaluateBlockedPath: pathRules.evaluateRequest,
+    evaluateBlockedSubdomain: subdomainRules.evaluateRequest,
+    evaluateAllowedPath: allowedPathRules.evaluateRequest,
+    handleRuntimeMessage: () => Promise.resolve(undefined),
+    navigationState,
+    redirectToBlockedScreen: () => Promise.resolve(),
+  });
+
+  const result = beforeRequest?.({
+    frameId: 0,
+    method: 'GET',
+    requestId: 'nav-1',
+    tabId: 1,
+    type: 'main_frame',
+    url,
+  } as WebRequest.OnBeforeRequestDetailsType) as { redirectUrl?: string } | undefined;
+  return { redirectUrl: result?.redirectUrl ?? '', policyQueries };
+}
+
+for (const [name, url, reason] of [
+  ['blocked-path', `http://${LEARNED_HOST}/games/1`, 'BLOCKED_PATH_POLICY'],
+  ['blocked-subdomain', `http://ads.${LEARNED_HOST}/`, 'BLOCKED_SUBDOMAIN_POLICY'],
+  ['allowed-path', `http://docs.${LEARNED_HOST}/other`, 'ALLOWED_PATH_POLICY'],
+] as const) {
+  void test(`a learned host under a ${name} rule keeps that rule and its reason`, async () => {
+    const { redirectUrl, policyQueries } = await firstDecisionForLearnedHost(url);
+
+    assert.match(decodeURIComponent(redirectUrl), new RegExp(`error=${reason}`));
+    assert.doesNotMatch(redirectUrl, /EMBEDDED_ONLY_NAVIGATION/);
+    assert.deepEqual(policyQueries, []);
+  });
+}

@@ -63,6 +63,8 @@ export interface PersistentNativeTransport {
   getState: () => PersistentNativeTransportState;
   getLastDisconnectError: () => string | null;
   getCapabilities: () => ReadonlySet<string>;
+  /** Subscribes to the port becoming ready: the first connection and every reconnection. */
+  onReady: (listener: () => void) => () => void;
   /** Sends an id-correlated message over the port; rejects when the port is unusable. */
   call: (message: Record<string, unknown>, options?: { timeoutMs?: number }) => Promise<unknown>;
   /** Forces a reconnect; used when a caller detects a broken exchange. */
@@ -130,6 +132,19 @@ export function createPersistentNativeTransport(
 
   let state: PersistentNativeTransportState = 'idle';
   let stateChangedAt = now();
+  const readyListeners = new Set<() => void>();
+
+  function notifyReady(): void {
+    for (const listener of [...readyListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        logger.error('[Monitor] Error notifying native transport readiness', {
+          error: getErrorMessage(error),
+        });
+      }
+    }
+  }
 
   function setState(next: PersistentNativeTransportState): void {
     if (next === state) {
@@ -146,6 +161,9 @@ export function createPersistentNativeTransport(
       to: next,
       ms: elapsed,
     });
+    if (next === 'ready') {
+      notifyReady();
+    }
   }
   let port: Runtime.Port | null = null;
   let capabilities = new Set<string>();
@@ -476,6 +494,12 @@ export function createPersistentNativeTransport(
     getCapabilities: (): ReadonlySet<string> => capabilities,
     getLastDisconnectError: (): string | null => lastDisconnectError,
     getState: (): PersistentNativeTransportState => state,
+    onReady: (listener: () => void): (() => void) => {
+      readyListeners.add(listener);
+      return () => {
+        readyListeners.delete(listener);
+      };
+    },
     call,
     markUnhealthy: (reason: string): void => {
       markBackoff(reason);

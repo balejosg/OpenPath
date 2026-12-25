@@ -181,6 +181,7 @@ pub fn is_chatty_action(action: &str) -> bool {
             | "get-blocked-paths"
             | "get-blocked-subdomains"
             | "get-allowed-paths"
+            | "get-navigation-policy"
             | "report-extension-diagnostics"
             | "record-browser-activity"
     )
@@ -270,5 +271,10 @@ mod tests {
             assert_eq!(last.is_some(), index == 499);
         }
         assert_eq!(last.unwrap().count, 500);
+    }
+
+    #[test]
+    fn navigation_policy_reads_are_aggregated() {
+        assert!(is_chatty_action("get-navigation-policy"));
     }
 }

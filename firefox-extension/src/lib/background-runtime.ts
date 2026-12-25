@@ -28,6 +28,7 @@ import {
 } from './native-messaging-client.js';
 import { createRuntimeDependencyAutoReloadController } from './runtime-dependency-auto-reload.js';
 import { createNavigationState } from './navigation-state.js';
+import { createEmbeddedOnlyNavigationGuard } from './embedded-only-navigation-guard.js';
 import { createCaptivePortalRecoveryController } from './captive-portal-recovery-controller.js';
 import {
   submitBlockedDomainRequest as submitBlockedDomainRequestViaApi,
@@ -39,6 +40,7 @@ import {
   buildBlockedScreenRedirectUrl,
   extractHostname,
   type NativeBlockedPathsResponse,
+  unwrapViewerUrl,
 } from './path-blocking.js';
 import type { NativeBlockedSubdomainsResponse } from './subdomain-blocking.js';
 import {
@@ -220,7 +222,9 @@ export function createBackgroundRuntime(
     },
   });
 
-  async function redirectToBlockedScreen(context: BlockedScreenContext): Promise<void> {
+  async function redirectToBlockedScreen(
+    context: BlockedScreenContext & { replaceHistoryEntry?: boolean }
+  ): Promise<void> {
     try {
       const redirectUrl = buildBlockedScreenRedirectUrl({
         extensionOrigin: browser.runtime.getURL('/'),
@@ -228,7 +232,10 @@ export function createBackgroundRuntime(
         error: context.error,
         origin: context.origin,
       });
-      await browser.tabs.update(context.tabId, { url: redirectUrl });
+      await browser.tabs.update(context.tabId, {
+        url: redirectUrl,
+        ...(context.replaceHistoryEntry ? { loadReplace: true } : {}),
+      });
     } catch (error) {
       logger.error('[Monitor] No se pudo mostrar pantalla de bloqueo', {
         tabId: context.tabId,
@@ -277,6 +284,32 @@ export function createBackgroundRuntime(
       }
     },
   });
+
+  const {
+    addBlockedDomain,
+    clearBlockedDomains,
+    clearTabRuntimeState,
+    disposeTab,
+    domainStatuses,
+    getBlockedDomainsForTab,
+    getDomainStatusesForTab,
+    setDomainStatus,
+  } = blockedMonitorState;
+
+  const embeddedOnlyNavigationGuard = createEmbeddedOnlyNavigationGuard({
+    extensionOrigin,
+    getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
+    addBlockedDomain,
+    saveBlockedPageContext: (tabId, hostname, originalUrl) => {
+      saveBlockedPageContext(tabId, hostname, originalUrl);
+    },
+    redirectToBlockedScreen,
+    getCurrentTabUrl: async (tabId) => (await browser.tabs.get(tabId)).url,
+    navigationState,
+    recordDiagnostic: recordExtensionDiagnostic,
+    now,
+  });
+
   const tabReconciliationController = createBackgroundTabReconciliationController({
     getPolicyVersion,
     checkDomains: (domains) => nativeMessagingClient.checkDomains(domains),
@@ -297,18 +330,11 @@ export function createBackgroundRuntime(
     queryTabs: () => browser.tabs.query({}),
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
       redirectToBlockedScreen({ tabId, hostname, error, origin: null }),
+    embeddedOnly: {
+      getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
+      guard: embeddedOnlyNavigationGuard,
+    },
   });
-
-  const {
-    addBlockedDomain,
-    clearBlockedDomains,
-    clearTabRuntimeState,
-    disposeTab,
-    domainStatuses,
-    getBlockedDomainsForTab,
-    getDomainStatusesForTab,
-    setDomainStatus,
-  } = blockedMonitorState;
 
   function buildBlockedPageContextKey(tabId: number, domain: string): string {
     return `${tabId.toString()}:${domain.trim().toLowerCase()}`;
@@ -324,7 +350,7 @@ export function createBackgroundRuntime(
       return;
     }
 
-    const context = { domain: normalizedDomain, originalUrl };
+    const context = { domain: normalizedDomain, originalUrl: unwrapViewerUrl(originalUrl) };
     blockedPageContextByTabAndDomain.set(
       buildBlockedPageContextKey(tabId, normalizedDomain),
       context
@@ -632,6 +658,7 @@ export function createBackgroundRuntime(
       }
       return response;
     },
+    getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
     verifyDomains: checkDomainsWithNative,
     verifyLocalContentAccess: async () => {
       if (nativeTrustController.isManaged()) {
@@ -687,6 +714,10 @@ export function createBackgroundRuntime(
         });
       },
     });
+    // Tabs loaded while the port was down were never asked about: re-examine them.
+    nativeMessagingClient.onTransportReady(() => {
+      void tabReconciliationController.refresh(true);
+    });
     // Pre-warm the native connection so the first blocked-screen confirmation does not pay the
     // connect() cost while the user waits for the page. Fire-and-forget; warmUp never throws.
     void nativeMessagingClient.warmUp();
@@ -716,6 +747,7 @@ export function createBackgroundRuntime(
       recoverCaptivePortalNavigation,
       handleRuntimeMessage,
       navigationState,
+      embeddedOnlyNavigationGuard,
       noteMainFrameNavigation: (context) => {
         runtimeDependencyAutoReload.noteNavigationStarted(context);
         browserActivityReporter.noteActivity();

@@ -192,6 +192,7 @@ function New-NativeHostParitySequence {
         @{ name = 'get-local-content-policy'; message = @{ action = 'get-local-content-policy' } },
         @{ name = 'check'; message = @{ action = 'check'; domains = @('anchor1.parity.invalid', 'depwhitelisted.parity.invalid', 'blocked9.parity.invalid', 'exactdep.parity.invalid', 'portal.parity.invalid', 'unlisted1.parity.invalid', '127.0.0.1', 'localhost', '127.0.0.256') } },
         @{ name = 'check-loopback-fixture'; message = @{ action = 'check'; domains = $loopbackHosts } },
+        @{ name = 'get-navigation-policy'; message = @{ action = 'get-navigation-policy'; domains = @('overlaydep.parity.invalid', 'pendingdep.parity.invalid', 'exactdep.parity.invalid', 'depwhitelisted.parity.invalid', 'unlisted1.parity.invalid', '127.0.0.1', '::1', 'localhost') } },
         @{ name = 'update-whitelist-noop'; message = @{ action = 'update-whitelist'; domains = @('depwhitelisted.parity.invalid') } },
         @{ name = 'dependency-invalid-payload'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid' } },
         @{ name = 'dependency-same-host'; message = @{ action = 'allow-local-runtime-dependency'; anchorHost = 'anchor1.parity.invalid'; dependencyHost = 'anchor1.parity.invalid'; requestType = 'script' } },

@@ -1,5 +1,8 @@
 import { t } from './i18n.js';
 
+/** Block reason of a site that only works as a resource of other pages. */
+export const EMBEDDED_ONLY_NAVIGATION_ERROR = 'EMBEDDED_ONLY_NAVIGATION';
+
 export const SUBMIT_BLOCKED_DOMAIN_REQUEST_ACTION = 'submitBlockedDomainRequest' as const;
 export const GET_RECENT_BLOCKED_DOMAIN_REQUEST_STATUS_ACTION =
   'getRecentBlockedDomainRequestStatus' as const;

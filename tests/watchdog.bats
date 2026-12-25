@@ -478,3 +478,129 @@ EOF
     [[ "$output" == *"nameserver 8.8.4.4"* ]]
     [[ "$output" != *"224.0.0.1"* ]]
 }
+
+# ============== fail-open status read by the native host ==============
+
+# Writes a script that runs the real watchdog main() with its checks stubbed.
+# Usage: bash <script> <failure mode open: 0|1> <fail count> <rollback result: 0|1>
+_write_watchdog_main_runner() {
+    local script="$1"
+    local watchdog="$PROJECT_DIR/linux/scripts/runtime/dnsmasq-watchdog.sh"
+    {
+        cat <<'EOS'
+#!/bin/bash
+set -o pipefail
+open_mode="$1"; count="$2"; rollback="$3"
+log() { :; }
+EOS
+        grep '^HEALTH_FILE=' "$watchdog"
+        # main() holds here-documents with a closing brace at column 0.
+        awk '/^main\(\) \{/ { in_main = 1 } /^# Whole hours since/ { exit } in_main' "$watchdog"
+        cat <<'EOS'
+MAX_CONSECUTIVE_FAILS=3
+get_fail_count() { echo "$count"; }
+reset_fail_count() { count=0; }
+close_expired_portal_mode() { return 1; }
+attempt_rollback_recovery() { [ "$rollback" = 1 ]; }
+_watchdog_failure_mode_is_open() { [ "$open_mode" = 1 ]; }
+deactivate_firewall() { :; }
+enter_protected_mode() { :; }
+exit_protected_mode() { :; }
+report_health_to_api() { :; }
+check_dnsmasq_running() { return 0; }
+check_dns_resolving() { return 0; }
+check_upstream_dns() { return 0; }
+check_resolv_conf() { return 0; }
+check_integrity() { return 0; }
+main
+EOS
+    } > "$script"
+}
+
+@test "watchdog writes a health status everyone can read and clears FAIL_OPEN on recovery" {
+    local runner="$TEST_TMP_DIR/watchdog-main.sh"
+    _write_watchdog_main_runner "$runner"
+    export CONFIG_DIR="$TEST_TMP_DIR/state"
+    export OPENPATH_HEALTH_STATUS_FILE="$TEST_TMP_DIR/health/health-status"
+    mkdir -p "$CONFIG_DIR" "$TEST_TMP_DIR/health"
+
+    local scenario args expected
+    for scenario in "1 3 0:FAIL_OPEN" "1 3 1:DEGRADED" "0 3 0:PROTECTED" "1 0 0:HEALTHY"; do
+        args="${scenario%:*}"
+        expected="${scenario#*:}"
+        rm -f "$OPENPATH_HEALTH_STATUS_FILE"
+        if [ "$expected" != "FAIL_OPEN" ]; then
+            # A previous outage left FAIL_OPEN behind, unreadable to students.
+            printf '{\n    "status": "FAIL_OPEN"\n}\n' >"$OPENPATH_HEALTH_STATUS_FILE"
+            chmod 600 "$OPENPATH_HEALTH_STATUS_FILE"
+        fi
+        # shellcheck disable=SC2086  # three separate runner arguments
+        (umask 077 && bash "$runner" $args) || true
+        grep -q "\"status\": \"$expected\"" "$OPENPATH_HEALTH_STATUS_FILE"
+        [ "$(stat -c %a "$OPENPATH_HEALTH_STATUS_FILE")" = "644" ]
+    done
+}
+
+_source_activation_libs() {
+    export ETC_CONFIG_DIR="$TEST_TMP_DIR/etc"
+    export VAR_STATE_DIR="$TEST_TMP_DIR/state"
+    export LOG_FILE="$TEST_TMP_DIR/openpath.log"
+    mkdir -p "$ETC_CONFIG_DIR" "$VAR_STATE_DIR"
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/firewall.sh"
+    local name
+    for name in add_critical_rule add_important_rule add_optional_rule apply_bridge_enforcement \
+        apply_vpn_interface_block_rules apply_upstream_dns_owner_rule apply_doh_block_rules \
+        apply_vpn_port_block_rules apply_tor_block_rules ensure_allow_dst_ipset apply_icmp_egress_rules \
+        apply_http_egress_rules apply_ntp_egress_rules apply_rfc1918_egress_rules \
+        apply_sinkhole_fast_fail_rules apply_forward_default_deny apply_ipv6_firewall save_firewall_rules; do
+        eval "$name() { return 0; }"
+    done
+    ip() { echo "default via 192.0.2.1 dev test0"; }
+    log() { :; }
+    PRIMARY_DNS=192.0.2.53
+}
+
+_write_health_status() {
+    printf '{\n    "status": "%s"\n}\n' "$1" > "$VAR_STATE_DIR/health-status"
+}
+
+@test "reactivating the restrictive firewall clears a stale FAIL_OPEN status" {
+    _source_activation_libs
+    verify_firewall_rules() { return 0; }
+
+    _write_health_status FAIL_OPEN
+    activate_firewall
+    [ ! -e "$VAR_STATE_DIR/health-status" ]
+
+    _write_health_status PROTECTED
+    activate_firewall
+    grep -q PROTECTED "$VAR_STATE_DIR/health-status"
+}
+
+@test "a failed firewall activation keeps the FAIL_OPEN status" {
+    _source_activation_libs
+    verify_firewall_rules() { return 1; }
+    _write_health_status FAIL_OPEN
+
+    run activate_firewall
+
+    [ "$status" -ne 0 ]
+    grep -q FAIL_OPEN "$VAR_STATE_DIR/health-status"
+}
+
+@test "early-boot firewall restore clears a FAIL_OPEN status left by the previous boot" {
+    export OPENPATH_HEALTH_STATUS_FILE="$TEST_TMP_DIR/health-status"
+    export OPENPATH_IPTABLES_RULES_V4="$TEST_TMP_DIR/no-rules.v4"
+    export OPENPATH_IPSET_STATE_FILE="$TEST_TMP_DIR/no-ipsets"
+    printf '{\n    "status": "FAIL_OPEN"\n}\n' > "$OPENPATH_HEALTH_STATUS_FILE"
+
+    run bash -c '
+        OPENPATH_FIREWALL_RESTORE_SOURCE_ONLY=1 source "$1"
+        iptables() { :; }; ip6tables() { :; }; ipset() { :; }; logger() { :; }
+        openpath_firewall_restore_main
+    ' _ "$PROJECT_DIR/linux/scripts/runtime/openpath-firewall-restore.sh"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$OPENPATH_HEALTH_STATUS_FILE" ]
+}

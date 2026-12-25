@@ -254,6 +254,37 @@ function Test-OpenPathRuntimeDependencyEntryReady {
     return ($DocumentGeneration -gt 0 -and $AppliedGeneration -ge $DocumentGeneration)
 }
 
+function Select-OpenPathUnexpiredRuntimeDependencyHosts {
+    <#
+    .SYNOPSIS
+    Normalized dependency hosts of the entries that have no expiry or a readable one in the future.
+    .DESCRIPTION
+    Readiness is the caller's filter: pass only entries already applied to DNS.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][object[]]$Entries = @())
+
+    # Loaded here, not with this file: the native host keeps state readers off its startup path.
+    if (-not (Get-Command -Name 'ConvertTo-OpenPathUtcTimestamp' -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'CaptivePortal.StateFiles.ps1')
+    }
+
+    $now = (Get-Date).ToUniversalTime()
+    return @(
+        @($Entries) |
+            Where-Object {
+                if ($null -eq $_) { return $false }
+                $expiry = $_.PSObject.Properties['expiresAt']
+                if ($null -eq $expiry -or $null -eq $expiry.Value) { return $true }
+                $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value $expiry.Value
+                return ($null -ne $expiresAt -and $expiresAt -gt $now)
+            } |
+            ForEach-Object { ([string]$_.dependencyHost).Trim().TrimEnd('.').ToLowerInvariant() } |
+            Where-Object { $_ } |
+            Select-Object -Unique
+    )
+}
+
 function Get-OpenPathRuntimeDependencyPairKey {
     # builds the case-insensitive anchor|dependency key used to compare overlay entry sets
     [CmdletBinding()]

@@ -151,6 +151,12 @@ pub struct HostPaths {
     pub system_disabled_flag: PathBuf,
     pub transport_conf: PathBuf,
     pub diagnostics_conf: PathBuf,
+    pub navigation_guard_conf: PathBuf,
+    pub captive_public_path: PathBuf,
+    pub captive_state_path: PathBuf,
+    pub portal_domains_conf: PathBuf,
+    pub failure_mode_public_path: PathBuf,
+    pub health_status_path: PathBuf,
     pub update_script: PathBuf,
     pub update_timeout_ms: u64,
     pub update_lock_path: PathBuf,
@@ -285,6 +291,18 @@ impl HostPaths {
             .unwrap_or_else(|| etc_dir.join("runtime-dependency-persistent-transport.conf"));
         let diagnostics_conf = env_path("OPENPATH_EXTENSION_DIAGNOSTICS_CONF")
             .unwrap_or_else(|| etc_dir.join("extension-diagnostics.conf"));
+        let navigation_guard_conf = env_path("OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF")
+            .unwrap_or_else(|| etc_dir.join("embedded-only-navigation-guard.conf"));
+        let captive_public_path = env_path("OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH")
+            .unwrap_or_else(|| data_dir.join("captive-portal-public.json"));
+        let captive_state_path = env_path("CAPTIVE_PORTAL_STATE_FILE")
+            .unwrap_or_else(|| data_dir.join("captive-portal-active.state"));
+        let portal_domains_conf = env_path("OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF")
+            .unwrap_or_else(|| etc_dir.join("captive-portal-domains.conf"));
+        let failure_mode_public_path = env_path("OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH")
+            .unwrap_or_else(|| data_dir.join("dns-failure-mode-public.json"));
+        let health_status_path = env_path("OPENPATH_HEALTH_STATUS_FILE")
+            .unwrap_or_else(|| data_dir.join("health-status"));
         let update_script = env_path("OPENPATH_NATIVE_HOST_UPDATE_SCRIPT")
             .unwrap_or_else(|| PathBuf::from("/usr/local/bin/openpath-update.sh"));
         let update_timeout_ms = env_nonempty("OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS")
@@ -316,6 +334,12 @@ impl HostPaths {
             system_disabled_flag,
             transport_conf,
             diagnostics_conf,
+            navigation_guard_conf,
+            captive_public_path,
+            captive_state_path,
+            portal_domains_conf,
+            failure_mode_public_path,
+            health_status_path,
             update_script,
             update_timeout_ms,
             update_lock_path,

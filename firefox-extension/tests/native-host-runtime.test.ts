@@ -981,6 +981,7 @@ void test('native host announces persistent transport capabilities and honours r
     'runtime-dependency-check-batch',
     'message-id-echo',
     'signed-policy',
+    'navigation-policy',
     'runtime-dependency-auto-reload',
     'extension-diagnostics',
     'browser-activity',
@@ -997,6 +998,7 @@ void test('native host announces persistent transport capabilities and honours r
     'runtime-dependency-check-batch',
     'message-id-echo',
     'signed-policy',
+    'navigation-policy',
     'runtime-dependency-auto-reload',
     'browser-activity',
   ]);
@@ -1012,7 +1014,56 @@ void test('native host announces persistent transport capabilities and honours r
     'runtime-dependency-check-batch',
     'message-id-echo',
     'signed-policy',
+    'navigation-policy',
   ]);
+});
+
+void test('native host marks only exactly learned domains as embedded-only', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'openpath-native-host-navigation-'));
+  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const env = baseEnv(runtimeDir);
+  const learned = 'dep-k4t9.example';
+  writeFileSync(
+    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    JSON.stringify({
+      version: 1,
+      generation: 1,
+      appliedGeneration: 1,
+      entries: [{ anchorHost: 'allowed.example', dependencyHost: learned, generation: 1 }],
+    }),
+    'utf8'
+  );
+  const query = {
+    action: 'get-navigation-policy',
+    domains: [learned, `www.${learned}`, 'allowed.example'],
+  };
+  const read = (): { domain: string; embedded_only: boolean; policy_version: string }[] => {
+    const response = runNativeHostOnce(env, query) as {
+      action?: string;
+      results?: { domain: string; embedded_only: boolean; policy_version: string }[];
+      success?: boolean;
+    };
+    assert.equal(response.success, true);
+    assert.equal(response.action, 'get-navigation-policy');
+    return response.results ?? [];
+  };
+
+  const active = read();
+  assert.deepEqual(
+    active.map((result) => [result.domain, result.embedded_only]),
+    [
+      [learned, true],
+      [`www.${learned}`, false],
+      ['allowed.example', false],
+    ]
+  );
+  assert.match(firstResult(active).policy_version, /^[0-9a-f]{64}$/);
+
+  mkdirSync(join(runtimeDir, 'etc'), { recursive: true });
+  writeFileSync(join(runtimeDir, 'etc', 'embedded-only-navigation-guard.conf'), 'disabled\n');
+  const suspended = read();
+  assert.equal(firstResult(suspended).embedded_only, false);
+  assert.notEqual(firstResult(suspended).policy_version, firstResult(active).policy_version);
 });
 
 void test('native host writes sanitized extension diagnostics and caps the batch', () => {

@@ -15,6 +15,47 @@ function Get-NativeHostConfiguredCaptivePortalDomains {
     }
 }
 
+function Test-NativeHostPortalInProgress {
+    <#
+    .SYNOPSIS
+    True while the agent publishes an unexpired captive portal (data\captive-portal-public.json). Reads only: no probe, no recovery.
+    #>
+    $path = Get-OpenPathCapabilityStoragePath -Name CaptivePortalPublicState -OpenPathRoot $script:OpenPathRoot
+    $state = Read-OpenPathCaptivePortalStateJson -Path $path
+    if (-not $state -or -not $state.PSObject.Properties['expiresAt']) { return $false }
+    if ($state.PSObject.Properties['active'] -and $state.active -is [bool] -and -not $state.active) { return $false }
+
+    $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value $state.expiresAt
+    return ($null -ne $expiresAt -and $expiresAt -gt (Get-Date).ToUniversalTime())
+}
+
+function Get-NativeHostDeclaredPortalDomains {
+    <#
+    .SYNOPSIS
+    Captive portal domains declared to this computer: native state, config.json and CAPTIVE_PORTAL_SPLIT_DNS_HOSTS.
+    #>
+    param([AllowNull()][PSCustomObject]$State = $null)
+
+    $candidates = @()
+    if ($State -and $State.PSObject.Properties['captivePortalDomains']) {
+        $candidates += @($State.captivePortalDomains)
+    }
+    $config = Read-OpenPathCaptivePortalStateJson -Path (Join-Path $script:OpenPathRoot 'data\config.json')
+    if ($config -and $config.PSObject.Properties['captivePortalDomains']) {
+        $candidates += @($config.captivePortalDomains)
+    }
+    if ($env:CAPTIVE_PORTAL_SPLIT_DNS_HOSTS) {
+        $candidates += @($env:CAPTIVE_PORTAL_SPLIT_DNS_HOSTS -split ',')
+    }
+
+    return @(
+        $candidates |
+            ForEach-Object { ([string]$_).Trim().TrimEnd('.').ToLowerInvariant() } |
+            Where-Object { $_ -match '^[a-z0-9.-]+$' } |
+            Select-Object -Unique
+    )
+}
+
 function Get-NativeHostCaptivePortalEffectiveHosts {
     <#
     .SYNOPSIS

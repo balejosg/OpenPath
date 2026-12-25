@@ -68,6 +68,9 @@
     "message": "Native host v$VERSION$",
     "placeholders": { "version": { "content": "$1" } }
   },
+  "popupEmbeddedOnly": {
+    "message": "ONLY INSIDE OTHER PAGES"
+  },
   "popupNativeHostConnectError": { "message": "Could not connect to the native host" },
   "popupLocalUpdateRetrying": { "message": "Retrying local update" },
   "popupLocalUpdateCompleted": { "message": "Local update completed" },
@@ -84,6 +87,9 @@
   },
   "blockedLoopbackMessage": {
     "message": "Pages from this computer (localhost) are not allowed in this class"
+  },
+  "blockedEmbeddedOnlyMessage": {
+    "message": "This site is only used inside other pages, so you cannot open it directly. If you need it, you can request a review. The request will remain pending until it is approved."
   },
   "blockedLocalContentMessage": {
     "message": "Files from this computer cannot be opened in this class"

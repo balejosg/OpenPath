@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import { describe, test } from 'node:test';
 
 import {
+  EMBEDDED_ONLY_NAVIGATION_ERROR,
   SUBMIT_BLOCKED_DOMAIN_REQUEST_ACTION,
   buildBlockedScreenContextFromSearch,
   buildSubmitBlockedDomainRequestMessage,
@@ -10,6 +11,10 @@ import {
 } from '../src/lib/blocked-screen-contract.js';
 
 void describe('blocked screen contract', () => {
+  void test('names the block of a site that only works inside other pages', () => {
+    assert.strictEqual(EMBEDDED_ONLY_NAVIGATION_ERROR, 'EMBEDDED_ONLY_NAVIGATION');
+  });
+
   void test('separates blocked screen display fallbacks from request payload data', () => {
     const context = buildBlockedScreenContextFromSearch(
       '?blockedUrl=https%3A%2F%2Flearning.example%2Flesson&error=NS_ERROR_UNKNOWN_HOST'

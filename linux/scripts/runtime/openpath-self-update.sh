@@ -131,6 +131,7 @@ PRESERVE_FILES=(
     "/etc/openpath/health-api-secret.conf"
     "/etc/openpath/overrides.conf"
     "/etc/openpath/config-overrides.conf"
+    "/etc/openpath/embedded-only-navigation-guard.conf"
     "/var/lib/openpath/whitelist.txt"
     "/var/lib/openpath/whitelist-domains.conf"
     "/var/lib/openpath/resolv.conf.backup"

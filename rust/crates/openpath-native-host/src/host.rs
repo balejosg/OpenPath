@@ -1,13 +1,14 @@
 use crate::logging::Logger;
 use crate::paths::{
-    file_modified_seconds, file_mtime_seconds, read_bytes_shared, read_etc_conf, read_native_state,
-    read_text_shared, read_whitelist_sections, HostPaths,
+    conf_switch_on, config_switch_on, file_modified_seconds, file_mtime_seconds, read_bytes_shared,
+    read_etc_conf, read_json_object, read_native_state, read_text_shared, read_whitelist_sections,
+    HostPaths,
 };
 use crate::platform;
 use openpath_core::captive_portal::{
-    invalid_host_response, is_valid_request_id, marker_summary, parse_active_marker,
-    recent_success_response, recovery_hosts, recovery_request_payload, ACTION_RECOVER,
-    RECENT_SUCCESS_SECONDS, RECOVERY_TASK_NAME,
+    invalid_host_response, is_valid_request_id, linux_portal_marker_active, marker_summary,
+    parse_active_marker, recent_success_response, recovery_hosts, recovery_request_payload,
+    ACTION_RECOVER, RECENT_SUCCESS_SECONDS, RECOVERY_TASK_NAME,
 };
 use openpath_core::diagnostics::{
     is_chatty_action, sanitize_diagnostic_events, ChattyAggregator, DiagnosticsRateLimiter,
@@ -21,8 +22,8 @@ use openpath_core::overlay::{
     entry_is_ready, entry_state, entry_state as overlay_entry_state, OverlayDocument,
 };
 use openpath_core::policy::{
-    linux_policy_version, local_content_verdict, windows_policy_version, DecisionKind,
-    PolicySnapshot, PreparedPolicy,
+    embedded_only, linux_policy_version, local_content_verdict, windows_policy_version,
+    DecisionKind, GuardSuspension, PolicySnapshot, PreparedPolicy,
 };
 use openpath_core::runtime_dependency::{
     has_sensitive_field, normalize_message_host, parse_mode, queue_request_payload,
@@ -548,6 +549,8 @@ impl Host {
         capabilities.push("runtime-dependency-check-batch");
         capabilities.push("message-id-echo");
         capabilities.push("signed-policy");
+        // Announced whatever the kill switches say: they are read on every call.
+        capabilities.push("navigation-policy");
         if !transport_disabled {
             capabilities.push("runtime-dependency-auto-reload");
         }
@@ -658,52 +661,125 @@ impl Host {
     }
 
     fn runtime_dependency_domains(&self, state: &Map<String, Value>) -> Vec<String> {
-        let mut domains: Vec<String> = Vec::new();
-        let read_state_domains = cfg!(windows) || self.paths.state_path.is_file();
-        if read_state_domains {
-            if let Some(items) = state
-                .get("runtimeDependencyDomains")
-                .and_then(Value::as_array)
-            {
-                for item in items {
-                    if let Some(value) = item.as_str() {
-                        if let Some(normalized) = normalize_host(value) {
-                            if !domains.contains(&normalized) {
-                                domains.push(normalized);
-                            }
-                        }
-                    }
-                }
-            }
-            return domains;
+        if cfg!(windows) || self.paths.state_path.is_file() {
+            state_dependency_domains(state)
+        } else {
+            overlay_dependency_domains(&self.overlay_document())
         }
-        let overlay = self.overlay_document();
+    }
+
+    /// Learned list for `get-navigation-policy`: a readable overlay is the
+    /// authority on both platforms (the Windows state copy can lag behind it);
+    /// the state list is only the fallback without one.
+    fn learned_dependency_domains(&self, state: &Map<String, Value>) -> Vec<String> {
+        self.learned_dependency_domains_with(state, read_text_shared)
+    }
+
+    /// One read decides both "readable" and the content: the PowerShell writer
+    /// is not atomic, so a second read can find the file half written.
+    fn learned_dependency_domains_with(
+        &self,
+        state: &Map<String, Value>,
+        read: impl FnOnce(&Path) -> String,
+    ) -> Vec<String> {
+        let raw = read(&self.paths.overlay_path);
+        if serde_json::from_str::<Map<String, Value>>(&raw).is_ok() {
+            overlay_dependency_domains(&OverlayDocument::parse(&raw))
+        } else {
+            state_dependency_domains(state)
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Embedded-only navigation guard
+    // -----------------------------------------------------------------------
+
+    fn navigation_guard_disabled(&self) -> bool {
+        if self.is_windows_policy_layout() {
+            config_switch_on(
+                &self.paths.state_path,
+                "embeddedOnlyNavigationGuardDisabled",
+            )
+        } else {
+            conf_switch_on(&self.paths.navigation_guard_conf)
+        }
+    }
+
+    /// Reads only what the agent publishes; never probes nor triggers recovery.
+    fn navigation_portal_in_progress(&self) -> bool {
         let now = current_unix_seconds();
-        for entry in &overlay.entries {
-            if !entry_is_ready(entry, overlay.generation, overlay.applied_generation) {
-                continue;
-            }
-            if let Some(expires_at) = entry.get("expiresAt") {
-                if !expires_at.is_null() {
-                    let Some(parsed) = expires_at.as_str().and_then(parse_iso8601_utc) else {
-                        continue;
-                    };
-                    if parsed <= now {
-                        continue;
-                    }
-                }
-            }
-            if let Some(normalized) = entry
-                .get("dependencyHost")
-                .and_then(Value::as_str)
-                .and_then(normalize_host)
-            {
-                if !domains.contains(&normalized) {
-                    domains.push(normalized);
-                }
-            }
+        if self.is_windows_policy_layout() {
+            let raw = read_text_shared(&self.paths.captive_public_path);
+            parse_active_marker(&raw, 0, now).is_some()
+        } else {
+            linux_portal_marker_active(&read_text_shared(&self.paths.captive_state_path), now)
+        }
+    }
+
+    fn dns_failure_mode_open(&self) -> bool {
+        let (path, key) = if self.is_windows_policy_layout() {
+            (&self.paths.failure_mode_public_path, "mode")
+        } else {
+            (&self.paths.health_status_path, "status")
+        };
+        let Some(object) = read_json_object(path) else {
+            return false;
+        };
+        let value = object.get(key).and_then(Value::as_str).unwrap_or("");
+        if self.is_windows_policy_layout() {
+            value.eq_ignore_ascii_case("open")
+        } else {
+            value == "FAIL_OPEN"
+        }
+    }
+
+    fn declared_portal_domains(&self, policy: &LoadedPolicy) -> Vec<String> {
+        let mut domains = policy.snapshot.captive_hosts.clone();
+        if !self.is_windows_policy_layout() {
+            let raw = read_text_shared(&self.paths.portal_domains_conf);
+            domains.extend(
+                raw.lines()
+                    .filter_map(|line| normalize_host(line.split('#').next().unwrap_or(""))),
+            );
         }
         domains
+    }
+
+    fn navigation_policy_action(
+        &self,
+        message: &Value,
+        state: &Map<String, Value>,
+        policy: &LoadedPolicy,
+    ) -> Value {
+        let domains = message_domains(message);
+        let verdicts = embedded_only(
+            &policy.snapshot,
+            self.is_windows_policy_layout(),
+            self.learned_dependency_domains(state),
+            &self.declared_portal_domains(policy),
+            GuardSuspension {
+                kill_switch: self.navigation_guard_disabled(),
+                portal_in_progress: self.navigation_portal_in_progress(),
+                failure_mode_open: self.dns_failure_mode_open(),
+            },
+            &domains,
+        );
+        let results: Vec<Value> = domains
+            .iter()
+            .zip(verdicts)
+            .map(|(domain, embedded)| {
+                json!({
+                    "domain": domain,
+                    "embedded_only": embedded,
+                    "policy_version": policy.version,
+                })
+            })
+            .collect();
+        json!({
+            "success": true,
+            "action": "get-navigation-policy",
+            "results": results,
+        })
     }
 
     fn disabled_flag_active(&self) -> bool {
@@ -755,6 +831,14 @@ impl Host {
                 if !material.contains(host) {
                     material.push(host.clone());
                 }
+            }
+            // Added only while they apply, so other revisions stay stable.
+            // `@` cannot appear in a host name.
+            if self.navigation_guard_disabled() {
+                material.push("@guard-disabled".to_string());
+            }
+            if self.navigation_portal_in_progress() {
+                material.push("@portal-active".to_string());
             }
             linux_policy_version(&raw, disabled_flag, &material)
         };
@@ -1440,6 +1524,7 @@ impl Host {
                 "subdomains",
             ),
             "check" => self.check_action(message, state, policy),
+            "get-navigation-policy" => self.navigation_policy_action(message, state, policy),
             "get-policy-version" => {
                 if !policy.known || policy.version.is_empty() {
                     json!({
@@ -3115,6 +3200,56 @@ fn portal_recovery_probe_requested(message: &Value) -> bool {
         )
 }
 
+fn state_dependency_domains(state: &Map<String, Value>) -> Vec<String> {
+    let mut domains: Vec<String> = Vec::new();
+    if let Some(items) = state
+        .get("runtimeDependencyDomains")
+        .and_then(Value::as_array)
+    {
+        for item in items {
+            if let Some(value) = item.as_str() {
+                if let Some(normalized) = normalize_host(value) {
+                    if !domains.contains(&normalized) {
+                        domains.push(normalized);
+                    }
+                }
+            }
+        }
+    }
+    domains
+}
+
+/// Applied and unexpired overlay dependencies.
+fn overlay_dependency_domains(overlay: &OverlayDocument) -> Vec<String> {
+    let mut domains: Vec<String> = Vec::new();
+    let now = current_unix_seconds();
+    for entry in &overlay.entries {
+        if !entry_is_ready(entry, overlay.generation, overlay.applied_generation) {
+            continue;
+        }
+        if let Some(expires_at) = entry.get("expiresAt") {
+            if !expires_at.is_null() {
+                let Some(parsed) = expires_at.as_str().and_then(parse_iso8601_utc) else {
+                    continue;
+                };
+                if parsed <= now {
+                    continue;
+                }
+            }
+        }
+        if let Some(normalized) = entry
+            .get("dependencyHost")
+            .and_then(Value::as_str)
+            .and_then(normalize_host)
+        {
+            if !domains.contains(&normalized) {
+                domains.push(normalized);
+            }
+        }
+    }
+    domains
+}
+
 fn message_domains(message: &Value) -> Vec<String> {
     let raw = message
         .get("domains")
@@ -3466,6 +3601,29 @@ mod tests {
     }
 
     #[test]
+    fn a_torn_second_read_cannot_empty_the_learned_list() {
+        let dir = std::env::temp_dir().join(format!("openpath-overlay-{}", std::process::id()));
+        let host = test_host(&dir);
+        let complete = json!({
+            "generation": 1,
+            "appliedGeneration": 1,
+            "entries": [{"dependencyHost": "dep-7a1c.example"}],
+        })
+        .to_string();
+        // The writer is not atomic: any read after the first may find it half done.
+        let mut reads = 0;
+        let learned = host.learned_dependency_domains_with(&Map::new(), |_| {
+            reads += 1;
+            if reads == 1 {
+                complete.clone()
+            } else {
+                complete[..complete.len() / 2].to_string()
+            }
+        });
+        assert_eq!(learned, vec!["dep-7a1c.example".to_string()]);
+    }
+
+    #[test]
     fn portal_probe_cache_honours_the_fifteen_second_cooldown() {
         let mut cache = HashMap::new();
         let now = Instant::now();
@@ -3503,6 +3661,12 @@ mod tests {
             system_disabled_flag: root.join("disabled.flag"),
             transport_conf: root.join("transport.conf"),
             diagnostics_conf: root.join("diagnostics.conf"),
+            navigation_guard_conf: root.join("embedded-only-navigation-guard.conf"),
+            captive_public_path: root.join("captive-portal-public.json"),
+            captive_state_path: root.join("captive-portal-active.state"),
+            portal_domains_conf: root.join("captive-portal-domains.conf"),
+            failure_mode_public_path: root.join("dns-failure-mode-public.json"),
+            health_status_path: root.join("health-status"),
             update_script: root.join("update.sh"),
             update_timeout_ms: 1000,
             update_lock_path: root.join("update.lock"),

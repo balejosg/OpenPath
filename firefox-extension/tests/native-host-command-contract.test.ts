@@ -20,6 +20,7 @@ void test('unified native host dispatches every documented action without a Pyth
     'check',
     'get-policy-version',
     'get-local-content-policy',
+    'get-navigation-policy',
     'update-whitelist',
     'report-extension-diagnostics',
     'record-browser-activity',

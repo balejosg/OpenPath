@@ -60,6 +60,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AcrylicConfigWriter.ps1`
 - `internal/AcrylicHostsModel.ps1`
 - `internal/AcrylicHostsRenderer.ps1`
+- `internal/AgentPublicState.ps1`: student-readable projections of the captive-portal and DNS failure-mode states for the unelevated native host.
 - `internal/AgentReleaseSignature.ps1`: signed canary agent release verification (leaf helper, no module state).
 - `internal/AgentService.Build.ps1`: the switch between the Acrylic and `openpathd` DNS engines (ensure, recovery, fallback) and the trust checks for the staged binary and its scripts.
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
@@ -75,7 +76,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/CaptivePortal.DiagnosticsDiscovery.ps1`
 - `internal/CaptivePortal.RecoveryRunner.ps1`: SYSTEM-side captive-portal recovery queue runner.
 - `internal/CaptivePortal.RecoveryTransition.ps1`
-- `internal/CaptivePortal.StateFiles.ps1`: single owner of the captive-portal state-file read.
+- `internal/CaptivePortal.StateFiles.ps1`: single owner of the captive-portal state-file read and of state timestamp parsing.
 - `internal/Cleanup.AppControl.ps1`: shared, dependency-free leaf that removes OpenPath-managed AppLocker rules, MDM bridge instances and restricted group.
 - `internal/Cleanup.Artifacts.ps1`: shared, dependency-free leaf that removes hosts valve blocks, failure-mode artifacts, browser policies, registry keys, and policy-store entries.
 - `internal/Cleanup.ProcessesAndTasks.ps1`: shared, dependency-free leaf that stops OpenPath processes and removes agent scheduled tasks.

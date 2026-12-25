@@ -808,6 +808,165 @@ void describe('blocked page entrypoint', () => {
     assert.deepEqual(navigations, ['https://es.wikipedia.org/wiki/Aula']);
   });
 
+  void test('verifies the ancestors of a view-source destination too', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, runtimeMessages } = installSubmitFixture({
+      blockedDomain: 'es.wikipedia.org',
+      originalUrl: 'view-source:https://lessons.other-7d2.example/wiki',
+      statusPayloads: [{ success: true, status: 'approved', domain: 'es.wikipedia.org' }],
+      verifyResponse: {
+        success: true,
+        results: [{ domain: 'es.wikipedia.org', inWhitelist: true }],
+      },
+    });
+    const verifications = (): unknown[] =>
+      runtimeMessages.filter(
+        (message) => (message as { action?: string }).action === 'verifyDomains'
+      );
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => verifications().length > 0);
+
+    assert.deepEqual(verifications()[0], {
+      action: 'verifyDomains',
+      domains: [
+        'es.wikipedia.org',
+        'wikipedia.org',
+        'lessons.other-7d2.example',
+        'other-7d2.example',
+      ],
+    });
+  });
+
+  void test('explains an embedded-only block and requests that domain', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, message, runtimeMessages } = installSubmitFixture({
+      blockedDomain: 'dep-2b7e.example',
+      error: 'EMBEDDED_ONLY_NAVIGATION',
+      submitPayload: { success: true, status: 'pending' },
+    });
+
+    main();
+    assert.equal(
+      message.textContent,
+      'This site is only used inside other pages, so you cannot open it directly. If you need it, you can request a review. The request will remain pending until it is approved.'
+    );
+    assert.equal(elements.get('blocked-error')?.textContent, 'EMBEDDED_ONLY_NAVIGATION');
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => runtimeMessages.length > 0);
+
+    assert.deepEqual(runtimeMessages[0], {
+      action: 'submitBlockedDomainRequest',
+      domain: 'dep-2b7e.example',
+      reason: 'needed for class',
+      error: 'EMBEDDED_ONLY_NAVIGATION',
+    });
+  });
+
+  for (const [name, results] of [
+    ['', [{ domain: 'app.dep-3c8f.example', inWhitelist: true, embeddedOnly: true }]],
+    [
+      ' even with an allowed ancestor',
+      [
+        { domain: 'app.dep-3c8f.example', inWhitelist: true, embeddedOnly: true },
+        { domain: 'dep-3c8f.example', inWhitelist: true, embeddedOnly: false },
+      ],
+    ],
+  ] as const) {
+    void test(`gives up after a bounded time on a still embedded-only host${name}`, async () => {
+      clearBlockedPageGlobals();
+      const originalDateNow = Date.now;
+      let now = 1_000;
+      Date.now = (): number => {
+        now += 1_000;
+        return now;
+      };
+
+      try {
+        const { elements, navigations, runtimeMessages } = installSubmitFixture({
+          blockedDomain: 'app.dep-3c8f.example',
+          error: 'EMBEDDED_ONLY_NAVIGATION',
+          verifyResponse: { success: true, results },
+        });
+        const count = (action: string): number =>
+          runtimeMessages.filter((entry) => (entry as { action?: string }).action === action)
+            .length;
+
+        main();
+        elements.get('submit-unblock-request')?.click();
+        await waitUntil(
+          () =>
+            (elements.get('request-status')?.textContent ?? '').includes('still does not allow'),
+          // Counted on the mocked clock, which advances on every read.
+          500_000
+        );
+        const verifications = count('verifyDomains');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        assert.ok(verifications > 1 && verifications <= 60, String(verifications));
+        assert.equal(count('verifyDomains'), verifications);
+        assert.equal(count('triggerWhitelistUpdate'), 1);
+        assert.deepEqual(navigations, []);
+        assert.ok(elements.get('request-status')?.classes.has('error'));
+      } finally {
+        Date.now = originalDateNow;
+      }
+    });
+  }
+
+  void test('opens the page once the host stops being embedded-only', async () => {
+    clearBlockedPageGlobals();
+    const answer = (embeddedOnly: boolean): unknown => ({
+      success: true,
+      results: [{ domain: 'dep-4d9a.example', inWhitelist: true, embeddedOnly }],
+    });
+
+    const { elements, navigations } = installSubmitFixture({
+      blockedDomain: 'dep-4d9a.example',
+      error: 'EMBEDDED_ONLY_NAVIGATION',
+      verifyResponses: [answer(true), answer(true), answer(false)],
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.deepEqual(navigations, ['https://dep-4d9a.example/lesson']);
+  });
+
+  void test('opens the page, not its source, after approving a view-source load', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, navigations } = installSubmitFixture({
+      blockedDomain: 'dep-5e1b.example',
+      originalUrl: 'view-source:https://dep-5e1b.example/page',
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.deepEqual(navigations, ['https://dep-5e1b.example/page']);
+  });
+
+  void test('opens the article, not Reader View, after approving a Reader View load', async () => {
+    clearBlockedPageGlobals();
+
+    const { elements, navigations } = installSubmitFixture({
+      blockedDomain: 'dep-5e2c.example',
+      originalUrl: `about:reader?url=${encodeURIComponent('https://dep-5e2c.example/page')}`,
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.deepEqual(navigations, ['https://dep-5e2c.example/page']);
+  });
+
   void test('still errors when no ancestor is allowed', async () => {
     clearBlockedPageGlobals();
 
@@ -864,6 +1023,7 @@ function installSubmitFixture(options: {
   submitPayload?: unknown;
   statusPayloads?: unknown[];
   verifyResponse?: unknown;
+  verifyResponses?: unknown[];
   localContentResponses?: unknown[];
 }): {
   elements: Map<string, MockElement>;
@@ -902,6 +1062,7 @@ function installSubmitFixture(options: {
   const runtimeMessages: unknown[] = [];
   const statusPayloads = [...(options.statusPayloads ?? [])];
   const localContentResponses = [...(options.localContentResponses ?? [])];
+  const verifyResponses = [...(options.verifyResponses ?? [])];
 
   Object.defineProperties(globalThis, {
     browser: {
@@ -955,10 +1116,11 @@ function installSubmitFixture(options: {
             }
             if (action === 'verifyDomains') {
               return Promise.resolve(
-                options.verifyResponse ?? {
-                  success: true,
-                  results: [{ domain: blockedDomain, inWhitelist: true }],
-                }
+                verifyResponses.shift() ??
+                  options.verifyResponse ?? {
+                    success: true,
+                    results: [{ domain: blockedDomain, inWhitelist: true }],
+                  }
               );
             }
             if (action === 'verifyLocalContentAccess') {

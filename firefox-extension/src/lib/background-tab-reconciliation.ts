@@ -1,5 +1,6 @@
 import type { Tabs } from 'webextension-polyfill';
 
+import type { EmbeddedOnlyNavigationGuard } from './embedded-only-navigation-guard.js';
 import { logger, getErrorMessage } from './logger.js';
 import type { VerifyResponse } from './native-messaging-client.js';
 import {
@@ -14,10 +15,13 @@ import {
   LOCAL_CONTENT_NOT_ALLOWED_REASON,
   type LocalContentPolicyVerdict,
 } from './background-local-content-policy.js';
+import { unwrapViewerUrl } from './path-blocking.js';
 
 export const TAB_RECONCILE_INTERVAL_MS = 5000;
 const TAB_RECONCILE_INITIAL_RETRY_DELAY_MS = 2000;
 const TAB_RECONCILE_MAX_RETRIES = 3;
+/** Ticks that repeat an unfinished embedded-only pass, per policy version. */
+const EMBEDDED_ONLY_MAX_REPEATS = 3;
 
 export const WHITELIST_POLICY_REMOVED_REASON = 'POLICY_BLOCKED';
 
@@ -42,6 +46,29 @@ interface BackgroundTabReconciliationControllerOptions {
   navigationState?: NavigationState;
   queryTabs: () => Promise<Tabs.Tab[]>;
   redirectToBlockedScreen: (redirect: BlockedTabRedirect) => Promise<void>;
+  /** Also replaces open pages on hosts known only as page dependencies. */
+  embeddedOnly?: {
+    /** Resolves `null` when the answer is not available; rejects when it failed. */
+    getNavigationPolicy: (
+      hosts: string[]
+    ) => Promise<ReadonlyMap<string, { embeddedOnly: boolean }> | null>;
+    guard: Pick<
+      EmbeddedOnlyNavigationGuard,
+      | 'blockShownPage'
+      | 'getDocumentKind'
+      | 'isHoldingResponse'
+      | 'isRedirecting'
+      | 'noteBlockedScreenRedirect'
+      | 'onQueryFailure'
+    >;
+  };
+}
+
+interface OpenWebTab {
+  tabId: number;
+  url: string;
+  host: string;
+  identity: NavigationIdentity;
 }
 
 interface BackgroundTabReconciliationController {
@@ -56,7 +83,7 @@ function extractHttpHost(rawUrl: string | undefined): string | null {
   }
   let parsed: URL;
   try {
-    parsed = new URL(rawUrl);
+    parsed = new URL(unwrapViewerUrl(rawUrl));
   } catch {
     return null;
   }
@@ -71,22 +98,211 @@ export function createBackgroundTabReconciliationController(
 ): BackgroundTabReconciliationController {
   const navigationState = options.navigationState ?? createNavigationState();
   let state = { version: '' };
+  // The embedded-only pass runs behind the refresh, which never waits for it.
+  let latestVersion = '';
+  let pass: { lookAgain: boolean } | null = null;
+  let unfinished = false;
+  let repeats = 0;
+  /** Hosts the last check disallowed: theirs is not the embedded-only reason. */
+  let disallowedHosts = new Set<string>();
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
-  async function reconcileOpenTabs(policyVersion: string): Promise<boolean> {
-    const tabs = await options.queryTabs();
-    const tabHosts: { tab: Tabs.Tab; host: string; identity: NavigationIdentity }[] = [];
-    for (const candidate of tabs) {
-      const host = extractHttpHost(candidate.url);
-      if (host !== null && typeof candidate.id === 'number' && candidate.url) {
-        const identity =
-          navigationState.match(candidate.id, candidate.url) ??
-          navigationState.begin(candidate.id, candidate.url, 'reconciliation');
-        tabHosts.push({ tab: candidate, host, identity });
+  /**
+   * The identity of what the tab reports, or `null` when a navigation elsewhere
+   * is being redirected: `tabs.query` still reports the old URL then, and a new
+   * identity would cancel that redirect.
+   */
+  function identify(tabId: number, url: string): NavigationIdentity | null {
+    const known = navigationState.match(tabId, url);
+    if (known) return known;
+    if (navigationState.isRedirectingElsewhere(tabId, url)) return null;
+    return navigationState.begin(tabId, url, 'reconciliation');
+  }
+
+  async function isStillOn(identity: NavigationIdentity): Promise<boolean> {
+    if (!navigationState.isCurrent(identity)) return false;
+    if (!options.getCurrentTabUrl) return true;
+    const currentUrl = await options.getCurrentTabUrl(identity.tabId);
+    return currentUrl === identity.url && navigationState.isCurrent(identity);
+  }
+
+  async function redirectOnce(
+    identity: NavigationIdentity,
+    redirect: BlockedTabRedirect
+  ): Promise<void> {
+    if (!navigationState.reserveRedirect(identity)) return;
+    const forgetNote = options.embeddedOnly?.guard.noteBlockedScreenRedirect(identity.tabId);
+    try {
+      await options.redirectToBlockedScreen(redirect);
+      navigationState.markShown(identity);
+    } catch (error) {
+      forgetNote?.();
+      navigationState.releaseRedirect(identity);
+      throw error;
+    }
+  }
+
+  async function redirectDisallowedTab({ tabId, host, identity }: OpenWebTab): Promise<void> {
+    try {
+      if (options.embeddedOnly?.guard.isRedirecting(tabId) || !(await isStillOn(identity))) return;
+      await redirectOnce(identity, {
+        tabId,
+        hostname: host,
+        error: WHITELIST_POLICY_REMOVED_REASON,
+      });
+    } catch (error) {
+      logger.warn('[Monitor] No se pudo redirigir la pestaña bloqueada', {
+        tabId,
+        host,
+        error: getErrorMessage(error),
+      });
+    }
+  }
+
+  /**
+   * `false` when a tab may still need the blocked screen. A policy that is not
+   * available is no reason to repeat: the ready callback refreshes then.
+   */
+  async function redirectEmbeddedOnlyTabs(
+    openTabs: OpenWebTab[],
+    someSkipped: boolean,
+    isSuperseded: () => boolean
+  ): Promise<boolean> {
+    if (!options.embeddedOnly) return true;
+    const { getNavigationPolicy, guard } = options.embeddedOnly;
+    let complete = !someSkipped;
+    const pages = openTabs.filter(({ tabId, url }) => {
+      if (guard.isRedirecting(tabId)) {
+        complete = false;
+        return false;
+      }
+      return guard.getDocumentKind(tabId, url) !== 'document';
+    });
+    // With no page but a tab skipped, the empty query sends nothing to the host
+    // and still tells whether the policy is available.
+    if (pages.length === 0 && complete) return true;
+
+    const startedAt = Date.now();
+    let verdicts: ReadonlyMap<string, { embeddedOnly: boolean }> | null;
+    try {
+      verdicts = await getNavigationPolicy([...new Set(pages.map((page) => page.host))]);
+    } catch (error) {
+      logger.warn('[Monitor] Navigation policy query failed during reconciliation', {
+        error: getErrorMessage(error),
+      });
+      return false;
+    }
+    if (!verdicts) return true;
+
+    for (const { tabId, url, host, identity } of pages) {
+      if (verdicts.get(host)?.embeddedOnly !== true) continue;
+      try {
+        const stillOn = await isStillOn(identity);
+        if (isSuperseded()) break;
+        // A held response is about to replace the page; redirecting would cancel it.
+        if (
+          !stillOn ||
+          guard.isHoldingResponse(tabId) ||
+          !navigationState.reserveRedirect(identity)
+        ) {
+          complete = false;
+          continue;
+        }
+        const blocked = await guard.blockShownPage({
+          tabId,
+          url,
+          hostname: host,
+          outcome: 'open-tab-blocked',
+          startedAt,
+        });
+        if (!blocked) {
+          complete = false;
+          navigationState.releaseRedirect(identity);
+        }
+      } catch (error) {
+        complete = false;
+        navigationState.releaseRedirect(identity);
+        logger.warn('[Monitor] No se pudo redirigir la pestaña bloqueada', {
+          tabId,
+          host,
+          error: getErrorMessage(error),
+        });
       }
     }
-    if (tabHosts.length > 0) {
-      const uniqueHosts = [...new Set(tabHosts.map((entry) => entry.host))];
+    return complete;
+  }
+
+  // The guard gave up on a page it let through: the loop asks about it again.
+  options.embeddedOnly?.guard.onQueryFailure(() => {
+    repeats = 0;
+    unfinished = true;
+  });
+
+  /** One pass in flight per policy version; a newer version supersedes it. */
+  function startEmbeddedOnlyPass(openTabs: OpenWebTab[], someSkipped: boolean): void {
+    if (pass) {
+      // These tabs are newer than the ones in flight: the next tick takes them.
+      pass.lookAgain = true;
+      return;
+    }
+    const started = { lookAgain: false };
+    pass = started;
+    const finish = (complete: boolean): void => {
+      if (pass !== started) return;
+      pass = null;
+      // `||=`: a query may have failed meanwhile, or before this pass started
+      // for a tab that was not in its list.
+      unfinished ||= started.lookAgain || !complete;
+    };
+    void redirectEmbeddedOnlyTabs(openTabs, someSkipped, () => pass !== started).then(
+      finish,
+      (error: unknown) => {
+        logger.warn('[Monitor] Fallo en la pasada de dependencias embebidas', {
+          error: getErrorMessage(error),
+        });
+        finish(false);
+      }
+    );
+  }
+
+  /** `skipped`: a web tab is on its way elsewhere and was left out. */
+  function identifyWebTabs(tabs: Tabs.Tab[]): { openTabs: OpenWebTab[]; skipped: boolean } {
+    const openTabs: OpenWebTab[] = [];
+    let skipped = false;
+    for (const { id, url } of tabs) {
+      const host = extractHttpHost(url);
+      if (host === null || typeof id !== 'number' || !url) continue;
+      const identity = identify(id, url);
+      if (identity) openTabs.push({ tabId: id, url, host, identity });
+      else skipped = true;
+    }
+    return { openTabs, skipped };
+  }
+
+  /** Only the embedded-only pass: the version itself is already reconciled. */
+  async function repeatEmbeddedOnlyPass(): Promise<void> {
+    // Asked again after the await: a refresh may have run meanwhile.
+    const due = (): boolean => unfinished && !pass && repeats < EMBEDDED_ONLY_MAX_REPEATS;
+    if (!due()) return;
+    const tabs = await options.queryTabs();
+    if (!due()) return;
+    repeats += 1;
+    unfinished = false;
+    const { openTabs, skipped } = identifyWebTabs(
+      tabs.filter(({ url }) => !disallowedHosts.has(extractHttpHost(url) ?? ''))
+    );
+    startEmbeddedOnlyPass(openTabs, skipped);
+  }
+
+  async function reconcileOpenTabs(policyVersion: string): Promise<boolean> {
+    // Everything on screen is listed from here; later failures set it again.
+    unfinished = false;
+    const tabs = await options.queryTabs();
+    const { openTabs, skipped } = identifyWebTabs(tabs);
+    const allowed: OpenWebTab[] = [];
+    const disallowed = new Set<string>();
+    if (openTabs.length > 0) {
+      const uniqueHosts = [...new Set(openTabs.map((entry) => entry.host))];
       const checkResponse = await options.checkDomains(uniqueHosts);
       if (!checkResponse.success) {
         logger.warn('[Monitor] check de hosts falló durante la reconciliación', {
@@ -100,57 +316,43 @@ export function createBackgroundTabReconciliationController(
         resultByHost.set(result.domain.toLowerCase(), result);
       }
 
-      for (const { tab, host, identity } of tabHosts) {
-        const result = resultByHost.get(host);
-        if (
-          result &&
-          permitsPolicyRedirect(normalizePolicyDecision(result), policyVersion) &&
-          typeof tab.id === 'number' &&
-          navigationState.isCurrent(identity)
-        ) {
-          try {
-            if (options.getCurrentTabUrl) {
-              const currentUrl = await options.getCurrentTabUrl(tab.id);
-              if (currentUrl !== identity.url || !navigationState.isCurrent(identity)) continue;
-            }
-            if (!navigationState.reserveRedirect(identity)) continue;
-            await options.redirectToBlockedScreen({
-              tabId: tab.id,
-              hostname: host,
-              error: WHITELIST_POLICY_REMOVED_REASON,
-            });
-            navigationState.markShown(identity);
-          } catch (error) {
-            navigationState.releaseRedirect(identity);
-            logger.warn('[Monitor] No se pudo redirigir la pestaña bloqueada', {
-              tabId: tab.id,
-              host,
-              error: getErrorMessage(error),
-            });
-          }
+      for (const openTab of openTabs) {
+        const result = resultByHost.get(openTab.host);
+        if (result && permitsPolicyRedirect(normalizePolicyDecision(result), policyVersion)) {
+          disallowed.add(openTab.host);
+          await redirectDisallowedTab(openTab);
+        } else {
+          allowed.push(openTab);
         }
       }
     }
 
     if (options.getLocalContentPolicyVerdict?.()?.decision === 'blocked') {
-      for (const candidate of tabs) {
-        if (typeof candidate.id !== 'number' || !candidate.url) continue;
-        if (classifyLocalDocument(candidate.url) !== 'governed') continue;
+      for (const { id, url } of tabs) {
+        if (typeof id !== 'number' || !url) continue;
+        if (classifyLocalDocument(url) !== 'governed') continue;
+        const identity = identify(id, url);
+        if (!identity) continue;
         try {
-          await options.redirectToBlockedScreen({
-            tabId: candidate.id,
-            hostname: getLocalContentDisplayName(candidate.url),
+          await redirectOnce(identity, {
+            tabId: id,
+            hostname: getLocalContentDisplayName(url),
             error: LOCAL_CONTENT_NOT_ALLOWED_REASON,
           });
         } catch (error) {
           logger.warn('[Monitor] No se pudo redirigir la pestaña de contenido local', {
-            tabId: candidate.id,
+            tabId: id,
             error: getErrorMessage(error),
           });
         }
       }
     }
 
+    // Not awaited: the query can take up to its transport timeout.
+    if (policyVersion === latestVersion) {
+      disallowedHosts = disallowed;
+      startEmbeddedOnlyPass(allowed, skipped);
+    }
     return true;
   }
 
@@ -165,12 +367,27 @@ export function createBackgroundTabReconciliationController(
       }
 
       const version = versionResponse.version ?? '';
+      // A new version or a forced refresh (init, port ready) starts over.
+      if (force || version !== latestVersion) repeats = 0;
+      if (version !== latestVersion) {
+        latestVersion = version;
+        pass = null;
+        // Back on the reconciled version: the pass dropped for the other one
+        // never finished.
+        unfinished = version === state.version;
+      }
       if (!force && version === state.version) {
+        await repeatEmbeddedOnlyPass();
         return true;
       }
       if (version !== state.version) await options.onPolicyVersionChange?.(version);
 
-      const reconciled = await reconcileOpenTabs(version);
+      let reconciled = false;
+      try {
+        reconciled = await reconcileOpenTabs(version);
+      } finally {
+        if (!reconciled) unfinished = true;
+      }
       if (!reconciled) {
         return false;
       }

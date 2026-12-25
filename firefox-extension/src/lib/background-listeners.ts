@@ -12,6 +12,7 @@ import {
   BLOCKED_SCREEN_PATH,
   ROUTE_BLOCK_REASON,
   extractHostname,
+  unwrapViewerUrl,
   isExtensionUrl,
 } from './path-blocking.js';
 import { BLOCKED_SUBDOMAIN_REASON } from './subdomain-blocking.js';
@@ -38,6 +39,7 @@ import {
 } from './background-loopback-policy.js';
 import type { OpenPathDependencyObservationEventInput } from './dependency-observation-diagnostics.js';
 import type { NavigationState } from './navigation-state.js';
+import type { EmbeddedOnlyNavigationGuard } from './embedded-only-navigation-guard.js';
 
 const MAX_CAPTIVE_PORTAL_RECOVERY_HOSTS = 16;
 /** Window in which an onErrorOccurred event is attributed to our own cancellation. */
@@ -99,6 +101,8 @@ interface BackgroundListenersOptions {
   handleRuntimeMessage: (message: unknown, sender: Runtime.MessageSender) => Promise<unknown>;
   localRuntimeDependencyTimeoutMs?: number;
   navigationState?: NavigationState;
+  /** Blocks top-level pages of hosts only learned as dependencies. */
+  embeddedOnlyNavigationGuard?: EmbeddedOnlyNavigationGuard;
   noteMainFrameNavigation?: (context: MainFrameNavigationContext) => void;
   noteMainFrameRequest?: (context: MainFrameNavigationContext) => void;
   noteNavigationCommitted?: (context: MainFrameNavigationContext) => void;
@@ -165,7 +169,7 @@ function extractRequestHostname(url: string | undefined): string | null {
   }
 
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(unwrapViewerUrl(url));
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return null;
     }
@@ -528,6 +532,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     return true;
   }
 
+  const embeddedOnlyGuard = options.embeddedOnlyNavigationGuard;
   const configuredCaptivePortalRecovery = options.recoverCaptivePortalNavigation;
   const recoverCaptivePortalNavigation = configuredCaptivePortalRecovery
     ? (
@@ -557,7 +562,15 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       return tab.url;
     },
     ...(options.navigationState ? { navigationState: options.navigationState } : {}),
-    redirectToBlockedScreen: options.redirectToBlockedScreen,
+    redirectToBlockedScreen: async (context) => {
+      const forgetNote = embeddedOnlyGuard?.noteBlockedScreenRedirect(context.tabId);
+      try {
+        await options.redirectToBlockedScreen(context);
+      } catch (error) {
+        forgetNote?.();
+        throw error;
+      }
+    },
     ...(options.saveBlockedPageContext
       ? { saveBlockedPageContext: options.saveBlockedPageContext }
       : {}),
@@ -621,6 +634,11 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
           tabId: details.tabId,
           url: details.url,
           method: details.method,
+        });
+        embeddedOnlyGuard?.handleBeforeRequest({
+          tabId: details.tabId,
+          requestId: details.requestId,
+          url: details.url,
         });
       }
       options.recordDependencyObservationEvent?.({
@@ -789,8 +807,30 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     ['blocking']
   );
 
+  if (embeddedOnlyGuard) {
+    const mainFrameFilter: WebRequest.RequestFilter = {
+      urls: ['http://*/*', 'https://*/*'],
+      types: ['main_frame'],
+    };
+    options.browser.webRequest.onHeadersReceived.addListener(
+      (details: WebRequest.OnHeadersReceivedDetailsType) =>
+        embeddedOnlyGuard.handleHeadersReceived(details),
+      mainFrameFilter,
+      ['blocking', 'responseHeaders']
+    );
+    options.browser.webRequest.onCompleted.addListener(
+      (details: WebRequest.OnCompletedDetailsType) => {
+        embeddedOnlyGuard.handleRequestFinished(details);
+      },
+      mainFrameFilter
+    );
+  }
+
   options.browser.webRequest.onErrorOccurred.addListener(
     (details: WebRequest.OnErrorOccurredDetailsType) => {
+      if (details.type === 'main_frame') {
+        embeddedOnlyGuard?.handleRequestFinished(details);
+      }
       const cancelledPending = wasCancelledPendingRequest(details.requestId);
       const anchorHost = resolveAnchorHost(details, tabAnchorHosts);
       const dependencyHost = extractRequestHostname(details.url);
@@ -851,6 +891,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
 
   options.browser.webNavigation.onBeforeNavigate.addListener(
     (details: WebNavigation.OnBeforeNavigateDetailsType) => {
+      embeddedOnlyGuard?.handleBeforeNavigate(details);
       handleLocalContentNavigation(details);
       const navigationHost = extractRequestHostname(details.url);
       if (details.frameId === 0 && !navigationHost) {
@@ -920,6 +961,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     }
   ).onCommitted;
   webNavigationOnCommitted?.addListener((details: WebNavigation.OnCommittedDetailsType) => {
+    embeddedOnlyGuard?.handleCommitted(details);
     handleLocalContentNavigation(details);
     if (details.frameId !== 0) {
       return;
@@ -943,6 +985,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       if (details.frameId !== 0) {
         return;
       }
+      embeddedOnlyGuard?.handleHistoryStateUpdated(details);
       options.noteHistoryStateUpdated?.({ tabId: details.tabId, url: details.url });
       const result = options.evaluateAllowedPath({
         type: 'main_frame',
@@ -1009,6 +1052,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
 
   options.browser.tabs.onRemoved.addListener((tabId: number) => {
     blockedScreenNavigation.disposeTab(tabId);
+    embeddedOnlyGuard?.disposeTab(tabId);
     tabAnchorHosts.delete(tabId);
     captivePortalRecoveryHostsByTab.delete(tabId);
     options.disposeTab(tabId);

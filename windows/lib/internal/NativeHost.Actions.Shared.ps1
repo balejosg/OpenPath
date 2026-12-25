@@ -8,9 +8,9 @@ function Get-NativeHostValidDomains {
         [object[]]$Domains = @()
     )
 
-    $maxDomains = 200
+    $maxDomains = 50
     if ($script:MaxDomains) {
-        try { $maxDomains = [Math]::Max(1, [int]$script:MaxDomains) } catch { $maxDomains = 200 }
+        try { $maxDomains = [Math]::Max(1, [int]$script:MaxDomains) } catch { $maxDomains = 50 }
     }
 
     return @($Domains) |
@@ -312,7 +312,8 @@ $script:NativeHostChattyActions = @(
     'get-blocked-subdomains',
     'get-allowed-paths',
     'report-extension-diagnostics',
-    'record-browser-activity'
+    'record-browser-activity',
+    'get-navigation-policy'
 )
 
 function Test-NativeHostChattyAction {
@@ -406,6 +407,27 @@ function Test-NativeHostPersistentTransportDisabled {
     }
 }
 
+function Test-NativeHostNavigationGuardDisabled {
+    <#
+    .SYNOPSIS
+    Kill switch of the embedded-only navigation guard, as the agent copied it into native-state.json. Default: the rule is active.
+    #>
+    param([AllowNull()][PSCustomObject]$State = $null)
+
+    if (-not $State -or -not $State.PSObject.Properties['embeddedOnlyNavigationGuardDisabled']) { return $false }
+    return ([string]$State.embeddedOnlyNavigationGuardDisabled).Trim().ToLowerInvariant() -in @('1', 'true', 'yes', 'on', 'disabled')
+}
+
+function Test-NativeHostDnsFailureModeOpen {
+    <#
+    .SYNOPSIS
+    True while the agent publishes that DNS filtering failed open (data\dns-failure-mode-public.json).
+    #>
+    $path = Get-OpenPathCapabilityStoragePath -Name DnsFailureModePublicState -OpenPathRoot $script:OpenPathRoot
+    $state = Read-OpenPathCaptivePortalStateJson -Path $path
+    return [bool]($state -and $state.PSObject.Properties['mode'] -and ([string]$state.mode) -eq 'open')
+}
+
 function Get-NativeHostCapabilities {
     <#
     .SYNOPSIS
@@ -419,6 +441,8 @@ function Get-NativeHostCapabilities {
     $capabilities.Add('runtime-dependency-check-batch')
     $capabilities.Add('message-id-echo')
     $capabilities.Add('signed-policy')
+    # Read-only query, announced even when the guard is switched off: the answer says so.
+    $capabilities.Add('navigation-policy')
     if (-not (Test-NativeHostPersistentTransportDisabled)) {
         $capabilities.Add('runtime-dependency-auto-reload')
     }

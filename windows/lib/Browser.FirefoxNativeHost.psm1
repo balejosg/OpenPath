@@ -16,6 +16,8 @@ $nativeHostUserGuardHelperPath = Join-Path $PSScriptRoot 'internal\Browser.Nativ
 if (Test-Path -LiteralPath $nativeHostUserGuardHelperPath -PathType Leaf) {
     . $nativeHostUserGuardHelperPath
 }
+. (Join-Path $PSScriptRoot 'internal\RuntimeDependency.Overlay.ps1')
+. (Join-Path $PSScriptRoot 'internal\AgentPublicState.ps1')
 
 function Get-OpenPathFirefoxNativeHostName {
     # returns the fixed native messaging host identifier registered with Firefox
@@ -146,6 +148,9 @@ function Sync-OpenPathFirefoxNativeHostState {
     $nativeRoot = Get-OpenPathFirefoxNativeHostRoot
     Ensure-OpenPathCapabilityStorageDirectory -Path $nativeRoot | Out-Null
 
+    # Every cycle, even without request setup: the student-readable copies follow their originals.
+    Sync-OpenPathPublicStateProjections -OpenPathRoot $script:OpenPathRoot
+
     if (-not $Config) {
         try {
             $Config = Get-OpenPathConfig
@@ -195,18 +200,20 @@ function Sync-OpenPathFirefoxNativeHostState {
     if (Test-Path $runtimeDependencyOverlayPath -PathType Leaf -ErrorAction SilentlyContinue) {
         try {
             $overlay = Get-Content $runtimeDependencyOverlayPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-            $runtimeDependencyDomains = @(
-                @($overlay.entries) |
-                    ForEach-Object { ([string]$_.dependencyHost).Trim().TrimEnd('.').ToLowerInvariant() } |
-                    Where-Object { $_ } |
-                    Select-Object -Unique
-            )
+            # Only what DNS already serves: applied and unexpired entries.
+            $generation = if ($overlay.PSObject.Properties['generation']) { [int]$overlay.generation } else { 0 }
+            $appliedGeneration = if ($overlay.PSObject.Properties['appliedGeneration']) { [int]$overlay.appliedGeneration } else { 0 }
+            $readyEntries = @($overlay.entries | Where-Object {
+                    Test-OpenPathRuntimeDependencyEntryReady -Entry $_ -AppliedGeneration $appliedGeneration -DocumentGeneration $generation
+                })
+            $runtimeDependencyDomains = @(Select-OpenPathUnexpiredRuntimeDependencyHosts -Entries $readyEntries)
         }
         catch {
             $runtimeDependencyDomains = @()
         }
     }
     $nativeState['runtimeDependencyDomains'] = @($runtimeDependencyDomains)
+    $nativeState['embeddedOnlyNavigationGuardDisabled'] = [bool](ConvertTo-OpenPathNormalizedConfig -Config $Config).embeddedOnlyNavigationGuardDisabled
     $stateJson = $nativeState | ConvertTo-Json -Depth 8
     Write-OpenPathUtf8NoBomFile -Path $statePath -Value $stateJson
 

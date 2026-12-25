@@ -40,6 +40,54 @@ function Invoke-NativeHostCheckAction {
     }
 }
 
+function Invoke-NativeHostNavigationPolicyAction {
+    # get-navigation-policy: says per domain whether it is allowed only because it was learned as a dependency of another page; reads local state only (no DNS, network, portal recovery or writes).
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Message,
+
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$Sections,
+
+        [AllowNull()]
+        [PSCustomObject]$State = $null
+    )
+
+    Initialize-NativeHostCaptivePortalSupportFiles -Only 'CaptivePortal.StateFiles.ps1'
+
+    $suspended = (Test-NativeHostNavigationGuardDisabled -State $State) -or
+        (Test-NativeHostPortalInProgress) -or
+        (Test-NativeHostDnsFailureModeOpen)
+    $portalDomains = @(Get-NativeHostDeclaredPortalDomains -State $State)
+
+    # `check` answers from the native-state list; the guard asks the same decision
+    # about the learned list, so every higher-precedence rule still wins.
+    $learnedState = if ($State) { $State.PSObject.Copy() } else { [PSCustomObject]@{} }
+    $learnedState | Add-Member -NotePropertyName runtimeDependencyDomains -NotePropertyValue @(Get-NativeHostLearnedDependencyDomains -State $State) -Force
+
+    $results = foreach ($domain in @(Get-NativeHostValidDomains -Domains @($Message.domains))) {
+        $decision = Get-NativeHostPolicyDecision -Domain $domain -Sections $Sections -State $learnedState
+        $address = $null
+        $isDeclaredPortal = @($portalDomains | Where-Object {
+                $domain -eq $_ -or $domain.EndsWith(".$_", [System.StringComparison]::Ordinal)
+            }).Count -gt 0
+        @{
+            domain = $domain
+            embedded_only = [bool](-not $suspended -and
+                $decision.Reason -eq 'runtime-dependency-exact' -and
+                -not $isDeclaredPortal -and
+                -not [System.Net.IPAddress]::TryParse($domain, [ref]$address))
+            policy_version = [string]$decision.Version
+        }
+    }
+
+    return @{
+        success = $true
+        action = 'get-navigation-policy'
+        results = @($results)
+    }
+}
+
 function Invoke-NativeHostMessageAction {
     # dispatches $Action to the appropriate handler and returns a response hashtable; handles ping, config retrieval, domain checks, whitelist updates, runtime-dependency actions, and captive-portal recovery.
     param(
@@ -132,6 +180,10 @@ function Invoke-NativeHostMessageAction {
 
         'check' {
             return (Invoke-NativeHostCheckAction -Message $Message -Sections $sections -State $State)
+        }
+
+        'get-navigation-policy' {
+            return (Invoke-NativeHostNavigationPolicyAction -Message $Message -Sections $sections -State $State)
         }
 
         'get-policy-version' {

@@ -57,6 +57,39 @@ sudo jq . /var/lib/openpath/runtime-dependency-overlay.json
 sudo openpath status
 ```
 
+### A site now says it is only used inside other pages
+
+A site that used to open shows the blocked page: "This site is only used inside
+other pages, so you cannot open it directly" (in Spanish when Firefox is in
+Spanish). The extension popup marks it `ONLY INSIDE OTHER PAGES`.
+The domain is not in the group's allowed list: the agent allowed it only because
+another page needed it. To confirm:
+
+```bash
+sudo grep -F '<domain>' /var/lib/openpath/runtime-dependency-overlay.json
+```
+
+The fix is to add the domain to the group's allowed list (or approve the request
+sent from the blocked page).
+
+Kill switch, only if the rule itself misbehaves. It turns the rule off for every
+site on this machine:
+
+```bash
+echo disabled | sudo install -m 0644 /dev/stdin /etc/openpath/embedded-only-navigation-guard.conf
+```
+
+The file must be readable by students (mode 0644). A file created under a
+restrictive umask is silently ignored and the rule stays on. It takes effect at
+once, and agent self-updates keep it. To undo it:
+
+```bash
+sudo rm /etc/openpath/embedded-only-navigation-guard.conf
+```
+
+Open tabs are examined again within about 5 seconds. A tab already showing the
+blocked page does not change by itself: open the address again.
+
 ### Browser unblock request says configuration is incomplete
 
 If the blocked page shows `No se pudo enviar la solicitud` and mentions

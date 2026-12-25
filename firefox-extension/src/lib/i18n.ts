@@ -63,6 +63,7 @@ const fallbackMessages: Record<string, string> = {
   popupListCleared: 'List cleared',
   popupAllowed: 'ALLOWED',
   popupBlocked: 'BLOCKED',
+  popupEmbeddedOnly: 'ONLY INSIDE OTHER PAGES',
   popupStatusPending: 'Pending',
   popupStatusAutoApproved: 'Auto-approved',
   popupStatusDuplicate: 'Duplicate',
@@ -83,6 +84,8 @@ const fallbackMessages: Record<string, string> = {
   blockedPageMessage:
     'If it is part of your activity, you can request a review. The request will remain pending until it is approved.',
   blockedLoopbackMessage: 'Pages from this computer (localhost) are not allowed in this class',
+  blockedEmbeddedOnlyMessage:
+    'This site is only used inside other pages, so you cannot open it directly. If you need it, you can request a review. The request will remain pending until it is approved.',
   blockedLocalContentMessage: 'Files from this computer cannot be opened in this class',
   blockedLocalContentApproved: 'Request approved. Open the file again.',
   blockedLocalContentApprovedWaiting:

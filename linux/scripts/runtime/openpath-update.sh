@@ -45,6 +45,8 @@ if [ -f "$INSTALL_DIR/lib/openpath-update-whitelist.sh" ]; then
     source "$INSTALL_DIR/lib/openpath-update-runtime.sh"
     # shellcheck source=/usr/local/lib/openpath/lib/decommission.sh
     [ -f "$INSTALL_DIR/lib/decommission.sh" ] && source "$INSTALL_DIR/lib/decommission.sh"
+    # shellcheck source=/usr/local/lib/openpath/lib/captive-portal.sh
+    source "$INSTALL_DIR/lib/captive-portal.sh"
 else
     # shellcheck source=../../lib/openpath-update-whitelist.sh
     source "$SCRIPT_DIR/../../lib/openpath-update-whitelist.sh"
@@ -52,6 +54,8 @@ else
     source "$SCRIPT_DIR/../../lib/openpath-update-runtime.sh"
     # shellcheck source=../../lib/decommission.sh
     source "$SCRIPT_DIR/../../lib/decommission.sh"
+    # shellcheck source=../../lib/captive-portal.sh
+    source "$SCRIPT_DIR/../../lib/captive-portal.sh"
 fi
 
 # shellcheck disable=SC2034  # WHITELIST_URL is consumed by sourced helper modules.
@@ -61,6 +65,8 @@ main() {
     log "=== Starting whitelist update ==="
 
     init_directories
+    # Every cycle, so a changed portal declaration reaches the native host.
+    publish_captive_portal_domains || true
     # shellcheck disable=SC2034  # PRIMARY_DNS is consumed by sourced helper modules.
     PRIMARY_DNS=$(detect_primary_dns)
 

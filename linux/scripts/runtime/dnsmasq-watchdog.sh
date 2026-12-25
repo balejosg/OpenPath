@@ -37,7 +37,7 @@ fi
 # shellcheck source=../../lib/captive-portal.sh
 source "$INSTALL_DIR/lib/captive-portal.sh"
 
-HEALTH_FILE="$CONFIG_DIR/health-status"
+HEALTH_FILE="${OPENPATH_HEALTH_STATUS_FILE:-$CONFIG_DIR/health-status}"
 FAIL_COUNT_FILE="$CONFIG_DIR/watchdog-fails"
 INTEGRITY_HASH_FILE="$CONFIG_DIR/integrity.sha256"
 WATCHDOG_PROTECTED_FLAG="${WATCHDOG_PROTECTED_FLAG:-$CONFIG_DIR/watchdog-protected.flag}"
@@ -296,6 +296,7 @@ main() {
     "fail_count": $fail_count
 }
 EOF
+                chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
                 # Report fail-open to central API immediately
                 report_health_to_api "FAIL_OPEN" "fail_open_activated"
             else
@@ -311,6 +312,7 @@ EOF
     "fail_count": $fail_count
 }
 EOF
+                chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
             fi
 
             # No resetear contador - requiere intervención manual
@@ -409,6 +411,7 @@ EOF
     "actions": "$actions"
 }
 EOF
+    chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
     
     # Report health to central API (mandatory)
     report_health_to_api "$status" "$actions"

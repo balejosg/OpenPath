@@ -157,6 +157,7 @@ function Get-NativeHostRuntimeDependencySnapshot {
         Generation = 0
         AppliedGeneration = 0
         Entries = @()
+        Readable = $false
     }
 
     $path = Get-OpenPathCapabilityStoragePath -Name RuntimeDependencyOverlay -OpenPathRoot $script:OpenPathRoot
@@ -168,6 +169,7 @@ function Get-NativeHostRuntimeDependencySnapshot {
         $raw = Get-Content $path -Raw -ErrorAction Stop
         if ([string]::IsNullOrWhiteSpace($raw)) { return $snapshot }
         $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
+        $snapshot.Readable = $raw.TrimStart().StartsWith('{')
         $generation = if ($parsed.PSObject.Properties['generation']) { [int]$parsed.generation } else { 0 }
         $appliedGeneration = if ($parsed.PSObject.Properties['appliedGeneration']) { [int]$parsed.appliedGeneration } else { 0 }
         $snapshot.Generation = $generation
@@ -179,6 +181,25 @@ function Get-NativeHostRuntimeDependencySnapshot {
         Write-NativeHostLog "Failed to inspect runtime dependency overlay: $_"
         return $snapshot
     }
+}
+
+function Get-NativeHostLearnedDependencyDomains {
+    <#
+    .SYNOPSIS
+    Learned dependencies for the navigation guard: the applied, unexpired overlay entries, or the native-state copy when there is no readable overlay.
+    #>
+    param([AllowNull()][PSCustomObject]$State = $null)
+
+    $snapshot = Get-NativeHostRuntimeDependencySnapshot
+    if (-not $snapshot.Readable) {
+        if ($State -and $State.PSObject.Properties['runtimeDependencyDomains']) { return @($State.runtimeDependencyDomains) }
+        return @()
+    }
+
+    $ready = @($snapshot.Entries | Where-Object {
+            Test-NativeHostRuntimeDependencyEntryReady -Entry $_ -AppliedGeneration $snapshot.AppliedGeneration -DocumentGeneration $snapshot.Generation
+        })
+    return @(Select-OpenPathUnexpiredRuntimeDependencyHosts -Entries $ready)
 }
 
 function Test-NativeHostRuntimeDependencyEntryReady {

@@ -368,6 +368,48 @@ await describe('persistent native transport', async () => {
     assert.equal(harness.ports.length, 2);
   });
 
+  await test('notifies every time the port becomes ready, and only then', async () => {
+    const harness = createHarness({ pingResponse: capablePing });
+    const transport = createTransport(harness, { reconnectBaseDelayMs: 500 });
+    let notifications = 0;
+    const unsubscribe = transport.onReady(() => {
+      notifications += 1;
+    });
+    transport.onReady(() => {
+      throw new Error('a failing listener must not break the transport');
+    });
+
+    assert.equal(await transport.ensureConnected(), true);
+    assert.equal(await transport.ensureConnected(), true);
+    assert.equal(notifications, 1);
+
+    harness.ports[0]?.emitDisconnect();
+    assert.equal(notifications, 1);
+    harness.nowValue.value += 600;
+    assert.equal(await transport.ensureConnected(), true);
+    assert.equal(notifications, 2);
+
+    unsubscribe();
+    harness.ports[1]?.emitDisconnect();
+    harness.nowValue.value += 5_000;
+    assert.equal(await transport.ensureConnected(), true);
+    assert.equal(notifications, 2);
+  });
+
+  await test('does not notify readiness for a legacy host', async () => {
+    const harness = createHarness({
+      pingResponse: (message) => ({ success: true, action: 'ping', id: message.id }),
+    });
+    const transport = createTransport(harness);
+    let notifications = 0;
+    transport.onReady(() => {
+      notifications += 1;
+    });
+
+    assert.equal(await transport.ensureConnected(), true);
+    assert.equal(notifications, 0);
+  });
+
   await test('a failed probe keeps the transport unhealthy and backs off', async () => {
     const harness = createHarness({
       pingResponse: (message) => ({ success: false, id: message.id, error: 'probe failed' }),

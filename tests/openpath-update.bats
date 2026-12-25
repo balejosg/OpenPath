@@ -215,6 +215,7 @@ log() { echo "$1"; }
 log_warn() { echo "$1"; }
 init_directories() { :; }
 detect_primary_dns() { echo "8.8.8.8"; }
+publish_captive_portal_domains() { :; }
 check_captive_portal() { return 1; }
 download_whitelist() { return 0; }
 check_emergency_disable() { return 1; }
@@ -295,6 +296,7 @@ log() { :; }
 log_warn() { echo "$1"; }
 init_directories() { :; }
 detect_primary_dns() { echo "8.8.8.8"; }
+publish_captive_portal_domains() { :; }
 get_captive_portal_state() { echo "CLEAR"; }
 download_whitelist() { return 0; }
 check_emergency_disable() { return 1; }
@@ -392,6 +394,7 @@ log() { :; }
 log_warn() { echo "$1"; }
 init_directories() { :; }
 detect_primary_dns() { echo "8.8.8.8"; }
+publish_captive_portal_domains() { :; }
 get_captive_portal_state() { echo "CLEAR"; }
 download_whitelist() { return 0; }
 check_emergency_disable() { return 1; }
@@ -482,6 +485,7 @@ log() { echo "$1"; }
 log_warn() { echo "$1"; }
 init_directories() { :; }
 detect_primary_dns() { echo "8.8.8.8"; }
+publish_captive_portal_domains() { :; }
 get_captive_portal_state() { echo "NO_NETWORK"; }
 download_whitelist() { download_calls=$((download_calls + 1)); return 0; }
 check_emergency_disable() { return 1; }
@@ -1048,6 +1052,7 @@ log() { echo "$1"; }
 log_warn() { echo "$1"; }
 init_directories() { :; }
 detect_primary_dns() { echo "8.8.8.8"; }
+publish_captive_portal_domains() { :; }
 get_captive_portal_state() { echo "${FAKE_PORTAL_STATE:-AUTHENTICATED}"; }
 parse_whitelist_sections() { :; }
 check_firewall_status() { echo "inactive"; }
@@ -1290,4 +1295,80 @@ run_token_rejection_cycles() {
     reset_cached_whitelist_state
 
     [ ! -f "${WHITELIST_FILE}.rejections" ]
+}
+
+# Runs the real script, sourcing prologue included, with its install directory
+# moved under TEST_TMP_DIR. Only the network-facing steps are replaced, and the
+# cycle stops at the captive portal preflight.
+_run_update_cycle_prologue() {
+    local script_source="$1" install_dir="$2" script_copy="$3"
+    sed -e "s#^INSTALL_DIR=.*#INSTALL_DIR=\"$install_dir\"#" \
+        -e '/^main "\$@"$/i detect_primary_dns() { echo 192.0.2.53; }\
+resolve_captive_portal_preflight() { echo "CAPTIVE_PORTAL_ACTION=stop"; }\
+apply_captive_portal_preflight() { echo "preflight-reached"; return 1; }' \
+        "$script_source" > "$script_copy"
+
+    run env INSTALL_DIR="$install_dir" \
+        ETC_CONFIG_DIR="$TEST_TMP_DIR/etc" \
+        VAR_STATE_DIR="$TEST_TMP_DIR/state" \
+        LOG_FILE="$TEST_TMP_DIR/openpath.log" \
+        OPENPATH_LOCK_FILE="$TEST_TMP_DIR/openpath.lock" \
+        OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS="${DECLARED_HOSTS}" \
+        bash "$script_copy"
+}
+
+_make_installed_layout() {
+    local install_dir="$1"
+    mkdir -p "$install_dir"
+    cp -r "$PROJECT_DIR/linux/lib" "$PROJECT_DIR/linux/libexec" "$install_dir/"
+    cp "$PROJECT_DIR/runtime/browser-policy-spec.json" "$install_dir/libexec/"
+}
+
+@test "openpath-update publishes the portal domains from the installed layout" {
+    local install_dir="$TEST_TMP_DIR/install"
+    DECLARED_HOSTS="portal-$RANDOM.example"
+    _make_installed_layout "$install_dir"
+
+    _run_update_cycle_prologue "$PROJECT_DIR/linux/scripts/runtime/openpath-update.sh" \
+        "$install_dir" "$TEST_TMP_DIR/openpath-update.sh"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"preflight-reached"* ]]
+    [ "$(cat "$TEST_TMP_DIR/etc/captive-portal-domains.conf")" = "$DECLARED_HOSTS" ]
+}
+
+@test "openpath-update publishes the portal domains from the repository fallback" {
+    # Not $TEST_TMP_DIR/install: setup() fills that one with every library.
+    local install_dir="$TEST_TMP_DIR/bare-install"
+    local repo="$TEST_TMP_DIR/repo/linux"
+    DECLARED_HOSTS="portal-$RANDOM.example"
+    mkdir -p "$install_dir/lib" "$repo/scripts/runtime"
+    cp -r "$PROJECT_DIR/linux/lib" "$repo/"
+    # An install directory without the updater libraries selects the fallback;
+    # the real load_libraries would refuse it, so only that function is replaced.
+    printf 'source "%s"\nload_libraries() { return 0; }\n' "$repo/lib/common.sh" \
+        > "$install_dir/lib/common.sh"
+    # This is what makes the script take the fallback branch.
+    [ ! -e "$install_dir/lib/openpath-update-whitelist.sh" ]
+
+    _run_update_cycle_prologue "$PROJECT_DIR/linux/scripts/runtime/openpath-update.sh" \
+        "$install_dir" "$repo/scripts/runtime/openpath-update.sh"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"preflight-reached"* ]]
+    [ "$(cat "$TEST_TMP_DIR/etc/captive-portal-domains.conf")" = "$DECLARED_HOSTS" ]
+}
+
+@test "openpath-update continues its cycle when the portal domains cannot be published" {
+    local install_dir="$TEST_TMP_DIR/install"
+    DECLARED_HOSTS="portal-$RANDOM.example"
+    _make_installed_layout "$install_dir"
+
+    OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF="$TEST_TMP_DIR/missing/domains.conf" \
+        _run_update_cycle_prologue "$PROJECT_DIR/linux/scripts/runtime/openpath-update.sh" \
+        "$install_dir" "$TEST_TMP_DIR/openpath-update.sh"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Could not publish the captive portal domains"* ]]
+    [[ "$output" == *"preflight-reached"* ]]
 }

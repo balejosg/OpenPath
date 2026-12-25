@@ -48,7 +48,9 @@ function Get-OpenPathCapabilityStoragePath {
             'StudentAppGraceRoot',
             'PolicySigningKey',
             'FirefoxNativeHostSignedPolicy',
-            'FirefoxNativeHostUserGuardState'
+            'FirefoxNativeHostUserGuardState',
+            'CaptivePortalPublicState',
+            'DnsFailureModePublicState'
         )]
         [string]$Name,
 
@@ -104,6 +106,18 @@ function Get-OpenPathCapabilityStoragePath {
         }
         'StudentAppControlState' {
             return (Join-OpenPathCapabilityStoragePath -Parent $OpenPathRoot -Child 'student\app-control.json')
+        }
+        'CaptivePortalPublicState' {
+            if ($env:OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH) {
+                return $env:OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH
+            }
+            return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStorageRoot -OpenPathRoot $OpenPathRoot) -Child 'captive-portal-public.json')
+        }
+        'DnsFailureModePublicState' {
+            if ($env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH) {
+                return $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH
+            }
+            return (Join-OpenPathCapabilityStoragePath -Parent (Get-OpenPathCapabilityStorageRoot -OpenPathRoot $OpenPathRoot) -Child 'dns-failure-mode-public.json')
         }
         'StudentAppGraceRoot' {
             return (Join-OpenPathCapabilityStoragePath -Parent $OpenPathRoot -Child 'student\grace')
@@ -196,7 +210,8 @@ function Set-OpenPathCapabilityStorageAcl {
 
     # Principals are SIDs: account names such as BUILTIN\Users are localized
     # (BUILTIN\Usuarios on Spanish Windows) and do not resolve elsewhere.
-    $acl = Get-Acl $Path
+    # Both stop on failure: a grant that silently does not happen leaves students unable to read, with nothing logged.
+    $acl = Get-Acl $Path -ErrorAction Stop
     if ($Profile -eq 'RuntimeDependencyQueue') {
         $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-32-545' -Rights 'Modify' -InheritanceFlags $inheritanceFlags))
     }
@@ -210,7 +225,7 @@ function Set-OpenPathCapabilityStorageAcl {
         $acl.AddAccessRule((New-OpenPathCapabilityStorageAccessRule -Identity 'S-1-5-32-545' -Rights 'ReadAndExecute' -InheritanceFlags $inheritanceFlags))
     }
 
-    Set-Acl $Path $acl
+    Set-Acl $Path $acl -ErrorAction Stop
 }
 
 function Test-OpenPathCapabilityStorageAcl {

@@ -307,6 +307,7 @@ windows/lib/internal/WindowsRoot.ps1|windows/tests/Windows.Update.Tests.ps1
 windows/lib/internal/Watchdog.FailCount.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/Watchdog.Runtime.ps1|windows/tests/Windows.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.Update.Recovery.Tests.ps1
 windows/lib/internal/Watchdog.CaptivePortalPolicy.ps1|windows/tests/Windows.Watchdog.Tests.ps1
+windows/lib/internal/AgentPublicState.ps1|windows/tests/Windows.Browser.NativeHost.Tests.ps1,windows/tests/Windows.DNS.ControlPlaneValve.Tests.ps1,windows/tests/Windows.CaptivePortal.DisabledClassroom.Tests.ps1,windows/tests/Windows.CaptivePortal.DnsEngine.Tests.ps1,windows/tests/Windows.Watchdog.Stages.Tests.ps1,windows/tests/Windows.Common.Core.Tests.ps1
 windows/lib/internal/EndpointPolicyState.ps1|windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1,windows/tests/Windows.EndpointMode.Tests.ps1
 windows/lib/internal/EndpointHealth.ps1|windows/tests/Windows.EndpointHealth.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
 windows/lib/internal/EndpointStateReconciler.ps1|windows/tests/Windows.Update.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1

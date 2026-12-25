@@ -234,8 +234,9 @@ function Initialize-NativeHostCaptivePortalSupportFiles {
     Only the captive portal recovery/observation actions need these files; the
     hot path (ping, enqueue, dependency checks, cheap reads) never touches them.
     Existing function overrides (for example Pester doubles) are preserved.
+    -Only limits the load to the named files, for actions that need less than all of them.
     #>
-    param()
+    param([string[]]$Only = @())
 
     $supportFiles = @(
         @{
@@ -270,11 +271,15 @@ function Initialize-NativeHostCaptivePortalSupportFiles {
         }
         @{
             Path     = 'CaptivePortal.StateFiles.ps1'
-            Commands = @('Read-OpenPathCaptivePortalStateJson')
+            Commands = @('Read-OpenPathCaptivePortalStateJson', 'ConvertTo-OpenPathUtcTimestamp')
             Required = 'Read-OpenPathCaptivePortalStateJson'
             Error    = 'CaptivePortal.StateFiles.ps1 is required for native host captive portal state reads.'
         }
     )
+
+    if ($Only.Count -gt 0) {
+        $supportFiles = @($supportFiles | Where-Object { $Only -contains $_.Path })
+    }
 
     foreach ($supportFile in $supportFiles) {
         $missing = @($supportFile.Commands | Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })

@@ -4,6 +4,7 @@ import {
   buildGetBlockedPageContextMessage,
   buildGetRecentBlockedDomainRequestStatusMessage,
   buildSubmitBlockedDomainRequestMessage,
+  EMBEDDED_ONLY_NAVIGATION_ERROR,
 } from './lib/blocked-screen-contract.js';
 import { buildBlockedDomainSubmitBody } from './lib/blocked-request.js';
 import {
@@ -18,6 +19,7 @@ import {
 import { submitBlockedDomainRequest as submitBlockedDomainRequestViaApi } from './lib/request-api.js';
 import { fetchWithFallback } from './lib/request-api.js';
 import { localizeDocument, t } from './lib/i18n.js';
+import { unwrapViewerUrl } from './lib/path-blocking.js';
 import { withTimeoutOrThrow } from './lib/async-timeout.js';
 import { applyBranding, type BrandingStorage } from './lib/branding.js';
 import {
@@ -87,6 +89,8 @@ function applyBlockedReasonMessage(error: string): void {
     messageKey = 'blockedLocalContentMessage';
   } else if (isLoopbackBlockedError(error)) {
     messageKey = 'blockedLoopbackMessage';
+  } else if (error === EMBEDDED_ONLY_NAVIGATION_ERROR) {
+    messageKey = 'blockedEmbeddedOnlyMessage';
   }
   if (!messageKey) {
     return;
@@ -337,7 +341,7 @@ function getHostnameFromUrl(url: string | null): string | null {
   }
 
   try {
-    return new URL(url).hostname.toLowerCase();
+    return new URL(unwrapViewerUrl(url)).hostname.toLowerCase();
   } catch {
     return null;
   }
@@ -446,24 +450,43 @@ async function refreshAndVerifyLocalAccess(input: {
     };
   }
 
-  const verify = (await runtime.sendMessage({ action: 'verifyDomains', domains })) as {
-    success?: boolean;
-    results?: { domain?: string; inWhitelist?: boolean }[];
-    error?: unknown;
-  } | null;
-  if (verify?.success !== true) {
-    return {
-      success: false,
-      error: formatUnknownError(verify?.error, t('blockedLocalAllowlistVerifyFailed')),
-    };
-  }
+  // The page to open. An allowed ancestor does not open it while it is embedded-only.
+  const destinationHost = originalHost ?? approvedDomain;
+  const expiresAt = Date.now() + LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS;
+  do {
+    const verify = (await runtime.sendMessage({ action: 'verifyDomains', domains })) as {
+      success?: boolean;
+      results?: { domain?: string; inWhitelist?: boolean; embeddedOnly?: boolean }[];
+      error?: unknown;
+    } | null;
+    if (verify?.success !== true) {
+      return {
+        success: false,
+        error: formatUnknownError(verify?.error, t('blockedLocalAllowlistVerifyFailed')),
+      };
+    }
 
-  const verified = domains.some((domain) =>
-    verify.results?.some((result) => result.domain === domain && result.inWhitelist === true)
-  );
-  return verified
-    ? { success: true }
-    : { success: false, error: t('blockedLocalAllowlistStillBlocked') };
+    const results = verify.results ?? [];
+    const destinationEmbeddedOnly = results.some(
+      (result) => result.domain === destinationHost && result.embeddedOnly === true
+    );
+    const verified = domains.some((domain) =>
+      results.some(
+        (result) =>
+          result.domain === domain && result.inWhitelist === true && result.embeddedOnly !== true
+      )
+    );
+    if (verified && !destinationEmbeddedOnly) {
+      return { success: true };
+    }
+    // Only a learned entry that the update has not replaced yet is worth waiting for.
+    if (!results.some((result) => result.embeddedOnly === true)) {
+      break;
+    }
+    await delay(LOCAL_CONTENT_ACCESS_POLL_INTERVAL_MS);
+  } while (Date.now() < expiresAt);
+
+  return { success: false, error: t('blockedLocalAllowlistStillBlocked') };
 }
 
 /**
@@ -731,7 +754,10 @@ export function main(): void {
             return;
           }
 
-          const destination = originalUrl ?? `https://${approvedDomain}/`;
+          // Firefox refuses to send an extension page to `view-source:`.
+          const destination = originalUrl
+            ? unwrapViewerUrl(originalUrl)
+            : `https://${approvedDomain}/`;
           showSubmittedRequestStatus(context.blockedDomain);
           reasonInput.value = '';
           window.location.replace(destination);

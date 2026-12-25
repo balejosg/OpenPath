@@ -565,6 +565,18 @@ Describe "Captive portal on the active DNS engine" {
             Remove-Variable -Name portalTestHosts -Scope Global -ErrorAction SilentlyContinue
         }
 
+        It "Withdraws the public portal state when the DNS proxy check drops the marker" {
+            . (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'Watchdog.Runtime.ps1')
+            function Get-OpenPathAppControlIntent { param($Config, $OpenPathRoot) [pscustomobject]@{ Required = $false } }
+            Mock Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'service-down' } }
+            Set-PortalTestFile 'captive-portal-public.json' '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}'
+
+            $null = Invoke-OpenPathWatchdogPrechecks -Config ([pscustomobject]@{}) -OpenPathRoot $global:portalTest.Root
+
+            Get-PortalTestMarker | Should -BeNullOrEmpty
+            [System.IO.File]::Exists((Get-PortalTestPath 'captive-portal-public.json')) | Should -BeFalse
+        }
+
         It "Renders the portal section again in the next watchdog cycle" {
             InModuleScope DNS -Parameters @{ Root = $global:portalTest.Root } {
                 param($Root)

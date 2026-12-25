@@ -125,6 +125,20 @@ pub fn parse_active_marker(
     })
 }
 
+/// Whether the plain-text Linux marker (`captive-portal-active.state`) says a
+/// portal is in progress. Mirrors `is_portal_mode_expired`: the first
+/// `expires=<epoch>` line decides, and a marker without a valid one never expires.
+pub fn linux_portal_marker_active(raw: &str, now_seconds: i64) -> bool {
+    if raw.trim().is_empty() {
+        return false;
+    }
+    raw.lines()
+        .find_map(|line| line.strip_prefix("expires="))
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<i64>().ok())
+        .is_none_or(|expires| now_seconds < expires)
+}
+
 #[derive(Debug, Clone)]
 pub struct MarkerSummary {
     pub active_marker_mode: String,
@@ -407,5 +421,27 @@ mod tests {
         assert!(is_valid_request_id("0123456789abcdef0123456789abcdef"));
         assert!(!is_valid_request_id("short"));
         assert!(!is_valid_request_id("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+    }
+
+    #[test]
+    fn linux_portal_marker_follows_the_shell_expiry_rule() {
+        let now = 1_000;
+        assert!(linux_portal_marker_active(
+            "900\nexpires=1001\nmono_start=5\n",
+            now
+        ));
+        assert!(!linux_portal_marker_active("900\nexpires=1000\n", now));
+        assert!(!linux_portal_marker_active("900\nexpires=999\n", now));
+        // Legacy markers without a valid deadline never expire.
+        assert!(linux_portal_marker_active("900\n", now));
+        assert!(linux_portal_marker_active("900\nexpires=\n", now));
+        assert!(linux_portal_marker_active("900\nexpires=soon\n", now));
+        // Only the first `expires=` line counts.
+        assert!(!linux_portal_marker_active(
+            "900\nexpires=999\nexpires=2000\n",
+            now
+        ));
+        assert!(!linux_portal_marker_active("", now));
+        assert!(!linux_portal_marker_active(" \n", now));
     }
 }

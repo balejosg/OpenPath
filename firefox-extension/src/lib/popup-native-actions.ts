@@ -8,6 +8,7 @@ export interface VerifyResult {
   resolvedIp?: string;
   in_whitelist?: boolean;
   resolved_ip?: string;
+  embeddedOnly?: boolean;
   error?: string;
 }
 
@@ -91,11 +92,14 @@ export function buildVerifyResultViewModels(results: VerifyResult[]): {
     const inWhitelist = result.in_whitelist ?? result.inWhitelist;
     const resolvedIp = result.resolvedIp ?? result.resolved_ip;
 
+    const embeddedOnly = result.embeddedOnly === true;
+    const allowed = inWhitelist === true && !embeddedOnly;
+
     return {
       domain: result.domain,
       ...(resolvedIp !== undefined ? { resolvedIp } : {}),
-      statusClass: inWhitelist ? 'status-allowed' : 'status-blocked',
-      statusText: inWhitelist ? t('popupAllowed') : t('popupBlocked'),
+      statusClass: allowed ? 'status-allowed' : 'status-blocked',
+      statusText: t(embeddedOnly ? 'popupEmbeddedOnly' : allowed ? 'popupAllowed' : 'popupBlocked'),
     };
   });
 }

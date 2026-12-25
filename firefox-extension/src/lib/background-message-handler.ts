@@ -8,6 +8,7 @@ import {
   isGetRecentBlockedDomainRequestStatusMessage,
   isSubmitBlockedDomainRequestMessage,
 } from './blocked-screen-contract.js';
+import { withTimeoutOrFallback } from './async-timeout.js';
 import type { NativeResponse, VerifyResponse } from './native-messaging-client.js';
 import type { SubmitBlockedDomainInput, SubmitBlockedDomainResult } from './request-api.js';
 import type {
@@ -37,6 +38,8 @@ interface BackgroundMessage {
 }
 
 const RECENT_BLOCKED_DOMAIN_REQUEST_STATUS_TTL_MS = 120_000;
+/** How long a `check` answer waits for the navigation policy before going out without it. */
+export const VERIFY_NAVIGATION_POLICY_WAIT_MS = 1_500;
 
 interface RecentBlockedDomainRequestStatus {
   request: SubmitBlockedDomainResult;
@@ -76,6 +79,9 @@ export interface BackgroundMessageHandlerDeps {
     domain: string
   ) => { originalUrl?: string; domain: string } | null;
   getErrorMessage: (error: unknown) => string;
+  getNavigationPolicy: (
+    hosts: string[]
+  ) => Promise<ReadonlyMap<string, { embeddedOnly: boolean }> | null>;
   getMachineToken: () => Promise<unknown>;
   getNativeBlockedPathsDebug: () => Promise<unknown>;
   getNativeBlockedSubdomainsDebug: () => Promise<unknown>;
@@ -171,6 +177,28 @@ export function createBackgroundMessageHandler(
     }
 
     return cached.request;
+  }
+
+  async function verifyDomains(domains: string[]): Promise<VerifyResponse> {
+    // Asked alongside the check; a failed query only leaves `embeddedOnly` out.
+    const policyQuery = deps.getNavigationPolicy(domains).catch(() => null);
+    const response = await deps.verifyDomains(domains);
+    if (!response.success) {
+      return response;
+    }
+
+    const policy = await withTimeoutOrFallback(policyQuery, VERIFY_NAVIGATION_POLICY_WAIT_MS, null);
+    if (!policy) {
+      return response;
+    }
+
+    return {
+      ...response,
+      results: response.results.map((result) => {
+        const verdict = policy.get(result.domain);
+        return verdict ? { ...result, embeddedOnly: verdict.embeddedOnly } : result;
+      }),
+    };
   }
 
   return async (message: unknown, sender: Runtime.MessageSender): Promise<unknown> => {
@@ -294,7 +322,7 @@ export function createBackgroundMessageHandler(
       case 'checkWithNative':
       case 'verifyDomains':
         try {
-          return await deps.verifyDomains(Array.isArray(msg.domains) ? msg.domains : []);
+          return await verifyDomains(Array.isArray(msg.domains) ? msg.domains : []);
         } catch (error) {
           return {
             success: false,

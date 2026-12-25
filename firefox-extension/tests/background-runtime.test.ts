@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import type { Browser } from 'webextension-polyfill';
 
 import { createBackgroundRuntime } from '../src/lib/background-runtime.js';
@@ -47,6 +47,13 @@ function createRuntimeHarnessWithOptions(options: {
   captivePortalState?: string;
   managedStorage?: unknown;
   nativeMessageResponder?: (message: unknown) => unknown;
+  /**
+   * Enables the persistent port. Messages it returns undefined for get the same
+   * answer as the one-shot host; without it the port stays silent.
+   */
+  portResponder?: (
+    message: Record<string, unknown>
+  ) => Record<string, unknown> | Promise<Record<string, unknown>> | undefined;
   openTabs?: { id: number; url: string }[];
 }): {
   browser: Browser;
@@ -64,7 +71,14 @@ function createRuntimeHarnessWithOptions(options: {
   captivePortalStateChangedListener: ((details: { state: string }) => void) | null;
   webRequestBeforeRequestListener: ((details: unknown) => unknown) | null;
   webRequestErrorListener: ((details: unknown) => unknown) | null;
+  webRequestHeadersListener: ((details: unknown) => unknown) | null;
+  webNavigationBeforeListener: ((details: unknown) => unknown) | null;
+  webNavigationCommittedListener: ((details: unknown) => unknown) | null;
+  tabUrls: Map<number, string>;
 } {
+  let webNavigationCommittedListener: ((details: unknown) => unknown) | null = null;
+  let webRequestHeadersListener: ((details: unknown) => unknown) | null = null;
+  let webNavigationBeforeListener: ((details: unknown) => unknown) | null = null;
   const nativeMessages: unknown[] = [];
   const fetchBodies: unknown[] = [];
   const responses: unknown[] = [];
@@ -111,12 +125,34 @@ function createRuntimeHarnessWithOptions(options: {
       },
     },
     runtime: {
-      connectNative: () =>
-        ({
+      connectNative: () => {
+        const messageListeners: ((message: unknown) => void)[] = [];
+        return {
           onDisconnect: {
             addListener: () => undefined,
           },
-        }) as never,
+          ...(options.portResponder
+            ? {
+                onMessage: {
+                  addListener: (listener: (message: unknown) => void): void => {
+                    messageListeners.push(listener);
+                  },
+                },
+                postMessage: (message: Record<string, unknown>): void => {
+                  void Promise.resolve(
+                    options.portResponder?.(message) ??
+                      browser.runtime.sendNativeMessage('test-host', message)
+                  ).then((response: unknown) => {
+                    for (const listener of messageListeners) {
+                      listener({ ...(response as object), id: message.id });
+                    }
+                  });
+                },
+                disconnect: (): void => undefined,
+              }
+            : {}),
+        } as never;
+      },
       getManifest: () => ({ version: '2.0.0-test' }),
       getURL: (path: string) => `moz-extension://unit-test/${path.replace(/^\/+/, '')}`,
       lastError: undefined,
@@ -223,7 +259,14 @@ function createRuntimeHarnessWithOptions(options: {
     },
     webNavigation: {
       onBeforeNavigate: {
-        addListener: () => undefined,
+        addListener: (listener: (details: unknown) => unknown) => {
+          webNavigationBeforeListener = listener;
+        },
+      },
+      onCommitted: {
+        addListener: (listener: (details: unknown) => unknown) => {
+          webNavigationCommittedListener = listener;
+        },
       },
       onErrorOccurred: {
         addListener: (listener: (details: unknown) => unknown) => {
@@ -241,6 +284,14 @@ function createRuntimeHarnessWithOptions(options: {
         },
       },
       onErrorOccurred: {
+        addListener: () => undefined,
+      },
+      onHeadersReceived: {
+        addListener: (listener: (details: unknown) => unknown) => {
+          webRequestHeadersListener = listener;
+        },
+      },
+      onCompleted: {
         addListener: () => undefined,
       },
     },
@@ -292,6 +343,16 @@ function createRuntimeHarnessWithOptions(options: {
     },
     get webRequestErrorListener(): ((details: unknown) => unknown) | null {
       return webRequestErrorListener;
+    },
+    get webRequestHeadersListener(): ((details: unknown) => unknown) | null {
+      return webRequestHeadersListener;
+    },
+    get webNavigationCommittedListener(): ((details: unknown) => unknown) | null {
+      return webNavigationCommittedListener;
+    },
+    tabUrls,
+    get webNavigationBeforeListener(): ((details: unknown) => unknown) | null {
+      return webNavigationBeforeListener;
     },
     get captivePortalConnectivityListener(): (() => void) | null {
       return captivePortalConnectivityListener;
@@ -1509,6 +1570,332 @@ void test('background runtime in managed mode routes refreshes through get-signe
     assert.equal(actions.includes('get-allowed-paths'), false);
     assert.equal(actions.includes('get-local-content-policy'), false);
   } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime blocks an embedded-only page answered over the persistent port', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return { success: true, protocolVersion: 2, capabilities: ['navigation-policy'] };
+      }
+      if (message.action === 'get-navigation-policy') {
+        return {
+          success: true,
+          action: 'get-navigation-policy',
+          results: (message.domains as string[]).map((domain) => ({
+            domain,
+            embedded_only: true,
+            policy_version: 'policy-v1',
+          })),
+        };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    const request = {
+      frameId: 0,
+      method: 'GET',
+      requestId: 'nav-1',
+      tabId: 5,
+      type: 'main_frame',
+      url: 'https://dep-7d3e.example/page',
+    };
+    assert.ok(harness.webRequestBeforeRequestListener);
+    assert.ok(harness.webRequestHeadersListener);
+    harness.webRequestBeforeRequestListener(request);
+
+    const response = (await harness.webRequestHeadersListener({
+      ...request,
+      statusCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+    })) as { redirectUrl?: string };
+
+    assert.equal(
+      response.redirectUrl,
+      'moz-extension://unit-test/blocked/blocked.html?domain=dep-7d3e.example&error=EMBEDDED_ONLY_NAVIGATION'
+    );
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime blocks late when the policy answer takes 8 s', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return { success: true, protocolVersion: 2, capabilities: ['navigation-policy'] };
+      }
+      if (message.action === 'get-navigation-policy') {
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              success: true,
+              action: 'get-navigation-policy',
+              results: (message.domains as string[]).map((domain) => ({
+                domain,
+                embedded_only: true,
+                policy_version: 'policy-v1',
+              })),
+            });
+          }, 8_000);
+        });
+      }
+      return undefined;
+    },
+  });
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 50; i += 1) {
+      await Promise.resolve();
+    }
+  };
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const request = {
+      frameId: 0,
+      method: 'GET',
+      requestId: 'nav-1',
+      tabId: 5,
+      type: 'main_frame',
+      url: 'https://dep-2a9c.example/page',
+    };
+    assert.ok(harness.webRequestBeforeRequestListener);
+    assert.ok(harness.webRequestHeadersListener);
+    harness.webRequestBeforeRequestListener(request);
+    const held = harness.webRequestHeadersListener({
+      ...request,
+      statusCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+    });
+    await flush();
+
+    mock.timers.tick(4_000);
+    assert.deepEqual(await held, {}, 'the hold expires first');
+    assert.equal(harness.tabUpdates.length, 0);
+
+    mock.timers.tick(4_000);
+    await flush();
+
+    assert.deepEqual(
+      harness.tabUpdates.map(({ tabId, update }) => [tabId, update.url]),
+      [
+        [
+          5,
+          'moz-extension://unit-test/blocked/blocked.html?domain=dep-2a9c.example&error=EMBEDDED_ONLY_NAVIGATION',
+        ],
+      ]
+    );
+  } finally {
+    mock.timers.reset();
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime re-examines open tabs when the port comes back', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let probes = 0;
+  const harness = createRuntimeHarnessWithOptions({
+    openTabs: [{ id: 1, url: 'http://open-5b8c.example/' }],
+    portResponder: (message) => {
+      if (message.action !== 'ping') {
+        return undefined;
+      }
+      probes += 1;
+      return probes === 1
+        ? { success: false }
+        : { success: true, protocolVersion: 2, capabilities: ['navigation-policy'] };
+    },
+  });
+  const openTabChecks = (): number =>
+    harness.nativeMessages.filter((message) => {
+      const { action, domains } = message as { action?: string; domains?: string[] };
+      return action === 'check' && domains?.includes('open-5b8c.example') === true;
+    }).length;
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    const before = openTabChecks();
+
+    mock.timers.tick(10 * 60_000);
+    assert.ok(harness.webNavigationBeforeListener);
+    harness.webNavigationBeforeListener({ frameId: 0, tabId: 9, url: 'http://other.example/' });
+    await waitForAsyncRuntime();
+
+    assert.equal(probes, 2);
+    assert.equal(openTabChecks(), before + 1);
+  } finally {
+    mock.timers.reset();
+    harness.restoreGlobals();
+  }
+});
+
+/** A host that answers every navigation-policy question with `embedded_only`. */
+function embeddedOnlyPort(message: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (message.action === 'ping') {
+    return { success: true, protocolVersion: 2, capabilities: ['navigation-policy'] };
+  }
+  if (message.action === 'get-navigation-policy') {
+    return {
+      success: true,
+      action: 'get-navigation-policy',
+      results: (message.domains as string[]).map((domain) => ({
+        domain,
+        embedded_only: true,
+        policy_version: 'policy-v1',
+      })),
+    };
+  }
+  return undefined;
+}
+
+void test('background runtime replaces an open embedded-only tab once, not in history', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    openTabs: [{ id: 3, url: 'view-source:https://dep-4a4a.example/page' }],
+    portResponder: embeddedOnlyPort,
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+
+    assert.deepEqual(harness.tabUpdates, [
+      {
+        tabId: 3,
+        update: {
+          url: 'moz-extension://unit-test/blocked/blocked.html?domain=dep-4a4a.example&error=EMBEDDED_ONLY_NAVIGATION',
+          loadReplace: true,
+        },
+      },
+    ]);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime examines a page committed without response headers', async () => {
+  const harness = createRuntimeHarnessWithOptions({ portResponder: embeddedOnlyPort });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    const details = { frameId: 0, tabId: 9, url: 'https://dep-5e5e.example/app' };
+    harness.tabUrls.set(9, details.url);
+
+    assert.ok(harness.webNavigationBeforeListener);
+    assert.ok(harness.webNavigationCommittedListener);
+    harness.webNavigationBeforeListener(details);
+    harness.webNavigationCommittedListener(details);
+    await waitForAsyncRuntime();
+
+    assert.deepEqual(
+      harness.tabUpdates.map(({ tabId, update }) => [tabId, update.url]),
+      [
+        [
+          9,
+          'moz-extension://unit-test/blocked/blocked.html?domain=dep-5e5e.example&error=EMBEDDED_ONLY_NAVIGATION',
+        ],
+      ]
+    );
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime marks embedded-only verify results and saves the page URL', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    openTabs: [{ id: 3, url: 'view-source:https://dep-6f6f.example/page' }],
+    portResponder: embeddedOnlyPort,
+    nativeMessageResponder: (message) => {
+      const { action, domains } = message as { action?: string; domains?: string[] };
+      return action === 'check'
+        ? { success: true, results: domains?.map((domain) => ({ domain, in_whitelist: true })) }
+        : undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+    assert.ok(harness.runtimeMessage);
+
+    const send = async (message: unknown, sender: unknown): Promise<unknown> => {
+      let response: unknown;
+      harness.runtimeMessage?.(message, sender, (value) => {
+        response = value;
+      });
+      await waitForAsyncRuntime();
+      return response;
+    };
+
+    assert.deepEqual(await send({ action: 'verifyDomains', domains: ['dep-6f6f.example'] }, {}), {
+      success: true,
+      results: [{ domain: 'dep-6f6f.example', inWhitelist: true, embeddedOnly: true }],
+    });
+    assert.deepEqual(
+      await send(
+        { action: 'getBlockedPageContext', domain: 'dep-6f6f.example' },
+        { tab: { id: 3 } }
+      ),
+      {
+        success: true,
+        context: { domain: 'dep-6f6f.example', originalUrl: 'https://dep-6f6f.example/page' },
+      }
+    );
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime saves the article of an embedded-only Reader View tab', async () => {
+  const harness = createRuntimeHarnessWithOptions({
+    openTabs: [{ id: 3, url: 'about:reader?url=https%3A%2F%2Fdep-6f6f.example%2Fpage' }],
+    portResponder: embeddedOnlyPort,
+    nativeMessageResponder: (message) => {
+      const { action, domains } = message as { action?: string; domains?: string[] };
+      return action === 'check'
+        ? { success: true, results: domains?.map((domain) => ({ domain, in_whitelist: true })) }
+        : undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+    assert.ok(harness.runtimeMessage);
+
+    const send = async (message: unknown, sender: unknown): Promise<unknown> => {
+      let response: unknown;
+      harness.runtimeMessage?.(message, sender, (value) => {
+        response = value;
+      });
+      await waitForAsyncRuntime();
+      return response;
+    };
+
+    assert.deepEqual(await send({ action: 'verifyDomains', domains: ['dep-6f6f.example'] }, {}), {
+      success: true,
+      results: [{ domain: 'dep-6f6f.example', inWhitelist: true, embeddedOnly: true }],
+    });
+    assert.deepEqual(
+      await send(
+        { action: 'getBlockedPageContext', domain: 'dep-6f6f.example' },
+        { tab: { id: 3 } }
+      ),
+      {
+        success: true,
+        context: { domain: 'dep-6f6f.example', originalUrl: 'https://dep-6f6f.example/page' },
+      }
+    );  } finally {
     harness.restoreGlobals();
   }
 });

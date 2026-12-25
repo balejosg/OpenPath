@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import { beforeEach, describe, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { beforeEach, describe, mock, test } from 'node:test';
 
+import {
+  createEmbeddedOnlyNavigationGuard,
+  EMBEDDED_ONLY_HOLD_TIMEOUT_MS,
+} from '../src/lib/embedded-only-navigation-guard.js';
 import type { ExtensionDiagnosticEvent } from '../src/lib/extension-diagnostics.js';
 
 import {
@@ -102,5 +107,80 @@ await describe('extension diagnostics buffer (Phase 2E E1)', async () => {
     recordExtensionDiagnostic({ kind: 'background-start' });
     assert.equal(notifications, 1);
     assert.equal(drainExtensionDiagnostics(10).length, 1);
+  });
+
+  await test('navigation-guard events use only fields both native hosts accept, no URLs', async () => {
+    const source = await readFile(
+      new URL('../../rust/crates/openpath-core/src/diagnostics.rs', import.meta.url),
+      'utf8'
+    );
+    const list = /EXTENSION_DIAGNOSTIC_ALLOWED_FIELDS[^=]*=\s*&\[([^\]]*)\]/.exec(source)?.[1];
+    const allowed = new Set([...(list ?? '').matchAll(/"(\w+)"/g)].map((match) => match[1]));
+    assert.ok(allowed.has('host') && allowed.has('outcome'));
+
+    let answer: Promise<boolean> = Promise.resolve(true);
+    const guard = createEmbeddedOnlyNavigationGuard({
+      extensionOrigin: 'moz-extension://unit-test/',
+      getNavigationPolicy: async (hosts) => {
+        const embeddedOnly = await answer;
+        return new Map(hosts.map((host) => [host, { embeddedOnly }]));
+      },
+      addBlockedDomain: () => undefined,
+      saveBlockedPageContext: () => undefined,
+      redirectToBlockedScreen: () => Promise.resolve(),
+      getCurrentTabUrl: () => Promise.resolve(null),
+      navigationState: { dispose: () => undefined },
+      recordDiagnostic: recordExtensionDiagnostic,
+    });
+    const load = (tabId: number): Promise<unknown> =>
+      guard.handleHeadersReceived({
+        tabId,
+        requestId: `request-${tabId.toString()}`,
+        url: `https://dep-${tabId.toString()}f2.example/secret?token=abc`,
+        statusCode: 200,
+        responseHeaders: [{ name: 'content-type', value: 'text/html' }],
+      });
+
+    await load(1);
+    for (const [tabId, outcome] of [
+      [2, 'open-tab-blocked'],
+      [3, 'commit-blocked'],
+    ] as const) {
+      await guard.blockShownPage({
+        tabId,
+        url: `https://dep-${tabId.toString()}f2.example/secret`,
+        hostname: `dep-${tabId.toString()}f2.example`,
+        outcome,
+        startedAt: Date.now(),
+      });
+    }
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let release: (embeddedOnly: boolean) => void = () => undefined;
+      answer = new Promise((resolve) => {
+        release = resolve;
+      });
+      const held = load(4);
+      mock.timers.tick(EMBEDDED_ONLY_HOLD_TIMEOUT_MS);
+      await held;
+      release(true);
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      mock.timers.reset();
+    }
+
+    const events = drainExtensionDiagnostics(20);
+    assert.deepEqual(
+      events.map((event) => event.outcome),
+      ['blocked', 'open-tab-blocked', 'commit-blocked', 'hold-timeout', 'late-blocked']
+    );
+    for (const event of events) {
+      assert.ok(event.host?.endsWith('.example'));
+      assert.equal(typeof event.ms, 'number');
+      for (const [field, value] of Object.entries(event)) {
+        assert.ok(allowed.has(field), field);
+        assert.ok(!String(value).includes('://'), field);
+      }
+    }
   });
 });

@@ -175,6 +175,8 @@ log_debug() {
 init_directories() {
     mkdir -p "$ETC_CONFIG_DIR"
     mkdir -p "$VAR_STATE_DIR"
+    # The native host runs as the student and reads state from here.
+    chmod 755 "$VAR_STATE_DIR" 2>/dev/null || true
     mkdir -p "$(dirname "$LOG_FILE")"
     mkdir -p "$INSTALL_DIR/lib"
 }

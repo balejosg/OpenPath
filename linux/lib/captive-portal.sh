@@ -34,6 +34,8 @@ CAPTIVE_DNSMASQ_BACKUP_FILE="${CAPTIVE_DNSMASQ_BACKUP_FILE:-$VAR_STATE_DIR/openp
 # Records the epoch of the last forced/expired portal-mode close, used to gate
 # re-entry for CAPTIVE_PORTAL_REENTRY_COOLDOWN_SECONDS (anti-flap, F-F).
 CAPTIVE_PORTAL_COOLDOWN_FILE="${CAPTIVE_PORTAL_COOLDOWN_FILE:-$VAR_STATE_DIR/captive-portal-cooldown.state}"
+# Declared portal domains, published for the native host (runs as the student).
+CAPTIVE_PORTAL_DOMAINS_CONF="${OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF:-$ETC_CONFIG_DIR/captive-portal-domains.conf}"
 
 is_portal_mode_active() {
     [ -f "$CAPTIVE_PORTAL_STATE_FILE" ]
@@ -158,6 +160,8 @@ write_portal_mode_marker() {
             echo "mono_start=$mono_start"
         fi
     } > "$CAPTIVE_PORTAL_STATE_FILE" 2>/dev/null || true
+    # The native host reads the marker as the student, whatever the umask was.
+    chmod 0644 "$CAPTIVE_PORTAL_STATE_FILE" 2>/dev/null || true
 }
 
 # Extend the marker's expiry while the portal is still being observed
@@ -384,6 +388,29 @@ get_captive_portal_split_dns_hosts() {
         found=0
     done
     return "$found"
+}
+
+# Publish the declared portal hosts, one per line, so the native host (running
+# as the student) knows them. Removes the file when nothing is declared.
+publish_captive_portal_domains() {
+    local target="$CAPTIVE_PORTAL_DOMAINS_CONF"
+    local domains temp=""
+    domains=$(get_captive_portal_split_dns_hosts) || domains=""
+
+    if [ -z "$domains" ]; then
+        rm -f "$target" 2>/dev/null && return 0
+    elif [ -f "$target" ] && [ "$(cat "$target" 2>/dev/null)" = "$domains" ]; then
+        chmod 0644 "$target" 2>/dev/null && return 0
+    elif temp=$(mktemp "${target}.XXXXXX" 2>/dev/null) \
+        && printf '%s\n' "$domains" >"$temp" \
+        && chmod 0644 "$temp" \
+        && mv -f "$temp" "$target"; then
+        return 0
+    fi
+
+    [ -z "$temp" ] || rm -f "$temp" 2>/dev/null || true
+    log "[CAPTIVE] Could not publish the captive portal domains to $target" "WARN"
+    return 1
 }
 
 # Returns 0 when the DNS server answers the host with at least one record.

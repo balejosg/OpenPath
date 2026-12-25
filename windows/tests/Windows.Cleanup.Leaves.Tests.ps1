@@ -700,11 +700,12 @@ Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-Op
                 Should -Be ([Convert]::ToBase64String($encoding.GetBytes($userText)))
         }
 
-        It "Removes the hosts valve and all four DNS failure artifacts" {
+        It "Removes the hosts valve and every DNS failure artifact" {
             $root = Join-Path $TestDrive ('dns-fail-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path (Join-Path $root 'data\cache\acrylic') -Force | Out-Null
             $artifactPaths = @(
                 (Join-Path $root 'data\dns-failure-mode.json'),
+                (Join-Path $root 'data\dns-failure-mode-public.json'),
                 (Join-Path $root 'data\control-plane-dns-cache.json'),
                 (Join-Path $root 'data\acrylic-repair-state.json'),
                 (Join-Path $root 'data\cache\acrylic\Acrylic-Portable.zip')
@@ -722,7 +723,9 @@ Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-Op
             $result.HostsPath | Should -Be $hostsPath
             $result.HostsChanged | Should -BeTrue
             $result.HostsError | Should -BeNullOrEmpty
-            @($result.RemovedPaths).Count | Should -Be 4
+            @($result.RemovedPaths).Count | Should -Be 5
+            $result.RemovedPaths | Should -Contain (Join-Path $root 'data\dns-failure-mode-public.json')
+            Test-Path -LiteralPath (Join-Path $root 'data\dns-failure-mode-public.json') | Should -BeFalse
             $result.RemovedPaths | Should -Contain (Join-Path $root 'data\dns-failure-mode.json')
             $result.RemovedPaths | Should -Contain (Join-Path $root 'data\control-plane-dns-cache.json')
             $result.RemovedPaths | Should -Contain (Join-Path $root 'data\acrylic-repair-state.json')

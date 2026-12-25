@@ -1,4 +1,5 @@
 import { getErrorMessage, logger as defaultLogger } from './logger.js';
+import { unwrapViewerUrl } from './path-blocking.js';
 import type {
   CaptivePortalRecoveryInput,
   CaptivePortalRecoveryResponse,
@@ -243,7 +244,8 @@ export function createCaptivePortalRecoveryController(
       }
 
       try {
-        await deps.retryNavigation(context.tabId, context.url);
+        // An extension cannot open `view-source:`: retry the page it shows.
+        await deps.retryNavigation(context.tabId, unwrapViewerUrl(context.url));
         scheduleDelayedReconcile(context.tabId);
       } catch (error) {
         logger.info('[Monitor] Captive portal recovery retry failed', {

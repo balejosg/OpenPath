@@ -100,6 +100,7 @@ function Restore-CheckpointFromWatchdog {
 . (Join-Path $PSScriptRoot 'EndpointLocks.ps1')
 . (Join-Path $PSScriptRoot 'AgentUpdate.Transaction.ps1')
 . (Join-Path $PSScriptRoot 'EndpointPolicyState.ps1')
+. (Join-Path $PSScriptRoot 'AgentPublicState.ps1')
 . (Join-Path $PSScriptRoot 'EndpointHealth.ps1')
 . (Join-Path $PSScriptRoot 'EndpointStateReconciler.ps1')
 . (Join-Path $PSScriptRoot 'EndpointPosture.ps1')
@@ -562,6 +563,7 @@ function Invoke-OpenPathWatchdogPrechecks {
     if ($proxyBlocksPortalDetection) {
         if ($portalModeActive) {
             Remove-Item -LiteralPath (Join-Path $OpenPathRoot 'data\captive-portal-active.json') -Force -ErrorAction SilentlyContinue
+            Clear-OpenPathCaptivePortalPublicState -OpenPathRoot $OpenPathRoot
             Remove-Item -LiteralPath (Join-Path $OpenPathRoot 'data\captive-portal-observation.json') -Force -ErrorAction SilentlyContinue
             $portalModeActive = $false
         }
@@ -2760,6 +2762,15 @@ function Invoke-OpenPathWatchdogChecks {
 
     $stage = Invoke-OpenPathWatchdogSmartAppControlStage -Config $Config
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
+
+    # A sync racing the DNS valve can leave a projection behind and it carries no expiry: reconcile
+    # every cycle, last, so it never holds back the checks above.
+    try {
+        Sync-OpenPathPublicStateProjections -OpenPathRoot $OpenPathRoot
+    }
+    catch {
+        Write-OpenPathLog "Watchdog: public state reconcile failed: $_" -Level WARN
+    }
 
     return [PSCustomObject]@{
         Issues = @($issues.ToArray())

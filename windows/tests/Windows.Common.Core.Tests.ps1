@@ -214,6 +214,65 @@ Describe "Common Module" {
                 Test-OpenPathCapabilityStorageAcl -Path $path -Profile RestrictedRoot | Should -BeTrue
             }
         }
+
+        Context "Failing ACL cmdlets" {
+            BeforeAll {
+                . (Join-Path $PSScriptRoot ".." "lib" "internal" "AgentPublicState.ps1")
+            }
+
+            BeforeEach {
+                # Advanced functions shadow the cmdlets and fail the way they do: without terminating.
+                $script:failingAclCmdlet = ''
+                function Get-Acl {
+                    [CmdletBinding()]
+                    param([Parameter(Position = 0)][string]$Path)
+                    if ($script:failingAclCmdlet -eq 'Get-Acl') { Write-Error 'Access is denied' ; return }
+                    $acl = [pscustomobject]@{}
+                    $acl | Add-Member -MemberType ScriptMethod -Name AddAccessRule -Value { param($Rule) }
+                    $acl | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value { param($Explicit, $Inherited, $Type) @() }
+                    return $acl
+                }
+                function Set-Acl {
+                    [CmdletBinding()]
+                    param([Parameter(Position = 0)][string]$Path, [Parameter(Position = 1)]$AclObject)
+                    if ($script:failingAclCmdlet -eq 'Set-Acl') { Write-Error 'Access is denied' }
+                }
+                Mock New-OpenPathCapabilityStorageAccessRule { [pscustomobject]@{} }
+                Mock Write-OpenPathLog { }
+                $ErrorActionPreference = 'Continue'
+            }
+
+            It "Warns and returns false from the read access grant when <Cmdlet> fails" -TestCases @(
+                @{ Cmdlet = 'Get-Acl' }
+                @{ Cmdlet = 'Set-Acl' }
+            ) {
+                param($Cmdlet)
+                $script:failingAclCmdlet = $Cmdlet
+                $path = Join-Path $TestDrive "acl-fail-$Cmdlet.json"
+                Set-Content -LiteralPath $path -Value '{}'
+                # The ACE is reported missing, so the failing cmdlet is reached through the grant itself.
+                Mock Test-OpenPathCapabilityStorageAcl { $false }
+
+                Set-OpenPathRuntimeDependencyReadAccess -Path $path 2>$null | Should -BeFalse
+
+                Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*Access is denied*' }
+            }
+
+            It "Warns without failing the publisher of a public state when <Cmdlet> fails" -TestCases @(
+                @{ Cmdlet = 'Get-Acl' }
+                @{ Cmdlet = 'Set-Acl' }
+            ) {
+                param($Cmdlet)
+                $script:failingAclCmdlet = $Cmdlet
+                $root = Join-Path $TestDrive "public-acl-$Cmdlet"
+
+                { Set-OpenPathDnsFailureModePublicState -OpenPathRoot $root 2>$null } | Should -Not -Throw
+
+                Should -Invoke Write-OpenPathLog -Times 1 -Exactly -ParameterFilter {
+                    $Level -eq 'WARN' -and $Message -like '*public state*Access is denied*'
+                }
+            }
+        }
     }
 
     Context "Test-AdminPrivileges" {

@@ -3863,3 +3863,432 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         }
     }
 }
+
+Describe "Native host navigation policy (embedded-only guard)" {
+    BeforeAll {
+        $script:NavigationInternalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+        $script:NavigationPathOverrides = @(
+            'OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH',
+            'OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH',
+            'OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH',
+            'CAPTIVE_PORTAL_SPLIT_DNS_HOSTS'
+        )
+    }
+
+    BeforeEach {
+        foreach ($name in $script:NavigationPathOverrides) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+        $previousOpenPathRoot = if (Get-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue) { $script:OpenPathRoot } else { $null }
+        $script:navRoot = Join-Path $TestDrive ('navigation-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:navRoot 'data') -Force | Out-Null
+        $script:OpenPathRoot = $script:navRoot
+        $script:StatePath = Join-Path $script:navRoot 'native-state.json'
+        $script:WhitelistPath = Join-Path $script:navRoot 'whitelist.txt'
+        . (Join-Path $script:NavigationInternalPath 'NativeHost.Actions.ps1')
+        . (Join-Path $script:NavigationInternalPath 'NativeHost.State.ps1')
+        # The host entry script owns the logger.
+        function Write-NativeHostLog { param([string]$Message) }
+
+        # Invented hosts: the rule must be general, never tied to a real site.
+        $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+        $script:hosts = @{
+            Learned = "dep-$suffix.example"
+            OverlayOnly = "overlayonly-$suffix.example"
+            NoExpiry = "noexpiry-$suffix.example"
+            Expired = "expired-$suffix.example"
+            BadExpiry = "badexpiry-$suffix.example"
+            NaiveExpiry = "naiveexpiry-$suffix.example"
+            Pending = "pending-$suffix.example"
+            Listed = "listed-$suffix.example"
+            Unknown = "unknown-$suffix.example"
+            BlockedRoot = "blocked-$suffix.example"
+            Blocked = "sub.blocked-$suffix.example"
+            Api = "api-$suffix.example"
+            Portal = "portal-$suffix.example"
+            PortalSub = "login.portal-$suffix.example"
+            ConfigPortal = "cfgportal-$suffix.example"
+        }
+        $h = $script:hosts
+
+        @(
+            '## WHITELIST', $h.Listed,
+            '## BLOCKED-SUBDOMAINS', $h.BlockedRoot
+        ) | Set-Content -LiteralPath $script:WhitelistPath -Encoding ASCII
+
+        $script:navState = [ordered]@{
+            apiUrl = "https://$($h.Api)"
+            captivePortalDomains = @($h.Portal)
+            runtimeDependencyDomains = @($h.Learned)
+        }
+        $script:writeNavState = {
+            $script:navState | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:StatePath -Encoding UTF8
+        }
+        & $script:writeNavState
+
+        @{ captivePortalDomains = @($h.ConfigPortal) } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $script:navRoot 'data\config.json') -Encoding UTF8
+
+        $future = '2099-01-01T00:00:00.0000000Z'
+        $entries = @()
+        foreach ($name in @('Learned', 'OverlayOnly', 'Listed', 'Blocked', 'Api', 'Portal', 'PortalSub', 'ConfigPortal')) {
+            $entries += @{ dependencyHost = $h[$name]; anchorHost = $h.Listed; generation = 1; expiresAt = $future }
+        }
+        foreach ($literal in @('localhost', 'app.localhost', '127.0.0.1', '10.20.30.40')) {
+            $entries += @{ dependencyHost = $literal; anchorHost = $h.Listed; generation = 1; expiresAt = $future }
+        }
+        $entries += @{ dependencyHost = $h.NoExpiry; anchorHost = $h.Listed; generation = 1 }
+        $entries += @{ dependencyHost = $h.Expired; anchorHost = $h.Listed; generation = 1; expiresAt = '2001-01-01T00:00:00Z' }
+        $entries += @{ dependencyHost = $h.BadExpiry; anchorHost = $h.Listed; generation = 1; expiresAt = 'not-a-date' }
+        $entries += @{ dependencyHost = $h.NaiveExpiry; anchorHost = $h.Listed; generation = 1; expiresAt = '2099-01-01T00:00:00' }
+        $entries += @{ dependencyHost = $h.Pending; anchorHost = $h.Listed; generation = 3; expiresAt = $future }
+        $script:overlayPath = Join-Path $script:navRoot 'data\runtime-dependency-overlay.json'
+        @{ version = 1; generation = 3; appliedGeneration = 2; entries = $entries } | ConvertTo-Json -Depth 5 |
+            Set-Content -LiteralPath $script:overlayPath -Encoding UTF8
+
+        $script:portalPublicPath = Join-Path $script:navRoot 'data\captive-portal-public.json'
+        $script:failurePublicPath = Join-Path $script:navRoot 'data\dns-failure-mode-public.json'
+
+        $script:askNavigation = {
+            param([object[]]$Domains)
+            Handle-Message -Message ([PSCustomObject]@{ action = 'get-navigation-policy'; domains = @($Domains) })
+        }
+        $script:embeddedOnly = {
+            param([string]$Domain)
+            $response = & $script:askNavigation @($Domain)
+            $response.success | Should -BeTrue
+            @($response.results).Count | Should -Be 1
+            return @($response.results)[0].embedded_only
+        }
+    }
+
+    AfterEach {
+        foreach ($name in $script:NavigationPathOverrides) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+        if ($null -ne $previousOpenPathRoot) { $script:OpenPathRoot = $previousOpenPathRoot }
+        else { Remove-Variable -Name OpenPathRoot -Scope Script -ErrorAction SilentlyContinue }
+    }
+
+    It "answers the exact response shape for a learned domain" {
+        $response = & $script:askNavigation @($script:hosts.Learned.ToUpperInvariant() + '.')
+
+        $response.success | Should -BeTrue
+        $response.action | Should -Be 'get-navigation-policy'
+        @($response.Keys | Sort-Object) | Should -Be @('action', 'results', 'success')
+        $result = @($response.results)[0]
+        @($result.Keys | Sort-Object) | Should -Be @('domain', 'embedded_only', 'policy_version')
+        $result.domain | Should -Be $script:hosts.Learned
+        $result.embedded_only | Should -BeOfType [bool]
+        $result.embedded_only | Should -BeTrue
+        $result.policy_version | Should -Not -BeNullOrEmpty
+    }
+
+    It "is true for a learned domain missing from native-state while check still says blocked" {
+        & $script:embeddedOnly $script:hosts.OverlayOnly | Should -BeTrue
+
+        $check = Handle-Message -Message ([PSCustomObject]@{ action = 'check'; domains = @($script:hosts.OverlayOnly) })
+        @($check.results)[0].in_whitelist | Should -BeFalse
+    }
+
+    It "is true for an applied entry without expiry" {
+        & $script:embeddedOnly $script:hosts.NoExpiry | Should -BeTrue
+    }
+
+    It "is false for <Case>" -TestCases @(
+        @{ Case = 'a declared portal domain from native state'; Name = 'Portal' }
+        @{ Case = 'a subdomain of a declared portal domain'; Name = 'PortalSub' }
+        @{ Case = 'a declared portal domain from config.json'; Name = 'ConfigPortal' }
+        @{ Case = 'a protected infrastructure host'; Name = 'Api' }
+        @{ Case = 'a host matching a blocked-subdomain rule'; Name = 'Blocked' }
+        @{ Case = 'an expired entry'; Name = 'Expired' }
+        @{ Case = 'an entry with unparseable expiry'; Name = 'BadExpiry' }
+        @{ Case = 'an entry whose expiry has no offset'; Name = 'NaiveExpiry' }
+        @{ Case = 'an entry that is not applied yet'; Name = 'Pending' }
+        @{ Case = 'a domain allowed by the whitelist'; Name = 'Listed' }
+        @{ Case = 'a domain that is not allowed at all'; Name = 'Unknown' }
+    ) {
+        param($Case, $Name)
+        & $script:embeddedOnly $script:hosts[$Name] | Should -BeFalse
+    }
+
+    It "is false for a subdomain of a learned domain" {
+        & $script:embeddedOnly "deeper.$($script:hosts.Learned)" | Should -BeFalse
+    }
+
+    It "is false for loopback and literal IPs, and drops values that are not domains" {
+        $response = & $script:askNavigation @('localhost', 'app.localhost', '127.0.0.1', '::1', '10.20.30.40', 42, $script:hosts.Learned)
+
+        @($response.results | ForEach-Object { $_.domain }) | Should -Be @('localhost', 'app.localhost', '127.0.0.1', '10.20.30.40', $script:hosts.Learned)
+        @($response.results | ForEach-Object { $_.embedded_only }) | Should -Be @($false, $false, $false, $false, $true)
+    }
+
+    It "is false while the agent reports a captive portal in progress, until it expires" {
+        '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}' | Set-Content -LiteralPath $script:portalPublicPath -Encoding UTF8
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+
+        foreach ($content in @(
+                '{"active":true,"expiresAt":"2001-01-01T00:00:00Z"}',
+                '{"active":false,"expiresAt":"2099-01-01T00:00:00Z"}',
+                '{"active":true}',
+                '{"active":tr'
+            )) {
+            $content | Set-Content -LiteralPath $script:portalPublicPath -Encoding UTF8
+            & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue -Because $content
+        }
+    }
+
+    It "honors the portal projection path override" {
+        $env:OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH = Join-Path $script:navRoot 'elsewhere.json'
+        '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}' | Set-Content -LiteralPath $env:OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH -Encoding UTF8
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+    }
+
+    It "is false while the DNS failure mode is open" {
+        '{"mode":"open"}' | Set-Content -LiteralPath $script:failurePublicPath -Encoding UTF8
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+
+        foreach ($content in @('{"mode":"protected"}', '{"mode":', '[]')) {
+            $content | Set-Content -LiteralPath $script:failurePublicPath -Encoding UTF8
+            & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue -Because $content
+        }
+
+        $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH = Join-Path $script:navRoot 'mode-elsewhere.json'
+        '{"mode":"open"}' | Set-Content -LiteralPath $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH -Encoding UTF8
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+    }
+
+    It "reads the kill switch from native-state.json on every call (<Value>)" -TestCases @(
+        @{ Value = $true; Expected = $false }
+        @{ Value = 'true'; Expected = $false }
+        @{ Value = 'disabled'; Expected = $false }
+        @{ Value = 1; Expected = $false }
+        @{ Value = $false; Expected = $true }
+        @{ Value = 'false'; Expected = $true }
+    ) {
+        param($Value, $Expected)
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue
+
+        $script:navState['embeddedOnlyNavigationGuardDisabled'] = $Value
+        & $script:writeNavState
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -Be $Expected
+    }
+
+    It "ignores the kill switch in config.json until the agent copies it" {
+        @{ embeddedOnlyNavigationGuardDisabled = $true } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $script:navRoot 'data\config.json') -Encoding UTF8
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue
+    }
+
+    It "is false while the policy is inactive" {
+        @('# DESACTIVADO', '## WHITELIST', $script:hosts.Listed) | Set-Content -LiteralPath $script:WhitelistPath -Encoding ASCII
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+    }
+
+    It "answers success with an empty version when the policy is unreadable" {
+        Remove-Item -LiteralPath $script:WhitelistPath -Force
+
+        $response = & $script:askNavigation @($script:hosts.Learned)
+
+        $response.success | Should -BeTrue
+        @($response.results)[0].embedded_only | Should -BeFalse
+        @($response.results)[0].policy_version | Should -BeExactly ''
+    }
+
+    It "treats a readable overlay as the authority over the native-state list" {
+        @{ version = 1; generation = 1; appliedGeneration = 1; entries = @() } | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath $script:overlayPath -Encoding UTF8
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
+    }
+
+    It "falls back to the native-state list when the overlay is <Case>" -TestCases @(
+        @{ Case = 'missing'; Content = $null }
+        @{ Case = 'empty'; Content = '' }
+        @{ Case = 'malformed'; Content = '{"entries":[' }
+        @{ Case = 'not an object'; Content = '[1,2]' }
+    ) {
+        param($Case, $Content)
+        if ($null -eq $Content) { Remove-Item -LiteralPath $script:overlayPath -Force }
+        else { Set-Content -LiteralPath $script:overlayPath -Value $Content -NoNewline }
+
+        & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue
+        & $script:embeddedOnly $script:hosts.OverlayOnly | Should -BeFalse
+    }
+
+    It "evaluates at most 50 domains per query" {
+        $domains = @(1..60 | ForEach-Object { "bulk$_.example" })
+
+        @((& $script:askNavigation $domains).results).Count | Should -Be 50
+    }
+
+    It "announces navigation-policy whatever the kill switches say and logs it as chatty" {
+        @((Handle-Message -Message ([PSCustomObject]@{ action = 'ping' })).capabilities) | Should -Contain 'navigation-policy'
+
+        @{ runtimeDependencyPersistentTransportDisabled = $true; extensionDiagnosticsDisabled = $true } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $script:navRoot 'data\config.json') -Encoding UTF8
+        $script:navState['embeddedOnlyNavigationGuardDisabled'] = $true
+        & $script:writeNavState
+
+        @((Handle-Message -Message ([PSCustomObject]@{ action = 'ping' })).capabilities) | Should -Contain 'navigation-policy'
+        Test-NativeHostChattyAction -Action 'get-navigation-policy' | Should -BeTrue
+    }
+
+    It "resolves nothing, starts no portal recovery or task, and writes nothing" {
+        $script:sideEffects = [System.Collections.Generic.List[string]]::new()
+        function Resolve-DomainIp { param([string]$Domain) $script:sideEffects.Add('dns') }
+        function Invoke-NativeHostAuthenticatedCaptivePortalRestoreIfNeeded { $script:sideEffects.Add('restore') }
+        function Invoke-OpenPathScheduledTask { $script:sideEffects.Add('task') }
+        function Test-OpenPathCaptivePortalState { $script:sideEffects.Add('probe') }
+        $listFiles = {
+            @(Get-ChildItem -LiteralPath $script:navRoot -Recurse -File | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } | Sort-Object)
+        }
+        $before = & $listFiles
+
+        $null = & $script:askNavigation @($script:hosts.Learned, $script:hosts.Unknown)
+
+        @($script:sideEffects) | Should -BeNullOrEmpty
+        @(& $listFiles) | Should -Be $before
+    }
+}
+
+Describe "Native host state sync for the embedded-only guard" {
+    BeforeAll {
+        $script:SyncLibPath = Join-Path (Join-Path $PSScriptRoot "..") "lib"
+        Import-Module (Join-Path $script:SyncLibPath 'Browser.FirefoxNativeHost.psm1') -Force -Global -ErrorAction Stop
+    }
+
+    BeforeEach {
+        foreach ($name in @('OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH', 'OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH', 'OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH')) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        }
+        $script:syncRoot = Join-Path $TestDrive ('sync-' + [Guid]::NewGuid().ToString('N'))
+        $script:syncData = Join-Path $script:syncRoot 'data'
+        New-Item -ItemType Directory -Path $script:syncData -Force | Out-Null
+        $script:previousSyncRoot = InModuleScope Browser.FirefoxNativeHost -Parameters @{ Root = $script:syncRoot } {
+            param($Root)
+            $script:OpenPathRoot
+            $script:OpenPathRoot = $Root
+        }
+        Mock -ModuleName Browser.FirefoxNativeHost Set-OpenPathCapabilityStorageAcl {}
+        Mock -ModuleName Browser.FirefoxNativeHost Write-OpenPathLog {}
+
+        $script:syncConfig = [PSCustomObject]@{
+            apiUrl = 'https://school.example'
+            whitelistUrl = 'https://school.example/w/machine-token-123/whitelist.txt'
+            classroomId = 'classroom-123'
+            machineName = 'lab-pc-01'
+        }
+        $script:readSyncedState = {
+            Get-Content -LiteralPath (Join-Path $script:syncRoot 'browser-extension\firefox\native\native-state.json') -Raw | ConvertFrom-Json
+        }
+        $script:invokeSync = {
+            param($Config = $script:syncConfig)
+            Sync-OpenPathFirefoxNativeHostState -Config $Config -WhitelistPath (Join-Path $script:syncData 'whitelist.txt')
+        }
+    }
+
+    AfterEach {
+        InModuleScope Browser.FirefoxNativeHost -Parameters @{ Root = $script:previousSyncRoot } {
+            param($Root)
+            $script:OpenPathRoot = $Root
+        }
+    }
+
+    It "exports only applied and unexpired overlay dependencies" {
+        $future = '2099-01-01T00:00:00.0000000Z'
+        @{
+            version = 1
+            generation = 3
+            appliedGeneration = 2
+            entries = @(
+                @{ dependencyHost = 'Live.example.'; generation = 1; expiresAt = $future },
+                @{ dependencyHost = 'live.example'; generation = 2; expiresAt = $future },
+                @{ dependencyHost = 'noexpiry.example'; generation = 1 },
+                @{ dependencyHost = 'nullexpiry.example'; generation = 1; expiresAt = $null },
+                @{ dependencyHost = 'offset.example'; generation = 1; expiresAt = '2099-01-01T00:00:00+02:00' },
+                @{ dependencyHost = 'expired.example'; generation = 1; expiresAt = '2001-01-01T00:00:00Z' },
+                @{ dependencyHost = 'badexpiry.example'; generation = 1; expiresAt = 'soon' },
+                @{ dependencyHost = 'emptyexpiry.example'; generation = 1; expiresAt = '' },
+                @{ dependencyHost = 'pending.example'; generation = 3; expiresAt = $future }
+            )
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $script:syncData 'runtime-dependency-overlay.json') -Encoding UTF8
+
+        & $script:invokeSync | Should -BeTrue
+
+        @((& $script:readSyncedState).runtimeDependencyDomains) |
+            Should -Be @('live.example', 'noexpiry.example', 'nullexpiry.example', 'offset.example')
+    }
+
+    It "copies the navigation guard kill switch as a boolean (<Case>)" -TestCases @(
+        @{ Case = 'missing'; Value = $null; Expected = $false }
+        @{ Case = 'true'; Value = $true; Expected = $true }
+        @{ Case = 'text true'; Value = 'true'; Expected = $true }
+        @{ Case = 'text false'; Value = 'false'; Expected = $false }
+    ) {
+        param($Case, $Value, $Expected)
+        if ($null -ne $Value) {
+            $script:syncConfig | Add-Member -NotePropertyName 'embeddedOnlyNavigationGuardDisabled' -NotePropertyValue $Value
+        }
+
+        & $script:invokeSync | Should -BeTrue
+
+        $value = (& $script:readSyncedState).embeddedOnlyNavigationGuardDisabled
+        $value | Should -BeOfType [bool]
+        $value | Should -Be $Expected
+    }
+
+    It "recreates missing or different projections from the restricted originals" {
+        '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z","allowedHosts":["portal.example"]}' |
+            Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-active.json') -Encoding UTF8
+        '{"mode":"open","reason":"dns_proxy_down"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode.json') -Encoding UTF8
+        '{"mode":"protected"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
+
+        & $script:invokeSync | Should -BeTrue
+
+        $portal = Get-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Raw
+        $portal.Trim() | Should -BeExactly '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}'
+        $mode = Get-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Raw
+        $mode.Trim() | Should -BeExactly '{"mode":"open"}'
+        Should -Invoke -ModuleName Browser.FirefoxNativeHost Set-OpenPathCapabilityStorageAcl -Times 2 -Exactly -ParameterFilter { $Profile -eq 'StudentStateRead' }
+    }
+
+    It "deletes stale projections (<Case>)" -TestCases @(
+        @{ Case = 'no originals'; Marker = $null; Mode = $null }
+        @{ Case = 'expired marker and protected mode'; Marker = '{"active":true,"expiresAt":"2001-01-01T00:00:00Z"}'; Mode = '{"mode":"protected"}' }
+        @{ Case = 'inactive marker'; Marker = '{"active":false,"expiresAt":"2099-01-01T00:00:00Z"}'; Mode = $null }
+    ) {
+        param($Case, $Marker, $Mode)
+        if ($Marker) { $Marker | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-active.json') -Encoding UTF8 }
+        if ($Mode) { $Mode | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode.json') -Encoding UTF8 }
+        '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Encoding UTF8
+        '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
+
+        # Projections are reconciled even when request setup is incomplete.
+        & $script:invokeSync ([PSCustomObject]@{ version = 'test' }) | Should -BeFalse
+
+        Test-Path -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') | Should -BeFalse
+    }
+
+    It "deletes the projections when the originals are <Case>" -TestCases @(
+        @{ Case = 'corrupt'; Content = '{"active":true,"expiresAt":' }
+        @{ Case = 'empty'; Content = '' }
+        @{ Case = 'unreadable'; Content = $null }
+    ) {
+        param($Case, $Content)
+        foreach ($original in @('captive-portal-active.json', 'dns-failure-mode.json')) {
+            $path = Join-Path $script:syncData $original
+            # A directory in place of the file cannot be read as one, on any platform and as any user.
+            if ($null -eq $Content) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
+            else { [IO.File]::WriteAllText($path, $Content) }
+        }
+        '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Encoding UTF8
+        '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
+
+        & $script:invokeSync ([PSCustomObject]@{ version = 'test' }) | Should -BeFalse
+
+        Test-Path -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') | Should -BeFalse
+    }
+}

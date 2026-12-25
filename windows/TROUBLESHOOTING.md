@@ -531,6 +531,37 @@ Common findings and their remediation:
 - **Extension not found in staged path**: verify `browser-extension\firefox-release\` is present in `C:\OpenPath\`.
 - **Managed policy missing**: run `.\OpenPath.ps1 update`; if it persists, check the browser is installed in a managed location.
 
+### A site now says it is only used inside other pages
+
+A site that used to open shows the blocked page: "This site is only used inside
+other pages, so you cannot open it directly" (in Spanish when Firefox is in
+Spanish). The extension popup marks it `ONLY INSIDE OTHER PAGES`.
+The domain is not in the group's allowed list: the agent allowed it only because
+another page needed it. To confirm, as Administrator:
+
+```powershell
+Select-String -Path C:\OpenPath\data\runtime-dependency-overlay.json -Pattern '<domain>'
+```
+
+The fix is to add the domain to the group's allowed list (or approve the request
+sent from the blocked page).
+
+Kill switch, only if the rule itself misbehaves. It turns the rule off for every
+site on this machine. As Administrator, from `C:\OpenPath\`:
+
+```powershell
+Import-Module .\lib\Common.psm1 -Force
+$config = Get-OpenPathConfig
+Set-OpenPathConfigValue -Config $config -Name embeddedOnlyNavigationGuardDisabled -Value $true
+Set-OpenPathConfig -Config $config
+.\OpenPath.ps1 update
+```
+
+It takes effect at the next agent update cycle (the last command runs one now).
+To undo it, run the same lines with `$false`. A tab already showing the blocked
+page does not change by itself: open the address again. After undoing, open tabs
+are examined again within about 5 seconds of the update.
+
 ### Browser Unblock Request Not Working
 
 If the browser blocked-page UI cannot send a request, the machine may be missing the runtime dependency queue or native host connection.

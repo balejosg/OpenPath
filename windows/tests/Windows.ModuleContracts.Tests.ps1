@@ -277,6 +277,7 @@ BeforeAll {
             (Join-Path $internal 'EndpointLocks.ps1'),
             (Join-Path $internal 'AgentUpdate.Transaction.ps1'),
             (Join-Path $internal 'EndpointPolicyState.ps1'),
+            (Join-Path $internal 'AgentPublicState.ps1'),
             (Join-Path $internal 'EndpointHealth.ps1'),
             (Join-Path $internal 'EndpointStateReconciler.ps1'),
             (Join-Path $internal 'EndpointPosture.ps1'),

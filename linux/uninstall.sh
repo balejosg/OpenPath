@@ -242,6 +242,12 @@ rm -f /etc/iptables/openpath-ipsets.v4 2>/dev/null || true
 iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
 
 echo "[6/7] Removing files..."
+# Navigation guard files: the kill switch and the published portal domains.
+openpath_remove_navigation_guard_files() {
+    local etc_dir="$1"
+    rm -f "${etc_dir:?}/captive-portal-domains.conf" "${etc_dir:?}/embedded-only-navigation-guard.conf"
+}
+openpath_remove_navigation_guard_files /etc/openpath
 CHROMIUM_EXT_ID=""
 if [ -f /var/lib/openpath/browser-extension/extension-id ]; then
     CHROMIUM_EXT_ID=$(cat /var/lib/openpath/browser-extension/extension-id 2>/dev/null || true)

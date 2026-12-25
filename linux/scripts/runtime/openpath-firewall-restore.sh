@@ -43,6 +43,7 @@ OPENPATH_IPSET_STATE_FILE="${OPENPATH_IPSET_STATE_FILE:-/etc/iptables/openpath-i
 OPENPATH_ALLOW_DST_IPSET="${OPENPATH_ALLOW_DST_IPSET:-openpath-allow-dst}"
 OPENPATH_ALLOW_DST_IPSET6="${OPENPATH_ALLOW_DST_IPSET6:-openpath-allow-dst6}"
 OPENPATH_ALLOW_SET_TIMEOUT="${OPENPATH_ALLOW_SET_TIMEOUT:-300}"
+OPENPATH_HEALTH_STATUS_FILE="${OPENPATH_HEALTH_STATUS_FILE:-/var/lib/openpath/health-status}"
 
 _fwr_log() {
     if command -v logger >/dev/null 2>&1; then
@@ -93,7 +94,14 @@ openpath_firewall_restore_seed_fail_closed() {
     return 0
 }
 
+# This boot starts closed, so a FAIL_OPEN status from before it is stale.
+openpath_firewall_restore_clear_fail_open_status() {
+    grep -q '"status": *"FAIL_OPEN"' "$OPENPATH_HEALTH_STATUS_FILE" 2>/dev/null || return 0
+    rm -f "$OPENPATH_HEALTH_STATUS_FILE" 2>/dev/null || _fwr_log "Could not clear the stale FAIL_OPEN status"
+}
+
 openpath_firewall_restore_main() {
+    openpath_firewall_restore_clear_fail_open_status
     openpath_firewall_restore_ensure_ipsets
 
     if [ -f "$OPENPATH_IPTABLES_RULES_V4" ] && command -v iptables-restore >/dev/null 2>&1; then

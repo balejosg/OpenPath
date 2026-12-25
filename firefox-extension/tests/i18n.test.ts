@@ -85,6 +85,23 @@ await describe('Firefox i18n helpers', async () => {
     assert.deepEqual(spanishKeys, englishKeys);
   });
 
+  await test('explains the embedded-only block in plain words in both languages', async () => {
+    const read = async (locale: string): Promise<Record<string, { message: string }>> =>
+      JSON.parse(
+        await readFile(new URL(`../_locales/${locale}/messages.json`, import.meta.url), 'utf8')
+      ) as Record<string, { message: string }>;
+    const [english, spanish] = await Promise.all([read('en'), read('es')]);
+
+    for (const key of ['blockedEmbeddedOnlyMessage', 'popupEmbeddedOnly']) {
+      const texts = [english[key]?.message, spanish[key]?.message];
+      for (const text of texts) {
+        assert.ok(text, key);
+        assert.doesNotMatch(text, /EMBEDDED|depend|aprendid|learn|host/i);
+      }
+      assert.equal(t(key), english[key]?.message, 'bundled fallback matches the catalog');
+    }
+  });
+
   await test('returns runtime messages when available', () => {
     withBrowserI18n(
       (key) => (key === 'popupCopyButton' ? 'Copiar' : ''),
