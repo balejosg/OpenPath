@@ -202,6 +202,10 @@ Describe "Watchdog Script" {
             Mock Get-OpenPathFirefoxManagedExtensionPolicy {
                 [pscustomobject]@{ ExtensionId = 'openpath-block-monitor@openpath'; InstallUrl = 'https://openpath.example.invalid/firefox.xpi' }
             } -ModuleName Browser.FirefoxPolicy
+            # The real builder creates the machine signing key in the restricted store of the test machine.
+            Mock New-OpenPathFirefoxThirdPartyPolicyObject {
+                [ordered]@{ schemaVersion = 1; managed = $true; killSwitch = $false; keyId = '0123456789abcdef'; publicKey = 'BAEC'; nativeHostExpected = $true; startupPolicy = [ordered]@{ policyActive = $true } }
+            } -ModuleName Browser.FirefoxPolicy
             Mock Write-OpenPathLog { } -ModuleName Browser.FirefoxPolicy
             Mock Write-OpenPathLog { [void]$global:WdLogs.Add("$Level|$Message") }
             Mock Get-OpenPathPolicyValueOwner { $global:WdOwner }
@@ -227,8 +231,9 @@ Describe "Watchdog Script" {
             Invoke-OpenPathWatchdogFirefoxPolicySync
             $versionAfterFirst = Get-WdGptVersion
             $bytesAfterFirst = [System.IO.File]::ReadAllBytes($global:WdPaths.RegistryPol)
-            # One bump per managed value: ExtensionSettings, DisableSafeMode and BlockAboutConfig.
-            $versionAfterFirst | Should -Be 3
+            # One bump per managed value: ExtensionSettings, the 3rdparty signed-policy anchor,
+            # DisableSafeMode and BlockAboutConfig.
+            $versionAfterFirst | Should -Be 4
 
             Invoke-OpenPathWatchdogFirefoxPolicySync
 
