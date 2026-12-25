@@ -193,4 +193,38 @@ describe('TeacherDashboardCalendar', () => {
       )
     ).toBeInTheDocument();
   });
+
+  it('supports booking weekly and one-off schedules from header, empty state, and empty hour cells', () => {
+    const onCreateWeekly = vi.fn();
+    const onCreateOneOff = vi.fn();
+    const { rerender } = render(
+      <TeacherDashboardCalendar
+        {...buildProps({
+          onCreateWeekly,
+          onCreateOneOff,
+        })}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly' }));
+    expect(onCreateWeekly).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'One-off' }));
+    expect(onCreateOneOff).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Monday 10:00' }));
+    expect(onCreateWeekly).toHaveBeenLastCalledWith(1, '10:00');
+
+    rerender(
+      <TeacherDashboardCalendar
+        {...buildProps({
+          entries: [],
+          onCreateWeekly,
+          onCreateOneOff,
+        })}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Book a classroom' }));
+    expect(onCreateWeekly).toHaveBeenCalledTimes(3);
+  });
 });

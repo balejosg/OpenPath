@@ -99,6 +99,23 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   ]);
 
   const focus = useMemo(() => getTeacherScheduleFocus(todayEntries, now), [todayEntries, now]);
+  const focusEntry = focus.currentEntry ?? focus.nextEntry;
+  const focusClassroom = useMemo(
+    () =>
+      focusEntry
+        ? (viewModel.classrooms.find((classroom) => classroom.id === focusEntry.classroomId) ??
+          null)
+        : null,
+    [focusEntry, viewModel.classrooms]
+  );
+  const classroomOptions = useMemo(() => {
+    const favorites = viewModel.classrooms.filter((c) => viewModel.favoriteClassroomIds.has(c.id));
+    const others = viewModel.classrooms.filter((c) => !viewModel.favoriteClassroomIds.has(c.id));
+    return [...favorites, ...others].map((c) => ({
+      id: c.id,
+      name: c.displayName || c.name,
+    }));
+  }, [viewModel.classrooms, viewModel.favoriteClassroomIds]);
   const editableGroups = useMemo(() => toEditableGroups(viewModel.groups), [viewModel.groups]);
   const scheduleCommands = useTeacherScheduleCommands({
     refetchClassrooms: viewModel.refetchClassrooms,
@@ -128,17 +145,27 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         onRetry={() => void viewModel.refetchClassrooms()}
       />
 
-      <TeacherTodayFocusPanel
-        focus={focus}
-        loading={viewModel.schedulesLoading}
-        error={viewModel.schedulesError}
-        onRetry={() => void viewModel.refetchMySchedules()}
-        onOpenClassroom={handleOpenClassroom}
-        onOpenRules={scheduleCommands.handleOpenRules}
-        onTakeControl={(entry) => void scheduleCommands.handleTakeControl(entry)}
-        onReleaseClassroom={(entry) => void scheduleCommands.handleReleaseClassroom(entry)}
-        onSelectEntry={scheduleCommands.setSelectedEntry}
-      />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <TeacherTodayFocusPanel
+          focus={focus}
+          focusClassroom={focusClassroom}
+          groupById={viewModel.groupById}
+          loading={viewModel.schedulesLoading}
+          error={viewModel.schedulesError}
+          onRetry={() => void viewModel.refetchMySchedules()}
+          onOpenClassroom={handleOpenClassroom}
+          onOpenRules={scheduleCommands.handleOpenRules}
+          onTakeControl={(entry) =>
+            viewModel.requestControlChange(entry.classroomId, entry.schedule.groupId, false)
+          }
+          onFreeBrowsing={(entry) => viewModel.requestControlChange(entry.classroomId, null, true)}
+          onReleaseClassroom={(entry) => void viewModel.handleReleaseClass(entry.classroomId)}
+          onSelectEntry={scheduleCommands.setSelectedEntry}
+        />
+        <TeacherClassroomControlCard viewModel={viewModel} onNavigateToRules={onNavigateToRules} />
+      </div>
+
+      <TeacherActiveClassroomsCard viewModel={viewModel} />
 
       <TeacherDashboardCalendar
         entries={entries}
@@ -162,12 +189,9 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         onToday={() => setWeekMonday(getWeekMonday(new Date()))}
         onRetry={() => void viewModel.refetchMySchedules()}
         onSelectEntry={scheduleCommands.setSelectedEntry}
+        onCreateWeekly={classroomOptions.length > 0 ? scheduleCommands.openCreateWeekly : undefined}
+        onCreateOneOff={classroomOptions.length > 0 ? scheduleCommands.openCreateOneOff : undefined}
       />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <TeacherClassroomControlCard viewModel={viewModel} onNavigateToRules={onNavigateToRules} />
-        <TeacherActiveClassroomsCard viewModel={viewModel} />
-      </div>
 
       <TeacherScheduleDetailPanel
         entry={scheduleCommands.selectedEntry}
@@ -241,6 +265,36 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           error={scheduleCommands.scheduleError}
           onSave={(data) => void scheduleCommands.handleSaveOneOffSchedule(data)}
           onClose={scheduleCommands.closeEditSchedule}
+        />
+      ) : null}
+
+      {scheduleCommands.creatingWeekly ? (
+        <ScheduleFormModal
+          key={`create-weekly-${scheduleCommands.creatingWeekly.dayOfWeek ?? 'any'}-${scheduleCommands.creatingWeekly.startTime ?? 'any'}`}
+          schedule={null}
+          classrooms={classroomOptions}
+          defaultClassroomId={classroomOptions[0]?.id}
+          defaultDay={scheduleCommands.creatingWeekly.dayOfWeek}
+          defaultStartTime={scheduleCommands.creatingWeekly.startTime}
+          groups={editableGroups}
+          saving={scheduleCommands.scheduleSaving}
+          error={scheduleCommands.scheduleError}
+          onSave={(data) => void scheduleCommands.handleCreateWeeklySchedule(data)}
+          onClose={scheduleCommands.closeCreateSchedule}
+        />
+      ) : null}
+
+      {scheduleCommands.creatingOneOff ? (
+        <OneOffScheduleFormModal
+          key="create-one-off"
+          schedule={null}
+          classrooms={classroomOptions}
+          defaultClassroomId={classroomOptions[0]?.id}
+          groups={editableGroups}
+          saving={scheduleCommands.scheduleSaving}
+          error={scheduleCommands.scheduleError}
+          onSave={(data) => void scheduleCommands.handleCreateOneOffSchedule(data)}
+          onClose={scheduleCommands.closeCreateSchedule}
         />
       ) : null}
 

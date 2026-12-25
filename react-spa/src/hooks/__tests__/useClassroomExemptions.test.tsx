@@ -221,6 +221,39 @@ describe('useClassroomExemptions', () => {
     });
   });
 
+  it('creates operational exemptions with sub-hour durationMinutes when supplied', async () => {
+    const { result } = renderHook(() =>
+      useClassroomExemptions({
+        selectedClassroom: classroom,
+        activeSchedule: weeklySchedule,
+        scheduleBoundarySources: [weeklySchedule],
+        refetchClassrooms: vi.fn(),
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingExemptions).toBe(false);
+    });
+
+    await act(async () => {
+      await result.current.handleCreateOperationalExemption(
+        'machine-1',
+        1,
+        'Actividad en clase',
+        null,
+        15
+      );
+    });
+
+    expect(mockCreateOperationalExemption).toHaveBeenCalledWith({
+      machineId: 'machine-1',
+      classroomId: 'classroom-1',
+      durationMinutes: 15,
+      reason: 'Actividad en clase',
+      groupId: null,
+    });
+  });
+
   it('reports an accented error when operational exemption creation fails', async () => {
     mockCreateOperationalExemption.mockRejectedValueOnce(new Error('boom'));
 

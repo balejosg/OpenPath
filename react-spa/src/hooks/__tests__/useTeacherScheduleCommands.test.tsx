@@ -78,6 +78,8 @@ function renderUseTeacherScheduleCommands(
     refetchMySchedules?: () => Promise<unknown>;
     onNavigateToRules?: (group: { id: string; name: string }) => void;
     onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
+    create?: MockFn;
+    createOneOff?: MockFn;
     update?: MockFn;
     updateOneOff?: MockFn;
     deleteSchedule?: MockFn;
@@ -87,6 +89,8 @@ function renderUseTeacherScheduleCommands(
 ) {
   const refetchClassrooms = overrides.refetchClassrooms ?? vi.fn().mockResolvedValue(undefined);
   const refetchMySchedules = overrides.refetchMySchedules ?? vi.fn().mockResolvedValue(undefined);
+  const create = overrides.create ?? vi.fn().mockResolvedValue(undefined);
+  const createOneOff = overrides.createOneOff ?? vi.fn().mockResolvedValue(undefined);
   const update = overrides.update ?? vi.fn().mockResolvedValue(undefined);
   const updateOneOff = overrides.updateOneOff ?? vi.fn().mockResolvedValue(undefined);
   const deleteSchedule = overrides.deleteSchedule ?? vi.fn().mockResolvedValue(undefined);
@@ -105,6 +109,8 @@ function renderUseTeacherScheduleCommands(
           setActiveGroup: { mutate: setActiveGroup },
         },
         schedules: {
+          create: { mutate: create },
+          createOneOff: { mutate: createOneOff },
           update: { mutate: update },
           updateOneOff: { mutate: updateOneOff },
           delete: { mutate: deleteSchedule },
@@ -117,6 +123,8 @@ function renderUseTeacherScheduleCommands(
     ...result,
     refetchClassrooms,
     refetchMySchedules,
+    create,
+    createOneOff,
     update,
     updateOneOff,
     deleteSchedule,
@@ -277,5 +285,58 @@ describe('useTeacherScheduleCommands', () => {
       name: 'Lab A',
     });
     expect(result.current.selectedEntry).toBeNull();
+  });
+
+  it('creates weekly and one-off schedules and refreshes dashboard data', async () => {
+    const { result, create, createOneOff, refetchClassrooms, refetchMySchedules } =
+      renderUseTeacherScheduleCommands();
+
+    act(() => {
+      result.current.openCreateWeekly(2, '10:00');
+    });
+    expect(result.current.creatingWeekly).toEqual({ dayOfWeek: 2, startTime: '10:00' });
+
+    await act(async () => {
+      await result.current.handleCreateWeeklySchedule({
+        classroomId: 'classroom-1',
+        dayOfWeek: 2,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-1',
+      });
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      classroomId: 'classroom-1',
+      dayOfWeek: 2,
+      startTime: '10:00',
+      endTime: '11:00',
+      groupId: 'group-1',
+    });
+    expect(result.current.creatingWeekly).toBeNull();
+
+    act(() => {
+      result.current.openCreateOneOff();
+    });
+    expect(result.current.creatingOneOff).toBe(true);
+
+    await act(async () => {
+      await result.current.handleCreateOneOffSchedule({
+        classroomId: 'classroom-2',
+        startAt: '2026-04-30T10:00:00.000Z',
+        endAt: '2026-04-30T11:00:00.000Z',
+        groupId: 'group-2',
+      });
+    });
+
+    expect(createOneOff).toHaveBeenCalledWith({
+      classroomId: 'classroom-2',
+      startAt: '2026-04-30T10:00:00.000Z',
+      endAt: '2026-04-30T11:00:00.000Z',
+      groupId: 'group-2',
+    });
+    expect(result.current.creatingOneOff).toBe(false);
+    expect(refetchClassrooms).toHaveBeenCalledTimes(2);
+    expect(refetchMySchedules).toHaveBeenCalledTimes(2);
   });
 });

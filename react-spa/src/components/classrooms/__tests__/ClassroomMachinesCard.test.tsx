@@ -493,4 +493,120 @@ describe('ClassroomMachinesCard', () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  it('hides technical diagnostics by default for teachers behind a toggle button', () => {
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          classroom: buildClassroom({
+            machines: [
+              {
+                id: 'machine-1',
+                hostname: 'pc-01',
+                lastSeen: '2026-03-06T08:00:00.000Z',
+                status: 'online',
+                configPosture: { sinkholeFastFail: 'true' },
+                firefoxRegistration: { registered: 2, targetCount: 3 },
+              },
+            ],
+          }),
+          exemptionByMachineId: new Map(),
+        })}
+      />
+    );
+
+    expect(screen.queryByText(/Technical diagnostics:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Firefox extension:/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show technical diagnostics' }));
+
+    expect(screen.getByText(/Technical diagnostics:/)).toBeInTheDocument();
+    expect(screen.getByText('Firefox extension: 2/3 profiles')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide technical diagnostics' })).toBeInTheDocument();
+  });
+
+  it('filters machines by search query and shows empty search message', () => {
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          exemptionByMachineId: new Map(),
+        })}
+      />
+    );
+
+    const search = screen.getByPlaceholderText('Search computer...');
+    fireEvent.change(search, { target: { value: 'pc-02' } });
+    expect(screen.queryByText('pc-01')).not.toBeInTheDocument();
+    expect(screen.getByText('pc-02')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'missing-host' } });
+    expect(screen.getByText('No computers match your search.')).toBeInTheDocument();
+  });
+
+  it('supports bulk timed exemptions with sub-hour presets and quick reason chips', () => {
+    const onCreateOperationalExemption = vi.fn();
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          classroom: buildClassroom({ currentGroupSource: 'default' }),
+          exemptionByMachineId: new Map(),
+          hasActiveSchedule: false,
+          onCreateOperationalExemption,
+        })}
+      />
+    );
+
+    fireEvent.click(screen.getByLabelText('Select all'));
+    fireEvent.click(screen.getByRole('button', { name: 'Exempt selected (2)' }));
+
+    expect(screen.getByText('Exempt 2 computers')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '15 min' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exam or test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create exemption' }));
+
+    expect(onCreateOperationalExemption).toHaveBeenNthCalledWith(
+      1,
+      'machine-1',
+      1,
+      'Exam or test',
+      null,
+      15
+    );
+    expect(onCreateOperationalExemption).toHaveBeenNthCalledWith(
+      2,
+      'machine-2',
+      1,
+      'Exam or test',
+      null,
+      15
+    );
+  });
+
+  it('supports bulk schedule group apply for selected machines during a class', () => {
+    const onCreateExemption = vi.fn();
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          admin: false,
+          classroom: buildClassroom({ currentGroupSource: 'schedule' }),
+          exemptionByMachineId: new Map(),
+          hasActiveSchedule: true,
+          groups: [{ id: 'group-x', name: 'Group X', enabled: true }],
+          onCreateExemption,
+        })}
+      />
+    );
+
+    fireEvent.click(screen.getByLabelText('Select pc-01'));
+    fireEvent.click(screen.getByLabelText('Select pc-02'));
+    const bulkSelect = document.getElementById('bulk-exemption-group') as HTMLSelectElement;
+    fireEvent.change(bulkSelect, { target: { value: 'group-x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2' }));
+
+    expect(onCreateExemption).toHaveBeenNthCalledWith(1, 'machine-1', 'group-x');
+    expect(onCreateExemption).toHaveBeenNthCalledWith(2, 'machine-2', 'group-x');
+  });
 });

@@ -1,11 +1,15 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 
 import { useT } from '../../i18n/product-i18n';
+import type { ClassroomListModel } from '../../lib/classrooms';
+import { resolveGroupDisplayNameFromLookup, type GroupLike } from '../groups/GroupLabel';
 import type { TeacherScheduleEntry, TeacherScheduleFocus } from './teacher-schedule-model';
 
 interface TeacherTodayFocusPanelProps {
   focus: TeacherScheduleFocus;
+  focusClassroom?: ClassroomListModel | null;
+  groupById?: ReadonlyMap<string, GroupLike>;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -13,11 +17,14 @@ interface TeacherTodayFocusPanelProps {
   onOpenRules: (entry: TeacherScheduleEntry) => void;
   onTakeControl: (entry: TeacherScheduleEntry) => void;
   onReleaseClassroom: (entry: TeacherScheduleEntry) => void;
+  onFreeBrowsing?: (entry: TeacherScheduleEntry) => void;
   onSelectEntry: (entry: TeacherScheduleEntry) => void;
 }
 
 export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
   focus,
+  focusClassroom = null,
+  groupById,
   loading,
   error,
   onRetry,
@@ -25,6 +32,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
   onOpenRules,
   onTakeControl,
   onReleaseClassroom,
+  onFreeBrowsing,
   onSelectEntry,
 }) => {
   const t = useT();
@@ -58,10 +66,42 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
   }
 
   const focusEntry = focus.currentEntry ?? focus.nextEntry;
-  const headline = focus.currentEntry
-    ? t('teacher.today.currentClass')
-    : t('teacher.today.nextClass');
+  const isCurrentClass = focus.currentEntry !== null;
+  const headline = isCurrentClass ? t('teacher.today.currentClass') : t('teacher.today.nextClass');
   const remainingEntries = focus.todayEntries.filter((entry) => entry.id !== focusEntry?.id);
+
+  // Determine live classroom state when classroom context is available
+  const hasClassroomState = focusEntry !== null && focusClassroom !== null;
+  const isActiveManualForEntry =
+    hasClassroomState &&
+    focusClassroom.currentGroupSource === 'manual' &&
+    !focusClassroom.activeGroupUnrestricted &&
+    focusClassroom.activeGroupId === focusEntry.schedule.groupId;
+  const isActiveScheduleForEntry =
+    hasClassroomState &&
+    focusClassroom.currentGroupSource === 'schedule' &&
+    !focusClassroom.activeGroupUnrestricted &&
+    focusClassroom.currentGroupId === focusEntry.schedule.groupId;
+  const isAppliedNow = isActiveManualForEntry || isActiveScheduleForEntry;
+  const isManualOverrideByOther =
+    hasClassroomState &&
+    (Boolean(focusClassroom.activeGroupUnrestricted) ||
+      Boolean(
+        focusClassroom.activeGroupId && focusClassroom.activeGroupId !== focusEntry.schedule.groupId
+      ));
+
+  const overrideGroupName =
+    hasClassroomState && isManualOverrideByOther
+      ? focusClassroom.activeGroupUnrestricted
+        ? t('groups.label.unrestricted')
+        : resolveGroupDisplayNameFromLookup({
+            groupId: focusClassroom.activeGroupId ?? focusClassroom.currentGroupId,
+            groupById: groupById ?? new Map(),
+            displayName: focusClassroom.currentGroupDisplayName,
+            source: 'manual',
+            t,
+          })
+      : '';
 
   return (
     <section className="bg-white border border-slate-200 rounded-lg p-6 shadow-sm">
@@ -75,7 +115,25 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
 
         {focusEntry ? (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-            <p className="text-sm font-medium uppercase tracking-wide text-slate-500">{headline}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium uppercase tracking-wide text-slate-500">
+                {headline}
+              </p>
+              {isAppliedNow ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
+                  <CheckCircle2 size={14} />
+                  {isActiveManualForEntry
+                    ? t('teacher.today.statusActiveManual')
+                    : t('teacher.today.statusActiveSchedule')}
+                </span>
+              ) : isManualOverrideByOther ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+                  <AlertTriangle size={14} />
+                  {t('teacher.today.statusOverridden', { groupName: overrideGroupName })}
+                </span>
+              ) : null}
+            </div>
+
             <div className="mt-3 flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h4 className="text-xl font-semibold text-slate-900">{focusEntry.label}</h4>
@@ -88,44 +146,118 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
               <p className="text-sm font-medium text-slate-600">
                 {focusEntry.startTime}-{focusEntry.endTime}
               </p>
+
               <div className="flex flex-wrap gap-2">
-                {onOpenClassroom ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenClassroom(focusEntry)}
-                    className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
-                  >
-                    {t('teacher.today.goToClassroom')}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => onOpenRules(focusEntry)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  {t('teacher.today.viewRules')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onTakeControl(focusEntry)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  {t('teacher.today.takeControl')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onReleaseClassroom(focusEntry)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  {t('teacher.today.releaseClassroom')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectEntry(focusEntry)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  {t('teacher.today.viewDetails')}
-                </button>
+                {isManualOverrideByOther ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onTakeControl(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700"
+                    >
+                      {t('teacher.today.applyMyGroup')}
+                    </button>
+                    {onOpenClassroom ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenClassroom(focusEntry)}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {t('teacher.today.goToClassroom')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onOpenRules(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewRules')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntry(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewDetails')}
+                    </button>
+                  </>
+                ) : isAppliedNow ? (
+                  <>
+                    {onOpenClassroom ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenClassroom(focusEntry)}
+                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                      >
+                        {t('teacher.today.goToClassroom')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onOpenRules(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewRules')}
+                    </button>
+                    {isActiveManualForEntry ? (
+                      <button
+                        type="button"
+                        onClick={() => onReleaseClassroom(focusEntry)}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {t('teacher.today.releaseClassroom')}
+                      </button>
+                    ) : onFreeBrowsing ? (
+                      <button
+                        type="button"
+                        onClick={() => onFreeBrowsing(focusEntry)}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {t('teacher.today.freeBrowsing')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntry(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewDetails')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {onOpenClassroom ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenClassroom(focusEntry)}
+                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                      >
+                        {t('teacher.today.goToClassroom')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onTakeControl(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.takeControl')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenRules(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewRules')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntry(focusEntry)}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {t('teacher.today.viewDetails')}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>

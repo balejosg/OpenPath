@@ -166,4 +166,21 @@ describe('ClassroomConfigCard', () => {
     expect(input).not.toBeDisabled();
     expect(props.onCaptivePortalDomainsChange).not.toHaveBeenCalled();
   });
+
+  it('hides admin-only captive portal and default-group selector for teachers and renders inline summary + VM slot', () => {
+    render(
+      <ClassroomConfigCard
+        {...buildProps({
+          admin: false,
+          vmInternetSummary: <div data-testid="vm-summary">VirtualBox status</div>,
+        })}
+      />
+    );
+
+    expect(screen.queryByLabelText('Default group')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('This network uses a captive portal')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Captive portal domains')).not.toBeInTheDocument();
+    expect(screen.getByText(/Default group: default/i)).toBeInTheDocument();
+    expect(screen.getByTestId('vm-summary')).toBeInTheDocument();
+  });
 });

@@ -48,6 +48,8 @@ export function useTeacherDashboardViewModel() {
   const [selectedGroupForControl, setSelectedGroupForControl] = useState('');
   const [controlLoading, setControlLoading] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
+  const [releasingClassroomId, setReleasingClassroomId] = useState<string | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const [controlConfirm, setControlConfirm] = useState<{
     classroomId: string;
     nextGroupId: string | null;
@@ -102,37 +104,40 @@ export function useTeacherDashboardViewModel() {
     [refetchClassrooms]
   );
 
+  const requestControlChange = useCallback(
+    (classroomId: string, nextGroupId: string | null, nextUnrestricted = false) => {
+      const confirmation = selectClassroomControlConfirmation({
+        classrooms,
+        groupById,
+        classroomId,
+        nextGroupId,
+        nextUnrestricted,
+        t,
+      });
+
+      if (confirmation) {
+        setControlConfirm(confirmation);
+        return;
+      }
+
+      void applyControlChange(classroomId, nextGroupId, nextUnrestricted);
+    },
+    [applyControlChange, classrooms, groupById, t]
+  );
+
   const handleTakeControl = useCallback(() => {
     if (!selectedClassroomForControl) return;
 
     const nextUnrestricted = selectedGroupForControl === CLASSROOM_UNRESTRICTED_SELECT_VALUE;
     const nextGroupId =
       nextUnrestricted || selectedGroupForControl === '' ? null : selectedGroupForControl;
-    const confirmation = selectClassroomControlConfirmation({
-      classrooms,
-      groupById,
-      classroomId: selectedClassroomForControl,
-      nextGroupId,
-      nextUnrestricted,
-      t,
-    });
-
-    if (confirmation) {
-      setControlConfirm(confirmation);
-      return;
-    }
-
-    void applyControlChange(selectedClassroomForControl, nextGroupId, nextUnrestricted);
-  }, [
-    applyControlChange,
-    classrooms,
-    groupById,
-    selectedClassroomForControl,
-    selectedGroupForControl,
-  ]);
+    requestControlChange(selectedClassroomForControl, nextGroupId, nextUnrestricted);
+  }, [requestControlChange, selectedClassroomForControl, selectedGroupForControl]);
 
   const handleReleaseClass = useCallback(
     async (classroomId: string) => {
+      setReleasingClassroomId(classroomId);
+      setReleaseError(null);
       try {
         await trpc.classrooms.setActiveGroup.mutate({
           id: classroomId,
@@ -141,9 +146,12 @@ export function useTeacherDashboardViewModel() {
         await refetchClassrooms();
       } catch (e) {
         reportError('Failed to release classroom:', e);
+        setReleaseError(t('teacher.activeClassrooms.releaseError'));
+      } finally {
+        setReleasingClassroomId(null);
       }
     },
-    [refetchClassrooms]
+    [refetchClassrooms, t]
   );
 
   return {
@@ -170,10 +178,13 @@ export function useTeacherDashboardViewModel() {
     controlLoading,
     controlError,
     setControlError,
+    releasingClassroomId,
+    releaseError,
     controlConfirm,
     setControlConfirm,
     activeClassrooms,
     applyControlChange,
+    requestControlChange,
     handleTakeControl,
     handleReleaseClass,
   };

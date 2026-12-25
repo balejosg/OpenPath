@@ -17,8 +17,10 @@ type MockClassroomListItem = ClassroomListItem & {
 const {
   mockClassroomsListQuery,
   mockGroupsListQuery,
-  mockGetByClassroomQuery,
+  mockListMineQuery,
   mockSetActiveGroup,
+  mockSchedulesCreate,
+  mockSchedulesCreateOneOff,
   mockSchedulesUpdate,
   mockSchedulesUpdateOneOff,
   mockSchedulesDelete,
@@ -28,8 +30,10 @@ const {
   mockListFavorites: vi.fn(),
   mockClassroomsListQuery: vi.fn(),
   mockGroupsListQuery: vi.fn(),
-  mockGetByClassroomQuery: vi.fn(),
+  mockListMineQuery: vi.fn(),
   mockSetActiveGroup: vi.fn(),
+  mockSchedulesCreate: vi.fn(),
+  mockSchedulesCreateOneOff: vi.fn(),
   mockSchedulesUpdate: vi.fn(),
   mockSchedulesUpdateOneOff: vi.fn(),
   mockSchedulesDelete: vi.fn(),
@@ -48,7 +52,9 @@ vi.mock('../../lib/trpc', () => ({
       list: { query: (): unknown => mockGroupsListQuery() },
     },
     schedules: {
-      getByClassroom: { query: (input: unknown): unknown => mockGetByClassroomQuery(input) },
+      listMine: { query: (): unknown => mockListMineQuery() },
+      create: { mutate: (input: unknown): unknown => mockSchedulesCreate(input) },
+      createOneOff: { mutate: (input: unknown): unknown => mockSchedulesCreateOneOff(input) },
       update: { mutate: (input: unknown): unknown => mockSchedulesUpdate(input) },
       updateOneOff: { mutate: (input: unknown): unknown => mockSchedulesUpdateOneOff(input) },
       delete: { mutate: (input: unknown): unknown => mockSchedulesDelete(input) },
@@ -63,13 +69,16 @@ vi.mock('../../lib/reportError', () => ({
 vi.mock('../../components/ScheduleFormModal', () => ({
   default: ({
     schedule,
+    defaultClassroomId,
     error,
     onSave,
     onClose,
   }: {
     schedule: ScheduleWithPermissions | null;
+    defaultClassroomId?: string;
     error?: string;
     onSave: (data: {
+      classroomId?: string;
       dayOfWeek: number;
       startTime: string;
       endTime: string;
@@ -82,7 +91,13 @@ vi.mock('../../components/ScheduleFormModal', () => ({
       {error ? <p>{error}</p> : null}
       <button
         onClick={() =>
-          onSave({ dayOfWeek: 4, startTime: '10:00', endTime: '11:00', groupId: 'group-2' })
+          onSave({
+            ...(defaultClassroomId ? { classroomId: defaultClassroomId } : {}),
+            dayOfWeek: 4,
+            startTime: '10:00',
+            endTime: '11:00',
+            groupId: 'group-2',
+          })
         }
       >
         Save weekly schedule
@@ -95,13 +110,20 @@ vi.mock('../../components/ScheduleFormModal', () => ({
 vi.mock('../../components/OneOffScheduleFormModal', () => ({
   default: ({
     schedule,
+    defaultClassroomId,
     error,
     onSave,
     onClose,
   }: {
     schedule: OneOffScheduleWithPermissions | null;
+    defaultClassroomId?: string;
     error?: string;
-    onSave: (data: { startAt: string; endAt: string; groupId: string }) => void;
+    onSave: (data: {
+      classroomId?: string;
+      startAt: string;
+      endAt: string;
+      groupId: string;
+    }) => void;
     onClose: () => void;
   }) => (
     <div data-testid="one-off-schedule-form-modal">
@@ -110,6 +132,7 @@ vi.mock('../../components/OneOffScheduleFormModal', () => ({
       <button
         onClick={() =>
           onSave({
+            ...(defaultClassroomId ? { classroomId: defaultClassroomId } : {}),
             startAt: '2026-04-30T10:15:00',
             endAt: '2026-04-30T11:00:00',
             groupId: 'group-1',
@@ -334,16 +357,16 @@ function primeDashboardData(options?: {
     },
   ]);
   mockSetActiveGroup.mockResolvedValue({});
+  mockSchedulesCreate.mockResolvedValue({});
+  mockSchedulesCreateOneOff.mockResolvedValue({});
   mockSchedulesUpdate.mockResolvedValue({});
   mockSchedulesUpdateOneOff.mockResolvedValue({});
   mockSchedulesDelete.mockResolvedValue({});
-  mockGetByClassroomQuery.mockImplementation(({ classroomId }: { classroomId: string }) => {
-    return Promise.resolve(
-      schedulesByClassroom[classroomId] ?? {
-        schedules: [],
-        oneOffSchedules: [],
-      }
-    );
+  const allWeekly = Object.values(schedulesByClassroom).flatMap((entry) => entry.schedules);
+  const allOneOff = Object.values(schedulesByClassroom).flatMap((entry) => entry.oneOffSchedules);
+  mockListMineQuery.mockResolvedValue({
+    schedules: allWeekly,
+    oneOffSchedules: allOneOff,
   });
 }
 
@@ -364,7 +387,7 @@ describe('TeacherDashboard', () => {
   it('renders the daily focus panel before the weekly calendar and shows the current class label', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     await waitFor(() => {
@@ -377,13 +400,17 @@ describe('TeacherDashboard', () => {
 
     const headings = screen.getAllByRole('heading').map((heading) => heading.textContent);
     expect(headings.indexOf("Today's schedule")).toBeLessThan(headings.indexOf('Week'));
+    expect(headings.indexOf('Classroom control')).toBeLessThan(headings.indexOf('Week'));
+    expect(headings.indexOf('Classrooms with an active group')).toBeLessThan(
+      headings.indexOf('Week')
+    );
   });
 
   it('shows the next class when no entry is active', async () => {
     mockNow('2026-04-29T10:30:00');
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     expect(await screen.findByText('Next class')).toBeInTheDocument();
@@ -393,7 +420,7 @@ describe('TeacherDashboard', () => {
   it('resets the selected week when pressing Today and keeps Today schedule intact across weeks', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     await screen.findByRole('button', { name: 'View details Investigacion - Lab A 09:00-10:00' });
@@ -417,7 +444,7 @@ describe('TeacherDashboard', () => {
     const onNavigateToClassroom = vi.fn();
     await renderTeacherDashboardReady({ onNavigateToClassroom });
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     const todayGoToClassroom = await screen.findByRole('button', { name: 'Go to classroom' });
@@ -465,11 +492,10 @@ describe('TeacherDashboard', () => {
     });
 
     await renderTeacherDashboardReady();
-    await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
-    });
-
+    // The calendar shell also renders before classrooms load, so wait for a loaded entry.
+    await screen.findByRole('button', { name: 'View details Investigacion - Lab A 08:00-09:00' });
     fireEvent.click(screen.getByRole('button', { name: 'Previous week' }));
+    expect(mockListMineQuery).toHaveBeenCalledTimes(1);
 
     expect(
       await screen.findByRole('button', { name: 'View details Examen - Lab B 12:00-13:00' })
@@ -479,7 +505,7 @@ describe('TeacherDashboard', () => {
   it('opens the detail panel when selecting a calendar block', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     const block = await screen.findByRole('button', {
@@ -488,15 +514,16 @@ describe('TeacherDashboard', () => {
 
     fireEvent.click(block);
 
-    expect(await screen.findByRole('heading', { name: 'Schedule details' })).toBeInTheDocument();
-    expect(screen.getByText('Weekly')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Schedule details' });
+    expect(within(dialog).getByRole('heading', { name: 'Schedule details' })).toBeInTheDocument();
+    expect(within(dialog).getByText('Weekly')).toBeInTheDocument();
   });
 
   it('routes classroom actions from the detail panel and opens the expected edit and delete flows', async () => {
     const onNavigateToRules = vi.fn();
     await renderTeacherDashboardReady({ onNavigateToRules });
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     const block = await screen.findByRole('button', {
@@ -563,7 +590,7 @@ describe('TeacherDashboard', () => {
   it('saves edited weekly and one-off schedules and refreshes dashboard data', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.click(
@@ -620,7 +647,7 @@ describe('TeacherDashboard', () => {
   it('deletes a selected schedule and closes both detail and confirm dialogs', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.click(
@@ -652,7 +679,7 @@ describe('TeacherDashboard', () => {
     mockSetActiveGroup.mockRejectedValueOnce(new Error('cannot control'));
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.click(
@@ -688,7 +715,7 @@ describe('TeacherDashboard', () => {
 
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.click(
@@ -865,7 +892,7 @@ describe('TeacherDashboard', () => {
   it('shows and closes a one-off delete confirmation', async () => {
     await renderTeacherDashboardReady();
     await waitFor(() => {
-      expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.click(
@@ -914,5 +941,80 @@ describe('TeacherDashboard', () => {
       expect(mockClassroomsListQuery).toHaveBeenCalledTimes(2);
     });
     expect(mockReportError).toHaveBeenCalledWith('Failed to fetch classrooms:', expect.any(Error));
+  });
+
+  it('books weekly and one-off schedules directly from the teacher calendar', async () => {
+    await renderTeacherDashboardReady();
+    fireEvent.click(await screen.findByRole('button', { name: 'Weekly' }));
+    expect(mockListMineQuery).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('schedule-form-modal')).toHaveTextContent(
+      'Weekly schedule:nuevo'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save weekly schedule' }));
+
+    await waitFor(() => {
+      expect(mockSchedulesCreate).toHaveBeenCalledWith({
+        classroomId: 'classroom-1',
+        dayOfWeek: 4,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-2',
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One-off' }));
+    expect(await screen.findByTestId('one-off-schedule-form-modal')).toHaveTextContent(
+      'One-off schedule:nuevo'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save one-off schedule' }));
+
+    await waitFor(() => {
+      expect(mockSchedulesCreateOneOff).toHaveBeenCalledWith({
+        classroomId: 'classroom-1',
+        startAt: '2026-04-30T10:15:00',
+        endAt: '2026-04-30T11:00:00',
+        groupId: 'group-1',
+      });
+    });
+  });
+
+  it('routes Apply my group from Today focus through the replacement confirmation dialog and shows release errors', async () => {
+    primeDashboardData({
+      classrooms: [
+        makeClassroom({
+          activeGroupId: 'group-2',
+          currentGroupId: 'group-2',
+          currentGroupDisplayName: 'Examen',
+          currentGroupSource: 'manual',
+        }),
+      ],
+      schedulesByClassroom: {
+        'classroom-1': {
+          schedules: [makeWeeklySchedule()],
+          oneOffSchedules: [],
+        },
+      },
+    });
+
+    await renderTeacherDashboardReady();
+    await waitFor(() => {
+      expect(mockListMineQuery).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply my group' }));
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm change' });
+    expect(confirmDialog).toHaveTextContent('Examen');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    expect(mockSetActiveGroup).not.toHaveBeenCalled();
+
+    mockSetActiveGroup.mockRejectedValueOnce(new Error('network fail'));
+    const activeClassroomsCard = screen.getByRole('heading', {
+      name: 'Classrooms with an active group',
+    }).parentElement;
+    if (!activeClassroomsCard) throw new Error('Active classrooms card not found');
+    fireEvent.click(within(activeClassroomsCard).getByRole('button', { name: 'End class' }));
+    expect(await within(activeClassroomsCard).findByRole('alert')).toHaveTextContent(
+      'Unable to end the class. Try again.'
+    );
   });
 });

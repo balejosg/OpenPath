@@ -14,7 +14,14 @@ export const TeacherActiveClassroomsCard: React.FC<TeacherActiveClassroomsCardPr
   viewModel,
 }) => {
   const t = useT();
-  const { classroomsLoading, activeClassrooms, groupById, handleReleaseClass } = viewModel;
+  const {
+    classroomsLoading,
+    activeClassrooms,
+    groupById,
+    handleReleaseClass,
+    releasingClassroomId,
+    releaseError,
+  } = viewModel;
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-sm flex flex-col">
@@ -22,6 +29,12 @@ export const TeacherActiveClassroomsCard: React.FC<TeacherActiveClassroomsCardPr
         <Calendar className="text-indigo-500" size={20} />
         {t('teacher.activeClassrooms.title')}
       </h3>
+
+      {releaseError ? (
+        <p role="alert" className="mb-3 text-xs text-red-600">
+          {releaseError}
+        </p>
+      ) : null}
 
       <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
         {classroomsLoading ? (
@@ -34,36 +47,46 @@ export const TeacherActiveClassroomsCard: React.FC<TeacherActiveClassroomsCardPr
             <p className="text-slate-500 text-sm">{t('teacher.activeClassrooms.empty')}</p>
           </div>
         ) : (
-          activeClassrooms.map((c) => (
-            <div
-              key={c.classroomId}
-              className="border border-slate-200 rounded-lg p-4 bg-slate-50 flex items-center justify-between"
-            >
-              <div>
-                <h4 className="font-semibold text-slate-800 text-sm">{c.classroomName}</h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  {t('teacher.activeClassrooms.using')}{' '}
-                  <GroupLabel
-                    variant="text"
-                    className="font-medium text-slate-700"
-                    groupId={c.groupId}
-                    group={c.group}
-                    source={c.source}
-                  />
-                </p>
-              </div>
-              {c.hasManualOverride &&
-                c.source === 'manual' &&
-                (c.unrestricted || groupById.has(c.groupId)) && (
-                  <button
-                    onClick={() => void handleReleaseClass(c.classroomId)}
-                    className="text-xs bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg transition-colors font-medium shadow-sm"
-                  >
-                    {t('teacher.activeClassrooms.endClass')}
-                  </button>
-                )}
-            </div>
-          ))
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {activeClassrooms.map((c) => {
+              const isReleasing = releasingClassroomId === c.classroomId;
+              return (
+                <div
+                  key={c.classroomId}
+                  className="border border-slate-200 rounded-lg p-4 bg-slate-50 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <h4 className="font-semibold text-slate-800 text-sm truncate">
+                      {c.classroomName}
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {t('teacher.activeClassrooms.using')}{' '}
+                      <GroupLabel
+                        variant="text"
+                        className="font-medium text-slate-700"
+                        groupId={c.groupId}
+                        group={c.group}
+                        source={c.source}
+                      />
+                    </p>
+                  </div>
+                  {c.hasManualOverride &&
+                    c.source === 'manual' &&
+                    (c.unrestricted || groupById.has(c.groupId)) && (
+                      <button
+                        type="button"
+                        disabled={isReleasing}
+                        onClick={() => void handleReleaseClass(c.classroomId)}
+                        className="shrink-0 inline-flex items-center gap-1.5 text-xs bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg transition-colors font-medium shadow-sm disabled:opacity-50"
+                      >
+                        {isReleasing ? <Loader2 size={12} className="animate-spin" /> : null}
+                        {t('teacher.activeClassrooms.endClass')}
+                      </button>
+                    )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

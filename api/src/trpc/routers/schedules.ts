@@ -26,6 +26,10 @@ export const schedulesRouter = router({
     return result;
   }),
 
+  listMine: protectedProcedure.query(async ({ ctx }) => {
+    return await ScheduleService.getMySchedules(ctx.user);
+  }),
+
   create: protectedProcedure
     .input(CreateScheduleDTOSchema.omit({ teacherId: true }))
     .mutation(async ({ input, ctx }) => {

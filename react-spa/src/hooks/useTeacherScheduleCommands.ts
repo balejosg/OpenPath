@@ -7,6 +7,7 @@ import { reportError as defaultReportError } from '../lib/reportError';
 import { trpc as defaultTrpc } from '../lib/trpc';
 
 interface WeeklyScheduleFormData {
+  classroomId?: string;
   dayOfWeek: number;
   startTime: string;
   endTime: string;
@@ -14,6 +15,7 @@ interface WeeklyScheduleFormData {
 }
 
 interface OneOffScheduleFormData {
+  classroomId?: string;
   startAt: string;
   endAt: string;
   groupId: string;
@@ -26,6 +28,23 @@ interface TeacherScheduleCommandsTrpc {
     };
   };
   schedules: {
+    create?: {
+      mutate: (input: {
+        classroomId: string;
+        dayOfWeek: number;
+        startTime: string;
+        endTime: string;
+        groupId: string;
+      }) => Promise<unknown> | undefined;
+    };
+    createOneOff?: {
+      mutate: (input: {
+        classroomId: string;
+        startAt: string;
+        endAt: string;
+        groupId: string;
+      }) => Promise<unknown> | undefined;
+    };
     update: {
       mutate: (input: {
         id: string;
@@ -81,6 +100,11 @@ export function useTeacherScheduleCommands({
   const t = useT();
   const [selectedEntry, setSelectedEntry] = useState<TeacherScheduleEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<TeacherScheduleEntry | null>(null);
+  const [creatingWeekly, setCreatingWeekly] = useState<{
+    dayOfWeek?: number;
+    startTime?: string;
+  } | null>(null);
+  const [creatingOneOff, setCreatingOneOff] = useState(false);
   const [deleteEntry, setDeleteEntry] = useState<TeacherScheduleEntry | null>(null);
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [scheduleError, setScheduleError] = useState('');
@@ -243,6 +267,79 @@ export function useTeacherScheduleCommands({
     [editingEntry, refreshDashboard, reportError, t, trpcClient]
   );
 
+  const openCreateWeekly = useCallback(
+    (dayOfWeek?: number, startTime?: string) => {
+      clearTransientState();
+      setCreatingOneOff(false);
+      setCreatingWeekly({ dayOfWeek, startTime });
+    },
+    [clearTransientState]
+  );
+
+  const openCreateOneOff = useCallback(() => {
+    clearTransientState();
+    setCreatingWeekly(null);
+    setCreatingOneOff(true);
+  }, [clearTransientState]);
+
+  const closeCreateSchedule = useCallback(() => {
+    if (scheduleSaving) return;
+    setCreatingWeekly(null);
+    setCreatingOneOff(false);
+    setScheduleError('');
+  }, [scheduleSaving]);
+
+  const handleCreateWeeklySchedule = useCallback(
+    async (data: WeeklyScheduleFormData) => {
+      if (!data.classroomId || !trpcClient.schedules.create) return;
+
+      setScheduleSaving(true);
+      setScheduleError('');
+      try {
+        await trpcClient.schedules.create.mutate({
+          classroomId: data.classroomId,
+          dayOfWeek: data.dayOfWeek,
+          startTime: data.startTime,
+          endTime: data.endTime,
+          groupId: data.groupId,
+        });
+        await refreshDashboard();
+        setCreatingWeekly(null);
+      } catch (err) {
+        reportError('Failed to create schedule:', err);
+        setScheduleError(formatTeacherScheduleError(err, t('scheduleCommands.error.saveSchedule')));
+      } finally {
+        setScheduleSaving(false);
+      }
+    },
+    [refreshDashboard, reportError, t, trpcClient]
+  );
+
+  const handleCreateOneOffSchedule = useCallback(
+    async (data: OneOffScheduleFormData) => {
+      if (!data.classroomId || !trpcClient.schedules.createOneOff) return;
+
+      setScheduleSaving(true);
+      setScheduleError('');
+      try {
+        await trpcClient.schedules.createOneOff.mutate({
+          classroomId: data.classroomId,
+          startAt: data.startAt,
+          endAt: data.endAt,
+          groupId: data.groupId,
+        });
+        await refreshDashboard();
+        setCreatingOneOff(false);
+      } catch (err) {
+        reportError('Failed to create one-off schedule:', err);
+        setScheduleError(formatTeacherScheduleError(err, t('scheduleCommands.error.saveSchedule')));
+      } finally {
+        setScheduleSaving(false);
+      }
+    },
+    [refreshDashboard, reportError, t, trpcClient]
+  );
+
   const handleConfirmDeleteSchedule = useCallback(async () => {
     if (!deleteEntry) return;
 
@@ -265,6 +362,8 @@ export function useTeacherScheduleCommands({
     selectedEntry,
     setSelectedEntry,
     editingEntry,
+    creatingWeekly,
+    creatingOneOff,
     deleteEntry,
     scheduleSaving,
     scheduleError,
@@ -274,9 +373,14 @@ export function useTeacherScheduleCommands({
     handleReleaseClassroom,
     handleEditSchedule,
     handleDeleteSchedule,
+    openCreateWeekly,
+    openCreateOneOff,
+    closeCreateSchedule,
     closeEditSchedule,
     closeDeleteSchedule,
     closeDetailPanel,
+    handleCreateWeeklySchedule,
+    handleCreateOneOffSchedule,
     handleSaveWeeklySchedule,
     handleSaveOneOffSchedule,
     handleConfirmDeleteSchedule,

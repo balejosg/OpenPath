@@ -8,7 +8,8 @@ import { useTeacherDashboardSchedules } from '../useTeacherDashboardSchedules';
 
 let queryClient: ReturnType<typeof renderHookWithQueryClient>['queryClient'] | null = null;
 
-const { mockGetByClassroomQuery, mockGetMineQuery } = vi.hoisted(() => ({
+const { mockListMineQuery, mockGetByClassroomQuery, mockGetMineQuery } = vi.hoisted(() => ({
+  mockListMineQuery: vi.fn(),
   mockGetByClassroomQuery: vi.fn(),
   mockGetMineQuery: vi.fn(),
 }));
@@ -16,6 +17,7 @@ const { mockGetByClassroomQuery, mockGetMineQuery } = vi.hoisted(() => ({
 vi.mock('../../lib/trpc', () => ({
   trpc: {
     schedules: {
+      listMine: { query: (): unknown => mockListMineQuery() },
       getByClassroom: { query: (input: unknown): unknown => mockGetByClassroomQuery(input) },
       getMine: { query: (input: unknown): unknown => mockGetMineQuery(input) },
     },
@@ -106,37 +108,28 @@ describe('useTeacherDashboardSchedules', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetMineQuery.mockResolvedValue([]);
-    mockGetByClassroomQuery
-      .mockResolvedValueOnce({
-        schedules: [
-          makeSchedule({ id: 'schedule-1', classroomId: 'classroom-1', isMine: true }),
-          makeSchedule({ id: 'schedule-2', classroomId: 'classroom-1', isMine: false }),
-        ],
-        oneOffSchedules: [
-          makeOneOffSchedule({ id: 'one-off-1', classroomId: 'classroom-1', isMine: true }),
-          makeOneOffSchedule({ id: 'one-off-2', classroomId: 'classroom-1', isMine: false }),
-        ],
-      })
-      .mockResolvedValueOnce({
-        schedules: [
-          makeSchedule({
-            id: 'schedule-3',
-            classroomId: 'classroom-2',
-            groupId: 'group-2',
-            groupDisplayName: 'Examen',
-            isMine: true,
-          }),
-        ],
-        oneOffSchedules: [
-          makeOneOffSchedule({
-            id: 'one-off-3',
-            classroomId: 'classroom-2',
-            groupId: 'group-2',
-            groupDisplayName: 'Examen',
-            isMine: true,
-          }),
-        ],
-      });
+    mockListMineQuery.mockResolvedValue({
+      schedules: [
+        makeSchedule({ id: 'schedule-1', classroomId: 'classroom-1', isMine: true }),
+        makeSchedule({
+          id: 'schedule-3',
+          classroomId: 'classroom-2',
+          groupId: 'group-2',
+          groupDisplayName: 'Examen',
+          isMine: true,
+        }),
+      ],
+      oneOffSchedules: [
+        makeOneOffSchedule({ id: 'one-off-1', classroomId: 'classroom-1', isMine: true }),
+        makeOneOffSchedule({
+          id: 'one-off-3',
+          classroomId: 'classroom-2',
+          groupId: 'group-2',
+          groupDisplayName: 'Examen',
+          isMine: true,
+        }),
+      ],
+    });
   });
 
   afterEach(() => {
@@ -144,16 +137,15 @@ describe('useTeacherDashboardSchedules', () => {
     queryClient = null;
   });
 
-  it('queries each visible classroom once and keeps only teacher-owned schedules', async () => {
+  it('fetches all teacher schedules in a single listMine query instead of per-classroom queries', async () => {
     const { result } = renderUseTeacherDashboardSchedules(classrooms);
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false);
     });
 
-    expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(2);
-    expect(mockGetByClassroomQuery).toHaveBeenNthCalledWith(1, { classroomId: 'classroom-1' });
-    expect(mockGetByClassroomQuery).toHaveBeenNthCalledWith(2, { classroomId: 'classroom-2' });
+    expect(mockListMineQuery).toHaveBeenCalledTimes(1);
+    expect(mockGetByClassroomQuery).not.toHaveBeenCalled();
     expect(mockGetMineQuery).not.toHaveBeenCalled();
 
     expect(result.current.weeklySchedules.map((schedule) => schedule.id)).toEqual([
@@ -170,6 +162,7 @@ describe('useTeacherDashboardSchedules', () => {
   it('returns empty arrays and skips schedule queries when there are no classrooms', () => {
     const { result } = renderUseTeacherDashboardSchedules([]);
 
+    expect(mockListMineQuery).not.toHaveBeenCalled();
     expect(mockGetByClassroomQuery).not.toHaveBeenCalled();
     expect(mockGetMineQuery).not.toHaveBeenCalled();
     expect(result.current.weeklySchedules).toEqual([]);
@@ -178,14 +171,8 @@ describe('useTeacherDashboardSchedules', () => {
     expect(result.current.error).toBeNull();
   });
 
-  it('surfaces a localized error when any classroom schedule query fails', async () => {
-    mockGetByClassroomQuery.mockReset();
-    mockGetByClassroomQuery
-      .mockResolvedValueOnce({
-        schedules: [makeSchedule({ id: 'schedule-1', classroomId: 'classroom-1' })],
-        oneOffSchedules: [],
-      })
-      .mockRejectedValueOnce(new Error('boom'));
+  it('surfaces a localized error when listMine fails', async () => {
+    mockListMineQuery.mockRejectedValueOnce(new Error('boom'));
 
     const { result } = renderUseTeacherDashboardSchedules(classrooms);
 
@@ -196,19 +183,19 @@ describe('useTeacherDashboardSchedules', () => {
     expect(result.current.error).toBe('Unable to load your schedules');
   });
 
-  it('refetches every classroom schedule query', async () => {
+  it('refetches teacher schedules via a single listMine query', async () => {
     const { result } = renderUseTeacherDashboardSchedules(classrooms);
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false);
     });
 
-    mockGetByClassroomQuery.mockResolvedValue({ schedules: [], oneOffSchedules: [] });
+    mockListMineQuery.mockResolvedValue({ schedules: [], oneOffSchedules: [] });
 
     await act(async () => {
       await result.current.refetchSchedules();
     });
 
-    expect(mockGetByClassroomQuery).toHaveBeenCalledTimes(4);
+    expect(mockListMineQuery).toHaveBeenCalledTimes(2);
   });
 });

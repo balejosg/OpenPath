@@ -22,6 +22,7 @@ interface ClassroomConfigCardProps {
   classroom: Classroom;
   classroomSource: CurrentGroupSource;
   groupById: ReadonlyMap<string, GroupLike>;
+  vmInternetSummary?: React.ReactNode;
   onOpenDeleteDialog: () => void;
   onRequestActiveGroupChange: (next: string) => void;
   onDefaultGroupChange: (next: string) => void | Promise<void>;
@@ -70,6 +71,7 @@ export default function ClassroomConfigCard({
   classroom,
   classroomSource,
   groupById,
+  vmInternetSummary,
   onOpenDeleteDialog,
   onRequestActiveGroupChange,
   onDefaultGroupChange,
@@ -82,6 +84,16 @@ export default function ClassroomConfigCard({
   useEffect(() => {
     setCaptivePortalEnabled(captivePortalDomains.length > 0);
   }, [captivePortalDomains.length]);
+
+  const defaultGroupSummaryLabel = defaultGroupSelectValue
+    ? resolveGroupDisplayNameFromLookup({
+        groupId: defaultGroupSelectValue,
+        groupById,
+        displayName: classroom.defaultGroupDisplayName,
+        source: 'default',
+        t,
+      })
+    : t('classrooms.detail.noDefaultGroup');
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-sm">
@@ -104,7 +116,7 @@ export default function ClassroomConfigCard({
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={`mt-6 grid grid-cols-1 gap-4 ${admin ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
         <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
           <label
             htmlFor="classroom-active-group"
@@ -161,41 +173,7 @@ export default function ClassroomConfigCard({
               })()}
             </p>
           )}
-        </div>
-
-        <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
-          <label
-            htmlFor="classroom-default-group"
-            className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 block"
-          >
-            {t('classrooms.detail.defaultGroup')}
-          </label>
-          <GroupSelect
-            id="classroom-default-group"
-            value={defaultGroupSelectValue}
-            onChange={(next) => void onDefaultGroupChange(next)}
-            disabled={!admin}
-            groups={allowedGroups}
-            includeNoneOption
-            noneLabel={t('classrooms.detail.noDefaultGroup')}
-            inactiveBehavior="disable"
-            unknownValueLabel={
-              !admin && defaultGroupSelectValue && !groupById.get(defaultGroupSelectValue)
-                ? resolveGroupDisplayNameFromLookup({
-                    groupId: defaultGroupSelectValue,
-                    groupById,
-                    displayName: classroom.defaultGroupDisplayName,
-                    source: 'default',
-                    t,
-                  })
-                : undefined
-            }
-            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:bg-slate-50 disabled:text-slate-500"
-          />
-          <p className="mt-2 text-xs text-slate-500 italic">
-            {t('classrooms.detail.defaultGroupHelp')}
-          </p>
-          {classroomConfigError && (
+          {!admin && classroomConfigError && (
             <p className="mt-2 text-xs text-red-600 flex items-start gap-1">
               <AlertCircle size={12} className="mt-0.5 flex-shrink-0" />
               <span>{classroomConfigError}</span>
@@ -203,48 +181,86 @@ export default function ClassroomConfigCard({
           )}
         </div>
 
+        {admin ? (
+          <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
+            <label
+              htmlFor="classroom-default-group"
+              className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 block"
+            >
+              {t('classrooms.detail.defaultGroup')}
+            </label>
+            <GroupSelect
+              id="classroom-default-group"
+              value={defaultGroupSelectValue}
+              onChange={(next) => void onDefaultGroupChange(next)}
+              groups={allowedGroups}
+              includeNoneOption
+              noneLabel={t('classrooms.detail.noDefaultGroup')}
+              inactiveBehavior="disable"
+              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm"
+            />
+            <p className="mt-2 text-xs text-slate-500 italic">
+              {t('classrooms.detail.defaultGroupHelp')}
+            </p>
+            {classroomConfigError && (
+              <p className="mt-2 text-xs text-red-600 flex items-start gap-1">
+                <AlertCircle size={12} className="mt-0.5 flex-shrink-0" />
+                <span>{classroomConfigError}</span>
+              </p>
+            )}
+          </div>
+        ) : null}
+
         <div className="bg-slate-50 rounded-lg p-4 border border-slate-200 flex items-center justify-between">
           <div>
             <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1 block">
               {t('classrooms.detail.status')}
             </label>
             {renderClassroomStatus(classroom, t)}
+            {!admin ? (
+              <p className="mt-2 text-xs text-slate-500">
+                {t('classrooms.detail.defaultGroupInline', { groupName: defaultGroupSummaryLabel })}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <div className="mt-4 bg-slate-50 rounded-lg p-4 border border-slate-200">
-        <label className="flex items-center gap-3 text-sm font-medium text-slate-700">
+      {admin ? (
+        <div className="mt-4 bg-slate-50 rounded-lg p-4 border border-slate-200">
+          <label className="flex items-center gap-3 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={captivePortalEnabled}
+              onChange={(event) => {
+                const enabled = event.currentTarget.checked;
+                setCaptivePortalEnabled(enabled);
+                if (!enabled) {
+                  void onCaptivePortalDomainsChange([]);
+                }
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            {t('classrooms.detail.captivePortal.enabled')}
+          </label>
           <input
-            type="checkbox"
-            checked={captivePortalEnabled}
-            disabled={!admin}
+            aria-label={t('classrooms.detail.captivePortal.domains')}
+            disabled={!captivePortalEnabled}
+            value={captivePortalDomains.join(', ')}
             onChange={(event) => {
-              const enabled = event.currentTarget.checked;
-              setCaptivePortalEnabled(enabled);
-              if (!enabled) {
-                void onCaptivePortalDomainsChange([]);
-              }
+              void onCaptivePortalDomainsChange(
+                event.currentTarget.value
+                  .split(',')
+                  .map((domain) => domain.trim())
+                  .filter(Boolean)
+              );
             }}
-            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            className="mt-3 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:bg-slate-50 disabled:text-slate-500"
           />
-          {t('classrooms.detail.captivePortal.enabled')}
-        </label>
-        <input
-          aria-label={t('classrooms.detail.captivePortal.domains')}
-          disabled={!admin || !captivePortalEnabled}
-          value={captivePortalDomains.join(', ')}
-          onChange={(event) => {
-            void onCaptivePortalDomainsChange(
-              event.currentTarget.value
-                .split(',')
-                .map((domain) => domain.trim())
-                .filter(Boolean)
-            );
-          }}
-          className="mt-3 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:bg-slate-50 disabled:text-slate-500"
-        />
-      </div>
+        </div>
+      ) : null}
+
+      {vmInternetSummary ? <div className="mt-4">{vmInternetSummary}</div> : null}
     </div>
   );
 }

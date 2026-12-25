@@ -28,6 +28,10 @@ function normalizeDayOfWeek(value: unknown): number | null {
 interface ScheduleFormModalProps {
   /** null = create mode; populated = edit mode */
   schedule: ScheduleWithPermissions | null;
+  /** Optional classroom selector shown in create mode when booking outside a classroom view */
+  classrooms?: readonly { id: string; name: string }[];
+  /** Pre-selected classroom when `classrooms` is provided */
+  defaultClassroomId?: string;
   /** Pre-filled day when creating from calendar click */
   defaultDay?: number;
   /** Pre-filled start time when creating from calendar click */
@@ -36,6 +40,7 @@ interface ScheduleFormModalProps {
   saving: boolean;
   error: string;
   onSave: (data: {
+    classroomId?: string;
     dayOfWeek: number;
     startTime: string;
     endTime: string;
@@ -46,6 +51,8 @@ interface ScheduleFormModalProps {
 
 const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   schedule,
+  classrooms,
+  defaultClassroomId,
   defaultDay,
   defaultStartTime,
   groups,
@@ -56,6 +63,7 @@ const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 }) => {
   const t = useT();
   const isEdit = schedule !== null;
+  const showClassroomSelector = !isEdit && classrooms !== undefined && classrooms.length > 0;
 
   const DAY_OPTIONS = [
     { value: 1 as const, label: t('teacher.day.monday') },
@@ -72,6 +80,9 @@ const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   const defaultStartMinutes = parseTimeOfDayToMinutes(defaultStart) ?? 8 * 60;
   const defaultEnd = formatMinutesToTimeOfDay(Math.min(defaultStartMinutes + 60, 21 * 60));
 
+  const [classroomId, setClassroomId] = useState<string>(
+    defaultClassroomId ?? classrooms?.[0]?.id ?? ''
+  );
   const [dayOfWeek, setDayOfWeek] = useState<number | null>(
     normalizeDayOfWeek(schedule?.dayOfWeek) ?? normalizeDayOfWeek(defaultDay) ?? null
   );
@@ -98,6 +109,10 @@ const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
   const handleSubmit = () => {
     setLocalError('');
+    if (showClassroomSelector && !classroomId) {
+      setLocalError(t('scheduleForm.errorSelectClassroom'));
+      return;
+    }
     if (dayOfWeek === null) {
       setLocalError(t('scheduleForm.errorSelectDay'));
       return;
@@ -124,7 +139,11 @@ const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       setLocalError(t('scheduleForm.errorEndTime'));
       return;
     }
-    onSave({ dayOfWeek, startTime, endTime, groupId });
+    onSave(
+      showClassroomSelector
+        ? { classroomId, dayOfWeek, startTime, endTime, groupId }
+        : { dayOfWeek, startTime, endTime, groupId }
+    );
   };
 
   const handleClose = () => {
@@ -140,6 +159,31 @@ const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       className="max-w-md"
     >
       <div className="space-y-4">
+        {showClassroomSelector ? (
+          <div>
+            <label
+              htmlFor="schedule-classroom"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              {t('scheduleForm.labelClassroom')}
+            </label>
+            <select
+              id="schedule-classroom"
+              value={classroomId}
+              disabled={saving}
+              onChange={(e) => setClassroomId(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500"
+            >
+              <option value="">{t('scheduleForm.selectClassroom')}</option>
+              {classrooms.map((classroom) => (
+                <option key={classroom.id} value={classroom.id}>
+                  {classroom.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
         {/* Day */}
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">

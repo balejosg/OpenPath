@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 
 import type { TeacherScheduleEntry } from './teacher-schedule-model';
 import { getWeekMonday, groupTeacherScheduleEntriesByDay } from './teacher-schedule-model';
@@ -18,6 +18,8 @@ export interface TeacherDashboardCalendarProps {
   onToday: () => void;
   onRetry: () => void;
   onSelectEntry: (entry: TeacherScheduleEntry) => void;
+  onCreateWeekly?: (dayOfWeek?: number, startTime?: string) => void;
+  onCreateOneOff?: () => void;
 }
 
 function isEntryInWeek(entry: TeacherScheduleEntry, weekMonday: Date): boolean {
@@ -61,6 +63,8 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
   onToday,
   onRetry,
   onSelectEntry,
+  onCreateWeekly,
+  onCreateOneOff,
 }) => {
   const { locale, t } = useOpenPathI18n();
   const normalizedWeekMonday = getWeekMonday(weekMonday);
@@ -123,7 +127,27 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
             {formatWeekLabel(normalizedWeekMonday, locale)}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onCreateOneOff ? (
+            <button
+              type="button"
+              onClick={onCreateOneOff}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+            >
+              <Plus size={14} />
+              {t('teacher.calendar.bookOneOff')}
+            </button>
+          ) : null}
+          {onCreateWeekly ? (
+            <button
+              type="button"
+              onClick={() => onCreateWeekly()}
+              className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              <Plus size={14} />
+              {t('teacher.calendar.bookWeekly')}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onPrevWeek}
@@ -134,7 +158,7 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
           <button
             type="button"
             onClick={onToday}
-            className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
           >
             {t('teacher.calendar.today')}
           </button>
@@ -149,8 +173,18 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
       </div>
 
       {visibleEntries.length === 0 ? (
-        <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
-          {t('teacher.calendar.noSchedules')}
+        <div className="mt-6 flex flex-col gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+          <span>{t('teacher.calendar.noSchedules')}</span>
+          {onCreateWeekly ? (
+            <button
+              type="button"
+              onClick={() => onCreateWeekly()}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              <Plus size={14} />
+              {t('teacher.calendar.emptyCta')}
+            </button>
+          ) : null}
         </div>
       ) : (
         <>
@@ -227,10 +261,13 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
                 {DAYS.map((day) => (
                   <TeacherCalendarDayColumn
                     key={day.key}
+                    dayKey={day.key}
+                    dayFull={formatDayLabel(day.key, t)}
                     entries={entriesByDay.get(day.key) ?? []}
                     rowHeight={rowHeight}
                     colorMap={colorMap}
                     onSelectEntry={onSelectEntry}
+                    onAddClick={onCreateWeekly}
                   />
                 ))}
               </div>

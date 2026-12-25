@@ -553,5 +553,56 @@ void describe('machine exemptions domain primitives', () => {
       });
       assert.equal(result, created);
     }
+    for (const durationMinutes of [0, 4, 15.5, 1441]) {
+      const { executor } = fakeExecutor([]);
+      await assert.rejects(
+        () =>
+          createOperationalMachineExemption(executor, {
+            ...baseInput,
+            durationHours: undefined,
+            durationMinutes,
+          }),
+        /Duration must be an integer from 5 to 1440 minutes/
+      );
+    }
+    {
+      const { executor } = fakeExecutor([]);
+      await assert.rejects(
+        () =>
+          createOperationalMachineExemption(executor, {
+            ...baseInput,
+            durationHours: undefined,
+            durationMinutes: undefined,
+          }),
+        /Duration must be an integer/
+      );
+    }
+    {
+      const created = makeRow({
+        id: 'exempt_subhour',
+        source: 'operational',
+        reason: 'Quick activity',
+        expiresAt: new Date(now.getTime() + 15 * 60 * 1000),
+      });
+      const { executor, fake } = fakeExecutor([
+        [{ id: 'machine-1', classroomId: 'classroom-1' }],
+        [created],
+      ]);
+      const result = await createOperationalMachineExemption(
+        executor,
+        {
+          ...baseInput,
+          durationHours: undefined,
+          durationMinutes: 15,
+          reason: 'Quick activity',
+        },
+        { id: 'exempt_subhour' }
+      );
+      assert.equal(result, created);
+      assert.equal(
+        (fake.operations[0]?.values as { expiresAt: Date }).expiresAt.toISOString(),
+        new Date(now.getTime() + 15 * 60 * 1000).toISOString()
+      );
+    }
   });
 });

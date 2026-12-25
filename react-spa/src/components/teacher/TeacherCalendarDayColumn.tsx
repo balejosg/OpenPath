@@ -6,28 +6,59 @@ import { cn } from '../../lib/utils';
 import { useT } from '../../i18n/product-i18n';
 
 export interface TeacherCalendarDayColumnProps {
+  dayKey?: number;
+  dayFull?: string;
   entries: readonly TeacherScheduleEntry[];
   rowHeight: number;
   colorMap: ReadonlyMap<string, number>;
   onSelectEntry: (entry: TeacherScheduleEntry) => void;
+  onAddClick?: (dayOfWeek: number, startTime: string) => void;
 }
 
 export const TeacherCalendarDayColumn: React.FC<TeacherCalendarDayColumnProps> = ({
+  dayKey,
+  dayFull,
   entries,
   rowHeight,
   colorMap,
   onSelectEntry,
+  onAddClick,
 }) => {
   const t = useT();
   return (
     <div className="relative border-l border-slate-200">
-      {HOURS.map((hour) => (
-        <div
-          key={hour}
-          className="absolute w-full border-t border-slate-100"
-          style={{ top: (hour - START_HOUR) * rowHeight, height: rowHeight }}
-        />
-      ))}
+      {HOURS.map((hour) => {
+        const startTime = `${String(hour).padStart(2, '0')}:00`;
+        const top = (hour - START_HOUR) * rowHeight;
+
+        if (onAddClick && dayKey !== undefined) {
+          return (
+            <button
+              key={hour}
+              type="button"
+              onClick={() => onAddClick(dayKey, startTime)}
+              aria-label={t('calendar.cell.addAriaLabel', {
+                day: dayFull ?? String(dayKey),
+                time: startTime,
+              })}
+              className="group absolute w-full border-t border-slate-100 text-left transition-colors hover:bg-blue-50/50 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-blue-400"
+              style={{ top, height: rowHeight }}
+            >
+              <span className="pointer-events-none hidden pl-2 pt-1 text-xs font-medium text-blue-500 group-hover:block">
+                +
+              </span>
+            </button>
+          );
+        }
+
+        return (
+          <div
+            key={hour}
+            className="absolute w-full border-t border-slate-100"
+            style={{ top, height: rowHeight }}
+          />
+        );
+      })}
 
       {entries.map((entry) => {
         const startMin = entry.startMinutes - START_HOUR * 60;

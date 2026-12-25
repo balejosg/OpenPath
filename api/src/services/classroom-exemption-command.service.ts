@@ -104,6 +104,7 @@ export async function createOperationalExemptionForClassroom(
         machineId: input.machineId,
         classroomId: input.classroomId,
         durationHours: input.durationHours,
+        durationMinutes: input.durationMinutes,
         reason: input.reason,
         createdBy: input.createdBy,
         groupId: input.groupId ?? null,

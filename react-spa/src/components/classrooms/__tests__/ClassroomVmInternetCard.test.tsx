@@ -543,4 +543,26 @@ describe('ClassroomVmInternetCard', () => {
       expect(getVmInternet).toHaveBeenLastCalledWith({ classroomId: 'classroom-2' });
     });
   });
+
+  it('notifies onStatusChange when VM internet status loads', async () => {
+    const status = buildStatus({
+      machines: { total: 4, blocked: 3, withoutVirtualBox: 1 },
+    });
+    const { client } = buildClient(status);
+    const onStatusChange = vi.fn();
+
+    renderWithQueryClient(
+      <OpenPathI18nProvider locale="es">
+        <ClassroomVmInternetCard
+          classroomId="classroom-1"
+          admin={false}
+          client={client}
+          onStatusChange={onStatusChange}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    await screen.findByText(CUT);
+    expect(onStatusChange).toHaveBeenCalledWith(status);
+  });
 });

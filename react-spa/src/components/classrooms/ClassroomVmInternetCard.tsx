@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ClassroomVmInternetStatus } from '@openpath/shared';
 import type { ApprovalDuration } from '@openpath/shared/schemas';
 
-import { useOpenPathI18n, type ProductI18nKey } from '../../i18n/product-i18n';
+import { useOpenPathI18n, type ProductI18nKey, type ProductT } from '../../i18n/product-i18n';
 import { APPROVAL_DURATIONS } from '../../lib/approval-duration';
 import { trpc } from '../../lib/trpc';
 import { Button } from '../ui/Button';
@@ -35,6 +35,36 @@ export interface ClassroomVmInternetCardProps {
   classroomId: string;
   admin: boolean;
   client?: ClassroomVmInternetClient;
+  onStatusChange?: (status: ClassroomVmInternetStatus | null) => void;
+}
+
+export function getClassroomVmInternetStateLine(
+  current: ClassroomVmInternetStatus,
+  locale: string,
+  t: ProductT
+): string {
+  if (!current.blockedByDefault) return t('classroomVmInternet.state.always');
+  const { allowedUntil } = current;
+  if (allowedUntil !== null && Date.parse(allowedUntil) > Date.now()) {
+    const until = new Date(allowedUntil);
+    const time = until.toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    return until.toDateString() === new Date().toDateString()
+      ? t('classroomVmInternet.state.until', { time })
+      : t('classroomVmInternet.state.untilDate', {
+          time,
+          date: until.toLocaleDateString(locale, { day: 'numeric', month: 'short' }),
+        });
+  }
+  if (!current.classActive) return t('classroomVmInternet.state.noClass');
+  const { total, blocked, withoutVirtualBox } = current.machines;
+  // Agents that predate this control never confirm: do not present the order as done.
+  return blocked + withoutVirtualBox >= total
+    ? t('classroomVmInternet.state.blocked')
+    : t('classroomVmInternet.state.blockRequested');
 }
 
 const REFRESH_INTERVAL_MS = 30_000;
@@ -62,6 +92,7 @@ function VmInternetCardContent({
   classroomId,
   admin,
   client = defaultClassroomVmInternetClient,
+  onStatusChange,
 }: ClassroomVmInternetCardProps): React.ReactElement {
   const { locale, t } = useOpenPathI18n();
   const titleId = useId();
@@ -76,6 +107,8 @@ function VmInternetCardContent({
   // An answer is applied only if it is newer than what is already on screen.
   const issuedSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
 
   const reload = useCallback(async () => {
     const seq = ++issuedSeqRef.current;
@@ -84,6 +117,7 @@ function VmInternetCardContent({
       if (seq <= appliedSeqRef.current) return;
       appliedSeqRef.current = seq;
       setStatus(next);
+      onStatusChangeRef.current?.(next);
       setLoadFailed(false);
     } catch {
       if (seq <= appliedSeqRef.current) return;
@@ -130,6 +164,7 @@ function VmInternetCardContent({
       // Whatever was requested before this answer is older than it.
       appliedSeqRef.current = issuedSeqRef.current;
       setStatus(next);
+      onStatusChangeRef.current?.(next);
       setLoadFailed(false);
       setDurationsOpen(false);
       setConfirmAlways(false);
@@ -151,29 +186,8 @@ function VmInternetCardContent({
 
   const activeUntil = allowedUntil !== null && Date.parse(allowedUntil) > Date.now();
 
-  const stateLine = (current: ClassroomVmInternetStatus): string => {
-    if (!current.blockedByDefault) return t('classroomVmInternet.state.always');
-    if (activeUntil) {
-      const until = new Date(allowedUntil);
-      const time = until.toLocaleTimeString(locale, {
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      });
-      return until.toDateString() === new Date().toDateString()
-        ? t('classroomVmInternet.state.until', { time })
-        : t('classroomVmInternet.state.untilDate', {
-            time,
-            date: until.toLocaleDateString(locale, { day: 'numeric', month: 'short' }),
-          });
-    }
-    if (!current.classActive) return t('classroomVmInternet.state.noClass');
-    const { total, blocked, withoutVirtualBox } = current.machines;
-    // Agents that predate this control never confirm: do not present the order as done.
-    return blocked + withoutVirtualBox >= total
-      ? t('classroomVmInternet.state.blocked')
-      : t('classroomVmInternet.state.blockRequested');
-  };
+  const stateLine = (current: ClassroomVmInternetStatus): string =>
+    getClassroomVmInternetStateLine(current, locale, t);
 
   const machineLines = (current: ClassroomVmInternetStatus): React.ReactNode => {
     const { machines, classActive, blockedByDefault } = current;

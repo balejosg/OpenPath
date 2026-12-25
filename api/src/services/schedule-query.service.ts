@@ -5,8 +5,10 @@ import { ensureUserCanAccessClassroom } from './classroom.service.js';
 import type {
   ClassroomScheduleResult,
   OneOffSchedule,
+  OneOffScheduleWithPermissions,
   Schedule,
   ScheduleResult,
+  ScheduleWithPermissions,
 } from './schedule-service-shared.js';
 import { mapToOneOffSchedule, mapToWeeklySchedule } from './schedule-service-shared.js';
 
@@ -78,11 +80,35 @@ export async function getSchedulesByTeacher(teacherId: string): Promise<Schedule
   return schedules.map(mapToWeeklySchedule);
 }
 
+export async function getMySchedules(user: JWTPayload): Promise<{
+  schedules: ScheduleWithPermissions[];
+  oneOffSchedules: OneOffScheduleWithPermissions[];
+}> {
+  const [weeklyRows, oneOffRows] = await Promise.all([
+    scheduleStorage.getSchedulesByTeacher(user.sub),
+    scheduleStorage.getOneOffSchedulesByTeacher(user.sub),
+  ]);
+
+  return {
+    schedules: weeklyRows.map((s) => ({
+      ...mapToWeeklySchedule(s),
+      isMine: true,
+      canEdit: true,
+    })),
+    oneOffSchedules: oneOffRows.map((s) => ({
+      ...mapToOneOffSchedule(s),
+      isMine: true,
+      canEdit: true,
+    })),
+  };
+}
+
 export const ScheduleQueryService = {
   getSchedulesByClassroom,
   getCurrentSchedule,
   getCurrentScheduleForUser,
   getSchedulesByTeacher,
+  getMySchedules,
 };
 
 export default ScheduleQueryService;

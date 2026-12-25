@@ -97,7 +97,8 @@ export interface CreateMachineExemptionInput {
 export interface CreateOperationalMachineExemptionInput {
   machineId: string;
   classroomId: string;
-  durationHours: number;
+  durationHours?: number | undefined;
+  durationMinutes?: number | undefined;
   reason: string;
   createdBy: string;
   groupId?: string | null | undefined;

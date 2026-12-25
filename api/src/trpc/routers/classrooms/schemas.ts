@@ -43,13 +43,24 @@ export const createClassroomExemptionInputSchema = z.object({
   groupId: z.string().min(1).nullable().optional(),
 });
 
-export const createOperationalClassroomExemptionInputSchema = z.object({
-  machineId: z.string().min(1),
-  classroomId: z.string().min(1),
-  durationHours: z.number().int().min(1).max(24),
-  reason: z.string().trim().min(3).max(500),
-  groupId: z.string().min(1).nullable().optional(),
-});
+export const createOperationalClassroomExemptionInputSchema = z
+  .object({
+    machineId: z.string().min(1),
+    classroomId: z.string().min(1),
+    durationHours: z.number().int().min(1).max(24).optional(),
+    durationMinutes: z
+      .number()
+      .int()
+      .min(5)
+      .max(24 * 60)
+      .optional(),
+    reason: z.string().trim().min(3).max(500),
+    groupId: z.string().min(1).nullable().optional(),
+  })
+  .refine((input) => input.durationHours !== undefined || input.durationMinutes !== undefined, {
+    message: 'Either durationHours or durationMinutes is required',
+    path: ['durationHours'],
+  });
 
 export const deleteExemptionInputSchema = z.object({
   id: z.string().min(1),

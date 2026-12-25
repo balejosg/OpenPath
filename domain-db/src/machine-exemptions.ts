@@ -58,7 +58,8 @@ export interface CreateMachineExemptionInput {
 export interface CreateOperationalMachineExemptionInput {
   machineId: string;
   classroomId: string;
-  durationHours: number;
+  durationHours?: number | undefined;
+  durationMinutes?: number | undefined;
   reason: string;
   createdBy: string | null;
   groupId?: string | null | undefined;
@@ -429,11 +430,27 @@ export async function createOperationalMachineExemption(
   const now = input.now ?? new Date();
   const reason = input.reason.trim();
 
-  if (
-    !Number.isInteger(input.durationHours) ||
-    input.durationHours < 1 ||
-    input.durationHours > 24
+  let durationMs: number;
+  if (input.durationMinutes !== undefined) {
+    if (
+      !Number.isInteger(input.durationMinutes) ||
+      input.durationMinutes < 5 ||
+      input.durationMinutes > 24 * 60
+    ) {
+      throw new MachineExemptionError(
+        'BAD_REQUEST',
+        'Duration must be an integer from 5 to 1440 minutes'
+      );
+    }
+    durationMs = input.durationMinutes * 60 * 1000;
+  } else if (
+    input.durationHours !== undefined &&
+    Number.isInteger(input.durationHours) &&
+    input.durationHours >= 1 &&
+    input.durationHours <= 24
   ) {
+    durationMs = input.durationHours * 60 * 60 * 1000;
+  } else {
     throw new MachineExemptionError(
       'BAD_REQUEST',
       'Duration must be an integer from 1 to 24 hours'
@@ -466,7 +483,7 @@ export async function createOperationalMachineExemption(
     reason,
     createdBy: input.createdBy,
     groupId: input.groupId ?? null,
-    expiresAt: new Date(now.getTime() + input.durationHours * 60 * 60 * 1000),
+    expiresAt: new Date(now.getTime() + durationMs),
     id: options?.id,
   });
 }

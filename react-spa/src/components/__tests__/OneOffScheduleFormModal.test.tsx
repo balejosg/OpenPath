@@ -233,4 +233,36 @@ describe('OneOffScheduleFormModal', () => {
     fireEvent.click(cancelBtn);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('shows a classroom selector in create mode when classrooms are provided', () => {
+    const onSave = vi.fn();
+    render(
+      <OneOffScheduleFormModal
+        schedule={null}
+        classrooms={[
+          { id: 'c1', name: 'Lab A' },
+          { id: 'c2', name: 'Lab B' },
+        ]}
+        defaultClassroomId="c2"
+        groups={groups}
+        saving={false}
+        error=""
+        onSave={onSave}
+        onClose={vi.fn()}
+      />
+    );
+
+    const classroomSelect = screen.getByLabelText('Classroom');
+    expect(classroomSelect).toHaveValue('c2');
+    fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-02-23T10:00' } });
+    fireEvent.change(screen.getByLabelText('End'), { target: { value: '2026-02-23T11:00' } });
+    fireEvent.click(screen.getByRole('button', { name: /create assignment/i }));
+
+    expect(onSave).toHaveBeenCalledWith({
+      classroomId: 'c2',
+      startAt: new Date(2026, 1, 23, 10, 0, 0, 0).toISOString(),
+      endAt: new Date(2026, 1, 23, 11, 0, 0, 0).toISOString(),
+      groupId: 'g1',
+    });
+  });
 });

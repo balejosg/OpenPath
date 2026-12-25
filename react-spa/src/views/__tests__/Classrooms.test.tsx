@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import Classrooms from '../Classrooms';
+import { USER_KEY } from '../../lib/auth-storage';
 import { renderWithQueryClient } from '../../test-utils/query';
 
 const hookOverrides = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ function renderClassrooms(props?: React.ComponentProps<typeof Classrooms>) {
 }
 
 afterEach(() => {
+  localStorage.clear();
   queryClient?.clear();
   queryClient = null;
   hookOverrides.useClassroomsViewModel = null;
@@ -417,7 +419,7 @@ describe('Classrooms', () => {
     renderClassrooms();
 
     await waitFor(() => {
-      expect(screen.getByText(/default/i, { selector: 'p' })).toBeInTheDocument();
+      expect(screen.getByText(/by default/i)).toBeInTheDocument();
     });
   });
 
@@ -470,6 +472,15 @@ describe('Classrooms', () => {
   });
 
   it('updates default group when user changes "Default group" selector', async () => {
+    localStorage.setItem(
+      USER_KEY,
+      JSON.stringify({
+        id: 'admin-1',
+        email: 'admin@example.com',
+        name: 'Admin',
+        roles: [{ role: 'admin' }],
+      })
+    );
     mockClassroomsListQuery.mockResolvedValue([
       {
         id: 'classroom-1',
@@ -498,6 +509,15 @@ describe('Classrooms', () => {
   });
 
   it('shows actionable feedback when updating the default group fails with 4xx', async () => {
+    localStorage.setItem(
+      USER_KEY,
+      JSON.stringify({
+        id: 'admin-1',
+        email: 'admin@example.com',
+        name: 'Admin',
+        roles: [{ role: 'admin' }],
+      })
+    );
     mockClassroomsListQuery.mockResolvedValue([
       {
         id: 'classroom-1',
@@ -523,6 +543,51 @@ describe('Classrooms', () => {
     expect(
       await screen.findByText('Unable to update the default group. Try again.')
     ).toBeInTheDocument();
+  });
+
+  it('surfaces a VirtualBox summary shortcut on Settings when machines have VirtualBox', async () => {
+    mockClassroomsListQuery.mockResolvedValue([
+      {
+        id: 'classroom-1',
+        name: 'Aula VM',
+        displayName: 'Aula VM',
+        defaultGroupId: 'group-default',
+        activeGroupId: null,
+        currentGroupId: 'group-default',
+        status: 'operational',
+        machineCount: 5,
+        onlineMachineCount: 5,
+      },
+    ]);
+    mockGetVmInternetQuery.mockResolvedValue({
+      classroomId: 'classroom-1',
+      blockedByDefault: true,
+      allowedUntil: null,
+      effective: 'blocked',
+      classActive: true,
+      classEndAvailable: true,
+      machines: {
+        total: 5,
+        blocked: 5,
+        allowed: 0,
+        withoutVirtualBox: 1,
+        pending: [],
+        failed: [],
+        unconfirmed: 0,
+      },
+    });
+
+    renderClassrooms();
+
+    const manageButton = await screen.findByRole('button', { name: 'Manage VirtualBox' });
+    fireEvent.click(manageButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Applications/i })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+    });
   });
 
   it('keeps classroom search usable with extra spaces and uppercase input', async () => {

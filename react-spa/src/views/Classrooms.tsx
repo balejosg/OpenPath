@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import type { ClassroomVmInternetStatus } from '@openpath/shared';
+import { MonitorCog, Trash2 } from 'lucide-react';
 
 import { useClassroomGroupControls } from '../hooks/useClassroomGroupControls';
 import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
-import ClassroomVmInternetCard from '../components/classrooms/ClassroomVmInternetCard';
+import ClassroomVmInternetCard, {
+  getClassroomVmInternetStateLine,
+} from '../components/classrooms/ClassroomVmInternetCard';
 import ClassroomDetailPane, {
   type ClassroomDetailTabRequest,
 } from '../components/classrooms/ClassroomDetailPane';
@@ -18,7 +21,7 @@ import NewClassroomModal from '../components/classrooms/NewClassroomModal';
 import ScheduleFormModal from '../components/ScheduleFormModal';
 import OneOffScheduleFormModal from '../components/OneOffScheduleFormModal';
 import { ConfirmDialog, DangerConfirmDialog } from '../components/ui/ConfirmDialog';
-import { useT } from '../i18n/product-i18n';
+import { useOpenPathI18n } from '../i18n/product-i18n';
 
 interface ClassroomsProps {
   initialSelectedClassroomId?: string | null;
@@ -46,13 +49,17 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   renderEnrollmentPinPanel,
   canDeleteClassroom,
 }) => {
-  const t = useT();
+  const { locale, t } = useOpenPathI18n();
   const [requestedDetailTab, setRequestedDetailTab] = useState<ClassroomDetailTabRequest | null>(
     initialDetailTab
   );
   const [appsPending, setAppsPending] = useState<{ classroomId: string; count: number } | null>(
     null
   );
+  const [vmInternet, setVmInternet] = useState<{
+    classroomId: string;
+    status: ClassroomVmInternetStatus;
+  } | null>(null);
 
   useEffect(() => {
     if (initialDetailTab !== null) {
@@ -181,6 +188,33 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       ? renderEnrollmentPinPanel?.(selectedClassroom.id, 'modal')
       : undefined;
 
+  const currentVmStatus =
+    vmInternet && vmInternet.classroomId === selectedClassroom?.id ? vmInternet.status : null;
+  const vmWithVirtualBoxCount = currentVmStatus
+    ? currentVmStatus.machines.total - currentVmStatus.machines.withoutVirtualBox
+    : 0;
+  const vmInternetSummary =
+    currentVmStatus && vmWithVirtualBoxCount > 0 ? (
+      <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <MonitorCog size={14} className="text-slate-400" />
+            {t('classroomVmInternet.title')}
+          </p>
+          <p className="mt-1 text-sm font-medium text-slate-800">
+            {getClassroomVmInternetStateLine(currentVmStatus, locale, t)}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setRequestedDetailTab({ tab: 'apps' })}
+          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+        >
+          {t('classrooms.detail.vmSummary.manage')}
+        </button>
+      </div>
+    ) : undefined;
+
   return (
     <div className="flex flex-col gap-6 lg:h-full lg:min-h-0 lg:flex-row lg:overflow-hidden">
       <ClassroomListPane
@@ -204,10 +238,19 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         <ClassroomDetailPane
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
+          vmInternetSummary={vmInternetSummary}
           classroomAppsCard={
             selectedClassroom ? (
               <div className="space-y-4">
-                <ClassroomVmInternetCard classroomId={selectedClassroom.id} admin={admin} />
+                <ClassroomVmInternetCard
+                  classroomId={selectedClassroom.id}
+                  admin={admin}
+                  onStatusChange={(status) => {
+                    if (status) {
+                      setVmInternet({ classroomId: selectedClassroom.id, status });
+                    }
+                  }}
+                />
                 <ClassroomAppsCard
                   classroomId={selectedClassroom.id}
                   onPendingCountChange={(count) =>

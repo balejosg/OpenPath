@@ -123,7 +123,13 @@ export function useClassroomExemptions({
   );
 
   const handleCreateOperationalExemption = useCallback(
-    async (machineId: string, durationHours: number, reason: string, groupId: string | null) => {
+    async (
+      machineId: string,
+      durationHours: number,
+      reason: string,
+      groupId: string | null,
+      durationMinutes?: number
+    ) => {
       if (!selectedClassroom) {
         return;
       }
@@ -134,7 +140,7 @@ export function useClassroomExemptions({
         await trpc.classrooms.createOperationalExemption.mutate({
           machineId,
           classroomId: selectedClassroom.id,
-          durationHours,
+          ...(durationMinutes !== undefined ? { durationMinutes } : { durationHours }),
           reason,
           groupId,
         });

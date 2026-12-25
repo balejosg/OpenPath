@@ -14,6 +14,7 @@ import {
   getCurrentSchedule,
   getCurrentScheduleForUser,
   getSchedulesByTeacher,
+  getMySchedules,
 } from './schedule-query.service.js';
 export type {
   ClassroomScheduleResult,
@@ -26,6 +27,7 @@ export type {
 export const ScheduleService = {
   getSchedulesByClassroom,
   getSchedulesByTeacher,
+  getMySchedules,
   createSchedule,
   createOneOffSchedule,
   updateSchedule,

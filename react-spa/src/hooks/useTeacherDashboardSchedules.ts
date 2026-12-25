@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 
 import type { ClassroomListModel } from '../lib/classrooms';
 import { useT } from '../i18n/product-i18n';
@@ -17,28 +17,33 @@ export function useTeacherDashboardSchedules(
   classrooms: readonly ClassroomListModel[]
 ): TeacherDashboardSchedulesResult {
   const t = useT();
-  const scheduleQueries = useQueries({
-    queries: classrooms.map((classroom) => ({
-      queryKey: ['teacher-dashboard', 'classroom-schedules', classroom.id],
-      queryFn: () => trpc.schedules.getByClassroom.query({ classroomId: classroom.id }),
-      staleTime: 30_000,
-    })),
+  const hasClassrooms = classrooms.length > 0;
+  const visibleClassroomIds = new Set(classrooms.map((classroom) => classroom.id));
+
+  const query = useQuery({
+    queryKey: ['teacher-dashboard', 'my-schedules'],
+    queryFn: () => trpc.schedules.listMine.query(),
+    enabled: hasClassrooms,
+    staleTime: 30_000,
   });
 
-  const weeklySchedules = scheduleQueries.flatMap((query) =>
-    (query.data?.schedules ?? []).filter((schedule) => schedule.isMine)
-  );
-  const oneOffSchedules = scheduleQueries.flatMap((query) =>
-    (query.data?.oneOffSchedules ?? []).filter((schedule) => schedule.isMine)
-  );
+  const weeklySchedules = hasClassrooms
+    ? (query.data?.schedules ?? []).filter(
+        (schedule) => schedule.isMine && visibleClassroomIds.has(schedule.classroomId)
+      )
+    : [];
+  const oneOffSchedules = hasClassrooms
+    ? (query.data?.oneOffSchedules ?? []).filter(
+        (schedule) => schedule.isMine && visibleClassroomIds.has(schedule.classroomId)
+      )
+    : [];
 
-  const loading = scheduleQueries.some((query) => query.isPending);
-  const error = scheduleQueries.some((query) => query.error)
-    ? t('teacherDashboard.error.loadSchedules')
-    : null;
+  const loading = hasClassrooms && query.isPending;
+  const error = hasClassrooms && query.error ? t('teacherDashboard.error.loadSchedules') : null;
 
   async function refetchSchedules(): Promise<void> {
-    await Promise.all(scheduleQueries.map((query) => query.refetch()));
+    if (!hasClassrooms) return;
+    await query.refetch();
   }
 
   return {

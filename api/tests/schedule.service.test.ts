@@ -27,10 +27,11 @@ function makeUser(overrides: Partial<JWTPayload> = {}): JWTPayload {
 }
 
 void describe('schedule.service facade', () => {
-  void it('exposes the exact 9 keys on ScheduleService and default export with strict identity', () => {
+  void it('exposes the exact 10 keys on ScheduleService and default export with strict identity', () => {
     const expectedMap: Record<string, unknown> = {
       getSchedulesByClassroom: scheduleQuery.getSchedulesByClassroom,
       getSchedulesByTeacher: scheduleQuery.getSchedulesByTeacher,
+      getMySchedules: scheduleQuery.getMySchedules,
       createSchedule: scheduleCommand.createSchedule,
       createOneOffSchedule: scheduleCommand.createOneOffSchedule,
       updateSchedule: scheduleCommand.updateSchedule,
@@ -41,7 +42,7 @@ void describe('schedule.service facade', () => {
     };
 
     const expectedKeys = Object.keys(expectedMap).sort();
-    assert.equal(expectedKeys.length, 9);
+    assert.equal(expectedKeys.length, 10);
     assert.equal(scheduleServiceDefault, ScheduleService);
     assert.deepEqual(Object.keys(ScheduleService).sort(), expectedKeys);
 

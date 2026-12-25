@@ -53,15 +53,21 @@ function parseDateTimeLocalValue(value: string): Date | null {
 interface OneOffScheduleFormModalProps {
   /** null = create mode; populated = edit mode */
   schedule: OneOffScheduleWithPermissions | null;
+  /** Optional classroom selector shown in create mode when booking outside a classroom view */
+  classrooms?: readonly { id: string; name: string }[];
+  /** Pre-selected classroom when `classrooms` is provided */
+  defaultClassroomId?: string;
   groups: GroupLike[];
   saving: boolean;
   error: string;
-  onSave: (data: { startAt: string; endAt: string; groupId: string }) => void;
+  onSave: (data: { classroomId?: string; startAt: string; endAt: string; groupId: string }) => void;
   onClose: () => void;
 }
 
 const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
   schedule,
+  classrooms,
+  defaultClassroomId,
   groups,
   saving,
   error,
@@ -70,6 +76,7 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
 }) => {
   const t = useT();
   const isEdit = schedule !== null;
+  const showClassroomSelector = !isEdit && classrooms !== undefined && classrooms.length > 0;
 
   const defaults = useMemo(() => {
     if (schedule) {
@@ -86,6 +93,9 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
     return { start, end };
   }, [schedule]);
 
+  const [classroomId, setClassroomId] = useState<string>(
+    defaultClassroomId ?? classrooms?.[0]?.id ?? ''
+  );
   const [startAt, setStartAt] = useState<string>(toDateTimeLocalValue(defaults.start));
   const [endAt, setEndAt] = useState<string>(toDateTimeLocalValue(defaults.end));
   const [groupId, setGroupId] = useState<string>(
@@ -106,6 +116,11 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
 
   const handleSubmit = () => {
     setLocalError('');
+
+    if (showClassroomSelector && !classroomId) {
+      setLocalError(t('scheduleForm.errorSelectClassroom'));
+      return;
+    }
 
     if (!groupId) {
       setLocalError(t('oneOffScheduleForm.errorSelectGroup'));
@@ -128,7 +143,11 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
       return;
     }
 
-    onSave({ startAt: start.toISOString(), endAt: end.toISOString(), groupId });
+    onSave(
+      showClassroomSelector
+        ? { classroomId, startAt: start.toISOString(), endAt: end.toISOString(), groupId }
+        : { startAt: start.toISOString(), endAt: end.toISOString(), groupId }
+    );
   };
 
   const handleClose = () => {
@@ -144,6 +163,31 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
       className="max-w-md"
     >
       <div className="space-y-4">
+        {showClassroomSelector ? (
+          <div>
+            <label
+              htmlFor="oneoff-classroom"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              {t('scheduleForm.labelClassroom')}
+            </label>
+            <select
+              id="oneoff-classroom"
+              value={classroomId}
+              disabled={saving}
+              onChange={(e) => setClassroomId(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500"
+            >
+              <option value="">{t('scheduleForm.selectClassroom')}</option>
+              {classrooms.map((classroom) => (
+                <option key={classroom.id} value={classroom.id}>
+                  {classroom.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="oneoff-start" className="block text-sm font-medium text-slate-700 mb-1">

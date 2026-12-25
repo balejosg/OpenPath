@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { TeacherScheduleEntry, TeacherScheduleFocus } from '../teacher-schedule-model';
 import { TeacherTodayFocusPanel } from '../TeacherTodayFocusPanel';
+import type { ClassroomListModel } from '../../../lib/classrooms';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../../types';
 
 function makeSchedule(overrides: Partial<ScheduleWithPermissions> = {}): ScheduleWithPermissions {
@@ -74,8 +75,33 @@ function makeEntry(overrides: Partial<TeacherScheduleEntry> = {}): TeacherSchedu
   };
 }
 
+function makeClassroom(overrides: Partial<ClassroomListModel> = {}): ClassroomListModel {
+  return {
+    id: 'classroom-1',
+    name: 'lab-a',
+    displayName: 'Lab A',
+    defaultGroupId: 'group-default',
+    defaultGroupDisplayName: 'Default',
+    activeGroupId: null,
+    activeGroupUnrestricted: false,
+    currentGroupId: 'group-1',
+    currentGroupDisplayName: 'Group One',
+    currentGroupSource: 'schedule',
+    machineCount: 10,
+    onlineMachineCount: 8,
+    status: 'operational',
+    machines: [],
+    ...overrides,
+  };
+}
+
 function buildProps(
-  overrides: Partial<{ focus: TeacherScheduleFocus; loading: boolean; error: string | null }> = {}
+  overrides: Partial<{
+    focus: TeacherScheduleFocus;
+    focusClassroom: ClassroomListModel | null;
+    loading: boolean;
+    error: string | null;
+  }> = {}
 ) {
   const currentEntry = makeEntry({
     id: 'entry-current',
@@ -116,6 +142,7 @@ function buildProps(
     onOpenRules: vi.fn(),
     onTakeControl: vi.fn(),
     onReleaseClassroom: vi.fn(),
+    onFreeBrowsing: vi.fn(),
     onSelectEntry: vi.fn(),
     ...overrides,
   };
@@ -144,14 +171,64 @@ describe('TeacherTodayFocusPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go to classroom' }));
     fireEvent.click(screen.getByRole('button', { name: 'View rules' }));
     fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
-    fireEvent.click(screen.getByRole('button', { name: 'End class' }));
     fireEvent.click(screen.getByRole('button', { name: 'View details' }));
 
     expect(props.onOpenClassroom).toHaveBeenCalledWith(props.focus.currentEntry);
     expect(props.onOpenRules).toHaveBeenCalledWith(props.focus.currentEntry);
     expect(props.onTakeControl).toHaveBeenCalledWith(props.focus.currentEntry);
-    expect(props.onReleaseClassroom).toHaveBeenCalledWith(props.focus.currentEntry);
     expect(props.onSelectEntry).toHaveBeenCalledWith(props.focus.currentEntry);
+    expect(screen.queryByRole('button', { name: 'End class' })).not.toBeInTheDocument();
+  });
+
+  it('shows active schedule status with temporary free browsing and hides redundant Take control', () => {
+    const props = buildProps({
+      focusClassroom: makeClassroom({
+        currentGroupSource: 'schedule',
+        currentGroupId: 'group-1',
+      }),
+    });
+
+    render(<TeacherTodayFocusPanel {...props} />);
+
+    expect(screen.getByText('Active in classroom (schedule)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'End class' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Temporary free browsing' }));
+    expect(props.onFreeBrowsing).toHaveBeenCalledWith(props.focus.currentEntry);
+  });
+
+  it('shows active manual status with End class action when teacher took manual control', () => {
+    const props = buildProps({
+      focusClassroom: makeClassroom({
+        currentGroupSource: 'manual',
+        activeGroupId: 'group-1',
+        currentGroupId: 'group-1',
+      }),
+    });
+
+    render(<TeacherTodayFocusPanel {...props} />);
+
+    expect(screen.getByText('Active in classroom (manual)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'End class' }));
+    expect(props.onReleaseClassroom).toHaveBeenCalledWith(props.focus.currentEntry);
+  });
+
+  it('warns and highlights Apply my group when another manual override is active', () => {
+    const props = buildProps({
+      focusClassroom: makeClassroom({
+        currentGroupSource: 'manual',
+        activeGroupId: 'group-other',
+        currentGroupId: 'group-other',
+        currentGroupDisplayName: 'Other Group',
+      }),
+    });
+
+    render(<TeacherTodayFocusPanel {...props} />);
+
+    expect(screen.getByText('Manual override active: Other Group')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply my group' }));
+    expect(props.onTakeControl).toHaveBeenCalledWith(props.focus.currentEntry);
   });
 
   it('renders the next class headline when there is no current class', () => {

@@ -318,4 +318,43 @@ describe('ScheduleFormModal Component', () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByText('Select a group')).toBeInTheDocument();
   });
+
+  it('shows a classroom selector in create mode when classrooms are provided', () => {
+    const onSave = vi.fn();
+    render(
+      <ScheduleFormModal
+        schedule={null}
+        classrooms={[
+          { id: 'c1', name: 'Lab A' },
+          { id: 'c2', name: 'Lab B' },
+        ]}
+        defaultClassroomId="c1"
+        defaultDay={2}
+        defaultStartTime="09:00"
+        groups={groups}
+        saving={false}
+        error=""
+        onSave={onSave}
+        onClose={vi.fn()}
+      />
+    );
+
+    const classroomSelect = screen.getByLabelText('Classroom');
+    expect(classroomSelect).toHaveValue('c1');
+
+    fireEvent.change(classroomSelect, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
+    expect(screen.getByText('Select a classroom')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(classroomSelect, { target: { value: 'c2' } });
+    fireEvent.click(screen.getByRole('button', { name: /create schedule/i }));
+    expect(onSave).toHaveBeenCalledWith({
+      classroomId: 'c2',
+      dayOfWeek: 2,
+      startTime: '09:00',
+      endTime: '10:00',
+      groupId: 'g1',
+    });
+  });
 });

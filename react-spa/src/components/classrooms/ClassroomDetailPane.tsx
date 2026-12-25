@@ -22,6 +22,7 @@ interface CalendarGroupDisplay {
 interface ClassroomDetailPaneProps {
   admin: boolean;
   canDeleteClassroom?: boolean;
+  vmInternetSummary?: React.ReactNode;
   classroomAppsCard?: React.ReactNode;
   /** Pending application requests of the selected classroom, shown on the Applications tab. */
   classroomAppsPendingCount?: number;
@@ -62,7 +63,8 @@ interface ClassroomDetailPaneProps {
     machineId: string,
     durationHours: number,
     reason: string,
-    groupId: string | null
+    groupId: string | null,
+    durationMinutes?: number
   ) => void | Promise<void>;
   onDeleteExemption: (machineId: string) => void | Promise<void>;
   onRequestDecommission: (machineId: string) => void | Promise<void>;
@@ -86,6 +88,7 @@ export interface ClassroomDetailTabRequest {
 export default function ClassroomDetailPane({
   admin,
   canDeleteClassroom,
+  vmInternetSummary,
   classroomAppsCard,
   classroomAppsPendingCount,
   requestedTab = null,
@@ -223,6 +226,7 @@ export default function ClassroomDetailPane({
             classroom={selectedClassroom}
             classroomSource={selectedClassroomSource}
             groupById={groupById}
+            vmInternetSummary={vmInternetSummary}
             onOpenDeleteDialog={onOpenDeleteDialog}
             onRequestActiveGroupChange={onRequestActiveGroupChange}
             onDefaultGroupChange={onDefaultGroupChange}
