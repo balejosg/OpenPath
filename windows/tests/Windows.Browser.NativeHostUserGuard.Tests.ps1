@@ -56,6 +56,67 @@ Describe 'Windows HKU native host user guard' {
         Get-OpenPathFirefoxNativeHostUserGuardTamperActive -OpenPathRoot $script:TempRoot | Should -BeTrue
     }
 
+    It 'denies students every right that could reopen the pinned key, ownership included' {
+        $rights = Get-OpenPathNativeHostUserDenyRights
+        foreach ($name in 'WriteKey', 'Delete', 'ChangePermissions', 'TakeOwnership') {
+            $right = [System.Security.AccessControl.RegistryRights]$name
+            ($rights -band $right) | Should -Be $right -Because $name
+        }
+        # Firefox must still be able to read the manifest path.
+        ($rights -band [System.Security.AccessControl.RegistryRights]::QueryValues) | Should -Be 0
+    }
+
+    It 'falls back to ADSI when Get-LocalGroupMember cannot list the administrators' {
+        Mock Get-OpenPathLocalAdminSidsFromCmdlet { throw 'Failed to compare two elements in the array.' }
+        Mock Get-OpenPathLocalAdminSidsFromAdsi { @('S-1-5-21-1-2-3-500', 'S-1-5-21-1-2-3-1001') }
+        Get-OpenPathLocalAdminUserSids | Should -Be @('S-1-5-21-1-2-3-500', 'S-1-5-21-1-2-3-1001')
+    }
+
+    It 'throws instead of reporting no administrators when neither reader works' {
+        Mock Get-OpenPathLocalAdminSidsFromCmdlet { throw 'cmdlet failed' }
+        Mock Get-OpenPathLocalAdminSidsFromAdsi { throw 'adsi failed' }
+        { Get-OpenPathLocalAdminUserSids } | Should -Throw '*administrators*'
+    }
+
+    It 'treats an empty administrators list as unreadable' {
+        Mock Get-OpenPathLocalAdminSidsFromCmdlet { }
+        Mock Get-OpenPathLocalAdminSidsFromAdsi { }
+        { Get-OpenPathLocalAdminUserSids } | Should -Throw '*administrators*'
+    }
+
+    It 'repairs existing keys but pins no new hive while the administrators are unknown' {
+        $script:PinnedSids = @()
+        Mock Get-OpenPathLoadedUserHiveSids { @('S-1-5-21-1-2-3-1000', 'S-1-5-21-1-2-3-1001') }
+        Mock Get-OpenPathLocalAdminUserSids { throw 'administrators unreadable' }
+        Mock Get-OpenPathRestrictedGroupSidValue { '' }
+        Mock Test-OpenPathNativeHostUserRegistryKey {
+            param($RegistryPath)
+            $RegistryPath -like '*-1000\Software\Mozilla*'
+        }
+        Mock Get-OpenPathNativeHostUserRegistryValue { 'C:\Users\student\evil.json' }
+        Mock Set-OpenPathNativeHostUserPinnedRegistryKey { param($Sid) $script:PinnedSids += $Sid }
+
+        $res = Sync-OpenPathFirefoxNativeHostUserGuard -ManifestPath $script:ManifestPath -OpenPathRoot $script:TempRoot -PassThru
+
+        $script:PinnedSids | Should -Be @('S-1-5-21-1-2-3-1000')
+        $res.ScannedSids | Should -Be @('S-1-5-21-1-2-3-1000')
+        $res.TamperDetected | Should -BeTrue
+        $res.Errors.Count | Should -Be 1
+    }
+
+    It 'still cleans up on uninstall while the administrators are unknown' {
+        $script:Removed = @()
+        Mock Get-OpenPathLoadedUserHiveSids { @('S-1-5-21-1-2-3-1000') }
+        Mock Get-OpenPathLocalAdminUserSids { throw 'administrators unreadable' }
+        Mock Test-OpenPathNativeHostUserRegistryKey { $true }
+        Mock Get-OpenPathNativeHostUserRegistryOwnerSid { 'S-1-5-18' }
+        Mock Get-OpenPathNativeHostUserRegistryValue { $script:ManifestPath }
+        Mock Remove-OpenPathNativeHostUserRegistryKey { param($RegistryPath) $script:Removed += $RegistryPath; $true }
+
+        Remove-OpenPathFirefoxNativeHostUserGuard -ManifestPath $script:ManifestPath -OpenPathRoot $script:TempRoot | Should -BeTrue
+        $script:Removed.Count | Should -Be 1
+    }
+
     It 'removes only OpenPath-owned pinned keys on uninstall and clears tamper state' {
         $studentSid = 'S-1-5-21-1-2-3-1000'
         $script:Removed = @()

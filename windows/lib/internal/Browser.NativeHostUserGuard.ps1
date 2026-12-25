@@ -1,7 +1,7 @@
 # OpenPath Windows per-user HKU native-messaging-host guard.
 # Verified in the 2026-12-25 Windows spike (VM 112): a SYSTEM-owned key at
 # HKU\<SID>\Software\Mozilla\NativeMessagingHosts\whitelist_native_host with an
-# explicit Deny (Delete, WriteKey, ChangePermissions) ACE blocks reg add, reg delete,
+# explicit Deny (Delete, WriteKey, ChangePermissions, TakeOwnership) ACE blocks reg add, reg delete,
 # CreateSubKey, and RegRenameKey/NtRenameKey on both NativeMessagingHosts and Mozilla,
 # while SYSTEM can still enumerate and manage loaded HKEY_USERS hives live.
 
@@ -29,22 +29,56 @@ function Get-OpenPathLoadedUserHiveSids {
     }
 }
 
+function Get-OpenPathLocalAdminSidsFromCmdlet {
+    # Windows PowerShell throws here when the group holds a SID it cannot resolve.
+    $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction Stop
+    return @(
+        Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop |
+            Where-Object { $_.SID } |
+            ForEach-Object { [string]$_.SID.Value }
+    )
+}
+
+function Get-OpenPathLocalAdminSidsFromAdsi {
+    # Lists the same members through ADSI, which tolerates unresolvable SIDs. The group
+    # name is localized, so it is always resolved from the well-known SID.
+    $groupSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $groupName = $groupSid.Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
+    $group = [ADSI]"WinNT://$env:COMPUTERNAME/$groupName,group"
+    return @(
+        foreach ($member in @($group.Invoke('Members'))) {
+            $sidBytes = $member.GetType().InvokeMember(
+                'objectSid', [System.Reflection.BindingFlags]::GetProperty, $null, $member, $null)
+            [System.Security.Principal.SecurityIdentifier]::new([byte[]]$sidBytes, 0).Value
+        }
+    )
+}
+
 function Get-OpenPathLocalAdminUserSids {
     # Returns SIDs of local Administrators (S-1-5-32-544) members (mockable for tests).
-    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
-        return @()
+    # Throws when they cannot be read: an empty list would make every administrator look
+    # like a student. The group is never really empty, so empty counts as unreadable.
+    $failures = @()
+    foreach ($reader in 'Get-OpenPathLocalAdminSidsFromCmdlet', 'Get-OpenPathLocalAdminSidsFromAdsi') {
+        try {
+            $sids = @(& $reader | Where-Object { $_ })
+            if ($sids.Count -gt 0) { return $sids }
+            $failures += "${reader}: empty"
+        }
+        catch {
+            $failures += "${reader}: $($_.Exception.Message)"
+        }
     }
-    try {
-        $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction Stop
-        return @(
-            Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop |
-                Where-Object { $_.SID } |
-                ForEach-Object { [string]$_.SID.Value }
-        )
-    }
-    catch {
-        return @()
-    }
+    throw "Could not read the local administrators ($($failures -join '; '))"
+}
+
+function Get-OpenPathNativeHostUserDenyRights {
+    # TakeOwnership is required: the hive grants the user FullControl by inheritance, and an
+    # owner can always rewrite the permissions of the key.
+    return [System.Security.AccessControl.RegistryRights]::WriteKey -bor
+        [System.Security.AccessControl.RegistryRights]::Delete -bor
+        [System.Security.AccessControl.RegistryRights]::ChangePermissions -bor
+        [System.Security.AccessControl.RegistryRights]::TakeOwnership
 }
 
 function Get-OpenPathRestrictedGroupSidValue {
@@ -168,9 +202,7 @@ function Set-OpenPathNativeHostUserPinnedRegistryKey {
                 [System.Security.AccessControl.AccessControlType]::Allow
             ))
 
-        $denyRights = [System.Security.AccessControl.RegistryRights]::WriteKey -bor
-            [System.Security.AccessControl.RegistryRights]::Delete -bor
-            [System.Security.AccessControl.RegistryRights]::ChangePermissions
+        $denyRights = Get-OpenPathNativeHostUserDenyRights
         $denySids = @($Sid)
         if ($RestrictedGroupSid -and $RestrictedGroupSid -ne $Sid) {
             $denySids += $RestrictedGroupSid
@@ -250,17 +282,38 @@ function Sync-OpenPathFirefoxNativeHostUserGuard {
         Errors         = @()
     }
 
-    $adminSids = @(Get-OpenPathLocalAdminUserSids)
-    $restrictedGroupSid = Get-OpenPathRestrictedGroupSidValue
+    $errorsList = New-Object System.Collections.Generic.List[string]
+    $adminSids = @()
+    $adminsKnown = $true
+    # Non-Windows hosts have neither user hives nor local groups to read.
     $loadedSids = @(Get-OpenPathLoadedUserHiveSids)
+    if ($loadedSids.Count -gt 0) {
+        try {
+            $adminSids = @(Get-OpenPathLocalAdminUserSids)
+        }
+        catch {
+            $adminsKnown = $false
+            $errorsList.Add([string]$_.Exception.Message)
+            if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+                Write-OpenPathLog "Native host HKU guard: $($_.Exception.Message); only existing keys are repaired" -Level WARN
+            }
+        }
+    }
+    $restrictedGroupSid = Get-OpenPathRestrictedGroupSidValue
     $targetSids = @($loadedSids | Where-Object { $_ -and ($adminSids -notcontains $_) })
+    if (-not $adminsKnown) {
+        # Without the administrators list, only a hive that already holds the key is touched.
+        $targetSids = @($targetSids | Where-Object {
+                (Test-OpenPathNativeHostUserRegistryKey -RegistryPath "Registry::HKEY_USERS\$_\Software\Mozilla\NativeMessagingHosts\whitelist_native_host") -or
+                (Test-OpenPathNativeHostUserRegistryKey -RegistryPath "Registry::HKEY_USERS\$_\Software\WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host")
+            })
+    }
     $result.ScannedSids = $targetSids
 
     $scannedList = New-Object System.Collections.Generic.List[string]
     $pinnedList = New-Object System.Collections.Generic.List[string]
     $tamperedList = New-Object System.Collections.Generic.List[string]
     $wowRemovedList = New-Object System.Collections.Generic.List[string]
-    $errorsList = New-Object System.Collections.Generic.List[string]
 
     foreach ($sid in $targetSids) {
         $scannedList.Add($sid)
@@ -365,7 +418,8 @@ function Remove-OpenPathFirefoxNativeHostUserGuard {
         [string]$OpenPathRoot = ''
     )
 
-    $adminSids = @(Get-OpenPathLocalAdminUserSids)
+    # Only keys that OpenPath owns are removed below, so an unreadable list is safe here.
+    $adminSids = @(try { Get-OpenPathLocalAdminUserSids } catch { })
     $loadedSids = @(Get-OpenPathLoadedUserHiveSids | Where-Object { $_ -and ($adminSids -notcontains $_) })
     foreach ($sid in $loadedSids) {
         $regularPath = "Registry::HKEY_USERS\$sid\Software\Mozilla\NativeMessagingHosts\whitelist_native_host"
