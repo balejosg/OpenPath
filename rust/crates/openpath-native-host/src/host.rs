@@ -727,7 +727,14 @@ impl Host {
         };
         let value = object.get(key).and_then(Value::as_str).unwrap_or("");
         if self.is_windows_policy_layout() {
+            // The projection expires by itself: a program that holds the file
+            // open stops the agent from deleting it.
             value.eq_ignore_ascii_case("open")
+                && object
+                    .get("expiresAt")
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso8601_utc)
+                    .is_some_and(|expires_at| current_unix_seconds() < expires_at)
         } else {
             value == "FAIL_OPEN"
         }
@@ -3705,6 +3712,35 @@ mod tests {
             std::process::id(),
             nanos
         ))
+    }
+
+    #[test]
+    fn windows_dns_failure_mode_needs_an_unexpired_projection() {
+        let root = unique_test_root("failure-mode");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("native-state.json"), "{}").unwrap();
+        let host = test_host(&root);
+        let path = root.join("dns-failure-mode-public.json");
+        let future = "2099-01-01T00:00:00.0000000Z";
+
+        fs::write(
+            &path,
+            format!(r#"{{"mode":"open","expiresAt":"{future}"}}"#),
+        )
+        .unwrap();
+        assert!(host.dns_failure_mode_open());
+        for closed in [
+            r#"{"mode":"open","expiresAt":"2001-01-01T00:00:00.0000000Z"}"#.to_string(),
+            r#"{"mode":"open"}"#.to_string(),
+            r#"{"mode":"open","expiresAt":"soon"}"#.to_string(),
+            r#"{"mode":"open","expiresAt":"2099-01-01T00:00:00"}"#.to_string(),
+            r#"{"mode":"open","expiresAt":null}"#.to_string(),
+            format!(r#"{{"mode":"protected","expiresAt":"{future}"}}"#),
+        ] {
+            fs::write(&path, &closed).unwrap();
+            assert!(!host.dns_failure_mode_open(), "{closed}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

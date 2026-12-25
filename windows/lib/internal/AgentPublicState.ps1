@@ -96,12 +96,35 @@ function Clear-OpenPathCaptivePortalPublicState {
 function Set-OpenPathDnsFailureModePublicState {
     <#
     .SYNOPSIS
-    Publishes that DNS filtering failed open.
+    Publishes that DNS filtering failed open, with an expiry.
+    .DESCRIPTION
+    A program that holds the file open stops the agent from deleting it, so the projection
+    stops counting by itself. -KeepCurrent leaves the published expiry alone while at least
+    half of the lifetime is left.
     #>
     [CmdletBinding()]
-    param([string]$OpenPathRoot = '')
+    param(
+        [string]$OpenPathRoot = '',
+        [switch]$KeepCurrent
+    )
 
-    Write-OpenPathPublicStateFile -Name DnsFailureModePublicState -Content '{"mode":"open"}' -OpenPathRoot $OpenPathRoot
+    $lifetime = [TimeSpan]::FromMinutes(10)
+    $now = (Get-Date).ToUniversalTime()
+    $expiresAt = $now + $lifetime
+
+    if ($KeepCurrent) {
+        $path = Get-OpenPathCapabilityStoragePath -Name DnsFailureModePublicState -OpenPathRoot $OpenPathRoot
+        $published = Read-OpenPathCaptivePortalStateJson -Path $path
+        if ($published -and $published.PSObject.Properties['expiresAt']) {
+            $current = ConvertTo-OpenPathUtcTimestamp -Value $published.expiresAt
+            if ($null -ne $current -and ($current - $now).Ticks -ge ($lifetime.Ticks / 2) -and ($current - $now) -le $lifetime) {
+                $expiresAt = $current
+            }
+        }
+    }
+
+    $content = [ordered]@{ mode = 'open'; expiresAt = $expiresAt.ToString('o') } | ConvertTo-Json -Compress
+    Write-OpenPathPublicStateFile -Name DnsFailureModePublicState -Content $content -OpenPathRoot $OpenPathRoot
 }
 
 function Clear-OpenPathDnsFailureModePublicState {
@@ -118,7 +141,8 @@ function Clear-OpenPathDnsFailureModePublicState {
 function Sync-OpenPathPublicStateProjections {
     <#
     .SYNOPSIS
-    Reconciles both projections with their restricted originals: recreates a missing or different one and deletes a stale one.
+    Reconciles both projections with their restricted originals: recreates a missing or different one, renews the
+    DNS failure mode one before it expires and deletes a stale one.
     #>
     [CmdletBinding()]
     param([string]$OpenPathRoot = '')
@@ -140,7 +164,7 @@ function Sync-OpenPathPublicStateProjections {
 
     $failureMode = Read-OpenPathCaptivePortalStateJson -Path (Join-OpenPathCapabilityStoragePath -Parent $dataRoot -Child 'dns-failure-mode.json')
     if ($failureMode -and $failureMode.PSObject.Properties['mode'] -and ([string]$failureMode.mode) -eq 'open') {
-        Set-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot
+        Set-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot -KeepCurrent
     }
     else {
         Clear-OpenPathDnsFailureModePublicState -OpenPathRoot $OpenPathRoot

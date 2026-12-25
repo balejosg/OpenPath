@@ -365,7 +365,7 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $ask = @{ action = 'get-navigation-policy'; domains = $domains }
             $names = @(
                 'active', 'portal-projection', 'portal-projection-expired', 'failure-open',
-                'kill-switch', 'overlay-malformed', 'policy-inactive', 'policy-unreadable'
+                'failure-expired', 'failure-without-expiry', 'failure-bad-expiry', 'kill-switch', 'overlay-malformed', 'policy-inactive', 'policy-unreadable'
             )
             $cases = @($names | ForEach-Object { @{ name = $_; message = $ask } })
             $encoding = [System.Text.UTF8Encoding]::new($false)
@@ -390,7 +390,10 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
                 $hooks = @{}
                 $hooks['portal-projection'] = { & $write $portalPath '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
                 $hooks['portal-projection-expired'] = { & $write $portalPath '{"active":true,"expiresAt":"2001-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
-                $hooks['failure-open'] = { & $write $failurePath '{"mode":"open"}' }.GetNewClosure()
+                $hooks['failure-open'] = { & $write $failurePath '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
+                $hooks['failure-expired'] = { & $write $failurePath '{"mode":"open","expiresAt":"2001-01-01T00:00:00.0000000Z"}' }.GetNewClosure()
+                $hooks['failure-without-expiry'] = { & $write $failurePath '{"mode":"open"}' }.GetNewClosure()
+                $hooks['failure-bad-expiry'] = { & $write $failurePath '{"mode":"open","expiresAt":"not-a-date"}' }.GetNewClosure()
                 $hooks['kill-switch'] = {
                     Remove-Item -LiteralPath $failurePath -Force
                     $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -423,6 +426,9 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $embedded['portal-projection'] | Should -BeExactly ''
             $embedded['portal-projection-expired'] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid'
             $embedded['failure-open'] | Should -BeExactly ''
+            foreach ($name in @('failure-expired', 'failure-without-expiry', 'failure-bad-expiry')) {
+                $embedded[$name] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid' -Because $name
+            }
             $embedded['kill-switch'] | Should -BeExactly ''
             $embedded['overlay-malformed'] | Should -BeExactly 'exactdep.parity.invalid'
             $embedded['policy-inactive'] | Should -BeExactly ''

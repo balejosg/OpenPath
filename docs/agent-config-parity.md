@@ -87,10 +87,16 @@ Linux kill switch file and must leave it readable by students (mode 0644). Windo
 publishes these projections from `windows/lib/internal/AgentPublicState.ps1`,
 reconciled on every update cycle:
 
-| Projection                          | Content                                                                 | Mirrors                           | Env override                            |
-| ----------------------------------- | ----------------------------------------------------------------------- | --------------------------------- | --------------------------------------- |
-| `data\captive-portal-public.json`   | `{"active":true,"expiresAt":"<ISO UTC>"}` while a portal is in progress | `data\captive-portal-active.json` | `OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH`   |
-| `data\dns-failure-mode-public.json` | `{"mode":"open"}` while DNS filtering has failed open                   | `data\dns-failure-mode.json`      | `OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH` |
+| Projection                          | Content                                                                       | Mirrors                           | Env override                            |
+| ----------------------------------- | ----------------------------------------------------------------------------- | --------------------------------- | --------------------------------------- |
+| `data\captive-portal-public.json`   | `{"active":true,"expiresAt":"<ISO UTC>"}` while a portal is in progress       | `data\captive-portal-active.json` | `OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH`   |
+| `data\dns-failure-mode-public.json` | `{"mode":"open","expiresAt":"<ISO UTC>"}` while DNS filtering has failed open | `data\dns-failure-mode.json`      | `OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH` |
+
+The DNS failure mode projection lasts 10 minutes and the reconcile renews it when
+less than half is left. A program that holds the file open stops the agent from
+deleting it, so the guard comes back when `expiresAt` passes, at most 10 minutes
+later. The same hold stops a renewal while DNS filtering is still open, and the
+guard comes back then too. The portal projection expires with its marker.
 
 ---
 

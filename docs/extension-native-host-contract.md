@@ -303,18 +303,19 @@ is unaffected: its fields, decisions and reasons do not change.
 Local inputs, all read on every call. The host resolves no DNS, probes nothing,
 triggers no portal recovery and writes nothing:
 
-| Input            | Windows layout                                                   | Linux layout                                                      |
-| ---------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Learned domains  | overlay; `runtimeDependencyDomains` in the state only without it | overlay                                                           |
-| Declared portals | `captivePortalDomains` (state and config)                        | config plus `/etc/openpath/captive-portal-domains.conf`           |
-| Portal running   | `data\captive-portal-public.json` (`active`, `expiresAt`)        | `/var/lib/openpath/captive-portal-active.state` (`expires=`)      |
-| Failure mode     | `data\dns-failure-mode-public.json` (`mode: "open"`)             | `/var/lib/openpath/health-status` (`status: "FAIL_OPEN"`)         |
-| Kill switch      | `embeddedOnlyNavigationGuardDisabled` in `native-state.json`     | `disabled` in `/etc/openpath/embedded-only-navigation-guard.conf` |
+| Input            | Windows layout                                                    | Linux layout                                                      |
+| ---------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Learned domains  | overlay; `runtimeDependencyDomains` in the state only without it  | overlay                                                           |
+| Declared portals | `captivePortalDomains` (state and config)                         | config plus `/etc/openpath/captive-portal-domains.conf`           |
+| Portal running   | `data\captive-portal-public.json` (`active`, `expiresAt`)         | `/var/lib/openpath/captive-portal-active.state` (`expires=`)      |
+| Failure mode     | `data\dns-failure-mode-public.json` (`mode: "open"`, `expiresAt`) | `/var/lib/openpath/health-status` (`status: "FAIL_OPEN"`)         |
+| Kill switch      | `embeddedOnlyNavigationGuardDisabled` in `native-state.json`      | `disabled` in `/etc/openpath/embedded-only-navigation-guard.conf` |
 
 The overlay counts when it parses as a JSON object. On Linux,
 `captive-portal-domains.conf` holds one host per line (`#` starts a comment) and
 feeds only this action. A portal marker without a valid `expires=` line counts as
-in progress.
+in progress. On Windows the failure mode counts only while `expiresAt` is a
+timestamp with an offset and lies in the future.
 
 `policy_version` is the `get-policy-version` revision. On Linux it additionally
 changes while the kill switch is on or a portal is in progress (so it does for

@@ -2763,8 +2763,8 @@ function Invoke-OpenPathWatchdogChecks {
     $stage = Invoke-OpenPathWatchdogSmartAppControlStage -Config $Config
     Add-OpenPathWatchdogStageResult -StageResult $stage -Issues $issues -ReasonCodes $reasonCodes -RecoveryEligibleIssues $recoveryEligibleIssues -Facts $facts
 
-    # A sync racing the DNS valve can leave a projection behind and it carries no expiry: reconcile
-    # every cycle, last, so it never holds back the checks above.
+    # A sync racing the DNS valve can leave a projection behind, and the DNS failure mode one has to
+    # be renewed before it expires: reconcile every cycle, last, so it never holds back the checks above.
     try {
         Sync-OpenPathPublicStateProjections -OpenPathRoot $OpenPathRoot
     }

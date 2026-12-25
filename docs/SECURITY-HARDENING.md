@@ -113,7 +113,10 @@ Residual risk, still open:
   This affects every native-host rule, not only this one;
 - the rule is suspended during a captive portal, while DNS filtering has failed
   open, and by its kill switch. Declared captive-portal domains and IP addresses
-  are never covered.
+  are never covered;
+- on Windows, a program that holds the public state file of one of those two
+  states open keeps the rule suspended until the expiry written in it: up to 10
+  minutes for DNS fail-open, and the portal marker's expiry for a captive portal.
 
 An allowed-path rule does not grant its domain: with only the path rule, a
 learned domain stays blocked.

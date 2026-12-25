@@ -421,11 +421,15 @@ function Test-NativeHostNavigationGuardDisabled {
 function Test-NativeHostDnsFailureModeOpen {
     <#
     .SYNOPSIS
-    True while the agent publishes that DNS filtering failed open (data\dns-failure-mode-public.json).
+    True while the agent publishes an unexpired DNS fail-open (data\dns-failure-mode-public.json).
     #>
     $path = Get-OpenPathCapabilityStoragePath -Name DnsFailureModePublicState -OpenPathRoot $script:OpenPathRoot
     $state = Read-OpenPathCaptivePortalStateJson -Path $path
-    return [bool]($state -and $state.PSObject.Properties['mode'] -and ([string]$state.mode) -eq 'open')
+    if (-not $state -or -not $state.PSObject.Properties['mode'] -or ([string]$state.mode) -ne 'open') { return $false }
+    if (-not $state.PSObject.Properties['expiresAt']) { return $false }
+
+    $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value $state.expiresAt
+    return ($null -ne $expiresAt -and $expiresAt -gt (Get-Date).ToUniversalTime())
 }
 
 function Get-NativeHostCapabilities {

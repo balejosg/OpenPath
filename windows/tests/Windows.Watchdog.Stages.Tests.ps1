@@ -1056,6 +1056,11 @@ Describe "Watchdog cycle public state reconcile" {
         Mock Test-OpenPathCapabilityStorageAcl { $true }
         Mock Write-OpenPathLog { }
 
+        $script:openProjection = {
+            param([double]$SecondsLeft)
+            '{"mode":"open","expiresAt":"' + [DateTime]::UtcNow.AddSeconds($SecondsLeft).ToString('o') + '"}'
+        }
+
         $script:runCycle = {
             Invoke-OpenPathWatchdogChecks `
                 -Config $null `
@@ -1066,7 +1071,7 @@ Describe "Watchdog cycle public state reconcile" {
     }
 
     It "removes a projection that no longer has its original" {
-        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:modePublic, (& $script:openProjection 590))
         [IO.File]::WriteAllText($script:portalPublic, '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
 
         $null = & $script:runCycle
@@ -1078,7 +1083,7 @@ Describe "Watchdog cycle public state reconcile" {
     It "writes nothing when the projections are up to date" {
         [IO.File]::WriteAllText((Join-Path $script:cycleData 'dns-failure-mode.json'), '{"mode":"open"}')
         [IO.File]::WriteAllText((Join-Path $script:cycleData 'captive-portal-active.json'), '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
-        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:modePublic, (& $script:openProjection 330))
         [IO.File]::WriteAllText($script:portalPublic, '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}')
         $stamp = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
         foreach ($path in @($script:modePublic, $script:portalPublic)) { [IO.File]::SetLastWriteTimeUtc($path, $stamp) }
@@ -1093,7 +1098,7 @@ Describe "Watchdog cycle public state reconcile" {
 
     It "restores a missing student read ACE without rewriting the projection" {
         [IO.File]::WriteAllText((Join-Path $script:cycleData 'dns-failure-mode.json'), '{"mode":"open"}')
-        [IO.File]::WriteAllText($script:modePublic, '{"mode":"open"}')
+        [IO.File]::WriteAllText($script:modePublic, (& $script:openProjection 590))
         $stamp = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
         [IO.File]::SetLastWriteTimeUtc($script:modePublic, $stamp)
         Mock Test-OpenPathCapabilityStorageAcl { $false }
@@ -1102,6 +1107,29 @@ Describe "Watchdog cycle public state reconcile" {
 
         [IO.File]::GetLastWriteTimeUtc($script:modePublic) | Should -Be $stamp
         Should -Invoke Set-OpenPathCapabilityStorageAcl -Times 1 -Exactly -ParameterFilter { $Profile -eq 'StudentStateRead' }
+    }
+
+    It "renews the DNS failure projection when <Case>" -TestCases @(
+        @{ Case = 'it is missing'; Text = $null; SecondsLeft = $null }
+        @{ Case = 'less than half of its lifetime is left'; Text = $null; SecondsLeft = 270 }
+        @{ Case = 'it has expired'; Text = $null; SecondsLeft = -60 }
+        @{ Case = 'it lasts longer than a lifetime'; Text = $null; SecondsLeft = 3600 }
+        @{ Case = 'it has no expiry'; Text = '{"mode":"open"}'; SecondsLeft = $null }
+        @{ Case = 'its expiry is not a date'; Text = '{"mode":"open","expiresAt":"soon"}'; SecondsLeft = $null }
+        @{ Case = 'it is not JSON'; Text = '{"mode":'; SecondsLeft = $null }
+    ) {
+        param($Case, $Text, $SecondsLeft)
+        [IO.File]::WriteAllText((Join-Path $script:cycleData 'dns-failure-mode.json'), '{"mode":"open"}')
+        if ($Text) { [IO.File]::WriteAllText($script:modePublic, $Text) }
+        elseif ($null -ne $SecondsLeft) { [IO.File]::WriteAllText($script:modePublic, (& $script:openProjection $SecondsLeft)) }
+
+        $null = & $script:runCycle
+
+        $published = [IO.File]::ReadAllText($script:modePublic)
+        $published | Should -MatchExactly '^\{"mode":"open","expiresAt":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z"\}$'
+        $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value ($published | ConvertFrom-Json).expiresAt
+        ($expiresAt - [DateTime]::UtcNow).TotalSeconds | Should -BeGreaterThan 540
+        ($expiresAt - [DateTime]::UtcNow).TotalSeconds | Should -BeLessOrEqual 600
     }
 
     It "logs a reconcile failure and still returns the cycle result" {

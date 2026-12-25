@@ -336,7 +336,11 @@ Describe "DNS control-plane valve" {
 
             Enable-OpenPathDnsFailureOpenMode -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot | Out-Null
 
-            (Get-Content -LiteralPath $publicPath -Raw).Trim() | Should -BeExactly '{"mode":"open"}'
+            $published = Get-Content -LiteralPath $publicPath -Raw
+            $published | Should -MatchExactly '^\{"mode":"open","expiresAt":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z"\}$'
+            $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value ($published | ConvertFrom-Json).expiresAt
+            ($expiresAt - [DateTime]::UtcNow).TotalSeconds | Should -BeGreaterThan 540
+            ($expiresAt - [DateTime]::UtcNow).TotalSeconds | Should -BeLessOrEqual 600
             Should -Invoke Set-OpenPathCapabilityStorageAcl -ModuleName DNS -Times 1 -Exactly -ParameterFilter {
                 $Path -eq $publicPath -and $Profile -eq 'StudentStateRead'
             }
@@ -350,12 +354,31 @@ Describe "DNS control-plane valve" {
         It "Withdraws the public open mode when the failure mode state is removed" {
             Mock Set-OpenPathCapabilityStorageAcl { } -ModuleName DNS
             $publicPath = Join-Path $script:valveRoot 'data\dns-failure-mode-public.json'
-            '{"mode":"open"}' | Set-Content -LiteralPath $publicPath -Encoding UTF8
+            '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}' | Set-Content -LiteralPath $publicPath -Encoding UTF8
             '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:valveRoot 'data\dns-failure-mode.json') -Encoding UTF8
 
             (Disable-OpenPathControlPlaneValve -OpenPathRoot $script:valveRoot -HostsPath $script:hostsPath).Success | Should -BeTrue
 
             Test-Path -LiteralPath $publicPath | Should -BeFalse
+        }
+
+        It "Leaves a projection that expires when a program holds it and it cannot be deleted" {
+            Mock Restore-OriginalDNS { } -ModuleName DNS
+            Mock Set-OpenPathCapabilityStorageAcl { } -ModuleName DNS
+            $publicPath = Join-Path $script:valveRoot 'data\dns-failure-mode-public.json'
+            Enable-OpenPathDnsFailureOpenMode -Reason 'dns_proxy_down' -OpenPathRoot $script:valveRoot | Out-Null
+            Mock Remove-Item { throw [System.IO.IOException]::new('being used by another process') } -ModuleName DNS -ParameterFilter {
+                $LiteralPath -eq $publicPath
+            }
+
+            (Disable-OpenPathControlPlaneValve -OpenPathRoot $script:valveRoot -HostsPath $script:hostsPath).Success | Should -BeTrue
+
+            $expiresAt = ConvertTo-OpenPathUtcTimestamp -Value (Get-Content -LiteralPath $publicPath -Raw | ConvertFrom-Json).expiresAt
+            $expiresAt | Should -Not -BeNullOrEmpty
+            ($expiresAt - [DateTime]::UtcNow).TotalSeconds | Should -BeLessOrEqual 600
+            Should -Invoke Write-OpenPathLog -ModuleName DNS -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like 'Could not withdraw the public state DnsFailureModePublicState*being used by another process*'
+            }
         }
 
         It "Keeps recording open mode when the public projection cannot be protected" {

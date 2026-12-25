@@ -4041,17 +4041,28 @@ Describe "Native host navigation policy (embedded-only guard)" {
         & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
     }
 
-    It "is false while the DNS failure mode is open" {
-        '{"mode":"open"}' | Set-Content -LiteralPath $script:failurePublicPath -Encoding UTF8
+    It "is false while the DNS failure mode is open, until its projection expires" {
+        $open = '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}'
+        $open | Set-Content -LiteralPath $script:failurePublicPath -Encoding UTF8
         & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
 
-        foreach ($content in @('{"mode":"protected"}', '{"mode":', '[]')) {
+        foreach ($content in @(
+                '{"mode":"protected","expiresAt":"2099-01-01T00:00:00.0000000Z"}',
+                '{"mode":"open","expiresAt":"2001-01-01T00:00:00.0000000Z"}',
+                '{"mode":"open"}',
+                '{"mode":"open","expiresAt":null}',
+                '{"mode":"open","expiresAt":"soon"}',
+                '{"mode":"open","expiresAt":"2099-01-01T00:00:00"}',
+                '{"mode":"open","expiresAt":4102444800}',
+                '{"mode":',
+                '[]'
+            )) {
             $content | Set-Content -LiteralPath $script:failurePublicPath -Encoding UTF8
             & $script:embeddedOnly $script:hosts.Learned | Should -BeTrue -Because $content
         }
 
         $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH = Join-Path $script:navRoot 'mode-elsewhere.json'
-        '{"mode":"open"}' | Set-Content -LiteralPath $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH -Encoding UTF8
+        $open | Set-Content -LiteralPath $env:OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH -Encoding UTF8
         & $script:embeddedOnly $script:hosts.Learned | Should -BeFalse
     }
 
@@ -4249,7 +4260,7 @@ Describe "Native host state sync for the embedded-only guard" {
         $portal = Get-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Raw
         $portal.Trim() | Should -BeExactly '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}'
         $mode = Get-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Raw
-        $mode.Trim() | Should -BeExactly '{"mode":"open"}'
+        $mode | Should -MatchExactly '^\{"mode":"open","expiresAt":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z"\}$'
         Should -Invoke -ModuleName Browser.FirefoxNativeHost Set-OpenPathCapabilityStorageAcl -Times 2 -Exactly -ParameterFilter { $Profile -eq 'StudentStateRead' }
     }
 
@@ -4262,7 +4273,7 @@ Describe "Native host state sync for the embedded-only guard" {
         if ($Marker) { $Marker | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-active.json') -Encoding UTF8 }
         if ($Mode) { $Mode | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode.json') -Encoding UTF8 }
         '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Encoding UTF8
-        '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
+        '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
 
         # Projections are reconciled even when request setup is incomplete.
         & $script:invokeSync ([PSCustomObject]@{ version = 'test' }) | Should -BeFalse
@@ -4284,7 +4295,7 @@ Describe "Native host state sync for the embedded-only guard" {
             else { [IO.File]::WriteAllText($path, $Content) }
         }
         '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'captive-portal-public.json') -Encoding UTF8
-        '{"mode":"open"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
+        '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}' | Set-Content -LiteralPath (Join-Path $script:syncData 'dns-failure-mode-public.json') -Encoding UTF8
 
         & $script:invokeSync ([PSCustomObject]@{ version = 'test' }) | Should -BeFalse
 

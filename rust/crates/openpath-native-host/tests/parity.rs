@@ -1816,19 +1816,29 @@ fn navigation_policy_is_suspended_while_dns_failure_mode_is_open() {
                 "health-status",
                 "OPENPATH_HEALTH_STATUS_FILE",
                 json!({"status": "FAIL_OPEN", "fail_count": 3}),
-                json!({"status": "PROTECTED", "fail_count": 3}),
+                vec![json!({"status": "PROTECTED", "fail_count": 3})],
             )
         } else {
+            // The Windows projection counts only until its own expiry: a program
+            // that holds the file cannot keep the guard suspended.
             (
                 "dns-failure-mode-public.json",
                 "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
-                json!({"mode": "Open"}),
-                json!({"mode": "protected"}),
+                json!({"mode": "Open", "expiresAt": FAR_FUTURE}),
+                vec![
+                    json!({"mode": "protected", "expiresAt": FAR_FUTURE}),
+                    json!({"mode": "open", "expiresAt": LONG_AGO}),
+                    json!({"mode": "open"}),
+                    json!({"mode": "open", "expiresAt": "not-a-date"}),
+                    json!({"mode": "open", "expiresAt": "2099-01-01T00:00:00"}),
+                    json!({"mode": "open", "expiresAt": 4102444800_u64}),
+                ],
             )
         };
         navigation.write_data(name, &open.to_string());
         assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
-        for not_open in [closed.to_string(), "{broken".to_string()] {
+        let not_open = closed.iter().map(Value::to_string);
+        for not_open in not_open.chain(["{broken".to_string()]) {
             navigation.write_data(name, &not_open);
             assert!(is_embedded_only(&mut host, LEARNED), "{not_open}");
         }
@@ -2181,6 +2191,9 @@ fn navigation_policy_leaves_the_windows_version_alone() {
         "captive-portal-public.json",
         &json!({"active": true, "expiresAt": FAR_FUTURE}).to_string(),
     );
-    navigation.write_data("dns-failure-mode-public.json", "{\"mode\": \"open\"}");
+    navigation.write_data(
+        "dns-failure-mode-public.json",
+        &json!({"mode": "open", "expiresAt": FAR_FUTURE}).to_string(),
+    );
     assert_eq!(policy_version(&mut host), before);
 }
