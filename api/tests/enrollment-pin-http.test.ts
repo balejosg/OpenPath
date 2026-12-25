@@ -79,7 +79,7 @@ void describe('OpenPath enrollment PIN HTTP surface', () => {
       /^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/u
     );
     const expiresInMs = Date.parse(generated.expiresAt) - Date.now();
-    assert.ok(expiresInMs > 119 * 60_000 && expiresInMs <= 121 * 60_000);
+    assert.ok(expiresInMs > 479 * 60_000 && expiresInMs <= 481 * 60_000);
     assert.equal(generated.useCount, 0);
 
     const rows = await db

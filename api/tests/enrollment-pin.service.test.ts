@@ -175,7 +175,7 @@ void describe('enrollment PIN service', () => {
     });
     assert.equal(first.active, true);
     assert.equal(first.pin, 'AAAA-AAAA');
-    assert.equal(first.expiresAt, '2026-01-01T14:00:00.000Z');
+    assert.equal(first.expiresAt, '2026-01-01T20:00:00.000Z');
     assert.equal(first.useCount, 0);
     assert.equal(repository.rows[0]?.pinCiphertext.includes('AAAA'), false);
 
@@ -244,7 +244,7 @@ void describe('enrollment PIN service', () => {
     assert.deepEqual(tokenTtls, [15 * 60]);
 
     // Move close to expiry: the token lifetime is capped by remaining PIN time.
-    currentTime = new Date('2026-01-01T13:55:00.000Z');
+    currentTime = new Date('2026-01-01T19:55:00.000Z');
     const exchangedNearExpiry = await service.exchangeEnrollmentPin({ pin: 'A7K9-3M2P' });
     assert.equal(exchangedNearExpiry.ok, true);
     assert.equal(tokenTtls.at(-1), 300);
@@ -277,7 +277,7 @@ void describe('enrollment PIN service', () => {
     });
 
     repository.rows.length = 0;
-    currentTime = new Date('2026-01-01T14:00:00.000Z');
+    currentTime = new Date('2026-01-01T20:00:00.000Z');
     const secondService = createEnrollmentPinService({
       repository,
       now: () => new Date(currentTime),

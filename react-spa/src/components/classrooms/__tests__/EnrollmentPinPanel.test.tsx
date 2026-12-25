@@ -15,7 +15,7 @@ function buildClient(initial: ClassroomEnrollmentPinState) {
     current = {
       active: true,
       pin: 'BBBB-BBBB',
-      expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
       useCount: 0,
     };
     return Promise.resolve(current);
@@ -51,14 +51,14 @@ describe('EnrollmentPinPanel', () => {
     const { client, spies } = buildClient({
       active: true,
       pin: 'A7K9-3M2P',
-      expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
       useCount: 2,
     });
     renderPanel(client, 'bar');
 
     expect(await screen.findByTestId('enrollment-pin-code')).toHaveTextContent('A7K9-3M2P');
     expect(screen.getByTestId('classroom-enrollment-pin-bar')).toBeInTheDocument();
-    expect(screen.getByText(/Expires in/)).toBeInTheDocument();
+    expect(screen.getByText(/Expires in (8:00:00|7:59:\d{2})/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Copy$/ }));
     expect(writeText).toHaveBeenCalledWith('A7K9-3M2P');
@@ -90,7 +90,7 @@ describe('EnrollmentPinPanel', () => {
 
   it('keeps every panel of a classroom in sync when one regenerates or revokes the PIN', async () => {
     const user = userEvent.setup();
-    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
     const { client } = buildClient({ active: true, pin: 'A7K9-3M2P', expiresAt, useCount: 0 });
     const other = buildClient({ active: true, pin: 'CCCC-CCCC', expiresAt, useCount: 0 });
     render(

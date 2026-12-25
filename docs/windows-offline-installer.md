@@ -20,7 +20,7 @@ Classroom -> Enroll -> Windows -> Download Windows installer (.exe) + Temporary 
 The reusable installer embeds only `apiUrl` and default `options`; it contains
 no enrollment token, no classroom id, and no expiry. At install time the school
 administrator enters the 8-character temporary classroom PIN (`XXXX-XXXX`,
-alphabet `23456789ABCDEFGHJKMNPQRSTVWXYZ`, valid for 2 hours by default, one
+alphabet `23456789ABCDEFGHJKMNPQRSTVWXYZ`, valid for 8 hours by default, one
 active PIN per classroom, revocable). The Windows installer exchanges it at
 `POST /api/enroll/pin/exchange` for a short-lived classroom-scoped enrollment
 token (`min(15m, PIN remaining lifetime)`).
@@ -244,7 +244,7 @@ The OpenPath SPA exposes `WindowsOfflineInstallerAction` and the
 option is first in the enrollment modal (visible only to admins) and shows the
 two-step flow: download the reusable `.exe` (works for any classroom and does
 not expire) and manage/copy the temporary classroom PIN (generate, regenerate,
-copy, revoke; 2-hour validity). Admins also see a compact active-PIN bar in the
+copy, revoke; 8-hour validity). Admins also see a compact active-PIN bar in the
 classroom Machines tab while a PIN is active. Teachers and students do not see
 the enrollment action, the PIN panel, or PIN controls. Strings and error states
 are localized in English and Spanish.

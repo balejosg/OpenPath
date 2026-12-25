@@ -16,7 +16,7 @@ import {
 import { generateEnrollmentTokenWithExpiry } from '../lib/enrollment-token.js';
 import type { JWTPayload } from '../types/index.js';
 
-export const DEFAULT_ENROLLMENT_PIN_TTL_MS = 2 * 60 * 60 * 1000;
+export const DEFAULT_ENROLLMENT_PIN_TTL_MS = 8 * 60 * 60 * 1000;
 export const MAX_ENROLLMENT_PIN_EXCHANGE_TTL_SECONDS = 15 * 60;
 export const ENROLLMENT_PIN_EXCHANGE_ERROR_MESSAGE = 'Invalid or expired enrollment PIN';
 
