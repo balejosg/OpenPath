@@ -22,7 +22,7 @@ use openpath_core::overlay::{
     entry_is_ready, entry_state, entry_state as overlay_entry_state, OverlayDocument,
 };
 use openpath_core::policy::{
-    embedded_only, linux_policy_version, local_content_verdict, windows_policy_version,
+    embedded_only, linux_policy_version, local_content_verdict, windows_policy_version_with_markers,
     DecisionKind, GuardSuspension, PolicySnapshot, PreparedPolicy,
 };
 use openpath_core::runtime_dependency::{
@@ -822,11 +822,20 @@ impl Host {
         let protected_hosts = protected_hosts_for(cfg!(windows), &protected_extra);
         let captive_hosts = self.captive_hosts(state);
         let runtime_dependencies = self.runtime_dependency_domains(state);
-        let version = if self.paths.state_path.is_file() {
-            let state_raw = read_bytes_shared(&self.paths.state_path).unwrap_or_default();
-            windows_policy_version(&raw, &state_raw)
-        } else if cfg!(windows) {
-            windows_policy_version(&raw, &[])
+        let version = if self.paths.state_path.is_file() || cfg!(windows) {
+            let state_raw = if self.paths.state_path.is_file() {
+                read_bytes_shared(&self.paths.state_path).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let mut markers: Vec<&str> = Vec::new();
+            if self.navigation_portal_in_progress() {
+                markers.push("@portal-active");
+            }
+            if self.dns_failure_mode_open() {
+                markers.push("@dns-fail-open");
+            }
+            windows_policy_version_with_markers(&raw, &state_raw, &markers)
         } else {
             let mut material: Vec<String> = protected_hosts.clone();
             for host in &captive_hosts {
@@ -846,6 +855,9 @@ impl Host {
             }
             if self.navigation_portal_in_progress() {
                 material.push("@portal-active".to_string());
+            }
+            if self.dns_failure_mode_open() {
+                material.push("@dns-fail-open".to_string());
             }
             linux_policy_version(&raw, disabled_flag, &material)
         };

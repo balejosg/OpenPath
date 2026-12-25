@@ -426,8 +426,10 @@ async function refreshAndVerifyLocalAccess(input: {
     return { success: false, error: t('blockedPermissionsExtensionUnavailable') };
   }
 
-  const originalHost = getHostnameFromUrl(input.originalUrl);
-  const approvedDomain = input.approvedDomain.trim().toLowerCase();
+  const normalizeHostKey = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '');
+  const rawOriginalHost = getHostnameFromUrl(input.originalUrl);
+  const originalHost = rawOriginalHost ? normalizeHostKey(rawOriginalHost) : null;
+  const approvedDomain = normalizeHostKey(input.approvedDomain);
   const domains = Array.from(
     new Set([
       ...buildAncestorHosts(approvedDomain),
@@ -451,7 +453,7 @@ async function refreshAndVerifyLocalAccess(input: {
   }
 
   // The page to open. An allowed ancestor does not open it while it is embedded-only.
-  const destinationHost = originalHost ?? approvedDomain;
+  const destinationHost = normalizeHostKey(originalHost ?? approvedDomain);
   const expiresAt = Date.now() + LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS;
   do {
     const verify = (await runtime.sendMessage({ action: 'verifyDomains', domains })) as {
@@ -468,12 +470,18 @@ async function refreshAndVerifyLocalAccess(input: {
 
     const results = verify.results ?? [];
     const destinationEmbeddedOnly = results.some(
-      (result) => result.domain === destinationHost && result.embeddedOnly === true
+      (result) =>
+        typeof result.domain === 'string' &&
+        normalizeHostKey(result.domain) === destinationHost &&
+        result.embeddedOnly === true
     );
     const verified = domains.some((domain) =>
       results.some(
         (result) =>
-          result.domain === domain && result.inWhitelist === true && result.embeddedOnly !== true
+          typeof result.domain === 'string' &&
+          normalizeHostKey(result.domain) === domain &&
+          result.inWhitelist === true &&
+          result.embeddedOnly !== true
       )
     );
     if (verified && !destinationEmbeddedOnly) {

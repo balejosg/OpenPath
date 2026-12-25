@@ -192,10 +192,17 @@ export function createBackgroundMessageHandler(
       return response;
     }
 
+    const normalizeHost = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '');
+    const normalizedPolicy = new Map<string, { embeddedOnly: boolean }>();
+    for (const [host, verdict] of policy.entries()) {
+      normalizedPolicy.set(normalizeHost(host), verdict);
+    }
+
     return {
       ...response,
       results: response.results.map((result) => {
-        const verdict = policy.get(result.domain);
+        const verdict =
+          policy.get(result.domain) ?? normalizedPolicy.get(normalizeHost(result.domain));
         return verdict ? { ...result, embeddedOnly: verdict.embeddedOnly } : result;
       }),
     };

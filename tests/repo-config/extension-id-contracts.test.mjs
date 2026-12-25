@@ -37,6 +37,10 @@ const EXTENSION_ID_SITES = [
     contexts: (id) => [`FIREFOX_MANAGED_EXTENSION_ID="\${FIREFOX_MANAGED_EXTENSION_ID:-${id}}"`],
   },
   {
+    file: 'linux/lib/browser-native-host.sh',
+    contexts: (id) => [`local ext_id="\${FIREFOX_MANAGED_EXTENSION_ID:-${id}}"`],
+  },
+  {
     file: 'linux/lib/browser-request-readiness.sh',
     contexts: (id) => [
       `FIREFOX_EXTENSION_ID="\${FIREFOX_EXTENSION_ID:-\${FIREFOX_MANAGED_EXTENSION_ID:-${id}}}"`,

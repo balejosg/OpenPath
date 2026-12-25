@@ -5,6 +5,7 @@ import {
   createEmbeddedOnlyNavigationGuard,
   EMBEDDED_ONLY_HOLD_TIMEOUT_MS,
   EMBEDDED_ONLY_NAVIGATION_ERROR,
+  REDIRECT_IN_FLIGHT_TTL_MS,
   type EmbeddedOnlyNavigationGuard,
   type MainFrameHeadersDetails,
 } from '../src/lib/embedded-only-navigation-guard.js';
@@ -277,7 +278,13 @@ void describe('embedded-only navigation guard', () => {
       await flush();
 
       assert.deepEqual(harness.redirects, [
-        { tabId: 1, hostname: host, error: EMBEDDED_ONLY_NAVIGATION_ERROR, origin: null },
+        {
+          tabId: 1,
+          hostname: host,
+          error: EMBEDDED_ONLY_NAVIGATION_ERROR,
+          origin: null,
+          replaceHistoryEntry: true,
+        },
       ]);
       assert.deepEqual(harness.blocked, [[1, host, EMBEDDED_ONLY_NAVIGATION_ERROR, undefined]]);
       assert.deepEqual(harness.saved, [[1, host, url]]);
@@ -370,7 +377,13 @@ void describe('embedded-only navigation guard', () => {
 
     assert.deepEqual(await harness.guard.handleHeadersReceived(headers(url)), { cancel: true });
     assert.deepEqual(harness.redirects, [
-      { tabId: 1, hostname: host, error: EMBEDDED_ONLY_NAVIGATION_ERROR, origin: null },
+      {
+        tabId: 1,
+        hostname: host,
+        error: EMBEDDED_ONLY_NAVIGATION_ERROR,
+        origin: null,
+        replaceHistoryEntry: true,
+      },
     ]);
     assert.deepEqual(harness.saved, [[1, host, url]]);
     assert.equal(harness.blocked.length, 1);
@@ -1242,5 +1255,141 @@ void describe('failed policy queries', () => {
         assert.equal(reported, failures, `${name} at ${path}`);
       }
     }
+  });
+});
+
+void describe('redirect state recovery and cold commits', () => {
+  void test('onBeforeRequest for a new navigation before onBeforeNavigate clears stale redirecting state', async () => {
+    const harness = createHarness('manual');
+    const first = `http://${randomHost()}/first`;
+    const secondHost = randomHost();
+    const second = `http://${secondHost}/second`;
+    harness.tab.url = first;
+
+    harness.guard.handleBeforeRequest({ tabId: 1, requestId: 'r1', url: first });
+    harness.guard.handleCommitted({ tabId: 1, frameId: 0, url: first });
+    harness.answers[0]?.resolve(true);
+    await flush();
+    assert.equal(harness.guard.isRedirecting(1), true);
+
+    // R2 starts via onBeforeRequest before onBeforeNavigate fires.
+    harness.tab.url = second;
+    harness.guard.handleBeforeRequest({ tabId: 1, requestId: 'r2', url: second });
+    assert.equal(harness.guard.isRedirecting(1), false);
+    harness.guard.handleBeforeNavigate({ tabId: 1, frameId: 0, url: second });
+    harness.guard.handleCommitted({ tabId: 1, frameId: 0, url: second });
+    assert.equal(harness.queries.length, 2);
+    harness.answers[1]?.resolve(true);
+    await flush();
+    assert.equal(harness.redirects.length, 2);
+    assert.equal((harness.redirects[1] as { hostname?: string }).hostname, secondHost);
+  });
+
+  void test('a rejected late redirect clears redirecting state and navigation.blocked', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const answers: Answer[] = [];
+      const redirects: { replaceHistoryEntry?: boolean }[] = [];
+      const clock = { now: 1000 };
+      const navigationState = createNavigationState();
+      const guard = createEmbeddedOnlyNavigationGuard({
+        extensionOrigin: EXTENSION_ORIGIN,
+        getNavigationPolicy: (hosts) =>
+          new Promise((resolve, reject) => {
+            answers.push({
+              resolve: (embeddedOnly) => {
+                resolve(
+                  embeddedOnly === null
+                    ? null
+                    : new Map(hosts.map((host) => [host, { embeddedOnly }]))
+                );
+              },
+              reject,
+            });
+          }),
+        addBlockedDomain: () => undefined,
+        saveBlockedPageContext: () => undefined,
+        redirectToBlockedScreen: (context) => {
+          redirects.push(context);
+          return Promise.reject(new Error('tab busy'));
+        },
+        getCurrentTabUrl: () => Promise.resolve(url),
+        navigationState,
+        now: () => clock.now,
+      });
+      const host = randomHost();
+      const url = `http://${host}/`;
+      guard.handleBeforeNavigate({ tabId: 1, frameId: 0, url });
+      guard.handleBeforeRequest({ tabId: 1, requestId: 'r1', url });
+      const pending = guard.handleHeadersReceived(headers(url));
+      await flush();
+      mock.timers.tick(EMBEDDED_ONLY_HOLD_TIMEOUT_MS);
+      clock.now += EMBEDDED_ONLY_HOLD_TIMEOUT_MS;
+      await pending;
+      guard.handleBeforeNavigate({ tabId: 1, frameId: 0, url });
+      guard.handleCommitted({ tabId: 1, frameId: 0, url });
+
+      answers[0]?.resolve(true);
+      await flush();
+
+      assert.equal(guard.isRedirecting(1), false);
+      assert.equal(redirects[0]?.replaceHistoryEntry, true);
+      const retried = await guard
+        .blockShownPage({
+          tabId: 1,
+          url,
+          hostname: host,
+          outcome: 'open-tab-blocked',
+          startedAt: clock.now,
+        })
+        .catch(() => 'rejected');
+      assert.equal(retried, 'rejected');
+      assert.equal(guard.isRedirecting(1), false);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  void test('an abandoned redirect expires after REDIRECT_IN_FLIGHT_TTL_MS', async () => {
+    const harness = createHarness(true);
+    const host = randomHost();
+    const url = `http://${host}/stay`;
+    const blocked = await harness.guard.blockShownPage({
+      tabId: 1,
+      url,
+      hostname: host,
+      outcome: 'open-tab-blocked',
+      startedAt: harness.clock.now,
+    });
+    assert.equal(blocked, true);
+    assert.equal(harness.guard.isRedirecting(1), true);
+
+    harness.clock.now += REDIRECT_IN_FLIGHT_TTL_MS;
+    assert.equal(harness.guard.isRedirecting(1), false);
+    const again = await harness.guard.blockShownPage({
+      tabId: 1,
+      url,
+      hostname: host,
+      outcome: 'open-tab-blocked',
+      startedAt: harness.clock.now,
+    });
+    assert.equal(again, true);
+    assert.equal(harness.redirects.length, 2);
+  });
+
+  void test('handleCommitted examines an unseen tabId without prior navigate/request events', async () => {
+    const harness = createHarness(true);
+    const host = randomHost();
+    const url = `https://${host}/restored`;
+    harness.tab.url = url;
+
+    harness.guard.handleCommitted({ tabId: 42, frameId: 0, url });
+    await flush();
+
+    assert.deepEqual(harness.queries, [[host]]);
+    assert.equal(harness.redirects.length, 1);
+    const redirect = harness.redirects[0] as { tabId?: number; hostname?: string };
+    assert.equal(redirect.tabId, 42);
+    assert.equal(redirect.hostname, host);
   });
 });

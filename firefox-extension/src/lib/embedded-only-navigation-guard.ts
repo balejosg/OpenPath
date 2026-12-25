@@ -27,6 +27,7 @@ import {
 } from './path-blocking.js';
 
 export const EMBEDDED_ONLY_HOLD_TIMEOUT_MS = 4000;
+export const REDIRECT_IN_FLIGHT_TTL_MS = 4000;
 export { EMBEDDED_ONLY_NAVIGATION_ERROR };
 
 const MAX_DOCUMENT_KINDS_PER_TAB = 50;
@@ -153,8 +154,8 @@ interface TabState {
   documentUrls: Set<string>;
   /** The committed document, under the URL the tab reports for it. */
   shown: { key: string; kind: DocumentKind } | null;
-  /** The blocked screen is on its way. */
-  redirected: boolean;
+  /** When the blocked screen was sent (epoch ms); expires after REDIRECT_IN_FLIGHT_TTL_MS. */
+  redirectedAt: number | null;
   /**
    * The commit check still entitled to act, named by its page. Dropped when a
    * navigation elsewhere starts: the tab reports the old URL until that commits.
@@ -184,6 +185,9 @@ export function createEmbeddedOnlyNavigationGuard(
 ): EmbeddedOnlyNavigationGuard {
   const now = deps.now ?? ((): number => Date.now());
   const tabs = new Map<number, TabState>();
+  /** Recently closed tab IDs so a late commit cannot recreate zombie state. */
+  const disposedTabs = new Set<number>();
+  const MAX_DISPOSED_TABS = 256;
   /** In-flight queries by `requestId|host`. Verdicts are never cached. */
   const queries = new Map<string, Promise<boolean | null>>();
   let queryFailed: () => void = () => undefined;
@@ -196,7 +200,7 @@ export function createEmbeddedOnlyNavigationGuard(
         viewSourceUrl: null,
         documentUrls: new Set(),
         shown: null,
-        redirected: false,
+        redirectedAt: null,
         commitCheck: null,
       };
       tabs.set(tabId, state);
@@ -204,7 +208,19 @@ export function createEmbeddedOnlyNavigationGuard(
     return state;
   }
 
+  function isTabRedirecting(state: TabState | undefined): boolean {
+    if (state?.redirectedAt === undefined || state.redirectedAt === null) {
+      return false;
+    }
+    if (now() - state.redirectedAt >= REDIRECT_IN_FLIGHT_TTL_MS) {
+      state.redirectedAt = null;
+      return false;
+    }
+    return true;
+  }
+
   function trackRequest(tabId: number, requestId: string, url: string): Navigation {
+    disposedTabs.delete(tabId);
     const state = tabState(tabId);
     if (state.navigation?.requestId !== requestId) {
       state.navigation = {
@@ -217,6 +233,9 @@ export function createEmbeddedOnlyNavigationGuard(
         committed: false,
         blocked: false,
       };
+      if (!isExtensionUrl(url)) {
+        state.redirectedAt = null;
+      }
     }
     state.navigation.urls.add(documentKey(url));
     return state.navigation;
@@ -309,7 +328,7 @@ export function createEmbeddedOnlyNavigationGuard(
 
   /** The bookkeeping of a block of what the tab is loading or showing. */
   function recordBlock(tabId: number, hostname: string, url: string, originUrl?: string): void {
-    tabState(tabId).redirected = true;
+    tabState(tabId).redirectedAt = now();
     deps.addBlockedDomain(tabId, hostname, EMBEDDED_ONLY_NAVIGATION_ERROR, originUrl);
     deps.saveBlockedPageContext(tabId, hostname, url);
     deps.navigationState.dispose(tabId);
@@ -324,12 +343,16 @@ export function createEmbeddedOnlyNavigationGuard(
   async function blockShownPage(page: ShownPage): Promise<boolean> {
     const { tabId, url, hostname, outcome, startedAt } = page;
     const state = tabState(tabId);
-    if (state.redirected) {
+    if (isTabRedirecting(state)) {
       return false;
     }
     // A newer load in flight is another navigation, decided on its own.
-    if (state.navigation?.urls.has(documentKey(url))) {
-      state.navigation.blocked = true;
+    const matchedNavigation = state.navigation?.urls.has(documentKey(url))
+      ? state.navigation
+      : null;
+    const previousBlocked = matchedNavigation?.blocked === true;
+    if (matchedNavigation) {
+      matchedNavigation.blocked = true;
     }
     recordBlock(tabId, hostname, url);
     report(tabId, hostname, outcome, startedAt);
@@ -342,7 +365,10 @@ export function createEmbeddedOnlyNavigationGuard(
         replaceHistoryEntry: true,
       });
     } catch (error) {
-      state.redirected = false;
+      state.redirectedAt = null;
+      if (matchedNavigation) {
+        matchedNavigation.blocked = previousBlocked;
+      }
       throw error;
     }
     return true;
@@ -380,15 +406,21 @@ export function createEmbeddedOnlyNavigationGuard(
     }
   }
 
-  function showInTab({ hostname, details }: Target): void {
+  function showInTab({ navigation, hostname, details }: Target): void {
     void deps
       .redirectToBlockedScreen({
         tabId: details.tabId,
         hostname,
         error: EMBEDDED_ONLY_NAVIGATION_ERROR,
         origin: originHost(details),
+        replaceHistoryEntry: true,
       })
       .catch(() => {
+        const currentState = tabs.get(details.tabId);
+        if (currentState?.navigation === navigation) {
+          navigation.blocked = false;
+          currentState.redirectedAt = null;
+        }
         // Already logged by the redirect itself.
       });
   }
@@ -494,6 +526,7 @@ export function createEmbeddedOnlyNavigationGuard(
       if (frameId !== 0 || tabId < 0) {
         return;
       }
+      disposedTabs.delete(tabId);
       const state = tabState(tabId);
       const key = documentKey(url);
       state.viewSourceUrl = /^view-source:/i.test(url) ? key : null;
@@ -507,25 +540,26 @@ export function createEmbeddedOnlyNavigationGuard(
         state.navigation = null;
       }
       if (!state.navigation && !isExtensionUrl(url)) {
-        state.redirected = false;
+        state.redirectedAt = null;
       }
     },
     handleCommitted: ({ tabId, frameId, url, transitionQualifiers }): void => {
-      if (frameId !== 0) {
+      if (frameId !== 0 || tabId < 0) {
         return;
       }
-      const state = tabs.get(tabId);
       if (isExtensionUrl(url)) {
         deps.navigationState.dispose(tabId);
-        if (state) {
-          state.navigation = null;
-          state.redirected = false;
+        const existing = tabs.get(tabId);
+        if (existing) {
+          existing.navigation = null;
+          existing.redirectedAt = null;
         }
         return;
       }
-      if (!state) {
+      if (!tabs.has(tabId) && disposedTabs.has(tabId)) {
         return;
       }
+      const state = tabState(tabId);
       const key = documentKey(url);
       const readerView = isReaderViewUrl(url);
       let navigation = state.navigation?.urls.has(key) ? state.navigation : null;
@@ -539,6 +573,9 @@ export function createEmbeddedOnlyNavigationGuard(
         !navigation.kinds.has(key)
       ) {
         navigation = state.navigation = null;
+      }
+      if (!navigation?.blocked) {
+        state.redirectedAt = null;
       }
       // A load is what its own headers say; without one, what the URL was.
       // Reader View fetches the article itself: no headers speak for it.
@@ -559,7 +596,7 @@ export function createEmbeddedOnlyNavigationGuard(
         examined =
           !readerView && (navigation.decidedUrls.has(key) || navigation.awaitingUrls.has(key));
       }
-      if (!examined && !state.redirected && isWebUrl(unwrapViewerUrl(url))) {
+      if (!examined && !isTabRedirecting(state) && isWebUrl(unwrapViewerUrl(url))) {
         void checkCommittedPage(state, tabId, url);
       }
     },
@@ -586,20 +623,20 @@ export function createEmbeddedOnlyNavigationGuard(
       if (!state) {
         return () => undefined;
       }
-      const { navigation, redirected } = state;
-      const blocked = navigation?.blocked === true;
-      state.redirected = true;
+      const { navigation, redirectedAt: previousRedirectedAt } = state;
+      const previousBlocked = navigation?.blocked === true;
+      state.redirectedAt = now();
       if (navigation) {
         navigation.blocked = true;
       }
       return () => {
-        state.redirected = redirected;
+        state.redirectedAt = previousRedirectedAt;
         if (navigation) {
-          navigation.blocked = blocked;
+          navigation.blocked = previousBlocked;
         }
       };
     },
-    isRedirecting: (tabId): boolean => tabs.get(tabId)?.redirected === true,
+    isRedirecting: (tabId): boolean => isTabRedirecting(tabs.get(tabId)),
     isHoldingResponse: (tabId): boolean => tabs.get(tabId)?.navigation?.holding === true,
     blockShownPage,
     onQueryFailure: (listener): void => {
@@ -607,6 +644,14 @@ export function createEmbeddedOnlyNavigationGuard(
     },
     disposeTab: (tabId): void => {
       tabs.delete(tabId);
+      disposedTabs.delete(tabId);
+      disposedTabs.add(tabId);
+      for (const oldest of disposedTabs) {
+        if (disposedTabs.size <= MAX_DISPOSED_TABS) {
+          break;
+        }
+        disposedTabs.delete(oldest);
+      }
     },
     getDocumentKind: shownKind,
     getDebugState: (): { pendingQueries: number; tabs: number } => ({

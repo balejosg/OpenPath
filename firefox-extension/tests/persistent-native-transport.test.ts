@@ -457,6 +457,34 @@ await describe('persistent native transport', async () => {
     await assert.rejects(transport.call({ action: 'ping' }), /not ready|shut down/);
   });
 
+  await test('automatically reconnects after the backoff timer fires without an explicit call', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const harness = createHarness({ pingResponse: capablePing });
+      const transport = createTransport(harness, { reconnectBaseDelayMs: 500 });
+      let readyCount = 0;
+      transport.onReady(() => {
+        readyCount += 1;
+      });
+      assert.equal(await transport.ensureConnected(), true);
+      assert.equal(readyCount, 1);
+
+      harness.ports[0]?.emitDisconnect();
+      assert.equal(transport.getState(), 'backoff');
+
+      harness.nowValue.value += 500;
+      mock.timers.tick(500);
+      await flushMicrotasks();
+
+      assert.equal(transport.isReady(), true);
+      assert.equal(harness.ports.length, 2);
+      assert.equal(readyCount, 2);
+      transport.shutdown();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
   await test('captures port.error into getLastDisconnectError on disconnect', async () => {
     const harness = createHarness({ pingResponse: capablePing });
     const transport = createTransport(harness);

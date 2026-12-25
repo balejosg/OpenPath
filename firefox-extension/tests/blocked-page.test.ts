@@ -937,6 +937,30 @@ void describe('blocked page entrypoint', () => {
     assert.deepEqual(navigations, ['https://dep-4d9a.example/lesson']);
   });
 
+  void test('keeps waiting on an embedded-only destination whose originalUrl has a trailing dot', async () => {
+    clearBlockedPageGlobals();
+    const answer = (embeddedOnly: boolean): unknown => ({
+      success: true,
+      results: [
+        { domain: 'app.dep-trail.example', inWhitelist: true, embeddedOnly },
+        { domain: 'dep-trail.example', inWhitelist: true, embeddedOnly: false },
+      ],
+    });
+
+    const { elements, navigations } = installSubmitFixture({
+      blockedDomain: 'dep-trail.example',
+      originalUrl: 'https://app.dep-trail.example./lesson',
+      error: 'EMBEDDED_ONLY_NAVIGATION',
+      verifyResponses: [answer(true), answer(false)],
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await waitUntil(() => navigations.length > 0);
+
+    assert.deepEqual(navigations, ['https://app.dep-trail.example./lesson']);
+  });
+
   void test('opens the page, not its source, after approving a view-source load', async () => {
     clearBlockedPageGlobals();
 

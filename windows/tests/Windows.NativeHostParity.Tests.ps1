@@ -417,17 +417,23 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $referenceResponses = @(& $runSession $reference $script:ParityHostCommand.FilePath (@($script:ParityHostCommand.Arguments) + (Join-Path $reference.Native 'OpenPath-NativeHost.ps1')))
 
             $embedded = @{}
+            $versions = @{}
             foreach ($entry in $referenceResponses) {
                 $entry.response.success | Should -BeTrue -Because $entry.name
                 $embedded[$entry.name] = @($entry.response.results | Where-Object { $_.embedded_only } | ForEach-Object { $_.domain }) -join ' '
+                $versions[$entry.name] = @($entry.response.results | ForEach-Object { $_.policy_version } | Sort-Object -Unique) -join ''
                 @($entry.response.results).Count | Should -Be ($domains.Count - 1) -Because "$($entry.name): ::1 is not a domain"
             }
             $embedded['active'] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid'
             $embedded['portal-projection'] | Should -BeExactly ''
+            $versions['portal-projection'] | Should -Not -BeExactly $versions['active']
             $embedded['portal-projection-expired'] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid'
+            $versions['portal-projection-expired'] | Should -BeExactly $versions['active']
             $embedded['failure-open'] | Should -BeExactly ''
+            $versions['failure-open'] | Should -Not -BeExactly $versions['active']
             foreach ($name in @('failure-expired', 'failure-without-expiry', 'failure-bad-expiry')) {
                 $embedded[$name] | Should -BeExactly 'overlaydep.parity.invalid overlaydep.parity.invalid' -Because $name
+                $versions[$name] | Should -BeExactly $versions['active'] -Because $name
             }
             $embedded['kill-switch'] | Should -BeExactly ''
             $embedded['overlay-malformed'] | Should -BeExactly 'exactdep.parity.invalid'

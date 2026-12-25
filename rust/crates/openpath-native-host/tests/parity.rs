@@ -2007,12 +2007,13 @@ fn navigation_policy_capability_is_announced_with_everything_else_disabled() {
     navigation.set_state("embeddedOnlyNavigationGuardDisabled", json!(true));
     let pong = navigation.host().send(&json!({"action": "ping"}));
     assert_eq!(
-        pong["capabilities"],
-        json!([
-            "runtime-dependency-check-batch",
-            "message-id-echo",
-            "navigation-policy"
-        ])
+      pong["capabilities"],
+      json!([
+          "runtime-dependency-check-batch",
+          "message-id-echo",
+          "signed-policy",
+          "navigation-policy"
+      ])
     );
 }
 
@@ -2155,7 +2156,7 @@ fn navigation_policy_linux_version_changes_only_while_the_guard_is_suspended() {
     assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
     navigation.write_etc("embedded-only-navigation-guard.conf", "disabled=0\n");
     navigation.write_data("captive-portal-active.state", "1\nexpires=2\n");
-    navigation.write_data("health-status", "{\"status\": \"FAIL_OPEN\"}");
+    navigation.write_data("health-status", "{\"status\": \"OK\"}");
     assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
 
     navigation.write_etc("embedded-only-navigation-guard.conf", "disabled\n");
@@ -2180,20 +2181,51 @@ fn navigation_policy_linux_version_changes_only_while_the_guard_is_suspended() {
     );
     fs::remove_file(navigation.fixture.data.join("captive-portal-active.state")).unwrap();
     assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
+
+    navigation.write_data("health-status", r#"{"status":"FAIL_OPEN"}"#);
+    let fail_open = policy_version(&mut host);
+    assert_ne!(fail_open, LINUX_GOLDEN_VERSION);
+    assert_eq!(
+        navigation_results(&mut host, &["dep-unknown.example"])[0]["policy_version"],
+        fail_open
+    );
+    navigation.write_data("health-status", r#"{"status":"OK"}"#);
+    assert_eq!(policy_version(&mut host), LINUX_GOLDEN_VERSION);
 }
 
 #[test]
-fn navigation_policy_leaves_the_windows_version_alone() {
+fn navigation_policy_updates_windows_version_for_portal_and_fail_open_markers() {
     let navigation = Navigation::new("version-windows", false);
     let mut host = navigation.host();
     let before = policy_version(&mut host);
+
     navigation.write_data(
         "captive-portal-public.json",
         &json!({"active": true, "expiresAt": FAR_FUTURE}).to_string(),
     );
+    let portal = policy_version(&mut host);
+    assert_ne!(portal, before);
+
     navigation.write_data(
         "dns-failure-mode-public.json",
         &json!({"mode": "open", "expiresAt": FAR_FUTURE}).to_string(),
+    );
+    let both = policy_version(&mut host);
+    assert_ne!(both, before);
+    assert_ne!(both, portal);
+
+    navigation.write_data(
+        "captive-portal-public.json",
+        &json!({"active": true, "expiresAt": "2001-01-01T00:00:00.0000000Z"}).to_string(),
+    );
+    let fail_open_only = policy_version(&mut host);
+    assert_ne!(fail_open_only, before);
+    assert_ne!(fail_open_only, portal);
+    assert_ne!(fail_open_only, both);
+
+    navigation.write_data(
+        "dns-failure-mode-public.json",
+        &json!({"mode": "open", "expiresAt": "2001-01-01T00:00:00.0000000Z"}).to_string(),
     );
     assert_eq!(policy_version(&mut host), before);
 }

@@ -84,10 +84,24 @@ pub fn linux_policy_version(
 
 /// Computes the Windows policy version (whitelist mirror + NUL + native state).
 pub fn windows_policy_version(whitelist_raw: &[u8], state_raw: &[u8]) -> String {
+    windows_policy_version_with_markers(whitelist_raw, state_raw, &[])
+}
+
+/// Computes the Windows policy version with optional dynamic state markers.
+/// Empty `markers` yields the exact same digest as `windows_policy_version`.
+pub fn windows_policy_version_with_markers(
+    whitelist_raw: &[u8],
+    state_raw: &[u8],
+    markers: &[&str],
+) -> String {
     let mut hasher = Sha256::new();
     hasher.update(whitelist_raw);
     hasher.update([0u8]);
     hasher.update(state_raw);
+    for marker in markers {
+        hasher.update([0u8]);
+        hasher.update(marker.as_bytes());
+    }
     hasher
         .finalize()
         .iter()

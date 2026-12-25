@@ -296,9 +296,16 @@ export function createBackgroundRuntime(
     setDomainStatus,
   } = blockedMonitorState;
 
+  const getNavigationPolicy = (
+    hosts: string[]
+  ): ReturnType<typeof nativeMessagingClient.getNavigationPolicy> =>
+    nativeTrustController.getState() === 'tampered'
+      ? Promise.resolve(null)
+      : nativeMessagingClient.getNavigationPolicy(hosts);
+
   const embeddedOnlyNavigationGuard = createEmbeddedOnlyNavigationGuard({
     extensionOrigin,
-    getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
+    getNavigationPolicy,
     addBlockedDomain,
     saveBlockedPageContext: (tabId, hostname, originalUrl) => {
       saveBlockedPageContext(tabId, hostname, originalUrl);
@@ -331,7 +338,7 @@ export function createBackgroundRuntime(
     redirectToBlockedScreen: ({ tabId, hostname, error }) =>
       redirectToBlockedScreen({ tabId, hostname, error, origin: null }),
     embeddedOnly: {
-      getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
+      getNavigationPolicy,
       guard: embeddedOnlyNavigationGuard,
     },
   });
@@ -658,7 +665,7 @@ export function createBackgroundRuntime(
       }
       return response;
     },
-    getNavigationPolicy: (hosts) => nativeMessagingClient.getNavigationPolicy(hosts),
+    getNavigationPolicy,
     verifyDomains: checkDomainsWithNative,
     verifyLocalContentAccess: async () => {
       if (nativeTrustController.isManaged()) {
@@ -717,6 +724,9 @@ export function createBackgroundRuntime(
     // Tabs loaded while the port was down were never asked about: re-examine them.
     nativeMessagingClient.onTransportReady(() => {
       void tabReconciliationController.refresh(true);
+      if (nativeTrustController.isManaged()) {
+        void nativeTrustController.refresh();
+      }
     });
     // Pre-warm the native connection so the first blocked-screen confirmation does not pay the
     // connect() cost while the user waits for the page. Fire-and-forget; warmUp never throws.

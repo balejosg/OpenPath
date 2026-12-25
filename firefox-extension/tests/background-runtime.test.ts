@@ -1895,7 +1895,226 @@ void test('background runtime saves the article of an embedded-only Reader View 
         success: true,
         context: { domain: 'dep-6f6f.example', originalUrl: 'https://dep-6f6f.example/page' },
       }
-    );  } finally {
+    );
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime suppresses navigation policy when native host is tampered', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  let navPolicyCalls = 0;
+  let signedPolicyCalls = 0;
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        signedPolicyCalls += 1;
+        return {
+          success: true,
+          action: 'get-signed-policy',
+          envelope: {
+            schemaVersion: 1,
+            alg: 'ES256',
+            keyId,
+            payloadB64Url: 'bad',
+            signatureB64Url: 'bad',
+          },
+        };
+      }
+      if (message.action === 'get-navigation-policy') {
+        navPolicyCalls += 1;
+        return {
+          success: true,
+          action: 'get-navigation-policy',
+          results: [],
+        };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.ok(signedPolicyCalls >= 1);
+    assert.ok(harness.webRequestBeforeRequestListener);
+    assert.ok(harness.webRequestHeadersListener);
+    const request = {
+      frameId: 0,
+      method: 'GET',
+      requestId: 'tamper-1',
+      tabId: 9,
+      type: 'main_frame',
+      url: 'https://dep-tamper.example/page',
+    };
+    const beforeResult = harness.webRequestBeforeRequestListener(request) as {
+      redirectUrl?: string;
+    };
+    assert.match(beforeResult.redirectUrl ?? '', /NATIVE_HOST_TAMPERED/);
+    await harness.webRequestHeadersListener({
+      ...request,
+      statusCode: 200,
+      responseHeaders: [{ name: 'content-type', value: 'text/html' }],
+    });
+    assert.equal(navPolicyCalls, 0);
+  } finally {
+    harness.restoreGlobals();
+  }
+});
+
+void test('background runtime refreshes signed policy when the persistent port reconnects in managed mode', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', rawPub));
+  const keyId = Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const b64u = (bytes: Uint8Array): string =>
+    Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const nowMs = Date.now();
+  const payload = {
+    schemaVersion: 1,
+    seq: 1,
+    issuedAt: new Date(nowMs - 5_000).toISOString(),
+    expiresAt: new Date(nowMs + 600_000).toISOString(),
+    policyVersion: 'signed-v1',
+    policyActive: true,
+    disabled: false,
+    failOpen: false,
+    captivePortalActive: false,
+    embeddedOnlyGuardDisabled: false,
+    blockedPaths: [],
+    allowedPaths: [],
+    blockedSubdomains: [],
+    loopbackDecision: 'blocked' as const,
+    localContentDecision: 'blocked' as const,
+    embeddedOnlyDomains: [],
+    captivePortalDomains: [],
+  };
+  const payloadB64Url = b64u(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      keyPair.privateKey,
+      new TextEncoder().encode(payloadB64Url)
+    )
+  );
+  const envelope = {
+    schemaVersion: 1,
+    alg: 'ES256',
+    keyId,
+    payloadB64Url,
+    signatureB64Url: b64u(sig),
+  };
+  const managedStorage = {
+    schemaVersion: 1,
+    managed: true,
+    killSwitch: false,
+    keyId,
+    publicKey: b64u(rawPub),
+    nativeHostExpected: true,
+    startupPolicy: {
+      policyVersion: 'startup-v0',
+      policyActive: true,
+      disabled: false,
+      failOpen: false,
+      captivePortalActive: false,
+      embeddedOnlyGuardDisabled: false,
+      blockedPaths: [],
+      allowedPaths: [],
+      blockedSubdomains: [],
+      loopbackDecision: 'blocked',
+      localContentDecision: 'blocked',
+      embeddedOnlyDomains: [],
+      captivePortalDomains: [],
+    },
+  };
+  let signedPolicyCalls = 0;
+  let policyVersionCalls = 0;
+  const harness = createRuntimeHarnessWithOptions({
+    captivePortalState: 'not_captive_portal',
+    managedStorage,
+    portResponder: (message) => {
+      if (message.action === 'ping') {
+        return {
+          success: true,
+          protocolVersion: 2,
+          capabilities: ['signed-policy', 'navigation-policy'],
+        };
+      }
+      if (message.action === 'get-signed-policy') {
+        signedPolicyCalls += 1;
+        return { success: true, action: 'get-signed-policy', envelope };
+      }
+      if (message.action === 'get-policy-version') {
+        policyVersionCalls += 1;
+        return { success: true, version: 'signed-v1' };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const runtime = createBackgroundRuntime(harness.browser);
+    await runtime.init();
+    await waitForAsyncRuntime();
+    assert.ok(signedPolicyCalls >= 1);
+    assert.ok(policyVersionCalls >= 1);
+  } finally {
     harness.restoreGlobals();
   }
 });

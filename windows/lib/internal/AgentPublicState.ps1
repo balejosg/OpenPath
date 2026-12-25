@@ -44,7 +44,9 @@ function Write-OpenPathPublicStateFile {
         Set-OpenPathCapabilityStorageAcl -Path $path -Profile StudentStateRead | Out-Null
     }
     catch {
-        Write-OpenPathLog "Could not publish the public state $Name`: $_" -Level WARN
+        if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Could not publish the public state $Name`: $_" -Level WARN
+        }
     }
 }
 
@@ -63,7 +65,9 @@ function Remove-OpenPathPublicStateFile {
         }
     }
     catch {
-        Write-OpenPathLog "Could not withdraw the public state $Name`: $_" -Level WARN
+        if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
+            Write-OpenPathLog "Could not withdraw the public state $Name`: $_" -Level WARN
+        }
     }
 }
 

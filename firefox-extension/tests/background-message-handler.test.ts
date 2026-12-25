@@ -881,6 +881,28 @@ await describe('background message handler', async () => {
     }
   });
 
+  await test('matches normalized check results when requested domains have uppercase or trailing dots', async () => {
+    const handler = createHandlerFixture({
+      getNavigationPolicy: () =>
+        Promise.resolve(
+          new Map([['Dep-Upper.Example.', { embeddedOnly: true, policyVersion: 'v1' }]])
+        ),
+      verifyDomains: () =>
+        Promise.resolve({
+          success: true,
+          results: [{ domain: 'dep-upper.example', inWhitelist: true }],
+        }),
+    });
+
+    assert.deepEqual(
+      await handler({ action: 'verifyDomains', domains: ['Dep-Upper.Example.'] }, {}),
+      {
+        success: true,
+        results: [{ domain: 'dep-upper.example', inWhitelist: true, embeddedOnly: true }],
+      }
+    );
+  });
+
   await test('a failed check is answered without waiting for the navigation policy', async () => {
     const handler = createHandlerFixture({
       getNavigationPolicy: () => new Promise(() => undefined),

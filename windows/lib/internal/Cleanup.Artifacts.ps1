@@ -97,6 +97,7 @@ function Remove-OpenPathDnsFailureCleanupArtifacts {
     foreach ($relativePath in @(
             'data\dns-failure-mode.json',
             'data\dns-failure-mode-public.json',
+            'data\captive-portal-public.json',
             'data\control-plane-dns-cache.json',
             'data\acrylic-repair-state.json'
         )) {

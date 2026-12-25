@@ -258,8 +258,6 @@ logical hard limit. Neither timeout creates a blocked verdict.
 
 ---
 
----
-
 ## Navigation policy (`get-navigation-policy`)
 
 A light, read-only question per domain: is it available **only** because it was
@@ -317,10 +315,10 @@ feeds only this action. A portal marker without a valid `expires=` line counts a
 in progress. On Windows the failure mode counts only while `expiresAt` is a
 timestamp with an offset and lies in the future.
 
-`policy_version` is the `get-policy-version` revision. On Linux it additionally
-changes while the kill switch is on or a portal is in progress (so it does for
-`check` too). On Windows it covers the whitelist and `native-state.json`, so it
-also changes with the kill switch.
+`policy_version` is the `get-policy-version` revision. On both Linux and Windows
+it additionally changes while a captive portal is in progress or DNS failure
+mode is open (and on Linux while the kill switch is on; on Windows the kill
+switch lives in `native-state.json`). It therefore changes for `check` too.
 
 Mixed versions: an old agent does not announce `navigation-policy`, so the
 extension does not ask; an old extension never calls the action. The capability

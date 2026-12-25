@@ -348,6 +348,9 @@ export function createNativeMessagingClient(options: {
     hosts: string[]
   ): Promise<ReadonlyMap<string, NavigationPolicyVerdict> | null> {
     if (!transport.isReady() || !transport.supports(NATIVE_HOST_CAPABILITIES.navigationPolicy)) {
+      if (!transport.isReady() && transport.getState() === 'backoff') {
+        void transport.ensureConnected();
+      }
       return null;
     }
     const batches: string[][] = [];
@@ -420,6 +423,9 @@ export function createNativeMessagingClient(options: {
       await transport.waitUntilReady(resolvePortConnectSettleWaitMs());
     }
     if (!supportsCheapReads()) {
+      if (transport.getState() === 'backoff') {
+        void transport.ensureConnected();
+      }
       return await sendMessage(message);
     }
     try {

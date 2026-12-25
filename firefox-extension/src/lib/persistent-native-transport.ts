@@ -172,6 +172,7 @@ export function createPersistentNativeTransport(
   let connectPromise: Promise<boolean> | null = null;
   let reconnectAttempts = 0;
   let nextReconnectAt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   let lastHostMessageAt = now();
   let lastDisconnectError: string | null = null;
@@ -188,13 +189,37 @@ export function createPersistentNativeTransport(
     pendingCalls.clear();
   }
 
+  function clearReconnectTimer(): void {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
   function scheduleReconnect(): void {
+    clearReconnectTimer();
     const delay = Math.min(
       reconnectMaxDelayMs,
       reconnectBaseDelayMs * Math.pow(2, Math.max(0, reconnectAttempts))
     );
     reconnectAttempts += 1;
     nextReconnectAt = now() + delay;
+    if (!stopped) {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (stopped || state !== 'backoff' || now() < nextReconnectAt) {
+          return;
+        }
+        void ensureConnected();
+      }, delay);
+      if (
+        typeof reconnectTimer === 'object' &&
+        'unref' in reconnectTimer &&
+        typeof reconnectTimer.unref === 'function'
+      ) {
+        reconnectTimer.unref();
+      }
+    }
   }
 
   function markBackoff(reason: string): void {
@@ -353,6 +378,7 @@ export function createPersistentNativeTransport(
   }
 
   function connectOnce(): Promise<boolean> {
+    clearReconnectTimer();
     if (connectPromise) {
       return connectPromise;
     }
@@ -506,6 +532,7 @@ export function createPersistentNativeTransport(
     },
     shutdown: (): void => {
       stopped = true;
+      clearReconnectTimer();
       rejectAllPendingCalls('transport shut down');
       const activePort = port;
       port = null;

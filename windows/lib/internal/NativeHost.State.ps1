@@ -55,15 +55,43 @@ function Get-WhitelistSections {
         if (Test-Path $script:StatePath -PathType Leaf -ErrorAction SilentlyContinue) {
             $stateBytes = [System.IO.File]::ReadAllBytes($script:StatePath)
         }
-        $combined = [byte[]]::new($whitelistBytes.Length + 1 + $stateBytes.Length)
-        [Array]::Copy($whitelistBytes, 0, $combined, 0, $whitelistBytes.Length)
-        $combined[$whitelistBytes.Length] = 0
-        [Array]::Copy($stateBytes, 0, $combined, $whitelistBytes.Length + 1, $stateBytes.Length)
         $sha = [System.Security.Cryptography.SHA256]::Create()
+        $stream = [System.IO.MemoryStream]::new()
         try {
-            $version = -join ($sha.ComputeHash($combined) | ForEach-Object { $_.ToString('x2') })
+            $stream.Write($whitelistBytes, 0, $whitelistBytes.Length)
+            $stream.WriteByte(0)
+            $stream.Write($stateBytes, 0, $stateBytes.Length)
+            if ((Get-Command -Name 'Initialize-NativeHostCaptivePortalSupportFiles' -ErrorAction SilentlyContinue) -and
+                -not (Get-Command -Name 'Read-OpenPathCaptivePortalStateJson' -ErrorAction SilentlyContinue)) {
+                try {
+                    Initialize-NativeHostCaptivePortalSupportFiles -Only 'CaptivePortal.StateFiles.ps1'
+                }
+                catch {
+                    Write-NativeHostLog "Could not load CaptivePortal.StateFiles.ps1 for policy version markers: $_"
+                }
+            }
+            $markerHelpersReady =
+                (Get-Command -Name 'Get-OpenPathCapabilityStoragePath' -ErrorAction SilentlyContinue) -and
+                (Get-Command -Name 'Read-OpenPathCaptivePortalStateJson' -ErrorAction SilentlyContinue) -and
+                (Get-Command -Name 'ConvertTo-OpenPathUtcTimestamp' -ErrorAction SilentlyContinue)
+            if ($markerHelpersReady) {
+                if ((Get-Command -Name 'Test-NativeHostPortalInProgress' -ErrorAction SilentlyContinue) -and (Test-NativeHostPortalInProgress)) {
+                    $portalMarker = [System.Text.Encoding]::UTF8.GetBytes('@portal-active')
+                    $stream.WriteByte(0)
+                    $stream.Write($portalMarker, 0, $portalMarker.Length)
+                }
+                if ((Get-Command -Name 'Test-NativeHostDnsFailureModeOpen' -ErrorAction SilentlyContinue) -and (Test-NativeHostDnsFailureModeOpen)) {
+                    $failOpenMarker = [System.Text.Encoding]::UTF8.GetBytes('@dns-fail-open')
+                    $stream.WriteByte(0)
+                    $stream.Write($failOpenMarker, 0, $failOpenMarker.Length)
+                }
+            }
+            $version = -join ($sha.ComputeHash($stream.ToArray()) | ForEach-Object { $_.ToString('x2') })
         }
-        finally { $sha.Dispose() }
+        finally {
+            $stream.Dispose()
+            $sha.Dispose()
+        }
         $sections | Add-Member -NotePropertyName PolicyKnown -NotePropertyValue $true -Force
         $sections | Add-Member -NotePropertyName PolicyVersion -NotePropertyValue $version -Force
         return $sections

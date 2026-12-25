@@ -511,7 +511,9 @@ PYFIXTURE
 
     # Fail-open, then recovery by reactivating the firewall.
     printf '{\n    "status": "FAIL_OPEN"\n}\n' > "$state/health-status"
-    [ "$(ask get-navigation-policy)" = "false $version" ]
+    read -r current current_version <<<"$(ask get-navigation-policy)"
+    [ "$current" = "false" ]
+    [ "$current_version" != "$version" ]
     [ "$(ask check)" = "$check_before" ]
     agent 'source "$PROJECT_LIB/firewall.sh"; clear_fail_open_health_status'
     [ "$(ask get-navigation-policy)" = "true $version" ]

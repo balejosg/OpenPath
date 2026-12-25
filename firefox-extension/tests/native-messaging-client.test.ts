@@ -1544,4 +1544,39 @@ await describe('native messaging client persistent transport', async () => {
     assert.equal(await client.getNavigationPolicy(['dep.example']), null);
     assert.deepEqual(logged, []);
   });
+
+  await test('getNavigationPolicy and sendCheapRead kick reconnect when transport is in backoff', async () => {
+    let ensureCalls = 0;
+    const backoffTransport: PersistentNativeTransport = {
+      ensureConnected: () => {
+        ensureCalls += 1;
+        return Promise.resolve(false);
+      },
+      waitUntilReady: () => Promise.resolve(false),
+      isConnecting: () => false,
+      isReady: () => false,
+      supports: () => false,
+      getProtocolVersion: () => 2,
+      onReady: () => () => undefined,
+      getCapabilities: () => new Set(),
+      getLastDisconnectError: () => null,
+      getState: () => 'backoff',
+      call: () => Promise.reject(new Error('not ready')),
+      markUnhealthy: () => undefined,
+      shutdown: () => undefined,
+    };
+    const client = createNativeMessagingClient({
+      browserApi: createBrowserStub({ success: true, version: 'v1' }),
+      hostName: 'whitelist_native_host',
+      persistentTransport: backoffTransport,
+    });
+
+    assert.equal(await client.getNavigationPolicy(['dep.example']), null);
+    assert.equal(ensureCalls, 1);
+    assert.deepEqual(await client.sendCheapRead({ action: 'get-policy-version' }), {
+      success: true,
+      version: 'v1',
+    });
+    assert.equal(ensureCalls, 2);
+  });
 });
