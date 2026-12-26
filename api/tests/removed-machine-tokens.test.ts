@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
-const FIRST_NEW_MIGRATION = 38;
+const MIGRATION = { idx: 38, file: '0038_careful_ravenous.sql' };
 const drizzleDirectory = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 const connection = {
@@ -61,7 +61,11 @@ const { resolveMachineClientConfig, resolveMachineWhitelist } =
   await import('../src/services/machine-policy.service.js');
 const { config, setConfigForTests } = await import('../src/config.js');
 
-async function migrateUpTo(firstExcluded: number): Promise<void> {
+/**
+ * Every migration but this one. Later ones are applied too, because the current
+ * code reads their columns.
+ */
+async function migrateWithout(excluded: number): Promise<void> {
   const folder = mkdtempSync(path.join(tmpdir(), 'migrations-'));
   try {
     cpSync(drizzleDirectory, folder, { recursive: true });
@@ -69,7 +73,7 @@ async function migrateUpTo(firstExcluded: number): Promise<void> {
     const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
       entries: { idx: number }[];
     };
-    journal.entries = journal.entries.filter((entry) => entry.idx < firstExcluded);
+    journal.entries = journal.entries.filter((entry) => entry.idx !== excluded);
     writeFileSync(journalPath, JSON.stringify(journal));
     await migrate(db, { migrationsFolder: folder });
   } finally {
@@ -115,7 +119,7 @@ function hashes(...tokens: string[]): string[] {
 
 await describe('removed machine tokens', async () => {
   before(async () => {
-    await migrateUpTo(FIRST_NEW_MIGRATION);
+    await migrateWithout(MIGRATION.idx);
   });
 
   after(async () => {
@@ -147,7 +151,7 @@ await describe('removed machine tokens', async () => {
     };
 
     const beforeMigration = await capture();
-    await migrate(db, { migrationsFolder: drizzleDirectory });
+    await db.execute(sql.raw(readFileSync(path.join(drizzleDirectory, MIGRATION.file), 'utf8')));
 
     assert.deepEqual(await capture(), beforeMigration);
     assert.deepEqual(await recordedHashes(), []);

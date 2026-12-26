@@ -123,6 +123,8 @@ void describe('expireTemporaryRules', () => {
             defaultGroupId: null,
             activeGroupId: null,
             activeUnrestricted: false,
+            exclusiveAccess: false,
+            exclusiveTeacherId: null,
           },
           {
             id: 'classroom-2',
@@ -131,6 +133,8 @@ void describe('expireTemporaryRules', () => {
             defaultGroupId: null,
             activeGroupId: null,
             activeUnrestricted: false,
+            exclusiveAccess: false,
+            exclusiveTeacherId: null,
           },
           {
             id: 'classroom-unbound',
@@ -139,6 +143,8 @@ void describe('expireTemporaryRules', () => {
             defaultGroupId: null,
             activeGroupId: null,
             activeUnrestricted: false,
+            exclusiveAccess: false,
+            exclusiveTeacherId: null,
           },
         ]),
       resolveScopes: (classrooms) => {

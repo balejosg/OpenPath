@@ -25,6 +25,19 @@ export const updateClassroomInputSchema = z.object({
   captivePortalDomains: z.array(z.string()).optional(),
 });
 
+export const previewExclusiveTeacherInputSchema = z.object({
+  classroomId: z.string().min(1),
+  teacherId: z.string().min(1),
+});
+
+export const setExclusiveTeacherInputSchema = z.object({
+  classroomId: z.string().min(1),
+  /** Null shares the classroom again. */
+  teacherId: z.string().min(1).nullable(),
+  /** Reservations of other teachers that the administrator agreed to delete. */
+  confirmedReservationIds: z.array(z.string().min(1)).max(1000).default([]),
+});
+
 export const setActiveGroupInputSchema = z
   .object({
     id: z.string(),

@@ -7,6 +7,7 @@ import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
+import ClassroomExclusiveAccessCard from '../components/classrooms/ClassroomExclusiveAccessCard';
 import ClassroomVmInternetCard, {
   getClassroomVmInternetStateLine,
 } from '../components/classrooms/ClassroomVmInternetCard';
@@ -163,6 +164,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     requestOneOffScheduleDelete,
     closeScheduleDelete,
     handleConfirmDeleteSchedule,
+    refetchSchedules,
   } = useClassroomSchedules({
     selectedClassroomId: selectedClassroom?.id ?? null,
     onSchedulesUpdated: async () => {
@@ -258,6 +260,19 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
           vmInternetSummary={vmInternetSummary}
+          exclusiveAccessCard={
+            admin && selectedClassroom ? (
+              <ClassroomExclusiveAccessCard
+                classroomId={selectedClassroom.id}
+                exclusiveAccess={selectedClassroom.exclusiveAccess ?? false}
+                exclusiveTeacherId={selectedClassroom.exclusiveTeacherId ?? null}
+                onChanged={async () => {
+                  // Assigning a teacher may have deleted reservations from the calendar.
+                  await Promise.all([refetchClassrooms(), refetchSchedules()]);
+                }}
+              />
+            ) : undefined
+          }
           classroomAppsCard={
             selectedClassroom ? (
               <div className="space-y-4">

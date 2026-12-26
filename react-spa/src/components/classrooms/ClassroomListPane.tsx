@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Search, Laptop, AlertCircle, Loader2, Star } from 'lucide-react';
+import { Plus, Search, Laptop, AlertCircle, Loader2, Star, Lock } from 'lucide-react';
 
 import type { Classroom } from '../../types';
 import {
@@ -127,13 +127,21 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
                 }`}
               >
                 <div className="flex justify-between items-start mb-2">
-                  <h3
-                    className={`font-semibold text-sm ${
-                      selectedClassroomId === room.id ? 'text-blue-800' : 'text-slate-800'
-                    }`}
-                  >
-                    {room.name}
-                  </h3>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h3
+                      className={`font-semibold text-sm ${
+                        selectedClassroomId === room.id ? 'text-blue-800' : 'text-slate-800'
+                      }`}
+                    >
+                      {room.name}
+                    </h3>
+                    {room.exclusiveAccess && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                        <Lock size={10} aria-hidden="true" />
+                        {t('classrooms.list.exclusive')}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2">
                     {selectedClassroomId === room.id && (
                       <div className="w-2 h-2 rounded-full bg-blue-500"></div>

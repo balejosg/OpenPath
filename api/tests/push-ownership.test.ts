@@ -177,11 +177,13 @@ void describe('Push Notifications API - ownership scopes', { timeout: 45_000 }, 
 
   void test('notifications carry the group name and distinguish own from foreign groups', async () => {
     const { db } = await import('../src/db/index.js');
-    const { pushSubscriptions, whitelistGroups } = await import('../src/db/schema.js');
+    const { classrooms, machines, pushSubscriptions, whitelistGroups } =
+      await import('../src/db/schema.js');
     const { saveSubscription, notifyTeachersOfNewRequest } = await import('../src/lib/push.js');
     const scenario = getPushScenario();
     const suffix = `${String(Date.now())}-${Math.random().toString(36).slice(2, 6)}`;
     const groupName = `push-notify-${suffix}`;
+    const classroomId = `push-room-${suffix}`;
     const groupId = await createGroupAsAdmin(groupName);
 
     const adminOwn = createMockSubscription('notify-admin-own');
@@ -234,11 +236,32 @@ void describe('Push Notifications API - ownership scopes', { timeout: 45_000 }, 
       assert.match(otherPayload.body, new RegExp(groupName));
       assert.equal(otherPayload.data.groupName, groupName);
       assert.equal(otherPayload.data.isOwnGroup, false);
+
+      // The classroom is now exclusive and has no teacher: administrators only.
+      await db.insert(classrooms).values({
+        id: classroomId,
+        name: classroomId,
+        displayName: 'Exclusive push classroom',
+        exclusiveAccess: true,
+      });
+      await db.insert(machines).values({ id: classroomId, hostname: classroomId, classroomId });
+      captured.clear();
+      await notifyTeachersOfNewRequest({ ...request, machineHostname: classroomId });
+      assert.deepEqual([...captured.keys()], [adminOwn.endpoint]);
+
+      await db
+        .update(classrooms)
+        .set({ exclusiveTeacherId: scenario.teacherUserId })
+        .where(eq(classrooms.id, classroomId));
+      captured.clear();
+      await notifyTeachersOfNewRequest({ ...request, machineHostname: classroomId });
+      assert.deepEqual([...captured.keys()].sort(), [...endpoints].sort());
     } finally {
       (
         webPush as unknown as { sendNotification: typeof originalSendNotification }
       ).sendNotification = originalSendNotification;
       await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.endpoint, endpoints));
+      await db.delete(classrooms).where(eq(classrooms.id, classroomId));
       await db.delete(whitelistGroups).where(eq(whitelistGroups.id, groupId));
     }
   });

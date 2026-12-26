@@ -3,6 +3,7 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
+import { filterUserIdsByExclusiveAccess } from '@openpath/domain-db/classroom-exclusive-access';
 import { getLocalAccessRule } from '@openpath/shared/domain';
 import { eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
@@ -104,7 +105,15 @@ export async function notifyTeachersOfNewRequest(
         : request.groupId;
   const ownerUserId = group?.ownerUserId ?? null;
 
-  const subscriptions = await getSubscriptionsForGroup(request.groupId);
+  const groupSubscriptions = await getSubscriptionsForGroup(request.groupId);
+  const recipients = await filterUserIdsByExclusiveAccess(
+    db,
+    request.machineHostname,
+    groupSubscriptions.map((subscription) => subscription.userId)
+  );
+  const subscriptions = groupSubscriptions.filter((subscription) =>
+    recipients.has(subscription.userId)
+  );
   if (subscriptions.length === 0) {
     return { sent: 0, failed: 0, noSubscriptions: true };
   }

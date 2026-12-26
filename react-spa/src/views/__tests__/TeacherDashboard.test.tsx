@@ -255,6 +255,8 @@ function makeClassroom(overrides: Partial<MockClassroomListItem> = {}): MockClas
     onlineMachineCount: 10,
     status: 'operational',
     captivePortalDomains: [],
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     machines: [],
     ...overrides,
   };

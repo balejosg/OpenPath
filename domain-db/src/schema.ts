@@ -159,6 +159,13 @@ export const classrooms = pgTable(
     vmInternetAllowedUntil: timestamp('vm_internet_allowed_until', { withTimezone: true }),
     vmInternetBoundGroupId: varchar('vm_internet_bound_group_id', { length: 50 }),
     vmInternetBoundGroupSource: varchar('vm_internet_bound_group_source', { length: 16 }),
+    // Exclusive access: only administrators and this teacher reach the classroom.
+    // The flag is separate from the teacher so that deleting the user leaves the
+    // classroom closed (administrators only) instead of open to every teacher.
+    exclusiveAccess: boolean('exclusive_access').default(false).notNull(),
+    exclusiveTeacherId: varchar('exclusive_teacher_id', { length: 50 }).references(() => users.id, {
+      onDelete: 'set null',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
@@ -166,6 +173,10 @@ export const classrooms = pgTable(
     check(
       'classrooms_active_unrestricted_check',
       sql`NOT ${table.activeUnrestricted} OR ${table.activeGroupId} IS NULL`
+    ),
+    check(
+      'classrooms_exclusive_teacher_check',
+      sql`${table.exclusiveAccess} OR ${table.exclusiveTeacherId} IS NULL`
     ),
   ]
 );

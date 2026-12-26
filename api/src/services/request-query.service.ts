@@ -1,3 +1,5 @@
+import { filterRequestsByExclusiveAccess } from '@openpath/domain-db/classroom-exclusive-access';
+import { db } from '../db/index.js';
 import * as storage from '../lib/storage.js';
 import * as groupsStorage from '../lib/groups-storage.js';
 import * as auth from '../lib/auth.js';
@@ -85,6 +87,15 @@ async function attachClassDurationAvailability(
   });
 }
 
+/** False when the request comes from a classroom that is exclusive to someone else. */
+export async function canReachRequestClassroom(
+  user: JWTPayload,
+  request: { machineHostname?: string | null | undefined }
+): Promise<boolean> {
+  const viewer = { userId: user.sub, admin: auth.isAdminToken(user) };
+  return (await filterRequestsByExclusiveAccess(db, [request], viewer)).length > 0;
+}
+
 export async function listRequests(
   status: RequestStatus | null,
   user: JWTPayload,
@@ -94,7 +105,11 @@ export async function listRequests(
 
   const groups = auth.getApprovalGroups(user);
   if (groups !== 'all') {
-    requests = requests.filter((request) => groups.includes(request.groupId));
+    requests = await filterRequestsByExclusiveAccess(
+      db,
+      requests.filter((request) => groups.includes(request.groupId)),
+      { userId: user.sub, admin: false }
+    );
   } else if (scope === 'own') {
     const ownedGroups = await groupsStorage.getAllGroups();
     const ownedGroupIds = new Set(
@@ -117,7 +132,10 @@ export async function getRequest(
   }
 
   const groups = auth.getApprovalGroups(user);
-  if (groups !== 'all' && !groups.includes(request.groupId)) {
+  if (
+    (groups !== 'all' && !groups.includes(request.groupId)) ||
+    !(await canReachRequestClassroom(user, request))
+  ) {
     return {
       ok: false,
       error: { code: 'FORBIDDEN', message: 'You do not have access to this request' },

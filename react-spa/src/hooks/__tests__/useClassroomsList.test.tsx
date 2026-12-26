@@ -82,6 +82,8 @@ describe('useClassroomsList', () => {
         status: 'operational',
         onlineMachineCount: 10,
         captivePortalDomains: [],
+        exclusiveAccess: false,
+        exclusiveTeacherId: null,
         machines: [],
       },
     ]);
@@ -140,6 +142,8 @@ describe('useClassroomsList', () => {
         currentGroupSource: 'manual',
         status: 'operational',
         onlineMachineCount: 10,
+        exclusiveAccess: false,
+        exclusiveTeacherId: null,
         machines: [],
       },
     ]);

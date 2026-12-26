@@ -33,6 +33,8 @@ function makeScope(overrides: Partial<ClassroomAccessScope> = {}): ClassroomAcce
     activeGroupId: null,
     currentGroupId: null,
     currentGroupSource: 'none',
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     ...overrides,
   };
 }

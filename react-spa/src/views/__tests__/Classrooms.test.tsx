@@ -37,6 +37,7 @@ const mockExemptionsListQuery = vi.fn();
 const mockListApprovedAppsQuery = vi.fn();
 const mockListAppRequestsQuery = vi.fn();
 const mockGetVmInternetQuery = vi.fn();
+const mockUsersListQuery = vi.fn((): Promise<unknown[]> => Promise.resolve([]));
 
 vi.mock('../../lib/trpc', () => ({
   trpc: {
@@ -54,6 +55,9 @@ vi.mock('../../lib/trpc', () => ({
       listApprovedApps: { query: (): unknown => mockListApprovedAppsQuery() },
       listAppRequests: { query: (): unknown => mockListAppRequestsQuery() },
       getVmInternet: { query: (): unknown => mockGetVmInternetQuery() },
+    },
+    users: {
+      list: { query: (): unknown => mockUsersListQuery() },
     },
     groups: {
       list: { query: (): unknown => mockGroupsListQuery() },
@@ -383,6 +387,25 @@ describe('Classrooms', () => {
     mockListApprovedAppsQuery.mockImplementation(pendingForever);
     mockListAppRequestsQuery.mockImplementation(pendingForever);
     mockGetVmInternetQuery.mockImplementation(pendingForever);
+  });
+
+  it('offers exclusive access in the settings to administrators', async () => {
+    installHookOverrides({ admin: true });
+
+    renderClassrooms();
+
+    expect(await screen.findByTestId('classroom-exclusive-access-card')).toBeInTheDocument();
+    await waitFor(() => expect(mockUsersListQuery).toHaveBeenCalled());
+  });
+
+  it('hides exclusive access from teachers and never asks for the user list', () => {
+    mockUsersListQuery.mockClear();
+    installHookOverrides({ admin: false });
+
+    renderClassrooms();
+
+    expect(screen.queryByTestId('classroom-exclusive-access-card')).not.toBeInTheDocument();
+    expect(mockUsersListQuery).not.toHaveBeenCalled();
   });
 
   it('renders the Windows action for the currently selected classroom', async () => {

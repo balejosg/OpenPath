@@ -11,6 +11,7 @@ import {
   type ApprovalDurationValue,
 } from '@openpath/domain-db/temporary-approval';
 import { getConfiguredScheduleTimeZone, getScheduleClock } from '../lib/schedule-clock.js';
+import { canReachRequestClassroom } from './request-query.service.js';
 import { resolveRequestClassContext } from './request-approval-class-context.service.js';
 
 import type { RequestResult } from './request-service-shared.js';
@@ -53,10 +54,10 @@ export async function approveRequest(
   const hasRawPermission = auth.canApproveGroup(user, rawTargetGroup);
   const resolvedTarget = await resolveGroupTarget(rawTargetGroup);
 
-  if (
-    !hasRawPermission &&
-    (!resolvedTarget || !canApproveResolvedTarget(user, rawTargetGroup, resolvedTarget))
-  ) {
+  const hasGroupPermission =
+    hasRawPermission ||
+    (resolvedTarget !== null && canApproveResolvedTarget(user, rawTargetGroup, resolvedTarget));
+  if (!hasGroupPermission || !(await canReachRequestClassroom(user, request))) {
     return {
       ok: false,
       error: { code: 'FORBIDDEN', message: 'You do not have permission to approve for this group' },
@@ -175,7 +176,10 @@ export async function rejectRequest(
     };
   }
 
-  if (!auth.canApproveGroup(user, request.groupId)) {
+  if (
+    !auth.canApproveGroup(user, request.groupId) ||
+    !(await canReachRequestClassroom(user, request))
+  ) {
     return {
       ok: false,
       error: { code: 'FORBIDDEN', message: 'You do not have permission to manage this request' },

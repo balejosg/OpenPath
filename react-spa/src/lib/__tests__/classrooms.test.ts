@@ -14,7 +14,12 @@ import {
 const baseItem = {
   createdAt: '2026-03-06T10:00:00.000Z',
   updatedAt: '2026-03-06T10:00:00.000Z',
-} satisfies Pick<ClassroomListItem, 'createdAt' | 'updatedAt'>;
+  exclusiveAccess: false,
+  exclusiveTeacherId: null,
+} satisfies Pick<
+  ClassroomListItem,
+  'createdAt' | 'updatedAt' | 'exclusiveAccess' | 'exclusiveTeacherId'
+>;
 
 type CompatibleClassroomListItem = ClassroomListItem & {
   defaultGroupDisplayName?: string | null;
@@ -64,6 +69,8 @@ describe('classrooms adapter', () => {
       status: 'operational',
       onlineMachineCount: 10,
       captivePortalDomains: ['login.example.test'],
+      exclusiveAccess: false,
+      exclusiveTeacherId: null,
       machines: [],
     });
 
@@ -175,6 +182,37 @@ describe('classrooms adapter', () => {
         unrestricted: false,
       },
     ]);
+  });
+
+  it('carries exclusive access and treats an API without it as shared', () => {
+    const item: CompatibleClassroomListItem = {
+      ...baseItem,
+      id: 'classroom-x',
+      name: 'Aula X',
+      displayName: 'Aula X',
+      defaultGroupId: null,
+      machineCount: 0,
+      activeGroupId: null,
+      activeGroupUnrestricted: false,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      onlineMachineCount: 0,
+      captivePortalDomains: [],
+      machines: [],
+    };
+
+    expect(
+      toClassroom({ ...item, exclusiveAccess: true, exclusiveTeacherId: 'teacher-1' })
+    ).toMatchObject({ exclusiveAccess: true, exclusiveTeacherId: 'teacher-1' });
+
+    const older: Record<string, unknown> = { ...item };
+    delete older.exclusiveAccess;
+    delete older.exclusiveTeacherId;
+    expect(toClassroom(older as ClassroomListItem)).toMatchObject({
+      exclusiveAccess: false,
+      exclusiveTeacherId: null,
+    });
   });
 
   it('includes free browsing manual overrides as active classrooms', () => {

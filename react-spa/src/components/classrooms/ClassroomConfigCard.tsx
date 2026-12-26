@@ -24,6 +24,7 @@ interface ClassroomConfigCardProps {
   classroomSource: CurrentGroupSource;
   groupById: ReadonlyMap<string, GroupLike>;
   vmInternetSummary?: React.ReactNode;
+  exclusiveAccessCard?: React.ReactNode;
   onOpenDeleteDialog: () => void;
   onRequestActiveGroupChange: (next: string) => void;
   onDefaultGroupChange: (next: string) => void | Promise<void>;
@@ -81,6 +82,7 @@ export default function ClassroomConfigCard({
   classroomSource,
   groupById,
   vmInternetSummary,
+  exclusiveAccessCard,
   onOpenDeleteDialog,
   onRequestActiveGroupChange,
   onDefaultGroupChange,
@@ -333,6 +335,7 @@ export default function ClassroomConfigCard({
       ) : null}
 
       {vmInternetSummary ? <div className="mt-4">{vmInternetSummary}</div> : null}
+      {exclusiveAccessCard ? <div className="mt-4">{exclusiveAccessCard}</div> : null}
     </div>
   );
 }

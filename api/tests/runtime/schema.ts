@@ -113,6 +113,8 @@ async function ensureClassroomsSchema(): Promise<void> {
     '"vm_internet_allowed_until" timestamp with time zone',
     '"vm_internet_bound_group_id" varchar(50)',
     '"vm_internet_bound_group_source" varchar(16)',
+    '"exclusive_access" boolean DEFAULT false NOT NULL',
+    '"exclusive_teacher_id" varchar(50)',
   ];
 
   for (const column of columns) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { trpc } from '../lib/trpc';
 import { resolveTrpcErrorMessage } from '../lib/error-utils';
@@ -82,6 +82,13 @@ export const useClassroomSchedules = ({
 
     void fetchSchedules(selectedClassroomId);
   }, [selectedClassroomId, fetchSchedules]);
+
+  // Reads the ref so that a late caller never loads a classroom that is no longer shown.
+  const selectedClassroomIdRef = useRef(selectedClassroomId);
+  selectedClassroomIdRef.current = selectedClassroomId;
+  const refetchSchedules = useCallback(async () => {
+    if (selectedClassroomIdRef.current) await fetchSchedules(selectedClassroomIdRef.current);
+  }, [fetchSchedules]);
 
   const openScheduleCreate = useCallback((dayOfWeek?: number, startTime?: string) => {
     const normalizedDay =
@@ -302,5 +309,6 @@ export const useClassroomSchedules = ({
     requestOneOffScheduleDelete,
     closeScheduleDelete,
     handleConfirmDeleteSchedule,
+    refetchSchedules,
   };
 };

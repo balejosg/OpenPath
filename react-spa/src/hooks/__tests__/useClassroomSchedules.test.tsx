@@ -276,4 +276,22 @@ describe('useClassroomSchedules', () => {
     expect(result.current.scheduleDeleteTarget).toBeNull();
     expect(result.current.scheduleError).toBe('');
   });
+
+  it('reloads the shown classroom on request, even from a stale callback', async () => {
+    const { result, rerender } = renderHook(
+      ({ selectedClassroomId }) => useClassroomSchedules({ selectedClassroomId }),
+      { initialProps: { selectedClassroomId: 'classroom-1' } }
+    );
+    await waitFor(() => expect(result.current.schedules).toHaveLength(1));
+    const staleRefetch = result.current.refetchSchedules;
+
+    rerender({ selectedClassroomId: 'classroom-2' });
+    await waitFor(() => expect(result.current.loadingSchedules).toBe(false));
+    mockGetByClassroomQuery.mockClear();
+    await act(() => staleRefetch());
+
+    expect(mockGetByClassroomQuery).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'classroom-2',
+    });
+  });
 });

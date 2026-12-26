@@ -30,6 +30,8 @@ const classroomModels: ClassroomListModel[] = [
     status: 'operational',
     onlineMachineCount: 10,
     captivePortalDomains: [],
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     machines: [],
   },
   {
@@ -46,6 +48,8 @@ const classroomModels: ClassroomListModel[] = [
     status: 'operational',
     onlineMachineCount: 8,
     captivePortalDomains: [],
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     machines: [],
   },
 ];
@@ -66,6 +70,8 @@ const classrooms: Classroom[] = [
     status: 'operational',
     onlineMachineCount: 10,
     captivePortalDomains: [],
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     machines: [],
   },
   {
@@ -83,6 +89,8 @@ const classrooms: Classroom[] = [
     status: 'operational',
     onlineMachineCount: 8,
     captivePortalDomains: [],
+    exclusiveAccess: false,
+    exclusiveTeacherId: null,
     machines: [],
   },
 ];

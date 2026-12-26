@@ -41,6 +41,8 @@ export interface ClassroomListModel {
   status: Classroom['status'];
   onlineMachineCount: number;
   captivePortalDomains?: string[];
+  exclusiveAccess?: boolean;
+  exclusiveTeacherId?: string | null;
   machines: Classroom['machines'];
 }
 
@@ -88,6 +90,9 @@ export function toClassroomListModel(item: ClassroomListItem): ClassroomListMode
     status: item.status,
     onlineMachineCount: item.onlineMachineCount,
     captivePortalDomains: item.captivePortalDomains,
+    // Older APIs omit these: such classrooms are shared.
+    exclusiveAccess: (item.exclusiveAccess as boolean | undefined) ?? false,
+    exclusiveTeacherId: (item.exclusiveTeacherId as string | null | undefined) ?? null,
     machines: item.machines,
   };
 }
@@ -112,6 +117,8 @@ export function toClassroomFromModel(model: ClassroomListModel): Classroom {
     status: model.status,
     onlineMachineCount: model.onlineMachineCount,
     captivePortalDomains: model.captivePortalDomains ?? [],
+    exclusiveAccess: model.exclusiveAccess ?? false,
+    exclusiveTeacherId: model.exclusiveTeacherId ?? null,
     machines: model.machines,
   };
 }

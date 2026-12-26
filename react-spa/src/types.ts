@@ -42,6 +42,10 @@ export interface Classroom {
   status: ClassroomStatus;
   onlineMachineCount: number;
   captivePortalDomains?: string[];
+  /** Only the assigned teacher and administrators see or manage the classroom. */
+  exclusiveAccess?: boolean;
+  /** Null on an exclusive classroom whose teacher left: administrators only. */
+  exclusiveTeacherId?: string | null;
   machines?: {
     id: string;
     hostname: string;

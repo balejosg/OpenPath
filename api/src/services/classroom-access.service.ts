@@ -1,3 +1,4 @@
+import { exclusiveAccessAllows } from '@openpath/domain-db/classroom-exclusive-access';
 import * as auth from '../lib/auth.js';
 import * as classroomStorage from '../lib/classroom-storage.js';
 import type {
@@ -7,12 +8,40 @@ import type {
 } from './classroom-service-shared.js';
 import { normalizeCurrentGroupSource } from './classroom-service-shared.js';
 
+type ClassroomExclusivityScope = Pick<
+  ClassroomAccessScope,
+  'exclusiveAccess' | 'exclusiveTeacherId'
+>;
+
+/**
+ * Decides an exclusive classroom on its own: its teacher and administrators get
+ * in, whatever group applies, and nobody else does. Null when it is shared.
+ */
+function resolveExclusiveAccess(
+  user: ClassroomUser,
+  scope: ClassroomExclusivityScope
+): boolean | null {
+  if (!scope.exclusiveAccess) {
+    return null;
+  }
+
+  const admin = auth.isAdminToken(user);
+  const teacher = user.roles.some((role) => role.role === 'teacher');
+  return (admin || teacher) && exclusiveAccessAllows(scope, { userId: user.sub, admin });
+}
+
 function canAccessClassroomScope(
   user: ClassroomUser,
-  scope: Pick<ClassroomAccessScope, 'defaultGroupId' | 'activeGroupId' | 'currentGroupId'>
+  scope: ClassroomExclusivityScope &
+    Pick<ClassroomAccessScope, 'defaultGroupId' | 'activeGroupId' | 'currentGroupId'>
 ): boolean {
   if (auth.isAdminToken(user)) {
     return true;
+  }
+
+  const exclusive = resolveExclusiveAccess(user, scope);
+  if (exclusive !== null) {
+    return exclusive;
   }
 
   const candidateGroupIds = [
@@ -42,6 +71,8 @@ async function resolveClassroomAccessScope(
     activeGroupId: scope.activeGroupId,
     currentGroupId: scope.currentGroupId,
     currentGroupSource: normalizeCurrentGroupSource(scope.currentGroupSource),
+    exclusiveAccess: scope.exclusiveAccess,
+    exclusiveTeacherId: scope.exclusiveTeacherId,
   };
 }
 
@@ -50,6 +81,11 @@ function canUseClassroomScope(
   scope: ClassroomAccessScope,
   purpose: ClassroomAccessPurpose
 ): boolean {
+  const exclusive = resolveExclusiveAccess(user, scope);
+  if (exclusive !== null) {
+    return exclusive;
+  }
+
   if (purpose === 'enroll' && scope.currentGroupSource === 'none') {
     return true;
   }

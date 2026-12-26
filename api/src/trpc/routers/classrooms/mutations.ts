@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 
 import ClassroomService from '../../../services/classroom.service.js';
 import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
+import * as ExclusiveAccessService from '../../../services/classroom-exclusive-access.service.js';
 import * as VmInternetService from '../../../services/classroom-vm-internet.service.js';
 import type { Context } from '../../context.js';
 import {
@@ -25,6 +26,7 @@ import {
   rejectAppRequestInputSchema,
   removeApprovedAppInputSchema,
   setActiveGroupInputSchema,
+  setExclusiveTeacherInputSchema,
   setFavoriteClassroomInputSchema,
   setVmInternetDefaultInputSchema,
   updateClassroomInputSchema,
@@ -99,6 +101,16 @@ export const classroomMutationProcedures = {
     }
     return result.data;
   }),
+
+  setExclusiveTeacher: adminProcedure
+    .input(setExclusiveTeacherInputSchema)
+    .mutation(async ({ input }) => {
+      const result = await ExclusiveAccessService.setExclusiveTeacher(input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
 
   setActiveGroup: teacherProcedure
     .input(setActiveGroupInputSchema)

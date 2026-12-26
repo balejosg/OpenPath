@@ -1,5 +1,6 @@
 import ClassroomService from '../../../services/classroom.service.js';
 import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
+import * as ExclusiveAccessService from '../../../services/classroom-exclusive-access.service.js';
 import * as VmInternetService from '../../../services/classroom-vm-internet.service.js';
 import { adminProcedure, teacherProcedure } from '../../trpc.js';
 import {
@@ -8,6 +9,7 @@ import {
   listAppRequestsInputSchema,
   listApprovedAppsInputSchema,
   listMachinesInputSchema,
+  previewExclusiveTeacherInputSchema,
   vmInternetClassroomInputSchema,
 } from './schemas.js';
 import { throwClassroomServiceError } from './shared.js';
@@ -46,6 +48,16 @@ export const classroomQueryProcedures = {
   listMachines: adminProcedure.input(listMachinesInputSchema).query(async ({ input }) => {
     return await ClassroomService.listMachines(input.classroomId);
   }),
+
+  previewExclusiveTeacher: adminProcedure
+    .input(previewExclusiveTeacherInputSchema)
+    .query(async ({ input }) => {
+      const result = await ExclusiveAccessService.previewExclusiveTeacher(input);
+      if (!result.ok) {
+        throwClassroomServiceError(result.error);
+      }
+      return result.data;
+    }),
 
   getVmInternet: teacherProcedure
     .input(vmInternetClassroomInputSchema)

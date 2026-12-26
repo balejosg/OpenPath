@@ -3,6 +3,7 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
+import { hasRequestWithSameAudience } from '@openpath/domain-db/classroom-exclusive-access';
 import { and, count, desc, eq, sql } from 'drizzle-orm';
 import { db, requests } from '../db/index.js';
 import type { DomainRequest, RequestStatus } from '../types/index.js';
@@ -71,7 +72,11 @@ export async function getRequestById(id: string): Promise<DomainRequest | null> 
   return result[0] ? toStorageType(result[0]) : null;
 }
 
-export async function hasPendingRequest(domain: string, groupId?: string): Promise<boolean> {
+export async function hasPendingRequest(
+  domain: string,
+  groupId?: string,
+  machineHostname?: string
+): Promise<boolean> {
   // Dedupe is scoped per group: a pending request in one group must not suppress
   // (or be discoverable via CONFLICT from) another group's request for the same
   // domain. Callers that already resolved the request-eligible group pass it in;
@@ -84,13 +89,14 @@ export async function hasPendingRequest(domain: string, groupId?: string): Promi
     conditions.push(eq(requests.groupId, groupId));
   }
 
-  const result = await db
-    .select({ id: requests.id })
+  const pending = await db
+    .select({ machineHostname: requests.machineHostname })
     .from(requests)
-    .where(and(...conditions))
-    .limit(1);
+    .where(and(...conditions));
 
-  return result.length > 0;
+  // Requests from an exclusive classroom and from a shared one reach different
+  // people, so neither suppresses the other.
+  return hasRequestWithSameAudience(db, pending, machineHostname);
 }
 
 export async function getStats(): Promise<RequestStats> {

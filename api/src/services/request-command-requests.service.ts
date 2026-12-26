@@ -35,7 +35,13 @@ export async function createRequest(
     };
   }
 
-  if (await storage.hasPendingRequest(normalizedInput.domain, resolvedGroupId)) {
+  if (
+    await storage.hasPendingRequest(
+      normalizedInput.domain,
+      resolvedGroupId,
+      normalizedInput.machineHostname
+    )
+  ) {
     return {
       ok: false,
       error: { code: 'CONFLICT', message: 'Pending request exists for this domain' },

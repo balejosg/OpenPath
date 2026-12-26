@@ -2,6 +2,7 @@ import type React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Classroom } from '../../../types';
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 import ClassroomListPane from '../ClassroomListPane';
 
 function buildClassroom(overrides: Partial<Classroom> = {}): Classroom {
@@ -97,5 +98,25 @@ describe('ClassroomListPane favorites', () => {
     });
 
     expect(props.onSelectClassroom).not.toHaveBeenCalled();
+  });
+});
+
+describe('ClassroomListPane exclusive access', () => {
+  it('marks only the exclusive classrooms, for teachers too', () => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <ClassroomListPane
+          {...buildProps({
+            filteredClassrooms: [
+              buildClassroom({ id: 'classroom-1', name: 'Aula 1', exclusiveAccess: true }),
+              buildClassroom({ id: 'classroom-2', name: 'Aula 2' }),
+            ],
+          })}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    expect(screen.getByRole('button', { name: 'Aula 1' })).toHaveTextContent('Exclusiva');
+    expect(screen.getByRole('button', { name: 'Aula 2' })).not.toHaveTextContent('Exclusiva');
   });
 });

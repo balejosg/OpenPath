@@ -93,6 +93,35 @@ export const productI18nCatalogs = {
     'dashboard.quickAccess.manageRules': 'Manage rules',
     'dashboard.quickAccess.moreGroups': 'Showing {visibleCount} of {totalCount} groups.',
     'dashboard.quickAccess.moreGroupsHint': 'Go to "Groups" to see all.',
+    'classrooms.list.exclusive': 'Exclusive',
+    'classroomExclusive.label': 'Classroom access',
+    'classroomExclusive.shared': 'Shared with all teachers',
+    'classroomExclusive.adminsOnly': 'Administrators only',
+    'classroomExclusive.help.shared':
+      'Teachers and administrators can currently see and manage it.',
+    'classroomExclusive.help.exclusive':
+      'Only {name} and administrators can currently see and manage it.',
+    'classroomExclusive.help.adminsOnly':
+      'The assigned teacher is no longer available, so only administrators can see and manage it. You can choose another teacher.',
+    'classroomExclusive.loading': 'Loading teachers...',
+    'classroomExclusive.usersError': 'Unable to load teachers.',
+    'classroomExclusive.assign.title': 'Make classroom exclusive',
+    'classroomExclusive.assign.body':
+      'Only {name} and administrators will see and manage the classroom.',
+    'classroomExclusive.assign.deleted':
+      'These reservations by other teachers will be deleted and cannot be recovered:',
+    'classroomExclusive.assign.action': 'Assign',
+    'classroomExclusive.assign.actionDeleteSingular': 'Delete 1 reservation and assign',
+    'classroomExclusive.assign.actionDeletePlural': 'Delete {count} reservations and assign',
+    'classroomExclusive.share.title': 'Share classroom',
+    'classroomExclusive.share.body':
+      'All teachers will have the access they had before. Deleted reservations will not come back.',
+    'classroomExclusive.share.action': 'Share',
+    'classroomExclusive.error.reservationsChanged':
+      'The reservations have changed. Review the list and confirm again.',
+    'classroomExclusive.error.notATeacher':
+      'The chosen person is no longer a teacher. Choose someone else.',
+    'classroomExclusive.error.generic': 'Unable to change classroom access. Try again.',
     'classrooms.list.title': 'Classrooms',
     'classrooms.list.new': 'New classroom',
     'classrooms.list.searchPlaceholder': 'Search classroom...',
@@ -1160,6 +1189,34 @@ export const productI18nCatalogs = {
     'dashboard.quickAccess.manageRules': 'Gestionar reglas',
     'dashboard.quickAccess.moreGroups': 'Mostrando {visibleCount} de {totalCount} grupos.',
     'dashboard.quickAccess.moreGroupsHint': 'Ve a "Grupos" para ver todos.',
+    'classrooms.list.exclusive': 'Exclusiva',
+    'classroomExclusive.label': 'Acceso al aula',
+    'classroomExclusive.shared': 'Compartida con todo el profesorado',
+    'classroomExclusive.adminsOnly': 'Solo administradores',
+    'classroomExclusive.help.shared':
+      'Ahora pueden verla y gestionarla el profesorado y los administradores.',
+    'classroomExclusive.help.exclusive':
+      'Ahora solo pueden verla y gestionarla {name} y los administradores.',
+    'classroomExclusive.help.adminsOnly':
+      'El docente asignado ya no está disponible, así que solo pueden verla y gestionarla los administradores. Puedes elegir otro docente.',
+    'classroomExclusive.loading': 'Cargando profesorado...',
+    'classroomExclusive.usersError': 'No se pudo cargar el profesorado.',
+    'classroomExclusive.assign.title': 'Asignar aula en exclusiva',
+    'classroomExclusive.assign.body':
+      'Solo {name} y los administradores verán y gestionarán el aula.',
+    'classroomExclusive.assign.deleted':
+      'Se eliminarán estas reservas de otros docentes y no se podrán recuperar:',
+    'classroomExclusive.assign.action': 'Asignar',
+    'classroomExclusive.assign.actionDeleteSingular': 'Eliminar 1 reserva y asignar',
+    'classroomExclusive.assign.actionDeletePlural': 'Eliminar {count} reservas y asignar',
+    'classroomExclusive.share.title': 'Compartir aula',
+    'classroomExclusive.share.body':
+      'Todo el profesorado volverá a tener el acceso que tenía antes. Las reservas eliminadas no se recuperan.',
+    'classroomExclusive.share.action': 'Compartir',
+    'classroomExclusive.error.reservationsChanged':
+      'Las reservas han cambiado. Revisa la lista y vuelve a confirmar.',
+    'classroomExclusive.error.notATeacher': 'La persona elegida ya no es docente. Elige otra.',
+    'classroomExclusive.error.generic': 'No se pudo cambiar el acceso al aula. Inténtalo de nuevo.',
     'classrooms.list.title': 'Aulas',
     'classrooms.list.new': 'Nueva aula',
     'classrooms.list.searchPlaceholder': 'Buscar aula...',

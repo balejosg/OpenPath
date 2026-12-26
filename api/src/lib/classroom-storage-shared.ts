@@ -15,6 +15,8 @@ export interface ClassroomWithCount {
   activeGroupId: string | null;
   activeUnrestricted: boolean;
   captivePortalDomains: string[];
+  exclusiveAccess: boolean;
+  exclusiveTeacherId: string | null;
   createdAt: Date;
   updatedAt: Date;
   machineCount: number;
@@ -27,6 +29,8 @@ export interface ClassroomPolicyScopeSource {
   defaultGroupId: string | null;
   activeGroupId: string | null;
   activeUnrestricted: boolean;
+  exclusiveAccess: boolean;
+  exclusiveTeacherId: string | null;
 }
 
 export interface WhitelistUrlResult {
@@ -58,6 +62,8 @@ export interface ClassroomPolicyScope {
   defaultGroupId: string | null;
   activeGroupId: string | null;
   activeUnrestricted: boolean;
+  exclusiveAccess: boolean;
+  exclusiveTeacherId: string | null;
   currentGroupId: string | null;
   currentGroupSource: CurrentGroupSource;
   mode: EffectivePolicyContextMode;
@@ -131,6 +137,8 @@ export function buildClassroomPolicyScope(
     defaultGroupId: classroom.defaultGroupId,
     activeGroupId: classroom.activeGroupId,
     activeUnrestricted: classroom.activeUnrestricted,
+    exclusiveAccess: classroom.exclusiveAccess,
+    exclusiveTeacherId: classroom.exclusiveTeacherId,
     currentGroupId: currentGroup.id,
     currentGroupSource: currentGroup.source,
     mode: currentGroup.id === null ? 'unrestricted' : 'grouped',

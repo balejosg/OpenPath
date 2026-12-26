@@ -23,6 +23,7 @@ interface ClassroomDetailPaneProps {
   admin: boolean;
   canDeleteClassroom?: boolean;
   vmInternetSummary?: React.ReactNode;
+  exclusiveAccessCard?: React.ReactNode;
   classroomAppsCard?: React.ReactNode;
   /** Pending application requests of the selected classroom, shown on the Applications tab. */
   classroomAppsPendingCount?: number;
@@ -91,6 +92,7 @@ export default function ClassroomDetailPane({
   admin,
   canDeleteClassroom,
   vmInternetSummary,
+  exclusiveAccessCard,
   classroomAppsCard,
   classroomAppsPendingCount,
   requestedTab = null,
@@ -237,6 +239,7 @@ export default function ClassroomDetailPane({
             classroomSource={selectedClassroomSource}
             groupById={groupById}
             vmInternetSummary={vmInternetSummary}
+            exclusiveAccessCard={exclusiveAccessCard}
             onOpenDeleteDialog={onOpenDeleteDialog}
             onRequestActiveGroupChange={onRequestActiveGroupChange}
             onDefaultGroupChange={onDefaultGroupChange}

@@ -1,3 +1,5 @@
+import { filterByClassroomExclusiveAccess } from '@openpath/domain-db/classroom-exclusive-access';
+import { db } from '../db/index.js';
 import * as scheduleStorage from '../lib/schedule-storage.js';
 import * as auth from '../lib/auth.js';
 import type { JWTPayload } from '../types/index.js';
@@ -84,9 +86,14 @@ export async function getMySchedules(user: JWTPayload): Promise<{
   schedules: ScheduleWithPermissions[];
   oneOffSchedules: OneOffScheduleWithPermissions[];
 }> {
+  const viewer = { userId: user.sub, admin: auth.isAdminToken(user) };
   const [weeklyRows, oneOffRows] = await Promise.all([
-    scheduleStorage.getSchedulesByTeacher(user.sub),
-    scheduleStorage.getOneOffSchedulesByTeacher(user.sub),
+    scheduleStorage
+      .getSchedulesByTeacher(user.sub)
+      .then((rows) => filterByClassroomExclusiveAccess(db, rows, viewer)),
+    scheduleStorage
+      .getOneOffSchedulesByTeacher(user.sub)
+      .then((rows) => filterByClassroomExclusiveAccess(db, rows, viewer)),
   ]);
 
   return {

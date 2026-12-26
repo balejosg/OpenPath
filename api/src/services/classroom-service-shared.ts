@@ -45,6 +45,8 @@ export interface ClassroomWithMachines {
   activeGroupId: string | null;
   activeGroupUnrestricted: boolean;
   captivePortalDomains: string[];
+  exclusiveAccess: boolean;
+  exclusiveTeacherId: string | null;
   createdAt: string;
   updatedAt: string;
   currentGroupId: string | null;
@@ -63,6 +65,8 @@ export interface ClassroomAccessScope {
   activeGroupId: string | null;
   currentGroupId: string | null;
   currentGroupSource: CurrentGroupSource;
+  exclusiveAccess: boolean;
+  exclusiveTeacherId: string | null;
 }
 
 export interface UpdateClassroomData {
@@ -215,6 +219,8 @@ export function buildClassroomWithMachines(
     activeGroupUnrestricted?: boolean | null;
     activeUnrestricted?: boolean | null;
     captivePortalDomains?: string[] | null;
+    exclusiveAccess: boolean;
+    exclusiveTeacherId: string | null;
     createdAt?: Date | null;
     updatedAt?: Date | null;
   },
@@ -247,6 +253,8 @@ export function buildClassroomWithMachines(
     activeGroupUnrestricted:
       classroom.activeGroupUnrestricted ?? classroom.activeUnrestricted ?? false,
     captivePortalDomains: classroom.captivePortalDomains ?? [],
+    exclusiveAccess: classroom.exclusiveAccess,
+    exclusiveTeacherId: classroom.exclusiveTeacherId,
     createdAt: (classroom.createdAt ?? new Date()).toISOString(),
     updatedAt: (classroom.updatedAt ?? new Date()).toISOString(),
     currentGroupId: scope?.currentGroupId ?? null,
