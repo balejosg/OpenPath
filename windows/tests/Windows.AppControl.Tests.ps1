@@ -983,6 +983,25 @@ Describe "AppControl Module" {
                 @($spec.BlockedWindowsTools) | Should -Contain $lolbin
             }
             @($spec.BlockedWindowsTools | Where-Object { $_ -match '\\(rundll32|msiexec)\.exe$' }) | Should -BeNullOrEmpty
+            # Hole 44/45: legacy .NET Framework and Windows code-execution LOLBins denied in both profiles.
+            foreach ($codeTool in @(
+                    '%WINDIR%\Microsoft.NET\Framework\*\InstallUtil.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\InstallUtil.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\RegAsm.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\RegAsm.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\RegSvcs.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\RegSvcs.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\MSBuild.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\MSBuild.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\ieexec.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\ieexec.exe',
+                    '%WINDIR%\System32\PresentationHost.exe',
+                    '%WINDIR%\SysWOW64\PresentationHost.exe',
+                    '%WINDIR%\System32\msdt.exe',
+                    '%WINDIR%\SysWOW64\msdt.exe'
+                )) {
+                @($spec.BlockedWindowsTools) | Should -Contain $codeTool
+            }
             foreach ($path in $expectedDenyPaths) {
                 @($spec.UserWritableDenyPaths) | Should -Contain $path
             }
@@ -1062,7 +1081,14 @@ Describe "AppControl Module" {
                         '%WINDIR%\System32\mavinject.exe',
                         '%WINDIR%\SysWOW64\mavinject.exe',
                         '%WINDIR%\System32\cmstp.exe',
-                        '%WINDIR%\SysWOW64\cmstp.exe'
+                        '%WINDIR%\SysWOW64\cmstp.exe',
+                        '%WINDIR%\Microsoft.NET\Framework\*\InstallUtil.exe',
+                        '%WINDIR%\Microsoft.NET\Framework64\*\MSBuild.exe',
+                        '%WINDIR%\Microsoft.NET\Framework\*\RegAsm.exe',
+                        '%WINDIR%\Microsoft.NET\Framework64\*\RegSvcs.exe',
+                        '%WINDIR%\Microsoft.NET\Framework\*\ieexec.exe',
+                        '%WINDIR%\System32\PresentationHost.exe',
+                        '%WINDIR%\System32\msdt.exe'
                     )) {
                     [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
                     $collection = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
@@ -3371,18 +3397,18 @@ Describe "AppControl Module" {
                 }).Count | Should -Be 0
         }
 
-        It "keeps cmd.exe and setx.exe available to students in the compatibility profile" {
+        It "keeps cmd.exe, setx.exe and reg.exe available to students in the compatibility profile" {
             $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
             $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Profile ManagedBrowserCompatibility -BrowserInventory $inventory
 
-            @($spec.BlockedWindowsTools | Where-Object { $_ -match '\\(cmd|setx)\.exe$' }) | Should -BeNullOrEmpty
+            @($spec.BlockedWindowsTools | Where-Object { $_ -match '\\(cmd|setx|reg)\.exe$' }) | Should -BeNullOrEmpty
 
             [xml]$xml = New-OpenPathAppLockerPolicyXml -Spec $spec
-            @($xml.SelectNodes('//FilePathCondition') | Where-Object { $_.GetAttribute('Path') -match '\\(cmd|setx)\.exe$' }) |
+            @($xml.SelectNodes('//FilePathCondition') | Where-Object { $_.GetAttribute('Path') -match '\\(cmd|setx|reg)\.exe$' }) |
                 Should -BeNullOrEmpty
         }
 
-        It "denies cmd.exe and setx.exe to students in the strict profile" {
+        It "denies cmd.exe, setx.exe, reg.exe and legacy .NET LOLBins to students in the strict profile" {
             $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
             $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath' -Profile StrictApplicationAllowlist -BrowserInventory $inventory
             [xml]$xml = New-OpenPathAppLockerPolicyXml -Spec $spec
@@ -3399,7 +3425,23 @@ Describe "AppControl Module" {
                     '%WINDIR%\System32\cmd.exe',
                     '%WINDIR%\SysWOW64\cmd.exe',
                     '%WINDIR%\System32\setx.exe',
-                    '%WINDIR%\SysWOW64\setx.exe'
+                    '%WINDIR%\SysWOW64\setx.exe',
+                    '%WINDIR%\System32\reg.exe',
+                    '%WINDIR%\SysWOW64\reg.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\InstallUtil.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\InstallUtil.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\RegAsm.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\RegAsm.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\RegSvcs.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\RegSvcs.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\MSBuild.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\MSBuild.exe',
+                    '%WINDIR%\Microsoft.NET\Framework\*\ieexec.exe',
+                    '%WINDIR%\Microsoft.NET\Framework64\*\ieexec.exe',
+                    '%WINDIR%\System32\PresentationHost.exe',
+                    '%WINDIR%\SysWOW64\PresentationHost.exe',
+                    '%WINDIR%\System32\msdt.exe',
+                    '%WINDIR%\SysWOW64\msdt.exe'
                 )) {
                 @($spec.BlockedWindowsTools) | Should -Contain $path
                 $denyRules = @($exe.FilePathRule | Where-Object {
@@ -3412,7 +3454,7 @@ Describe "AppControl Module" {
             }
         }
 
-        It "rejects an installed strict policy that predates the cmd.exe and setx.exe denies" {
+        It "rejects an installed strict policy that predates the cmd.exe, setx.exe and reg.exe denies" {
             InModuleScope AppControl {
                 $inventory = [pscustomobject]@{ DiscoveryStatus = 'Complete'; DiscoveryErrors = @(); ExecutableIdentities = @() }
                 $catalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
@@ -3431,7 +3473,9 @@ Describe "AppControl Module" {
                     '%WINDIR%\System32\cmd.exe',
                     '%WINDIR%\SysWOW64\cmd.exe',
                     '%WINDIR%\System32\setx.exe',
-                    '%WINDIR%\SysWOW64\setx.exe'
+                    '%WINDIR%\SysWOW64\setx.exe',
+                    '%WINDIR%\System32\reg.exe',
+                    '%WINDIR%\SysWOW64\reg.exe'
                 )
                 $currentTools = @($spec.BlockedWindowsTools)
 

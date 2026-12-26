@@ -222,7 +222,8 @@ function Test-FirewallActive {
             $_.Action -eq 'Block' -and $_.Enabled -eq $true -and
             $_.DisplayName -notlike "$script:RulePrefix-Block-VM-*" -and
             $_.DisplayName -notlike "$script:RulePrefix-Block-Student*" -and
-            $_.DisplayName -notlike "$script:RulePrefix-Block-DoH-Upstream-*"
+            $_.DisplayName -notlike "$script:RulePrefix-Block-DoH-Upstream-*" -and
+            $_.DisplayName -notlike "$script:RulePrefix-Block-EmbeddedInterpreter-*"
         })
     return ($blockRules.Count -ge 2)
 }

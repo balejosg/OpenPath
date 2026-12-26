@@ -2015,6 +2015,25 @@ function Repair-OpenPathWatchdogClientDnsRules {
     }
 }
 
+function Repair-OpenPathWatchdogEmbeddedInterpreterRules {
+    # A firewall built before the embedded interpreter block rules existed (or before
+    # GIMP/Inkscape/LibreOffice were installed) still counts as active. Adds only the
+    # missing rules without rebuilding the firewall, and never while an update cycle runs.
+    if (-not (Get-Command -Name 'Get-OpenPathMissingEmbeddedInterpreterFirewallRules' -ErrorAction SilentlyContinue)) { return }
+    if (@(Get-OpenPathMissingEmbeddedInterpreterFirewallRules).Count -eq 0) { return }
+
+    $null = Invoke-OpenPathEndpointLockScope -Lock UpdateCycle -TimeoutMilliseconds 0 -Recheck {
+        if ((Get-Command -Name 'Test-OpenPathCaptivePortalModeActive' -ErrorAction SilentlyContinue) -and
+            (Test-OpenPathCaptivePortalModeActive -SkipExpiredRestore)) { return 'protection_no_longer_applies' }
+        if (-not (Test-FirewallActive)) { return 'protection_no_longer_applies' }
+        return ''
+    } -Action {
+        if (Add-OpenPathMissingEmbeddedInterpreterFirewallRules) {
+            Write-OpenPathLog 'Watchdog: added the missing embedded interpreter block rules'
+        }
+    }
+}
+
 function Invoke-OpenPathWatchdogFirewallStage {
     # probes and repairs the OpenPath firewall rules
     [CmdletBinding()]
@@ -2045,6 +2064,7 @@ function Invoke-OpenPathWatchdogFirewallStage {
         }
         elseif ($ShouldRunProtectedModeChecks) {
             Repair-OpenPathWatchdogClientDnsRules
+            Repair-OpenPathWatchdogEmbeddedInterpreterRules
         }
     }
     catch {

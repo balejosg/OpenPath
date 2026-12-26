@@ -1028,6 +1028,125 @@ Describe "Firewall Module" {
         }
     }
 
+    Context "Embedded interpreter outbound blocking" {
+        BeforeEach {
+            Initialize-FirewallRuleCaptureMocks
+            Mock Get-OpenPathConfig { [PSCustomObject]@{ primaryDNS = '8.8.8.8' } } -ModuleName Firewall
+            Mock Resolve-OpenPathEgressFloorRestrictedSid { 'S-1-5-21-1-2-3-1005' } -ModuleName Firewall
+            Mock Get-NetFirewallRule {
+                Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like $DisplayName }
+            } -ModuleName Firewall
+        }
+
+        It "Discovers embedded Python interpreters under GIMP, Inkscape, and LibreOffice and ignores standalone Python" {
+            $root = Join-Path $TestDrive ('pf-' + [guid]::NewGuid().ToString('N'))
+            $expected = @(
+                (Join-Path $root 'GIMP 2\bin\python.exe'),
+                (Join-Path $root 'GIMP 2\32\bin\pythonw.exe'),
+                (Join-Path $root 'GIMP 3\bin\python3.exe'),
+                (Join-Path $root 'Inkscape\bin\python.exe'),
+                (Join-Path $root 'Inkscape\python\python.exe'),
+                (Join-Path $root 'LibreOffice\program\python.exe'),
+                (Join-Path $root 'LibreOffice\program\python-core-3.10.12\bin\python.exe')
+            )
+            $ignored = @(
+                (Join-Path $root 'Python312\python.exe'),
+                (Join-Path $root 'SomeOtherApp\bin\python.exe')
+            )
+            foreach ($p in @($expected + $ignored)) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $p) -Force | Out-Null
+                Set-Content -LiteralPath $p -Value 'stub' -Encoding ASCII
+            }
+
+            $found = @(Get-OpenPathEmbeddedInterpreterPrograms -ProgramFilesRoots @($root))
+            $found.Count | Should -Be $expected.Count
+            foreach ($p in $expected) {
+                $found | Should -Contain ([System.IO.Path]::GetFullPath($p))
+            }
+            foreach ($p in $ignored) {
+                $found | Should -Not -Contain ([System.IO.Path]::GetFullPath($p))
+            }
+        }
+
+        It "Emits student-scoped non-loopback IPv4 and IPv6 block rules per discovered interpreter" {
+            $gimp = 'C:\Program Files\GIMP 2\bin\python.exe'
+            $inkscape = 'C:\Program Files\Inkscape\bin\python.exe'
+            Mock Get-OpenPathEmbeddedInterpreterPrograms { @($gimp, $inkscape, $gimp.ToUpperInvariant()) } -ModuleName Firewall
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            $rules = @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like 'OpenPath-DNS-Block-EmbeddedInterpreter-*' })
+            $rules.Count | Should -Be 4
+            $names = @($rules | ForEach-Object { $_.DisplayName } | Sort-Object -Unique)
+            $names.Count | Should -Be 4
+            foreach ($rule in $rules) {
+                $rule.Action | Should -Be 'Block'
+                $rule.Direction | Should -Be 'Outbound'
+                $rule.Protocol | Should -Be 'Any'
+                $rule.LocalUser | Should -Be 'D:(A;;CC;;;S-1-5-21-1-2-3-1005)'
+                $rule.Program | Should -BeIn @($gimp, $inkscape)
+            }
+            foreach ($v4 in @($rules | Where-Object { $_.DisplayName -like '*-v4' })) {
+                $v4.RemoteAddress | Should -Be '0.0.0.0-126.255.255.255 128.0.0.0-255.255.255.255'
+            }
+            foreach ($v6 in @($rules | Where-Object { $_.DisplayName -like '*-v6' })) {
+                $v6.RemoteAddress | Should -Be '::/1 8000::/1'
+            }
+        }
+
+        It "Honors blockEmbeddedInterpreterNetwork = false" {
+            Mock Get-OpenPathConfig { [PSCustomObject]@{ primaryDNS = '8.8.8.8'; blockEmbeddedInterpreterNetwork = $false } } -ModuleName Firewall
+            Mock Get-OpenPathEmbeddedInterpreterPrograms { @('C:\Program Files\Inkscape\bin\python.exe') } -ModuleName Firewall
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like '*Block-EmbeddedInterpreter-*' }).Count | Should -Be 0
+        }
+
+        It "Still builds the rest of the firewall when the restricted group cannot be resolved" {
+            Mock Resolve-OpenPathEgressFloorRestrictedSid { throw 'missing' } -ModuleName Firewall
+            Mock Get-OpenPathEmbeddedInterpreterPrograms { @('C:\Program Files\Inkscape\bin\python.exe') } -ModuleName Firewall
+
+            Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' | Should -BeTrue
+
+            @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like '*Block-EmbeddedInterpreter-*' }).Count | Should -Be 0
+            @(Get-CapturedFirewallRules | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS-*' }).Count | Should -Be 2
+            Should -Invoke Write-OpenPathLog -ModuleName Firewall -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*embedded interpreter*' }
+        }
+
+        It "Adds only missing embedded interpreter rules idempotently" {
+            Mock Get-OpenPathEmbeddedInterpreterPrograms { @('C:\Program Files\GIMP 2\bin\python.exe') } -ModuleName Firewall
+
+            @(Get-OpenPathMissingEmbeddedInterpreterFirewallRules).Count | Should -Be 2
+            Add-OpenPathMissingEmbeddedInterpreterFirewallRules | Should -BeTrue
+            @(Get-CapturedFirewallRules).Count | Should -Be 2
+            @(Get-OpenPathMissingEmbeddedInterpreterFirewallRules).Count | Should -Be 0
+
+            Add-OpenPathMissingEmbeddedInterpreterFirewallRules | Should -BeTrue
+            @(Get-CapturedFirewallRules).Count | Should -Be 2
+            Should -Invoke Remove-OpenPathFirewall -ModuleName Firewall -Times 0 -Exactly
+        }
+
+        It "Keeps adding the other embedded interpreter rules when Windows rejects one" {
+            Mock Get-OpenPathEmbeddedInterpreterPrograms { @('C:\Program Files\GIMP 2\bin\python.exe') } -ModuleName Firewall
+            InModuleScope Firewall {
+                Mock New-OpenPathFirewallRule { $script:eiNames += $DisplayName; if ($DisplayName -like '*-v4') { throw 'rejected' } }
+                $script:eiNames = @()
+                Add-OpenPathMissingEmbeddedInterpreterFirewallRules | Should -BeFalse
+                $script:eiNames.Count | Should -Be 2
+            }
+        }
+
+        It "Does not take embedded interpreter rules alone for an active firewall" {
+            Mock Get-NetFirewallRule {
+                [PSCustomObject]@{ DisplayName = 'OpenPath-DNS-Block-EmbeddedInterpreter-python-12345678-v4'; Action = 'Block'; Enabled = $true }
+                [PSCustomObject]@{ DisplayName = 'OpenPath-DNS-Block-EmbeddedInterpreter-python-12345678-v6'; Action = 'Block'; Enabled = $true }
+            } -ModuleName Firewall
+
+            Test-FirewallActive | Should -BeFalse
+        }
+    }
+
     Context "Inbound DNS blocking" {
         BeforeEach {
             Initialize-FirewallRuleCaptureMocks

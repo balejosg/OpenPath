@@ -19,6 +19,7 @@ $script:FirewallHelperRoot = Join-Path $PSScriptRoot 'internal'
 Export-ModuleMember -Function @(
     'Get-DefaultDohResolverIps',
     'Get-DefaultResolverBypassClientPrograms',
+    'Get-OpenPathEmbeddedInterpreterPrograms',
     'Get-DefaultVpnBlockRules',
     'Get-DefaultTorBlockPorts',
     'Set-OpenPathFirewall',
@@ -48,6 +49,9 @@ Export-ModuleMember -Function @(
     'Add-OpenPathAgentServiceFirewallAllow',
     'Get-OpenPathMissingClientDnsFirewallRules',
     'Add-OpenPathMissingClientDnsFirewallRules',
+    'Get-OpenPathEmbeddedInterpreterFirewallRules',
+    'Get-OpenPathMissingEmbeddedInterpreterFirewallRules',
+    'Add-OpenPathMissingEmbeddedInterpreterFirewallRules',
     'Get-OpenPathAgentServiceFirewallAddress',
     'Remove-OpenPathFirewall',
     'Test-FirewallActive',

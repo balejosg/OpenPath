@@ -439,6 +439,63 @@ Describe "Watchdog check stages" {
             }
         }
 
+        Context "embedded interpreter rules missing from an active firewall" {
+            BeforeEach {
+                $script:addedEiRules = 0
+                $script:missingEiRules = @('rule')
+                $script:lockOutcome = 'ran'
+                $script:lockReason = 'unset'
+                $script:portalActive = $false
+                function global:Test-FirewallActive { return $true }
+                function global:Get-OpenPathMissingClientDnsFirewallRules { return @() }
+                function global:Get-OpenPathMissingEmbeddedInterpreterFirewallRules { return $script:missingEiRules }
+                function global:Add-OpenPathMissingEmbeddedInterpreterFirewallRules { $script:addedEiRules++; return $true }
+                function global:Test-OpenPathCaptivePortalModeActive { param([switch]$SkipExpiredRestore) return $script:portalActive }
+                Mock Invoke-OpenPathEndpointLockScope {
+                    param($Lock, $TimeoutMilliseconds, $Recheck, $Action)
+                    if ($script:lockOutcome -eq 'ran') {
+                        $script:lockReason = [string](& $Recheck)
+                        if (-not $script:lockReason) { $null = & $Action }
+                    }
+                }
+                $script:invokeEiStage = {
+                    param([bool]$ShouldRun = $true)
+                    Invoke-OpenPathWatchdogFirewallStage -PolicyState ([pscustomobject]@{ ProtectedModeEligible = $true }) -ShouldRunProtectedModeChecks $ShouldRun -RepairContext ([pscustomobject]@{})
+                }
+            }
+
+            AfterEach {
+                Remove-Item Function:\Get-OpenPathMissingClientDnsFirewallRules, Function:\Get-OpenPathMissingEmbeddedInterpreterFirewallRules, Function:\Add-OpenPathMissingEmbeddedInterpreterFirewallRules, Function:\Test-OpenPathCaptivePortalModeActive -ErrorAction SilentlyContinue
+            }
+
+            It "adds them without reporting an issue" {
+                $result = & $script:invokeEiStage
+                $script:addedEiRules | Should -Be 1
+                @($result.Issues).Count | Should -Be 0
+            }
+
+            It "does nothing when none is missing or outside protected mode" {
+                $script:missingEiRules = @()
+                $null = & $script:invokeEiStage
+                $script:addedEiRules | Should -Be 0
+
+                $script:missingEiRules = @('rule')
+                $null = & $script:invokeEiStage $false
+                $script:addedEiRules | Should -Be 0
+            }
+
+            It "skips while an update runs or a captive portal is active" {
+                $script:lockOutcome = 'lock_busy'
+                $null = & $script:invokeEiStage
+                $script:addedEiRules | Should -Be 0
+
+                $script:lockOutcome = 'ran'
+                $script:portalActive = $true
+                $null = & $script:invokeEiStage
+                $script:addedEiRules | Should -Be 0
+            }
+        }
+
         It "repairs adapters missing local DNS" {
             Mock Get-OpenPathActiveIpv4AdaptersMissingLocalDns { @([pscustomobject]@{ Name = 'Ethernet' }) }
             Mock New-OpenPathWatchdogProtectedModeRepairPlan { param($PolicyState, $DnsResolutionHealthy, $DnsSinkholeHealthy, $FirewallActive, $LocalDnsConfigured, $AffectedLocalDnsAdapterNames, $BridgeFiltersDetected)

@@ -1500,6 +1500,140 @@ function Add-OpenPathMissingClientDnsFirewallRules {
     return (New-OpenPathClientDnsFirewallRules -Rules @(Get-OpenPathMissingClientDnsFirewallRules))
 }
 
+function Get-OpenPathEmbeddedInterpreterFirewallRules {
+    <#
+    .SYNOPSIS
+        Builds student-scoped outbound non-loopback block rules for embedded Python interpreters.
+    .DESCRIPTION
+        Blocks IPv4 (excluding 127.0.0.0/8) and IPv6 (::/1, 8000::/1) outbound traffic for
+        restricted users on embedded interpreters discovered under GIMP, Inkscape, and
+        LibreOffice. Loopback stays open for local plugin/UNO IPC; administrators and SYSTEM
+        are unaffected.
+    .OUTPUTS
+        PSCustomObject[] rule descriptors.
+    #>
+    param(
+        [AllowNull()][object]$Config,
+        [AllowNull()][string[]]$Programs = $null,
+        [switch]$Quiet
+    )
+
+    if ($Config -and $Config.PSObject.Properties['blockEmbeddedInterpreterNetwork'] -and -not [bool]$Config.blockEmbeddedInterpreterNetwork) {
+        return @()
+    }
+
+    $restrictedSid = ''
+    try { $restrictedSid = [string](Resolve-OpenPathEgressFloorRestrictedSid) }
+    catch {
+        if (-not $Quiet) { Write-OpenPathLog "The embedded interpreter block rules were not created, the restricted group is unavailable: $_" -Level WARN }
+        return @()
+    }
+    if ($restrictedSid -notmatch '^S-1-\d+(-\d+)+$') {
+        if (-not $Quiet) { Write-OpenPathLog "The embedded interpreter block rules were not created, the restricted group SID is invalid: $restrictedSid" -Level WARN }
+        return @()
+    }
+
+    $programPaths = if ($PSBoundParameters.ContainsKey('Programs')) {
+        @($Programs)
+    }
+    else {
+        @(Get-OpenPathEmbeddedInterpreterPrograms)
+    }
+    if ($programPaths.Count -eq 0) { return @() }
+
+    $studentSddl = "D:(A;;CC;;;$restrictedSid)"
+    $ipv4NonLoopback = @(Get-OpenPathDnsEgressBlockRanges)
+    $ipv6NonLoopback = @('::/1', '8000::/1')
+    $seen = @{}
+    $rules = New-Object 'System.Collections.Generic.List[object]'
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($program in $programPaths) {
+            $path = ([string]$program).Trim()
+            if (-not $path -or $path -eq 'System') { continue }
+            $key = $path.ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($key))
+            $hashPrefix = (($hash[0..3] | ForEach-Object { $_.ToString('x2') }) -join '')
+            $stem = ([System.IO.Path]::GetFileNameWithoutExtension(($path -split '[\\/]')[-1])) -replace '[^0-9A-Za-z]', '-'
+            $rules.Add([PSCustomObject]@{
+                    DisplayName = "$script:RulePrefix-Block-EmbeddedInterpreter-$stem-$hashPrefix-v4"
+                    Protocol = 'Any'
+                    RemoteAddress = $ipv4NonLoopback
+                    Program = $path
+                    LocalUser = $studentSddl
+                    Description = "Block non-loopback IPv4 egress from embedded interpreter $path for restricted users"
+                })
+            $rules.Add([PSCustomObject]@{
+                    DisplayName = "$script:RulePrefix-Block-EmbeddedInterpreter-$stem-$hashPrefix-v6"
+                    Protocol = 'Any'
+                    RemoteAddress = $ipv6NonLoopback
+                    Program = $path
+                    LocalUser = $studentSddl
+                    Description = "Block non-loopback IPv6 egress from embedded interpreter $path for restricted users"
+                })
+        }
+    }
+    finally {
+        $sha.Dispose()
+    }
+
+    return $rules.ToArray()
+}
+
+function New-OpenPathEmbeddedInterpreterFirewallRules {
+    # Never throws: a rule that this Windows rejects must not undo the rest of the firewall.
+    param([AllowNull()][AllowEmptyCollection()][object[]]$Rules)
+
+    $complete = $true
+    foreach ($rule in @($Rules | Where-Object { $_ })) {
+        try {
+            New-OpenPathFirewallRule -DisplayName $rule.DisplayName -Direction Outbound -Protocol $rule.Protocol `
+                -RemoteAddress $rule.RemoteAddress -Action Block -Profile Any `
+                -Program $rule.Program -LocalUser $rule.LocalUser -Description $rule.Description | Out-Null
+        }
+        catch {
+            $complete = $false
+            Write-OpenPathLog "Could not create the firewall rule $($rule.DisplayName): $_" -Level WARN
+        }
+    }
+    return $complete
+}
+
+function Get-OpenPathMissingEmbeddedInterpreterFirewallRules {
+    <#
+    .SYNOPSIS
+        Returns embedded interpreter block rules missing from the current firewall.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $config = Get-OpenPathConfig
+    $expected = @(Get-OpenPathEmbeddedInterpreterFirewallRules -Config $config -Quiet)
+    if ($expected.Count -eq 0) { return @() }
+
+    $installed = @(Get-NetFirewallRule -DisplayName "$script:RulePrefix-Block-EmbeddedInterpreter-*" -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.DisplayName })
+    return @($expected | Where-Object { $installed -notcontains $_.DisplayName })
+}
+
+function Add-OpenPathMissingEmbeddedInterpreterFirewallRules {
+    <#
+    .SYNOPSIS
+        Adds the missing embedded interpreter block rules without rebuilding the firewall.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    if (-not (Test-AdminPrivileges)) {
+        Write-OpenPathLog 'Administrator privileges required for the embedded interpreter block rules' -Level WARN
+        return $false
+    }
+    if (-not $PSCmdlet.ShouldProcess('Windows Firewall', 'Add the missing embedded interpreter block rules')) { return $false }
+    return (New-OpenPathEmbeddedInterpreterFirewallRules -Rules @(Get-OpenPathMissingEmbeddedInterpreterFirewallRules))
+}
+
 function Add-OpenPathVmInternetFirewallRules {
     # Keeps VirtualBox guests cut across a rebuild (Network.VmInternet.ps1). Only for
     # Set-OpenPathFirewall, which runs with protection active. Never fails the apply.
@@ -1817,6 +1951,9 @@ function Set-OpenPathFirewall {
 
         $clientDnsRules = @(Get-OpenPathClientDnsFirewallRules -Config $egressFloorConfig -UpstreamDNS $UpstreamDNS)
         $null = New-OpenPathClientDnsFirewallRules -Rules $clientDnsRules
+
+        $embeddedInterpreterRules = @(Get-OpenPathEmbeddedInterpreterFirewallRules -Config $egressFloorConfig)
+        $null = New-OpenPathEmbeddedInterpreterFirewallRules -Rules $embeddedInterpreterRules
 
         foreach ($vpn in @($vpnPorts)) {
             $vpnProtocol = ([string]$vpn.Protocol).Trim().ToUpperInvariant()

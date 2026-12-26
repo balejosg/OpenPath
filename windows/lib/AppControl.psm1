@@ -1005,7 +1005,9 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             '%WINDIR%\System32\cmd.exe',
             '%WINDIR%\SysWOW64\cmd.exe',
             '%WINDIR%\System32\setx.exe',
-            '%WINDIR%\SysWOW64\setx.exe'
+            '%WINDIR%\SysWOW64\setx.exe',
+            '%WINDIR%\System32\reg.exe',
+            '%WINDIR%\SysWOW64\reg.exe'
         )
     }
 
@@ -1090,7 +1092,24 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             '%WINDIR%\System32\mavinject.exe',
             '%WINDIR%\SysWOW64\mavinject.exe',
             '%WINDIR%\System32\cmstp.exe',
-            '%WINDIR%\SysWOW64\cmstp.exe'
+            '%WINDIR%\SysWOW64\cmstp.exe',
+            # Hole 44/45: legacy .NET Framework and Windows code-execution LOLBins with
+            # no legitimate non-admin classroom use (modern VS/.NET SDK ships its own
+            # MSBuild/dotnet under %PROGRAMFILES%; Admins and SYSTEM remain Allowed).
+            '%WINDIR%\Microsoft.NET\Framework\*\InstallUtil.exe',
+            '%WINDIR%\Microsoft.NET\Framework64\*\InstallUtil.exe',
+            '%WINDIR%\Microsoft.NET\Framework\*\RegAsm.exe',
+            '%WINDIR%\Microsoft.NET\Framework64\*\RegAsm.exe',
+            '%WINDIR%\Microsoft.NET\Framework\*\RegSvcs.exe',
+            '%WINDIR%\Microsoft.NET\Framework64\*\RegSvcs.exe',
+            '%WINDIR%\Microsoft.NET\Framework\*\MSBuild.exe',
+            '%WINDIR%\Microsoft.NET\Framework64\*\MSBuild.exe',
+            '%WINDIR%\Microsoft.NET\Framework\*\ieexec.exe',
+            '%WINDIR%\Microsoft.NET\Framework64\*\ieexec.exe',
+            '%WINDIR%\System32\PresentationHost.exe',
+            '%WINDIR%\SysWOW64\PresentationHost.exe',
+            '%WINDIR%\System32\msdt.exe',
+            '%WINDIR%\SysWOW64\msdt.exe'
         ) + $strictOnlyBlockedTools | ForEach-Object { ([string]$_).Replace('%PROGRAMFILES%', '%PROGRAMFILES%').Replace('%OSDRIVE%\Users\*\AppData\Local', '%OSDRIVE%\Users\*\AppData\Local') } | Sort-Object -Unique)
         UserWritableDenyPaths = @(
             '%OSDRIVE%\Users\*\Downloads\*',
