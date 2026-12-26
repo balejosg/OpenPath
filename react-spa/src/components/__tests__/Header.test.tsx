@@ -419,6 +419,36 @@ describe('Header', () => {
     expect(screen.queryByTestId('header-context-label')).not.toBeInTheDocument();
   });
 
+  it('truncates a long title on one line and keeps the full text available', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+    const title = 'Rules: a group with a very long name that cannot fit on a phone';
+
+    render(<Header onMenuClick={mockOnMenuClick} title={title} />);
+
+    const heading = screen.getByRole('heading', { name: title });
+    expect(heading).toHaveClass('truncate');
+    expect(heading).toHaveAttribute('title', title);
+  });
+
+  it('offers the menu button below the desktop width only', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
+
+    expect(screen.getByRole('button', { name: 'Open menu' })).toHaveClass('lg:hidden');
+  });
+
+  it('spans the pending list across narrow screens so it cannot leave them', () => {
+    mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
+
+    render(
+      <Header onMenuClick={mockOnMenuClick} title="Overview" onOpenPendingRequests={vi.fn()} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /pending/i }));
+
+    expect(screen.getByRole('dialog')).toHaveClass('fixed', 'inset-x-2', 'sm:absolute', 'sm:w-80');
+  });
+
   it('gives the notifications bell a padded click target', () => {
     mockUseCurrentUser.mockReturnValue({ user: baseUser, loading: false });
 

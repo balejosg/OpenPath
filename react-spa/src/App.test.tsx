@@ -37,11 +37,13 @@ vi.mock('./components/Sidebar', () => ({
   default: ({
     setActiveTab,
     onToggleCollapse,
+    onClose,
     collapsed,
     badges,
   }: {
     setActiveTab: (tab: string) => void;
     onToggleCollapse?: () => void;
+    onClose?: () => void;
     collapsed?: boolean;
     badges?: Record<string, number>;
   }) => (
@@ -53,6 +55,7 @@ vi.mock('./components/Sidebar', () => ({
       <button onClick={() => setActiveTab('domains')}>Ir dominios</button>
       <button onClick={() => setActiveTab('settings')}>Ir configuracion</button>
       <button onClick={() => onToggleCollapse?.()}>Plegar barra</button>
+      <button onClick={() => onClose?.()}>Cerrar cajon</button>
     </nav>
   ),
 }));
@@ -440,16 +443,33 @@ describe('App', () => {
     render(<App />);
 
     const content = screen.getByTestId('openpath-shell-content');
-    expect(content).toHaveClass('md:ml-64');
-    expect(content).not.toHaveClass('md:ml-16');
+    expect(content).toHaveClass('lg:ml-64');
+    expect(content).not.toHaveClass('lg:ml-16');
 
     fireEvent.click(screen.getByText('Plegar barra'));
 
     await waitFor(() => {
       const next = screen.getByTestId('openpath-shell-content');
-      expect(next).toHaveClass('md:ml-16');
-      expect(next).not.toHaveClass('md:ml-64');
+      expect(next).toHaveClass('lg:ml-16');
+      expect(next).not.toHaveClass('lg:ml-64');
     });
+  });
+
+  it('lets the content column shrink so wide children scroll in their own box', () => {
+    render(<App />);
+
+    expect(screen.getByTestId('openpath-shell-content')).toHaveClass('min-w-0');
+  });
+
+  it.each(['Cerrar cajon', 'Ir grupos'])('closes the mobile drawer from "%s"', (control) => {
+    const { container } = render(<App />);
+    const overlay = () => container.querySelector('div.fixed.inset-0.bg-slate-900\\/50');
+
+    fireEvent.click(screen.getByText('Abrir menu'));
+    expect(overlay()).toHaveClass('lg:hidden');
+
+    fireEvent.click(screen.getByText(control));
+    expect(overlay()).toBeNull();
   });
 
   it('falls back to teacher views for protected admin tabs and toggles the mobile overlay', async () => {

@@ -118,8 +118,8 @@ const LOGIN_ERROR_TEXT =
  * Use this after login instead of admin-only dashboard assertions.
  */
 export async function waitForAuthenticatedLayout(page: Page, timeout = 15000): Promise<void> {
-  // Sidebar logout button is present for all authenticated roles.
-  await page.getByRole('button', { name: LOGOUT_BUTTON_NAME }).waitFor({ timeout });
+  // Rendered for every role and at every width; the sidebar is hidden in the closed drawer.
+  await page.getByTestId('openpath-shell-main').waitFor({ timeout });
 }
 
 async function loginThroughForm(
@@ -139,10 +139,7 @@ async function loginThroughForm(
     await page.getByRole('button', { name: /Entrar|Sign in/i }).click();
 
     const result = await Promise.race([
-      page
-        .getByRole('button', { name: LOGOUT_BUTTON_NAME })
-        .waitFor({ timeout: 15000 })
-        .then(() => 'authenticated' as const),
+      waitForAuthenticatedLayout(page).then(() => 'authenticated' as const),
       page
         .getByText(LOGIN_ERROR_TEXT)
         .first()
@@ -224,6 +221,7 @@ export async function waitForDashboard(page: Page, timeout = 15000): Promise<voi
     .getByText(
       /Overview|Estado del Sistema|System Status|Grupos Activos|Active Groups|Dominios Permitidos|Allowed Domains/i
     )
+    .filter({ visible: true })
     .first()
     .waitFor({ timeout });
 }

@@ -64,6 +64,14 @@ async function press(control: Locator): Promise<void> {
   await control.dispatchEvent('click');
 }
 
+async function signIn(page: Page): Promise<void> {
+  await page.goto('./');
+  await page.locator('input[type="email"]').fill(ADMIN_CREDENTIALS.email);
+  await page.locator('input[type="password"]').fill(ADMIN_CREDENTIALS.password);
+  await page.getByRole('button', { name: /^(Entrar|Sign in)$/i }).click();
+  await expect(page.getByTestId('openpath-shell-main')).toBeVisible({ timeout: 15_000 });
+}
+
 /** Opens one classroom. Every visit to a classroom in this spec goes through here. */
 async function openClassroom(page: Page, name: string): Promise<void> {
   await visit(page, '/classrooms');
@@ -175,11 +183,7 @@ for (const screen of SCREENS) {
         return undefined;
       });
 
-      await page.goto('./');
-      await page.locator('input[type="email"]').fill(ADMIN_CREDENTIALS.email);
-      await page.locator('input[type="password"]').fill(ADMIN_CREDENTIALS.password);
-      await page.getByRole('button', { name: /^(Entrar|Sign in)$/i }).click();
-      await expect(page.getByTestId('openpath-shell-main')).toBeVisible({ timeout: 15_000 });
+      await signIn(page);
 
       await check('dashboard', async () => {
         await page.goto('./');
@@ -339,3 +343,17 @@ for (const screen of SCREENS) {
     });
   });
 }
+
+// Motion stays on here: a control that is still animating its visibility cannot take focus.
+test.describe('Navigation drawer', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test('takes focus as it opens @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+
+    await page.getByRole('button', { name: 'Open menu' }).tap();
+
+    await expect(page.locator('aside [aria-current="page"]')).toBeFocused();
+  });
+});

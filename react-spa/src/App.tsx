@@ -160,8 +160,8 @@ const AppContent: React.FC = () => {
     isClassroomsView ? 'lg:h-screen lg:overflow-hidden' : ''
   );
   const contentShellClassName = cn(
-    'flex-1 flex flex-col min-h-screen transition-all duration-300',
-    sidebarCollapsed ? 'md:ml-16' : 'md:ml-64',
+    'flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-300',
+    sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64',
     isClassroomsView ? 'lg:h-full lg:min-h-0 lg:overflow-hidden' : ''
   );
   const mainClassName = cn(
@@ -190,6 +190,7 @@ const AppContent: React.FC = () => {
         activeTab={activeTab}
         setActiveTab={handleSidebarTabChange}
         isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
         collapsed={sidebarCollapsed}
         onToggleCollapse={toggleSidebarCollapsed}
         badges={{ domains: pendingDomainRequests.requests.length }}
@@ -198,7 +199,7 @@ const AppContent: React.FC = () => {
       {/* Overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/50 z-30 md:hidden backdrop-blur-sm"
+          className="fixed inset-0 bg-slate-900/50 z-30 lg:hidden backdrop-blur-sm"
           onClick={() => setSidebarOpen(false)}
         />
       )}

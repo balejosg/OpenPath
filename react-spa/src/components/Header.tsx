@@ -98,17 +98,22 @@ const Header: React.FC<HeaderProps> = ({
   ];
 
   return (
-    <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between shadow-sm">
-      <div className="flex items-center gap-4">
+    <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between gap-4 shadow-sm">
+      <div className="flex min-w-0 flex-1 items-center gap-4">
         <button
           onClick={onMenuClick}
           aria-label={t('header.openMenu')}
-          className="md:hidden p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+          className="shrink-0 lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
         >
           <Menu size={24} />
         </button>
-        <div>
-          <h1 className="text-xl font-semibold text-slate-800 tracking-tight">{title}</h1>
+        <div className="min-w-0">
+          <h1
+            title={title}
+            className="truncate text-xl font-semibold text-slate-800 tracking-tight"
+          >
+            {title}
+          </h1>
           {contextLabel ? (
             <p
               data-testid="header-context-label"
@@ -149,7 +154,7 @@ const Header: React.FC<HeaderProps> = ({
                 <div
                   role="dialog"
                   aria-label={t('header.pendingRequests.title')}
-                  className="absolute right-0 mt-3 w-80 bg-white border border-slate-200 rounded-lg shadow-lg z-40 overflow-hidden"
+                  className="fixed inset-x-2 top-16 sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-3 sm:w-80 bg-white border border-slate-200 rounded-lg shadow-lg z-40 overflow-hidden"
                 >
                   <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-semibold text-slate-700">
                     {t('header.pendingRequests.title')}

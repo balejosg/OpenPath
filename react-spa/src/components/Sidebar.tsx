@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -17,10 +17,18 @@ import { useBranding } from '../lib/branding';
 import BrandLogo from './BrandLogo';
 import { useT } from '../i18n/product-i18n';
 
+/** Matches the `lg` breakpoint, from which the sidebar is a fixed column instead of a drawer. */
+const DESKTOP_QUERY = '(min-width: 64rem)';
+
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   isOpen: boolean;
+  /**
+   * Closes the drawer shown below the desktop breakpoint. When given, opening the drawer moves
+   * focus into it, and Escape or widening the window to the desktop layout closes it.
+   */
+  onClose?: () => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   allowDomainRequestsForNonAdmins?: boolean;
@@ -32,6 +40,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   setActiveTab,
   isOpen,
+  onClose,
   collapsed = false,
   onToggleCollapse,
   allowDomainRequestsForNonAdmins = false,
@@ -42,6 +51,43 @@ const Sidebar: React.FC<SidebarProps> = ({
   const showDomainRequests = admin || allowDomainRequestsForNonAdmins;
   const t = useT();
   const branding = useBranding();
+  const drawerRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const dismissible = onClose !== undefined;
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen || !dismissible) return;
+
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const entry =
+      drawerRef.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
+      navRef.current?.querySelector('button');
+    entry?.focus({ preventScroll: true });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      onCloseRef.current?.();
+      opener?.focus();
+    };
+    // Not every DOM environment that renders this component implements matchMedia.
+    const desktop =
+      typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_QUERY) : null;
+    const handleBreakpoint = (event: MediaQueryListEvent) => {
+      if (event.matches) onCloseRef.current?.();
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    desktop?.addEventListener('change', handleBreakpoint);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      desktop?.removeEventListener('change', handleBreakpoint);
+    };
+  }, [isOpen, dismissible]);
 
   const navItems: NavItem[] = [
     {
@@ -67,21 +113,25 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`fixed top-0 left-0 z-40 h-screen transition-all duration-300 ease-out ${
-        isOpen ? 'translate-x-0' : '-translate-x-full'
-      } md:translate-x-0 w-64 ${
-        collapsed ? 'md:w-16' : 'md:w-64'
+      ref={drawerRef}
+      // Visibility is not animated while opening: a hidden element cannot take focus.
+      className={`fixed top-0 left-0 z-40 h-dvh duration-300 ease-out ${
+        isOpen
+          ? 'translate-x-0 transition-[translate,width]'
+          : 'invisible -translate-x-full transition-all'
+      } lg:visible lg:translate-x-0 w-64 ${
+        collapsed ? 'lg:w-16' : 'lg:w-64'
       } bg-slate-900 text-white flex flex-col border-r border-slate-800 shadow-xl`}
     >
       {/* Branding + collapse toggle */}
       <div
-        className={`h-16 flex items-center px-6 md:px-4 bg-slate-950 border-b border-slate-800 ${
-          collapsed ? 'md:justify-center' : 'justify-between'
+        className={`h-16 flex items-center px-6 lg:px-4 bg-slate-950 border-b border-slate-800 ${
+          collapsed ? 'lg:justify-center' : 'justify-between'
         }`}
       >
         <div
           data-testid="app-brand"
-          className={`flex min-w-0 items-center gap-2 ${collapsed ? 'md:hidden' : ''}`}
+          className={`flex min-w-0 items-center gap-2 ${collapsed ? 'lg:hidden' : ''}`}
         >
           <BrandLogo
             className="h-7 w-7 shrink-0 object-contain"
@@ -100,14 +150,14 @@ const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onToggleCollapse?.()}
           aria-label={collapsed ? t('sidebar.toggle.expand') : t('sidebar.toggle.collapse')}
           aria-expanded={!collapsed}
-          className="hidden md:flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
+          className="hidden lg:flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
         >
           {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
         </button>
       </div>
 
       {/* Navigation */}
-      <div className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
+      <div ref={navRef} className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
           const badge = badges?.[item.id] ?? 0;
           const badgeDescriptionId = `sidebar-badge-description-${item.id}`;
@@ -118,8 +168,9 @@ const Sidebar: React.FC<SidebarProps> = ({
               aria-current={normalizedActiveTab === item.id ? 'page' : undefined}
               title={collapsed ? item.label : undefined}
               aria-describedby={badge > 0 ? badgeDescriptionId : undefined}
-              className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-                collapsed ? 'md:justify-center' : ''
+              // Listed properties only: animating the inherited visibility would refuse focus.
+              className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-[color,background-color,box-shadow] duration-200 group ${
+                collapsed ? 'lg:justify-center' : ''
               } ${
                 normalizedActiveTab === item.id
                   ? 'bg-blue-600 text-white shadow-md shadow-blue-900/20'
@@ -135,7 +186,7 @@ const Sidebar: React.FC<SidebarProps> = ({
               >
                 {item.icon}
               </span>
-              <span className={`font-medium text-sm ${collapsed ? 'md:hidden' : ''}`}>
+              <span className={`font-medium text-sm ${collapsed ? 'lg:hidden' : ''}`}>
                 {item.label}
               </span>
               {badge > 0 ? (
@@ -145,7 +196,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     aria-hidden="true"
                     className={`ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-slate-950 ${
                       collapsed
-                        ? 'md:absolute md:right-0.5 md:top-0.5 md:ml-0 md:min-w-4 md:px-1 md:text-[10px] md:leading-4'
+                        ? 'lg:absolute lg:right-0.5 lg:top-0.5 lg:ml-0 lg:min-w-4 lg:px-1 lg:text-[10px] lg:leading-4'
                         : ''
                     }`}
                   >
@@ -169,7 +220,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           aria-current={normalizedActiveTab === 'settings' ? 'page' : undefined}
           title={collapsed ? t('sidebar.nav.settings') : undefined}
           className={`flex items-center gap-3 px-3 py-2 w-full transition-colors rounded-lg mb-1 ${
-            collapsed ? 'md:justify-center' : ''
+            collapsed ? 'lg:justify-center' : ''
           } ${
             normalizedActiveTab === 'settings'
               ? 'text-white bg-slate-800'
@@ -177,7 +228,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <Settings size={18} />
-          <span className={`text-sm ${collapsed ? 'md:hidden' : ''}`}>
+          <span className={`text-sm ${collapsed ? 'lg:hidden' : ''}`}>
             {t('sidebar.nav.settings')}
           </span>
         </button>
@@ -187,11 +238,11 @@ const Sidebar: React.FC<SidebarProps> = ({
           }}
           title={collapsed ? t('sidebar.nav.logout') : undefined}
           className={`flex items-center gap-3 px-3 py-2 w-full text-red-400 hover:text-red-300 transition-colors rounded-lg hover:bg-red-950/30 ${
-            collapsed ? 'md:justify-center' : ''
+            collapsed ? 'lg:justify-center' : ''
           }`}
         >
           <LogOut size={18} />
-          <span className={`text-sm ${collapsed ? 'md:hidden' : ''}`}>
+          <span className={`text-sm ${collapsed ? 'lg:hidden' : ''}`}>
             {t('sidebar.nav.logout')}
           </span>
         </button>
