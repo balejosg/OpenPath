@@ -1337,6 +1337,22 @@ test.describe('Long names on a phone', () => {
   });
 });
 
+test.describe('Group screens on a phone', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test('name the view buttons that only show an icon @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await visit(page, '/policies');
+
+    for (const name of [/^My groups/, /^All groups/, /^Library$/]) {
+      const view = page.locator('main').getByRole('button', { name });
+      await expect(view).toBeVisible();
+      expect((await view.boundingBox())?.width, `${name.source}, width`).toBeLessThan(90);
+    }
+  });
+});
+
 test.describe('Groups header on a tablet', () => {
   test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true });
 

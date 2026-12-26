@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { GroupVisibility } from '@openpath/shared';
@@ -46,6 +47,7 @@ export function GroupSettingsDrawer({
   onDelete,
 }: GroupSettingsDrawerProps) {
   const t = useT();
+  const titleId = useId();
   if (!isOpen) return null;
 
   return createPortal(
@@ -58,9 +60,12 @@ export function GroupSettingsDrawer({
         className="relative h-full w-full max-w-md bg-white shadow-2xl animate-in slide-in-from-right duration-200 flex flex-col"
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
       >
         <div className="flex items-center justify-between border-b border-slate-100 p-4 flex-shrink-0">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
+          <h2 id={titleId} className="text-lg font-semibold text-slate-900">
+            {title}
+          </h2>
           <Button
             variant="ghost"
             size="icon"

@@ -53,7 +53,7 @@ export function GroupsHeader({
             className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'my' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <Folder size={16} />
-            <span className="hidden sm:inline">{t('groups.header.tabMy')}</span>
+            <span className="max-sm:sr-only">{t('groups.header.tabMy')}</span>
             {admin && myCount !== undefined && (
               <span className="text-xs text-slate-500">{myCount}</span>
             )}
@@ -65,7 +65,7 @@ export function GroupsHeader({
               className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
             >
               <Layers size={16} />
-              <span className="hidden sm:inline">{t('groups.header.tabAll')}</span>
+              <span className="max-sm:sr-only">{t('groups.header.tabAll')}</span>
               {allCount !== undefined && <span className="text-xs text-slate-500">{allCount}</span>}
             </button>
           )}
@@ -75,7 +75,7 @@ export function GroupsHeader({
             className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'library' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <BookOpen size={16} />
-            <span className="hidden sm:inline">{t('groups.header.tabLibrary')}</span>
+            <span className="max-sm:sr-only">{t('groups.header.tabLibrary')}</span>
           </button>
         </div>
       </div>
