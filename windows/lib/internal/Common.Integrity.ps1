@@ -49,6 +49,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\AppControl.Posture.ps1",
         "$script:OpenPathRoot\lib\internal\AppControl.Grace.ps1",
         "$script:OpenPathRoot\lib\internal\AppControl.InstallerPolicy.ps1",
+        "$script:OpenPathRoot\lib\internal\AppControl.SafeBoot.ps1",
         "$script:OpenPathRoot\lib\internal\LocalGroupMembers.ps1",
         "$script:OpenPathRoot\lib\internal\Tray.Build.ps1",
         "$script:OpenPathRoot\lib\internal\EndpointStateReconciler.ps1",

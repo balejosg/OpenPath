@@ -1800,6 +1800,73 @@ Export-ModuleMember -Function Remove-BrowserPolicy
             }
         }
 
+        It "Uninstall SafeBoot fallback removes only allowlisted keys and retains refused entries" {
+            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
+            foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallSafeBootKeys' }, $true)) {
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+
+            $script:sbKeys = @{ 'AppID' = 'Driver'; 'BFE' = 'Service'; 'CryptSvc' = 'Service' }
+            $script:sbLedger = @('AppID', 'BFE', 'CryptSvc')
+            $script:sbLedgerRemoved = $false
+            $script:sbHostLines = [System.Collections.Generic.List[string]]::new()
+            $ledgerPath = 'HKLM:\SOFTWARE\OpenPath\SafeBoot'
+            $safeBootRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Network'
+            function global:Test-Path {
+                param([string]$LiteralPath)
+                if ($LiteralPath -eq $ledgerPath) { return (-not $script:sbLedgerRemoved) }
+                if ($LiteralPath -like "$safeBootRoot\*") {
+                    return $script:sbKeys.ContainsKey($LiteralPath.Substring($safeBootRoot.Length + 1))
+                }
+                return $false
+            }
+            function global:Get-ItemProperty {
+                param([string]$LiteralPath, [string]$ErrorAction)
+                if ($LiteralPath -eq $ledgerPath) {
+                    return [pscustomobject]@{ CreatedKeys = $script:sbLedger }
+                }
+                return $null
+            }
+            function global:Remove-Item {
+                param([string]$LiteralPath, [switch]$Recurse, [switch]$Force, [string]$ErrorAction)
+                if ($LiteralPath -eq $ledgerPath) {
+                    $script:sbLedgerRemoved = $true
+                    $script:sbLedger = @()
+                }
+                elseif ($LiteralPath -like "$safeBootRoot\*") {
+                    $script:sbKeys.Remove($LiteralPath.Substring($safeBootRoot.Length + 1))
+                }
+            }
+            function global:New-ItemProperty {
+                param([string]$LiteralPath, [string]$Name, [object]$Value, [string]$PropertyType, [switch]$Force, [string]$ErrorAction)
+                if ($LiteralPath -eq $ledgerPath -and $Name -eq 'CreatedKeys') {
+                    $script:sbLedger = @($Value)
+                }
+            }
+            function global:Write-Host {
+                param([string]$Object, [string]$ForegroundColor)
+                $script:sbHostLines.Add($Object)
+            }
+            try {
+                Remove-OpenPathUninstallSafeBootKeys
+                $script:sbKeys.ContainsKey('AppID') | Should -BeFalse
+                $script:sbKeys.ContainsKey('BFE') | Should -BeTrue
+                $script:sbKeys.ContainsKey('CryptSvc') | Should -BeTrue
+                $script:sbLedgerRemoved | Should -BeFalse
+                @($script:sbLedger) | Should -Be @('BFE', 'CryptSvc')
+                @($script:sbHostLines | Where-Object { $_ -match 'non-allowlisted' }).Count | Should -Be 2
+
+                $script:sbLedger = @()
+                Remove-OpenPathUninstallSafeBootKeys
+                $script:sbLedgerRemoved | Should -BeTrue
+            }
+            finally {
+                Microsoft.PowerShell.Management\Remove-Item Function:\Test-Path, Function:\Get-ItemProperty, Function:\Remove-Item, Function:\New-ItemProperty, Function:\Write-Host -ErrorAction SilentlyContinue
+                Remove-Variable -Name sbKeys, sbLedger, sbLedgerRemoved, sbHostLines -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+
         It "Uninstall asks Remove-BrowserPolicy for its outcome and hands it to the ledger cleanup" {
             $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
             $content | Should -Match '\$browserPolicyRemoval = Remove-BrowserPolicy -PassThru'

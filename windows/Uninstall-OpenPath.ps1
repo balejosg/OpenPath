@@ -906,6 +906,75 @@ function Remove-OpenPathUninstallPolicyStoreLedger {
     return [bool](Remove-OpenPathPolicyStoreLedger)
 }
 
+function Remove-OpenPathUninstallSafeBootKeys {
+    # Fallback for when AppControl.psm1 did not remove SafeBoot Network keys:
+    # removes only allowlisted keys recorded in HKLM:\SOFTWARE\OpenPath\SafeBoot.
+    $ledgerPath = 'HKLM:\SOFTWARE\OpenPath\SafeBoot'
+    $safeBootRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Network'
+    $allowedKeys = @{
+        'appid'             = 'AppID'
+        'appid.sys'         = 'appid.sys'
+        'applockerfltr'     = 'applockerfltr'
+        'applockerfltr.sys' = 'applockerfltr.sys'
+        'appidsvc'          = 'AppIDSvc'
+        'fltmgr'            = 'FltMgr'
+        'fltmgr.sys'        = 'fltmgr.sys'
+        'profsvc_group'     = 'ProfSvc_Group'
+    }
+    if (-not (Test-Path -LiteralPath $ledgerPath)) { return }
+
+    $props = $null
+    try {
+        $props = Get-ItemProperty -LiteralPath $ledgerPath -ErrorAction Stop
+    }
+    catch {
+        Write-Host "  WARNING: Could not read SafeBoot AppControl ledger: $_" -ForegroundColor Yellow
+        return
+    }
+    $createdKeys = @()
+    if ($props -and $props.PSObject.Properties['CreatedKeys'] -and $null -ne $props.CreatedKeys) {
+        $createdKeys = @($props.CreatedKeys | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    if ($createdKeys.Count -eq 0) {
+        try { Remove-Item -LiteralPath $ledgerPath -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host "  WARNING: Could not remove empty SafeBoot AppControl ledger: $_" -ForegroundColor Yellow }
+        return
+    }
+
+    $retained = @()
+    foreach ($rawKey in $createdKeys) {
+        $lookup = $rawKey.ToLowerInvariant()
+        if (-not $allowedKeys.ContainsKey($lookup)) {
+            $retained += $rawKey
+            Write-Host "  WARNING: Refusing to remove non-allowlisted SafeBoot key from ledger: $rawKey" -ForegroundColor Yellow
+            continue
+        }
+        $canonical = $allowedKeys[$lookup]
+        $keyPath = "$safeBootRoot\$canonical"
+        if (-not (Test-Path -LiteralPath $keyPath)) { continue }
+        try {
+            Remove-Item -LiteralPath $keyPath -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            $retained += $canonical
+            Write-Host "  WARNING: Could not remove SafeBoot key ${canonical}: $_" -ForegroundColor Yellow
+        }
+    }
+
+    if ($retained.Count -gt 0) {
+        try {
+            New-ItemProperty -LiteralPath $ledgerPath -Name 'CreatedKeys' -Value ([string[]]$retained) -PropertyType MultiString -Force -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Host "  WARNING: Could not update SafeBoot AppControl ledger: $_" -ForegroundColor Yellow
+        }
+    }
+    else {
+        try { Remove-Item -LiteralPath $ledgerPath -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host "  WARNING: Could not remove SafeBoot AppControl ledger: $_" -ForegroundColor Yellow }
+    }
+}
+
 function Remove-OpenPathUninstallWindowsInstallerHardeningValues {
     # Fallback for when the policy store did not remove Windows Installer hardening values:
     # deletes only OpenPath-owned DisableUserInstalls, respecting DomainGpo/Mdm owners and
@@ -1432,6 +1501,23 @@ if (Get-Command -Name Remove-OpenPathWindowsInstallerPolicy -ErrorAction Silentl
         $script:OpenPathBrowserPolicyIssues++
         Write-Host "  WARNING: Could not remove Windows Installer hardening policy through the policy store: $_" -ForegroundColor Yellow
     }
+}
+
+$safeBootPolicyRemovedViaModule = $false
+if (Get-Command -Name Remove-OpenPathSafeBootAppControl -ErrorAction SilentlyContinue) {
+    try {
+        $safeBootRemoval = Remove-OpenPathSafeBootAppControl -PassThru
+        $safeBootPolicyRemovedViaModule = $true
+        if ($safeBootRemoval -and -not $safeBootRemoval.Complete) {
+            Write-Host "  WARNING: Could not remove SafeBoot AppControl keys: $(@($safeBootRemoval.FailureCodes) -join ', ')" -ForegroundColor Yellow
+        }
+    }
+    catch {
+        Write-Host "  WARNING: Could not remove SafeBoot AppControl keys: $_" -ForegroundColor Yellow
+    }
+}
+if (-not $safeBootPolicyRemovedViaModule) {
+    Remove-OpenPathUninstallSafeBootKeys
 }
 
 if (Get-Command -Name Remove-OpenPathRestrictedGroup -ErrorAction SilentlyContinue) {

@@ -24,7 +24,8 @@ $groupMembersLeafPath = Join-Path $PSScriptRoot 'internal\LocalGroupMembers.ps1'
 $channelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Channel.ps1'
 $mdmChannelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.MdmChannel.ps1'
 $installerPolicyLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.InstallerPolicy.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath, $groupMembersLeafPath, $installerPolicyLeafPath)) {
+$safeBootLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.SafeBoot.ps1'
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath, $groupMembersLeafPath, $installerPolicyLeafPath, $safeBootLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
@@ -37,6 +38,7 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $mdmChannelLeafPath
 . $graceLeafPath
 . $installerPolicyLeafPath
+. $safeBootLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathRestrictedGroupSyncReasonCode = ''
@@ -4877,6 +4879,11 @@ Export-ModuleMember -Function @(
     'Get-OpenPathWindowsInstallerHardeningValueNames',
     'Sync-OpenPathWindowsInstallerPolicy',
     'Remove-OpenPathWindowsInstallerPolicy',
+    'Get-OpenPathSafeBootNetworkRegistryPath',
+    'Get-OpenPathSafeBootLedgerRegistryPath',
+    'Get-OpenPathSafeBootAppControlKeySpec',
+    'Sync-OpenPathSafeBootAppControl',
+    'Remove-OpenPathSafeBootAppControl',
     # Re-exported from the nested AppControl.Transaction module so script
     # sessions (watchdog grace backup) share the instance Set uses.
     'Enter-OpenPathAppControlTransaction',

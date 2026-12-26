@@ -1133,7 +1133,9 @@ function global:Set-OpenPathInstallerTestState {
     'SOFTWARE\Policies\Google\Chrome',
     'SOFTWARE\Policies\Microsoft\Edge',
     'SOFTWARE\Policies\Microsoft\Windows\Installer',
-    'SOFTWARE\OpenPath\PolicyStore'
+    'SOFTWARE\OpenPath\PolicyStore',
+    'SYSTEM\CurrentControlSet\Control\SafeBoot\Network',
+    'SOFTWARE\OpenPath\SafeBoot'
 )
 
 function global:ConvertTo-OpenPathInstallerFixtureRegistryPath {
@@ -1803,7 +1805,7 @@ exit `$installerExitCode
                 }
                 $trace | Should -Contain 'fixture:firewall-count=0'
                 $trace | Should -Contain 'fixture:browser-paths-temporary=True'
-                $trace | Should -Contain 'fixture:protected-registry-probes=7'
+                $trace | Should -Contain 'fixture:protected-registry-probes=9'
                 $trace | Should -Contain 'fixture:unrelated-registry-result=False'
                 @($trace | Where-Object { $_ -like 'probe:passthrough-path:Registry::HKEY_LOCAL_MACHINE\SOFTWARE\OpenPathHarnessUnrelatedProbe*' }).Count | Should -BeGreaterThan 0
                 @($trace | Where-Object { $_ -like 'probe:protected-path:Registry::HKEY_LOCAL_MACHINE*' }).Count | Should -BeGreaterThan 0

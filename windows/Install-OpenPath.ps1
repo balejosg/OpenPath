@@ -1006,6 +1006,12 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
                     Write-InstallerWarning "  WARNING: Windows Installer hardening policy was not applied ($($installerPolicyOutcome.FailureCode))"
                 }
             }
+            if (Get-Command -Name 'Sync-OpenPathSafeBootAppControl' -ErrorAction SilentlyContinue) {
+                $safeBootOutcome = Sync-OpenPathSafeBootAppControl -Config $config -PassThru -WhatIf:$WhatIfPreference
+                if ($safeBootOutcome -and $safeBootOutcome.FailureCode) {
+                    Write-InstallerWarning "  WARNING: SafeBoot AppControl keys were not applied ($($safeBootOutcome.FailureCode))"
+                }
+            }
             Write-InstallerVerbose '  AppControl security boundary committed'
         }
         else {
@@ -1015,6 +1021,9 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
             }
             if (Get-Command -Name 'Remove-OpenPathWindowsInstallerPolicy' -ErrorAction SilentlyContinue) {
                 Remove-OpenPathWindowsInstallerPolicy -WhatIf:$WhatIfPreference | Out-Null
+            }
+            if (Get-Command -Name 'Remove-OpenPathSafeBootAppControl' -ErrorAction SilentlyContinue) {
+                Remove-OpenPathSafeBootAppControl -WhatIf:$WhatIfPreference | Out-Null
             }
             Write-InstallerVerbose '  Managed browser boundary disabled; AppLocker boundary not applied'
         }

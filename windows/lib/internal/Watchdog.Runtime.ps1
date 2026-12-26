@@ -858,6 +858,17 @@ function Invoke-OpenPathWatchdogAppControlHealth {
                 Write-OpenPathLog "Watchdog: could not remove Windows Installer hardening policy: $_" -Level WARN
             }
         }
+        if (Get-Command -Name 'Remove-OpenPathSafeBootAppControl' -ErrorAction SilentlyContinue) {
+            try {
+                $safeBootRemoval = Remove-OpenPathSafeBootAppControl -PassThru
+                if ($safeBootRemoval -and @($safeBootRemoval.RemovedKeys).Count -gt 0) {
+                    Write-OpenPathLog 'Watchdog: removed SafeBoot AppControl keys because AppControl is disabled'
+                }
+            }
+            catch {
+                Write-OpenPathLog "Watchdog: could not remove SafeBoot AppControl keys: $_" -Level WARN
+            }
+        }
         return [pscustomobject]@{
             Healthy = $true
             ReasonCodes = @()
@@ -1082,6 +1093,17 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         }
         catch {
             Write-OpenPathLog "Watchdog: Windows Installer hardening policy sync failed: $_" -Level WARN
+        }
+    }
+    if (-not $transitionBlocked -and (Get-Command -Name 'Sync-OpenPathSafeBootAppControl' -ErrorAction SilentlyContinue)) {
+        try {
+            $safeBootSync = Sync-OpenPathSafeBootAppControl -Config $Config -PassThru
+            if ($safeBootSync -and $safeBootSync.Changed) {
+                Write-OpenPathLog 'Watchdog: synchronized SafeBoot AppControl keys'
+            }
+        }
+        catch {
+            Write-OpenPathLog "Watchdog: SafeBoot AppControl sync failed: $_" -Level WARN
         }
     }
     return [PSCustomObject]@{

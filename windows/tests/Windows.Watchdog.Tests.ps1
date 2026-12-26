@@ -5813,4 +5813,38 @@ Describe "Watchdog classroom AppControl" {
             Remove-Item Function:\Sync-OpenPathWindowsInstallerPolicy, Function:\Remove-OpenPathWindowsInstallerPolicy -ErrorAction SilentlyContinue
         }
     }
+
+    It "syncs SafeBoot AppControl keys when required and removes them when disabled" {
+        . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'Watchdog.Runtime.ps1')
+        $script:safeBootSyncCalls = 0
+        $script:safeBootRemoveCalls = 0
+        function global:Sync-OpenPathSafeBootAppControl {
+            param([AllowNull()][object]$Config, [switch]$PassThru)
+            $script:safeBootSyncCalls++
+            [pscustomobject]@{ Applied = $true; Changed = $false; Skipped = $false; FailureCode = '' }
+        }
+        function global:Remove-OpenPathSafeBootAppControl {
+            param([switch]$PassThru)
+            $script:safeBootRemoveCalls++
+            [pscustomobject]@{ Complete = $true; RemovedKeys = @('AppID'); SkippedKeys = @(); RefusedKeys = @(); RetainedKeys = @(); FailureCodes = @() }
+        }
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot, $ClassroomApplications)
+            [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
+        }
+        try {
+            $hash = Get-OpenPathClassroomApplicationListHash -Applications @($script:WatchApp)
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $script:WatchRoot -DesiredState 'class' -ListHash $hash
+            Invoke-OpenPathWatchdogAppControlHealth -Config $script:WatchConfig -OpenPathRoot $script:WatchRoot | Out-Null
+            $script:safeBootSyncCalls | Should -Be 1
+            $script:safeBootRemoveCalls | Should -Be 0
+
+            $disabledConfig = [pscustomobject]@{ enableNonAdminAppControl = $false }
+            Invoke-OpenPathWatchdogAppControlHealth -Config $disabledConfig -OpenPathRoot $script:WatchRoot | Out-Null
+            $script:safeBootRemoveCalls | Should -Be 1
+        }
+        finally {
+            Remove-Item Function:\Sync-OpenPathSafeBootAppControl, Function:\Remove-OpenPathSafeBootAppControl -ErrorAction SilentlyContinue
+        }
+    }
 }
