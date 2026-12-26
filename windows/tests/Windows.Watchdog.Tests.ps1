@@ -2488,16 +2488,16 @@ Describe "Watchdog Script" {
             )
         }
 
-        It "Falls back when the global Acrylic policy mutex is inaccessible" {
-            $writerPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "AcrylicConfigWriter.ps1"
+        It "Uses EndpointLocks privileged file lock for Acrylic policy state" {
+            $writerPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal\AcrylicConfigWriter.ps1"
             $writerContent = Get-Content $writerPath -Raw
 
             Assert-ContentContainsAll -Content $writerContent -Needles @(
-                'Invoke-AcrylicPolicyStateFallbackLocked',
-                'UnauthorizedAccessException',
-                'OpenPathPolicyStateLock.fallback.lock',
-                'Acrylic policy global mutex unavailable; using fallback file lock'
+                'Enter-OpenPathEndpointLock -Lock PolicyState',
+                'Exit-OpenPathEndpointLock -Handle $lockHandle'
             )
+            $writerContent | Should -Not -Match 'OpenPathPolicyStateLock\.fallback\.lock'
+            $writerContent | Should -Not -Match 'Threading\.Mutex'
         }
 
         It "Rebuilds limited mode Acrylic configuration from an empty ini file" {
@@ -3289,18 +3289,19 @@ Describe "Watchdog Script" {
             $holder = $null
             try {
                 if (-not $LockAcquired) {
+                    $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathAgentUpdateLockName
                     $ready = [System.Threading.ManualResetEventSlim]::new($false)
                     $release = [System.Threading.ManualResetEventSlim]::new($false)
                     $holder = [powershell]::Create()
                     $null = $holder.AddScript({
-                            param($MutexName, $Ready, $Release)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            $null = $mutex.WaitOne()
+                            param($LockPath, $Ready, $Release)
+                            $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                            $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                             $Ready.Set()
                             $null = $Release.Wait(15000)
-                            try { $mutex.ReleaseMutex() } catch { }
-                            $mutex.Dispose()
-                        }).AddArgument($script:OpenPathAgentUpdateLockName).AddArgument($ready).AddArgument($release)
+                            try { $stream.SetLength(0); $stream.Flush() } catch { }
+                            $stream.Dispose()
+                        }).AddArgument($lockPath).AddArgument($ready).AddArgument($release)
                     $handle = $holder.BeginInvoke()
                     $ready.Wait(5000) | Should -BeTrue
                 }
@@ -3322,10 +3323,16 @@ Describe "Watchdog Script" {
                     $holder = $null
                 }
 
-                $probe = [System.Threading.Mutex]::new($false, $script:OpenPathAgentUpdateLockName)
-                $free = $probe.WaitOne(0)
-                if ($free) { $probe.ReleaseMutex() }
-                $probe.Dispose()
+                $probePath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathAgentUpdateLockName
+                $probeStream = $null
+                $free = $false
+                try {
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $probePath))
+                    $probeStream = [System.IO.File]::Open($probePath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                    $free = $true
+                }
+                catch { $free = $false }
+                finally { if ($probeStream) { $probeStream.Dispose() } }
                 $free | Should -BeTrue
             }
             finally {
@@ -3575,12 +3582,19 @@ Describe "Watchdog Script" {
                 function Restore-CheckpointFromWatchdog {
                     param($Config, $OpenPathRoot)
                     $script:cpRestores++
+                    $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathUpdateCycleLockName
                     $probe = [powershell]::Create()
                     $null = $probe.AddScript({
-                            param($MutexName)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
-                        }).AddArgument($script:OpenPathUpdateCycleLockName)
+                            param($LockPath)
+                            $s = $null
+                            try {
+                                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                                $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                                return $false
+                            }
+                            catch { return $true }
+                            finally { if ($s) { $s.Dispose() } }
+                        }).AddArgument($lockPath)
                     $script:cpLockBusyDuringRestore = [bool]($probe.Invoke() | Select-Object -Last 1)
                     $probe.Dispose()
                     return $true
@@ -3589,20 +3603,21 @@ Describe "Watchdog Script" {
 
                 function Start-TestMutexHolder {
                     param([Parameter(Mandatory = $true)][string]$Name)
+                    $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name
                     $release = [System.Threading.ManualResetEventSlim]::new($false)
                     $acquired = [System.Threading.ManualResetEventSlim]::new($false)
                     $powerShell = [powershell]::Create()
                     $null = $powerShell.AddScript({
-                            param($MutexName, $Release, $Acquired)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            $null = $mutex.WaitOne()
+                            param($LockPath, $Release, $Acquired)
+                            $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                            $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                             $Acquired.Set()
                             $null = $Release.Wait(15000)
-                            try { $mutex.ReleaseMutex() } catch { }
-                            $mutex.Dispose()
-                        }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                            try { $stream.SetLength(0); $stream.Flush() } catch { }
+                            $stream.Dispose()
+                        }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
                     $handle = $powerShell.BeginInvoke()
-                    if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+                    if (-not $acquired.Wait(5000)) { throw "The lock holder for $Name did not start" }
                     return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
                 }
 
@@ -4739,20 +4754,21 @@ Describe "Invoke-OpenPathWatchdogProtectedModeRepair" {
 
         function Start-TestMutexHolder {
             param([Parameter(Mandatory = $true)][string]$Name)
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $acquired = [System.Threading.ManualResetEventSlim]::new($false)
             $powerShell = [powershell]::Create()
             $null = $powerShell.AddScript({
-                    param($MutexName, $Release, $Acquired)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Release, $Acquired)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Acquired.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
             $handle = $powerShell.BeginInvoke()
-            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            if (-not $acquired.Wait(5000)) { throw "The lock holder for $Name did not start" }
             return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
         }
 
@@ -4841,20 +4857,21 @@ Describe "Watchdog captive portal close takes the update cycle lock" {
 
         function Start-TestMutexHolder {
             param([Parameter(Mandatory = $true)][string]$Name)
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $acquired = [System.Threading.ManualResetEventSlim]::new($false)
             $powerShell = [powershell]::Create()
             $null = $powerShell.AddScript({
-                    param($MutexName, $Release, $Acquired)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Release, $Acquired)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Acquired.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
             $handle = $powerShell.BeginInvoke()
-            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            if (-not $acquired.Wait(5000)) { throw "The lock holder for $Name did not start" }
             return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
         }
 
@@ -5007,15 +5024,16 @@ Describe "Watchdog committed update journal" {
             if (-not $global:OpenPathTestLockAcquired) {
                 return [pscustomobject]@{ Acquired = $false; Abandoned = $false; Mutex = $null }
             }
-            $mutex = [System.Threading.Mutex]::new($false, $global:OpenPathTestAgentLockName)
-            $null = $mutex.WaitOne(0)
-            [pscustomobject]@{ Acquired = $true; Abandoned = $false; Mutex = $mutex }
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $global:OpenPathTestAgentLockName
+            $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
+            $stream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            [pscustomobject]@{ Acquired = $true; Abandoned = $false; Mutex = $stream }
         }
         function global:Exit-OpenPathAgentUpdateLock {
             param($Lock)
             $global:OpenPathTestLockReleases++
             if ($Lock -and $Lock.Mutex) {
-                try { $Lock.Mutex.ReleaseMutex() } catch { }
+                try { $Lock.Mutex.SetLength(0); $Lock.Mutex.Flush() } catch { }
                 try { $Lock.Mutex.Dispose() } catch { }
             }
         }
@@ -5279,18 +5297,19 @@ Describe "Watchdog committed update journal" {
             [pscustomobject]@{ Success = $true; Message = ''; FailureCode = '' }
         }
 
+        $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathUpdateCycleLockName
         $ready = [System.Threading.ManualResetEventSlim]::new($false)
         $release = [System.Threading.ManualResetEventSlim]::new($false)
         $holder = [powershell]::Create()
         $null = $holder.AddScript({
-                param($MutexName, $Ready, $Release)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $null = $mutex.WaitOne()
+                param($LockPath, $Ready, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 $null = $Release.Wait(15000)
-                try { $mutex.ReleaseMutex() } catch { }
-                $mutex.Dispose()
-            }).AddArgument($script:OpenPathUpdateCycleLockName).AddArgument($ready).AddArgument($release)
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
+            }).AddArgument($lockPath).AddArgument($ready).AddArgument($release)
         $handle = $holder.BeginInvoke()
         try {
             $ready.Wait(5000) | Should -BeTrue
@@ -5319,25 +5338,28 @@ Describe "Watchdog committed update journal" {
         }
         function global:Complete-OpenPathAgentUpdateFinalization {
             param($OpenPathRoot, $Journal)
+            $agentLockPath = Get-OpenPathEndpointLockFilePath -Name $global:OpenPathTestAgentLockName
+            $cycleLockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathUpdateCycleLockName
             $probe = [powershell]::Create()
             $null = $probe.AddScript({
-                    param($AgentName, $CycleName)
-                    $agent = [System.Threading.Mutex]::new($false, $AgentName)
-                    $cycle = [System.Threading.Mutex]::new($false, $CycleName)
+                    param($AgentLockPath, $CycleLockPath)
                     $agentBusy = $false
                     $cycleBusy = $false
+                    $a = $null; $c = $null
                     try {
-                        $agentBusy = -not $agent.WaitOne(0)
+                        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $AgentLockPath))
+                        $a = [System.IO.File]::Open($AgentLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     }
-                    catch [System.Threading.AbandonedMutexException] { $agentBusy = $true }
+                    catch { $agentBusy = $true }
+                    finally { if ($a) { $a.Dispose() } }
                     try {
-                        $cycleBusy = -not $cycle.WaitOne(0)
+                        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $CycleLockPath))
+                        $c = [System.IO.File]::Open($CycleLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     }
-                    catch [System.Threading.AbandonedMutexException] { $cycleBusy = $true }
-                    $agent.Dispose()
-                    $cycle.Dispose()
+                    catch { $cycleBusy = $true }
+                    finally { if ($c) { $c.Dispose() } }
                     return ($agentBusy -and $cycleBusy)
-                }).AddArgument($global:OpenPathTestAgentLockName).AddArgument($script:OpenPathUpdateCycleLockName)
+                }).AddArgument($agentLockPath).AddArgument($cycleLockPath)
             $global:OpenPathTestBothLocksHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
             $probe.Dispose()
             $global:OpenPathTestFinalized++

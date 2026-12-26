@@ -42,140 +42,38 @@ function Set-AcrylicAllowedAddress {
     return ($Content.TrimEnd() + "`n`n[AllowedAddressesSection]`n$replacement`n")
 }
 
-function Write-AcrylicPolicyLockFallbackWarning {
-    # emits a warning log entry when the global policy mutex is unavailable and a file lock fallback is used instead.
-    param([string]$Reason = '')
-
-    $message = 'Acrylic policy global mutex unavailable; using fallback file lock'
-    if (-not [string]::IsNullOrWhiteSpace($Reason)) {
-        $message = "$message ($Reason)"
-    }
-
-    if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {
-        Write-OpenPathLog $message -Level WARN
-        return
-    }
-
-    Write-Warning $message
-}
-
-function Invoke-AcrylicPolicyStateFallbackLocked {
-    # acquires an exclusive file lock in ProgramData or TEMP, then runs $Action; used when the global mutex is denied.
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [scriptblock]$Action,
-        # bounds the wait for an exclusive file lock on the fallback policy lock file before throwing.
-        [int]$TimeoutMilliseconds = 15000,
-        [string]$Reason = ''
-    )
-
-    Write-AcrylicPolicyLockFallbackWarning -Reason $Reason
-
-    $lockDirectories = @()
-    if (-not [string]::IsNullOrWhiteSpace($env:ProgramData)) {
-        $lockDirectories += (Join-Path $env:ProgramData 'OpenPath')
-    }
-    $lockDirectories += (Join-Path ([IO.Path]::GetTempPath()) 'OpenPath')
-
-    $deadline = (Get-Date).AddMilliseconds($TimeoutMilliseconds)
-    $lastError = $null
-
-    foreach ($lockDirectory in @($lockDirectories | Select-Object -Unique)) {
-        try {
-            if (-not (Test-Path -LiteralPath $lockDirectory -ErrorAction SilentlyContinue)) {
-                New-Item -ItemType Directory -Path $lockDirectory -Force | Out-Null
-            }
-
-            $lockPath = Join-Path $lockDirectory 'OpenPathPolicyStateLock.fallback.lock'
-            $stream = $null
-            while (-not $stream) {
-                try {
-                    $stream = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-                }
-                catch [System.IO.IOException] {
-                    $lastError = $_
-                    if ((Get-Date) -ge $deadline) {
-                        throw "Timed out waiting for Acrylic fallback policy lock at $lockPath"
-                    }
-                    Start-Sleep -Milliseconds 100
-                }
-            }
-
-            try {
-                $stream.SetLength(0)
-                $lockBytes = [Text.Encoding]::ASCII.GetBytes("pid=$PID utc=$((Get-Date).ToUniversalTime().ToString('o'))`n")
-                $stream.Write($lockBytes, 0, $lockBytes.Length)
-                $stream.Flush()
-
-                return (& $Action)
-            }
-            finally {
-                if ($stream) { $stream.Dispose() }
-            }
-        }
-        catch {
-            $lastError = $_
-            continue
-        }
-    }
-
-    if ($lastError) {
-        throw $lastError
-    }
-
-    throw 'Acrylic fallback policy lock unavailable'
-}
-
 function Invoke-AcrylicPolicyStateLocked {
-    # acquires the named system mutex then runs $Action; falls back to a file lock on access-denied errors.
+    # acquires the privileged policy-state file lock via EndpointLocks then runs $Action.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [scriptblock]$Action,
         [string]$MutexName = 'Global\OpenPathPolicyStateLock',
-        # bounds the wait for the named system mutex before throwing a timeout error.
+        # bounds the wait for the privileged policy-state lock before throwing a timeout error.
         [int]$TimeoutMilliseconds = 15000
     )
 
-    $mutex = $null
-    $lockAcquired = $false
+    $lockHandle = $null
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne($TimeoutMilliseconds)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
+        if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+            $locksLeaf = Join-Path $PSScriptRoot 'EndpointLocks.ps1'
+            if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+                . $locksLeaf
+            }
         }
 
-        if (-not $lockAcquired) {
+        $lockHandle = Enter-OpenPathEndpointLock -Lock PolicyState -Name $MutexName -TimeoutMilliseconds $TimeoutMilliseconds
+        if (-not $lockHandle.Acquired) {
+            if ($lockHandle.BusyReason -eq 'open_failed' -and $lockHandle.Error) {
+                throw $lockHandle.Error
+            }
             throw "Timed out waiting for $MutexName"
         }
 
         return (& $Action)
     }
-    catch {
-        $exception = $_.Exception
-        $innerException = $exception.InnerException
-        $isUnauthorizedAccessException = (
-            $exception -is [System.UnauthorizedAccessException] -or
-            $innerException -is [System.UnauthorizedAccessException] -or
-            [string]$exception.Message -match '(?i)(access.*denied|acceso denegado|UnauthorizedAccessException)'
-        )
-
-        if ($isUnauthorizedAccessException) {
-            return (Invoke-AcrylicPolicyStateFallbackLocked -Action $Action -TimeoutMilliseconds $TimeoutMilliseconds -Reason ([string]$exception.Message))
-        }
-
-        throw
-    }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try { $mutex.ReleaseMutex() }
-            catch [System.ApplicationException] { }
-        }
-        if ($mutex) { $mutex.Dispose() }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 

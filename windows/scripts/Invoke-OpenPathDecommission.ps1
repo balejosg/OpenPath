@@ -591,19 +591,114 @@ function Invoke-OpenPathDecommissionAttempt {
     return 0
 }
 
-$runnerMutex = $null
-$ownsMutex = $false
-try {
-    $runnerMutex = [System.Threading.Mutex]::new($false, 'Global\OpenPathDecommissionRunner')
-    try { $ownsMutex = $runnerMutex.WaitOne(0) }
-    catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
-}
-catch {
-    # No mutex available: run anyway, the task is configured to ignore a second instance.
-    $ownsMutex = $true
+function Test-DecommissionReparsePoint {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not ([System.IO.File]::Exists($Path) -or [System.IO.Directory]::Exists($Path))) {
+        return $false
+    }
+    try {
+        $attrs = [System.IO.File]::GetAttributes($Path)
+        if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return $true
+        }
+    }
+    catch { }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            return $true
+        }
+        if ($item.PSObject.Properties['LinkTarget'] -and -not [string]::IsNullOrWhiteSpace([string]$item.LinkTarget)) {
+            return $true
+        }
+    }
+    catch { }
+    return $false
 }
 
-if (-not $ownsMutex) {
+function Enter-DecommissionRunnerLock {
+    # Exclusive lock file under $DecommissionRoot (outside C:\OpenPath so uninstall
+    # can remove the install root without sharing violations).
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    $lockPath = Join-Path $Root 'decommission-runner.lock'
+    if (Test-DecommissionReparsePoint -Path $Root) {
+        throw [System.UnauthorizedAccessException]::new("Decommission root is a reparse point: $Root")
+    }
+    if (-not [System.IO.Directory]::Exists($Root)) {
+        $null = [System.IO.Directory]::CreateDirectory($Root)
+    }
+    if (Test-DecommissionReparsePoint -Path $lockPath) {
+        throw [System.UnauthorizedAccessException]::new("Decommission runner lock is a reparse point: $lockPath")
+    }
+
+    $stream = [System.IO.File]::Open(
+        $lockPath,
+        [System.IO.FileMode]::OpenOrCreate,
+        [System.IO.FileAccess]::ReadWrite,
+        [System.IO.FileShare]::None
+    )
+
+    $onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -or [string]$env:OS -eq 'Windows_NT'
+    if ($onWindows) {
+        try {
+            $acl = Get-Acl -LiteralPath $lockPath -ErrorAction Stop
+            $acl.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;SY)(A;;FA;;;BA)', [System.Security.AccessControl.AccessControlSections]::Access)
+            Set-Acl -LiteralPath $lockPath -AclObject $acl -ErrorAction Stop
+        }
+        catch {
+            try { $stream.Dispose() } catch { }
+            throw
+        }
+    }
+
+    try {
+        $stream.SetLength(0)
+        $markerBytes = [System.Text.Encoding]::ASCII.GetBytes("held pid=$PID`n")
+        $stream.Write($markerBytes, 0, $markerBytes.Length)
+        $stream.Flush()
+    }
+    catch { }
+    return $stream
+}
+
+function Test-DecommissionSharingViolation {
+    param([AllowNull()][object]$Exception)
+
+    $current = $Exception
+    while ($null -ne $current) {
+        if ($current -is [System.IO.IOException]) {
+            $hr = [int]$current.HResult
+            if ($hr -in @(-2147024864, -2147024863, 11, 35)) {
+                return $true
+            }
+            if ([string]$current.Message -match '(?i)(being used by another process|sharing violation|lock violation)') {
+                return $true
+            }
+        }
+        $current = $current.InnerException
+    }
+    return $false
+}
+
+$runnerLockStream = $null
+$ownsLock = $false
+try {
+    $runnerLockStream = Enter-DecommissionRunnerLock -Root $DecommissionRoot
+    $ownsLock = $true
+}
+catch {
+    if (Test-DecommissionSharingViolation -Exception $_.Exception) {
+        $ownsLock = $false
+    }
+    else {
+        Write-DecommissionLog "Could not acquire decommission runner lock: $($_.Exception.Message)"
+        exit 1
+    }
+}
+
+if (-not $ownsLock) {
     Write-DecommissionLog 'Another decommission attempt is already running.'
     exit 0
 }
@@ -620,9 +715,13 @@ catch {
     try { Send-DecommissionFailure -Detail "Decommission runner failed: $($_.Exception.Message)" } catch {}
 }
 finally {
-    if ($runnerMutex) {
-        try { if ($ownsMutex) { $runnerMutex.ReleaseMutex() } } catch {}
-        try { $runnerMutex.Dispose() } catch {}
+    if ($runnerLockStream) {
+        try {
+            $runnerLockStream.SetLength(0)
+            $runnerLockStream.Flush()
+        }
+        catch { }
+        try { $runnerLockStream.Dispose() } catch { }
     }
 }
 exit $exitCode

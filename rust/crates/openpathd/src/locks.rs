@@ -1,9 +1,9 @@
-//! Machine-wide mutexes shared with `EndpointLocks.ps1`.
+//! Machine-wide locks shared with `EndpointLocks.ps1`.
 //!
-//! A Win32 mutex belongs to the thread that took it and is reentrant on that
-//! thread, while a tokio task moves between threads. Each named mutex therefore
-//! has its own OS thread, and a `tokio::sync::Mutex` serializes callers before
-//! the OS mutex is asked for.
+//! Each privileged lock is backed by an exclusive file handle (`share_mode(0)`)
+//! under `<OpenPathRoot>\data\locks\` with a SYSTEM/Administrators-only DACL.
+//! To keep acquisition/release semantics uniform across tokio tasks, each lock
+//! runs on its own dedicated OS thread serialized by a `tokio::sync::Mutex`.
 
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ pub const AGENT_UPDATE_MUTEX: (&str, u8) = ("Global\\OpenPathAgentUpdateLock", 1
 pub const UPDATE_CYCLE_MUTEX: (&str, u8) = ("Global\\OpenPathUpdateLock", 2);
 /// Innermost lock: protects `whitelist.txt`, the overlay and fail-open markers.
 pub const WRITERS_MUTEX: (&str, u8) = ("Global\\OpenPathAcrylicWriteLock", 10);
+pub const WRITERS_LOCK_FILE: &str = "acrylic-write.lock";
 /// Outer lock, only ever tried without waiting.
 pub const NATIVE_HOST_ENSURE_MUTEX: (&str, u8) = ("Global\\OpenPathNativeHostEnsureLock", 0);
 

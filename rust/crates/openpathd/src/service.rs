@@ -1,10 +1,10 @@
 //! Windows wiring: the real platform, the pipe pool, the directory watchers
 //! and the process modes that run the agent.
 
-use crate::ffi::mutex::NamedMutex;
+use crate::ffi::file_lock::FileLock;
 use crate::files::{FileProtector, Paths};
 use crate::ipc_protocol::{parse_message, LineFramer, PipeMessage};
-use crate::locks::{NamedLock, WRITERS_MUTEX};
+use crate::locks::{NamedLock, WRITERS_LOCK_FILE, WRITERS_MUTEX};
 use crate::log;
 use crate::policy_loader::NetworkInfo;
 use crate::runtime::{Agent, AgentOptions, Platform, RecoveryLauncher, Triggers};
@@ -76,14 +76,17 @@ impl RecoveryLauncher for RecoveryTask {
     }
 }
 
-fn platform() -> Platform {
+fn platform(paths: &Paths) -> Platform {
     let (name, rank) = WRITERS_MUTEX;
+    let lock_path = paths.lock_file(WRITERS_LOCK_FILE);
     Platform {
         network: Arc::new(Win32Network),
         protector: Arc::new(Protector),
         flusher: Arc::new(Flusher),
         recovery: Arc::new(RecoveryTask),
-        writers_lock: Arc::new(NamedLock::spawn(name, rank, move || NamedMutex::open(name))),
+        writers_lock: Arc::new(NamedLock::spawn(name, rank, move || {
+            FileLock::open(lock_path)
+        })),
     }
 }
 
@@ -235,7 +238,7 @@ pub async fn run(
         heartbeat: Duration::from_secs(2),
         lock_timeout: Duration::from_secs(5),
     };
-    let started = Agent::start_if_active(paths.clone(), platform(), options)
+    let started = Agent::start_if_active(paths.clone(), platform(&paths), options)
         .await
         .inspect_err(|error| log::write(&paths.log(), "ERROR", error))?;
     let Some(agent) = started else {

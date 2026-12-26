@@ -11,3 +11,6 @@ pub const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00120192;;;BU)";
 
 /// Administrators-only except that `BUILTIN\Users` may read.
 pub const STUDENT_READABLE_FILE_SDDL: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x001200a9;;;BU)";
+
+/// Protected lock directory ACL: SYSTEM and Administrators only (inherited).
+pub const PRIVILEGED_LOCK_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";

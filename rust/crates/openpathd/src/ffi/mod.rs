@@ -7,7 +7,7 @@ pub mod clock;
 pub mod dir_watch;
 pub mod dns_cache;
 pub mod file_acl;
-pub mod mutex;
+pub mod file_lock;
 pub mod network;
 pub mod pipe_dacl;
 pub mod scm;

@@ -710,18 +710,19 @@ Describe "Watchdog check stages" {
             Mock Get-OpenPathWatchdogUnfinishedUpdateReason { return '' }
             Mock Test-OpenPathIntegrity { $script:integrityChecks++ ; [pscustomobject]@{ BaselinePresent = $true; Healthy = $true } }
             $script:integrityChecks = 0
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathAgentUpdateLockName
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
             $null = $holder.AddScript({
-                    param($MutexName, $Ready, $Release)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Ready, $Release)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Ready.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($script:OpenPathAgentUpdateLockName).AddArgument($ready).AddArgument($release)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue

@@ -888,18 +888,17 @@ function Invoke-OpenPathVmInternetExclusive {
 
     if ($script:OpenPathVmInternetTurn) { return (& $Action) }
 
-    $mutex = $null
-    $acquired = $false
+    $lockHandle = $null
     try {
-        try {
-            $mutex = New-Object System.Threading.Mutex($false, 'Global\OpenPathVmInternetLock')
-            $acquired = $mutex.WaitOne($TimeoutMilliseconds)
+        if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+            $locksLeaf = Join-Path $PSScriptRoot 'EndpointLocks.ps1'
+            if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+                . $locksLeaf
+            }
         }
-        catch {
-            # PowerShell may wrap it: the previous owner died, and the lock is now ours.
-            if ($_.Exception.GetBaseException() -is [System.Threading.AbandonedMutexException]) { $acquired = $true }
-        }
-        if (-not $acquired) {
+
+        $lockHandle = Enter-OpenPathEndpointLock -Lock VmInternet -TimeoutMilliseconds $TimeoutMilliseconds
+        if (-not $lockHandle.Acquired) {
             Write-OpenPathVmInternetLog 'Virtual machine Internet: another program holds the lock; continuing without it' -Level WARN
         }
         $script:OpenPathVmInternetTurn = $true
@@ -907,10 +906,7 @@ function Invoke-OpenPathVmInternetExclusive {
     }
     finally {
         $script:OpenPathVmInternetTurn = $false
-        if ($mutex) {
-            if ($acquired) { $mutex.ReleaseMutex() }
-            $mutex.Dispose()
-        }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 

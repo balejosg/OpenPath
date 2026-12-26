@@ -211,29 +211,31 @@ function Get-OpenPathPolicyStoreGate {
 }
 
 function Enter-OpenPathLocalGpoLock {
-    # Takes the store-wide mutex that serializes every Registry.pol + ledger read-modify-write.
-    # Returns the held mutex, or $null when it stayed busy for the bounded wait (callers then report
-    # local-gpo-busy and write nothing). An abandoned mutex counts as acquired.
+    # Takes the store-wide privileged file lock that serializes every Registry.pol + ledger
+    # read-modify-write. Returns the held handle, or $null when it stayed busy for the bounded wait
+    # (callers then report local-gpo-busy and write nothing). An abandoned lock counts as acquired.
     param([int]$TimeoutMs = $script:LocalGpoLockTimeoutMs)
 
-    $mutex = $null
     try {
-        $mutex = New-Object System.Threading.Mutex($false, $script:LocalGpoMutexName)
-        $acquired = $false
-        try {
-            $acquired = $mutex.WaitOne($TimeoutMs)
+        $handle = Enter-OpenPathEndpointLock -Lock LocalGpo -Name $script:LocalGpoMutexName -TimeoutMilliseconds $TimeoutMs
+        if ($handle.Acquired) {
+            if ($handle.Abandoned) {
+                Write-OpenPathLog 'Policy store: previous holder of the local GPO lock exited without releasing it; continuing' -Level WARN
+            }
+            return $handle
         }
-        catch [System.Threading.AbandonedMutexException] {
-            $acquired = $true
-            Write-OpenPathLog 'Policy store: previous holder of the local GPO lock exited without releasing it; continuing' -Level WARN
+        if ($handle.BusyReason -eq 'open_failed' -and $handle.Error) {
+            Write-OpenPathLog "Policy store: cannot take the local GPO lock ($($handle.Error)); not writing" -Level WARN
+            return $null
         }
-        if ($acquired) { return $mutex }
-        $mutex.Dispose()
+        if ($handle.BusyReason -eq 'access_denied') {
+            Write-OpenPathLog 'Policy store: cannot take the local GPO lock (access denied); not writing' -Level WARN
+            return $null
+        }
         Write-OpenPathLog "Policy store: local GPO lock still busy after $TimeoutMs ms; not writing" -Level WARN
         return $null
     }
     catch {
-        if ($mutex) { $mutex.Dispose() }
         Write-OpenPathLog "Policy store: cannot take the local GPO lock ($($_.Exception.Message)); not writing" -Level WARN
         return $null
     }
@@ -242,9 +244,7 @@ function Enter-OpenPathLocalGpoLock {
 function Exit-OpenPathLocalGpoLock {
     param([AllowNull()][object]$Lock)
 
-    if (-not $Lock) { return }
-    try { $Lock.ReleaseMutex() } catch { $null = $_ }
-    $Lock.Dispose()
+    Exit-OpenPathEndpointLock -Handle $Lock
 }
 
 function Read-OpenPathPolicyStoreEntries {

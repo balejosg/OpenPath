@@ -1217,11 +1217,14 @@ Export-ModuleMember -Function *
             )
 
             $holderScript = @"
-`$m = [System.Threading.Mutex]::new(`$false, 'Global\OpenPathAgentUpdateLock')
-`$null = `$m.WaitOne()
+`$lockDir = Join-Path '$root' 'data/locks'
+`$null = [System.IO.Directory]::CreateDirectory(`$lockDir)
+`$lockPath = Join-Path `$lockDir 'agent-update.lock'
+`$s = [System.IO.File]::Open(`$lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
 [Console]::Out.WriteLine('held'); [Console]::Out.Flush()
 `$null = [Console]::In.ReadLine()
-`$m.ReleaseMutex()
+try { `$s.SetLength(0); `$s.Flush() } catch { }
+`$s.Dispose()
 "@
             $holderScriptPath = Join-Path $TestDrive ("recovery-lock-holder-$([guid]::NewGuid().ToString('N')).ps1")
             Set-Content -LiteralPath $holderScriptPath -Value $holderScript -Encoding UTF8

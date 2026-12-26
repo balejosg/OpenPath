@@ -206,15 +206,26 @@ Describe "Policy writers follow the active DNS engine" {
             $first = Add-WriterTestQueueFile 'a.json'
             Publish-WriterTestServiceState -OverlayGeneration 2
             $mutexName = "Global\OpenPathTest.$([guid]::NewGuid().ToString('N'))"
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $mutexName
             $sent = [System.Threading.ManualResetEventSlim]::new($false)
             $overlayPath = Get-WriterTestPath 'runtime-dependency-overlay.json'
             $statePath = Get-WriterTestPath 'openpathd-state.json'
             $service = [powershell]::Create()
             $null = $service.AddScript({
-                    param($MutexName, $Sent, $QueueFile, $OverlayPath, $StatePath)
+                    param($LockPath, $Sent, $QueueFile, $OverlayPath, $StatePath)
                     if (-not $Sent.Wait(10000)) { return 'no reload' }
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    if (-not $mutex.WaitOne(3000)) { return 'lock busy' }
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = $null
+                    $deadline = (Get-Date).AddMilliseconds(3000)
+                    while (-not $stream) {
+                        try {
+                            $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                        }
+                        catch {
+                            if ((Get-Date) -ge $deadline) { return 'lock busy' }
+                            Start-Sleep -Milliseconds 15
+                        }
+                    }
                     try {
                         [System.IO.File]::WriteAllText($OverlayPath, '{"generation":3,"appliedGeneration":3}')
                         [System.IO.File]::Delete($QueueFile)
@@ -222,9 +233,9 @@ Describe "Policy writers follow the active DNS engine" {
                         $state.appliedOverlayGeneration = 3
                         [System.IO.File]::WriteAllText($StatePath, ($state | ConvertTo-Json -Depth 4))
                     }
-                    finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+                    finally { try { $stream.SetLength(0); $stream.Flush() } catch { }; $stream.Dispose() }
                     return 'sealed'
-                }).AddArgument($mutexName).AddArgument($sent).AddArgument($first).AddArgument($overlayPath).AddArgument($statePath)
+                }).AddArgument($lockPath).AddArgument($sent).AddArgument($first).AddArgument($overlayPath).AddArgument($statePath)
             $global:writerTestReloadSent = $sent
             Mock Send-OpenPathAgentServiceReload { $global:writerTestReloadSent.Set(); $true } -ModuleName Update.Runtime
             $handle = $service.BeginInvoke()

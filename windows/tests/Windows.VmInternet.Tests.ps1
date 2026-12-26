@@ -1140,8 +1140,9 @@ Describe "Virtual machine Internet: decision and reconciler" {
             # Holds the lock in another process, as the update cycle does against the watchdog.
             function Start-LockHolder {
                 param([int]$Seconds)
+                $lockPath = Get-OpenPathEndpointLockFilePath -Lock VmInternet
                 $flag = Join-Path $TestDrive ('held-' + [guid]::NewGuid().ToString('N'))
-                $code = "`$m = [Threading.Mutex]::new(`$false, 'Global\OpenPathVmInternetLock'); `$null = `$m.WaitOne(); Set-Content -LiteralPath '$flag' -Value 1; Start-Sleep $Seconds; `$m.ReleaseMutex()"
+                $code = "`$null = [IO.Directory]::CreateDirectory((Split-Path -Parent '$lockPath')); `$s = [IO.File]::Open('$lockPath', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); Set-Content -LiteralPath '$flag' -Value 1; Start-Sleep $Seconds; try { `$s.SetLength(0); `$s.Flush() } catch { }; `$s.Dispose()"
                 $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru
                 $deadline = (Get-Date).AddSeconds(30)
                 while (-not (Test-Path -LiteralPath $flag) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
@@ -1198,7 +1199,8 @@ Describe "Virtual machine Internet: decision and reconciler" {
         It "releases the lock when the action throws" {
             { Invoke-OpenPathVmInternetExclusive -Action { throw 'boom' } } | Should -Throw '*boom*'
 
-            $code = "`$m = [Threading.Mutex]::new(`$false, 'Global\OpenPathVmInternetLock'); if (`$m.WaitOne(0)) { `$m.ReleaseMutex(); 'free' } else { 'held' }"
+            $lockPath = Get-OpenPathEndpointLockFilePath -Lock VmInternet
+            $code = "try { `$s = [IO.File]::Open('$lockPath', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); `$s.Dispose(); 'free' } catch { 'held' }"
             & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $code | Should -Be 'free'
         }
 

@@ -35,34 +35,31 @@ function Invoke-OpenPathPolicyStateLocked {
         [AllowNull()][System.Collections.IDictionary]$Metrics = $null
     )
 
-    $mutex = $null
-    $lockAcquired = $false
+    $lockHandle = $null
     $waitStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne($TimeoutMilliseconds)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
-        }
-        finally {
-            $waitStopwatch.Stop()
-            if ($null -ne $Metrics) { $Metrics['LockWaitMs'] = [int]$waitStopwatch.ElapsedMilliseconds }
+        if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+            $locksLeaf = Join-Path $PSScriptRoot 'EndpointLocks.ps1'
+            if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+                . $locksLeaf
+            }
         }
 
-        if (-not $lockAcquired) {
+        $lockHandle = Enter-OpenPathEndpointLock -Lock PolicyState -Name $MutexName -TimeoutMilliseconds $TimeoutMilliseconds
+        $waitStopwatch.Stop()
+        if ($null -ne $Metrics) { $Metrics['LockWaitMs'] = [int]$waitStopwatch.ElapsedMilliseconds }
+
+        if (-not $lockHandle.Acquired) {
+            if ($lockHandle.BusyReason -eq 'open_failed' -and $lockHandle.Error) {
+                throw $lockHandle.Error
+            }
             throw "Timed out waiting for $MutexName"
         }
 
         return (& $Action)
     }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try { $mutex.ReleaseMutex() }
-            catch [System.ApplicationException] { }
-        }
-        if ($mutex) { $mutex.Dispose() }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 

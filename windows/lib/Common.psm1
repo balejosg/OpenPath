@@ -84,6 +84,8 @@ Export-ModuleMember -Function @(
     'Enter-OpenPathAgentUpdateLock',
     'Exit-OpenPathAgentUpdateLock',
     'Get-OpenPathEndpointLockName',
+    'Get-OpenPathEndpointLockFilePath',
+    'Resolve-OpenPathEndpointLockDirectory',
     'Enter-OpenPathEndpointLock',
     'Exit-OpenPathEndpointLock',
     'Invoke-OpenPathEndpointLockScope',

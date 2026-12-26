@@ -770,7 +770,22 @@ function Enter-OpenPathUninstallUpdateLock {
     # run outside this mutex: stopping the processes keeps those from racing.
     param([int]$TimeoutSeconds = 60)
 
-    $lock = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds ($TimeoutSeconds * 1000)
+    if (-not (Test-Path -LiteralPath $OpenPathRoot)) {
+        # Never recreate data\locks under an install root that is already gone.
+        return [PSCustomObject]@{
+            Lock               = 'UpdateCycle'
+            Name               = 'Global\OpenPathUpdateLock'
+            Acquired           = $true
+            Abandoned          = $false
+            BusyReason         = ''
+            Error              = ''
+            WaitedMilliseconds = 0
+            Mutex              = $null
+            Released           = $true
+        }
+    }
+
+    $lock = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds ($TimeoutSeconds * 1000) -OpenPathRoot $OpenPathRoot
     if ($lock.BusyReason -in @('open_failed', 'access_denied')) {
         $detail = if ($lock.Error) { $lock.Error } else { 'access denied' }
         Write-Warning "Could not open Global\OpenPathUpdateLock: $detail"

@@ -67,6 +67,12 @@ impl Paths {
     pub fn log(&self) -> PathBuf {
         self.data("logs").join("openpath.log")
     }
+    pub fn locks_dir(&self) -> PathBuf {
+        self.data("locks")
+    }
+    pub fn lock_file(&self, name: &str) -> PathBuf {
+        self.locks_dir().join(name)
+    }
 }
 
 /// Reads a data file, `None` when absent. Windows PowerShell 5.1 writes UTF-8

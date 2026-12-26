@@ -149,3 +149,29 @@ async fn a_scope_refuses_to_take_locks_out_of_rank_order() {
         Err(LockError::OrderViolation { .. })
     ));
 }
+
+#[test]
+fn writers_lock_file_lives_under_data_locks() {
+    use openpathd::files::Paths;
+    use openpathd::locks::WRITERS_LOCK_FILE;
+
+    let paths = Paths::new(std::path::Path::new("C:\\OpenPath"));
+    let expected = paths
+        .root
+        .join("data")
+        .join("locks")
+        .join(WRITERS_LOCK_FILE);
+    assert_eq!(paths.lock_file(WRITERS_LOCK_FILE), expected);
+    assert_eq!(WRITERS_LOCK_FILE, "acrylic-write.lock");
+}
+
+#[test]
+fn privileged_lock_dir_sddl_allows_only_system_and_administrators() {
+    use openpathd::security::PRIVILEGED_LOCK_DIR_SDDL;
+
+    assert!(PRIVILEGED_LOCK_DIR_SDDL.starts_with("D:P"));
+    assert!(PRIVILEGED_LOCK_DIR_SDDL.contains("(A;OICI;FA;;;SY)"));
+    assert!(PRIVILEGED_LOCK_DIR_SDDL.contains("(A;OICI;FA;;;BA)"));
+    assert!(!PRIVILEGED_LOCK_DIR_SDDL.contains(";;;BU)"));
+    assert!(!PRIVILEGED_LOCK_DIR_SDDL.contains(";;;WD)"));
+}

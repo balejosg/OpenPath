@@ -24,13 +24,14 @@
                     [int]$ReleaseAfterMilliseconds = -1
                 )
 
+                $lockPath = InModuleScope Update.Runtime -Parameters @{ N = $Name } { Get-OpenPathEndpointLockFilePath -Name $N }
                 $ready = [System.Threading.ManualResetEventSlim]::new($false)
                 $release = [System.Threading.ManualResetEventSlim]::new($false)
                 $powerShell = [powershell]::Create()
                 $null = $powerShell.AddScript({
-                        param($MutexName, $Ready, $Release, $ReleaseAfterMs)
-                        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                        $null = $mutex.WaitOne()
+                        param($LockPath, $Ready, $Release, $ReleaseAfterMs)
+                        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                        $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                         $Ready.Set()
                         if ($ReleaseAfterMs -ge 0) {
                             $null = $Release.Wait($ReleaseAfterMs)
@@ -38,11 +39,11 @@
                         else {
                             $null = $Release.Wait(15000)
                         }
-                        try { $mutex.ReleaseMutex() } catch { }
-                        $mutex.Dispose()
-                    }).AddArgument($Name).AddArgument($ready).AddArgument($release).AddArgument($ReleaseAfterMilliseconds)
+                        try { $stream.SetLength(0); $stream.Flush() } catch { }
+                        $stream.Dispose()
+                    }).AddArgument($lockPath).AddArgument($ready).AddArgument($release).AddArgument($ReleaseAfterMilliseconds)
                 $handle = $powerShell.BeginInvoke()
-                if (-not $ready.Wait(5000)) { throw "The cycle mutex holder for $Name did not start" }
+                if (-not $ready.Wait(5000)) { throw "The cycle lock holder for $Name did not start" }
                 return [PSCustomObject]@{ PowerShell = $powerShell; Handle = $handle; Ready = $ready; Release = $release }
             }
 
@@ -58,31 +59,10 @@
             function Start-AbandonedCycleMutexHolder {
                 param([Parameter(Mandatory = $true)][string]$Name)
 
-                if (-not ('OpenPathAbandonedMutexHolder' -as [type])) {
-                    Add-Type -TypeDefinition @'
-public static class OpenPathAbandonedMutexHolder {
-    public static void HoldAndExit(string name) {
-        var thread = new System.Threading.Thread(() => {
-            var mutex = new System.Threading.Mutex(false, name);
-            mutex.WaitOne();
-        });
-        thread.Start();
-        thread.Join();
-    }
-}
-'@
-                }
-                # Windows destroys a named mutex when its last handle closes. The holder
-                # drops its own, so a garbage collection before the cycle opens the mutex
-                # would remove it and the cycle would get a new one that nobody abandoned.
-                # This handle keeps it alive; the caller disposes it.
-                $keepAlive = [System.Threading.Mutex]::new($false, $Name)
-                [OpenPathAbandonedMutexHolder]::HoldAndExit($Name)
-
-                # Make the collection that used to lose the mutex happen every time.
-                [System.GC]::Collect()
-                [System.GC]::WaitForPendingFinalizers()
-                return $keepAlive
+                $lockPath = InModuleScope Update.Runtime -Parameters @{ N = $Name } { Get-OpenPathEndpointLockFilePath -Name $N }
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
+                [System.IO.File]::WriteAllText($lockPath, "held pid=99999`n", [System.Text.Encoding]::ASCII)
+                return [pscustomobject]@{ LockPath = $lockPath }
             }
 
             InModuleScope Update.Runtime {
@@ -163,15 +143,19 @@ public static class OpenPathAbandonedMutexHolder {
                 function script:Invoke-OpenPathDnsEngineEnsure {
                     param($Config)
                     $script:cycleState.EngineCalls++
-                    # Probed from another thread: a mutex is reentrant on the owning one.
+                    # Probed from another thread.
+                    $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:cycleState.Name
                     $probe = [powershell]::Create().AddScript({
-                            param($MutexName)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            $free = $mutex.WaitOne(0)
-                            if ($free) { $mutex.ReleaseMutex() }
-                            $mutex.Dispose()
-                            $free
-                        }).AddArgument($script:cycleState.Name)
+                            param($LockPath)
+                            $s = $null
+                            try {
+                                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                                $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                                return $true
+                            }
+                            catch { return $false }
+                            finally { if ($s) { $s.Dispose() } }
+                        }).AddArgument($lockPath)
                     try { $script:cycleState.LockFreeAtEngineStep = [bool]@($probe.Invoke())[-1] }
                     finally { $probe.Dispose() }
                     if ($script:cycleState.EngineThrows) { throw 'engine step broke' }
@@ -313,24 +297,19 @@ public static class OpenPathAbandonedMutexHolder {
         }
 
         It "logs an abandoned lock and continues" {
-            $keepAlive = Start-AbandonedCycleMutexHolder -Name $script:cycleLockName
-            try {
-                $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
-                    $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
-                    [pscustomobject]@{
-                        ExitCode      = $exitCode
-                        DownloadCalls = $script:cycleState.DownloadCalls
-                        Logs          = @($script:cycleState.Logs)
-                    }
+            $null = Start-AbandonedCycleMutexHolder -Name $script:cycleLockName
+            $observed = InModuleScope Update.Runtime -Parameters @{ Root = $script:cycleRoot; Name = $script:cycleLockName } {
+                $exitCode = Invoke-OpenPathUpdateCycle -OpenPathRoot $Root -UpdateMutexName $Name -LockWaitTimeoutSeconds 1
+                [pscustomobject]@{
+                    ExitCode      = $exitCode
+                    DownloadCalls = $script:cycleState.DownloadCalls
+                    Logs          = @($script:cycleState.Logs)
                 }
+            }
 
-                $observed.ExitCode | Should -Be 0
-                $observed.DownloadCalls | Should -Be 1
-                ($observed.Logs -join "`n") | Should -Match 'OpenPath update lock was abandoned by a previous process - continuing'
-            }
-            finally {
-                $keepAlive.Dispose()
-            }
+            $observed.ExitCode | Should -Be 0
+            $observed.DownloadCalls | Should -Be 1
+            ($observed.Logs -join "`n") | Should -Match 'OpenPath update lock was abandoned by a previous process - continuing'
         }
 
         It "treats access denied as busy" {
@@ -2565,12 +2544,14 @@ public static class OpenPathAbandonedMutexHolder {
             . $endpointLocksPath
             . $commonPath
             $script:OpenPathAgentUpdateLockName = "OpenPathTestLock-$([guid]::NewGuid().ToString('N'))"
+            $holderLockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathAgentUpdateLockName
             $holderScript = @"
-`$m = [System.Threading.Mutex]::new(`$false, '$($script:OpenPathAgentUpdateLockName)')
-`$null = `$m.WaitOne()
+`$null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent '$holderLockPath'))
+`$s = [System.IO.File]::Open('$holderLockPath', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
 [Console]::Out.WriteLine('held'); [Console]::Out.Flush()
 `$null = [Console]::In.ReadLine()
-`$m.ReleaseMutex()
+try { `$s.SetLength(0); `$s.Flush() } catch { }
+`$s.Dispose()
 "@
             $holderScriptPath = Join-Path $TestDrive ("update-lock-holder-$([guid]::NewGuid().ToString('N')).ps1")
             Set-Content -LiteralPath $holderScriptPath -Value $holderScript -Encoding UTF8
@@ -2830,15 +2811,17 @@ public static class OpenPathAbandonedMutexHolder {
                 while (-not (Test-Path -LiteralPath $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
                 (Test-Path -LiteralPath $ready) | Should -BeTrue
 
-                $mutex = [System.Threading.Mutex]::new($false, 'Global\OpenPathUpdateLock')
+                $lockPath = InModuleScope Update.Runtime { Get-OpenPathEndpointLockFilePath -Lock UpdateCycle }
+                $probeStream = $null
                 $acquired = $false
                 try {
-                    $acquired = $mutex.WaitOne(0)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
+                    $probeStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                    $acquired = $true
                     $acquired | Should -BeTrue
                 }
                 finally {
-                    if ($acquired) { $mutex.ReleaseMutex() }
-                    $mutex.Dispose()
+                    if ($probeStream) { $probeStream.Dispose() }
                 }
             }
             finally {
@@ -2849,21 +2832,24 @@ public static class OpenPathAbandonedMutexHolder {
     }
 
     Context "Dependency writers lock scoping" {        BeforeAll {
+            . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointLocks.ps1")
             $cycleLockScript = {
-                param([string]$MutexName, $Ready, $Release)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $acquired = $mutex.WaitOne(0)
+                param([string]$LockPath, $Ready, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 $null = $Release.Wait(10000)
-                if ($acquired) { $mutex.ReleaseMutex() }
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
             }
             $writersLockScript = {
-                param([string]$MutexName, $Ready, $Release)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $acquired = $mutex.WaitOne(0)
+                param([string]$LockPath, $Ready, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 $null = $Release.Wait(10000)
-                if ($acquired) { $mutex.ReleaseMutex() }
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
             }
 
             # Shared stubs for the update apply path (Phase 7 P2 stamping tests).
@@ -2912,7 +2898,7 @@ public static class OpenPathAbandonedMutexHolder {
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
-            $null = $holder.AddScript($cycleLockScript).AddArgument('Global\OpenPathUpdateLock').AddArgument($ready).AddArgument($release)
+            $null = $holder.AddScript($cycleLockScript).AddArgument((Get-OpenPathEndpointLockFilePath -Lock UpdateCycle)).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue
@@ -2934,7 +2920,7 @@ public static class OpenPathAbandonedMutexHolder {
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
-            $null = $holder.AddScript($writersLockScript).AddArgument('Global\OpenPathAcrylicWriteLock').AddArgument($ready).AddArgument($release)
+            $null = $holder.AddScript($writersLockScript).AddArgument((Get-OpenPathEndpointLockFilePath -Lock AcrylicWrite)).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue
@@ -4407,24 +4393,36 @@ public static class OpenPathAbandonedMutexHolder {
                 Mock New-OpenPathIntegrityBaseline { }
                 Mock Remove-OpenPathAgentUpdateBackupDirectories { }
                 Mock Start-OpenPathTask { }
-                $cycleName = $script:OpenPathUpdateCycleLockName
+                $cycleLockPath = Get-OpenPathEndpointLockFilePath -Name $script:OpenPathUpdateCycleLockName
                 Mock Restore-OpenPathProtectedMode {
                     $probe = [powershell]::Create()
                     $null = $probe.AddScript({
-                            param($MutexName)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
-                        }).AddArgument($cycleName)
+                            param($LockPath)
+                            $s = $null
+                            try {
+                                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                                $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                                return $false
+                            }
+                            catch { return $true }
+                            finally { if ($s) { $s.Dispose() } }
+                        }).AddArgument($cycleLockPath)
                     $script:restoreHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
                     $probe.Dispose()
                 }
                 Mock Restart-OpenPathResidentAgentProcesses {
                     $probe = [powershell]::Create()
                     $null = $probe.AddScript({
-                            param($MutexName)
-                            $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                            try { return (-not $mutex.WaitOne(0)) } finally { $mutex.Dispose() }
-                        }).AddArgument($cycleName)
+                            param($LockPath)
+                            $s = $null
+                            try {
+                                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                                $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                                return $false
+                            }
+                            catch { return $true }
+                            finally { if ($s) { $s.Dispose() } }
+                        }).AddArgument($cycleLockPath)
                     $script:restartHeld = [bool]($probe.Invoke() | Select-Object -Last 1)
                     $probe.Dispose()
                     return @('Start-SSEListener.ps1')
@@ -4445,18 +4443,19 @@ public static class OpenPathAbandonedMutexHolder {
             $config = $fixture.Config
             $whitelistPath = Join-Path $root 'data/whitelist.txt'
             $holderName = InModuleScope Common { $script:OpenPathUpdateCycleLockName }
+            $holderLockPath = InModuleScope Common -Parameters @{ R = $root; N = $holderName } { Get-OpenPathEndpointLockFilePath -Name $N -OpenPathRoot $R }
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
             $null = $holder.AddScript({
-                    param($MutexName, $Ready, $WhitelistPath)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Ready, $WhitelistPath)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Ready.Set()
                     Start-Sleep -Milliseconds 200
                     Set-Content -LiteralPath $WhitelistPath -Value '# DESACTIVADO' -Encoding UTF8
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($holderName).AddArgument($ready).AddArgument($whitelistPath)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($holderLockPath).AddArgument($ready).AddArgument($whitelistPath)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue
@@ -4500,18 +4499,19 @@ public static class OpenPathAbandonedMutexHolder {
             $journalObject = $fixture.Journal
             $config = $fixture.Config
             $holderName = InModuleScope Common { $script:OpenPathUpdateCycleLockName }
+            $holderLockPath = InModuleScope Common -Parameters @{ R = $root; N = $holderName } { Get-OpenPathEndpointLockFilePath -Name $N -OpenPathRoot $R }
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
             $null = $holder.AddScript({
-                    param($MutexName, $Ready, $Release)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Ready, $Release)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Ready.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($holderName).AddArgument($ready).AddArgument($release)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($holderLockPath).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue

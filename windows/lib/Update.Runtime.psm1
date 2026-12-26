@@ -1113,21 +1113,14 @@ function Invoke-OpenPathUpdateWritersLockScope {
         [string]$Stage = ''
     )
 
-    $mutex = $null
-    $lockAcquired = $false
+    $lockHandle = $null
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne(0)
-            if (-not $lockAcquired -and $TimeoutSeconds -gt 0) {
-                $lockAcquired = $mutex.WaitOne([Math]::Max(0, $TimeoutSeconds * 1000))
+        $lockWaitMs = [Math]::Max(0, $TimeoutSeconds * 1000)
+        $lockHandle = Enter-OpenPathEndpointLock -Lock AcrylicWrite -Name $MutexName -TimeoutMilliseconds $lockWaitMs
+        if (-not $lockHandle.Acquired) {
+            if ($lockHandle.BusyReason -eq 'open_failed' -and $lockHandle.Error) {
+                throw $lockHandle.Error
             }
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
-        }
-
-        if (-not $lockAcquired) {
             throw "Timed out waiting up to $TimeoutSeconds seconds for the OpenPath Acrylic writers lock"
         }
 
@@ -1140,17 +1133,7 @@ function Invoke-OpenPathUpdateWritersLockScope {
         return $scopeResult
     }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try {
-                $mutex.ReleaseMutex()
-            }
-            catch [System.ApplicationException] {
-                # Ignore if mutex ownership was not held at release time
-            }
-        }
-        if ($mutex) {
-            $mutex.Dispose()
-        }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 

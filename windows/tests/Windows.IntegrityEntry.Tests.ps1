@@ -137,13 +137,21 @@ Describe "Invoke-OpenPathFirefoxNativeHostCompiledEnsure integrity refresh" {
     It "Holds the agent update lock during the build and releases it afterwards" {
         $exe = $script:ExePath
         $probe = [pscustomobject]@{ Held = $false }
+        $lockPath = InModuleScope Browser.FirefoxNativeHost { Get-OpenPathEndpointLockFilePath -Lock AgentUpdate }
         Mock -ModuleName Browser.FirefoxNativeHost Build-OpenPathFirefoxNativeHostExecutable {
             # A different thread cannot take the lock while the build runs.
             $ps = [powershell]::Create()
             $null = $ps.AddScript({
-                $m = [System.Threading.Mutex]::new($false, 'Global\OpenPathAgentUpdateLock')
-                try { $got = $m.WaitOne(0); if ($got) { $m.ReleaseMutex() }; -not $got } finally { $m.Dispose() }
-            })
+                param($LockPath)
+                $s = $null
+                try {
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                    return $false
+                }
+                catch { return $true }
+                finally { if ($s) { $s.Dispose() } }
+            }).AddArgument($lockPath)
             $probe.Held = [bool]($ps.Invoke() | Select-Object -First 1)
             $ps.Dispose()
             [pscustomobject]@{ Status = 'Built'; BuiltNow = $true; ExecutablePath = $exe; ExecutableSha256 = 'x'; HostSource = 'c' }
@@ -339,19 +347,23 @@ Describe "Integrity baseline writers take the agent update lock" {
         Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
 
         function Start-IntegrityLockHolder {
-            param([Parameter(Mandatory = $true)][string]$Name)
+            param(
+                [Parameter(Mandatory = $true)][string]$Name,
+                [string]$OpenPathRoot = ''
+            )
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name -OpenPathRoot $OpenPathRoot
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $acquired = [System.Threading.ManualResetEventSlim]::new($false)
             $powerShell = [powershell]::Create()
             $null = $powerShell.AddScript({
-                    param($MutexName, $Release, $Acquired)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Release, $Acquired)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Acquired.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
             $handle = $powerShell.BeginInvoke()
             if (-not $acquired.Wait(5000)) { throw "The integrity lock holder for $Name did not start" }
             return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
@@ -402,7 +414,7 @@ Describe "Integrity baseline writers take the agent update lock" {
 
     It "refuses to write the baseline while another process holds the lock" {
         $before = (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash
-        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        $holder = Start-IntegrityLockHolder -Name $script:LockName -OpenPathRoot $script:Root
         try {
             $result = InModuleScope Common -Parameters @{ Path = $script:FileA } {
                 $script:logs = [System.Collections.Generic.List[string]]::new()
@@ -459,14 +471,14 @@ Describe "Integrity baseline writers take the agent update lock" {
         $result.Baseline | Should -BeTrue
         $result.Backup | Should -BeTrue
 
-        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        $holder = Start-IntegrityLockHolder -Name $script:LockName -OpenPathRoot $script:Root
         Stop-IntegrityLockHolder -Holder $holder
     }
 
     It "cannot rewrite the baseline from Restore-OpenPathIntegrity without the lock" {
         Set-Content -LiteralPath $script:FileA -Value 'tampered-a' -Encoding ASCII
         $before = (Get-FileHash -LiteralPath $script:BaselinePath -Algorithm SHA256).Hash
-        $holder = Start-IntegrityLockHolder -Name $script:LockName
+        $holder = Start-IntegrityLockHolder -Name $script:LockName -OpenPathRoot $script:Root
         try {
             InModuleScope Common -Parameters @{ Path = $script:FileA } {
                 Mock Write-OpenPathLog { }

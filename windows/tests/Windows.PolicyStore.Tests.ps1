@@ -1129,9 +1129,19 @@ Describe 'PolicyStore module' {
         Mock Get-OpenPathPolicyValueOwner { throw 'unexpected owner failure' } -ModuleName PolicyStore
         { Set-OpenPathManagedPolicyValue -Key $script:FfKey -ValueName 'Other' -Type String -Value 'x' } | Should -Throw
         $ps = [powershell]::Create()
+        $lockPath = & (Get-Module PolicyStore) { Get-OpenPathEndpointLockFilePath -Lock LocalGpo }
         try {
-            [void]$ps.AddScript('$m = New-Object System.Threading.Mutex($false, ''Global\OpenPath-LocalGpo-v1''); $ok = $m.WaitOne(0); if ($ok) { $m.ReleaseMutex() }; $m.Dispose(); $ok')
-            # BeginInvoke runs on another thread; the same thread would re-enter a leaked mutex.
+            [void]$ps.AddScript({
+                    param($LockPath)
+                    $s = $null
+                    try {
+                        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                        $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                        return $true
+                    }
+                    catch { return $false }
+                    finally { if ($s) { $s.Dispose() } }
+                }).AddArgument($lockPath)
             @($ps.EndInvoke($ps.BeginInvoke()))[0] | Should -BeTrue
         }
         finally { $ps.Dispose() }
@@ -1325,16 +1335,17 @@ Describe 'PolicyStore local GPO lock' {
     It 'Times out while another thread holds the mutex and acquires it once released' {
         $release = New-Object System.Threading.ManualResetEvent($false)
         $held = New-Object System.Threading.ManualResetEvent($false)
+        $lockPath = & (Get-Module PolicyStore) { Get-OpenPathEndpointLockFilePath -Lock LocalGpo }
         $ps = [powershell]::Create()
         [void]$ps.AddScript({
-                param($Held, $Release)
-                $m = New-Object System.Threading.Mutex($false, 'Global\OpenPath-LocalGpo-v1')
-                [void]$m.WaitOne()
+                param($LockPath, $Held, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 [void]$Held.Set()
                 [void]$Release.WaitOne(10000)
-                $m.ReleaseMutex()
-                $m.Dispose()
-            }).AddArgument($held).AddArgument($release)
+                try { $s.SetLength(0); $s.Flush() } catch { }
+                $s.Dispose()
+            }).AddArgument($lockPath).AddArgument($held).AddArgument($release)
         $async = $ps.BeginInvoke()
         try {
             $held.WaitOne(10000) | Should -BeTrue

@@ -469,14 +469,20 @@ function Invoke-OpenPathAcrylicRestart {
     $stateRecordMs = 0
     $probeRetry = $false
     $contentChangedFlag = if ($ContentChanged) { ' contentChanged=1' } else { '' }
-    $mutex = $null
-    $lockAcquired = $false
+    $lockHandle = $null
     $preLoadedState = $null
     $preFingerprint = $null
     $controlResponds = $null
     $probe = if ($ControlProbeInvoker) { $ControlProbeInvoker } else { { Test-OpenPathAcrylicControlQuery } }
 
     try {
+        if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+            $locksLeaf = Join-Path $PSScriptRoot 'EndpointLocks.ps1'
+            if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+                . $locksLeaf
+            }
+        }
+
         # Cheap arms + control probe OUTSIDE the restart lock (see the doc).
         # With -ContentChanged the caller already knows the content moved, so
         # the pre-lock read is skipped and only the in-lock decision (which
@@ -496,21 +502,15 @@ function Invoke-OpenPathAcrylicRestart {
         $preDecisionMs = $preDecisionStopwatch.ElapsedMilliseconds
 
         $lockWaitStopwatch.Start()
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne(0)
-            if (-not $lockAcquired -and $LockWaitTimeoutSeconds -gt 0) {
-                $lockAcquired = $mutex.WaitOne([Math]::Max(0, $LockWaitTimeoutSeconds * 1000))
-            }
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
-            Write-OpenPathLog "Acrylic restart lock was abandoned by a previous process - continuing caller=$callerName pid=$PID" -Level WARN
-        }
+        $lockHandle = Enter-OpenPathEndpointLock -Lock AcrylicRestart -Name $MutexName -TimeoutMilliseconds ([Math]::Max(0, $LockWaitTimeoutSeconds * 1000))
         $lockWaitStopwatch.Stop()
         $lockWaitMs = $lockWaitStopwatch.ElapsedMilliseconds
 
-        if (-not $lockAcquired) {
+        if ($lockHandle.Abandoned) {
+            Write-OpenPathLog "Acrylic restart lock was abandoned by a previous process - continuing caller=$callerName pid=$PID" -Level WARN
+        }
+
+        if (-not $lockHandle.Acquired) {
             $stopwatch.Stop()
             Write-OpenPathLog "Acrylic restart skipped reason=lock-timeout caller=$callerName pid=$PID waitMs=$($stopwatch.ElapsedMilliseconds) preDecisionMs=$preDecisionMs lockWaitMs=$lockWaitMs$contentChangedFlag" -Level WARN
             return $false
@@ -601,11 +601,7 @@ function Invoke-OpenPathAcrylicRestart {
         return $true
     }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try { $mutex.ReleaseMutex() }
-            catch [System.ApplicationException] { }
-        }
-        if ($mutex) { $mutex.Dispose() }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 
@@ -633,32 +629,25 @@ function Invoke-OpenPathAcrylicRestartLockScope {
         [string]$Stage = ''
     )
 
-    $mutex = $null
-    $lockAcquired = $false
-    $abandoned = $false
+    $lockHandle = $null
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $lockAcquired = $mutex.WaitOne(0)
-            if (-not $lockAcquired -and $LockWaitTimeoutSeconds -gt 0) {
-                $scopeWaitStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-                $lockAcquired = $mutex.WaitOne([Math]::Max(0, $LockWaitTimeoutSeconds * 1000))
-                $scopeWaitStopwatch.Stop()
-                if ($lockAcquired -and $Stage) {
-                    Write-OpenPathLog "Acrylic restart lock scope=$Stage waited $($scopeWaitStopwatch.ElapsedMilliseconds) ms for another process" -Level WARN
-                }
+        if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+            $locksLeaf = Join-Path $PSScriptRoot 'EndpointLocks.ps1'
+            if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+                . $locksLeaf
             }
         }
-        catch [System.Threading.AbandonedMutexException] {
-            $lockAcquired = $true
-            $abandoned = $true
+
+        $lockHandle = Enter-OpenPathEndpointLock -Lock AcrylicRestart -Name $MutexName -TimeoutMilliseconds ([Math]::Max(0, $LockWaitTimeoutSeconds * 1000))
+        if ($lockHandle.Acquired -and $lockHandle.WaitedMilliseconds -gt 0 -and $Stage) {
+            Write-OpenPathLog "Acrylic restart lock scope=$Stage waited $($lockHandle.WaitedMilliseconds) ms for another process" -Level WARN
         }
 
-        if (-not $lockAcquired) {
+        if (-not $lockHandle.Acquired) {
             Write-OpenPathLog "Acrylic restart lock scope=$Stage waiting up to $LockWaitTimeoutSeconds seconds timed out; the action was left for the next cycle" -Level WARN
             return [pscustomobject]@{ Acquired = $false; Result = $null; TimedOut = $true }
         }
-        if ($abandoned) {
+        if ($lockHandle.Abandoned) {
             Write-OpenPathLog "Acrylic restart lock was abandoned by a previous process - continuing scope=$Stage" -Level WARN
         }
 
@@ -666,10 +655,6 @@ function Invoke-OpenPathAcrylicRestartLockScope {
         return [pscustomobject]@{ Acquired = $true; Result = $result; TimedOut = $false }
     }
     finally {
-        if ($lockAcquired -and $mutex) {
-            try { $mutex.ReleaseMutex() }
-            catch [System.ApplicationException] { }
-        }
-        if ($mutex) { $mutex.Dispose() }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }

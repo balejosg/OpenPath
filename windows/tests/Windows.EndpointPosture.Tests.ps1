@@ -421,18 +421,19 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
         # so holding it here would not exclude the code under test).
         function Start-TestMutexHolder {
             param([string]$Name)
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $acquired = [System.Threading.ManualResetEventSlim]::new($false)
             $ps = [powershell]::Create()
             [void]$ps.AddScript({
-                    param($MutexName, $Release, $Acquired)
-                    $m = [System.Threading.Mutex]::new($false, $MutexName)
-                    [void]$m.WaitOne()
+                    param($LockPath, $Release, $Acquired)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Acquired.Set()
                     $Release.Wait()
-                    $m.ReleaseMutex()
-                    $m.Dispose()
-                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
             $handle = $ps.BeginInvoke()
             [void]$acquired.Wait(10000)
             [pscustomobject]@{ Release = $release; Ps = $ps; Handle = $handle }
@@ -786,16 +787,20 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
     It 'holds the update mutex through the repair and releases both locks afterwards' {
         $script:mutexHeldDuringRepair = $null
         Mock Invoke-OpenPathEndpointStateRepairPlan {
-            # another thread must find the whitelist update mutex taken while repairing
+            # another thread must find the whitelist update lock taken while repairing
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $script:updateMutexName
             $probe = [powershell]::Create()
             [void]$probe.AddScript({
-                    param($MutexName)
-                    $m = [System.Threading.Mutex]::new($false, $MutexName)
-                    $got = $m.WaitOne(0)
-                    if ($got) { $m.ReleaseMutex() }
-                    $m.Dispose()
-                    -not $got
-                }).AddArgument($script:updateMutexName)
+                    param($LockPath)
+                    $s = $null
+                    try {
+                        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                        $s = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                        return $false
+                    }
+                    catch { return $true }
+                    finally { if ($s) { $s.Dispose() } }
+                }).AddArgument($lockPath)
             $script:mutexHeldDuringRepair = [bool]@($probe.Invoke())[0]
             $probe.Dispose()
             $script:repairCalls++

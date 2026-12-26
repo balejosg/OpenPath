@@ -348,20 +348,21 @@ Describe "Watchdog DNS failure-mode transitions" {
 
         function Start-TestMutexHolder {
             param([Parameter(Mandatory = $true)][string]$Name)
+            $lockPath = Get-OpenPathEndpointLockFilePath -Name $Name
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $acquired = [System.Threading.ManualResetEventSlim]::new($false)
             $powerShell = [powershell]::Create()
             $null = $powerShell.AddScript({
-                    param($MutexName, $Release, $Acquired)
-                    $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                    $null = $mutex.WaitOne()
+                    param($LockPath, $Release, $Acquired)
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     $Acquired.Set()
                     $null = $Release.Wait(15000)
-                    try { $mutex.ReleaseMutex() } catch { }
-                    $mutex.Dispose()
-                }).AddArgument($Name).AddArgument($release).AddArgument($acquired)
+                    try { $stream.SetLength(0); $stream.Flush() } catch { }
+                    $stream.Dispose()
+                }).AddArgument($lockPath).AddArgument($release).AddArgument($acquired)
             $handle = $powerShell.BeginInvoke()
-            if (-not $acquired.Wait(5000)) { throw "The mutex holder for $Name did not start" }
+            if (-not $acquired.Wait(5000)) { throw "The lock holder for $Name did not start" }
             return [pscustomobject]@{ Release = $release; PowerShell = $powerShell; Handle = $handle }
         }
 

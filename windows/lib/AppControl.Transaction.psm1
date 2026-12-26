@@ -103,305 +103,66 @@ function Set-OpenPathTransactionAcl {
     catch { throw 'appcontrol_transaction_security_failed' }
 }
 
-function Get-OpenPathMutexAclAssembly {
-    $assembly = @([AppDomain]::CurrentDomain.GetAssemblies() |
-        Where-Object { $_.GetName().Name -eq 'System.Threading.AccessControl' } |
-        Select-Object -First 1)
-    if ($assembly.Count -eq 1) { return $assembly[0] }
-
-    try { Add-Type -AssemblyName 'System.Threading.AccessControl' -ErrorAction Stop } catch {}
-    $assembly = @([AppDomain]::CurrentDomain.GetAssemblies() |
-        Where-Object { $_.GetName().Name -eq 'System.Threading.AccessControl' } |
-        Select-Object -First 1)
-    if ($assembly.Count -eq 1) { return $assembly[0] }
-
-    try { return [System.Reflection.Assembly]::Load('System.Threading.AccessControl') }
-    catch { return $null }
-}
-
-function Get-OpenPathMutexAclExtensionType {
-    $assembly = Get-OpenPathMutexAclAssembly
-    if ($null -eq $assembly) { return $null }
-    try { return $assembly.GetType('System.Threading.ThreadingAclExtensions', $false) }
-    catch { return $null }
-}
-
-function Get-OpenPathMutexAclFactoryType {
-    $assembly = Get-OpenPathMutexAclAssembly
-    if ($null -eq $assembly) { return $null }
-    try { return $assembly.GetType('System.Threading.MutexAcl', $false) }
-    catch { return $null }
-}
-
-function Invoke-OpenPathMutexAclExtension {
-    param(
-        [Parameter(Mandatory = $true)][ValidateSet('GetAccessControl', 'SetAccessControl')][string]$MethodName,
-        [Parameter(Mandatory = $true)][object]$Mutex,
-        [AllowNull()][object]$Security
-    )
-    $type = Get-OpenPathMutexAclExtensionType
-    if ($null -eq $type) { throw 'appcontrol_transaction_security_failed' }
-    $parameterCount = if ($MethodName -eq 'GetAccessControl') { 1 } else { 2 }
-    $method = @($type.GetMethods([System.Reflection.BindingFlags]::Public -bor [System.Reflection.BindingFlags]::Static) |
-        Where-Object {
-            if ($_.Name -ne $MethodName) { return $false }
-            $parameters = $_.GetParameters()
-            if ($parameters.Count -ne $parameterCount -or $parameters[0].ParameterType -ne [System.Threading.Mutex]) { return $false }
-            if ($MethodName -eq 'SetAccessControl' -and
-                $parameters[1].ParameterType -ne [System.Security.AccessControl.MutexSecurity]) { return $false }
-            return $true
-        } |
-        Select-Object -First 1)
-    if ($method.Count -ne 1) { throw 'appcontrol_transaction_security_failed' }
-    $mutexValue = if ($Mutex -is [System.Management.Automation.PSObject]) {
-        $Mutex.PSObject.BaseObject
-    }
-    else { $Mutex }
-    if ($MethodName -eq 'GetAccessControl') {
-        $security = $method[0].Invoke($null, [object[]]@($mutexValue))
-        if ($security -is [System.Management.Automation.PSObject]) {
-            return $security.PSObject.BaseObject
-        }
-        return $security
-    }
-    $securityValue = if ($Security -is [System.Management.Automation.PSObject]) {
-        $Security.PSObject.BaseObject
-    }
-    else { $Security }
-    [void]$method[0].Invoke($null, [object[]]@($mutexValue, $securityValue))
-}
-
-function New-OpenPathNamedMutex {
-    param(
-        [Parameter(Mandatory = $true)][string]$Name,
-        [Parameter(Mandatory = $true)][object]$Security
-    )
-
-    $factoryType = Get-OpenPathMutexAclFactoryType
-    if ($null -ne $factoryType) {
-        $createMethod = @($factoryType.GetMethods([System.Reflection.BindingFlags]::Public -bor [System.Reflection.BindingFlags]::Static) |
-            Where-Object {
-                if ($_.Name -ne 'Create') { return $false }
-                $parameters = $_.GetParameters()
-                if ($parameters.Count -ne 4) { return $false }
-                return $parameters[0].ParameterType -eq [bool] -and
-                    $parameters[1].ParameterType -eq [string] -and
-                    $parameters[2].ParameterType.IsByRef -and
-                    $parameters[2].ParameterType.GetElementType() -eq [bool] -and
-                    $parameters[3].ParameterType -eq [System.Security.AccessControl.MutexSecurity]
-            } |
-            Select-Object -First 1)
-        if ($createMethod.Count -eq 1) {
-            try {
-                # Reflection updates the boxed third argument for the out bool.
-                $securityValue = if ($Security -is [System.Management.Automation.PSObject]) {
-                    $Security.PSObject.BaseObject
-                }
-                else { $Security }
-                $arguments = [object[]]@($false, $Name, $false, $securityValue)
-                $mutex = $createMethod[0].Invoke($null, $arguments)
-                if ($mutex -is [System.Management.Automation.PSObject]) {
-                    $mutex = $mutex.PSObject.BaseObject
-                }
-                return [PSCustomObject][ordered]@{
-                    Mutex = $mutex
-                    CreatedNew = [bool]$arguments[2]
-                }
-            }
-            catch {
-                $createDetail = [string]$_.Exception.Message
-                if ($_.Exception.InnerException) {
-                    $createDetail = "$createDetail | inner: $([string]$_.Exception.InnerException.Message)"
-                }
-                Write-Warning "OpenPath MutexAcl.Create diagnostic: $createDetail"
-                throw 'appcontrol_transaction_security_failed'
-            }
-        }
-    }
-
-    $createdNew = $false
-    try {
-        $mutex = New-Object System.Threading.Mutex($false, $Name, [ref]$createdNew)
-        return [PSCustomObject][ordered]@{ Mutex = $mutex; CreatedNew = [bool]$createdNew }
-    }
-    catch { throw 'appcontrol_transaction_security_failed' }
-}
-
-function Open-OpenPathNamedMutexFullControl {
-    param(
-        [Parameter(Mandatory = $true)][string]$Name,
-        [Parameter(Mandatory = $true)][object]$Mutex
-    )
-
-    $factoryType = Get-OpenPathMutexAclFactoryType
-    if ($null -eq $factoryType) { return $Mutex }
-    $openMethod = @($factoryType.GetMethods([System.Reflection.BindingFlags]::Public -bor [System.Reflection.BindingFlags]::Static) |
-        Where-Object {
-            if ($_.Name -ne 'OpenExisting') { return $false }
-            $parameters = $_.GetParameters()
-            return $parameters.Count -eq 2 -and
-                $parameters[0].ParameterType -eq [string] -and
-                $parameters[1].ParameterType -eq [System.Security.AccessControl.MutexRights]
-        } |
-        Select-Object -First 1)
-    if ($openMethod.Count -ne 1) { return $Mutex }
-    try {
-        $opened = $openMethod[0].Invoke($null, [object[]]@($Name, [System.Security.AccessControl.MutexRights]::FullControl))
-        if ($opened -is [System.Management.Automation.PSObject]) {
-            $opened = $opened.PSObject.BaseObject
-        }
-        if ($null -ne $opened -and $opened -ne $Mutex) {
-            return $opened
-        }
-    }
-    catch { throw 'appcontrol_transaction_security_failed' }
-    return $Mutex
-}
-
-function Get-OpenPathMutexAccessControl {
-    param([Parameter(Mandatory = $true)][object]$Mutex)
-    try { return $Mutex.GetAccessControl() }
-    catch { return Invoke-OpenPathMutexAclExtension -MethodName GetAccessControl -Mutex $Mutex }
-}
-
-function Set-OpenPathMutexAccessControl {
-    param(
-        [Parameter(Mandatory = $true)][object]$Mutex,
-        [Parameter(Mandatory = $true)][object]$Security
-    )
-    try { $Mutex.SetAccessControl($Security); return }
-    catch { Invoke-OpenPathMutexAclExtension -MethodName SetAccessControl -Mutex $Mutex -Security $Security }
-}
-
-function Get-OpenPathMutexSecurity {
-    try {
-        $security = New-Object System.Security.AccessControl.MutexSecurity
-        foreach ($sidText in @('S-1-5-18', 'S-1-5-32-544')) {
-            $sid = New-Object System.Security.Principal.SecurityIdentifier($sidText)
-            $rights = [System.Security.AccessControl.MutexRights]::FullControl
-            $rule = New-Object System.Security.AccessControl.MutexAccessRule($sid, $rights, [System.Security.AccessControl.AccessControlType]::Allow)
-            [void]$security.AddAccessRule($rule)
-        }
-        return $security
-    }
-    catch { throw 'appcontrol_transaction_security_failed' }
-}
-
 function Enter-OpenPathAppControlTransaction {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$OpenPathRoot, [int]$TimeoutMilliseconds = 15000)
     if ($TimeoutMilliseconds -lt 1) { throw 'appcontrol_transaction_security_failed' }
     $mutexName = $script:MachineMutexName
     if ($script:HeldMutexNames.ContainsKey($mutexName)) {
-        return [PSCustomObject][ordered]@{ Acquired = $false; Abandoned = $false; ReasonCode = 'appcontrol_transaction_busy'; Mutex = $null; MutexName = $mutexName }
+        return [PSCustomObject][ordered]@{ Acquired = $false; Abandoned = $false; ReasonCode = 'appcontrol_transaction_busy'; Mutex = $null; MutexName = $mutexName; LockHandle = $null }
     }
-    $createdNew = $false
-    $mutex = $null
-    $aclMutex = $null
-    if (Test-OpenPathTransactionWindows) {
-        $securityStage = 'security-build'
-        try {
-            $security = Get-OpenPathMutexSecurity
-            $securityStage = 'mutex-create'
-            $mutexInfo = New-OpenPathNamedMutex -Name $mutexName -Security $security
-            $createdMutex = $mutexInfo.Mutex
-            $createdNew = [bool]$mutexInfo.CreatedNew
-            # Use a full-control handle for ownership waits and retain the
-            # creation handle for ACL normalization after acquisition.
-            $aclMutex = $createdMutex
-            $securityStage = 'mutex-open-full-control'
-            $mutex = Open-OpenPathNamedMutexFullControl -Name $mutexName -Mutex $createdMutex
+    if (-not (Get-Command -Name 'Enter-OpenPathEndpointLock' -ErrorAction SilentlyContinue)) {
+        $locksLeaf = Join-Path $PSScriptRoot 'internal\EndpointLocks.ps1'
+        if (Test-Path -LiteralPath $locksLeaf -PathType Leaf) {
+            . $locksLeaf
         }
-        catch {
-            $securityDetail = [string]$_.Exception.Message
-            if ($_.Exception.InnerException) {
-                $securityDetail = "$securityDetail | inner: $([string]$_.Exception.InnerException.Message)"
-            }
-            Write-Warning "OpenPath AppControl mutex ACL diagnostic: stage=$securityStage; $securityDetail"
-            if ($null -ne $aclMutex -and $aclMutex -ne $mutex) { $aclMutex.Dispose() }
-            if ($null -ne $mutex) { $mutex.Dispose() }
+    }
+    # Deliberately omit -OpenPathRoot so concurrent transactions across distinct
+    # roots still serialize on the single machine-wide lock file.
+    $lock = Enter-OpenPathEndpointLock -Lock AppControl -Name $mutexName -TimeoutMilliseconds $TimeoutMilliseconds
+    if (-not $lock.Acquired) {
+        if ($lock.BusyReason -in @('open_failed', 'access_denied')) {
+            $detail = if ($lock.Error) { $lock.Error } else { $lock.BusyReason }
+            Write-Warning "OpenPath AppControl lock diagnostic: $detail"
             throw 'appcontrol_transaction_security_failed'
         }
-    }
-    else {
-        try { $mutex = New-Object System.Threading.Mutex($false, $mutexName, [ref]$createdNew) }
-        catch { throw 'appcontrol_transaction_security_failed' }
-    }
-    $abandoned = $false
-    try {
-        $acquired = $mutex.WaitOne($TimeoutMilliseconds)
-    }
-    catch [System.Threading.AbandonedMutexException] {
-        $acquired = $true
-        $abandoned = $true
-    }
-    catch {
-        if ($null -ne $aclMutex -and $aclMutex -ne $mutex) { $aclMutex.Dispose() }
-        $mutex.Dispose()
-        return [PSCustomObject][ordered]@{ Acquired = $false; Abandoned = $false; ReasonCode = 'appcontrol_transaction_busy'; Mutex = $null; MutexName = $mutexName }
-    }
-    if (-not $acquired) {
-        if ($null -ne $aclMutex -and $aclMutex -ne $mutex) { $aclMutex.Dispose() }
-        $mutex.Dispose()
-        return [PSCustomObject][ordered]@{ Acquired = $false; Abandoned = $false; ReasonCode = 'appcontrol_transaction_busy'; Mutex = $null; MutexName = $mutexName }
-    }
-    if (Test-OpenPathTransactionWindows) {
-        try {
-            $securityStage = 'mutex-set-acl'
-            Set-OpenPathMutexAccessControl -Mutex $aclMutex -Security $security
-            $securityStage = 'mutex-read-acl'
-            $existing = Get-OpenPathMutexAccessControl -Mutex $aclMutex
-            if ($null -eq $existing) { throw 'appcontrol_transaction_security_failed' }
-            $allowedSids = @('S-1-5-18', 'S-1-5-32-544')
-            $securityStage = 'mutex-verify-acl'
-            $existingRules = @($existing.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
-            foreach ($sidText in @('S-1-5-18', 'S-1-5-32-544')) {
-                $hasRule = @($existingRules | Where-Object {
-                        try { [string]$_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq $sidText }
-                        catch {
-                            if ($sidText -eq 'S-1-5-18') { [string]$_.IdentityReference -match '(?i)SYSTEM' }
-                            else { [string]$_.IdentityReference -match '(?i)Administrators' }
-                        }
-                }).Count -gt 0
-                if (-not $hasRule) { throw 'appcontrol_transaction_security_failed' }
-            }
-            foreach ($ace in $existingRules) {
-                try { $aceSid = [string]$ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
-                catch { $aceSid = [string]$ace.IdentityReference }
-                if ($aceSid -and $allowedSids -notcontains $aceSid) { throw 'appcontrol_transaction_security_failed' }
-            }
-            if ($null -ne $aclMutex -and $aclMutex -ne $mutex) { $aclMutex.Dispose(); $aclMutex = $null }
-        }
-        catch {
-            $securityDetail = [string]$_.Exception.Message
-            if ($_.Exception.InnerException) {
-                $securityDetail = "$securityDetail | inner: $([string]$_.Exception.InnerException.Message)"
-            }
-            Write-Warning "OpenPath AppControl mutex ACL diagnostic: stage=$securityStage; $securityDetail"
-            if ($null -ne $aclMutex -and $aclMutex -ne $mutex) { $aclMutex.Dispose() }
-            try { $mutex.ReleaseMutex() } catch {}
-            $mutex.Dispose()
-            throw 'appcontrol_transaction_security_failed'
-        }
+        return [PSCustomObject][ordered]@{ Acquired = $false; Abandoned = $false; ReasonCode = 'appcontrol_transaction_busy'; Mutex = $null; MutexName = $mutexName; LockHandle = $null }
     }
     $script:HeldMutexNames[$mutexName] = $true
-    if (Get-Command -Name Add-OpenPathEndpointHeldLock -ErrorAction SilentlyContinue) {
-        $heldKey = Get-OpenPathEndpointHeldKey -Name $mutexName
-        $heldRank = Get-OpenPathEndpointLockRank -Lock 'AppControl'
-        Add-OpenPathEndpointHeldLock -Key $heldKey -Rank $heldRank
+    [PSCustomObject][ordered]@{
+        Acquired     = $true
+        Abandoned    = [bool]$lock.Abandoned
+        ReasonCode   = $null
+        Mutex        = $lock.Mutex
+        MutexName    = $mutexName
+        LockHandle   = $lock
+        OpenPathRoot = [IO.Path]::GetFullPath($OpenPathRoot)
     }
-    [PSCustomObject][ordered]@{ Acquired = $true; Abandoned = $abandoned; ReasonCode = $null; Mutex = $mutex; MutexName = $mutexName; OpenPathRoot = [IO.Path]::GetFullPath($OpenPathRoot) }
 }
 
 function Exit-OpenPathAppControlTransaction {
     param([AllowNull()][object]$Lock)
-    if ($null -ne $Lock -and $Lock.Acquired -and $null -ne $Lock.Mutex) {
-        try { $Lock.Mutex.ReleaseMutex() } catch {}
-        $Lock.Mutex.Dispose()
+    if ($null -ne $Lock -and $Lock.Acquired) {
+        if ($Lock.PSObject.Properties['LockHandle'] -and $null -ne $Lock.LockHandle) {
+            Exit-OpenPathEndpointLock -Handle $Lock.LockHandle
+        }
+        elseif ($null -ne $Lock.Mutex) {
+            if (Get-Command -Name 'Close-OpenPathEndpointLockObject' -ErrorAction SilentlyContinue) {
+                Close-OpenPathEndpointLockObject -LockObject $Lock.Mutex
+            }
+            elseif ($Lock.Mutex -is [System.Threading.Mutex]) {
+                try { $Lock.Mutex.ReleaseMutex() } catch {}
+                try { $Lock.Mutex.Dispose() } catch {}
+            }
+            elseif ($Lock.Mutex.PSObject.Methods['Dispose']) {
+                try { $Lock.Mutex.Dispose() } catch {}
+            }
+        }
         if ($Lock.MutexName) {
             $mutexName = [string]$Lock.MutexName
             [void]$script:HeldMutexNames.Remove($mutexName)
-            if (Get-Command -Name Remove-OpenPathEndpointHeldLock -ErrorAction SilentlyContinue) {
+            if (-not ($Lock.PSObject.Properties['LockHandle'] -and $null -ne $Lock.LockHandle) -and
+                (Get-Command -Name Remove-OpenPathEndpointHeldLock -ErrorAction SilentlyContinue)) {
                 $heldKey = Get-OpenPathEndpointHeldKey -Name $mutexName
                 Remove-OpenPathEndpointHeldLock -Key $heldKey
             }

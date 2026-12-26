@@ -266,34 +266,17 @@ function Invoke-OpenPathFirefoxNativeHostEnsureWithLock {
         [string]$MutexName = 'Global\OpenPathNativeHostEnsureLock'
     )
 
-    $mutex = $null
-    $acquired = $false
+    $lockHandle = $null
     try {
-        $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-        try {
-            $acquired = $mutex.WaitOne(0)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $acquired = $true
-        }
-        if (-not $acquired) {
+        $lockHandle = Enter-OpenPathEndpointLock -Lock NativeHostEnsure -Name $MutexName -TimeoutMilliseconds 0
+        if (-not $lockHandle.Acquired) {
             Write-OpenPathLog 'Native host ensure: another ensure is already running - skipping this attempt' -Level WARN
             return $null
         }
         return (& $Action)
     }
     finally {
-        if ($acquired -and $mutex) {
-            try {
-                $mutex.ReleaseMutex()
-            }
-            catch [System.ApplicationException] {
-                # Ignore if mutex ownership was not held at release time.
-            }
-        }
-        if ($mutex) {
-            $mutex.Dispose()
-        }
+        Exit-OpenPathEndpointLock -Handle $lockHandle
     }
 }
 

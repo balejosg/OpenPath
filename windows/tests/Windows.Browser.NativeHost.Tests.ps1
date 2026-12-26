@@ -3592,19 +3592,20 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
             # The mutex has thread affinity, so the holder must live on another
             # thread: a child runspace takes it and the test thread (a different
             # owner) must get the immediate skip.
+            $lockPath = InModuleScope Browser.FirefoxNativeHost { Get-OpenPathEndpointLockFilePath -Lock NativeHostEnsure }
             $holdScript = {
-                param($Ready, $Release)
-                $mutex = [System.Threading.Mutex]::new($false, 'Global\OpenPathNativeHostEnsureLock')
-                $acquired = $mutex.WaitOne(0)
+                param($LockPath, $Ready, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 $null = $Release.Wait(10000)
-                if ($acquired) { $mutex.ReleaseMutex() }
-                $mutex.Dispose()
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
             }
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
-            $null = $holder.AddScript($holdScript).AddArgument($ready).AddArgument($release)
+            $null = $holder.AddScript($holdScript).AddArgument($lockPath).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue
@@ -3822,19 +3823,20 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         }
 
         It "Does not compile the registration while another ensure holds the lock" {
+            $lockPath = InModuleScope Browser.FirefoxNativeHost { Get-OpenPathEndpointLockFilePath -Lock NativeHostEnsure }
             $holdScript = {
-                param($Ready, $Release)
-                $mutex = [System.Threading.Mutex]::new($false, 'Global\OpenPathNativeHostEnsureLock')
-                $acquired = $mutex.WaitOne(0)
+                param($LockPath, $Ready, $Release)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 $null = $Release.Wait(10000)
-                if ($acquired) { $mutex.ReleaseMutex() }
-                $mutex.Dispose()
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
             }
             $ready = [System.Threading.ManualResetEventSlim]::new($false)
             $release = [System.Threading.ManualResetEventSlim]::new($false)
             $holder = [powershell]::Create()
-            $null = $holder.AddScript($holdScript).AddArgument($ready).AddArgument($release)
+            $null = $holder.AddScript($holdScript).AddArgument($lockPath).AddArgument($ready).AddArgument($release)
             $handle = $holder.BeginInvoke()
             try {
                 $ready.Wait(5000) | Should -BeTrue

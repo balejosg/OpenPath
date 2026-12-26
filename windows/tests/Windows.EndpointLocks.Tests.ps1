@@ -10,19 +10,25 @@ BeforeAll {
 
     . $script:leafPath
 
+    function Get-OpenPathTestLockPath {
+        param([Parameter(Mandatory = $true)][string]$Name)
+        return (Get-OpenPathEndpointLockFilePath -Name $Name)
+    }
+
     function Start-OpenPathTestMutexHolder {
         param(
             [Parameter(Mandatory = $true)][string]$Name,
             [int]$ReleaseAfterMilliseconds = -1
         )
 
+        $lockPath = Get-OpenPathTestLockPath -Name $Name
         $ready = [System.Threading.ManualResetEventSlim]::new($false)
         $release = [System.Threading.ManualResetEventSlim]::new($false)
         $powerShell = [powershell]::Create()
         $null = $powerShell.AddScript({
-                param($MutexName, $Ready, $Release, $ReleaseAfterMs)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $null = $mutex.WaitOne()
+                param($LockPath, $Ready, $Release, $ReleaseAfterMs)
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                 $Ready.Set()
                 if ($ReleaseAfterMs -ge 0) {
                     $null = $Release.Wait($ReleaseAfterMs)
@@ -30,12 +36,12 @@ BeforeAll {
                 else {
                     $null = $Release.Wait(15000)
                 }
-                try { $mutex.ReleaseMutex() } catch { }
-                $mutex.Dispose()
-            }).AddArgument($Name).AddArgument($ready).AddArgument($release).AddArgument($ReleaseAfterMilliseconds)
+                try { $stream.SetLength(0); $stream.Flush() } catch { }
+                $stream.Dispose()
+            }).AddArgument($lockPath).AddArgument($ready).AddArgument($release).AddArgument($ReleaseAfterMilliseconds)
         $handle = $powerShell.BeginInvoke()
         if (-not $ready.Wait(5000)) {
-            throw "The test mutex holder for $Name did not start"
+            throw "The test lock holder for $Name did not start"
         }
 
         return [PSCustomObject]@{
@@ -58,31 +64,10 @@ BeforeAll {
     function Start-OpenPathTestAbandonedHolder {
         param([Parameter(Mandatory = $true)][string]$Name)
 
-        # Windows destroys a named mutex when its last handle closes. The holder
-        # drops its own without disposing it, so a garbage collection before the
-        # test opens the mutex would remove it, and the test would then get a new
-        # one that nobody abandoned. This handle keeps it alive; callers dispose it.
-        $keepAlive = [System.Threading.Mutex]::new($false, $Name)
-        $ready = [System.Threading.ManualResetEventSlim]::new($false)
-        $powerShell = [powershell]::Create()
-        $null = $powerShell.AddScript({
-                param($MutexName, $Ready)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $null = $mutex.WaitOne()
-                $Ready.Set()
-                # The thread ends without releasing the mutex on purpose.
-            }).AddArgument($Name).AddArgument($ready)
-        $handle = $powerShell.BeginInvoke()
-        if (-not $ready.Wait(5000)) {
-            throw "The abandoned mutex holder for $Name did not start"
-        }
-        $null = $powerShell.EndInvoke($handle)
-        $powerShell.Dispose()
-
-        # Make the collection that used to lose the mutex happen every time.
-        [System.GC]::Collect()
-        [System.GC]::WaitForPendingFinalizers()
-        return $keepAlive
+        $lockPath = Get-OpenPathTestLockPath -Name $Name
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
+        [System.IO.File]::WriteAllText($lockPath, "held pid=99999`n", [System.Text.Encoding]::ASCII)
+        return [PSCustomObject]@{ LockPath = $lockPath }
     }
 
     function Test-OpenPathTestMutexFromAnotherThread {
@@ -91,23 +76,23 @@ BeforeAll {
             [switch]$WantAcquired
         )
 
+        $lockPath = Get-OpenPathTestLockPath -Name $Name
         $powerShell = [powershell]::Create()
         $null = $powerShell.AddScript({
-                param($MutexName)
-                $mutex = [System.Threading.Mutex]::new($false, $MutexName)
-                $acquired = $false
+                param($LockPath)
+                $stream = $null
                 try {
-                    $acquired = $mutex.WaitOne(0)
-                    return [bool]$acquired
-                }
-                catch [System.Threading.AbandonedMutexException] {
+                    $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath))
+                    $stream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
                     return $true
                 }
-                finally {
-                    if ($acquired) { try { $mutex.ReleaseMutex() } catch { } }
-                    $mutex.Dispose()
+                catch {
+                    return $false
                 }
-            }).AddArgument($Name)
+                finally {
+                    if ($stream) { $stream.Dispose() }
+                }
+            }).AddArgument($lockPath)
         try {
             $acquired = [bool]($powerShell.Invoke() | Select-Object -Last 1)
             if ($WantAcquired) { return $acquired }
@@ -237,7 +222,6 @@ Describe 'Enter-OpenPathEndpointLock and Exit-OpenPathEndpointLock' {
         }
         finally {
             Exit-OpenPathEndpointLock -Handle $lock
-            $keepAlive.Dispose()
         }
     }
 
@@ -442,7 +426,6 @@ Describe 'Invoke-OpenPathEndpointLockScope' {
             $result.Abandoned | Should -BeTrue
         }
         finally {
-            $keepAlive.Dispose()
         }
     }
 
@@ -632,35 +615,107 @@ Describe 'EndpointLocks leaf rules' {
     }
 
     It 'is the only production file that opens the managed locks directly' {
-        $literalLockPattern = 'OpenPathUpdateLock|OpenPathAgentUpdateLock'
+        $literalLockPattern = 'OpenPathUpdateLock|OpenPathAgentUpdateLock|OpenPath-AppControl-v1|OpenPathAcrylicWriteLock|OpenPathAcrylicRestartLock|OpenPathPolicyStateLock|OpenPath-LocalGpo-v1|OpenPathNativeHostEnsureLock|OpenPathVmInternetLock|OpenPathDecommissionRunner'
         $constructorPattern = 'Mutex\]::new\(|New-Object\s+System\.Threading\.Mutex'
-        $parameterLockFiles = @('lib/Update.Runtime.psm1', 'Uninstall-OpenPath.ps1')
-        $allowed = @(
-            'lib/internal/EndpointLocks.ps1'
-        )
         $offenders = [System.Collections.Generic.List[string]]::new()
 
         $files = Get-ChildItem -LiteralPath $script:windowsRoot -Recurse -File -Include '*.ps1', '*.psm1' |
             Where-Object { $_.FullName -notmatch '[\\/]tests[\\/]' }
         foreach ($file in $files) {
             $relative = $file.FullName.Substring($script:windowsRoot.Length).TrimStart('\', '/').Replace('\', '/')
-            if ($allowed -contains $relative) { continue }
-            $checkParameterName = $parameterLockFiles -contains $relative
             $lineNumber = 0
             foreach ($line in Get-Content -LiteralPath $file.FullName) {
                 $lineNumber++
                 if ($line -notmatch $constructorPattern) { continue }
-                $isManaged = $line -match $literalLockPattern
-                if (-not $isManaged -and $checkParameterName -and $line -match '\$UpdateMutexName') {
-                    $isManaged = $true
-                }
-                if ($isManaged) {
+                if ($line -match $literalLockPattern -or $line -match '\$UpdateMutexName|\$MutexName') {
                     $offenders.Add("${relative}:${lineNumber}: $($line.Trim())")
                 }
             }
         }
 
         @($offenders) | Should -BeNullOrEmpty
+    }
+
+    It 'ignores a standard user holding the legacy Win32 mutexes (#59)' {
+        $legacyNames = @(
+            'Global\OpenPathUpdateLock',
+            'Global\OpenPathAgentUpdateLock',
+            'Global\OpenPath-AppControl-v1',
+            'Global\OpenPathAcrylicWriteLock',
+            'Global\OpenPath-LocalGpo-v1'
+        )
+        $lockKeys = @('UpdateCycle', 'AgentUpdate', 'AppControl', 'AcrylicWrite', 'LocalGpo')
+        $ready = [System.Threading.ManualResetEventSlim]::new($false)
+        $release = [System.Threading.ManualResetEventSlim]::new($false)
+        $squatter = [powershell]::Create()
+        $null = $squatter.AddScript({
+                param($Names, $Ready, $Release)
+                $held = @()
+                foreach ($n in $Names) {
+                    $m = [System.Threading.Mutex]::new($false, $n)
+                    $null = $m.WaitOne(0)
+                    $held += $m
+                }
+                $Ready.Set()
+                $null = $Release.Wait(15000)
+                foreach ($m in $held) {
+                    try { $m.ReleaseMutex() } catch { }
+                    $m.Dispose()
+                }
+            }).AddArgument($legacyNames).AddArgument($ready).AddArgument($release)
+        $handle = $squatter.BeginInvoke()
+        try {
+            $ready.Wait(5000) | Should -BeTrue
+            foreach ($key in $lockKeys) {
+                $lock = Enter-OpenPathEndpointLock -Lock $key -TimeoutMilliseconds 0
+                try {
+                    $lock.Acquired | Should -BeTrue -Because "$key must not be blocked by the legacy Win32 mutex"
+                }
+                finally {
+                    Exit-OpenPathEndpointLock -Handle $lock
+                }
+            }
+        }
+        finally {
+            $release.Set()
+            try { $null = $squatter.EndInvoke($handle) } catch { }
+            $squatter.Dispose()
+        }
+    }
+
+    It 'fails closed when the lock file is a symlink or reparse point (#59)' {
+        $lockName = "Global\OpenPathTest.Symlink.$([guid]::NewGuid().ToString('N'))"
+        $lockPath = Get-OpenPathEndpointLockFilePath -Name $lockName
+        $target = Join-Path $TestDrive 'real-target.lock'
+        Set-Content -LiteralPath $target -Value '' -Encoding ASCII
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lockPath))
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        try {
+            New-Item -ItemType SymbolicLink -Path $lockPath -Target $target -Force -ErrorAction Stop | Out-Null
+            $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -Name $lockName -TimeoutMilliseconds 0
+            $lock.Acquired | Should -BeFalse
+            $lock.BusyReason | Should -Be 'access_denied'
+        }
+        finally {
+            Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'makes double Exit-OpenPathEndpointLock idempotent on re-entrant handles (#59)' {
+        $script:OpenPathAgentUpdateLockName = "Global\OpenPathTest.DoubleExit.$([guid]::NewGuid().ToString('N'))"
+        $first = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+        $second = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+        try {
+            Exit-OpenPathEndpointLock -Handle $first
+            Exit-OpenPathEndpointLock -Handle $first
+            Test-OpenPathTestMutexBusy -Name $script:OpenPathAgentUpdateLockName | Should -BeTrue
+            Exit-OpenPathEndpointLock -Handle $second
+            Test-OpenPathTestMutexFree -Name $script:OpenPathAgentUpdateLockName | Should -BeTrue
+        }
+        finally {
+            Exit-OpenPathEndpointLock -Handle $first
+            Exit-OpenPathEndpointLock -Handle $second
+        }
     }
 }
 
