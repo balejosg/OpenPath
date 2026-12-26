@@ -742,4 +742,45 @@ describe('HierarchicalRulesTable Component', () => {
       expect(groupRow.querySelector('button[title*="Add"]')).toBeNull();
     });
   });
+
+  describe('Card layout', () => {
+    it('keeps table roles, starts editing from the keyboard and selects all', async () => {
+      const user = userEvent.setup();
+      const handleToggleSelectAll = vi.fn();
+      render(
+        <HierarchicalRulesTable
+          rules={[
+            {
+              id: '1',
+              groupId: 'group-1',
+              type: 'whitelist',
+              value: 'mail.google.com',
+              comment: null,
+              createdAt: '2024-01-15T10:00:00Z',
+            },
+          ]}
+          onDelete={vi.fn()}
+          onSave={vi.fn().mockResolvedValue(true)}
+          selectedIds={new Set<string>()}
+          onToggleSelection={vi.fn()}
+          onToggleSelectAll={handleToggleSelectAll}
+        />
+      );
+
+      expect(screen.getByRole('table')).toHaveClass('card-table');
+      expect(screen.getByRole('table')).toHaveAttribute('role', 'table');
+      await user.click(screen.getByText('google.com'));
+      for (const row of screen.getAllByRole('row')) {
+        expect(row).toHaveAttribute('role', 'row');
+        for (const cell of row.querySelectorAll('td')) expect(cell).toHaveAttribute('role', 'cell');
+      }
+
+      screen.getByRole('button', { name: 'mail.google.com' }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByTestId('edit-value-input')).toHaveValue('mail.google.com');
+
+      await user.click(screen.getByText('Select all'));
+      expect(handleToggleSelectAll).toHaveBeenCalled();
+    });
+  });
 });

@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import { expiresAtMidnight, formatRuleExpiryTime, type Rule } from '../../lib/rules';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
+import { EditableText } from './EditableText';
 
 interface HierarchicalRuleRowProps {
   rule: Rule;
@@ -55,15 +56,20 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
   const { locale, t } = useOpenPathI18n();
   return (
     <tr
+      role="row"
       className={cn(
         'bg-white hover:bg-slate-50 transition-colors group',
+        hasSelectionFeature ? 'max-md:relative max-md:pl-16' : 'max-md:pl-8',
         rule.enabled === false && 'opacity-60',
         isSelected && 'bg-blue-50 hover:bg-blue-100',
         isEditing && 'bg-amber-50 hover:bg-amber-50'
       )}
     >
       {hasSelectionFeature && (
-        <td className="px-4 py-2">
+        <td
+          role="cell"
+          className="max-md:absolute max-md:left-5 max-md:top-3 max-md:min-w-0 md:px-4 md:py-2"
+        >
           <button
             onClick={() => onToggleSelection?.(rule.id)}
             className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
@@ -78,8 +84,8 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
           </button>
         </td>
       )}
-      <td className="px-4 py-2"></td>
-      <td className="px-4 py-2 pl-12">
+      <td role="cell" className="max-md:hidden md:px-4 md:py-2"></td>
+      <td role="cell" className="md:py-2 md:pl-12 md:pr-4">
         <div className="flex items-center gap-2">
           <span className="text-slate-300">↳</span>
           {isEditing ? (
@@ -93,23 +99,17 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
               data-testid="edit-value-input"
             />
           ) : (
-            <span
-              className={cn(
-                'text-sm font-mono text-slate-600 break-all',
-                canEdit && 'cursor-pointer hover:text-blue-600'
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (canEdit) onStartEdit(rule);
-              }}
+            <EditableText
+              className="text-sm font-mono text-slate-600 break-all"
+              onStartEdit={canEdit ? () => onStartEdit(rule) : undefined}
               title={canEdit ? t('rules.row.clickToEdit') : undefined}
             >
               {rule.value}
-            </span>
+            </EditableText>
           )}
         </div>
       </td>
-      <td className="px-4 py-2">
+      <td role="cell" className="md:px-4 md:py-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
             {getRuleTypeBadge(rule.type, locale)}
@@ -133,7 +133,7 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
         </div>
       </td>
       {!readOnly && (
-        <td className="px-4 py-2 text-right">
+        <td role="cell" className="text-right md:px-4 md:py-2">
           {isEditing ? (
             <div className="flex items-center justify-end gap-1">
               <button

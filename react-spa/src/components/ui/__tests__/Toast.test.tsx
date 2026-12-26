@@ -193,4 +193,18 @@ describe('Toast Component', () => {
     expect(screen.getByText('Second')).toBeInTheDocument();
     expect(screen.getByText('Third')).toBeInTheDocument();
   });
+
+  it('sits above the bulk action bar when there is one', () => {
+    render(
+      <ToastContainer
+        toasts={[{ id: '1', message: 'Deleted', type: 'success' }]}
+        onDismiss={() => undefined}
+      />
+    );
+
+    expect(screen.getByText('Deleted').closest('.fixed')).toHaveClass(
+      'bottom-[calc(var(--bulk-bar-height,-1rem)+2rem)]',
+      'xl:bottom-4'
+    );
+  });
 });

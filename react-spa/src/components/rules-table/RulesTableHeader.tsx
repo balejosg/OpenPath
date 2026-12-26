@@ -37,10 +37,13 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
 }) => {
   const t = useT();
   return (
-    <thead>
-      <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider">
+    <thead role="rowgroup">
+      <tr
+        role="row"
+        className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider"
+      >
         {hasSelectionFeature && (
-          <th className="px-4 py-3 w-10">
+          <th role="columnheader" className="px-2 py-3 xl:px-4 w-10">
             <button
               onClick={onToggleSelectAll}
               className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
@@ -56,7 +59,7 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
             </button>
           </th>
         )}
-        <th className="px-4 py-3">
+        <th role="columnheader" aria-label={t('rules.header.value')} className="px-2 py-3 xl:px-4">
           <button
             onClick={() => onSort('value')}
             className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
@@ -68,7 +71,11 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
             </span>
           </button>
         </th>
-        <th className="px-4 py-3 w-32">
+        <th
+          role="columnheader"
+          aria-label={t('rules.header.type')}
+          className="px-2 py-3 xl:px-4 w-32"
+        >
           <button
             onClick={() => onSort('type')}
             className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
@@ -80,8 +87,14 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
             </span>
           </button>
         </th>
-        <th className="px-4 py-3 hidden md:table-cell">{t('rules.header.comment')}</th>
-        <th className="px-4 py-3 w-28 hidden sm:table-cell">
+        <th role="columnheader" className="px-2 py-3 xl:px-4">
+          {t('rules.header.comment')}
+        </th>
+        <th
+          role="columnheader"
+          aria-label={t('rules.header.date')}
+          className="px-2 py-3 xl:px-4 w-28 hidden sm:table-cell"
+        >
           <button
             onClick={() => onSort('createdAt')}
             className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
@@ -93,7 +106,11 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
             </span>
           </button>
         </th>
-        {!readOnly && <th className="px-4 py-3 w-20 text-right">{t('common.actions')}</th>}
+        {!readOnly && (
+          <th role="columnheader" className="px-2 py-3 xl:px-4 w-20 text-right">
+            {t('common.actions')}
+          </th>
+        )}
       </tr>
     </thead>
   );

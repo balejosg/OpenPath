@@ -4,6 +4,7 @@ import { cn } from '../lib/utils';
 import type { Rule } from '../lib/rules';
 import { HierarchicalGroupRow } from './rules-table/HierarchicalGroupRow';
 import { HierarchicalRuleRow } from './rules-table/HierarchicalRuleRow';
+import { RulesCardControls } from './rules-table/RulesCardControls';
 import { useRuleEditor } from '../hooks/useRuleEditor';
 import { type DomainGroup } from '../lib/rule-groups';
 import { useHierarchicalRulesGroups } from '../hooks/useHierarchicalRulesGroups';
@@ -104,12 +105,20 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
 
   return (
     <div className={cn('bg-white border border-slate-200 rounded-lg overflow-hidden', className)}>
+      <RulesCardControls
+        selection={
+          hasSelectionFeature ? { isAllSelected, hasSelection, onToggleSelectAll } : undefined
+        }
+      />
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider">
+        <table role="table" className="card-table w-full text-left border-collapse">
+          <thead role="rowgroup">
+            <tr
+              role="row"
+              className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider"
+            >
               {hasSelectionFeature && (
-                <th className="px-4 py-3 w-10">
+                <th role="columnheader" className="px-4 py-3 w-10">
                   <button
                     onClick={onToggleSelectAll}
                     className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
@@ -125,13 +134,21 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
                   </button>
                 </th>
               )}
-              <th className="px-4 py-3 w-8"></th>
-              <th className="px-4 py-3">{t('hierarchicalRulesTable.columnDomainRule')}</th>
-              <th className="px-4 py-3 w-32">{t('rules.header.status')}</th>
-              {!readOnly && <th className="px-4 py-3 w-24 text-right">{t('common.actions')}</th>}
+              <th role="columnheader" className="px-4 py-3 w-8"></th>
+              <th role="columnheader" className="px-4 py-3">
+                {t('hierarchicalRulesTable.columnDomainRule')}
+              </th>
+              <th role="columnheader" className="px-4 py-3 w-32">
+                {t('rules.header.status')}
+              </th>
+              {!readOnly && (
+                <th role="columnheader" className="px-4 py-3 w-24 text-right">
+                  {t('common.actions')}
+                </th>
+              )}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody role="rowgroup" className="divide-y divide-slate-100">
             {groups.map((group) => {
               const isExpanded = expandedGroups.has(group.root);
               const groupRuleIds = group.rules.map((r) => r.id);

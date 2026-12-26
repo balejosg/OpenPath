@@ -31,7 +31,7 @@ export function RulesManagerPagination({
   }
 
   return (
-    <div className="flex items-center justify-between border-t border-slate-200 pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
       <p className="text-sm text-slate-500">
         {viewMode === 'hierarchical'
           ? t('rules.manager.paginationGroups', {
@@ -49,6 +49,7 @@ export function RulesManagerPagination({
         <button
           onClick={() => onPageChange(page - 1)}
           disabled={page === 1}
+          aria-label={t('rules.manager.previousPage')}
           className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ChevronLeft size={18} />
@@ -62,6 +63,7 @@ export function RulesManagerPagination({
         <button
           onClick={() => onPageChange(page + 1)}
           disabled={page === totalPages}
+          aria-label={t('rules.manager.nextPage')}
           className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ChevronRight size={18} />

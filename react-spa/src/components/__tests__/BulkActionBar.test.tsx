@@ -105,4 +105,18 @@ describe('BulkActionBar Component', () => {
     expect(screen.queryByRole('button', { name: /disable/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /enable/i })).toBeNull();
   });
+
+  it('makes room for itself: a spacer in the page and its height for the toasts', () => {
+    const { container, unmount } = render(
+      <BulkActionBar selectedCount={2} onDelete={noop} onClear={noop} />
+    );
+
+    expect(container.querySelector('[aria-hidden="true"]')).toHaveStyle({
+      height: 'calc(var(--bulk-bar-height, 0px) + 1.5rem)',
+    });
+    expect(document.documentElement.style.getPropertyValue('--bulk-bar-height')).toBe('0px');
+
+    unmount();
+    expect(document.documentElement.style.getPropertyValue('--bulk-bar-height')).toBe('');
+  });
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { Rule, RuleType } from '../lib/rules';
+import { RulesCardControls } from './rules-table/RulesCardControls';
 import { RulesTableHeader } from './rules-table/RulesTableHeader';
 import { RulesTableRow } from './rules-table/RulesTableRow';
 import { useRuleEditor } from '../hooks/useRuleEditor';
@@ -66,7 +67,7 @@ export const RulesTable: React.FC<RulesTableProps> = ({
     onSave,
     resolveRule: (id) => rules.find((rule) => rule.id === id),
   });
-  const { handleSort, sortConfig, sortedRules } = useRuleTableSort(rules);
+  const { handleSort, setSortConfig, sortConfig, sortedRules } = useRuleTableSort(rules);
 
   const formatDate = (dateString: string) => {
     try {
@@ -104,8 +105,14 @@ export const RulesTable: React.FC<RulesTableProps> = ({
 
   return (
     <div className={cn('bg-white border border-slate-200 rounded-lg overflow-hidden', className)}>
+      <RulesCardControls
+        selection={
+          hasSelectionFeature ? { isAllSelected, hasSelection, onToggleSelectAll } : undefined
+        }
+        sort={{ sortConfig, onSortChange: setSortConfig }}
+      />
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
+        <table role="table" className="card-table w-full text-left border-collapse">
           <RulesTableHeader
             hasSelection={hasSelection}
             hasSelectionFeature={hasSelectionFeature}
@@ -115,7 +122,7 @@ export const RulesTable: React.FC<RulesTableProps> = ({
             readOnly={readOnly}
             sortConfig={sortConfig}
           />
-          <tbody className="divide-y divide-slate-100">
+          <tbody role="rowgroup" className="divide-y divide-slate-100">
             {sortedRules.map((rule) => (
               <RulesTableRow
                 key={rule.id}

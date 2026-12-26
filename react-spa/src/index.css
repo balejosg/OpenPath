@@ -44,3 +44,65 @@ body {
     font-size: max(1rem, 16px);
   }
 }
+
+/*
+ * A table that reads as a list of cards below md, and is a normal table from md.
+ * Add `card-table` to the <table>, put `data-label="Column name"` on each cell
+ * that needs its column name on the card, and give the elements their roles
+ * (table, rowgroup, row, columnheader, cell): changing `display` drops table
+ * semantics in some browsers. Below md the header row is only hidden visually:
+ * offer its controls somewhere else, and give their header cells an aria-label.
+ * Utilities on the elements still win over these rules.
+ */
+@layer components {
+  @media (width < 48rem) {
+    .card-table,
+    .card-table :is(tbody, td) {
+      display: block;
+    }
+
+    .card-table tr {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding: 0.75rem 1rem;
+    }
+
+    .card-table tbody tr + tr {
+      border-top: 1px solid var(--color-slate-200);
+    }
+
+    /* A minimum, so that column width utilities do not narrow the card. */
+    .card-table td {
+      min-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    .card-table td[data-label]::before {
+      display: block;
+      margin-bottom: 0.125rem;
+      color: var(--color-slate-500);
+      font-size: 0.6875rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      content: attr(data-label);
+      /* Screen readers already read the column header. */
+      content: attr(data-label) / '';
+    }
+
+    .card-table thead {
+      display: block;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .card-table thead :is(a, button, input, select) {
+      visibility: hidden;
+    }
+  }
+}

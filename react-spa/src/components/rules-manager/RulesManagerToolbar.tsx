@@ -219,7 +219,7 @@ export function RulesManagerToolbar({
         </section>
       )}
 
-      <div className="flex gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -230,7 +230,9 @@ export function RulesManagerToolbar({
             className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
           />
         </div>
-        <ExportDropdown onExport={onExport} rulesCount={rulesCount} disabled={loading} />
+        <div className="self-end sm:self-auto">
+          <ExportDropdown onExport={onExport} rulesCount={rulesCount} disabled={loading} />
+        </div>
       </div>
     </>
   );

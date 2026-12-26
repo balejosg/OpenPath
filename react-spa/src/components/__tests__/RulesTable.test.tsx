@@ -641,4 +641,86 @@ describe('RulesTable Component', () => {
       });
     });
   });
+
+  describe('Card layout', () => {
+    const cardRules: Rule[] = [
+      { ...mockRules[0], value: 'zulu.org' },
+      { ...mockRules[1], value: 'alpha.org', comment: 'Asked by the science department' },
+    ];
+    const renderCards = (overrides: Partial<React.ComponentProps<typeof RulesTable>> = {}) =>
+      render(
+        <RulesTable
+          rules={cardRules}
+          loading={false}
+          onDelete={noop}
+          onSave={vi.fn().mockResolvedValue(true)}
+          selectedIds={new Set<string>()}
+          onToggleSelection={noop}
+          onToggleSelectAll={noop}
+          {...overrides}
+        />
+      );
+
+    it('keeps table roles and labels each cell of the card', () => {
+      renderCards();
+
+      expect(screen.getByRole('table')).toHaveClass('card-table');
+      expect(screen.getByRole('table')).toHaveAttribute('role', 'table');
+      expect(screen.getAllByRole('rowgroup')).toHaveLength(2);
+      for (const row of screen.getAllByRole('row')) expect(row).toHaveAttribute('role', 'row');
+      const cells = screen.getAllByRole('row')[1].querySelectorAll('td');
+      for (const cell of cells) expect(cell).toHaveAttribute('role', 'cell');
+      expect(Array.from(cells, (cell) => cell.dataset.label)).toEqual([
+        undefined,
+        'Value',
+        'Type',
+        'Comment',
+        'Date',
+        undefined,
+      ]);
+    });
+
+    it('keeps the comment on the card, with its full text as title', () => {
+      renderCards();
+
+      const comment = screen.getByText('Asked by the science department');
+      expect(comment.closest('td')).not.toHaveClass('hidden');
+      expect(comment.closest('[title]')).toHaveAttribute(
+        'title',
+        'Asked by the science department'
+      );
+    });
+
+    it('starts editing from the keyboard, on the value and on an empty comment', async () => {
+      const user = userEvent.setup();
+      renderCards();
+
+      screen.getByRole('button', { name: 'zulu.org' }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByTestId('edit-value-input')).toHaveValue('zulu.org');
+
+      await user.keyboard('{Escape}');
+      screen.getByRole('button', { name: 'Search engine' }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByTestId('edit-comment-input')).toHaveValue('Search engine');
+    });
+
+    it('offers no edit button on the text of a read-only table', () => {
+      render(<RulesTable rules={cardRules} loading={false} onDelete={noop} readOnly />);
+
+      expect(screen.queryByRole('button', { name: 'zulu.org' })).not.toBeInTheDocument();
+    });
+
+    it('sorts and selects all from the controls above the cards', async () => {
+      const user = userEvent.setup();
+      const handleToggleSelectAll = vi.fn();
+      renderCards({ onToggleSelectAll: handleToggleSelectAll });
+
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Sort by' }), 'value:asc');
+      expect(screen.getAllByRole('row')[1]).toHaveTextContent('alpha.org');
+
+      await user.click(screen.getByText('Select all'));
+      expect(handleToggleSelectAll).toHaveBeenCalled();
+    });
+  });
 });

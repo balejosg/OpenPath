@@ -134,7 +134,7 @@ const oneOffSchedules = [24, 48, 72].map((offset) => ({
   recurrence: 'one_off',
 }));
 
-const LONG_COMMENT =
+export const LONG_COMMENT =
   'Requested by the science department for the second term project; review again before the exams.';
 
 const rule = (index: number, type: string, value: string, enabled = true, comment = '') => ({

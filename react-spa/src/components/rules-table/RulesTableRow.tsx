@@ -18,6 +18,7 @@ import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import type { Rule, RuleType } from '../../lib/rules';
 import { categorizeRuleType } from '../../lib/rules';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
+import { EditableText } from './EditableText';
 
 interface RulesTableRowProps {
   rule: Rule;
@@ -86,15 +87,20 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
   const { locale, t } = useOpenPathI18n();
   return (
     <tr
+      role="row"
       className={cn(
         'hover:bg-slate-50 transition-colors group',
+        hasSelectionFeature && 'max-md:relative max-md:pl-14',
         rule.enabled === false && 'opacity-60',
         isSelected && 'bg-blue-50 hover:bg-blue-100',
         isEditing && 'bg-amber-50 hover:bg-amber-50'
       )}
     >
       {hasSelectionFeature && (
-        <td className="px-4 py-3">
+        <td
+          role="cell"
+          className="max-md:absolute max-md:left-3 max-md:top-3 max-md:min-w-0 md:px-2 md:py-3 xl:px-4"
+        >
           <button
             onClick={() => onToggleSelection?.(rule.id)}
             className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
@@ -109,7 +115,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
           </button>
         </td>
       )}
-      <td className="px-4 py-3">
+      <td role="cell" data-label={t('rules.header.value')} className="md:px-2 md:py-3 xl:px-4">
         {isEditing ? (
           <input
             type="text"
@@ -121,20 +127,16 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
             data-testid="edit-value-input"
           />
         ) : (
-          <span
-            className={cn(
-              'text-sm text-slate-800 font-mono break-all',
-              hasOnSave && 'cursor-pointer hover:text-blue-600'
-            )}
-            onClick={() => hasOnSave && onStartEdit(rule)}
-            onDoubleClick={() => hasOnSave && onStartEdit(rule)}
+          <EditableText
+            className="text-sm text-slate-800 font-mono break-all"
+            onStartEdit={hasOnSave ? () => onStartEdit(rule) : undefined}
             title={hasOnSave ? t('rules.row.clickToEdit') : undefined}
           >
             {rule.value}
-          </span>
+          </EditableText>
         )}
       </td>
-      <td className="px-4 py-3">
+      <td role="cell" data-label={t('rules.header.type')} className="md:px-2 md:py-3 xl:px-4">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span
             className={cn(
@@ -152,7 +154,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
           )}
         </div>
       </td>
-      <td className="px-4 py-3 hidden md:table-cell">
+      <td role="cell" data-label={t('rules.header.comment')} className="md:px-2 md:py-3 xl:px-4">
         {isEditing ? (
           <input
             type="text"
@@ -164,24 +166,25 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
             data-testid="edit-comment-input"
           />
         ) : (
-          <span
-            className={cn(
-              'text-sm text-slate-500 truncate max-w-xs block',
-              hasOnSave && 'cursor-pointer hover:text-blue-600'
-            )}
-            onClick={() => hasOnSave && onStartEdit(rule)}
-            onDoubleClick={() => hasOnSave && onStartEdit(rule)}
-            title={hasOnSave ? t('rules.row.clickToEdit') : undefined}
+          <EditableText
+            className="block max-w-xs truncate text-sm text-slate-500 max-xl:whitespace-normal touch:whitespace-normal [overflow-wrap:anywhere]"
+            onStartEdit={hasOnSave ? () => onStartEdit(rule) : undefined}
+            title={rule.comment ?? (hasOnSave ? t('rules.row.clickToEdit') : undefined)}
+            ariaLabel={rule.comment ? undefined : t('rules.row.editComment')}
           >
             {rule.comment ?? '-'}
-          </span>
+          </EditableText>
         )}
       </td>
-      <td className="px-4 py-3 hidden sm:table-cell">
+      <td
+        role="cell"
+        data-label={t('rules.header.date')}
+        className="hidden sm:table-cell md:px-2 md:py-3 xl:px-4"
+      >
         <span className="text-xs text-slate-400">{formatDate(rule.createdAt)}</span>
       </td>
       {!readOnly && (
-        <td className="px-4 py-3">
+        <td role="cell" className="md:px-2 md:py-3 xl:px-4">
           {isEditing ? (
             <div className="flex items-center justify-end gap-1">
               <button

@@ -26,8 +26,8 @@ export function RulesManagerHeader({
 }: RulesManagerHeaderProps) {
   const t = useT();
   return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-4">
         <button
           onClick={onBack}
           className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
@@ -35,10 +35,10 @@ export function RulesManagerHeader({
         >
           <ArrowLeft size={20} />
         </button>
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900">{t('rules.manager.title')}</h2>
-          <div className="flex items-center gap-2">
-            <p className="text-slate-500 text-sm">{groupName}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 text-slate-500 text-sm [overflow-wrap:anywhere]">{groupName}</p>
             {status && (
               <span
                 className={cn(

@@ -52,20 +52,37 @@ export function UsersTable({
   return (
     <div className="bg-white border border-slate-200 rounded-lg overflow-clip shadow-sm">
       <div className="overflow-x-auto">
-        <table data-testid="users-table" className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider">
-              <th className="px-6 py-4">{t('users.table.colUser')}</th>
-              <th className="px-6 py-4">{t('auth.common.email')}</th>
-              <th className="px-6 py-4">{t('users.table.colRoles')}</th>
-              <th className="px-6 py-4">{t('users.table.colStatus')}</th>
-              <th className="px-6 py-4 text-right">{t('common.actions')}</th>
+        <table
+          role="table"
+          data-testid="users-table"
+          className="card-table w-full text-left border-collapse"
+        >
+          <thead role="rowgroup">
+            <tr
+              role="row"
+              className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-bold tracking-wider"
+            >
+              <th role="columnheader" className="px-3 py-4 xl:px-6">
+                {t('users.table.colUser')}
+              </th>
+              <th role="columnheader" className="px-3 py-4 xl:px-6">
+                {t('auth.common.email')}
+              </th>
+              <th role="columnheader" className="px-3 py-4 xl:px-6">
+                {t('users.table.colRoles')}
+              </th>
+              <th role="columnheader" className="px-3 py-4 xl:px-6">
+                {t('users.table.colStatus')}
+              </th>
+              <th role="columnheader" className="px-3 py-4 text-right xl:px-6">
+                {t('common.actions')}
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody role="rowgroup" className="divide-y divide-slate-100">
             {showInitialLoading ? (
-              <tr>
-                <td colSpan={5} className="px-6 py-8 text-center">
+              <tr role="row">
+                <td role="cell" colSpan={5} className="px-6 py-8 text-center">
                   <Loader2 className="w-6 h-6 animate-spin text-slate-400 mx-auto" />
                   <span className="text-slate-500 text-sm mt-2 block">
                     {t('users.table.loading')}
@@ -73,8 +90,8 @@ export function UsersTable({
                 </td>
               </tr>
             ) : error && !hasData ? (
-              <tr>
-                <td colSpan={5} className="px-6 py-8 text-center">
+              <tr role="row">
+                <td role="cell" colSpan={5} className="px-6 py-8 text-center">
                   <AlertCircle className="w-6 h-6 text-red-400 mx-auto" />
                   <span className="text-red-500 text-sm mt-2 block">{error}</span>
                   <button
@@ -86,39 +103,61 @@ export function UsersTable({
                 </td>
               </tr>
             ) : filteredUsers.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-6 py-8 text-center text-slate-500 text-sm">
+              <tr role="row">
+                <td
+                  role="cell"
+                  colSpan={5}
+                  className="px-6 py-8 text-center text-slate-500 text-sm"
+                >
                   {t('users.table.empty')}
                 </td>
               </tr>
             ) : (
               visibleUsers.map((user) => (
-                <tr key={user.id} className="hover:bg-slate-50 transition-colors group">
-                  <td className="px-6 py-3">
+                <tr key={user.id} role="row" className="hover:bg-slate-50 transition-colors group">
+                  <td
+                    role="cell"
+                    data-label={t('users.table.colUser')}
+                    className="md:px-3 md:py-3 xl:px-6"
+                  >
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600 border border-slate-200">
+                      <div className="w-8 h-8 shrink-0 rounded bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600 border border-slate-200">
                         {user.name.substring(0, 2).toUpperCase()}
                       </div>
-                      <div>
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <p className="text-sm font-semibold text-slate-900">{user.name}</p>
-                        <p className="text-[10px] text-slate-400 font-mono">ID: {user.id}</p>
+                        <p className="hidden text-[10px] text-slate-400 font-mono md:block">
+                          ID: {user.id}
+                        </p>
                       </div>
                     </div>
                   </td>
-                  <td className="px-6 py-3 text-sm text-slate-600">
+                  <td
+                    role="cell"
+                    data-label={t('auth.common.email')}
+                    className="text-sm text-slate-600 md:px-3 md:py-3 xl:px-6"
+                  >
                     <div className="flex items-center gap-2">
-                      <Mail size={14} className="text-slate-400" />
-                      {user.email}
+                      <Mail size={14} className="shrink-0 text-slate-400" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{user.email}</span>
                     </div>
                   </td>
-                  <td className="px-6 py-3">
-                    <div className="flex gap-1">
+                  <td
+                    role="cell"
+                    data-label={t('users.table.colRoles')}
+                    className="md:px-3 md:py-3 xl:px-6"
+                  >
+                    <div className="flex flex-wrap gap-1">
                       {user.roles.map((role) => (
                         <UserRoleBadge key={role} role={role} />
                       ))}
                     </div>
                   </td>
-                  <td className="px-6 py-3">
+                  <td
+                    role="cell"
+                    data-label={t('users.table.colStatus')}
+                    className="md:px-3 md:py-3 xl:px-6"
+                  >
                     <div
                       className={`flex items-center gap-2 text-xs font-medium ${user.status === 'Active' ? 'text-green-700' : 'text-slate-500'}`}
                     >
@@ -128,7 +167,7 @@ export function UsersTable({
                       {getActiveInactiveLabel(user.status)}
                     </div>
                   </td>
-                  <td className="px-6 py-3 text-right">
+                  <td role="cell" className="text-right md:px-3 md:py-3 xl:px-6">
                     <div className="flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 touch:opacity-100 transition-opacity">
                       <button
                         onClick={() => onOpenEditModal(user)}
@@ -166,9 +205,9 @@ export function UsersTable({
 
       <div
         data-testid="users-summary"
-        className="px-6 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 bg-slate-50"
+        className="px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 bg-slate-50 md:px-6"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span>{t('users.table.showing', { rangeStart, rangeEnd, totalCount })}</span>
           {fetching && hasVisibleData && (
             <span

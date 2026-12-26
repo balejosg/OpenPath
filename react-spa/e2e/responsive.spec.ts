@@ -16,6 +16,7 @@ import {
   PENDING_DOMAIN,
   RULE_ROOTS,
   RULES_GROUP_NAME,
+  LONG_COMMENT,
 } from './fixtures/responsive-data';
 import { ADMIN_CREDENTIALS } from './fixtures/test-utils';
 
@@ -444,6 +445,23 @@ for (const screen of SCREENS) {
 }
 
 // Motion stays on here: a control that is still animating its visibility cannot take focus.
+test.describe('Rules on a phone', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test('can read a whole rule comment @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await openRules(page);
+    const comment = page.getByText(LONG_COMMENT).first();
+
+    await expect(comment).toBeVisible();
+    expect(
+      await comment.evaluate((element) => element.scrollWidth - element.clientWidth),
+      'comment width cut off, px'
+    ).toBeLessThanOrEqual(0);
+  });
+});
+
 test.describe('Navigation drawer', () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 

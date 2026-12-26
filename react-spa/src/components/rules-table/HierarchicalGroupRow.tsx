@@ -43,14 +43,20 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
 
   return (
     <tr
+      role="row"
       className={cn(
         'bg-slate-50/50 hover:bg-slate-100 transition-colors cursor-pointer',
+        'max-md:flex-row max-md:flex-wrap max-md:items-center',
+        hasSelectionFeature && 'max-md:relative max-md:pl-14',
         isExpanded && 'bg-slate-100'
       )}
       onClick={() => onToggleGroup(group.root)}
     >
       {hasSelectionFeature && (
-        <td className="px-4 py-3">
+        <td
+          role="cell"
+          className="max-md:absolute max-md:left-3 max-md:top-3 max-md:min-w-0 md:px-4 md:py-3"
+        >
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -75,10 +81,10 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
           </button>
         </td>
       )}
-      <td className="px-4 py-3 text-slate-400">
+      <td role="cell" className="text-slate-400 max-md:min-w-0 md:px-4 md:py-3">
         {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
       </td>
-      <td className="px-4 py-3">
+      <td role="cell" className="max-md:min-w-0 max-md:flex-1 max-md:basis-40 md:px-4 md:py-3">
         <div className="flex items-center gap-2">
           {group.root ? (
             <Globe size={16} className="text-slate-400 flex-shrink-0" />
@@ -86,14 +92,19 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
             <Route size={16} className="text-slate-400 flex-shrink-0" />
           )}
           <span
-            className={cn('font-medium', group.root ? 'text-slate-700' : 'text-slate-500 italic')}
+            className={cn(
+              'min-w-0 font-medium [overflow-wrap:anywhere]',
+              group.root ? 'text-slate-700' : 'text-slate-500 italic'
+            )}
           >
             {group.root || t('rules.group.globalPaths')}
           </span>
-          <span className="text-xs text-slate-400 font-normal">({group.rules.length})</span>
+          <span className="shrink-0 text-xs text-slate-400 font-normal">
+            ({group.rules.length})
+          </span>
         </div>
       </td>
-      <td className="px-4 py-3">
+      <td role="cell" className="max-md:min-w-0 md:px-4 md:py-3">
         <span
           className={cn(
             'text-xs px-2 py-0.5 rounded-full border font-medium',
@@ -110,7 +121,7 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
         </span>
       </td>
       {!readOnly && (
-        <td className="px-4 py-3 text-right">
+        <td role="cell" className="text-right max-md:min-w-0 max-md:empty:hidden md:px-4 md:py-3">
           {onAddSubdomain && group.root && (
             <button
               onClick={(e) => {

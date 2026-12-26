@@ -12,6 +12,7 @@ export interface SortConfig {
 
 export interface UseRuleTableSortResult {
   handleSort: (field: SortField) => void;
+  setSortConfig: (sortConfig: SortConfig | null) => void;
   sortConfig: SortConfig | null;
   sortedRules: Rule[];
 }
@@ -54,5 +55,5 @@ export function useRuleTableSort(rules: Rule[]): UseRuleTableSortResult {
     });
   }, [rules, sortConfig]);
 
-  return { handleSort, sortConfig, sortedRules };
+  return { handleSort, setSortConfig, sortConfig, sortedRules };
 }
