@@ -176,6 +176,8 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
         if (canEdit) onEdit();
       }}
       onKeyDown={(e) => {
+        // Keys pressed on the buttons inside the block belong to those buttons.
+        if (e.target !== e.currentTarget) return;
         if (!canEdit) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -203,7 +205,7 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
             <div className="ml-auto flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover/block:opacity-100 group-focus-visible/block:opacity-100 group-has-focus-visible/block:opacity-100 touch:-mr-1.5 touch:-mt-0.5 touch:opacity-100">
               <button
                 className={`p-0.5 rounded hover:bg-white/60 ${TOUCH_ACTION} ${
-                  onDelete ? 'touch:@max-[56px]:hidden' : ''
+                  onDelete ? 'touch:@max-[88px]:hidden' : ''
                 }`}
                 onClick={(e) => {
                   e.stopPropagation();

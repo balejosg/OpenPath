@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import WeeklyCalendar from '../WeeklyCalendar';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
 import { getWeekMonday } from '../teacher/teacher-schedule-model';
@@ -421,9 +422,9 @@ describe('WeeklyCalendar block actions', () => {
       'group-has-focus-visible/block:opacity-100',
       'touch:opacity-100'
     );
-    expect(edit).toHaveClass('touch:size-6', 'touch:@max-[56px]:hidden');
+    expect(edit).toHaveClass('touch:size-6', 'touch:@max-[88px]:hidden');
     expect(remove).toHaveClass('touch:size-6');
-    expect(remove).not.toHaveClass('touch:@max-[56px]:hidden');
+    expect(remove).not.toHaveClass('touch:@max-[88px]:hidden');
     expect(screen.getByTestId('schedule-block-touch')).toHaveClass('@container');
   });
 
@@ -432,5 +433,34 @@ describe('WeeklyCalendar block actions', () => {
     const shortBlock = screen.getByTestId('schedule-block-touch');
     expect(shortBlock).toHaveClass('touch:min-h-[26px]');
     expect(within(shortBlock).getByText('08:00 – 08:30')).toHaveClass('touch:hidden');
+  });
+
+  it.each(['{Enter}', ' '])('leaves "%s" on an action button to that button', async (key) => {
+    const user = userEvent.setup();
+    const onEditClick = vi.fn();
+    const onDeleteClick = vi.fn();
+    render(
+      <WeeklyCalendar
+        schedules={[block('08:00', '09:00')]}
+        groups={groups}
+        onAddClick={vi.fn()}
+        onEditClick={onEditClick}
+        onDeleteClick={onDeleteClick}
+      />
+    );
+
+    screen.getByTitle('Delete').focus();
+    await user.keyboard(key);
+    expect(onDeleteClick).toHaveBeenCalledTimes(1);
+    expect(onEditClick).not.toHaveBeenCalled();
+
+    screen.getByTitle('Edit').focus();
+    await user.keyboard(key);
+    expect(onEditClick).toHaveBeenCalledTimes(1);
+
+    screen.getByTestId('schedule-block-touch').focus();
+    await user.keyboard(key);
+    expect(onEditClick).toHaveBeenCalledTimes(2);
+    expect(onDeleteClick).toHaveBeenCalledTimes(1);
   });
 });
