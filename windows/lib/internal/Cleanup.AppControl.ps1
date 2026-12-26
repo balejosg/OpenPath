@@ -193,6 +193,9 @@ function Invoke-OpenPathAppLockerFallbackRemoval {
     }
 
     Import-Module $modulePath -Force -Global -ErrorAction Stop
+    if (Get-Command -Name 'Remove-OpenPathWindowsInstallerPolicy' -ErrorAction SilentlyContinue) {
+        try { Remove-OpenPathWindowsInstallerPolicy | Out-Null } catch { }
+    }
     $mdmPolicyPresent = $false
     if (Get-Command -Name 'Test-OpenPathAppControlMdmPolicyPresent' -ErrorAction SilentlyContinue) {
         try {

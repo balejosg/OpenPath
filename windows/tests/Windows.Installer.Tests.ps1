@@ -1129,7 +1129,9 @@ function global:Set-OpenPathInstallerTestState {
     'SOFTWARE\WOW6432Node\Mozilla\NativeMessagingHosts\whitelist_native_host',
     'SOFTWARE\Policies\Mozilla\Firefox',
     'SOFTWARE\Policies\Google\Chrome',
-    'SOFTWARE\Policies\Microsoft\Edge'
+    'SOFTWARE\Policies\Microsoft\Edge',
+    'SOFTWARE\Policies\Microsoft\Windows\Installer',
+    'SOFTWARE\OpenPath\PolicyStore'
 )
 
 function global:ConvertTo-OpenPathInstallerFixtureRegistryPath {
@@ -1526,9 +1528,9 @@ function global:Get-LocalGroupMember {
 }
 function global:Get-CimInstance {
     [CmdletBinding()]
-    param([string]`$ClassName)
+    param([string]`$ClassName, [string]`$Namespace, [string]`$Filter)
     Add-OpenPathInstallerTestTrace "probe:cim:class=`$ClassName"
-    if (`$ClassName -eq 'Win32_Process') {
+    if (`$ClassName -like 'RSOP_*' -or `$ClassName -eq 'Win32_Process') {
         return @()
     }
     [pscustomobject]@{ SID = `$studentSid; LocalPath = `$probeProfileRoot; Special = `$false }
@@ -1799,7 +1801,7 @@ exit `$installerExitCode
                 }
                 $trace | Should -Contain 'fixture:firewall-count=0'
                 $trace | Should -Contain 'fixture:browser-paths-temporary=True'
-                $trace | Should -Contain 'fixture:protected-registry-probes=5'
+                $trace | Should -Contain 'fixture:protected-registry-probes=7'
                 $trace | Should -Contain 'fixture:unrelated-registry-result=False'
                 @($trace | Where-Object { $_ -like 'probe:passthrough-path:Registry::HKEY_LOCAL_MACHINE\SOFTWARE\OpenPathHarnessUnrelatedProbe*' }).Count | Should -BeGreaterThan 0
                 @($trace | Where-Object { $_ -like 'probe:protected-path:Registry::HKEY_LOCAL_MACHINE*' }).Count | Should -BeGreaterThan 0

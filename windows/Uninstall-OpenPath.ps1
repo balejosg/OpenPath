@@ -887,16 +887,67 @@ function Test-OpenPathUninstallFirefoxPolicyExternallyManaged {
 
 function Remove-OpenPathUninstallPolicyStoreLedger {
     # The policy store ledger (HKLM:\SOFTWARE\OpenPath\PolicyStore) tells OpenPath's own local GPO
-    # entries apart from vendor ones. Delete it only when every browser policy removal succeeded;
-    # otherwise keep it so a later install still recognises the entries left behind as OpenPath's.
-    param([AllowNull()][object]$BrowserPolicyRemoval)
+    # entries apart from vendor ones. Delete it only when every browser and Windows Installer policy
+    # removal succeeded; otherwise keep it so a later install still recognises the entries left behind.
+    param(
+        [AllowNull()][object]$BrowserPolicyRemoval,
+        [AllowNull()][object]$WindowsInstallerPolicyRemoval = $null
+    )
 
     if (-not $BrowserPolicyRemoval -or -not $BrowserPolicyRemoval.Complete -or $script:OpenPathBrowserPolicyIssues -gt 0) {
         Write-Host "  Policy store ledger kept (HKLM:\SOFTWARE\OpenPath\PolicyStore) because browser policy removal was incomplete" -ForegroundColor Yellow
         return $false
     }
+    if ($null -ne $WindowsInstallerPolicyRemoval -and -not $WindowsInstallerPolicyRemoval.Complete) {
+        Write-Host "  Policy store ledger kept (HKLM:\SOFTWARE\OpenPath\PolicyStore) because Windows Installer policy removal was incomplete" -ForegroundColor Yellow
+        return $false
+    }
     if (-not (Get-Command -Name Remove-OpenPathPolicyStoreLedger -ErrorAction SilentlyContinue)) { return $false }
     return [bool](Remove-OpenPathPolicyStoreLedger)
+}
+
+function Remove-OpenPathUninstallWindowsInstallerHardeningValues {
+    # Fallback for when the policy store did not remove Windows Installer hardening values:
+    # deletes only OpenPath-owned DisableUserInstalls, respecting DomainGpo/Mdm owners and
+    # requiring a recorded PolicyStore original.
+    $policyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+    $storeKey = 'Software\Policies\Microsoft\Windows\Installer'
+    foreach ($valueName in @('DisableUserInstalls')) {
+        try { Get-ItemProperty -Path $policyKey -Name $valueName -ErrorAction Stop | Out-Null }
+        catch { continue }
+
+        $owner = ''
+        if (Get-Command -Name Get-OpenPathPolicyValueOwner -ErrorAction SilentlyContinue) {
+            try { $owner = [string](Get-OpenPathPolicyValueOwner -Key $storeKey -ValueName $valueName).Owner }
+            catch { $owner = '' }
+        }
+        if ($owner -eq 'DomainGpo' -or $owner -eq 'Mdm') {
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: The Windows Installer $valueName policy is managed by a domain GPO or MDM; it was left in place." -ForegroundColor Yellow
+            continue
+        }
+
+        $original = $null
+        if (Get-Command -Name Get-OpenPathPolicyStoreOriginal -ErrorAction SilentlyContinue) {
+            try { $original = Get-OpenPathPolicyStoreOriginal -Key $storeKey -ValueName $valueName }
+            catch { $original = $null }
+        }
+        if (-not $original) {
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: The Windows Installer $valueName policy was left in place: OpenPath cannot show that it wrote it." -ForegroundColor Yellow
+            continue
+        }
+
+        try {
+            Remove-ItemProperty -Path $policyKey -Name $valueName -Force -ErrorAction Stop
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: Removed the Windows Installer $valueName policy from the registry directly. The local GPO may re-apply it at the next Group Policy refresh." -ForegroundColor Yellow
+        }
+        catch {
+            $script:OpenPathBrowserPolicyIssues++
+            Write-Host "  WARNING: Could not remove the Windows Installer $valueName policy: $_" -ForegroundColor Yellow
+        }
+    }
 }
 
 function Remove-OpenPathUninstallFirefoxHardeningValues {
@@ -1367,6 +1418,22 @@ catch {
     Add-OpenPathUninstallCriticalFailure "AppLocker removal failed: $_"
 }
 
+$windowsInstallerPolicyRemoval = $null
+$windowsInstallerPolicyRemovedViaStore = $false
+if (Get-Command -Name Remove-OpenPathWindowsInstallerPolicy -ErrorAction SilentlyContinue) {
+    try {
+        $windowsInstallerPolicyRemoval = Remove-OpenPathWindowsInstallerPolicy -PassThru
+        $windowsInstallerPolicyRemovedViaStore = $true
+        if ($windowsInstallerPolicyRemoval -and -not $windowsInstallerPolicyRemoval.Complete) {
+            Write-Host "  WARNING: Could not remove Windows Installer hardening policy through the policy store: $(@($windowsInstallerPolicyRemoval.FailureCodes) -join ', ')" -ForegroundColor Yellow
+        }
+    }
+    catch {
+        $script:OpenPathBrowserPolicyIssues++
+        Write-Host "  WARNING: Could not remove Windows Installer hardening policy through the policy store: $_" -ForegroundColor Yellow
+    }
+}
+
 if (Get-Command -Name Remove-OpenPathRestrictedGroup -ErrorAction SilentlyContinue) {
     Remove-OpenPathRestrictedGroup | Out-Null
 }
@@ -1442,7 +1509,10 @@ if ($browserPolicyStoreAvailable) {
         $script:OpenPathBrowserPolicyIssues++
         Write-Host "  WARNING: Could not remove browser policies through the policy store; removing the Chromium policy keys from the registry directly (the local GPO may re-apply them): $_" -ForegroundColor Yellow
     }
-    Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval $browserPolicyRemoval | Out-Null
+    if (-not $windowsInstallerPolicyRemovedViaStore) {
+        Remove-OpenPathUninstallWindowsInstallerHardeningValues
+    }
+    Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval $browserPolicyRemoval -WindowsInstallerPolicyRemoval $windowsInstallerPolicyRemoval | Out-Null
 }
 
 foreach ($registryPath in @(Get-OpenPathFirefoxNativeHostRegistryPaths)) {
@@ -1496,6 +1566,9 @@ Remove-Item (Join-Path $OpenPathRoot 'payload-manifest.json') -Force -ErrorActio
 $regPaths = @(Get-OpenPathChromiumFallbackPolicyRegistryPaths)
 if (-not $browserPolicyRemovedViaStore) {
     Remove-OpenPathUninstallFirefoxHardeningValues
+    if (-not $windowsInstallerPolicyRemovedViaStore) {
+        Remove-OpenPathUninstallWindowsInstallerHardeningValues
+    }
     foreach ($path in $regPaths) {
         Remove-RegistryKeyIfPresent -RegistryPath $path
     }

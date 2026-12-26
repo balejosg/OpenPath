@@ -1745,16 +1745,58 @@ Export-ModuleMember -Function Remove-BrowserPolicy
                 Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval ([pscustomobject]@{ Complete = $true; FailureCodes = @() }) | Should -BeTrue
                 $script:ledgerRemovals | Should -Be 1
 
+                Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval ([pscustomobject]@{ Complete = $true; FailureCodes = @() }) -WindowsInstallerPolicyRemoval ([pscustomobject]@{ Complete = $false; FailureCodes = @('local-gpo-busy') }) | Should -BeFalse
+                Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval ([pscustomobject]@{ Complete = $true; FailureCodes = @() }) -WindowsInstallerPolicyRemoval ([pscustomobject]@{ Complete = $true; FailureCodes = @() }) | Should -BeTrue
+                $script:ledgerRemovals | Should -Be 2
+
                 Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval ([pscustomobject]@{ Complete = $false; FailureCodes = @('policy-externally-managed') }) | Should -BeFalse
                 Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval $null | Should -BeFalse
                 $script:OpenPathBrowserPolicyIssues = 1
                 Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval ([pscustomobject]@{ Complete = $true; FailureCodes = @() }) | Should -BeFalse
-                $script:ledgerRemovals | Should -Be 1
-                @($script:hostLines | Where-Object { $_ -match 'ledger kept' }).Count | Should -Be 3
+                $script:ledgerRemovals | Should -Be 2
+                @($script:hostLines | Where-Object { $_ -match 'ledger kept' }).Count | Should -Be 4
             }
             finally {
                 Remove-Item Function:\Remove-OpenPathPolicyStoreLedger, Function:\Write-Host -ErrorAction SilentlyContinue
                 Remove-Variable -Name ledgerRemovals, hostLines, OpenPathBrowserPolicyIssues -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Uninstall Windows Installer fallback respects external owner and requires a recorded original" {
+            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
+            foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallWindowsInstallerHardeningValues' }, $true)) {
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+            $script:hostLines = [System.Collections.Generic.List[string]]::new()
+            $script:ownerName = 'Mdm'
+            $script:original = [pscustomobject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+            $script:removedProps = [System.Collections.Generic.List[string]]::new()
+            function global:Get-ItemProperty { param($Path, $Name) [pscustomobject]@{ DisableUserInstalls = 1 } }
+            function global:Get-OpenPathPolicyValueOwner { param($Key, $ValueName) [pscustomobject]@{ Owner = $script:ownerName } }
+            function global:Get-OpenPathPolicyStoreOriginal { param($Key, $ValueName) $script:original }
+            function global:Remove-ItemProperty { param($Path, $Name, [switch]$Force) $script:removedProps.Add("$Path|$Name") }
+            function global:Write-Host { param($Object, $ForegroundColor) $script:hostLines.Add([string]$Object) }
+            try {
+                $script:OpenPathBrowserPolicyIssues = 0
+                Remove-OpenPathUninstallWindowsInstallerHardeningValues
+                $script:removedProps.Count | Should -Be 0
+                $script:OpenPathBrowserPolicyIssues | Should -Be 1
+
+                $script:ownerName = 'LocalGpo'
+                $script:original = $null
+                Remove-OpenPathUninstallWindowsInstallerHardeningValues
+                $script:removedProps.Count | Should -Be 0
+                $script:OpenPathBrowserPolicyIssues | Should -Be 2
+
+                $script:original = [pscustomobject]@{ InPol = $false; Type = [uint32]0; Data = [byte[]]@() }
+                Remove-OpenPathUninstallWindowsInstallerHardeningValues
+                $script:removedProps.Count | Should -Be 1
+                $script:OpenPathBrowserPolicyIssues | Should -Be 3
+            }
+            finally {
+                Remove-Item Function:\Get-ItemProperty, Function:\Get-OpenPathPolicyValueOwner, Function:\Get-OpenPathPolicyStoreOriginal, Function:\Remove-ItemProperty, Function:\Write-Host -ErrorAction SilentlyContinue
+                Remove-Variable -Name hostLines, ownerName, original, removedProps, OpenPathBrowserPolicyIssues -Scope Script -ErrorAction SilentlyContinue
             }
         }
 

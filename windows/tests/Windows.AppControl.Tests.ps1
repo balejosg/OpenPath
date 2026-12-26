@@ -969,6 +969,20 @@ Describe "AppControl Module" {
             @($spec.BlockedWindowsTools) | Should -Contain '%PROGRAMFILES%\FileZilla FTP Client\*'
             @($spec.BlockedWindowsTools) | Should -Contain '%PROGRAMFILES%\WinSCP\*'
             @($spec.BlockedWindowsTools) | Should -Contain '%PROGRAMFILES%\PuTTY\*'
+            # Hole 58 Option B2: low-risk DLL/COM/INF loaders denied; rundll32 and msiexec stay allowed.
+            foreach ($lolbin in @(
+                    '%WINDIR%\System32\regsvr32.exe',
+                    '%WINDIR%\SysWOW64\regsvr32.exe',
+                    '%WINDIR%\System32\odbcconf.exe',
+                    '%WINDIR%\SysWOW64\odbcconf.exe',
+                    '%WINDIR%\System32\mavinject.exe',
+                    '%WINDIR%\SysWOW64\mavinject.exe',
+                    '%WINDIR%\System32\cmstp.exe',
+                    '%WINDIR%\SysWOW64\cmstp.exe'
+                )) {
+                @($spec.BlockedWindowsTools) | Should -Contain $lolbin
+            }
+            @($spec.BlockedWindowsTools | Where-Object { $_ -match '\\(rundll32|msiexec)\.exe$' }) | Should -BeNullOrEmpty
             foreach ($path in $expectedDenyPaths) {
                 @($spec.UserWritableDenyPaths) | Should -Contain $path
             }
@@ -1037,7 +1051,19 @@ Describe "AppControl Module" {
             # must read as invalid so the watchdog re-applies the policy.
             InModuleScope AppControl {
                 $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath'
-                foreach ($path in @('%WINDIR%\System32\WindowsPowerShell\v1.0\powershell_ise.exe', '%WINDIR%\System32\WindowsPowerShell\v1.0\powershell.exe', '%PROGRAMFILES%\FileZilla FTP Client\*')) {
+                foreach ($path in @(
+                        '%WINDIR%\System32\WindowsPowerShell\v1.0\powershell_ise.exe',
+                        '%WINDIR%\System32\WindowsPowerShell\v1.0\powershell.exe',
+                        '%PROGRAMFILES%\FileZilla FTP Client\*',
+                        '%WINDIR%\System32\regsvr32.exe',
+                        '%WINDIR%\SysWOW64\regsvr32.exe',
+                        '%WINDIR%\System32\odbcconf.exe',
+                        '%WINDIR%\SysWOW64\odbcconf.exe',
+                        '%WINDIR%\System32\mavinject.exe',
+                        '%WINDIR%\SysWOW64\mavinject.exe',
+                        '%WINDIR%\System32\cmstp.exe',
+                        '%WINDIR%\SysWOW64\cmstp.exe'
+                    )) {
                     [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
                     $collection = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
                     $denyRule = @($collection.FilePathRule | Where-Object {

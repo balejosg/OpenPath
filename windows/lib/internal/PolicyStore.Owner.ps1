@@ -34,6 +34,7 @@ function Get-OpenPathPolicyMdmAreaMarker {
     if ($Key -match '(?i)mozilla|firefox') { return 'Firefox' }
     if ($Key -match '(?i)google|chrome') { return 'Chrome' }
     if ($Key -match '(?i)edge') { return 'Edge' }
+    if ($Key -match '(?i)windows\\installer') { return 'MSI' }
     return ''
 }
 

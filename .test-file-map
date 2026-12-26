@@ -404,6 +404,7 @@ windows/lib/internal/AppControl.Catalog.ps1|windows/tests/Windows.AppControl.Cat
 windows/lib/internal/AppControl.Channel.ps1|windows/tests/Windows.AppControl.Channel.Tests.ps1,windows/tests/Windows.EndpointPosture.Tests.ps1
 windows/lib/internal/AppControl.ClassroomState.ps1|windows/tests/Windows.AppControl.Posture.Tests.ps1,windows/tests/Windows.AppControl.ClassroomState.Tests.ps1
 windows/lib/internal/AppControl.Grace.ps1|windows/tests/Windows.AppControl.Grace.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
+windows/lib/internal/AppControl.InstallerPolicy.ps1|windows/tests/Windows.AppControl.InstallerPolicy.Tests.ps1,windows/tests/Windows.AppControl.Tests.ps1,windows/tests/Windows.Watchdog.Tests.ps1
 windows/lib/internal/AppControl.MdmChannel.ps1|windows/tests/Windows.AppControl.MdmChannel.Tests.ps1
 windows/scripts/Invoke-OpenPathAppControlSystem.ps1|windows/tests/Windows.AppControl.MdmChannel.Tests.ps1
 windows/scripts/Invoke-OpenPathAppGrace.ps1|windows/tests/Windows.AppControl.Grace.Tests.ps1

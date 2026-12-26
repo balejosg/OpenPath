@@ -5777,4 +5777,40 @@ Describe "Watchdog classroom AppControl" {
         $script:WatchSetApps[0].productName | Should -Be 'VISUAL STUDIO CODE'
         $result.Healthy | Should -BeTrue
     }
+
+    It "syncs Windows Installer policy according to effective mode and removes it when disabled" {
+        . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal') 'Watchdog.Runtime.ps1')
+        $script:msiSyncModes = [System.Collections.Generic.List[string]]::new()
+        $script:msiRemoveCalls = 0
+        function global:Sync-OpenPathWindowsInstallerPolicy {
+            param([string]$Mode, [switch]$PassThru)
+            $script:msiSyncModes.Add($Mode)
+            [pscustomobject]@{ Applied = $true; Changed = $false; Mode = $Mode; FailureCode = '' }
+        }
+        function global:Remove-OpenPathWindowsInstallerPolicy {
+            $script:msiRemoveCalls++
+            [pscustomobject]@{ Complete = $true; Removed = $true; Restored = $false; Skipped = @(); FailureCodes = @() }
+        }
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot, $ClassroomApplications)
+            [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
+        }
+        try {
+            $hash = Get-OpenPathClassroomApplicationListHash -Applications @($script:WatchApp)
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $script:WatchRoot -DesiredState 'class' -ListHash $hash
+            Invoke-OpenPathWatchdogAppControlHealth -Config $script:WatchConfig -OpenPathRoot $script:WatchRoot | Out-Null
+
+            Write-OpenPathAppControlClassroomState -OpenPathRoot $script:WatchRoot -DesiredState 'free' -ListHash $hash
+            Invoke-OpenPathWatchdogAppControlHealth -Config $script:WatchConfig -OpenPathRoot $script:WatchRoot | Out-Null
+
+            @($script:msiSyncModes) | Should -Be @('Enforced', 'AuditOnly')
+
+            $disabledConfig = [pscustomobject]@{ enableNonAdminAppControl = $false }
+            Invoke-OpenPathWatchdogAppControlHealth -Config $disabledConfig -OpenPathRoot $script:WatchRoot | Out-Null
+            $script:msiRemoveCalls | Should -Be 1
+        }
+        finally {
+            Remove-Item Function:\Sync-OpenPathWindowsInstallerPolicy, Function:\Remove-OpenPathWindowsInstallerPolicy -ErrorAction SilentlyContinue
+        }
+    }
 }

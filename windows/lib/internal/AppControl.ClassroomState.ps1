@@ -381,6 +381,16 @@ function Invoke-OpenPathClassroomAppControlReconcile {
         }
         $result.Changed = $true
         $result.Applied = $applied
+        if (Get-Command -Name 'Sync-OpenPathWindowsInstallerPolicy' -ErrorAction SilentlyContinue) {
+            try {
+                Sync-OpenPathWindowsInstallerPolicy -Mode $afterIntent.Mode | Out-Null
+            }
+            catch {
+                if (Get-Command -Name Write-OpenPathLog -ErrorAction SilentlyContinue) {
+                    Write-OpenPathLog "Classroom Windows Installer policy sync failed: $_" -Level WARN
+                }
+            }
+        }
         if (Get-Command -Name Write-OpenPathStudentAppControlState -ErrorAction SilentlyContinue) {
             try { Write-OpenPathStudentAppControlState -OpenPathRoot $OpenPathRoot -Intent $afterIntent | Out-Null } catch { }
         }

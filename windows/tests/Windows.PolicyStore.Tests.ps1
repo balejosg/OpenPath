@@ -452,6 +452,12 @@ Describe 'PolicyStore.Owner' {
         (Get-OpenPathPolicyValueOwner -Key 'Software\Policies\Microsoft\Edge' -ValueName 'X' -LocalPolPath $script:Missing).Owner | Should -Be 'Mdm'
     }
 
+    It 'Windows Installer ADMX_MSI MDM area resolves DisableUserInstalls to Mdm' {
+        Mock Get-OpenPathPolicyMdmAreaValueNames { @('DisableUserInstalls') }
+        Mock Get-ChildItem { @([pscustomobject]@{ PSChildName = 'ADMX_MSI' }) } -ParameterFilter { $Path -like '*PolicyManager*' }
+        (Get-OpenPathPolicyValueOwner -Key 'Software\Policies\Microsoft\Windows\Installer' -ValueName 'DisableUserInstalls' -LocalPolPath $script:Missing).Owner | Should -Be 'Mdm'
+    }
+
     It 'A Firefox MDM area does not make a Chrome key Mdm' {
         Mock Get-OpenPathPolicyMdmAreaValueNames { @('X') }
         Mock Get-ChildItem { @([pscustomobject]@{ PSChildName = 'Firefox~Policy~firefox~Extensions' }) } -ParameterFilter { $Path -like '*PolicyManager*' }

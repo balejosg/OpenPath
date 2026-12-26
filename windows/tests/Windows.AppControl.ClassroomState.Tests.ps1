@@ -192,4 +192,32 @@ Describe 'Classroom AppControl reconcile and public state' {
         Get-OpenPathCapabilityStoragePath -Name StudentAppGraceRoot -OpenPathRoot $script:Root |
             Should -Be (Join-Path $script:Root 'student\grace')
     }
+
+    It 'syncs Windows Installer policy only after Set-OpenPathNonAdminAppControl succeeds' {
+        $script:installerSyncModes = [System.Collections.Generic.List[string]]::new()
+        function global:Sync-OpenPathWindowsInstallerPolicy {
+            param([string]$Mode)
+            $script:installerSyncModes.Add($Mode)
+            return $true
+        }
+        try {
+            $script:applyResult = $false
+            Mock Set-OpenPathNonAdminAppControl { return $script:applyResult }
+            $failed = Invoke-OpenPathClassroomAppControlReconcile `
+                -Config $script:Config -WhitelistPath $script:WhitelistPath `
+                -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+            $failed.Applied | Should -BeFalse
+            $script:installerSyncModes.Count | Should -Be 0
+
+            $script:applyResult = $true
+            $ok = Invoke-OpenPathClassroomAppControlReconcile `
+                -Config $script:Config -WhitelistPath $script:WhitelistPath `
+                -StaleFailsafeStatePath $script:StalePath -OpenPathRoot $script:Root
+            $ok.Applied | Should -BeTrue
+            @($script:installerSyncModes) | Should -Be @('Enforced')
+        }
+        finally {
+            Remove-Item Function:\Sync-OpenPathWindowsInstallerPolicy -ErrorAction SilentlyContinue
+        }
+    }
 }

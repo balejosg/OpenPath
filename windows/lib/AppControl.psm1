@@ -6,6 +6,7 @@ if (Test-Path (Join-Path $PSScriptRoot 'internal\WindowsRoot.ps1')) {
 }
 $script:OpenPathRoot = if (Get-Command -Name Resolve-OpenPathWindowsRoot -ErrorAction SilentlyContinue) { Resolve-OpenPathWindowsRoot } else { "C:\OpenPath" }
 Import-Module "$PSScriptRoot\Common.psm1" -ErrorAction SilentlyContinue
+Import-Module "$PSScriptRoot\PolicyStore.psm1" -ErrorAction SilentlyContinue
 Import-Module "$PSScriptRoot\Browser.Inventory.psm1" -ErrorAction SilentlyContinue
 $runtimeModulePath = Join-Path $PSScriptRoot 'AppControl.WindowsRuntime.psm1'
 $transactionModulePath = Join-Path $PSScriptRoot 'AppControl.Transaction.psm1'
@@ -22,7 +23,8 @@ $graceLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Grace.ps1'
 $groupMembersLeafPath = Join-Path $PSScriptRoot 'internal\LocalGroupMembers.ps1'
 $channelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.Channel.ps1'
 $mdmChannelLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.MdmChannel.ps1'
-foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath, $groupMembersLeafPath)) {
+$installerPolicyLeafPath = Join-Path $PSScriptRoot 'internal\AppControl.InstallerPolicy.ps1'
+foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureLeafPath, $channelLeafPath, $mdmChannelLeafPath, $graceLeafPath, $groupMembersLeafPath, $installerPolicyLeafPath)) {
     if (-not (Test-Path -LiteralPath $requiredLeaf -PathType Leaf)) {
         throw 'appcontrol_required_dependency_missing'
     }
@@ -34,6 +36,7 @@ foreach ($requiredLeaf in @($catalogLeafPath, $classroomStateLeafPath, $postureL
 . $channelLeafPath
 . $mdmChannelLeafPath
 . $graceLeafPath
+. $installerPolicyLeafPath
 
 $script:OpenPathAppControlRulePrefix = 'OpenPath non-admin app control'
 $script:OpenPathRestrictedGroupSyncReasonCode = ''
@@ -1076,7 +1079,18 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             # Files roots), so deny their whole install directories explicitly.
             '%PROGRAMFILES%\FileZilla FTP Client\*',
             '%PROGRAMFILES%\WinSCP\*',
-            '%PROGRAMFILES%\PuTTY\*'
+            '%PROGRAMFILES%\PuTTY\*',
+            # Hole 58: inbox DLL/COM/INF loaders with no legitimate student classroom
+            # use that otherwise load arbitrary user-writable DLLs or scriptlets while
+            # the AppLocker Dll collection is NotConfigured in compatibility mode.
+            '%WINDIR%\System32\regsvr32.exe',
+            '%WINDIR%\SysWOW64\regsvr32.exe',
+            '%WINDIR%\System32\odbcconf.exe',
+            '%WINDIR%\SysWOW64\odbcconf.exe',
+            '%WINDIR%\System32\mavinject.exe',
+            '%WINDIR%\SysWOW64\mavinject.exe',
+            '%WINDIR%\System32\cmstp.exe',
+            '%WINDIR%\SysWOW64\cmstp.exe'
         ) + $strictOnlyBlockedTools | ForEach-Object { ([string]$_).Replace('%PROGRAMFILES%', '%PROGRAMFILES%').Replace('%OSDRIVE%\Users\*\AppData\Local', '%OSDRIVE%\Users\*\AppData\Local') } | Sort-Object -Unique)
         UserWritableDenyPaths = @(
             '%OSDRIVE%\Users\*\Downloads\*',
@@ -4840,6 +4854,10 @@ Export-ModuleMember -Function @(
     'Get-OpenPathRestrictedGroupSyncReasonCode',
     'Remove-OpenPathRestrictedGroup',
     'Get-OpenPathAppControlPendingRecovery',
+    'Get-OpenPathWindowsInstallerPolicyStoreKey',
+    'Get-OpenPathWindowsInstallerHardeningValueNames',
+    'Sync-OpenPathWindowsInstallerPolicy',
+    'Remove-OpenPathWindowsInstallerPolicy',
     # Re-exported from the nested AppControl.Transaction module so script
     # sessions (watchdog grace backup) share the instance Set uses.
     'Enter-OpenPathAppControlTransaction',

@@ -47,7 +47,7 @@ Describe "Cleanup leaves" {
         It "Defines every OpenPath command it calls" {
             $externalCommands = @{
                 'Cleanup.ProcessesAndTasks.ps1' = @()
-                'Cleanup.AppControl.ps1'        = @('Remove-OpenPathNonAdminAppControl', 'Test-OpenPathAppControlMdmPolicyPresent')
+                'Cleanup.AppControl.ps1'        = @('Remove-OpenPathNonAdminAppControl', 'Test-OpenPathAppControlMdmPolicyPresent', 'Remove-OpenPathWindowsInstallerPolicy')
                 'Cleanup.Artifacts.ps1'         = @('Remove-OpenPathFirefoxMachineExtensionPolicy')
             }
             foreach ($leafPath in @($script:LeafPaths)) {
@@ -361,6 +361,38 @@ Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-Op
             }
             finally {
                 Remove-Item Function:\Get-AppLockerPolicy -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Invokes Remove-OpenPathWindowsInstallerPolicy when exported by the loaded AppControl module" {
+            $root = Join-Path $TestDrive ('ac-msi-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'lib') -Force | Out-Null
+            $modulePath = Join-Path $root 'lib\AppControl.psm1'
+            Set-Content -LiteralPath $modulePath -Encoding ASCII -Value @'
+function Remove-OpenPathWindowsInstallerPolicy {
+    $global:openPathMsiCleanupCalled = $true
+    return [PSCustomObject]@{ Complete = $true; Removed = $true; Restored = $false; Skipped = @(); FailureCodes = @() }
+}
+function Remove-OpenPathNonAdminAppControl {
+    param([string]$OpenPathRoot, [switch]$Confirm)
+    return $true
+}
+Export-ModuleMember -Function Remove-OpenPathWindowsInstallerPolicy, Remove-OpenPathNonAdminAppControl
+'@
+            function global:Get-AppLockerPolicy {
+                [CmdletBinding()] param([switch]$Local, [switch]$Xml)
+                '<AppLockerPolicy Version="1" />'
+            }
+            $global:openPathMsiCleanupCalled = $false
+            try {
+                $result = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $root -ModuleCandidatePaths @($modulePath) -WhenCmdletUnavailable ReturnMinusOne
+                $global:openPathMsiCleanupCalled | Should -BeTrue
+                $result.Skipped | Should -BeTrue
+            }
+            finally {
+                Remove-Module AppControl -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-AppLockerPolicy -ErrorAction SilentlyContinue
+                Remove-Variable -Name openPathMsiCleanupCalled -Scope Global -ErrorAction SilentlyContinue
             }
         }
 

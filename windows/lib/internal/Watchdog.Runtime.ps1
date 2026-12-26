@@ -847,6 +847,17 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         }
     }
     if (-not $intent.Required) {
+        if (Get-Command -Name 'Remove-OpenPathWindowsInstallerPolicy' -ErrorAction SilentlyContinue) {
+            try {
+                $msiRemoval = Remove-OpenPathWindowsInstallerPolicy
+                if ($msiRemoval -and ($msiRemoval.Removed -or $msiRemoval.Restored)) {
+                    Write-OpenPathLog 'Watchdog: removed Windows Installer hardening policy because AppControl is disabled'
+                }
+            }
+            catch {
+                Write-OpenPathLog "Watchdog: could not remove Windows Installer hardening policy: $_" -Level WARN
+            }
+        }
         return [pscustomobject]@{
             Healthy = $true
             ReasonCodes = @()
@@ -1061,6 +1072,17 @@ function Invoke-OpenPathWatchdogAppControlHealth {
         & $addCode 'appcontrol_restricted_target_missing'
         & $addIssue 'OpenPath-Restricted local group is absent'
         & $addRecoveryIssue 'OpenPath-Restricted group missing'
+    }
+    if (-not $transitionBlocked -and (Get-Command -Name 'Sync-OpenPathWindowsInstallerPolicy' -ErrorAction SilentlyContinue)) {
+        try {
+            $msiSync = Sync-OpenPathWindowsInstallerPolicy -Mode $intent.Mode -PassThru
+            if ($msiSync -and $msiSync.Changed) {
+                Write-OpenPathLog "Watchdog: synchronized Windows Installer hardening policy in $($intent.Mode) mode"
+            }
+        }
+        catch {
+            Write-OpenPathLog "Watchdog: Windows Installer hardening policy sync failed: $_" -Level WARN
+        }
     }
     return [PSCustomObject]@{
         Issues = @($issues.ToArray())
