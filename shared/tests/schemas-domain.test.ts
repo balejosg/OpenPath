@@ -2,6 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import {
   ApprovalScope,
+  ClearRequestHistoryDTO,
+  MAX_CLEAR_HISTORY_IDS,
+  RequestAccess,
+  RequestAccessUndo,
+  RevokeAccessMode,
   DomainRequest,
   DomainSchema,
   RequestBlockCause,
@@ -142,5 +147,54 @@ describe('ApprovalScope', () => {
 describe('RequestBlockCause', () => {
   it('rejects unknown kinds', () => {
     assert.throws(() => RequestBlockCause.parse({ kind: 'other' }));
+  });
+});
+
+describe('Reviewed request access', () => {
+  const access = { state: 'allowed', rules: ['a.example.com'], expiresAt: null };
+  const removedRule = {
+    value: 'a.example.com',
+    comment: null,
+    expiresAt: '2026-12-26T10:00:00.000Z',
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
+  };
+
+  it('requires every access field', () => {
+    assert.doesNotThrow(() => RequestAccess.parse({ ...access, untilClassEnds: false }));
+    assert.throws(() => RequestAccess.parse(access));
+    assert.throws(() => RequestAccess.parse({ ...access, state: 'open', untilClassEnds: false }));
+  });
+
+  it('accepts the two revoke modes only', () => {
+    assert.strictEqual(RevokeAccessMode.parse('remove_rules'), 'remove_rules');
+    assert.strictEqual(RevokeAccessMode.parse('block_host'), 'block_host');
+    assert.throws(() => RevokeAccessMode.parse('delete'));
+  });
+
+  it('validates undo data', () => {
+    assert.doesNotThrow(() =>
+      RequestAccessUndo.parse({ removedRules: [removedRule], blockedHost: null })
+    );
+    assert.throws(() =>
+      RequestAccessUndo.parse({
+        removedRules: [{ ...removedRule, expiresAt: 'tomorrow' }],
+        blockedHost: null,
+      })
+    );
+    assert.throws(() =>
+      RequestAccessUndo.parse({
+        removedRules: Array.from({ length: 51 }, () => removedRule),
+        blockedHost: null,
+      })
+    );
+  });
+
+  it('limits how many requests one call clears', () => {
+    const ids = Array.from({ length: MAX_CLEAR_HISTORY_IDS }, (_, index) => `req_${index}`);
+    assert.doesNotThrow(() => ClearRequestHistoryDTO.parse({ ids }));
+    assert.throws(() => ClearRequestHistoryDTO.parse({ ids: [...ids, 'req_more'] }));
+    assert.throws(() => ClearRequestHistoryDTO.parse({ ids: [] }));
   });
 });

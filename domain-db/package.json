@@ -46,6 +46,10 @@
       "types": "./dist/removed-machine-tokens.d.ts",
       "import": "./dist/removed-machine-tokens.js"
     },
+    "./request-access": {
+      "types": "./dist/request-access.d.ts",
+      "import": "./dist/request-access.js"
+    },
     "./temporary-approval": {
       "types": "./dist/temporary-approval.d.ts",
       "import": "./dist/temporary-approval.js"

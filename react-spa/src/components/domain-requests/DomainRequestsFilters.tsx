@@ -1,15 +1,19 @@
 import type { RefObject } from 'react';
-import type { RequestStatus } from '@openpath/api';
 import { Filter, Search } from 'lucide-react';
 import type { ScopeFilter, SortOption, SourceFilter } from '../../hooks/useDomainRequestsState';
 import { useT } from '../../i18n/product-i18n';
+import type { HistoryAccessFilter } from '../../lib/request-history';
 
+const SELECT_CLASS =
+  'min-h-11 max-w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent sm:min-h-0';
+
+/** Each select beyond search and page size is shown only when its handler is given. */
 interface DomainRequestsFiltersProps {
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchTerm: string;
-  statusFilter: RequestStatus | 'all';
-  sortBy: SortOption;
-  sourceFilter: SourceFilter;
+  sortBy?: SortOption;
+  sourceFilter?: SourceFilter;
+  accessFilter?: HistoryAccessFilter;
   pageSize: number;
   admin?: boolean;
   scopeFilter?: ScopeFilter;
@@ -18,9 +22,9 @@ interface DomainRequestsFiltersProps {
   myPendingCount?: number;
   allPendingCount?: number;
   onSearchChange: (value: string) => void;
-  onStatusFilterChange: (value: RequestStatus | 'all') => void;
-  onSortChange: (value: SortOption) => void;
-  onSourceFilterChange: (value: SourceFilter) => void;
+  onSortChange?: (value: SortOption) => void;
+  onSourceFilterChange?: (value: SourceFilter) => void;
+  onAccessFilterChange?: (value: HistoryAccessFilter) => void;
   onPageSizeChange: (value: number) => void;
   onScopeFilterChange?: (value: ScopeFilter) => void;
   onGroupFilterChange?: (value: string) => void;
@@ -30,20 +34,20 @@ interface DomainRequestsFiltersProps {
 export function DomainRequestsFilters({
   searchInputRef,
   searchTerm,
-  statusFilter,
-  sortBy,
-  sourceFilter,
+  sortBy = 'oldest',
+  sourceFilter = 'all',
+  accessFilter = 'all',
   pageSize,
   admin = false,
   scopeFilter = 'all',
   groupFilter = '',
   groupOptions = [],
-  myPendingCount = 0,
-  allPendingCount = 0,
+  myPendingCount,
+  allPendingCount,
   onSearchChange,
-  onStatusFilterChange,
   onSortChange,
   onSourceFilterChange,
+  onAccessFilterChange,
   onPageSizeChange,
   onScopeFilterChange,
   onGroupFilterChange,
@@ -59,19 +63,23 @@ export function DomainRequestsFilters({
             type="button"
             onClick={() => onScopeFilterChange('my')}
             aria-pressed={scopeFilter === 'my'}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${scopeFilter === 'my' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+            className={`flex min-h-11 items-center gap-2 px-3 py-1.5 sm:min-h-0 rounded-md text-sm font-medium transition-colors ${scopeFilter === 'my' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <span>{t('domainRequests.scope.myGroups')}</span>
-            <span className="text-xs text-slate-500">{myPendingCount}</span>
+            {myPendingCount === undefined ? null : (
+              <span className="text-xs text-slate-500">{myPendingCount}</span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => onScopeFilterChange('all')}
             aria-pressed={scopeFilter === 'all'}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${scopeFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+            className={`flex min-h-11 items-center gap-2 px-3 py-1.5 sm:min-h-0 rounded-md text-sm font-medium transition-colors ${scopeFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <span>{t('domainRequests.scope.allGroups')}</span>
-            <span className="text-xs text-slate-500">{allPendingCount}</span>
+            {allPendingCount === undefined ? null : (
+              <span className="text-xs text-slate-500">{allPendingCount}</span>
+            )}
           </button>
         </div>
       )}
@@ -91,7 +99,7 @@ export function DomainRequestsFilters({
                 onSearchChange(event.currentTarget.value);
               }
             }}
-            className="w-full pl-10 pr-24 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="min-h-11 w-full pl-10 pr-24 py-2 sm:min-h-0 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
           {searchTerm.length > 0 ? (
             <button
@@ -105,14 +113,14 @@ export function DomainRequestsFilters({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Filter size={18} className="text-slate-400" />
           {admin && onGroupFilterChange && (
             <select
               value={groupFilter}
               onChange={(event) => onGroupFilterChange(event.target.value)}
               aria-label={t('domainRequests.filters.groupAria')}
-              className="px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className={SELECT_CLASS}
             >
               <option value="">{t('domainRequests.filters.group.all')}</option>
               {groupOptions.map((group) => (
@@ -122,42 +130,48 @@ export function DomainRequestsFilters({
               ))}
             </select>
           )}
-          <select
-            value={statusFilter}
-            onChange={(event) => onStatusFilterChange(event.target.value as RequestStatus | 'all')}
-            aria-label={t('domainRequests.filters.statusAria')}
-            className="px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="all">{t('domainRequests.filters.status.all')}</option>
-            <option value="pending">{t('domainRequests.filters.status.pending')}</option>
-            <option value="approved">{t('domainRequests.filters.status.approved')}</option>
-            <option value="rejected">{t('domainRequests.filters.status.rejected')}</option>
-          </select>
-          <select
-            value={sortBy}
-            onChange={(event) => onSortChange(event.target.value as SortOption)}
-            aria-label={t('domainRequests.filters.sortAria')}
-            className="px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="pending">{t('domainRequests.filters.sort.pending')}</option>
-            <option value="newest">{t('domainRequests.filters.sort.newest')}</option>
-            <option value="oldest">{t('domainRequests.filters.sort.oldest')}</option>
-          </select>
-          <select
-            value={sourceFilter}
-            onChange={(event) => onSourceFilterChange(event.target.value as SourceFilter)}
-            aria-label={t('domainRequests.filters.sourceAria')}
-            className="px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="all">{t('domainRequests.filters.source.all')}</option>
-            <option value="firefox-extension">{t('domainRequests.filters.source.firefox')}</option>
-            <option value="manual">{t('domainRequests.filters.source.manual')}</option>
-          </select>
+          {onAccessFilterChange && (
+            <select
+              value={accessFilter}
+              onChange={(event) => onAccessFilterChange(event.target.value as HistoryAccessFilter)}
+              aria-label={t('domainRequests.filters.accessAria')}
+              className={SELECT_CLASS}
+            >
+              <option value="all">{t('domainRequests.filters.access.all')}</option>
+              <option value="with-access">{t('domainRequests.filters.access.with')}</option>
+              <option value="without-access">{t('domainRequests.filters.access.without')}</option>
+            </select>
+          )}
+          {onSortChange && (
+            <select
+              value={sortBy}
+              onChange={(event) => onSortChange(event.target.value as SortOption)}
+              aria-label={t('domainRequests.filters.sortAria')}
+              className={SELECT_CLASS}
+            >
+              <option value="newest">{t('domainRequests.filters.sort.newest')}</option>
+              <option value="oldest">{t('domainRequests.filters.sort.oldest')}</option>
+            </select>
+          )}
+          {onSourceFilterChange && (
+            <select
+              value={sourceFilter}
+              onChange={(event) => onSourceFilterChange(event.target.value as SourceFilter)}
+              aria-label={t('domainRequests.filters.sourceAria')}
+              className={SELECT_CLASS}
+            >
+              <option value="all">{t('domainRequests.filters.source.all')}</option>
+              <option value="firefox-extension">
+                {t('domainRequests.filters.source.firefox')}
+              </option>
+              <option value="manual">{t('domainRequests.filters.source.manual')}</option>
+            </select>
+          )}
           <select
             value={String(pageSize)}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
             aria-label={t('domainRequests.filters.pageSizeAria')}
-            className="px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className={SELECT_CLASS}
           >
             <option value="10">{t('domainRequests.filters.pageSize', { count: 10 })}</option>
             <option value="20">{t('domainRequests.filters.pageSize', { count: 20 })}</option>

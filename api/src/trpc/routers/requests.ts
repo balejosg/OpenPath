@@ -10,8 +10,11 @@ import { RequestStatusSchema, CreateRequestDTOSchema } from '../../types/index.j
 import {
   ApprovalDuration,
   ApprovalScope,
+  ClearRequestHistoryDTO,
   DEFAULT_APPROVAL_DURATION,
   DEFAULT_APPROVAL_SCOPE,
+  RequestAccessUndo,
+  RevokeAccessMode,
 } from '@openpath/shared/schemas';
 import { TRPCError } from '@trpc/server';
 import { CreateRequestData } from '../../types/storage.js';
@@ -138,6 +141,73 @@ export const requestsRouter = router({
       }
       return result.data;
     }),
+
+  /**
+   * Allow the domain of a request that was already reviewed.
+   * Teacher/Admin endpoint.
+   */
+  allow: teacherProcedure
+    .input(
+      z.object({
+        id: z.string(),
+        scope: ApprovalScope.optional(),
+        unblock: z.boolean().optional(),
+        duration: ApprovalDuration.optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const result = await RequestService.allowRequest(input.id, ctx.user, {
+        scope: input.scope ?? DEFAULT_APPROVAL_SCOPE,
+        unblock: input.unblock ?? false,
+        duration: input.duration ?? DEFAULT_APPROVAL_DURATION,
+      });
+      if (!result.ok) {
+        throw new TRPCError({ code: result.error.code, message: result.error.message });
+      }
+      return result.data;
+    }),
+
+  // Teacher+: Change how long the domain stays open
+  setDuration: teacherProcedure
+    .input(z.object({ id: z.string(), duration: ApprovalDuration }))
+    .mutation(async ({ input, ctx }) => {
+      const result = await RequestService.setRequestDuration(input.id, ctx.user, input.duration);
+      if (!result.ok) {
+        throw new TRPCError({ code: result.error.code, message: result.error.message });
+      }
+      return result.data;
+    }),
+
+  // Teacher+: Remove the access
+  revoke: teacherProcedure
+    .input(z.object({ id: z.string(), mode: RevokeAccessMode }))
+    .mutation(async ({ input, ctx }) => {
+      const result = await RequestService.revokeRequest(input.id, ctx.user, input.mode);
+      if (!result.ok) {
+        throw new TRPCError({ code: result.error.code, message: result.error.message });
+      }
+      return result.data;
+    }),
+
+  // Teacher+: Undo a revoke
+  restore: teacherProcedure
+    .input(z.object({ id: z.string(), undo: RequestAccessUndo }))
+    .mutation(async ({ input, ctx }) => {
+      const result = await RequestService.restoreRequest(input.id, ctx.user, input.undo);
+      if (!result.ok) {
+        throw new TRPCError({ code: result.error.code, message: result.error.message });
+      }
+      return result.data;
+    }),
+
+  // Teacher+: Delete reviewed requests from the history
+  clearHistory: teacherProcedure.input(ClearRequestHistoryDTO).mutation(async ({ input, ctx }) => {
+    const result = await RequestService.clearRequestHistory(input.ids, ctx.user);
+    if (!result.ok) {
+      throw new TRPCError({ code: result.error.code, message: result.error.message });
+    }
+    return result.data;
+  }),
 
   // Admin: Delete
   delete: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ input }) => {

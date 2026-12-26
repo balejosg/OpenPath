@@ -150,15 +150,16 @@ async function deleteDomainRequestViaApi(page: Page, requestId: string): Promise
   });
 }
 
-/** The page opens on pending requests; reviewed ones only stay listed under "all". */
-async function showAllStatuses(page: Page): Promise<void> {
-  await page
-    .getByRole('combobox', { name: /Filter by status|Filtrar por estado/i })
-    .selectOption('all');
-}
-
 function getRequestRow(page: Page, domain: string) {
   return page.locator('[data-testid="request-row"]').filter({ hasText: domain }).first();
+}
+
+function getHistoryRow(page: Page, domain: string) {
+  return page.locator('[data-testid="history-row"]').filter({ hasText: domain });
+}
+
+async function openHistoryTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: /^(History|Historial)$/i }).click();
 }
 
 test.describe('Domain Request Management', () => {
@@ -187,7 +188,6 @@ test.describe('Domain Request Management', () => {
     try {
       const requestsPage = new DomainRequestsPage(page);
       await requestsPage.goto();
-      await showAllStatuses(page);
       const pendingRow = getRequestRow(page, request.domain);
 
       await expect(pendingRow).toHaveAttribute('data-status', 'pending');
@@ -197,7 +197,10 @@ test.describe('Domain Request Management', () => {
       });
       await expect(approveDialog).toBeVisible();
       await approveDialog.getByRole('button', { name: /^(Confirmar|Confirm)$/i }).click();
-      await expect(pendingRow).toHaveAttribute('data-status', 'approved');
+      await expect(pendingRow).toHaveCount(0);
+
+      await openHistoryTab(page);
+      await expect(getHistoryRow(page, request.domain)).toHaveAttribute('data-access', 'allowed');
     } finally {
       await deleteDomainRequestViaApi(page, request.id);
     }
@@ -208,7 +211,6 @@ test.describe('Domain Request Management', () => {
     try {
       const requestsPage = new DomainRequestsPage(page);
       await requestsPage.goto();
-      await showAllStatuses(page);
       const pendingRow = getRequestRow(page, request.domain);
 
       await expect(pendingRow).toHaveAttribute('data-status', 'pending');
@@ -223,13 +225,16 @@ test.describe('Domain Request Management', () => {
         )
         .fill('Not allowed per school policy');
       await rejectDialog.getByRole('button', { name: /^(Confirmar|Confirm)$/i }).click();
-      await expect(pendingRow).toHaveAttribute('data-status', 'rejected');
+      await expect(pendingRow).toHaveCount(0);
+
+      await openHistoryTab(page);
+      await expect(getHistoryRow(page, request.domain)).toHaveAttribute('data-access', 'none');
     } finally {
       await deleteDomainRequestViaApi(page, request.id);
     }
   });
 
-  test('should filter requests by status @domains', async ({ page }) => {
+  test('should keep pending requests and history apart @domains', async ({ page }) => {
     const approvedRequest = await createPendingDomainRequest(page);
     await approveDomainRequestViaApi(page, approvedRequest.id);
     const pendingRequest = await createPendingDomainRequest(page);
@@ -237,21 +242,62 @@ test.describe('Domain Request Management', () => {
       const requestsPage = new DomainRequestsPage(page);
       await requestsPage.goto();
 
-      const statusFilter = page.getByRole('combobox', {
-        name: /Filter by status|Filtrar por estado/i,
-      });
-      await expect(statusFilter).toBeVisible();
-      await statusFilter.selectOption('approved');
+      await expect(getRequestRow(page, pendingRequest.domain)).toBeVisible();
+      await expect(getRequestRow(page, approvedRequest.domain)).toHaveCount(0);
 
-      await expect(page.locator('.animate-spin')).toBeHidden();
-      await expect(getRequestRow(page, approvedRequest.domain)).toHaveAttribute(
-        'data-status',
-        'approved'
-      );
-      await expect(getRequestRow(page, pendingRequest.domain)).toHaveCount(0);
+      await openHistoryTab(page);
+      await expect(getHistoryRow(page, approvedRequest.domain)).toBeVisible();
+      await expect(getHistoryRow(page, pendingRequest.domain)).toHaveCount(0);
     } finally {
       await deleteDomainRequestViaApi(page, approvedRequest.id);
       await deleteDomainRequestViaApi(page, pendingRequest.id);
+    }
+  });
+
+  test('should remove, restore and clear an approved access @domains', async ({ page }) => {
+    const request = await createPendingDomainRequest(page);
+    let cleared = false;
+    try {
+      const requestsPage = new DomainRequestsPage(page);
+      await requestsPage.goto();
+
+      const pendingRow = getRequestRow(page, request.domain);
+      await pendingRow.getByTitle(/Aprobar|Approve/i).click();
+      await page
+        .getByRole('dialog', { name: /Aprobar Solicitud|Approve Request/i })
+        .getByRole('button', { name: /^(Confirmar|Confirm)$/i })
+        .click();
+      await expect(pendingRow).toHaveCount(0);
+
+      await openHistoryTab(page);
+      const historyRow = getHistoryRow(page, request.domain);
+      await expect(historyRow).toHaveAttribute('data-access', 'allowed');
+
+      // The rule names exactly this domain, so it is removed without asking.
+      await historyRow
+        .getByRole('button', { name: /^(Remove access to|Quitar acceso a)/i })
+        .click();
+      await expect(historyRow).toHaveAttribute('data-access', 'none');
+
+      await page.getByRole('button', { name: /^(Undo|Deshacer)$/i }).click();
+      await expect(historyRow).toHaveAttribute('data-access', 'allowed');
+
+      // Searching first keeps the clear button away from other tests' history.
+      await page
+        .getByPlaceholder(/Search by domain or computer|Buscar por dominio o equipo/i)
+        .fill(request.domain);
+      await page
+        .getByRole('button', { name: /^(Delete the filtered record|Borrar el registro filtrado)/i })
+        .click();
+      await page
+        .getByRole('dialog', { name: /Delete from history|Borrar del historial/i })
+        .getByRole('button', { name: /^(Delete|Borrar)$/i })
+        .click();
+      await expect(historyRow).toHaveCount(0);
+      cleared = true;
+    } finally {
+      // A cleared request no longer exists, so there is nothing left to delete.
+      if (!cleared) await deleteDomainRequestViaApi(page, request.id);
     }
   });
 

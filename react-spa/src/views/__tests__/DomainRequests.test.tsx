@@ -136,20 +136,35 @@ describe('DomainRequests - Original group approval', () => {
     });
   });
 
-  it('opens on pending requests and keeps all statuses selectable', async () => {
+  it('opens on the pending tab and only asks for pending requests', async () => {
     renderDomainRequests();
 
     await findInTable('example.com');
-    const statusFilter = screen.getByRole('combobox', { name: 'Filter by status' });
-    expect(statusFilter).toHaveValue('pending');
+    expect(screen.getByRole('tab', { name: /Pending/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /Pending/ })).toHaveTextContent('1');
+    expect(screen.queryByRole('combobox', { name: 'Filter by status' })).not.toBeInTheDocument();
     expect(mockListRequests).toHaveBeenCalledWith({ status: 'pending' });
+    expect(mockListRequests).not.toHaveBeenCalledWith({});
+  });
 
-    fireEvent.change(statusFilter, { target: { value: 'all' } });
+  it('loads the history only when its tab is opened and leaves the pending tab as it was', async () => {
+    renderDomainRequests();
 
-    await waitFor(() => {
-      expect(mockListRequests).toHaveBeenCalledWith({});
+    await findInTable('example.com');
+    fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
+      target: { value: 'exam' },
     });
-    expect(statusFilter).toHaveValue('all');
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+
+    expect(await screen.findByText('No history yet')).toBeInTheDocument();
+    expect(mockListRequests).toHaveBeenCalledWith({});
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'domain-requests-panel-history');
+    expect(screen.queryByTestId('domain-requests-desktop')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Pending/ }));
+
+    expect(screen.getByPlaceholderText('Search by domain or computer...')).toHaveValue('exam');
+    expect(table().getByText('example.com')).toBeInTheDocument();
   });
 
   it('says everything is up to date when nothing is pending', async () => {
@@ -284,59 +299,6 @@ describe('DomainRequests - Original group approval', () => {
     expect(table().getByText('example.com')).toBeInTheDocument();
   });
 
-  it('disables bulk selection header in approved filter with contextual title', async () => {
-    const pendingRequest = {
-      id: 'req-pending',
-      domain: 'pending.example.com',
-      reason: 'Need for class',
-      requesterEmail: 'teacher@example.com',
-      groupId: 'group-1',
-
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      resolvedAt: null,
-      resolvedBy: null,
-    };
-    const approvedRequest = {
-      id: 'req-approved',
-      domain: 'approved.example.com',
-      reason: 'Already approved',
-      requesterEmail: 'teacher@example.com',
-      groupId: 'group-1',
-
-      status: 'approved',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      resolvedAt: new Date().toISOString(),
-      resolvedBy: 'admin@example.com',
-    };
-
-    mockListRequests.mockImplementation((input?: { status?: string }) => {
-      if (input?.status === 'approved') {
-        return Promise.resolve([approvedRequest]);
-      }
-      return Promise.resolve([pendingRequest, approvedRequest]);
-    });
-
-    renderDomainRequests();
-
-    await findInTable('pending.example.com');
-
-    const statusFilter = screen.getByRole('combobox', { name: 'Filter by status' });
-    fireEvent.change(statusFilter, { target: { value: 'approved' } });
-
-    await findInTable('approved.example.com');
-
-    const bulkSelectHeader = table().getByRole('checkbox', { name: 'Bulk select page' });
-    expect(bulkSelectHeader).toBeDisabled();
-    expect(bulkSelectHeader).toHaveAttribute(
-      'title',
-      'Bulk selection is not available for this filter'
-    );
-    expect(screen.queryByLabelText('Select approved.example.com')).not.toBeInTheDocument();
-  });
-
   it('opens admins on My groups when they own one, filters by scope and shows ownership badges', async () => {
     mockIsAdmin.mockReturnValue(true);
     mockGetCurrentUser.mockReturnValue({ id: 'admin-1' });
@@ -454,60 +416,5 @@ describe('DomainRequests - Original group approval', () => {
       'aria-pressed',
       'false'
     );
-  });
-
-  it('keeps pending badges accurate when the status filter is not pending', async () => {
-    mockIsAdmin.mockReturnValue(true);
-    mockGetCurrentUser.mockReturnValue({ id: 'admin-1' });
-    mockListGroups.mockResolvedValue([
-      {
-        id: 'group-1',
-        path: 'group-1',
-        name: 'My Group',
-        ownerUserId: 'admin-1',
-        ownerName: 'Admin One',
-      },
-    ]);
-    const pendingRequest = {
-      id: 'req-pending',
-      domain: 'pending.example.com',
-      reason: 'Need for class',
-      requesterEmail: 'teacher@example.com',
-      groupId: 'group-1',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      resolvedAt: null,
-      resolvedBy: null,
-    };
-    const approvedRequest = {
-      ...pendingRequest,
-      id: 'req-approved',
-      domain: 'approved.example.com',
-      status: 'approved',
-      resolvedAt: new Date().toISOString(),
-      resolvedBy: 'admin@example.com',
-    };
-    mockListRequests.mockImplementation((input?: { status?: string }) => {
-      if (input?.status === 'pending') return Promise.resolve([pendingRequest]);
-      if (input?.status === 'approved') return Promise.resolve([approvedRequest]);
-      return Promise.resolve([pendingRequest, approvedRequest]);
-    });
-
-    renderDomainRequests();
-
-    const myButton = await screen.findByRole('button', { name: /my groups/i });
-    await waitFor(() => {
-      expect(myButton).toHaveAttribute('aria-pressed', 'true');
-    });
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by status' }), {
-      target: { value: 'approved' },
-    });
-
-    expect(await findInTable('approved.example.com')).toBeInTheDocument();
-    expect(screen.queryByText('pending.example.com')).not.toBeInTheDocument();
-    expect(myButton).toHaveTextContent('1');
-    expect(screen.getByRole('button', { name: /all groups/i })).toHaveTextContent('1');
   });
 });

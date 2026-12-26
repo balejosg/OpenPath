@@ -3,6 +3,7 @@ import type { DomainRequestsTableModel } from '../../hooks/useDomainRequestsView
 import { useT } from '../../i18n/product-i18n';
 import { getRequestDisplayName } from '../../lib/local-access-request';
 import { DomainRequestsCards } from './DomainRequestsCards';
+import { RequestsPagination } from './RequestsPagination';
 
 interface DomainRequestsTableProps {
   model: DomainRequestsTableModel;
@@ -195,43 +196,7 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
         </div>
       </div>
 
-      {model.pagination.totalItems > 0 && (
-        <div className="flex items-center justify-between text-sm text-slate-600">
-          <span>
-            {t('domainRequests.pagination.showing', {
-              start: model.pagination.visibleStart,
-              end: model.pagination.visibleEnd,
-              total: model.pagination.totalItems,
-            })}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => model.pagination.onChangePage((page) => Math.max(1, page - 1))}
-              disabled={model.pagination.currentPage <= 1}
-              className="px-3 py-1 border border-slate-300 rounded disabled:opacity-50"
-            >
-              {t('common.previous')}
-            </button>
-            <span>
-              {t('domainRequests.pagination.page', {
-                current: model.pagination.currentPage,
-                total: model.pagination.totalPages,
-              })}
-            </span>
-            <button
-              onClick={() =>
-                model.pagination.onChangePage((page) =>
-                  Math.min(model.pagination.totalPages, page + 1)
-                )
-              }
-              disabled={model.pagination.currentPage >= model.pagination.totalPages}
-              className="px-3 py-1 border border-slate-300 rounded disabled:opacity-50"
-            >
-              {t('common.next')}
-            </button>
-          </div>
-        </div>
-      )}
+      <RequestsPagination pagination={model.pagination} />
     </>
   );
 }

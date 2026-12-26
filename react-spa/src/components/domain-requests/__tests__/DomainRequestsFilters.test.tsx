@@ -6,7 +6,6 @@ import { DomainRequestsFilters } from '../DomainRequestsFilters';
 describe('DomainRequestsFilters', () => {
   it('forwards search and filter changes', () => {
     const onSearchChange = vi.fn();
-    const onStatusFilterChange = vi.fn();
     const onSortChange = vi.fn();
     const onSourceFilterChange = vi.fn();
     const onPageSizeChange = vi.fn();
@@ -16,12 +15,10 @@ describe('DomainRequestsFilters', () => {
       <DomainRequestsFilters
         searchInputRef={createRef<HTMLInputElement>()}
         searchTerm="old"
-        statusFilter="all"
-        sortBy="pending"
+        sortBy="oldest"
         sourceFilter="all"
         pageSize={20}
         onSearchChange={onSearchChange}
-        onStatusFilterChange={onStatusFilterChange}
         onSortChange={onSortChange}
         onSourceFilterChange={onSourceFilterChange}
         onPageSizeChange={onPageSizeChange}
@@ -32,11 +29,8 @@ describe('DomainRequestsFilters', () => {
     fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
       target: { value: 'example.com' },
     });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by status' }), {
-      target: { value: 'approved' },
-    });
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort requests' }), {
-      target: { value: 'oldest' },
+      target: { value: 'newest' },
     });
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter by source' }), {
       target: { value: 'manual' },
@@ -47,8 +41,7 @@ describe('DomainRequestsFilters', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
 
     expect(onSearchChange).toHaveBeenCalledWith('example.com');
-    expect(onStatusFilterChange).toHaveBeenCalledWith('approved');
-    expect(onSortChange).toHaveBeenCalledWith('oldest');
+    expect(onSortChange).toHaveBeenCalledWith('newest');
     expect(onSourceFilterChange).toHaveBeenCalledWith('manual');
     expect(onPageSizeChange).toHaveBeenCalledWith(50);
     expect(onClearSearch).toHaveBeenCalled();
@@ -62,8 +55,7 @@ describe('DomainRequestsFilters', () => {
       <DomainRequestsFilters
         searchInputRef={createRef<HTMLInputElement>()}
         searchTerm=""
-        statusFilter="all"
-        sortBy="pending"
+        sortBy="oldest"
         sourceFilter="all"
         pageSize={20}
         admin
@@ -76,7 +68,6 @@ describe('DomainRequestsFilters', () => {
         myPendingCount={2}
         allPendingCount={5}
         onSearchChange={vi.fn()}
-        onStatusFilterChange={vi.fn()}
         onSortChange={vi.fn()}
         onSourceFilterChange={vi.fn()}
         onPageSizeChange={vi.fn()}
@@ -104,12 +95,10 @@ describe('DomainRequestsFilters', () => {
   it('offers to clear the search only when there is something to clear, and wraps filters', () => {
     const props = {
       searchInputRef: createRef<HTMLInputElement>(),
-      statusFilter: 'all' as const,
-      sortBy: 'pending' as const,
+      sortBy: 'oldest' as const,
       sourceFilter: 'all' as const,
       pageSize: 20,
       onSearchChange: vi.fn(),
-      onStatusFilterChange: vi.fn(),
       onSortChange: vi.fn(),
       onSourceFilterChange: vi.fn(),
       onPageSizeChange: vi.fn(),
@@ -118,12 +107,37 @@ describe('DomainRequestsFilters', () => {
     const { rerender } = render(<DomainRequestsFilters {...props} searchTerm="" />);
 
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Filter by status' }).parentElement).toHaveClass(
+    expect(screen.getByRole('combobox', { name: 'Sort requests' }).parentElement).toHaveClass(
       'flex-wrap'
     );
 
     rerender(<DomainRequestsFilters {...props} searchTerm="x" />);
 
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeInTheDocument();
+  });
+
+  it('shows only the access filter when that is the only handler given', () => {
+    const onAccessFilterChange = vi.fn();
+
+    render(
+      <DomainRequestsFilters
+        searchInputRef={createRef<HTMLInputElement>()}
+        searchTerm=""
+        pageSize={20}
+        onSearchChange={vi.fn()}
+        onAccessFilterChange={onAccessFilterChange}
+        onPageSizeChange={vi.fn()}
+        onClearSearch={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('combobox', { name: 'Sort requests' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Filter by source' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by access' }), {
+      target: { value: 'without-access' },
+    });
+
+    expect(onAccessFilterChange).toHaveBeenCalledWith('without-access');
   });
 });

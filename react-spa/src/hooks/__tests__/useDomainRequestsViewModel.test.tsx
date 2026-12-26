@@ -40,23 +40,6 @@ const { mockApprove, mockReject, mockRequests } = vi.hoisted(() => {
       resolvedAt: null,
       resolvedBy: null,
     },
-    {
-      id: 'req-approved',
-      domain: 'approved.example.com',
-      reason: 'Already reviewed',
-      requesterEmail: 'teacher@example.com',
-      machineHostname: 'host-approved',
-      groupId: 'group-1',
-      status: 'approved',
-      source: 'manual',
-      originHost: null,
-      clientVersion: null,
-      errorType: null,
-      createdAt: '2026-04-03T10:00:00.000Z',
-      updatedAt: '2026-04-03T10:00:00.000Z',
-      resolvedAt: '2026-04-03T11:00:00.000Z',
-      resolvedBy: 'admin@example.com',
-    },
   ] as const;
 
   return {
@@ -101,27 +84,17 @@ describe('useDomainRequestsViewModel', () => {
   it('exposes render-ready rows and resets filtering through one view-model intent', () => {
     const { result } = renderHook(() => useDomainRequestsViewModel({ canDeleteRequests: false }));
 
-    expect(result.current.filters.statusFilter).toBe('pending');
+    expect(result.current.filters.sortBy).toBe('oldest');
     expect(result.current.table.rows.map((row) => row.domain)).toEqual([
       'old.example.com',
       'new.example.com',
     ]);
 
-    act(() => {
-      result.current.filters.onStatusFilterChange('all');
-    });
-
-    expect(result.current.table.rows.map((row) => row.domain)).toEqual([
-      'old.example.com',
-      'new.example.com',
-      'approved.example.com',
-    ]);
     expect(result.current.table.rows[0]?.groupName).toBe('Grupo 1');
     expect(result.current.table.rows[0]?.formattedCreatedAt).toMatch(/01/);
     expect(result.current.table.canDeleteRequests).toBe(false);
     expect(result.current.table.rows[0]?.blockCauseLabel).toBe('Blocked by rule *.google.com');
     expect(result.current.table.rows[1]?.blockCauseLabel).toBe('Already allowed by google.com');
-    expect(result.current.table.rows[2]?.blockCauseLabel).toBeNull();
 
     act(() => {
       result.current.table.onOpenApprove('req-old-pending');
@@ -158,7 +131,6 @@ describe('useDomainRequestsViewModel', () => {
 
     expect(result.current.filters.searchTerm).toBe('');
     expect(result.current.filters.sourceFilter).toBe('all');
-    expect(result.current.filters.statusFilter).toBe('pending');
     expect(result.current.table.rows.map((row) => row.domain)).toEqual([
       'old.example.com',
       'new.example.com',

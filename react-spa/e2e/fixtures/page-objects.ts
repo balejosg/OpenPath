@@ -244,11 +244,9 @@ export class GroupsPage {
 
 export class DomainRequestsPage {
   readonly page: Page;
-  readonly filterDropdown: Locator;
 
   constructor(page: Page) {
     this.page = page;
-    this.filterDropdown = page.getByRole('combobox');
   }
 
   async goto() {

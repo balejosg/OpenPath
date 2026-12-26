@@ -1,19 +1,19 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MachineRowMenu } from '../MachineRowMenu';
+import { RowMenu } from '../RowMenu';
 
 function renderMenu(onSelect = vi.fn()) {
   render(
     <div>
       <p>outside</p>
-      <MachineRowMenu label="More actions for pc-01" items={[{ label: 'Forget', onSelect }]} />
+      <RowMenu label="More actions for pc-01" items={[{ label: 'Forget', onSelect }]} />
     </div>
   );
   return { onSelect, trigger: screen.getByRole('button', { name: 'More actions for pc-01' }) };
 }
 
-describe('MachineRowMenu', () => {
+describe('RowMenu', () => {
   it('opens, runs the chosen item and closes', () => {
     const { onSelect, trigger } = renderMenu();
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');

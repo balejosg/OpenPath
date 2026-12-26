@@ -135,7 +135,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
       return <Settings />;
     case 'domains':
       return admin ? (
-        <DomainRequests />
+        <DomainRequests onNavigateToRules={onNavigateToRules} />
       ) : (
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}

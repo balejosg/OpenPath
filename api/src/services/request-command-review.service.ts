@@ -9,6 +9,7 @@ import type { ApprovalScope } from '@openpath/shared/schemas';
 import {
   resolveTemporaryApprovalBounds,
   type ApprovalDurationValue,
+  type TemporaryApprovalBounds,
 } from '@openpath/domain-db/temporary-approval';
 import { getConfiguredScheduleTimeZone, getScheduleClock } from '../lib/schedule-clock.js';
 import { canReachRequestClassroom } from './request-query.service.js';
@@ -32,6 +33,44 @@ export interface ApproveRequestOptions {
   duration: ApprovalDurationValue;
 }
 
+export type ResolveApprovalDurationResult =
+  | { ok: true; bounds: TemporaryApprovalBounds | null; temporaryNote: string | undefined }
+  | { ok: false; error: { code: 'BAD_REQUEST'; message: string } };
+
+/** How long an access granted now lasts, with the note that says so. */
+export async function resolveApprovalDuration(
+  request: { machineHostname: string | null },
+  targetGroupId: string,
+  duration: ApprovalDurationValue,
+  now: Date
+): Promise<ResolveApprovalDurationResult> {
+  const timeZone = getConfiguredScheduleTimeZone();
+  const classContext = duration === 'class' ? await resolveRequestClassContext(request, now) : null;
+  const boundsResult = resolveTemporaryApprovalBounds({
+    duration,
+    now,
+    targetGroupId,
+    classContext,
+    timeZone,
+  });
+  if (!boundsResult.ok) {
+    return {
+      ok: false,
+      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+    };
+  }
+  const bounds = boundsResult.bounds;
+  let temporaryNote: string | undefined;
+  if (bounds !== null) {
+    temporaryNote =
+      bounds.boundGroupSource !== null && classContext !== null
+        ? `Temporary until the class in ${classContext.classroomDisplayName} ends`
+        : `Temporary until ${getScheduleClock(bounds.expiresAt, timeZone).timeHHMM}`;
+  }
+
+  return { ok: true, bounds, temporaryNote };
+}
+
 export async function approveRequest(
   id: string,
   groupId: string | undefined,
@@ -50,6 +89,19 @@ export async function approveRequest(
     };
   }
 
+  return applyRequestApproval(request, groupId, user, options);
+}
+
+/**
+ * Grant the access a request asks for. The decision is written only if the
+ * request still has the status it was read with.
+ */
+export async function applyRequestApproval(
+  request: StoredDomainRequest,
+  groupId: string | undefined,
+  user: JWTPayload,
+  options: ApproveRequestOptions
+): Promise<RequestResult<StoredDomainRequest>> {
   const rawTargetGroup = groupId ?? request.groupId;
   const hasRawPermission = auth.canApproveGroup(user, rawTargetGroup);
   const resolvedTarget = await resolveGroupTarget(rawTargetGroup);
@@ -81,31 +133,16 @@ export async function approveRequest(
     };
   }
 
-  const now = new Date();
-  const timeZone = getConfiguredScheduleTimeZone();
-  const classContext =
-    options.duration === 'class' ? await resolveRequestClassContext(request, now) : null;
-  const boundsResult = resolveTemporaryApprovalBounds({
-    duration: options.duration,
-    now,
-    targetGroupId: resolvedTarget.id,
-    classContext,
-    timeZone,
-  });
-  if (!boundsResult.ok) {
-    return {
-      ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
-    };
+  const resolved = await resolveApprovalDuration(
+    request,
+    resolvedTarget.id,
+    options.duration,
+    new Date()
+  );
+  if (!resolved.ok) {
+    return resolved;
   }
-  const bounds = boundsResult.bounds;
-  let temporaryNote: string | undefined;
-  if (bounds !== null) {
-    temporaryNote =
-      bounds.boundGroupSource !== null && classContext !== null
-        ? `Temporary until the class in ${classContext.classroomDisplayName} ends`
-        : `Temporary until ${getScheduleClock(bounds.expiresAt, timeZone).timeHHMM}`;
-  }
+  const { bounds, temporaryNote } = resolved;
 
   const blockCause = await getRequestBlockCause(resolvedTarget.id, request.domain);
 
@@ -143,6 +180,7 @@ export async function approveRequest(
       requestId: request.id,
       resolvedBy: user.name,
       targetGroup: resolvedTarget,
+      expectedStatus: request.status,
       ...(resolutionNote ? { resolutionNote } : {}),
       // Nothing temporary is written when a permanent rule already covers it.
       ...(temporaryNote && !allowedBy ? { temporaryNote } : {}),

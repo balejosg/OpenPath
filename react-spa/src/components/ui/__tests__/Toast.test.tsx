@@ -85,7 +85,7 @@ describe('Toast Component', () => {
         onDismiss={() => undefined}
       />
     );
-    expect(screen.getByText('Deshacer')).toBeInTheDocument();
+    expect(screen.getByText('Undo')).toBeInTheDocument();
   });
 
   it('calls undoAction and dismisses when undo is clicked', () => {
@@ -98,7 +98,7 @@ describe('Toast Component', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('Deshacer'));
+    fireEvent.click(screen.getByText('Undo'));
     expect(undoAction).toHaveBeenCalledTimes(1);
     expect(onDismiss).toHaveBeenCalledWith('undo-id');
   });
@@ -142,7 +142,7 @@ describe('Toast Component', () => {
     expect(screen.queryByText('Success message')).not.toBeInTheDocument();
   });
 
-  it('keeps undo toasts visible past the default duration so the user can click Deshacer', () => {
+  it('keeps undo toasts visible past the default duration so the user can click undo', () => {
     render(<TestComponent />);
 
     fireEvent.click(screen.getByText('Show Undo'));

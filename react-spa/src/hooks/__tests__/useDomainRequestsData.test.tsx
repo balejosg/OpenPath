@@ -46,12 +46,13 @@ describe('useDomainRequestsData', () => {
     ]);
     mockListGroups.mockResolvedValueOnce([{ id: 'group-1', name: 'Grupo 1', path: 'group-1' }]);
 
-    const { result } = renderHookWithQueryClient(() => useDomainRequestsData('all'));
+    const { result } = renderHookWithQueryClient(() => useDomainRequestsData());
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false);
     });
 
+    expect(mockList).toHaveBeenCalledWith({ status: 'pending' });
     expect(result.current.requests).toHaveLength(1);
     expect(result.current.groups).toEqual([{ id: 'group-1', name: 'Grupo 1', path: 'group-1' }]);
     expect(result.current.error).toBeNull();
@@ -62,7 +63,7 @@ describe('useDomainRequestsData', () => {
     mockListGroups.mockResolvedValue([]);
     mockApprove.mockResolvedValue({ success: true });
 
-    const { result } = renderHookWithQueryClient(() => useDomainRequestsData('all'));
+    const { result } = renderHookWithQueryClient(() => useDomainRequestsData());
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false);

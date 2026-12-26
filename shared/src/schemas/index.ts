@@ -19,6 +19,38 @@ export const RequestBlockCause = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disabled_in_whitelist'), matchedRule: z.string() }),
   z.object({ kind: z.literal('not_allowed') }),
 ]);
+/** What the group's rules do with a reviewed domain right now, whatever was decided back then. */
+export const RequestAccess = z.object({
+  state: z.enum(['allowed', 'blocked', 'none']),
+  /** Enabled rules that decide the state, broadest first; empty for `none`. */
+  rules: z.array(z.string()),
+  /** When the access ends; null when it is permanent or there is no access. */
+  expiresAt: z.string().nullable(),
+  /** The access ends with the class it was approved for, at `expiresAt` at the latest. */
+  untilClassEnds: z.boolean(),
+});
+export const RevokeAccessMode = z.enum(['remove_rules', 'block_host']);
+/** Everything needed to put back exactly what revoking an access changed. */
+export const RequestAccessUndo = z.object({
+  removedRules: z
+    .array(
+      z.object({
+        value: z.string().min(1).max(500),
+        comment: z.string().nullable(),
+        expiresAt: z.iso.datetime().nullable(),
+        boundClassroomId: z.string().max(50).nullable(),
+        boundGroupSource: z.enum(['manual', 'schedule', 'default']).nullable(),
+        restoreDisabled: z.boolean(),
+      })
+    )
+    .max(50),
+  blockedHost: z.string().max(500).nullable(),
+});
+/** Requests whose history can be cleared in one call; clients send longer lists in parts. */
+export const MAX_CLEAR_HISTORY_IDS = 500;
+export const ClearRequestHistoryDTO = z.object({
+  ids: z.array(z.string().min(1).max(50)).min(1).max(MAX_CLEAR_HISTORY_IDS),
+});
 export const MachineStatus = z.enum(['online', 'offline', 'unknown']);
 export const HealthStatus = z.enum([
   'HEALTHY',
@@ -48,6 +80,7 @@ export const DomainRequest = z.object({
   errorType: z.string().nullable().optional(),
   blockCause: RequestBlockCause.optional(),
   classDurationAvailable: z.boolean().optional(),
+  access: RequestAccess.optional(),
 
   status: RequestStatus,
   createdAt: z.string(),
@@ -334,6 +367,9 @@ export type GroupVisibility = z.infer<typeof GroupVisibility>;
 export type ApprovalScope = z.infer<typeof ApprovalScope>;
 export type ApprovalDuration = z.infer<typeof ApprovalDuration>;
 export type RequestBlockCause = z.infer<typeof RequestBlockCause>;
+export type RequestAccess = z.infer<typeof RequestAccess>;
+export type RevokeAccessMode = z.infer<typeof RevokeAccessMode>;
+export type RequestAccessUndo = z.infer<typeof RequestAccessUndo>;
 export type MachineStatus = z.infer<typeof MachineStatus>;
 export type HealthStatus = z.infer<typeof HealthStatus>;
 

@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 
-export interface MachineRowMenuItem {
+export interface RowMenuItem {
   label: string;
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
 }
 
-interface MachineRowMenuProps {
+interface RowMenuProps {
   label: string;
-  items: MachineRowMenuItem[];
+  items: RowMenuItem[];
+  /** Extra classes for the trigger, e.g. a larger touch target. */
+  triggerClassName?: string;
 }
 
-export function MachineRowMenu({ label, items }: MachineRowMenuProps) {
+export function RowMenu({ label, items, triggerClassName = '' }: RowMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -45,7 +47,7 @@ export function MachineRowMenu({ label, items }: MachineRowMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+        className={`p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 ${triggerClassName}`}
       >
         <MoreHorizontal size={16} />
       </button>
@@ -64,7 +66,7 @@ export function MachineRowMenu({ label, items }: MachineRowMenuProps) {
                 setOpen(false);
                 item.onSelect();
               }}
-              className={`block w-full px-3 py-2 text-left text-sm disabled:opacity-50 ${item.danger ? 'text-red-700 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'}`}
+              className={`block min-h-11 w-full px-3 py-2 text-left sm:min-h-0 text-sm disabled:opacity-50 ${item.danger ? 'text-red-700 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'}`}
             >
               {item.label}
             </button>

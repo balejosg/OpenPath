@@ -5,6 +5,7 @@ import * as requestServiceModule from '../src/services/request.service.js';
 import requestServiceDefault, { RequestService } from '../src/services/request.service.js';
 import * as requestCommand from '../src/services/request-command.service.js';
 import * as requestQuery from '../src/services/request-query.service.js';
+import * as requestHistory from '../src/services/request-history.service.js';
 import {
   canApproveResolvedTarget,
   parseOptionalStoredRequest,
@@ -27,7 +28,7 @@ function makeUser(overrides: Partial<JWTPayload> = {}): JWTPayload {
 }
 
 void describe('request.service facade', () => {
-  void it('re-exports the exact 12 named exports, RequestService, and default export', () => {
+  void it('re-exports the exact 17 named exports, RequestService, and default export', () => {
     const expectedMap: Record<string, unknown> = {
       createRequest: requestCommand.createRequest,
       getRequestStatus: requestQuery.getRequestStatus,
@@ -41,10 +42,15 @@ void describe('request.service facade', () => {
       listBlockedDomains: requestQuery.listBlockedDomains,
       checkDomainBlocked: requestQuery.checkDomainBlocked,
       getApprovalGroupsForUser: requestQuery.getApprovalGroupsForUser,
+      allowRequest: requestHistory.allowRequest,
+      setRequestDuration: requestHistory.setRequestDuration,
+      revokeRequest: requestHistory.revokeRequest,
+      restoreRequest: requestHistory.restoreRequest,
+      clearRequestHistory: requestHistory.clearRequestHistory,
     };
 
     const expectedKeys = Object.keys(expectedMap).sort();
-    assert.equal(expectedKeys.length, 12);
+    assert.equal(expectedKeys.length, 17);
     assert.equal(requestServiceDefault, RequestService);
     assert.deepEqual(Object.keys(RequestService).sort(), expectedKeys);
 

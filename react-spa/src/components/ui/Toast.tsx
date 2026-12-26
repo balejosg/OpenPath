@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, CheckCircle, AlertCircle, Info } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useT } from '../../i18n/product-i18n';
 
 export interface ToastData {
   id: string;
@@ -21,6 +22,7 @@ interface ToastItemProps {
 }
 
 const ToastItem: React.FC<ToastItemProps> = ({ toast, onDismiss }) => {
+  const t = useT();
   const [progress, setProgress] = useState(100);
   const duration = toast.duration ?? DEFAULT_TOAST_DURATION_MS;
 
@@ -74,9 +76,9 @@ const ToastItem: React.FC<ToastItemProps> = ({ toast, onDismiss }) => {
               toast.undoAction?.();
               onDismiss(toast.id);
             }}
-            className="text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors"
+            className="min-h-11 text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors sm:min-h-0"
           >
-            Deshacer
+            {t('common.undo')}
           </button>
         )}
       </div>
@@ -105,7 +107,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
   if (toasts.length === 0) return null;
 
   return createPortal(
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm">
+    <div className="fixed bottom-4 left-4 right-4 z-[60] flex flex-col gap-2 max-w-sm sm:left-auto">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}
@@ -130,7 +132,7 @@ export function useToast() {
 
   const success = useCallback(
     (message: string, undoAction?: () => void) => {
-      // An undo notification must stay long enough to read the message AND click "Deshacer",
+      // An undo notification must stay long enough to read the message AND click undo,
       // so it gets a longer window than a passive success confirmation.
       return addToast({
         message,

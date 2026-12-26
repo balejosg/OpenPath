@@ -1,3 +1,4 @@
+import { ruleReachesHost } from '@openpath/domain-db/request-access';
 import { normalizeRequestHost, type RequestBlockCause } from '@openpath/shared';
 
 import { getRulesByGroup } from './groups-storage-rules-query.js';
@@ -14,17 +15,6 @@ export interface RequestBlockCauseInput {
   domain: string;
 }
 
-function matchesRule(host: string, pattern: string): boolean {
-  const normalizedPattern = pattern.toLowerCase();
-
-  if (normalizedPattern.startsWith('*.')) {
-    const baseDomain = normalizedPattern.slice(2);
-    return host === baseDomain || host.endsWith(`.${baseDomain}`);
-  }
-
-  return host === normalizedPattern || host.endsWith(`.${normalizedPattern}`);
-}
-
 function ruleBase(rule: string): string {
   return rule.startsWith('*.') ? rule.slice(2) : rule;
 }
@@ -37,7 +27,7 @@ function ruleBase(rule: string): string {
 function findBlockedRules(host: string, rules: Rule[]): string[] {
   const matched = new Set<string>();
   for (const rule of rules) {
-    if (matchesRule(host, rule.value)) {
+    if (ruleReachesHost(host, rule.value)) {
       matched.add(rule.value.toLowerCase());
     }
   }
@@ -51,7 +41,7 @@ function findBlockedRules(host: string, rules: Rule[]): string[] {
 
 function findAllowedRule(host: string, rules: Rule[]): string | null {
   for (const rule of rules) {
-    if (matchesRule(host, rule.value)) {
+    if (ruleReachesHost(host, rule.value)) {
       return rule.value.toLowerCase();
     }
   }

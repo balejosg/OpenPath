@@ -20,6 +20,23 @@ void describe('Request API tests - request authorization guards', async () => {
     });
   });
 
+  await describe('Reviewed request actions', async () => {
+    const calls = {
+      'requests.allow': { id: 'some-id' },
+      'requests.setDuration': { id: 'some-id', duration: '1h' },
+      'requests.revoke': { id: 'some-id', mode: 'remove_rules' },
+      'requests.restore': { id: 'some-id', undo: { removedRules: [], blockedHost: null } },
+      'requests.clearHistory': { ids: ['some-id'] },
+    };
+
+    for (const [procedure, input] of Object.entries(calls)) {
+      await test(`should require authentication for ${procedure}`, async () => {
+        const response = await trpcMutate(procedure, input);
+        assert.strictEqual(response.status, 401);
+      });
+    }
+  });
+
   await describe('Admin Endpoints with Invalid Token', async () => {
     await test('should reject admin list with wrong token', async () => {
       const response = await trpcQuery(

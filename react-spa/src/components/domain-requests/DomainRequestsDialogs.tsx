@@ -1,30 +1,8 @@
-import {
-  getBroaderBlockRuleBase,
-  getLocalAccessRule,
-  getRootDomain,
-} from '@openpath/shared/domain';
-import type { ApprovalDuration } from '@openpath/shared/schemas';
 import type { DomainRequestsDialogsModel } from '../../hooks/useDomainRequestsViewModel';
 import { useT } from '../../i18n/product-i18n';
-import { getLocalApprovalWarning, getRequestDisplayName } from '../../lib/local-access-request';
+import { getRequestDisplayName } from '../../lib/local-access-request';
 import { ConfirmDialog, DangerConfirmDialog } from '../ui/ConfirmDialog';
-
-const DURATION_OPTIONS: readonly {
-  value: ApprovalDuration;
-  labelKey:
-    | 'domainRequests.dialogs.duration.permanent'
-    | 'domainRequests.dialogs.duration.class'
-    | 'domainRequests.dialogs.duration.oneHour'
-    | 'domainRequests.dialogs.duration.twoHours'
-    | 'domainRequests.dialogs.duration.endOfDay';
-}[] = [
-  // Shortest first; the dialog opens on a temporary option, permanent is opt-in.
-  { value: 'class', labelKey: 'domainRequests.dialogs.duration.class' },
-  { value: '1h', labelKey: 'domainRequests.dialogs.duration.oneHour' },
-  { value: '2h', labelKey: 'domainRequests.dialogs.duration.twoHours' },
-  { value: 'end_of_day', labelKey: 'domainRequests.dialogs.duration.endOfDay' },
-  { value: 'permanent', labelKey: 'domainRequests.dialogs.duration.permanent' },
-];
+import { ApproveRequestDialog } from './ApproveRequestDialog';
 
 interface DomainRequestsDialogsProps {
   model: DomainRequestsDialogsModel;
@@ -33,19 +11,6 @@ interface DomainRequestsDialogsProps {
 export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
   const t = useT();
   const approveRequest = model.approveModal.request;
-  const blockCause = approveRequest?.blockCause;
-  const blockedRule = blockCause?.kind === 'blocked_by_rule' ? blockCause.matchedRule : null;
-  const broaderBlockBase =
-    blockedRule && approveRequest
-      ? getBroaderBlockRuleBase(blockedRule, approveRequest.domain)
-      : null;
-  const alreadyAllowedRule = blockCause?.kind === 'already_allowed' ? blockCause.matchedRule : null;
-  const disabledWhitelistRule =
-    blockCause?.kind === 'disabled_in_whitelist' ? blockCause.matchedRule : null;
-  const approvalRoot = approveRequest ? getRootDomain(approveRequest.domain) : '';
-  const isLocalAccess = approveRequest ? getLocalAccessRule(approveRequest.domain) !== null : false;
-  const localWarning = approveRequest ? getLocalApprovalWarning(approveRequest.domain, t) : null;
-  const disableApprove = blockedRule !== null && !model.approveUnblock;
 
   return (
     <>
@@ -111,142 +76,26 @@ export function DomainRequestsDialogs({ model }: DomainRequestsDialogsProps) {
       ) : null}
 
       {model.approveModal.open && approveRequest && (
-        <ConfirmDialog
-          isOpen
+        <ApproveRequestDialog
+          request={approveRequest}
           title={t('domainRequests.dialogs.approveRequestTitle')}
-          confirmLabel={t('common.confirm')}
-          cancelLabel={t('common.cancel')}
+          intro={t('domainRequests.dialogs.approveAccess', {
+            domain: getRequestDisplayName(approveRequest.domain, t),
+            machine: approveRequest.machineHostname,
+          })}
+          groupLine={t('domainRequests.dialogs.originalGroup', {
+            group: approveRequest.groupName,
+          })}
+          scope={model.approveScope}
+          unblock={model.approveUnblock}
+          duration={model.approveDuration}
           isLoading={model.actionsLoading}
-          disableConfirm={disableApprove}
+          onScopeChange={model.onApproveScopeChange}
+          onUnblockChange={model.onApproveUnblockChange}
+          onDurationChange={model.onApproveDurationChange}
           onClose={model.onApproveClose}
           onConfirm={model.onApproveConfirm}
-        >
-          <p className="text-sm text-slate-600">
-            {t('domainRequests.dialogs.approveAccess', {
-              domain: getRequestDisplayName(approveRequest.domain, t),
-              machine: approveRequest.machineHostname,
-            })}
-          </p>
-          {localWarning ? (
-            <p className="text-sm font-medium text-amber-700">{localWarning}</p>
-          ) : null}
-          <p className="text-sm text-slate-600">
-            {t('domainRequests.dialogs.originalGroup', {
-              group: approveRequest.groupName,
-            })}
-          </p>
-
-          {isLocalAccess ? null : (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-slate-700">
-                {t('domainRequests.dialogs.approvalScope')}
-              </legend>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="radio"
-                  name="approval-scope"
-                  checked={model.approveScope === 'host'}
-                  onChange={() => model.onApproveScopeChange('host')}
-                />
-                <span>
-                  {t('domainRequests.dialogs.scopeHost', { host: approveRequest.domain })}
-                </span>
-              </label>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="radio"
-                  name="approval-scope"
-                  checked={model.approveScope === 'family'}
-                  onChange={() => model.onApproveScopeChange('family')}
-                />
-                <span>{t('domainRequests.dialogs.scopeFamily', { root: approvalRoot })}</span>
-              </label>
-            </fieldset>
-          )}
-
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-700">
-              {t('domainRequests.dialogs.approvalDuration')}
-            </legend>
-            {DURATION_OPTIONS.map((option) => {
-              if (option.value === 'class' && approveRequest.classDurationAvailable !== true) {
-                return null;
-              }
-              const disabled = option.value !== 'permanent' && model.approveUnblock;
-              return (
-                <label
-                  key={option.value}
-                  className="flex items-center gap-2 text-sm text-slate-700"
-                >
-                  <input
-                    type="radio"
-                    name="approval-duration"
-                    value={option.value}
-                    checked={model.approveDuration === option.value}
-                    disabled={disabled}
-                    onChange={() => model.onApproveDurationChange(option.value)}
-                  />
-                  <span>{t(option.labelKey)}</span>
-                </label>
-              );
-            })}
-            {model.approveUnblock ? (
-              <p className="text-xs text-slate-500">
-                {t('domainRequests.dialogs.unblockPermanentHint')}
-              </p>
-            ) : null}
-          </fieldset>
-
-          {blockedRule ? (
-            <div className="space-y-2">
-              <p className="text-sm text-red-700">
-                {t('domainRequests.dialogs.blockedByRuleWarning', { rule: blockedRule })}
-              </p>
-              {broaderBlockBase ? (
-                <p className="text-sm font-medium text-red-700">
-                  {t('domainRequests.dialogs.broaderBlockWarning', {
-                    rule: blockedRule,
-                    base: broaderBlockBase,
-                    host: approveRequest.domain,
-                  })}
-                </p>
-              ) : null}
-              <label className="flex items-center gap-2 text-sm text-red-700">
-                <input
-                  type="checkbox"
-                  checked={model.approveUnblock}
-                  onChange={(event) => model.onApproveUnblockChange(event.target.checked)}
-                />
-                <span>
-                  {broaderBlockBase
-                    ? t('domainRequests.dialogs.blockedByRuleUnblockBroader', {
-                        rule: blockedRule,
-                        base: broaderBlockBase,
-                      })
-                    : t('domainRequests.dialogs.blockedByRuleUnblock', {
-                        rule: blockedRule,
-                      })}
-                </span>
-              </label>
-            </div>
-          ) : null}
-
-          {alreadyAllowedRule ? (
-            <p className="text-sm text-amber-700">
-              {t('domainRequests.dialogs.alreadyAllowedWarning', {
-                rule: alreadyAllowedRule,
-              })}
-            </p>
-          ) : null}
-
-          {disabledWhitelistRule ? (
-            <p className="text-sm text-amber-700">
-              {t('domainRequests.dialogs.disabledInWhitelistWarning', {
-                rule: disabledWhitelistRule,
-              })}
-            </p>
-          ) : null}
-        </ConfirmDialog>
+        />
       )}
 
       {model.rejectModal.open && model.rejectModal.request && (

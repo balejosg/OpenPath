@@ -26,6 +26,13 @@ import {
 } from '../src/services/classroom-exclusive-access.service.js';
 import { getClassroom, listClassrooms } from '../src/services/classroom-query.service.js';
 import { approveRequest, rejectRequest } from '../src/services/request-command-review.service.js';
+import {
+  allowRequest,
+  clearRequestHistory,
+  restoreRequest,
+  revokeRequest,
+  setRequestDuration,
+} from '../src/services/request-history.service.js';
 import { getRequest, listRequests } from '../src/services/request-query.service.js';
 import { getMySchedules } from '../src/services/schedule-query.service.js';
 import { classroomsRouter } from '../src/trpc/routers/classrooms.js';
@@ -308,6 +315,54 @@ void describe('classroom exclusive access', { concurrency: 1 }, () => {
       assert.equal(result.ok ? null : result.error.code, 'FORBIDDEN');
     }
     assert.equal((await rejectRequest(fromExclusive, undefined, ownerWithGroup)).ok, true);
+  });
+
+  void test('reviewed requests from an exclusive classroom cannot be managed by others', async () => {
+    const fromExclusive = `xa-r4-${RUN}`;
+    const fromShared = `xa-r5-${RUN}`;
+    await db.insert(requests).values([
+      {
+        id: fromExclusive,
+        domain: 'a.test',
+        groupId: GROUP,
+        status: 'approved',
+        machineHostname: PC.toUpperCase(),
+      },
+      {
+        id: fromShared,
+        domain: 'b.test',
+        groupId: GROUP,
+        status: 'approved',
+        machineHostname: SHARED_PC,
+      },
+    ]);
+    await assign(OWNER);
+
+    const options = { scope: 'host', unblock: false, duration: 'permanent' } as const;
+    for (const result of [
+      await allowRequest(fromExclusive, other, options),
+      await setRequestDuration(fromExclusive, other, 'permanent'),
+      await revokeRequest(fromExclusive, other, 'remove_rules'),
+      await restoreRequest(fromExclusive, other, { removedRules: [], blockedHost: null }),
+      // One request out of reach refuses the whole call.
+      await clearRequestHistory([fromShared, fromExclusive], other),
+    ]) {
+      assert.equal(result.ok ? null : result.error.code, 'FORBIDDEN');
+    }
+    const left = await db.select().from(requests).where(eq(requests.groupId, GROUP));
+    assert.equal(left.length, 2);
+
+    const ownerWithGroup = token(OWNER, 'teacher', [GROUP]);
+    assert.equal((await allowRequest(fromExclusive, ownerWithGroup, options)).ok, true);
+    assert.equal((await setRequestDuration(fromExclusive, admin, '1h')).ok, true);
+    assert.deepEqual(await clearRequestHistory([fromExclusive], ownerWithGroup), {
+      ok: true,
+      data: { deleted: 1 },
+    });
+    assert.deepEqual(await clearRequestHistory([fromShared], other), {
+      ok: true,
+      data: { deleted: 1 },
+    });
   });
 
   void test('a pending request only suppresses requests with the same audience', async () => {

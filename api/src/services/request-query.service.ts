@@ -1,4 +1,5 @@
 import { filterRequestsByExclusiveAccess } from '@openpath/domain-db/classroom-exclusive-access';
+import { getRequestAccesses } from '@openpath/domain-db/request-access';
 import { db } from '../db/index.js';
 import * as storage from '../lib/storage.js';
 import * as groupsStorage from '../lib/groups-storage.js';
@@ -50,25 +51,38 @@ async function attachBlockCauses(requests: DomainRequest[]): Promise<DomainReque
   });
 }
 
+async function attachAccess(
+  requests: DomainRequest[],
+  now: Date = new Date()
+): Promise<DomainRequest[]> {
+  const reviewed = requests.filter((request) => request.status !== 'pending');
+  if (reviewed.length === 0) {
+    return requests;
+  }
+
+  const accesses = await getRequestAccesses(db, reviewed, now);
+
+  return requests.map((request) => {
+    const access = accesses.get(request.id);
+    return access ? { ...request, access } : request;
+  });
+}
+
 async function attachClassDurationAvailability(
   requests: DomainRequest[],
   now: Date = new Date()
 ): Promise<DomainRequest[]> {
-  const pending = requests.filter((request) => request.status === 'pending');
-  if (pending.length === 0) {
+  if (requests.length === 0) {
     return requests;
   }
 
   const contexts = await resolveRequestClassContextsByHostname(
-    pending.map((request) => request.machineHostname),
+    requests.map((request) => request.machineHostname),
     now
   );
   const timeZone = getConfiguredScheduleTimeZone();
 
   return requests.map((request) => {
-    if (request.status !== 'pending') {
-      return request;
-    }
     const hostname = request.machineHostname?.trim().toLowerCase();
     const classContext = hostname ? contexts.get(hostname) : undefined;
     const available =
@@ -118,7 +132,7 @@ export async function listRequests(
     requests = requests.filter((request) => ownedGroupIds.has(request.groupId));
   }
 
-  const withCauses = await attachBlockCauses(requests);
+  const withCauses = await attachAccess(await attachBlockCauses(requests));
   return await attachClassDurationAvailability(withCauses);
 }
 
@@ -142,7 +156,7 @@ export async function getRequest(
     };
   }
 
-  const [requestWithCause] = await attachBlockCauses([request]);
+  const [requestWithCause] = await attachAccess(await attachBlockCauses([request]));
   return { ok: true, data: requestWithCause ?? request };
 }
 

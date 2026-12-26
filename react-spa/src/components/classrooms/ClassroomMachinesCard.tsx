@@ -7,7 +7,7 @@ import { GroupSelect } from '../groups/GroupSelect';
 import { configPostureEntries } from '../../lib/config-posture';
 import { Modal } from '../ui/Modal';
 import RemoveMachineDialog from './RemoveMachineDialog';
-import { MachineRowMenu, type MachineRowMenuItem } from './MachineRowMenu';
+import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { FilterChips } from '../ui/FilterChips';
 import EnrollmentPinPanel from './EnrollmentPinPanel';
 import { formatMachineName } from '../../lib/machine-name';
@@ -483,7 +483,7 @@ export default function ClassroomMachinesCard({
                   setRemoveForceForget(forceForget);
                   setRemoveMachineId(machine.id);
                 };
-                const menuItems: MachineRowMenuItem[] = [];
+                const menuItems: RowMenuItem[] = [];
                 if (decommission?.state === 'pending') {
                   menuItems.push({
                     label: t('classrooms.machines.removal.cancelRequest'),
@@ -644,7 +644,7 @@ export default function ClassroomMachinesCard({
                       )}
 
                       {admin && (
-                        <MachineRowMenu
+                        <RowMenu
                           label={t('classrooms.machines.rowMenu', { hostname: displayName })}
                           items={menuItems}
                         />

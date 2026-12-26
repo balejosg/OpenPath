@@ -18,6 +18,13 @@ import {
   listGroupsForUser,
   listRequests,
 } from './request-query.service.js';
+import {
+  allowRequest,
+  clearRequestHistory,
+  restoreRequest,
+  revokeRequest,
+  setRequestDuration,
+} from './request-history.service.js';
 export type { RequestResult, RequestServiceError } from './request-service-shared.js';
 export {
   approveRequest,
@@ -25,6 +32,13 @@ export {
   deleteRequest,
   rejectRequest,
 } from './request-command.service.js';
+export {
+  allowRequest,
+  clearRequestHistory,
+  restoreRequest,
+  revokeRequest,
+  setRequestDuration,
+} from './request-history.service.js';
 export {
   checkDomainBlocked,
   getApprovalGroupsForUser,
@@ -41,6 +55,11 @@ export const RequestService = {
   getRequestStatus,
   approveRequest,
   rejectRequest,
+  allowRequest,
+  setRequestDuration,
+  revokeRequest,
+  restoreRequest,
+  clearRequestHistory,
   listRequests,
   getRequest,
   deleteRequest,

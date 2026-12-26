@@ -47,6 +47,8 @@ export interface ApproveWhitelistRequestInput {
   /** Blocking rules deleted in the same transaction; each must still exist. */
   removeBlockedRules?: readonly string[];
   resolutionNote?: string;
+  /** Status the request must still have when the decision is written; `pending` by default. */
+  expectedStatus?: StoredDomainRequest['status'];
   skipRuleCreation?: boolean;
   temporaryNote?: string;
 }
@@ -126,7 +128,7 @@ function normalizeRuleComment(comment: string | null | undefined): string | null
   return comment ?? null;
 }
 
-async function withWhitelistEvents<TResult>(
+export async function withWhitelistEvents<TResult>(
   deps: TransactionDeps,
   operation: (tx: DbExecutor, events: DomainEventCollector) => Promise<TResult>
 ): Promise<TResult> {
@@ -245,6 +247,7 @@ export async function approveWhitelistRequest(
         : `${actionLabel} ${input.targetGroup.name}`);
     const resolutionNote = input.temporaryNote ? `${baseNote}; ${input.temporaryNote}` : baseNote;
 
+    const expectedStatus = input.expectedStatus ?? 'pending';
     const updated = await deps.updateRequestStatus(
       input.requestId,
       'approved',
@@ -252,12 +255,12 @@ export async function approveWhitelistRequest(
       resolutionNote,
       {
         executor: tx,
-        expectedStatus: 'pending',
+        expectedStatus,
       }
     );
 
     if (!updated) {
-      throw new Error('Request is no longer pending');
+      throw new Error(`Request is no longer ${expectedStatus}`);
     }
 
     if (approval.changed || removeBlockedRules.length > 0) {

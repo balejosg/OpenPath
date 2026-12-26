@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import type { DomainRequest, RequestStatus } from '@openpath/api';
 import { getLocalAccessRule } from '@openpath/shared/domain';
 import type { RequestBlockCause } from '@openpath/shared/schemas';
@@ -14,9 +14,6 @@ import {
 import { useOpenPathI18n } from '../i18n/product-i18n';
 import { getCurrentUser, isAdmin } from '../lib/auth';
 import { formatMachineName } from '../lib/machine-name';
-
-/** Teachers land on the requests they can act on; 'all' stays one click away. */
-const DEFAULT_STATUS_FILTER: RequestStatus | 'all' = 'pending';
 
 interface UseDomainRequestsViewModelOptions {
   canDeleteRequests: boolean;
@@ -56,18 +53,15 @@ export function useDomainRequestsViewModel({
 }: UseDomainRequestsViewModelOptions) {
   const { locale, t } = useOpenPathI18n();
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>(DEFAULT_STATUS_FILTER);
   const admin = isAdmin();
   const currentUserId = getCurrentUser()?.id ?? null;
 
-  const data = useDomainRequestsData(statusFilter, admin);
+  const data = useDomainRequestsData();
   const state = useDomainRequestsState({
     requests: data.requests,
     groups: data.groups,
-    statusFilter,
     admin,
     currentUserId,
-    pendingRequests: data.pendingRequests,
   });
 
   const groupsById = useMemo(
@@ -153,7 +147,6 @@ export function useDomainRequestsViewModel({
   };
 
   const clearFilters = () => {
-    setStatusFilter(DEFAULT_STATUS_FILTER);
     state.setSourceFilter('all');
     state.setGroupFilter('');
     clearSearch();
@@ -208,11 +201,9 @@ export function useDomainRequestsViewModel({
         : 'no-requests'
       : null;
 
-  const groupOptions = data.groups
-    .filter((group) => !admin || state.scopeFilter !== 'my' || state.ownGroupIds.has(group.path))
-    .map((group) => ({ value: group.path, label: group.name }));
-
   return {
+    groups: data.groups,
+    currentUserId,
     loading,
     error: data.error,
     pendingCount: state.pendingCount,
@@ -220,17 +211,15 @@ export function useDomainRequestsViewModel({
     filters: {
       searchInputRef,
       searchTerm: state.searchTerm,
-      statusFilter,
       sortBy: state.sortBy,
       sourceFilter: state.sourceFilter,
       pageSize: state.pageSize,
       scopeFilter: state.scopeFilter,
       groupFilter: state.groupFilter,
-      groupOptions,
+      groupOptions: state.groupOptions,
       myPendingCount: state.myPendingCount,
       allPendingCount: state.allPendingCount,
       onSearchChange: state.setSearchTerm,
-      onStatusFilterChange: setStatusFilter,
       onSortChange: state.setSortBy,
       onSourceFilterChange: state.setSourceFilter,
       onPageSizeChange: state.setPageSize,

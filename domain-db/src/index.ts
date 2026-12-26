@@ -8,3 +8,4 @@ export * from './classroom-vm-internet.js';
 export * from './classroom-exclusive-access.js';
 export * from './temporary-approval.js';
 export * from './removed-machine-tokens.js';
+export * from './request-access.js';

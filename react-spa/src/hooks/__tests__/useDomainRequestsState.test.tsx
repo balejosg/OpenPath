@@ -48,7 +48,6 @@ describe('useDomainRequestsState', () => {
           { id: 'group-1', name: 'Grupo 1', path: 'group-1' },
           { id: 'group-2', name: 'Grupo 2', path: 'group-2' },
         ],
-        statusFilter: 'all',
       })
     );
 
@@ -66,17 +65,18 @@ describe('useDomainRequestsState', () => {
     expect(result.current.getGroupName('group-2')).toBe('Grupo 2');
   });
 
-  it('does not count the default pending view as an active filter', () => {
-    const { result, rerender } = renderHook(
-      ({ statusFilter }: { statusFilter: 'pending' | 'all' | 'approved' }) =>
-        useDomainRequestsState({ requests: [], groups: [], statusFilter }),
-      { initialProps: { statusFilter: 'pending' as 'pending' | 'all' | 'approved' } }
+  it('lists the oldest request first and starts with no active filter', () => {
+    const { result } = renderHook(() =>
+      useDomainRequestsState({ requests: [requests[1], requests[0]], groups: [] })
     );
 
     expect(result.current.hasActiveFilters).toBe(false);
-    rerender({ statusFilter: 'all' });
-    expect(result.current.hasActiveFilters).toBe(false);
-    rerender({ statusFilter: 'approved' });
-    expect(result.current.hasActiveFilters).toBe(true);
+    expect(result.current.sortedRequests.map((request) => request.id)).toEqual(['req-1', 'req-2']);
+
+    act(() => {
+      result.current.setSortBy('newest');
+    });
+
+    expect(result.current.sortedRequests.map((request) => request.id)).toEqual(['req-2', 'req-1']);
   });
 });
