@@ -10,6 +10,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { auditScreen } from './fixtures/responsive-checks';
 import {
+  EVERYDAY_USERS,
   LONG_CLASSROOM_NAME,
   MACHINE_HOSTNAMES,
   mockResponsiveData,
@@ -508,6 +509,22 @@ test.describe('Controls on a touch device', () => {
 
     expect(await fontSizes(page)).toEqual(['16px', '16px', '16px', '20px', '14px']);
     expect(await boxHeight(button)).toBeGreaterThanOrEqual(44);
+  });
+});
+
+test.describe('Users with a mouse', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('keeps addresses of everyday length on one line @responsive', async ({ page }) => {
+    await mockResponsiveData(page, { 'users.list': () => EVERYDAY_USERS });
+    await signIn(page);
+    await visit(page, '/users');
+
+    for (const { email } of EVERYDAY_USERS) {
+      expect(await boxHeight(page.getByText(email)), `lines of ${email}, px`).toBeLessThanOrEqual(
+        24
+      );
+    }
   });
 });
 

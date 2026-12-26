@@ -187,6 +187,22 @@ const users = Array.from({ length: 12 }, (_, index) => ({
     .map((role) => ({ role, groupIds: [] })),
 }));
 
+/** Users whose names and addresses are of everyday length, the longest of them included. */
+export const EVERYDAY_USERS = [
+  'Ana Ruiz',
+  'Carlos Martin',
+  'Lucia Fernandez',
+  'Maria del Carmen Rodriguez',
+].map((name, index) => ({
+  id: `rr-user-${String(index + 1)}`,
+  name,
+  email: `${name.toLowerCase().split(' ').slice(-2).join('.')}@school.example.org`,
+  isActive: index % 4 !== 3,
+  roles: (['admin', 'teacher', 'student'] as const)
+    .slice(0, (index % 3) + 1)
+    .map((role) => ({ role, groupIds: [] })),
+}));
+
 const domainRequest = (
   index: number,
   status: 'pending' | 'approved' | 'rejected',
@@ -311,10 +327,10 @@ const reads: Record<string, (input: Input) => unknown> = {
   'requests.listGroups': () => groups.map((g) => ({ id: g.id, name: g.name, path: g.name })),
 };
 
-async function fulfillTrpc(route: Route): Promise<void> {
+async function fulfillTrpc(route: Route, mocks: typeof reads): Promise<void> {
   const url = new URL(route.request().url());
   const procedures = (url.pathname.split('/trpc/')[1] ?? '').split(',');
-  if (route.request().method() !== 'GET' || !procedures.some((name) => name in reads)) {
+  if (route.request().method() !== 'GET' || !procedures.some((name) => name in mocks)) {
     await route.fallback();
     return;
   }
@@ -324,11 +340,11 @@ async function fulfillTrpc(route: Route): Promise<void> {
   const inputFor = (index: number): Input =>
     (batched ? parsed[String(index)] : (parsed as Input)) ?? {};
   const mocked = (name: string, index: number) => {
-    const read = reads[name];
+    const read = mocks[name];
     return read ? { result: { data: read(inputFor(index)) } } : undefined;
   };
 
-  if (procedures.every((name) => name in reads)) {
+  if (procedures.every((name) => name in mocks)) {
     const body = procedures.map(mocked);
     await route.fulfill({ json: batched ? body : body[0] });
     return;
@@ -344,6 +360,7 @@ async function fulfillTrpc(route: Route): Promise<void> {
   });
 }
 
-export async function mockResponsiveData(page: Page): Promise<void> {
-  await page.route(/\/trpc\//, fulfillTrpc);
+export async function mockResponsiveData(page: Page, overrides: typeof reads = {}): Promise<void> {
+  const mocks = { ...reads, ...overrides };
+  await page.route(/\/trpc\//, (route) => fulfillTrpc(route, mocks));
 }

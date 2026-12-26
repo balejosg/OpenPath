@@ -139,7 +139,10 @@ export function UsersTable({
                   >
                     <div className="flex items-center gap-2">
                       <Mail size={14} className="shrink-0 text-slate-400" />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{user.email}</span>
+                      {/* From xl an address only breaks when it is longer than the column allows. */}
+                      <span className="min-w-0 [overflow-wrap:anywhere] xl:w-max xl:max-w-72 2xl:max-w-96">
+                        {user.email}
+                      </span>
                     </div>
                   </td>
                   <td
