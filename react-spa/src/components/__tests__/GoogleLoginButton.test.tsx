@@ -186,6 +186,20 @@ describe('GoogleLoginButton', () => {
       expect(mockInitGoogleAuth).toHaveBeenCalledTimes(1);
     });
 
+    it('draws the full button while it has no room, then the one that fits', () => {
+      available = 0;
+      render(<GoogleLoginButton onSuccess={vi.fn()} />);
+      expect(drawnWidths()).toEqual(['300']);
+
+      available = 232;
+      act(() => {
+        resize();
+      });
+
+      expect(drawnWidths()).toEqual(['300', '232']);
+      expect(mockInitGoogleAuth).toHaveBeenCalledTimes(1);
+    });
+
     it('stops watching the container when it unmounts', () => {
       available = 300;
       const { unmount } = render(<GoogleLoginButton onSuccess={vi.fn()} />);

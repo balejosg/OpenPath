@@ -66,6 +66,9 @@ export function RulesManagerToolbar({
     ruleIntent === 'block'
       ? t('rules.manager.addPlaceholderBlock')
       : t('rules.manager.addPlaceholderAllow');
+  // The placeholder says less, to fit a phone.
+  const addLabel =
+    ruleIntent === 'block' ? t('rules.manager.addLabelBlock') : t('rules.manager.addLabelAllow');
 
   return (
     <>
@@ -116,6 +119,8 @@ export function RulesManagerToolbar({
               <input
                 type="text"
                 placeholder={addPlaceholder}
+                aria-label={addLabel}
+                title={addLabel}
                 value={newValue}
                 onChange={(event) => onInputChange(event.target.value)}
                 onKeyDown={onAddKeyDown}

@@ -1,6 +1,6 @@
 /**
  * Measures every main screen at phone, tablet and desktop widths, as an
- * administrator and as a teacher.
+ * administrator (also in Spanish) and as a teacher.
  *
  * Failures are soft and name the width, the screen and the element, so one run
  * lists everything that is wrong. RESPONSIVE_SCREENSHOTS=<dir> also saves one
@@ -29,7 +29,7 @@ import {
   teacherReads,
 } from './fixtures/responsive-data';
 import { startWalk } from './fixtures/responsive-walk';
-import { ADMIN_CREDENTIALS } from './fixtures/test-utils';
+import { ADMIN_CREDENTIALS, logout } from './fixtures/test-utils';
 
 const SCREENS = [
   { width: 360, height: 740, touch: true },
@@ -220,6 +220,10 @@ async function openRules(page: Page): Promise<void> {
 
 const ADMIN_WALKS: { screen: (typeof SCREENS)[number]; language: Language }[] = [
   ...SCREENS.map((screen) => ({ screen, language: 'en' as const })),
+  ...SCREENS.filter(({ width }) => width === 360 || width === 1024).map((screen) => ({
+    screen,
+    language: 'es' as const,
+  })),
 ];
 
 for (const { screen, language } of ADMIN_WALKS) {
@@ -1025,6 +1029,15 @@ test.describe('The empty classroom screen on a wide touch screen', () => {
   });
 });
 
+test.describe('Signing out in a spec', () => {
+  test('fails where there is no way to sign out @responsive', async ({ page }) => {
+    await page.goto('./');
+    await loaded(page.getByRole('button', { name: 'Sign in', exact: true }));
+
+    await expect(logout(page)).rejects.toThrow(/sign out/);
+  });
+});
+
 /** Font size of fields added to the page as they would be written in a component. */
 const fontSizes = (page: Page): Promise<string[]> =>
   page.evaluate(() =>
@@ -1231,6 +1244,76 @@ for (const language of ['en', 'es']) {
   });
 }
 
+/** The wording of the fields whose placeholder says less, to fit a phone. */
+const FIELD_NAMES = {
+  en: {
+    requests: 'Search by domain or computer...',
+    groups: 'Search by name, description or owner…',
+    addAllow: 'Add domain or URL to allow...',
+    addBlock: 'Add subdomain or path to block...',
+  },
+  es: {
+    requests: 'Buscar por dominio o equipo...',
+    groups: 'Buscar por nombre, descripción o propietario…',
+    addAllow: 'Añadir dominio o URL a permitir...',
+    addBlock: 'Añadir subdominio o ruta a bloquear...',
+  },
+};
+
+for (const language of ['en', 'es'] as const) {
+  test.describe(`Field names in ${language}`, () => {
+    test('are the whole wording @responsive', async ({ page }) => {
+      await mockResponsiveData(page);
+      await signIn(page);
+      await page.evaluate((locale) => localStorage.setItem('openpath.locale', locale), language);
+      const names = FIELD_NAMES[language];
+
+      await visit(page, '/domain-requests');
+      await expect(page.locator('input[name="domain-requests-search"]')).toHaveAccessibleName(
+        names.requests
+      );
+      await expect(page.locator('input[name="domain-requests-search"]')).toHaveAttribute(
+        'title',
+        names.requests
+      );
+
+      await visit(page, '/policies');
+      await expect(page.locator('input[type="search"]')).toHaveAttribute('title', names.groups);
+
+      await press(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
+      const addSection = page.locator('section[aria-labelledby]').first();
+      const intents = addSection.getByRole('group').getByRole('button');
+      for (const [intent, name] of [names.addAllow, names.addBlock].entries()) {
+        await intents.nth(intent).click();
+        await expect(addSection.locator('input')).toHaveAccessibleName(name);
+        await expect(addSection.locator('input')).toHaveAttribute('title', name);
+      }
+    });
+  });
+}
+
+for (const { width, height, touch } of SCREENS.filter(
+  (screen) => screen.width === 768 || screen.width === 1280
+)) {
+  test.describe(`Requests columns at ${String(width)}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+
+    test('show the computer and the date where they fit @responsive', async ({ page }) => {
+      await mockResponsiveData(page);
+      await signIn(page);
+      await visit(page, '/domain-requests');
+      const table = page.getByTestId('domain-requests-desktop').locator('table');
+      await loaded(table.getByText(PENDING_DOMAIN));
+
+      for (const column of [/^Computer$/, /^Date$/]) {
+        const header = table.locator('th').filter({ hasText: column });
+        await expect(header).toBeAttached();
+        await expect(header).toBeVisible({ visible: width === 1280 });
+      }
+    });
+  });
+}
+
 test.describe('Long names on a phone', () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -1254,19 +1337,17 @@ test.describe('Long names on a phone', () => {
   });
 });
 
-for (const { width, height, touch } of SCREENS.filter((screen) => screen.width === 768)) {
-  test.describe(`Groups header at ${String(width)}`, () => {
-    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+test.describe('Groups header on a tablet', () => {
+  test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true });
 
-    test('keeps each button on one line @responsive', async ({ page }) => {
-      await mockResponsiveData(page);
-      await signIn(page);
-      await visit(page, '/policies');
+  test('keeps each button on one line @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await visit(page, '/policies');
 
-      for (const name of [/New group/, /My groups/, /All groups/]) {
-        const button = page.getByRole('button', { name }).first();
-        expect(await boxHeight(button), `${name.source}, height`).toBeLessThanOrEqual(48);
-      }
-    });
+    for (const name of [/New group/, /My groups/, /All groups/]) {
+      const button = page.getByRole('button', { name }).first();
+      expect(await boxHeight(button), `${name.source}, height`).toBeLessThanOrEqual(48);
+    }
   });
-}
+});

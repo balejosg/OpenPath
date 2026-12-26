@@ -4,7 +4,7 @@
  * Provides test data factories, helpers, and common setup functions.
  */
 
-import { Page, BrowserContext } from '@playwright/test';
+import { Page, BrowserContext, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
 // ============================================================================
@@ -181,22 +181,22 @@ export async function loginAsTeacher(page: Page): Promise<void> {
  * Note: SPA uses state-based navigation, looks for logout button in sidebar
  */
 export async function logout(page: Page): Promise<void> {
-  // Try sidebar logout button first
+  // The sidebar's button, or else the user menu.
   const logoutButton = page.getByRole('button', { name: LOGOUT_BUTTON_NAME });
-  if (await logoutButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-    await logoutButton.click();
-    // Wait for login form to appear
-    await page.waitForSelector('input[type="email"]', { timeout: 5000 });
-    return;
-  }
-
-  // Fallback to user menu
   const userMenu = page.locator('[data-testid="user-menu"]');
-  if (await userMenu.isVisible()) {
+  await expect(
+    logoutButton.or(userMenu).filter({ visible: true }).first(),
+    'no way to sign out on this screen'
+  ).toBeVisible();
+
+  if (await logoutButton.isVisible()) {
+    await logoutButton.click();
+  } else {
     await userMenu.click();
     await page.getByRole('menuitem', { name: /Cerrar sesión|Logout/i }).click();
-    await page.waitForSelector('input[type="email"]', { timeout: 5000 });
   }
+  // Wait for login form to appear
+  await page.waitForSelector('input[type="email"]', { timeout: 5000 });
 }
 
 /**

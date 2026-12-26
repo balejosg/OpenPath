@@ -92,6 +92,8 @@ export function DomainRequestsFilters({
             name="domain-requests-search"
             autoComplete="off"
             placeholder={t('domainRequests.filters.searchPlaceholder')}
+            aria-label={t('domainRequests.filters.searchLabel')}
+            title={t('domainRequests.filters.searchLabel')}
             value={searchTerm}
             onChange={(event) => onSearchChange(event.target.value)}
             onFocus={(event) => {

@@ -37,6 +37,7 @@ export function GroupsFilterBar({
           onChange={(event) => onSearchChange(event.target.value)}
           placeholder={t('groups.filters.searchPlaceholder')}
           aria-label={t('groups.filters.searchLabel')}
+          title={t('groups.filters.searchTitle')}
           className="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
         />
       </div>
