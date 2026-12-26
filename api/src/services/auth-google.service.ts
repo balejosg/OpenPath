@@ -67,7 +67,6 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult<Login
     }
 
     logger.info('auth.loginWithGoogle: looking up user', {
-      email: payload.email,
       googleId: payload.sub.slice(0, 8) + '...',
     });
     let user = await userStorage.getUserByGoogleId(payload.sub);
@@ -91,7 +90,6 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult<Login
         user = await userStorage.getUserById(existingUser.id);
       } else {
         logger.warn('auth.loginWithGoogle: rejected unknown Google account', {
-          email: payload.email,
           elapsed: Date.now() - startTime,
         });
         return {

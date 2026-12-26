@@ -55,7 +55,7 @@ export async function ensureDefaultAdminFromEnv(
       groupIds: [],
     });
 
-    deps.loggerInstance.info(`Default admin user created: ${admin.email}`);
+    deps.loggerInstance.info('Default admin user created');
   } catch (error) {
     deps.loggerInstance.error('Failed to create default admin user', {
       error: getErrorMessage(error),

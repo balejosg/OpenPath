@@ -42,7 +42,6 @@ interface LogEntry {
     stack: string | undefined;
   };
   userId?: string;
-  userEmail?: string;
   [key: string]: unknown;
 }
 
@@ -77,6 +76,7 @@ export function logError(
   req: RequestWithId,
   category: ErrorCategory
 ): LogEntry {
+  const isServerFailure = (err.statusCode ?? err.status ?? 500) >= 500;
   const logEntry: LogEntry = {
     timestamp: new Date().toISOString(),
     requestId: req.id ?? 'unknown',
@@ -90,18 +90,15 @@ export function logError(
       name: err.name,
       code: err.code,
       stack:
-        process.env.NODE_ENV === 'development' && err.stack !== undefined
-          ? redactSensitiveUrlText(err.stack)
-          : undefined,
+        isServerFailure && err.stack !== undefined ? redactSensitiveUrlText(err.stack) : undefined,
     },
   };
 
   if (req.user) {
     logEntry.userId = req.user.id;
-    logEntry.userEmail = req.user.email;
   }
 
-  logger.error('Request error', logEntry);
+  logger[isServerFailure ? 'error' : 'warn']('Request error', logEntry);
   return logEntry;
 }
 

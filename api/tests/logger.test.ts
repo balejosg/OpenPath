@@ -1,12 +1,18 @@
-import { describe, test } from 'node:test';
+import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { stripVTControlCharacters } from 'node:util';
+
+import { TRPCError } from '@trpc/server';
+import { OAuth2Client } from 'google-auth-library';
 
 import { createApp } from '../src/app.js';
 import { loadConfig, setConfigForTests } from '../src/config.js';
 import { ErrorCategory, logError } from '../src/lib/error-tracking.js';
 import { redactSensitiveUrlText } from '../src/lib/logger.js';
+import GoogleAuthService from '../src/services/auth-google.service.js';
+import { logTrpcError } from '../src/trpc/trpc.js';
 
 const MACHINE_TOKEN = 'machine-token-that-must-stay-out-of-logs';
 
@@ -22,13 +28,13 @@ async function captureLogLines(run: () => unknown): Promise<string> {
 
   try {
     await run();
-    return output;
+    return stripVTControlCharacters(output);
   } finally {
     process.stdout.write = originalWrite;
   }
 }
 
-await describe('secrets in logged URLs', async () => {
+void describe('secrets in logged URLs', async () => {
   await test('redacts the machine token of a whitelist path, however it is written', () => {
     assert.equal(
       redactSensitiveUrlText(`/w/${MACHINE_TOKEN}/whitelist.txt?v=1`),
@@ -112,6 +118,99 @@ await describe('secrets in logged URLs', async () => {
       server.close();
       if (previousCookieName === undefined) delete process.env.OPENPATH_ACCESS_TOKEN_COOKIE_NAME;
       else process.env.OPENPATH_ACCESS_TOKEN_COOKIE_NAME = previousCookieName;
+    }
+  });
+});
+
+function logged(error: Error): Promise<string> {
+  return captureLogLines(() => {
+    logTrpcError({ path: 'groups.list', ctx: undefined, error });
+  });
+}
+
+void describe('log levels', async () => {
+  await test('an expected tRPC error is a warning without a stack', async () => {
+    const output = await logged(new TRPCError({ code: 'NOT_FOUND', message: 'No such group' }));
+
+    assert.match(output, /warn: +tRPC request failed/);
+    assert.match(output, /"path":"groups\.list"/);
+    assert.match(output, /"error":"No such group"/);
+    assert.match(output, /"code":"NOT_FOUND"/);
+    assert.doesNotMatch(output, /"stack"|error: +tRPC/);
+  });
+
+  await test('an unexpected tRPC error is an error with the stack of its cause', async () => {
+    const cause = new Error(`Cannot serve /w/${MACHINE_TOKEN}/whitelist.txt`);
+    cause.name = 'StorageError';
+    const output = await logged(
+      new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: cause.message, cause })
+    );
+
+    assert.match(output, /error: +tRPC request failed/);
+    assert.match(output, /"code":"INTERNAL_SERVER_ERROR"/);
+    assert.match(
+      output,
+      /"stack":"StorageError: Cannot serve \/w\/\[REDACTED\]\/whitelist\.txt\\n +at /
+    );
+    assert.doesNotMatch(output, new RegExp(MACHINE_TOKEN));
+  });
+
+  await test('a plain Error counts as a server failure', async () => {
+    const output = await logged(new Error('boom'));
+
+    assert.match(output, /error: +tRPC request failed/);
+    assert.match(output, /"stack":"Error: boom/);
+  });
+
+  for (const { fields, level } of [
+    { fields: { status: 404 }, level: 'warn' },
+    { fields: { statusCode: 413 }, level: 'warn' },
+    { fields: {}, level: 'error' },
+  ]) {
+    await test(`request error ${JSON.stringify(fields)} is logged as ${level}`, async () => {
+      const output = await captureLogLines(() =>
+        logError(
+          Object.assign(new Error('request failed'), fields),
+          {
+            method: 'POST',
+            path: '/upload',
+            headers: {},
+            user: { id: 'user-7', email: 'person@school.example' },
+          } as never,
+          ErrorCategory.INTERNAL
+        )
+      );
+
+      assert.match(output, new RegExp(`${level}: .*Request error`));
+      assert.match(output, /"userId":"user-7"/);
+      assert.equal(output.includes('"stack"'), level === 'error');
+      assert.doesNotMatch(output, /person@school\.example/);
+    });
+  }
+
+  await test('a rejected Google sign-in logs no email address', async () => {
+    setConfigForTests(
+      loadConfig({
+        ...process.env,
+        NODE_ENV: 'test',
+        JWT_SECRET: 'logger-test-secret',
+        GOOGLE_CLIENT_ID: 'client-id',
+      })
+    );
+    const verify = mock.method(OAuth2Client.prototype, 'verifyIdToken', () =>
+      Promise.resolve({
+        getPayload: () => ({ sub: 'unknown-google-subject', email: 'stranger@school.example' }),
+      })
+    );
+
+    try {
+      const output = await captureLogLines(() => GoogleAuthService.loginWithGoogle('id-token'));
+
+      assert.match(output, /looking up user/);
+      assert.match(output, /rejected unknown Google account/);
+      assert.doesNotMatch(output, /stranger@school\.example/);
+    } finally {
+      verify.mock.restore();
     }
   });
 });

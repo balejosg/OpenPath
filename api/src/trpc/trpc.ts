@@ -1,7 +1,8 @@
-import { initTRPC, TRPCError } from '@trpc/server';
+import { getTRPCErrorFromUnknown, initTRPC, TRPCError } from '@trpc/server';
+import { getHTTPStatusCodeFromError } from '@trpc/server/http';
 import type { Context } from './context.js';
 import * as auth from '../lib/auth.js';
-import { logger } from '../lib/logger.js';
+import { logger, redactSensitiveUrlText } from '../lib/logger.js';
 import {
   getBearerTokenValue,
   resolveMachineTokenAccess,
@@ -122,9 +123,22 @@ export function logTrpcError(params: {
   ctx: Context | undefined;
   error: Error;
 }): void {
-  logger.error('tRPC request failed', {
+  const error = getTRPCErrorFromUnknown(params.error);
+  const entry = {
     requestId: getRequestId(params.ctx),
     path: params.path,
-    error: params.error.message,
+    code: error.code,
+    error: redactSensitiveUrlText(error.message),
+  };
+
+  if (getHTTPStatusCodeFromError(error) < 500) {
+    logger.warn('tRPC request failed', entry);
+    return;
+  }
+
+  const stack = error.cause?.stack ?? error.stack;
+  logger.error('tRPC request failed', {
+    ...entry,
+    stack: stack === undefined ? undefined : redactSensitiveUrlText(stack),
   });
 }

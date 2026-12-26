@@ -87,4 +87,20 @@ await describe('default admin bootstrap service', async () => {
       'assign:user-1',
     ]);
   });
+
+  await test('keeps the admin email out of the log', async () => {
+    const { deps } = createDeps();
+    const messages: string[] = [];
+    deps.loggerInstance.info = (...args: unknown[]): void => {
+      messages.push(JSON.stringify(args));
+    };
+
+    await ensureDefaultAdminFromEnv(
+      { ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'Password123!' },
+      deps
+    );
+
+    assert.match(messages.join(), /Default admin user created/);
+    assert.doesNotMatch(messages.join(), /admin@test\.local/);
+  });
 });
