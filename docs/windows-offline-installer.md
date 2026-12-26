@@ -2,7 +2,7 @@
 
 > Status: maintained
 > Applies to: OpenPath API and Windows agent
-> Last verified: 2026-08-28
+> Last verified: 2026-12-26
 > Source of truth: `api/src/routes/windows-offline-installer.ts`,
 > `api/src/services/windows-offline-installer-download-refs.service.ts`,
 > `api/src/services/windows-offline-installer-artifact.service.ts`, and
@@ -29,6 +29,33 @@ OpenPath owns the template, payload format, artifact cache, PIN lifecycle,
 authorization, and download route. A wrapper may provide the surrounding
 classroom UI, but it must call the public SPA/tRPC surface and must not import
 API internals or add OpenPath concepts for a particular SaaS product.
+
+## Firefox
+
+The installer does not carry Firefox. A computer that already has Firefox
+Release downloads nothing. A computer without it downloads the current Release
+from `download.mozilla.org`, in the Windows display language when Mozilla
+publishes it and otherwise in `en-US`. The file runs only if Windows accepts its
+Authenticode signature and the signer is `Mozilla Corporation`; no version or
+hash is pinned. The step runs after the previous installation is cleaned up, so
+an older OpenPath does not filter the download, and before the first change on a
+new computer.
+
+The step is controlled by `options.installFirefoxIfMissing` in the trailer and
+by `-InstallFirefoxIfMissing` on `Install-OpenPath.ps1`; the PowerShell
+enrollment command passes the switch, and a manual run leaves it off.
+
+| Situation                               | Result                                                                                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Firefox Release present                 | Nothing is downloaded.                                                                                                             |
+| Missing, and Mozilla is reachable       | Firefox is installed for all users, and stays if OpenPath later rolls back.                                                        |
+| Missing, and it cannot be installed     | The install stops: phase `firefox-install`, code `firefox_download_failed`, `firefox_signature_invalid` or `firefox_setup_failed`. |
+| ESR, Beta, Developer or Nightly present | It is not replaced; the install stops with code `firefox_unsupported_edition`.                                                     |
+
+An install that defers enrollment stops too: app control validates its rules
+against an existing Firefox, so without one the install would fail later, roll
+back, and report the wrong cause. A computer without Firefox and without a
+connection needs Firefox installed by hand first.
 
 ## Public API contract
 

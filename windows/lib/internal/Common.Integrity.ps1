@@ -60,6 +60,7 @@ function Get-OpenPathCriticalFiles {
         "$script:OpenPathRoot\lib\internal\NativeHost.Actions.MessageDispatch.ps1",
         "$script:OpenPathRoot\lib\internal\RuntimeDependency.Worker.ps1",
         "$script:OpenPathRoot\lib\internal\Watchdog.Runtime.ps1",
+        "$script:OpenPathRoot\lib\internal\Browser.FirefoxDiscovery.ps1",
         "$script:OpenPathRoot\lib\internal\CaptivePortal.RecoveryRunner.ps1",
         # Reversion leaves: dot-sourced by DNS.psm1/Firewall.psm1 under SYSTEM and by the
         # installer and uninstaller; they decide how adapter DNS and the firewall are restored.

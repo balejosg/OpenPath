@@ -41,6 +41,8 @@ param(
     # Phase 8e E1: explicit administrator decision to disable Smart App Control.
     # Without it, SAC is never changed (unattended) and the install warns.
     [switch]$DisableSmartAppControl,
+    # Installs Firefox Release from Mozilla when this computer has none.
+    [switch]$InstallFirefoxIfMissing,
     [string]$HealthApiSecret = "",
     [switch]$EnforceManagedBrowserBoundary,
     [string[]]$ApprovedStudentBrowsers = @('Firefox'),
@@ -103,6 +105,7 @@ $OpenPathRoot = Resolve-OpenPathWindowsRoot
 . (Join-Path $installerHelperRoot 'Installer.Offline.ps1')
 . (Join-Path $installerHelperRoot 'Installer.SmartAppControl.ps1')
 . (Join-Path $installerHelperRoot 'Installer.SystemSupport.ps1')
+. (Join-Path $installerHelperRoot 'Installer.Firefox.ps1')
 
 $offlineMode = [bool]$OfflineConfigPath
 $offlineConfigMode = 'EmbeddedToken'
@@ -199,6 +202,9 @@ if ($offlineMode) {
         $EnrollmentToken = ''
     }
 
+    if (-not $PSBoundParameters.ContainsKey('InstallFirefoxIfMissing')) {
+        $InstallFirefoxIfMissing = [bool]$offlineConfig.InstallFirefoxIfMissing
+    }
     if (@($offlineConfig.ApprovedStudentBrowsers).Count -gt 0) {
         $ApprovedStudentBrowsers = @($offlineConfig.ApprovedStudentBrowsers)
     }
@@ -436,6 +442,7 @@ $installerParameters = @{
     MachineName = $MachineName
     FirefoxExtensionId = $FirefoxExtensionId
     FirefoxExtensionInstallUrl = $FirefoxExtensionInstallUrl
+    InstallFirefoxIfMissing = [bool]$InstallFirefoxIfMissing
     Unattended = [bool]$Unattended
     HealthApiSecret = $HealthApiSecret
     EnforceManagedBrowserBoundary = $enforceManagedBrowserBoundary
@@ -608,6 +615,28 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'smart-app-control' -Action {
     Write-InstallerVerbose "  Smart App Control decision: previous=$($outcome.PreviousState) action=$($outcome.Action) result=$($outcome.Result) rebootRequired=$($outcome.RebootRequired) at=$($outcome.DecidedAtUtc)"
 }
 Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
+
+# After the cleanup, so a previous OpenPath no longer filters the download, and
+# before the first change, so on a new computer a failure leaves nothing to undo.
+if ($InstallFirefoxIfMissing) {
+    $phaseResult = Invoke-OpenPathPlannedPhase -Name 'firefox-install' -Action {
+        Start-OpenPathInstallTimedStep -Name 'firefox-install'
+        $firefoxInstall = Install-OpenPathFirefoxIfMissing
+        if ($firefoxInstall.Status -ne 'failed') {
+            Complete-OpenPathInstallTimedStep -Name 'firefox-install'
+            Write-InstallerVerbose "  Firefox $($firefoxInstall.Status): $($firefoxInstall.Path)"
+            return
+        }
+
+        # Without Firefox the install cannot finish, not even one that enrolls
+        # later: app control validates its rules against an existing Firefox.
+        # Stopping here names the cause and leaves nothing to roll back.
+        Complete-OpenPathInstallTimedStep -Name 'firefox-install' -Status 'failed' -ErrorMessage $firefoxInstall.ReasonCode
+        $script:OpenPathInstallerFailureCode = [string]$firefoxInstall.ReasonCode
+        throw $firefoxInstall.Message
+    }
+    Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
+}
 
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'directories' -Action {
     if ($PSCmdlet.ShouldProcess('OpenPath install root', 'Create install directories')) {

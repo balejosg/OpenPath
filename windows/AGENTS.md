@@ -71,6 +71,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AppControl.Grace.ps1`: per-process grace ledger, per-student status files, and PID-verified forced close.
 - `internal/AppControl.MdmChannel.ps1`: local MDM WMI bridge (AppLocker Exe/Script/Appx instances) and the one-use SYSTEM executor helper.
 - `internal/AppControl.Posture.ps1`: AppControl posture: intent, observation, verdict, and profile match; leaf helper, never writes.
+- `internal/Browser.FirefoxDiscovery.ps1`: which installed `firefox.exe` counts as Firefox Release; shared by the Firefox policy module and the installer.
 - `internal/CapabilityStorage.ps1`
 - `internal/CaptivePortal.AcrylicPolicyTransaction.ps1`
 - `internal/CaptivePortal.DiagnosticsDiscovery.ps1`

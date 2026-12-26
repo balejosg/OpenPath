@@ -1023,6 +1023,8 @@ Describe "Offline installer" {
                 }
 
                 if ($safeCode -eq 'install_unsupported_app_control') { return $messages['failure_msg_unsupported'] }
+                if ($safeCode -eq 'firefox_unsupported_edition') { return $messages['failure_msg_firefox_edition'] }
+                if ($safePhase -eq 'firefox-install') { return $messages['failure_msg_firefox'] }
                 if ($safePhase -eq 'app-control') { return $messages['failure_msg_app_control'] }
                 if ($safePhase -eq 'enrollment' -or $safePhase.StartsWith('enrollment-')) { return $messages['failure_msg_enrollment'] }
                 if ($safePhase -eq 'preflight') { return $messages['failure_msg_preflight'] }
@@ -1035,6 +1037,8 @@ Describe "Offline installer" {
 
         It "maps each known code and phase to its distinct English message" {
             $script:resolveFn | Should -Match 'StrCmp \$InstallerFailureCode "install_unsupported_app_control" failure_msg_unsupported'
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailureCode "firefox_unsupported_edition" failure_msg_firefox_edition'
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "firefox-install" failure_msg_firefox'
             $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "app-control" failure_msg_app_control'
             $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "enrollment" failure_msg_enrollment'
             $script:resolveFn | Should -Match 'StrCmp \$R4 "enrollment-" failure_msg_enrollment'
@@ -1086,6 +1090,15 @@ Describe "Offline installer" {
             $script:nsiContent | Should -Match 'installer_child_failed:\s*\r?\n\s*Call ResolveInstallerFailureMessage\s*\r?\n\s*MessageBox MB_ICONSTOP\|MB_OK "\$InstallerFailureMessage" /SD IDOK\s*\r?\n\s*SetErrorLevel \$1'
             $script:nsiContent | Should -Match 'Delete "\$TEMP\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code"'
             $script:nsiContent | Should -Match 'CopyFiles /SILENT "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code" "\$TEMP"'
+        }
+
+        It "tells a Firefox that could not be installed from one that is not supported" {
+            $download = Resolve-NsisFailureMessageFromSource -CodeContent 'firefox_download_failed' -PhaseContent 'firefox-install'
+            $edition = Resolve-NsisFailureMessageFromSource -CodeContent 'firefox_unsupported_edition' -PhaseContent 'firefox-install'
+
+            $download | Should -Match 'internet connection'
+            $edition | Should -Match 'ESR'
+            foreach ($message in @($download, $edition)) { $message | Should -Match 'OpenPath was not installed' }
         }
 
         It "updates appcontrol_edition_not_enforced warning without asking for Windows updates" {

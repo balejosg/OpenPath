@@ -110,6 +110,7 @@ function New-OpenPathInstallPlan {
         # SAC is off; it only changes SAC on an explicit administrator
         # decision (-DisableSmartAppControl or an interactive yes).
         New-OpenPathInstallPhase -Name 'smart-app-control' -Inputs @{ DisableSmartAppControl = $Parameters.DisableSmartAppControl } -RecoveryHint 'Review the Smart App Control posture (Windows Security) before installing the unsigned native host.'
+        New-OpenPathInstallPhase -Name 'firefox-install' -Inputs @{ InstallFirefoxIfMissing = $Parameters.InstallFirefoxIfMissing } -RecoveryHint 'Check that this computer can reach download.mozilla.org, or install Firefox yourself, then rerun the installer.'
         New-OpenPathInstallPhase -Name 'directories' -Step 1 -TotalSteps 7 -Status 'Creating directory structure' -RecoveryHint 'Check permissions for C:\OpenPath.'
         New-OpenPathInstallPhase -Name 'runtime' -Step 2 -TotalSteps 7 -Status 'Copying modules and scripts' -RecoveryHint 'Verify installer package contents and retry from a local directory.'
         New-OpenPathInstallPhase -Name 'offline-payload-verification' -Inputs @{ OfflineConfigPath = $Parameters.OfflineConfigPath } -RecoveryHint 'Verify the offline payload manifest and staged payloads, then rerun from a complete package.'

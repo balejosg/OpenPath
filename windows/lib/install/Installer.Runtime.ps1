@@ -250,6 +250,7 @@ function Get-OpenPathInstallerPrivacyNotice {
         "- Health reports: hostname, DNS and service state, agent version and reason codes (POST $serverDisplay/trpc/healthReports.submit).",
         '- Student requests: when a student asks for access from the blocked page, the requested domain and the student reason are submitted to the server.',
         '- Third-party component: when the installation package does not bundle Acrylic DNS Proxy, the installer downloads it from its SourceForge open-source release.',
+        '- Third-party component: when this computer has no Firefox, the installer can download it from Mozilla (download.mozilla.org). Install Firefox first to avoid it.',
         '- These transfers cannot be disabled: they are how classroom enforcement works.'
     )
 }

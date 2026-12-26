@@ -345,6 +345,7 @@ windows/lib/install/Installer.Dns.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/install/Installer.Enrollment.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/install/Installer.Runtime.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/install/Installer.SmartAppControl.ps1|windows/tests/Windows.Installer.SmartAppControl.Tests.ps1
+windows/lib/install/Installer.Firefox.ps1|windows/tests/Windows.Installer.Firefox.Tests.ps1
 windows/lib/install/Installer.SystemSupport.ps1|windows/tests/Windows.Installer.SystemSupport.Tests.ps1
 windows/lib/install/Installer.Staging.ps1|windows/tests/Windows.Tests.ps1
 windows/lib/internal/Common.Config.ps1|windows/tests/Windows.Tests.ps1
@@ -400,6 +401,7 @@ api/src/services/classroom-favorites.service.ts|api/tests/classrooms-favorites.t
 api/src/routes/machines/app-requests.ts|api/tests/machines-app-requests-routes.test.ts,api/tests/machine-policy.service.test.ts
 shared/src/app-control-catalog.generated.ts|shared/tests/app-control.test.ts
 windows/lib/internal/AppControl.Catalog.Generated.ps1|windows/tests/Windows.AppControl.Catalog.Tests.ps1
+windows/lib/internal/Browser.FirefoxDiscovery.ps1|windows/tests/Windows.Browser.FirefoxPolicy.Tests.ps1,windows/tests/Windows.Installer.Firefox.Tests.ps1
 windows/lib/internal/AppControl.Catalog.ps1|windows/tests/Windows.AppControl.Catalog.Tests.ps1
 windows/lib/internal/AppControl.Channel.ps1|windows/tests/Windows.AppControl.Channel.Tests.ps1,windows/tests/Windows.EndpointPosture.Tests.ps1
 windows/lib/internal/AppControl.ClassroomState.ps1|windows/tests/Windows.AppControl.Posture.Tests.ps1,windows/tests/Windows.AppControl.ClassroomState.Tests.ps1

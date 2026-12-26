@@ -195,7 +195,6 @@ test('resolveAgentServicePrebuilt validates the openpathd pair and fails closed'
 function buildPayloadManifest(root) {
   const payloads = {
     acrylic: 'payloads/acrylic/Acrylic-Portable.zip',
-    firefox: 'payloads/firefox-esr/Firefox-Setup-esr.exe',
   };
   const pins = {};
   for (const [name, manifestPath] of Object.entries(payloads)) {

@@ -653,6 +653,8 @@ Function ResolveInstallerFailureMessage
 
     failure_select_message:
     StrCmp $InstallerFailureCode "install_unsupported_app_control" failure_msg_unsupported
+    StrCmp $InstallerFailureCode "firefox_unsupported_edition" failure_msg_firefox_edition
+    StrCmp $InstallerFailurePhase "firefox-install" failure_msg_firefox
     StrCmp $InstallerFailurePhase "app-control" failure_msg_app_control
     StrCmp $InstallerFailurePhase "enrollment" failure_msg_enrollment
     StrCpy $R4 $InstallerFailurePhase 11
@@ -663,6 +665,12 @@ Function ResolveInstallerFailureMessage
     Return
     failure_msg_unsupported:
     StrCpy $InstallerFailureMessage "This Windows edition cannot enforce application blocking. OpenPath was not installed and no changes were made."
+    Return
+    failure_msg_firefox_edition:
+    StrCpy $InstallerFailureMessage "This computer has a Firefox edition that OpenPath does not support (ESR, Beta, Developer or Nightly). Replace it with the standard Firefox and run this installer again. OpenPath was not installed."
+    Return
+    failure_msg_firefox:
+    StrCpy $InstallerFailureMessage "OpenPath needs Firefox, and it could not be installed from Mozilla. Check the internet connection, or install Firefox yourself, and run this installer again. OpenPath was not installed."
     Return
     failure_msg_app_control:
     StrCpy $InstallerFailureMessage "Application blocking setup failed. The installation was rolled back; this computer is NOT protected. Check C:\OpenPath\data\logs\openpath.log for details."
@@ -720,8 +728,6 @@ Section "ExtractAndVerify" SEC01
     File /r "${REPO_ROOT}\runtime\*.*"
     SetOutPath "$INSTDIR\payloads\acrylic"
     File /oname=Acrylic-Portable.zip "${PAYLOADS_DIR}\acrylic\Acrylic-Portable.zip"
-    SetOutPath "$INSTDIR\payloads\firefox-esr"
-    File /oname=Firefox-Setup-esr.exe "${PAYLOADS_DIR}\firefox-esr\Firefox-Setup-esr.exe"
     SetOutPath "$INSTDIR\firefox-release"
     File /nonfatal /a /r "${EXTENSION_BUILD_DIR}\firefox-release\*.*"
     SetOutPath "$INSTDIR"

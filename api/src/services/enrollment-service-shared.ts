@@ -174,6 +174,7 @@ try {
         '-EnrollmentToken', $EnrollmentToken,
         '-Unattended',
         '-SkipPreflight',
+        '-InstallFirefoxIfMissing',
         '-TimingOutputPath', $InstallTimingPath
     )
     if ($CaptivePortalDomains.Count -gt 0) {

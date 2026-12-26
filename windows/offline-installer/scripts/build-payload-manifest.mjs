@@ -11,10 +11,7 @@ const REQUIRED_EXTENSION_ARTIFACTS = [
   'firefox-release/openpath-firefox-extension.xpi',
   'firefox-release/metadata.json',
 ];
-const REQUIRED_PAYLOAD_FILES = [
-  'payloads/acrylic/Acrylic-Portable.zip',
-  'payloads/firefox-esr/Firefox-Setup-esr.exe',
-];
+const REQUIRED_PAYLOAD_FILES = ['payloads/acrylic/Acrylic-Portable.zip'];
 const TRAY_SOURCE_RELATIVE_PATH = ['windows', 'tray', 'OpenPathTray.cs'];
 const NATIVE_HOST_SIGNED_DIRECTORY = ['windows', 'native-host', 'signed'];
 const NATIVE_HOST_SIGNED_EXECUTABLE = 'OpenPath-NativeHost.exe';

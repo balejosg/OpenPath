@@ -26,6 +26,7 @@ void test('enrollment-service-shared exposes role checks and windows script gene
   assert.match(script, /-FirefoxExtensionInstallUrl/);
   assert.match(script, /-FirefoxExtensionId/);
   assert.match(script, /-SkipPreflight/);
+  assert.match(script, /-InstallFirefoxIfMissing/);
   assert.match(script, /metadata\.json/);
   assert.doesNotMatch(script, /\$ProgressPreference = 'SilentlyContinue'/);
   assert.match(script, /\$WarningPreference = 'SilentlyContinue'/);

@@ -51,6 +51,7 @@ Describe "Installer" {
                 'existing-install-cleanup',
                 'preflight',
                 'smart-app-control',
+                'firefox-install',
                 'directories',
                 'runtime',
                 'offline-payload-verification',
@@ -186,6 +187,7 @@ Describe "Installer" {
             $content = Get-Content $scriptPath -Raw
             $phaseNames = @(
                 'system-support',
+                'firefox-install',
                 'configuration',
                 'acrylic',
                 'scheduled-tasks',
@@ -3433,6 +3435,7 @@ Describe "Uninstaller" {
             $text | Should -Match 'https://api\.example\.test/trpc/healthReports\.submit'
             $text | Should -Match '/w/\[redacted\]/whitelist\.txt'
             $text | Should -Match 'Acrylic DNS Proxy'
+            $text | Should -Match 'download\.mozilla\.org'
             $text.Contains('secret-token-123') | Should -BeFalse
             $text | Should -Match 'cannot be disabled'
         }

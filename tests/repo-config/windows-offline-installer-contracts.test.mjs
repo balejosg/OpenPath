@@ -187,7 +187,6 @@ test('offline installer build helpers enforce trailer format, payload inventory,
   const manifestBuilder = readText('windows/offline-installer/scripts/build-payload-manifest.mjs');
   for (const requiredPayload of [
     'payloads/acrylic/Acrylic-Portable.zip',
-    'payloads/firefox-esr/Firefox-Setup-esr.exe',
     'openpath-firefox-extension.xpi',
     'metadata.json',
     'VERSION',
@@ -344,10 +343,10 @@ test('NSIS extracts offline manifest and payloads under the installer root', () 
     'VERSION must be copied to the installer root'
   );
   assert.ok(acrylicFile > payloadOutput, 'Acrylic must be copied below the payloads root');
-  assert.match(
-    nsiSource,
-    /SetOutPath "\$INSTDIR\\payloads\\firefox-esr"[\s\S]*File \/oname=Firefox-Setup-esr\.exe/,
-    'Firefox ESR must be copied below the payloads root'
+  assert.deepEqual(
+    Object.keys(JSON.parse(readText('windows/offline-installer/payload-pins.json'))),
+    ['acrylic'],
+    'Firefox must not travel inside the installer: it is downloaded from Mozilla only when missing'
   );
 });
 
