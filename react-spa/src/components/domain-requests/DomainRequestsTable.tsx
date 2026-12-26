@@ -55,15 +55,17 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className="text-left px-4 py-3">
-                  <input
-                    type="checkbox"
-                    checked={model.bulkSelection.allPagePendingSelected}
-                    onChange={model.bulkSelection.onToggleSelectPage}
-                    disabled={!model.bulkSelection.canSelectPage}
-                    className="rounded border-slate-300"
-                    title={model.bulkSelection.title}
-                    aria-label={t('domainRequests.table.bulkSelectPage')}
-                  />
+                  <label className="touch:-m-3 touch:inline-block touch:cursor-pointer touch:p-3">
+                    <input
+                      type="checkbox"
+                      checked={model.bulkSelection.allPagePendingSelected}
+                      onChange={model.bulkSelection.onToggleSelectPage}
+                      disabled={!model.bulkSelection.canSelectPage}
+                      className="rounded border-slate-300"
+                      title={model.bulkSelection.title}
+                      aria-label={t('domainRequests.table.bulkSelectPage')}
+                    />
+                  </label>
                 </th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-slate-600 uppercase tracking-wider">
                   {t('domainRequests.table.domain')}
@@ -95,15 +97,17 @@ export function DomainRequestsTable({ model }: DomainRequestsTableProps) {
                 >
                   <td className="px-4 py-3">
                     {request.selectable ? (
-                      <input
-                        type="checkbox"
-                        checked={request.selected}
-                        onChange={() => model.bulkSelection.onToggleRequest(request.id)}
-                        className="rounded border-slate-300"
-                        aria-label={t('domainRequests.table.selectDomain', {
-                          domain: getRequestDisplayName(request.domain, t),
-                        })}
-                      />
+                      <label className="touch:-m-3 touch:inline-block touch:cursor-pointer touch:p-3">
+                        <input
+                          type="checkbox"
+                          checked={request.selected}
+                          onChange={() => model.bulkSelection.onToggleRequest(request.id)}
+                          className="rounded border-slate-300"
+                          aria-label={t('domainRequests.table.selectDomain', {
+                            domain: getRequestDisplayName(request.domain, t),
+                          })}
+                        />
+                      </label>
                     ) : null}
                   </td>
                   <td className="px-4 py-3">

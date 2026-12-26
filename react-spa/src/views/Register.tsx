@@ -272,7 +272,10 @@ const Register: React.FC<RegisterProps> = ({ onRegister, onNavigateToLogin }) =>
 
           <div className="mt-6 text-center text-sm">
             <span className="text-slate-500">{t('auth.common.alreadyHaveAccount')}</span>
-            <button onClick={onNavigateToLogin} className="text-blue-600 font-bold hover:underline">
+            <button
+              onClick={onNavigateToLogin}
+              className="text-blue-600 font-bold hover:underline touch:inline-flex touch:min-h-11 touch:items-center touch:px-2"
+            >
               {t('auth.common.signIn')}
             </button>
           </div>

@@ -4,7 +4,7 @@ import { UserRole } from '../../../types';
 import { UsersTable } from '../UsersTable';
 
 describe('UsersTable', () => {
-  it('reveals the row actions when one of them receives keyboard focus', () => {
+  it('reveals the row actions when one of them receives keyboard focus, and on touch', () => {
     const user = {
       id: 'user-1',
       name: 'Ada',
@@ -37,6 +37,6 @@ describe('UsersTable', () => {
     );
 
     const actions = screen.getByTitle(/edit/i).parentElement;
-    expect(actions).toHaveClass('sm:group-focus-within:opacity-100');
+    expect(actions).toHaveClass('sm:group-focus-within:opacity-100', 'touch:opacity-100');
   });
 });

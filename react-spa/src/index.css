@@ -15,3 +15,32 @@ body {
   background-color: var(--color-background);
   color: #1e293b;
 }
+
+/* A device that cannot hover, or is pointed at with a finger. */
+@custom-variant touch {
+  @media (hover: none), (pointer: coarse) {
+    @slot;
+  }
+}
+
+/*
+ * Phones zoom into a focused field with text under 16px. Unlayered, so it beats
+ * the size utilities; fields set larger than that keep their size.
+ */
+@media (hover: none), (pointer: coarse) {
+  input:not(
+      [type='checkbox'],
+      [type='radio'],
+      [type='range'],
+      [type='button'],
+      [type='submit'],
+      [type='reset'],
+      [type='image'],
+      [type='color'],
+      [type='file']
+    ):not(.text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl),
+  select:not(.text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl),
+  textarea:not(.text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl) {
+    font-size: max(1rem, 16px);
+  }
+}

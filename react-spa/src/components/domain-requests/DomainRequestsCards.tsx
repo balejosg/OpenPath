@@ -37,13 +37,15 @@ export function DomainRequestsCards({ model }: DomainRequestsCardsProps) {
             >
               <div className="flex items-start gap-3">
                 {request.selectable && (
-                  <input
-                    type="checkbox"
-                    checked={request.selected}
-                    onChange={() => model.bulkSelection.onToggleRequest(request.id)}
-                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300"
-                    aria-label={t('domainRequests.table.selectDomain', { domain: displayName })}
-                  />
+                  <label className="flex shrink-0 touch:-m-3 touch:cursor-pointer touch:p-3">
+                    <input
+                      type="checkbox"
+                      checked={request.selected}
+                      onChange={() => model.bulkSelection.onToggleRequest(request.id)}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300"
+                      aria-label={t('domainRequests.table.selectDomain', { domain: displayName })}
+                    />
+                  </label>
                 )}
                 <p className="min-w-0 flex-1 break-words font-medium text-slate-800">
                   {displayName}

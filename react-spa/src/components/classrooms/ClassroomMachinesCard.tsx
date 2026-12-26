@@ -508,15 +508,17 @@ export default function ClassroomMachinesCard({
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       {!isExempt ? (
-                        <input
-                          type="checkbox"
-                          checked={selectedMachineIds.has(machine.id)}
-                          onChange={() => toggleMachineSelection(machine.id)}
-                          aria-label={t('classrooms.machines.selectMachine', {
-                            hostname: displayName,
-                          })}
-                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                        />
+                        <label className="flex shrink-0 touch:-m-3 touch:cursor-pointer touch:p-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedMachineIds.has(machine.id)}
+                            onChange={() => toggleMachineSelection(machine.id)}
+                            aria-label={t('classrooms.machines.selectMachine', {
+                              hostname: displayName,
+                            })}
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </label>
                       ) : null}
                       <div className={`w-2.5 h-2.5 shrink-0 rounded-full ${statusColor}`} />
                       <div className="min-w-0">
@@ -780,7 +782,7 @@ export default function ClassroomMachinesCard({
                   key={presetReason}
                   type="button"
                   onClick={() => setReason(presetReason)}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50"
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 touch:min-h-8 text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50"
                 >
                   {presetReason}
                 </button>

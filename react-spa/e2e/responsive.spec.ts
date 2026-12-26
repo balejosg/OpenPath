@@ -357,3 +357,70 @@ test.describe('Navigation drawer', () => {
     await expect(page.locator('aside [aria-current="page"]')).toBeFocused();
   });
 });
+
+/** Font size of fields added to the page as they would be written in a component. */
+const fontSizes = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    [
+      '<input class="text-sm">',
+      '<select class="text-xs"></select>',
+      '<textarea class="text-sm"></textarea>',
+      '<input class="text-xl">',
+      '<input type="checkbox" class="text-sm">',
+    ].map((markup) => {
+      const host = document.body.appendChild(document.createElement('div'));
+      host.innerHTML = markup;
+      const size = getComputedStyle(host.firstElementChild as Element).fontSize;
+      host.remove();
+      return size;
+    })
+  );
+
+const boxHeight = async (control: Locator): Promise<number> =>
+  Math.round((await control.boundingBox())?.height ?? 0);
+
+test.describe('Controls on a touch device', () => {
+  // Wider than any phone: touch is told by the pointer, not by the width.
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
+
+  test('uses 16px fields and 44px buttons @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await openRules(page);
+    const button = page.getByTitle('Import multiple rules');
+
+    expect(await fontSizes(page)).toEqual(['16px', '16px', '16px', '20px', '14px']);
+    expect(await boxHeight(button)).toBeGreaterThanOrEqual(44);
+  });
+});
+
+test.describe('Controls with a mouse', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('keep their size @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await openRules(page);
+    const button = page.getByTitle('Import multiple rules');
+
+    expect(await fontSizes(page)).toEqual(['14px', '12px', '14px', '20px', '14px']);
+    expect(await boxHeight(button)).toBeLessThan(44);
+  });
+
+  test('show row actions on keyboard focus @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await openRules(page);
+    const edit = page.getByTestId('edit-button').first();
+    const actions = edit.locator('..');
+    await expect(actions).toHaveCSS('opacity', '0');
+
+    // Tab from the control before the first row action.
+    await edit.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+
+    await expect(edit).toBeFocused();
+    await expect(actions).toHaveCSS('opacity', '1');
+  });
+});

@@ -66,7 +66,7 @@ export function RowMenu({ label, items, triggerClassName = '' }: RowMenuProps) {
                 setOpen(false);
                 item.onSelect();
               }}
-              className={`block min-h-11 w-full px-3 py-2 text-left sm:min-h-0 text-sm disabled:opacity-50 ${item.danger ? 'text-red-700 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'}`}
+              className={`block min-h-11 w-full px-3 py-2 text-left sm:min-h-0 touch:min-h-11 text-sm disabled:opacity-50 ${item.danger ? 'text-red-700 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'}`}
             >
               {item.label}
             </button>

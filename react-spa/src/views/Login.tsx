@@ -146,7 +146,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, onNavigateToRegister, onNavigate
             </div>
 
             <div className="flex items-center justify-between text-sm">
-              <label className="flex items-center cursor-pointer text-slate-600">
+              <label className="flex touch:min-h-11 items-center cursor-pointer text-slate-600">
                 <input
                   type="checkbox"
                   className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 mr-2"
@@ -156,7 +156,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, onNavigateToRegister, onNavigate
               <button
                 type="button"
                 onClick={onNavigateToForgot}
-                className="text-blue-600 hover:text-blue-800 font-medium"
+                className="text-blue-600 hover:text-blue-800 font-medium touch:min-h-11"
               >
                 {t('auth.login.recoverPassword')}
               </button>
@@ -199,7 +199,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, onNavigateToRegister, onNavigate
             <span className="text-slate-500">{t('auth.common.newToPlatform')}</span>
             <button
               onClick={onNavigateToRegister}
-              className="text-blue-600 font-bold hover:underline"
+              className="text-blue-600 font-bold hover:underline touch:inline-flex touch:min-h-11 touch:items-center touch:px-2"
             >
               {t('auth.common.requestAccess')}
             </button>

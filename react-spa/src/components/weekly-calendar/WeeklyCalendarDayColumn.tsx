@@ -13,6 +13,10 @@ import {
 } from './shared';
 import { useT } from '../../i18n/product-i18n';
 
+const TOUCH_ACTION = 'touch:flex touch:size-6 touch:items-center touch:justify-center';
+/** Shorter blocks cannot show the time below actions sized for a finger. */
+const MIN_HEIGHT_FOR_TOUCH_TIME = 40;
+
 export const WeeklyCalendarDayColumn: React.FC<WeeklyCalendarDayColumnProps> = ({
   dayKey,
   dayFull,
@@ -163,7 +167,7 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
 
   return (
     <div
-      className={`absolute rounded-md border ${color.bg} ${color.border} ${color.hover} overflow-hidden transition-colors group/block ${
+      className={`@container absolute touch:min-h-[26px] rounded-md border ${color.bg} ${color.border} ${color.hover} overflow-hidden transition-colors group/block ${
         oneOff ? 'inset-x-2 z-20 border-dashed shadow-sm' : 'inset-x-1 z-10'
       } ${canEdit ? 'cursor-pointer' : 'cursor-default opacity-90'}`}
       style={{ top, height: Math.max(height, 20) }}
@@ -190,13 +194,17 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
     >
       <div className="px-1.5 py-0.5 h-full flex flex-col justify-between">
         <div className="flex items-start justify-between gap-0.5">
-          <span className={`text-[10px] font-semibold leading-tight truncate ${color.text}`}>
+          <span
+            className={`min-w-0 text-[10px] font-semibold leading-tight truncate ${color.text}`}
+          >
             {groupName}
           </span>
           {canEdit && (
-            <div className="flex gap-0.5 opacity-0 group-hover/block:opacity-100 transition-opacity shrink-0">
+            <div className="ml-auto flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover/block:opacity-100 group-focus-visible/block:opacity-100 group-has-focus-visible/block:opacity-100 touch:-mr-1.5 touch:-mt-0.5 touch:opacity-100">
               <button
-                className="p-0.5 rounded hover:bg-white/60"
+                className={`p-0.5 rounded hover:bg-white/60 ${TOUCH_ACTION} ${
+                  onDelete ? 'touch:@max-[56px]:hidden' : ''
+                }`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onEdit();
@@ -207,7 +215,7 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
               </button>
               {onDelete && (
                 <button
-                  className="p-0.5 rounded hover:bg-red-100"
+                  className={`p-0.5 rounded hover:bg-red-100 ${TOUCH_ACTION}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDelete();
@@ -221,7 +229,11 @@ const ScheduleBlock: React.FC<ScheduleBlockProps> = ({
           )}
         </div>
         {height >= 32 && (
-          <span className={`text-[9px] ${color.text} opacity-70`}>
+          <span
+            className={`text-[9px] ${color.text} opacity-70 ${
+              height < MIN_HEIGHT_FOR_TOUCH_TIME ? 'touch:hidden' : ''
+            }`}
+          >
             {oneOff ? kindLabel : ''}
             {startTime} – {endTime}
           </span>

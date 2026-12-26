@@ -46,3 +46,15 @@ describe('Button Component', () => {
     expect(button).toHaveClass('h-8');
   });
 });
+
+describe('Button on touch devices', () => {
+  it('is at least 44px high in every size, and 44px wide as an icon button', () => {
+    for (const size of ['sm', 'md', 'lg', 'icon'] as const) {
+      const { unmount } = render(<Button size={size}>Go</Button>);
+      const button = screen.getByRole('button');
+      expect(button).toHaveClass('touch:min-h-11');
+      expect(button.classList.contains('touch:min-w-11')).toBe(size === 'icon');
+      unmount();
+    }
+  });
+});

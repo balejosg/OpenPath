@@ -24,7 +24,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       sm: 'h-8 px-3 text-xs',
       md: 'h-10 px-4 py-2 text-sm',
       lg: 'h-12 px-8 text-base',
-      icon: 'h-10 w-10',
+      icon: 'h-10 w-10 touch:min-w-11',
     };
 
     return (
@@ -32,7 +32,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={isLoading === true || disabled === true}
         className={cn(
-          'inline-flex items-center justify-center rounded-lg font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]',
+          'inline-flex touch:min-h-11 items-center justify-center rounded-lg font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]',
           variants[variant],
           sizes[size],
           className

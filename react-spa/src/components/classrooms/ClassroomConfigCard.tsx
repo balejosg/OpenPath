@@ -282,7 +282,7 @@ export default function ClassroomConfigCard({
 
       {admin ? (
         <div className="mt-4 bg-slate-50 rounded-lg p-4 border border-slate-200">
-          <label className="flex items-center gap-3 text-sm font-medium text-slate-700">
+          <label className="flex touch:min-h-11 items-center gap-3 text-sm font-medium text-slate-700">
             <input
               type="checkbox"
               checked={captivePortalEnabled}

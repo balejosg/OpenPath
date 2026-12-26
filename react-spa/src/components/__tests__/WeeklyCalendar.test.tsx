@@ -384,3 +384,53 @@ describe('WeeklyCalendar Component', () => {
     expect(screen.getByTestId('schedule-block-s7')).toBeInTheDocument();
   });
 });
+
+describe('WeeklyCalendar block actions', () => {
+  const groups = [{ id: 'g1', displayName: 'Grupo 1' }];
+  const block = (startTime: string, endTime: string): ScheduleWithPermissions => ({
+    id: 'touch',
+    classroomId: 'c1',
+    dayOfWeek: 1,
+    startTime,
+    endTime,
+    groupId: 'g1',
+    teacherId: 't1',
+    recurrence: 'weekly',
+    createdAt: new Date().toISOString(),
+    updatedAt: undefined,
+    isMine: true,
+    canEdit: true,
+  });
+  const renderBlock = (schedule: ScheduleWithPermissions) =>
+    render(
+      <WeeklyCalendar
+        schedules={[schedule]}
+        groups={groups}
+        onAddClick={vi.fn()}
+        onEditClick={vi.fn()}
+        onDeleteClick={vi.fn()}
+      />
+    );
+
+  it('shows 24px actions on touch devices and keeps delete when only one fits', () => {
+    renderBlock(block('08:00', '09:00'));
+    const edit = screen.getByTitle('Edit');
+    const remove = screen.getByTitle('Delete');
+    expect(remove.parentElement).toHaveClass(
+      'group-focus-visible/block:opacity-100',
+      'group-has-focus-visible/block:opacity-100',
+      'touch:opacity-100'
+    );
+    expect(edit).toHaveClass('touch:size-6', 'touch:@max-[56px]:hidden');
+    expect(remove).toHaveClass('touch:size-6');
+    expect(remove).not.toHaveClass('touch:@max-[56px]:hidden');
+    expect(screen.getByTestId('schedule-block-touch')).toHaveClass('@container');
+  });
+
+  it('gives a short block room for the actions and drops the time they would push out', () => {
+    renderBlock(block('08:00', '08:30'));
+    const shortBlock = screen.getByTestId('schedule-block-touch');
+    expect(shortBlock).toHaveClass('touch:min-h-[26px]');
+    expect(within(shortBlock).getByText('08:00 – 08:30')).toHaveClass('touch:hidden');
+  });
+});

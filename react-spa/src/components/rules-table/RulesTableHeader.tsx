@@ -59,7 +59,7 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
         <th className="px-4 py-3">
           <button
             onClick={() => onSort('value')}
-            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort"
+            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
             data-testid="sort-value"
           >
             {t('rules.header.value')}
@@ -71,7 +71,7 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
         <th className="px-4 py-3 w-32">
           <button
             onClick={() => onSort('type')}
-            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort"
+            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
             data-testid="sort-type"
           >
             {t('rules.header.type')}
@@ -84,7 +84,7 @@ export const RulesTableHeader: React.FC<RulesTableHeaderProps> = ({
         <th className="px-4 py-3 w-28 hidden sm:table-cell">
           <button
             onClick={() => onSort('createdAt')}
-            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort"
+            className="flex items-center gap-1 hover:text-slate-700 transition-colors group/sort touch:-my-2 touch:py-2"
             data-testid="sort-createdAt"
           >
             {t('rules.header.date')}

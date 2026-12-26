@@ -128,3 +128,21 @@ describe('HierarchicalRuleRow temporary approval badges', () => {
     expect(screen.queryByText('Blocked path')).not.toBeInTheDocument();
   });
 });
+
+describe('HierarchicalRuleRow actions', () => {
+  it('reveals them on hover, on keyboard focus and on touch devices', () => {
+    render(
+      <table>
+        <tbody>
+          <HierarchicalRuleRow {...baseProps} rule={baseRule} />
+        </tbody>
+      </table>
+    );
+    expect(screen.getByTestId('edit-button').parentElement).toHaveClass(
+      'opacity-0',
+      'group-hover:opacity-100',
+      'group-has-focus-visible:opacity-100',
+      'touch:opacity-100'
+    );
+  });
+});

@@ -46,7 +46,7 @@ export const WeeklyCalendarHeader: React.FC<WeeklyCalendarHeaderProps> = ({
             type="button"
             onClick={onToday}
             disabled={isCurrentWeek}
-            className="px-2 py-0.5 rounded-md text-xs font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-default disabled:hover:bg-white transition-colors"
+            className="px-2 py-0.5 touch:min-h-8 rounded-md text-xs font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-default disabled:hover:bg-white transition-colors"
           >
             {t('teacher.calendar.today')}
           </button>

@@ -238,7 +238,7 @@ export function GroupsGrid({
                         event.stopPropagation();
                         openRules();
                       }}
-                      className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-medium transition-opacity"
+                      className="text-xs text-blue-600 hover:text-blue-800 flex touch:min-h-8 items-center gap-1 font-medium transition-opacity"
                       title={t('groups.grid.manageDomains')}
                     >
                       {t('groups.grid.manageDomains')} <ArrowRight size={12} />

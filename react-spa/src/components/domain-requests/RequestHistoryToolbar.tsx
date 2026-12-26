@@ -18,7 +18,7 @@ export function RequestHistoryToolbar({ list, onClear }: RequestHistoryToolbarPr
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-h-11 items-center gap-2 px-3 text-sm text-slate-600 sm:min-h-0">
+        <label className="flex min-h-11 items-center gap-2 px-3 text-sm text-slate-600 sm:min-h-0 touch:min-h-11">
           <input
             type="checkbox"
             checked={selection.allPageSelected}

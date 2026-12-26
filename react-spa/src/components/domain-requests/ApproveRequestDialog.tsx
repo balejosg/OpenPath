@@ -75,7 +75,7 @@ export function ApproveRequestDialog({
           <legend className="text-sm font-medium text-slate-700">
             {t('domainRequests.dialogs.approvalScope')}
           </legend>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
+          <label className="flex touch:min-h-11 items-center gap-2 text-sm text-slate-700">
             <input
               type="radio"
               name="approval-scope"
@@ -84,7 +84,7 @@ export function ApproveRequestDialog({
             />
             <span>{t('domainRequests.dialogs.scopeHost', { host: domain })}</span>
           </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
+          <label className="flex touch:min-h-11 items-center gap-2 text-sm text-slate-700">
             <input
               type="radio"
               name="approval-scope"
@@ -117,7 +117,7 @@ export function ApproveRequestDialog({
               })}
             </p>
           ) : null}
-          <label className="flex items-center gap-2 text-sm text-red-700">
+          <label className="flex touch:min-h-11 items-center gap-2 text-sm text-red-700">
             <input
               type="checkbox"
               checked={unblock}

@@ -40,3 +40,11 @@ describe('RowMenu', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+describe('RowMenu on touch devices', () => {
+  it('gives every item a 44px target at any width', () => {
+    const { trigger } = renderMenu();
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitem', { name: 'Forget' })).toHaveClass('touch:min-h-11');
+  });
+});
