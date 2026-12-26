@@ -59,12 +59,15 @@ const SLOW_REQUEST_THRESHOLD_MS = parseInt(process.env.SLOW_REQUEST_THRESHOLD_MS
 const MACHINE_TOKEN_PATH_PATTERN = /(\/w\/)[^/?#\s"'<>]+/giu;
 const SENSITIVE_QUERY_PARAMETER_PATTERN =
   /([?&](?:ref|token|access_token|accessToken|enrollmentToken|jwt|authorization|cookie)=)[^&#\s"'<>]*/giu;
+// tRPC queries carry their whole input here, invitation tokens included.
+const TRPC_INPUT_PARAMETER_PATTERN = /([?&]input=)[^&#\s]*/giu;
 
 /** Removes credentials from a URL, or from free text that may contain one. */
 export function redactSensitiveUrlText(value: string): string {
   return value
     .replace(MACHINE_TOKEN_PATH_PATTERN, '$1[REDACTED]')
-    .replace(SENSITIVE_QUERY_PARAMETER_PATTERN, '$1[REDACTED]');
+    .replace(SENSITIVE_QUERY_PARAMETER_PATTERN, '$1[REDACTED]')
+    .replace(TRPC_INPUT_PARAMETER_PATTERN, '$1[REDACTED]');
 }
 
 // =============================================================================

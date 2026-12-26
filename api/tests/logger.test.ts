@@ -59,6 +59,19 @@ void describe('secrets in logged URLs', async () => {
     assert.equal(redactSensitiveUrlText('/api/requests/status/abc'), '/api/requests/status/abc');
   });
 
+  await test('redacts the whole input of a tRPC query', () => {
+    const input = encodeURIComponent(JSON.stringify({ 0: { token: 'invite-token-value' } }));
+    assert.equal(
+      redactSensitiveUrlText(`/trpc/some.query?batch=1&input=${input}&keep=visible`),
+      '/trpc/some.query?batch=1&input=[REDACTED]&keep=visible'
+    );
+    // A client that does not encode the JSON leaves its quotes in the URL.
+    assert.equal(
+      redactSensitiveUrlText('/trpc/some.query?input={"token":"invite-token-value"}'),
+      '/trpc/some.query?input=[REDACTED]'
+    );
+  });
+
   await test('error log keeps the token out of the path, message and stack', async () => {
     const previousNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
