@@ -56,20 +56,28 @@ export const useClassroomSchedules = ({
     label: string;
   } | null>(null);
 
+  // Read by late callers and late answers, so that neither puts another classroom's data
+  // under the one that is shown.
+  const selectedClassroomIdRef = useRef(selectedClassroomId);
+  selectedClassroomIdRef.current = selectedClassroomId;
+
   const fetchSchedules = useCallback(async (classroomId: string) => {
+    const isShown = () => classroomId === selectedClassroomIdRef.current;
     try {
       setLoadingSchedules(true);
       setScheduleError('');
       const result = await trpc.schedules.getByClassroom.query({ classroomId });
+      if (!isShown()) return;
       setSchedules(result.schedules);
       setOneOffSchedules(result.oneOffSchedules);
     } catch (err) {
       reportError('Failed to fetch schedules:', err);
+      if (!isShown()) return;
       setScheduleError(t('classroomSchedules.error.unableToLoad'));
       setSchedules([]);
       setOneOffSchedules([]);
     } finally {
-      setLoadingSchedules(false);
+      if (isShown()) setLoadingSchedules(false);
     }
   }, []);
 
@@ -77,15 +85,13 @@ export const useClassroomSchedules = ({
     if (!selectedClassroomId) {
       setSchedules([]);
       setOneOffSchedules([]);
+      setLoadingSchedules(false);
       return;
     }
 
     void fetchSchedules(selectedClassroomId);
   }, [selectedClassroomId, fetchSchedules]);
 
-  // Reads the ref so that a late caller never loads a classroom that is no longer shown.
-  const selectedClassroomIdRef = useRef(selectedClassroomId);
-  selectedClassroomIdRef.current = selectedClassroomId;
   const refetchSchedules = useCallback(async () => {
     if (selectedClassroomIdRef.current) await fetchSchedules(selectedClassroomIdRef.current);
   }, [fetchSchedules]);
@@ -179,7 +185,7 @@ export const useClassroomSchedules = ({
           });
         }
 
-        await fetchSchedules(selectedClassroomId);
+        await refetchSchedules();
         await onSchedulesUpdated?.();
         setScheduleFormOpen(false);
         setEditingSchedule(null);
@@ -198,7 +204,7 @@ export const useClassroomSchedules = ({
         setScheduleSaving(false);
       }
     },
-    [selectedClassroomId, editingSchedule, fetchSchedules, onSchedulesUpdated, t]
+    [selectedClassroomId, editingSchedule, refetchSchedules, onSchedulesUpdated, t]
   );
 
   const handleOneOffScheduleSave = useCallback(
@@ -225,7 +231,7 @@ export const useClassroomSchedules = ({
           });
         }
 
-        await fetchSchedules(selectedClassroomId);
+        await refetchSchedules();
         await onSchedulesUpdated?.();
         setOneOffFormOpen(false);
         setEditingOneOffSchedule(null);
@@ -242,7 +248,7 @@ export const useClassroomSchedules = ({
         setScheduleSaving(false);
       }
     },
-    [selectedClassroomId, editingOneOffSchedule, fetchSchedules, onSchedulesUpdated, t]
+    [selectedClassroomId, editingOneOffSchedule, refetchSchedules, onSchedulesUpdated, t]
   );
 
   const requestScheduleDelete = useCallback((schedule: ScheduleWithPermissions) => {
@@ -279,7 +285,7 @@ export const useClassroomSchedules = ({
       setScheduleSaving(true);
       setScheduleError('');
       await trpc.schedules.delete.mutate({ id: scheduleDeleteTarget.id });
-      await fetchSchedules(selectedClassroomId);
+      await refetchSchedules();
       await onSchedulesUpdated?.();
       setScheduleDeleteTarget(null);
     } catch (err: unknown) {
@@ -294,7 +300,7 @@ export const useClassroomSchedules = ({
     } finally {
       setScheduleSaving(false);
     }
-  }, [selectedClassroomId, scheduleDeleteTarget, fetchSchedules, onSchedulesUpdated, t]);
+  }, [selectedClassroomId, scheduleDeleteTarget, refetchSchedules, onSchedulesUpdated, t]);
 
   return {
     schedules,

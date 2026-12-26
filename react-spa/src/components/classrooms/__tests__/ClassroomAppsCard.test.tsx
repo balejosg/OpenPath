@@ -391,6 +391,107 @@ describe('ClassroomAppsCard', () => {
     expect(screen.queryByText('APP A · MICROSOFT CORPORATION')).not.toBeInTheDocument();
     expect(screen.getByText('APP B · MICROSOFT CORPORATION')).toBeInTheDocument();
   });
+
+  describe('a change that ends after the card has moved on', () => {
+    const load = () => {
+      let finish: (value: ClassroomApprovedApp) => void = () => undefined;
+      const approval = new Promise<ClassroomApprovedApp>((resolve) => {
+        finish = resolve;
+      });
+      const listApprovedApps = vi.fn(({ classroomId }: { classroomId: string }) =>
+        Promise.resolve([buildApproved({ id: classroomId, productName: `APP ${classroomId}` })])
+      );
+      const listAppRequests = vi.fn(({ classroomId }: { classroomId: string }) =>
+        Promise.resolve(classroomId === 'c1' ? [buildRequest()] : [])
+      );
+      const client: ClassroomAppsClient = {
+        ...buildClient().client,
+        listApprovedApps,
+        listAppRequests,
+        approveAppRequest: () => approval,
+      };
+      const onPendingCountChange = vi.fn();
+      const card = (classroomId: string) => (
+        <OpenPathI18nProvider locale="en">
+          <ClassroomAppsCard
+            classroomId={classroomId}
+            client={client}
+            onPendingCountChange={onPendingCountChange}
+          />
+        </OpenPathI18nProvider>
+      );
+      const end = () =>
+        act(async () => {
+          finish(buildApproved());
+          await approval;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      return { card, end, listApprovedApps, onPendingCountChange };
+    };
+
+    const startApproval = async () => {
+      const user = userEvent.setup();
+      const pending = await screen.findByTestId('pending-app-request');
+      await user.click(within(pending).getByRole('button', { name: /Approve/i }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^Approve$/i }));
+    };
+
+    it('reloads the classroom shown now after a late approval', async () => {
+      const { card, end, listApprovedApps, onPendingCountChange } = load();
+      const view = renderWithQueryClient(card('c1'));
+      await startApproval();
+
+      view.rerender(card('c2'));
+      expect(await screen.findByText('APP c2 · MICROSOFT CORPORATION')).toBeInTheDocument();
+      await end();
+
+      expect(screen.getByText('APP c2 · MICROSOFT CORPORATION')).toBeInTheDocument();
+      expect(screen.queryByText('APP c1 · MICROSOFT CORPORATION')).not.toBeInTheDocument();
+      expect(listApprovedApps).toHaveBeenLastCalledWith({ classroomId: 'c2' });
+      expect(onPendingCountChange).toHaveBeenLastCalledWith(0);
+    });
+
+    it('neither reloads nor reports a count once the card is gone', async () => {
+      const { card, end, listApprovedApps, onPendingCountChange } = load();
+      const view = renderWithQueryClient(card('c1'));
+      await startApproval();
+      listApprovedApps.mockClear();
+      onPendingCountChange.mockClear();
+
+      view.unmount();
+      await end();
+
+      expect(listApprovedApps).not.toHaveBeenCalled();
+      expect(onPendingCountChange).not.toHaveBeenCalled();
+    });
+
+    it('does not report the count of a load that ends once the card is gone', async () => {
+      let finish: (apps: ClassroomApprovedApp[]) => void = () => undefined;
+      const firstLoad = new Promise<ClassroomApprovedApp[]>((resolve) => {
+        finish = resolve;
+      });
+      const onPendingCountChange = vi.fn();
+      const view = renderWithQueryClient(
+        <OpenPathI18nProvider locale="en">
+          <ClassroomAppsCard
+            classroomId="c1"
+            client={{ ...buildClient().client, listApprovedApps: () => firstLoad }}
+            onPendingCountChange={onPendingCountChange}
+          />
+        </OpenPathI18nProvider>
+      );
+
+      view.unmount();
+      await act(async () => {
+        finish([]);
+        await firstLoad;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(onPendingCountChange).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('defaultClassroomAppsClient', () => {

@@ -41,6 +41,16 @@ const makeSchedule = (
   ...overrides,
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('useClassroomSchedules', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -292,6 +302,131 @@ describe('useClassroomSchedules', () => {
 
     expect(mockGetByClassroomQuery).toHaveBeenCalledExactlyOnceWith({
       classroomId: 'classroom-2',
+    });
+  });
+
+  describe('after a switch to another classroom', () => {
+    const answerFor = (classroomId: string) => ({
+      schedules: [makeSchedule({ id: `of-${classroomId}`, classroomId })],
+      oneOffSchedules: [],
+    });
+
+    beforeEach(() => {
+      mockGetByClassroomQuery.mockImplementation(({ classroomId }: { classroomId: string }) =>
+        Promise.resolve(answerFor(classroomId))
+      );
+    });
+
+    const renderShown = () =>
+      renderHook(({ selectedClassroomId }) => useClassroomSchedules({ selectedClassroomId }), {
+        initialProps: { selectedClassroomId: 'classroom-1' },
+      });
+    type Shown = ReturnType<typeof renderShown>['result'];
+
+    const changes = [
+      {
+        name: 'a weekly save',
+        mutate: mockCreateMutate,
+        start: (result: Shown) =>
+          result.current.handleScheduleSave({
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:00',
+            groupId: 'group-1',
+          }),
+      },
+      {
+        name: 'a one-off save',
+        mutate: mockCreateOneOffMutate,
+        start: (result: Shown) =>
+          result.current.handleOneOffScheduleSave({
+            startAt: '2026-02-23T10:00:00.000Z',
+            endAt: '2026-02-23T11:00:00.000Z',
+            groupId: 'group-1',
+          }),
+      },
+      {
+        name: 'a removal',
+        mutate: mockDeleteMutate,
+        start: (result: Shown) => result.current.handleConfirmDeleteSchedule(),
+      },
+    ];
+
+    it.each(changes)(
+      'keeps the shown schedules when $name ends late',
+      async ({ mutate, start }) => {
+        const change = deferred<undefined>();
+        mutate.mockReturnValue(change.promise);
+        const { result, rerender } = renderShown();
+        await waitFor(() => expect(result.current.schedules).toHaveLength(1));
+        act(() => {
+          result.current.requestScheduleDelete(makeSchedule());
+        });
+        let ended: Promise<void> = Promise.resolve();
+        act(() => {
+          ended = start(result);
+        });
+
+        rerender({ selectedClassroomId: 'classroom-2' });
+        await waitFor(() => expect(result.current.schedules[0]?.id).toBe('of-classroom-2'));
+        await act(async () => {
+          change.resolve(undefined);
+          await ended;
+        });
+
+        expect(result.current.schedules.map((schedule) => schedule.id)).toEqual(['of-classroom-2']);
+        expect(result.current.loadingSchedules).toBe(false);
+      }
+    );
+
+    it.each(['answers', 'fails'])(
+      'keeps the shown schedules when the previous load %s last',
+      async (outcome) => {
+        const first = deferred<ReturnType<typeof answerFor>>();
+        mockGetByClassroomQuery.mockReturnValueOnce(first.promise);
+        const { result, rerender } = renderShown();
+
+        rerender({ selectedClassroomId: 'classroom-2' });
+        await waitFor(() => expect(result.current.schedules[0]?.id).toBe('of-classroom-2'));
+        await act(async () => {
+          if (outcome === 'answers') first.resolve(answerFor('classroom-1'));
+          else first.reject(new Error('late'));
+          await first.promise.catch(() => undefined);
+        });
+
+        expect(result.current.schedules.map((schedule) => schedule.id)).toEqual(['of-classroom-2']);
+        expect(result.current.scheduleError).toBe('');
+      }
+    );
+
+    it('stops loading when no classroom is shown any more', () => {
+      mockGetByClassroomQuery.mockReturnValue(deferred().promise);
+      const { result, rerender } = renderHook(
+        ({ selectedClassroomId }) => useClassroomSchedules({ selectedClassroomId }),
+        { initialProps: { selectedClassroomId: 'classroom-1' as string | null } }
+      );
+
+      rerender({ selectedClassroomId: null });
+
+      expect(result.current.loadingSchedules).toBe(false);
+    });
+
+    it('keeps loading while only the previous classroom has answered', async () => {
+      const first = deferred<ReturnType<typeof answerFor>>();
+      const second = deferred<ReturnType<typeof answerFor>>();
+      mockGetByClassroomQuery
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const { result, rerender } = renderShown();
+
+      rerender({ selectedClassroomId: 'classroom-2' });
+      await act(async () => {
+        first.resolve(answerFor('classroom-1'));
+        await first.promise;
+      });
+
+      expect(result.current.schedules).toEqual([]);
+      expect(result.current.loadingSchedules).toBe(true);
     });
   });
 });

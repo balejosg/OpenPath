@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Classroom,
   ClassroomExemption,
@@ -30,25 +30,38 @@ export function useClassroomExemptions({
   const [exemptionsError, setExemptionsError] = useState<string | null>(null);
   const [exemptionMutating, setExemptionMutating] = useState<Partial<Record<string, boolean>>>({});
 
+  // Read by late callers and late answers, so that neither puts another classroom's data
+  // under the one that is shown.
+  const selectedClassroomIdRef = useRef(selectedClassroom?.id);
+  selectedClassroomIdRef.current = selectedClassroom?.id;
+
   const fetchExemptions = useCallback(async (classroomId: string) => {
+    const isShown = () => classroomId === selectedClassroomIdRef.current;
     try {
       setLoadingExemptions(true);
       setExemptionsError(null);
       const result = await trpc.classrooms.listExemptions.query({ classroomId });
+      if (!isShown()) return;
       setExemptions(result.exemptions);
     } catch (err) {
       reportError('Failed to fetch exemptions:', err);
+      if (!isShown()) return;
       setExemptionsError('Unable to load exemptions');
       setExemptions([]);
     } finally {
-      setLoadingExemptions(false);
+      if (isShown()) setLoadingExemptions(false);
     }
   }, []);
+
+  const refetchExemptions = useCallback(async () => {
+    if (selectedClassroomIdRef.current) await fetchExemptions(selectedClassroomIdRef.current);
+  }, [fetchExemptions]);
 
   useEffect(() => {
     if (!selectedClassroom) {
       setExemptions([]);
       setExemptionsError(null);
+      setLoadingExemptions(false);
       return;
     }
 
@@ -85,7 +98,7 @@ export function useClassroomExemptions({
           scheduleId: activeSchedule.id,
           groupId,
         });
-        await fetchExemptions(selectedClassroom.id);
+        await refetchExemptions();
       } catch (err) {
         reportError('Failed to create exemption:', err);
         setExemptionsError('Unable to release the machine');
@@ -93,7 +106,7 @@ export function useClassroomExemptions({
         setMachineExemptionMutating(machineId, false);
       }
     },
-    [selectedClassroom, activeSchedule, fetchExemptions, setMachineExemptionMutating]
+    [selectedClassroom, activeSchedule, refetchExemptions, setMachineExemptionMutating]
   );
 
   const handleDeleteExemption = useCallback(
@@ -111,7 +124,7 @@ export function useClassroomExemptions({
       try {
         setExemptionsError(null);
         await trpc.classrooms.deleteExemption.mutate({ id: exemption.id });
-        await fetchExemptions(selectedClassroom.id);
+        await refetchExemptions();
       } catch (err) {
         reportError('Failed to delete exemption:', err);
         setExemptionsError('Unable to restore restriction');
@@ -119,7 +132,7 @@ export function useClassroomExemptions({
         setMachineExemptionMutating(machineId, false);
       }
     },
-    [selectedClassroom, exemptionByMachineId, fetchExemptions, setMachineExemptionMutating]
+    [selectedClassroom, exemptionByMachineId, refetchExemptions, setMachineExemptionMutating]
   );
 
   const handleCreateOperationalExemption = useCallback(
@@ -144,7 +157,7 @@ export function useClassroomExemptions({
           reason,
           groupId,
         });
-        await fetchExemptions(selectedClassroom.id);
+        await refetchExemptions();
       } catch (err) {
         reportError('Failed to create operational exemption:', err);
         setExemptionsError('Unable to create exemption');
@@ -152,7 +165,7 @@ export function useClassroomExemptions({
         setMachineExemptionMutating(machineId, false);
       }
     },
-    [selectedClassroom, fetchExemptions, setMachineExemptionMutating]
+    [selectedClassroom, refetchExemptions, setMachineExemptionMutating]
   );
 
   useScheduleBoundaryInvalidation({

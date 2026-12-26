@@ -80,6 +80,16 @@ const oneOffSchedule = (startAt: string, endAt: string): OneOffScheduleWithPermi
   canEdit: true,
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('useClassroomExemptions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -370,5 +380,126 @@ describe('useClassroomExemptions', () => {
       | undefined;
 
     expect(boundaryInput?.enabled).toBe(false);
+  });
+
+  describe('after a switch to another classroom', () => {
+    const otherClassroom: Classroom = { ...classroom, id: 'classroom-2' };
+
+    const answerFor = (classroomId: string) => ({
+      exemptions: [
+        {
+          id: `of-${classroomId}`,
+          machineId: 'machine-1',
+          machineHostname: 'pc-1',
+          classroomId,
+          scheduleId: 'schedule-1',
+          createdBy: 'teacher-1',
+          createdAt: '2026-02-03T10:00:00.000Z',
+          expiresAt: '2026-02-03T11:00:00.000Z',
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      mockListExemptions.mockImplementation(({ classroomId }: { classroomId: string }) =>
+        Promise.resolve(answerFor(classroomId))
+      );
+    });
+
+    const refetchClassrooms = vi.fn(() => Promise.resolve([]));
+    const renderShown = () =>
+      renderHook(
+        ({ selectedClassroom }) =>
+          useClassroomExemptions({
+            selectedClassroom,
+            activeSchedule: weeklySchedule,
+            scheduleBoundarySources: [],
+            refetchClassrooms,
+          }),
+        { initialProps: { selectedClassroom: classroom } }
+      );
+    type Shown = ReturnType<typeof renderShown>['result'];
+    const shownId = (result: Shown) => result.current.exemptionByMachineId.get('machine-1')?.id;
+
+    const changes = [
+      {
+        name: 'a schedule exemption',
+        mutate: mockCreateExemption,
+        start: (result: Shown) => result.current.handleCreateExemption('machine-1'),
+      },
+      {
+        name: 'an operational exemption',
+        mutate: mockCreateOperationalExemption,
+        start: (result: Shown) =>
+          result.current.handleCreateOperationalExemption('machine-1', 1, 'exam', null),
+      },
+      {
+        name: 'a removal',
+        mutate: mockDeleteExemption,
+        start: (result: Shown) => result.current.handleDeleteExemption('machine-1'),
+      },
+    ];
+
+    it.each(changes)(
+      'keeps the shown exemptions when $name ends late',
+      async ({ mutate, start }) => {
+        const change = deferred<undefined>();
+        mutate.mockReturnValue(change.promise);
+        const { result, rerender } = renderShown();
+        await waitFor(() => expect(shownId(result)).toBe('of-classroom-1'));
+        let ended: Promise<void> = Promise.resolve();
+        act(() => {
+          ended = start(result);
+        });
+
+        rerender({ selectedClassroom: otherClassroom });
+        await waitFor(() => expect(shownId(result)).toBe('of-classroom-2'));
+        await act(async () => {
+          change.resolve(undefined);
+          await ended;
+        });
+
+        expect(shownId(result)).toBe('of-classroom-2');
+        expect(result.current.loadingExemptions).toBe(false);
+      }
+    );
+
+    it.each(['answers', 'fails'])(
+      'keeps the shown exemptions when the previous load %s last',
+      async (outcome) => {
+        const first = deferred<ReturnType<typeof answerFor>>();
+        mockListExemptions.mockReturnValueOnce(first.promise);
+        const { result, rerender } = renderShown();
+
+        rerender({ selectedClassroom: otherClassroom });
+        await waitFor(() => expect(shownId(result)).toBe('of-classroom-2'));
+        await act(async () => {
+          if (outcome === 'answers') first.resolve(answerFor('classroom-1'));
+          else first.reject(new Error('late'));
+          await first.promise.catch(() => undefined);
+        });
+
+        expect(shownId(result)).toBe('of-classroom-2');
+        expect(result.current.exemptionsError).toBeNull();
+      }
+    );
+
+    it('stops loading when no classroom is shown any more', () => {
+      mockListExemptions.mockReturnValue(deferred().promise);
+      const { result, rerender } = renderHook(
+        ({ selectedClassroom }) =>
+          useClassroomExemptions({
+            selectedClassroom,
+            activeSchedule: null,
+            scheduleBoundarySources: [],
+            refetchClassrooms,
+          }),
+        { initialProps: { selectedClassroom: classroom as Classroom | null } }
+      );
+
+      rerender({ selectedClassroom: null });
+
+      expect(result.current.loadingExemptions).toBe(false);
+    });
   });
 });

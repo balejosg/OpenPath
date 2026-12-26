@@ -90,8 +90,16 @@ export default function ClassroomAppsCard({
     }
   }, [classroomId, client]);
 
+  // The load of the classroom shown now, or null once the card is gone, for late changes.
+  const reloadRef = useRef<(() => Promise<void>) | null>(null);
+
   useEffect(() => {
+    reloadRef.current = reload;
     void reload();
+    return () => {
+      reloadRef.current = null;
+      reloadSeqRef.current += 1;
+    };
   }, [reload]);
 
   useEffect(() => {
@@ -118,14 +126,14 @@ export default function ClassroomAppsCard({
             queryKey: PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY,
           });
         }
-        await reload();
+        await reloadRef.current?.();
       } catch {
         setActionError(tRef.current('classroomApps.actionError'));
       } finally {
         setBusy(false);
       }
     },
-    [busy, queryClient, reload]
+    [busy, queryClient]
   );
 
   const approve = useCallback(async () => {
