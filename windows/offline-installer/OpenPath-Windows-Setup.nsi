@@ -81,6 +81,9 @@ Var EnrollmentPinExchangeOutcome
 Var EnrollmentPinResolved
 Var OfflineTrailerState
 Var OfflineTrailerExitCode
+Var InstallerFailureCode
+Var InstallerFailurePhase
+Var InstallerFailureMessage
 
 Name "${PRODUCT_NAME}"
 OutFile "${BUILD_DIR}\OpenPath-Windows-Setup.exe"
@@ -102,6 +105,7 @@ Function .onInit
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-status-*.txt"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-trailer-status.txt"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt"
+    Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json"
     Delete "$TEMP\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json"
     Delete "$INSTDIR\enrollment-pin-input.txt"
@@ -113,6 +117,9 @@ Function .onInit
     StrCpy $EnrollmentInstallArguments ""
     StrCpy $EnrollmentPinResolved ""
     StrCpy $OfflineTrailerState ""
+    StrCpy $InstallerFailureCode ""
+    StrCpy $InstallerFailurePhase ""
+    StrCpy $InstallerFailureMessage ""
     Call ReadEnrollmentPinOption
     Call ResolveNativeWindowsPowerShell
 FunctionEnd
@@ -549,6 +556,128 @@ trailer_copy_error:
 trailer_done:
 FunctionEnd
 
+Function ReadBoundedStatusToken
+    ; Stack in (top first): filePath, allowedChars.
+    ; Stack out: validated token (1..64 chars, trailing CR/LF stripped, every char
+    ; matched against allowedChars via case-insensitive StrCmp), or "" on error.
+    ; Never touches $1 (child installer exit code).
+    Exch $R2 ; filePath
+    Exch
+    Exch $R3 ; allowedChars
+    Push $R4
+    Push $R5
+    Push $R6
+    Push $R7
+    Push $R8
+    Push $R9
+
+    StrCpy $R9 ""
+    IfFileExists "$R2" 0 read_token_done
+    ClearErrors
+    FileOpen $R4 "$R2" r
+    IfErrors read_token_done
+    FileRead $R4 $R5 65
+    FileClose $R4
+    ClearErrors
+
+    read_token_trim_loop:
+        StrCmp $R5 "" read_token_done
+        StrCpy $R6 $R5 1 -1
+        StrCmp $R6 "$\r" read_token_trim_chop
+        StrCmp $R6 "$\n" read_token_trim_chop
+        Goto read_token_len_check
+    read_token_trim_chop:
+        StrCpy $R5 $R5 -1
+        Goto read_token_trim_loop
+
+    read_token_len_check:
+        StrLen $R6 $R5
+        IntCmp $R6 1 read_token_len_min_ok read_token_done read_token_len_min_ok
+    read_token_len_min_ok:
+        IntCmp $R6 64 read_token_scan_init read_token_scan_init read_token_done
+
+    read_token_scan_init:
+        StrLen $R7 $R3
+        StrCpy $R4 0
+    read_token_outer_loop:
+        IntCmp $R4 $R6 read_token_valid read_token_outer_body read_token_valid
+    read_token_outer_body:
+        StrCpy $R8 $R5 1 $R4
+        StrCpy $R2 0
+    read_token_inner_loop:
+        IntCmp $R2 $R7 read_token_done read_token_inner_body read_token_done
+    read_token_inner_body:
+        StrCpy $R9 $R3 1 $R2
+        StrCmp $R8 $R9 read_token_char_ok
+        IntOp $R2 $R2 + 1
+        Goto read_token_inner_loop
+    read_token_char_ok:
+        IntOp $R4 $R4 + 1
+        Goto read_token_outer_loop
+
+    read_token_valid:
+        StrCpy $R9 $R5
+        Goto read_token_finish
+
+    read_token_done:
+        StrCpy $R9 ""
+
+    read_token_finish:
+        StrCpy $R2 $R9
+        Pop $R9
+        Pop $R8
+        Pop $R7
+        Pop $R6
+        Pop $R5
+        Pop $R4
+        Pop $R3
+        Exch $R2
+FunctionEnd
+
+Function ResolveInstallerFailureMessage
+    ; Reads only bounded status tokens (never free text) and never modifies $1,
+    ; which carries the child installer exit code for SetErrorLevel.
+    StrCpy $InstallerFailureCode ""
+    StrCpy $InstallerFailurePhase ""
+    StrCpy $InstallerFailureMessage ""
+
+    Push "abcdefghijklmnopqrstuvwxyz0123456789-_"
+    Push "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code"
+    Call ReadBoundedStatusToken
+    Pop $InstallerFailureCode
+
+    Push "abcdefghijklmnopqrstuvwxyz0123456789-"
+    Push "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt"
+    Call ReadBoundedStatusToken
+    Pop $InstallerFailurePhase
+
+    failure_select_message:
+    StrCmp $InstallerFailureCode "install_unsupported_app_control" failure_msg_unsupported
+    StrCmp $InstallerFailurePhase "app-control" failure_msg_app_control
+    StrCmp $InstallerFailurePhase "enrollment" failure_msg_enrollment
+    StrCpy $R4 $InstallerFailurePhase 11
+    StrCmp $R4 "enrollment-" failure_msg_enrollment
+    StrCmp $InstallerFailurePhase "preflight" failure_msg_preflight
+    StrCmp $InstallerFailurePhase "" failure_msg_generic_no_phase
+    StrCpy $InstallerFailureMessage "OpenPath installation failed at phase $InstallerFailurePhase (exit code $1). Check C:\OpenPath\data\logs\openpath.log. Bounded diagnostics were preserved in the temporary diagnostics directory."
+    Return
+    failure_msg_unsupported:
+    StrCpy $InstallerFailureMessage "This Windows edition cannot enforce application blocking. OpenPath was not installed and no changes were made."
+    Return
+    failure_msg_app_control:
+    StrCpy $InstallerFailureMessage "Application blocking setup failed. The installation was rolled back; this computer is NOT protected. Check C:\OpenPath\data\logs\openpath.log for details."
+    Return
+    failure_msg_enrollment:
+    StrCpy $InstallerFailureMessage "Could not enroll this computer in the classroom. Check the network connection and classroom PIN, then try again. Check C:\OpenPath\data\logs\openpath.log for details."
+    Return
+    failure_msg_preflight:
+    StrCpy $InstallerFailureMessage "This computer does not meet an installation prerequisite. Check C:\OpenPath\data\logs\openpath.log and the temporary diagnostics directory for details."
+    Return
+    failure_msg_generic_no_phase:
+    StrCpy $InstallerFailureMessage "OpenPath installation failed (exit code $1). Check C:\OpenPath\data\logs\openpath.log. Bounded diagnostics were preserved in the temporary diagnostics directory."
+    Return
+FunctionEnd
+
 Page custom EnrollmentPinPageCreate EnrollmentPinPageLeave
 Page InstFiles
 ShowInstDetails show
@@ -621,6 +750,7 @@ Section "RunInstaller" SEC02
     ClearErrors
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" "$TEMP"
+    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json" "$TEMP"
     CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" "$TEMP"
     ClearErrors
@@ -628,7 +758,8 @@ Section "RunInstaller" SEC02
 installer_check_pending:
     StrCmp $1 60 installer_pending installer_child_failed
 installer_child_failed:
-    MessageBox MB_ICONSTOP|MB_OK "OpenPath installation failed (exit code $1). Bounded diagnostics were preserved in the temporary diagnostics directory." /SD IDOK
+    Call ResolveInstallerFailureMessage
+    MessageBox MB_ICONSTOP|MB_OK "$InstallerFailureMessage" /SD IDOK
     SetErrorLevel $1
     Abort
 installer_exec_error:
@@ -657,6 +788,6 @@ installer_done:
     FileClose $R2
     ClearErrors
     StrCmp $R3 "appcontrol_edition_not_enforced" 0 installer_warning_done
-    MessageBox MB_ICONEXCLAMATION|MB_OK "OpenPath is installed and web filtering is active, but this Windows does not enforce AppLocker: students can still open any program, including other browsers. Install the latest Windows updates (October 2022 or later) and restart the computer." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION|MB_OK "OpenPath is installed and web filtering is active, but this Windows does not enforce AppLocker: students can still open any program, including other browsers." /SD IDOK
 installer_warning_done:
 SectionEnd

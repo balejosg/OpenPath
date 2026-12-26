@@ -5,6 +5,34 @@
 # used by Invoke-OpenPathAppLockerFallbackRemoval. Dot-sourced by
 # Installer.Cleanup.ps1 and Uninstall-OpenPath.ps1.
 
+function Test-OpenPathWindowsHomeEdition {
+    <#
+    .SYNOPSIS
+        Returns true when the Windows edition is a Home SKU (Core, CoreSingleLanguage, etc.).
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$EditionId
+    )
+
+    if (-not $PSBoundParameters.ContainsKey('EditionId')) {
+        $EditionId = ''
+        try {
+            $currentVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+            if ($currentVersion -and $currentVersion.PSObject.Properties['EditionID']) {
+                $EditionId = [string]$currentVersion.EditionID
+            }
+        }
+        catch {
+            $EditionId = ''
+        }
+    }
+
+    return ([string]$EditionId).Trim() -match '^Core'
+}
+
 function Get-OpenPathManagedAppLockerRuleCount {
     <#
     .SYNOPSIS
@@ -24,6 +52,9 @@ function Get-OpenPathManagedAppLockerRuleCount {
     # passed rather than whether it is null.
     if (-not $PSBoundParameters.ContainsKey('PolicyXml')) {
         if (-not (Get-Command -Name Get-AppLockerPolicy -ErrorAction SilentlyContinue)) {
+            if (Test-OpenPathWindowsHomeEdition) {
+                return 0
+            }
             if ($WhenCmdletUnavailable -eq 'Throw') {
                 throw 'AppLocker policy cmdlet is unavailable; manual recovery is required.'
             }
@@ -172,6 +203,9 @@ function Invoke-OpenPathAppLockerFallbackRemoval {
         }
     }
     if (($ruleCount -eq 0 -or $ruleCount -lt 0) -and -not $mdmPolicyPresent) {
+        if ($ruleCount -lt 0 -and $WhenCmdletUnavailable -eq 'Throw') {
+            throw 'AppLocker policy cmdlet is unavailable; manual recovery is required.'
+        }
         return [PSCustomObject]@{
             RuleCount = [int]$ruleCount
             MdmPolicyPresent = $false

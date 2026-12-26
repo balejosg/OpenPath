@@ -574,6 +574,70 @@ function Invoke-OpenPathInstallerExistingInstallCleanup {
     return $true
 }
 
+function Test-OpenPathInstallerFirewallRulesPresent {
+    <#
+    .SYNOPSIS
+        Returns true when any OpenPath-DNS-* or OpenPath-VM-* firewall rule still exists,
+        or when the firewall rule store cannot be queried.
+    #>
+    if (-not (Get-Command -Name Get-NetFirewallRule -ErrorAction SilentlyContinue)) { return $false }
+
+    foreach ($prefix in @('OpenPath-DNS-*', 'OpenPath-VM-*')) {
+        try {
+            $remaining = @(Get-NetFirewallRule -DisplayName $prefix -ErrorAction Stop)
+            if ($remaining.Count -gt 0) {
+                return $true
+            }
+        }
+        catch {
+            $message = [string]$_
+            if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*' -or
+                $message -match 'No MSFT_NetFirewallRule objects found') {
+                continue
+            }
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Write-OpenPathInstallerRollbackLogLine {
+    # Best-effort WARN line written to openpath.log when the log directory already exists.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Message
+    )
+
+    if (Get-Command -Name Write-OpenPathInstallerLogEntry -ErrorAction SilentlyContinue) {
+        Write-OpenPathInstallerLogEntry -OpenPathRoot $OpenPathRoot -Level WARN -Message $Message
+        return
+    }
+
+    try {
+        $logDir = Join-Path $OpenPathRoot 'data\logs'
+        if (-not (Test-Path -LiteralPath $logDir)) { return }
+        $logPath = Join-Path $logDir 'openpath.log'
+        $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        $entry = "$timestamp [WARN] [Installer.Cleanup.ps1] [PID:$PID] $Message$([Environment]::NewLine)"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($entry)
+        $stream = [System.IO.File]::Open($logPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $stream.Seek(0, [System.IO.SeekOrigin]::End) | Out-Null
+            $stream.Write($bytes, 0, $bytes.Length)
+        }
+        finally {
+            $stream.Dispose()
+        }
+    }
+    catch {
+        # Best-effort rollback logging must never mask rollback results.
+    }
+}
+
 function Invoke-OpenPathInstallRollback {
     <#
     .SYNOPSIS
@@ -601,10 +665,42 @@ function Invoke-OpenPathInstallRollback {
     try { $null = Remove-OpenPathInstallerAppLockerRules -OpenPathRoot $OpenPathRoot } catch { $rollbackErrors += "applocker: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback AppLocker cleanup failed: $_" } }
     try { Remove-OpenPathInstallerRestrictedGroup } catch { $rollbackErrors += "restrictedGroup: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback restricted group cleanup failed: $_" } }
     try { Remove-OpenPathInstallerBrowserArtifacts } catch { $rollbackErrors += "browserArtifacts: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback browser artifacts cleanup failed: $_" } }
-    # An adapter still on 127.0.0.1 needs a running engine: then neither engine is touched.
-    # Adapters that cannot be read count as still local.
+    # Check connectivity state (no active adapter on 127.0.0.1 and no OpenPath firewall rules).
+    # Adapters or firewall rules that cannot be read count as not restored.
     $adaptersStillLocal = $true
-    try { $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent } catch { $rollbackErrors += "dns: $_" }
+    $dnsProbeError = ''
+    try { $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent } catch { $dnsProbeError = [string]$_ }
+    $firewallRulesRemain = Test-OpenPathInstallerFirewallRulesPresent
+    $dnsRestored = (-not $adaptersStillLocal) -and (-not $firewallRulesRemain)
+    $dnsRestoreRetryAttempted = $false
+
+    if (-not $dnsRestored) {
+        $dnsRestoreRetryAttempted = $true
+        $reasons = @()
+        if ($adaptersStillLocal) { $reasons += 'loopback-dns' }
+        if ($firewallRulesRemain) { $reasons += 'firewall-rules' }
+        $retryMessage = "Rollback connectivity check failed ($($reasons -join ', ')); retrying DNS/firewall restore once."
+        if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  $retryMessage" }
+        Write-OpenPathInstallerRollbackLogLine -OpenPathRoot $OpenPathRoot -Message $retryMessage
+
+        if ($adaptersStillLocal) {
+            try { Restore-OpenPathInstallerDnsSettings } catch { $rollbackErrors += "dns: retry failed: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback DNS retry failed: $_" } }
+        }
+        if ($firewallRulesRemain) {
+            try { Remove-OpenPathInstallerFirewallRules } catch { $rollbackErrors += "firewall: retry failed: $_"; if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning "  Rollback firewall retry failed: $_" } }
+        }
+
+        $adaptersStillLocal = $true
+        $dnsProbeError = ''
+        try { $adaptersStillLocal = Test-OpenPathDnsLoopbackResolverPresent } catch { $dnsProbeError = [string]$_ }
+        $firewallRulesRemain = Test-OpenPathInstallerFirewallRulesPresent
+        $dnsRestored = (-not $adaptersStillLocal) -and (-not $firewallRulesRemain)
+        Write-OpenPathInstallerRollbackLogLine -OpenPathRoot $OpenPathRoot -Message "Rollback connectivity retry finished; dnsRestored=$dnsRestored adaptersStillLocal=$adaptersStillLocal firewallRulesRemain=$firewallRulesRemain."
+    }
+
+    if ($dnsProbeError) {
+        $rollbackErrors += "dns: $dnsProbeError"
+    }
     if ($adaptersStillLocal) {
         $rollbackErrors += 'dns: an adapter still points at 127.0.0.1; the DNS engine was left running'
         if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback left the DNS engine running: an adapter still points at 127.0.0.1' }
@@ -659,15 +755,23 @@ function Invoke-OpenPathInstallRollback {
         $rollbackErrors += "applockerVerify: $_"
     }
 
+    if ($firewallRulesRemain) {
+        $verifiedNonOperational = $false
+        $rollbackErrors += 'firewall: OpenPath firewall rules are still present after rollback retry'
+        if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) { Write-InstallerWarning '  Rollback verification warning: OpenPath firewall rules are still present' }
+    }
+
     $script:OpenPathInstallRollbackResult = [pscustomobject]@{
-        Attempted              = $true
-        Success                = ($rollbackErrors.Count -eq 0)
-        VerifiedNonOperational = $verifiedNonOperational
-        Errors                 = @($rollbackErrors)
+        Attempted                = $true
+        Success                  = ($rollbackErrors.Count -eq 0)
+        VerifiedNonOperational   = $verifiedNonOperational
+        DnsRestored              = [bool]$dnsRestored
+        DnsRestoreRetryAttempted = [bool]$dnsRestoreRetryAttempted
+        Errors                   = @($rollbackErrors)
     }
 
     if (Get-Command Write-InstallerWarning -ErrorAction SilentlyContinue) {
-        Write-InstallerWarning "Rollback completed; verifiedNonOperational=$verifiedNonOperational errors=$($rollbackErrors.Count); OpenPath logs were left in place for diagnosis."
+        Write-InstallerWarning "Rollback completed; verifiedNonOperational=$verifiedNonOperational dnsRestored=$dnsRestored errors=$($rollbackErrors.Count); OpenPath logs were left in place for diagnosis."
     }
 
     return $script:OpenPathInstallRollbackResult

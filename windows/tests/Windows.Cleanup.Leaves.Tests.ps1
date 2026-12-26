@@ -269,12 +269,67 @@ Describe "Cleanup leaves" {
                 Should -Throw '*Unable to inspect local AppLocker policy; manual recovery is required.*'
         }
 
-        It "Returns -1 or throws when the AppLocker cmdlet is unavailable" {
+        It "Returns -1 or throws when the AppLocker cmdlet is unavailable on non-Home Windows" {
             Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Get-AppLockerPolicy' }
+            Mock Test-OpenPathWindowsHomeEdition { $false }
 
             Get-OpenPathManagedAppLockerRuleCount | Should -Be -1
             { Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable Throw } |
                 Should -Throw '*AppLocker policy cmdlet is unavailable; manual recovery is required.*'
+        }
+
+        It "Detects Windows Home editions by EditionID prefix" {
+            Test-OpenPathWindowsHomeEdition -EditionId 'Core' | Should -BeTrue
+            Test-OpenPathWindowsHomeEdition -EditionId 'CoreSingleLanguage' | Should -BeTrue
+            Test-OpenPathWindowsHomeEdition -EditionId 'CoreCountrySpecific' | Should -BeTrue
+            Test-OpenPathWindowsHomeEdition -EditionId 'Professional' | Should -BeFalse
+            Test-OpenPathWindowsHomeEdition -EditionId 'Enterprise' | Should -BeFalse
+            Test-OpenPathWindowsHomeEdition -EditionId 'Education' | Should -BeFalse
+            Test-OpenPathWindowsHomeEdition -EditionId '' | Should -BeFalse
+        }
+
+        It "Returns 0 rules without throwing on Windows Home when the AppLocker cmdlet is unavailable" {
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Get-AppLockerPolicy' }
+            Mock Test-OpenPathWindowsHomeEdition { $true }
+
+            Get-OpenPathManagedAppLockerRuleCount | Should -Be 0
+            Get-OpenPathManagedAppLockerRuleCount -WhenCmdletUnavailable Throw | Should -Be 0
+        }
+
+        It "Allows fallback removal to skip on Home without cmdlets, while Pro with staged AppControl.psm1 still throws" {
+            $root = Join-Path $TestDrive ('ac-edition-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            $modulePath = Join-Path $root 'AppControl.psm1'
+            Set-Content -LiteralPath $modulePath -Encoding ASCII -Value @'
+function Test-OpenPathAppControlMdmPolicyPresent {
+    param([string]$OpenPathRoot)
+    return $false
+}
+function Remove-OpenPathNonAdminAppControl {
+    param([string]$OpenPathRoot, [switch]$Confirm)
+    return $true
+}
+Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-OpenPathNonAdminAppControl
+'@
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Get-AppLockerPolicy' }
+            try {
+                Mock Test-OpenPathWindowsHomeEdition { $true }
+                $homeResult = Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $root -ModuleCandidatePaths @($modulePath) -WhenCmdletUnavailable Throw
+                $homeResult.RuleCount | Should -Be 0
+                $homeResult.Skipped | Should -BeTrue
+                $homeResult.Removed | Should -BeFalse
+
+                Mock Test-OpenPathWindowsHomeEdition { $false }
+                { Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $root -ModuleCandidatePaths @($modulePath) -WhenCmdletUnavailable Throw } |
+                    Should -Throw '*AppLocker policy cmdlet is unavailable; manual recovery is required.*'
+                { Invoke-OpenPathAppLockerFallbackRemoval -OpenPathRoot $root -WhenCmdletUnavailable Throw } |
+                    Should -Throw '*AppLocker policy cmdlet is unavailable; manual recovery is required.*'
+            }
+            finally {
+                Remove-Module -Name AppControl -Force -ErrorAction SilentlyContinue
+                Remove-Item Function:\Remove-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Item Function:\Test-OpenPathAppControlMdmPolicyPresent -ErrorAction SilentlyContinue
+            }
         }
 
         It "Throws manual recovery guidance when the AppLocker query fails" {

@@ -102,6 +102,7 @@ $OpenPathRoot = Resolve-OpenPathWindowsRoot
 . (Join-Path $installerHelperRoot 'Installer.Enrollment.ps1')
 . (Join-Path $installerHelperRoot 'Installer.Offline.ps1')
 . (Join-Path $installerHelperRoot 'Installer.SmartAppControl.ps1')
+. (Join-Path $installerHelperRoot 'Installer.SystemSupport.ps1')
 
 $offlineMode = [bool]$OfflineConfigPath
 $offlineConfigMode = 'EmbeddedToken'
@@ -264,41 +265,6 @@ if (($FirefoxExtensionId -and -not $FirefoxExtensionInstallUrl) -or ($FirefoxExt
     throw '-FirefoxExtensionId and -FirefoxExtensionInstallUrl must be provided together'
 }
 
-function Write-OpenPathInstallerFailureStatus {
-    param(
-        [string]$Path = '',
-        [string]$Phase = 'startup',
-        [bool]$RollbackAttempted = $false,
-        [object]$RollbackResult = $null,
-        [object]$AppControlDiagnostic = $null
-    )
-
-    if (-not $Path) {
-        return
-    }
-
-    $safePhase = if ($Phase -match '^[A-Za-z0-9-]{1,64}$') { $Phase } else { 'startup' }
-    try {
-        $parent = Split-Path $Path -Parent
-        if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-            New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        }
-        Set-Content -LiteralPath $Path -Value $safePhase -NoNewline -Encoding ASCII -Force
-
-        $jsonPath = "$Path.json"
-        $statusObj = [pscustomobject]@{
-            Phase             = $safePhase
-            RollbackAttempted = $RollbackAttempted
-            RollbackResult    = $RollbackResult
-            AppControlDiagnostic = $AppControlDiagnostic
-        }
-        Write-OpenPathAtomicJsonFile -Path $jsonPath -Data $statusObj -Depth 10
-    }
-    catch {
-        # Failure diagnostics must never replace the original installer error.
-    }
-}
-
 function Get-OpenPathInstallerFailurePhase {
     $phase = $script:OpenPathInstallerCurrentPhase
     if ($phase -notin @('acrylic-install-local', 'enrollment-save-pending') -or -not $FailureStatusPath) {
@@ -378,16 +344,77 @@ function Set-OpenPathOfflinePayloadFailurePhase {
 
 trap {
     $failurePhase = Get-OpenPathInstallerFailurePhase
-    if ($script:OpenPathInstallerMutated) {
-        Invoke-OpenPathInstallRollback -OpenPathRoot $OpenPathRoot
+    $failureCode = [string]$script:OpenPathInstallerFailureCode
+    if (-not $failureCode -and $script:OpenPathAppControlDiagnostic -and $script:OpenPathAppControlDiagnostic.PSObject.Properties['ReasonCodes']) {
+        $firstReason = [string](@($script:OpenPathAppControlDiagnostic.ReasonCodes) | Select-Object -First 1)
+        if ($firstReason -match '^[A-Za-z0-9_-]{1,64}$') { $failureCode = $firstReason }
     }
+    $sensitiveValues = @(Get-OpenPathInstallerSensitiveValues `
+            -WhitelistUrl $WhitelistUrl `
+            -EnrollmentToken $EnrollmentToken `
+            -RegistrationToken $RegistrationToken `
+            -HealthApiSecret $HealthApiSecret `
+            -DeferredEnrollmentPin $deferredEnrollmentPinValue)
+    $rawFailureMessage = if ($_.Exception) { [string]$_.Exception.Message } else { [string]$_ }
+    $redactedFailureMessage = ConvertTo-OpenPathInstallerRedactedText -Text $rawFailureMessage -SensitiveValues $sensitiveValues
+    $codeForLog = if ($failureCode) { $failureCode } else { 'none' }
+
+    Write-OpenPathInstallerLogEntry `
+        -OpenPathRoot $OpenPathRoot `
+        -Level ERROR `
+        -CreateLogDirectory:([bool]$script:OpenPathInstallerMutated) `
+        -SensitiveValues $sensitiveValues `
+        -Message "Install failed: phase=$failurePhase code=$codeForLog message=$redactedFailureMessage"
+
+    $rollbackUnexpectedError = ''
+    if ($script:OpenPathInstallerMutated) {
+        try {
+            Invoke-OpenPathInstallRollback -OpenPathRoot $OpenPathRoot | Out-Null
+        }
+        catch {
+            $rollbackUnexpectedError = ConvertTo-OpenPathInstallerRedactedText -Text ([string]$_.Exception.Message) -SensitiveValues $sensitiveValues
+            if (-not $script:OpenPathInstallRollbackResult) {
+                $script:OpenPathInstallRollbackResult = [pscustomobject]@{
+                    Attempted              = $true
+                    Success                = $false
+                    VerifiedNonOperational = $false
+                    DnsRestored            = $false
+                    Errors                 = @("dns: rollback exception: $rollbackUnexpectedError")
+                }
+            }
+        }
+        $rb = $script:OpenPathInstallRollbackResult
+        $rbSuccess = if ($rb -and $rb.PSObject.Properties['Success']) { [bool]$rb.Success } else { $false }
+        $rbVerified = if ($rb -and $rb.PSObject.Properties['VerifiedNonOperational']) { [bool]$rb.VerifiedNonOperational } else { $false }
+        $rbDnsRestored = if ($rb -and $rb.PSObject.Properties['DnsRestored']) { [bool]$rb.DnsRestored } else { $false }
+        $rbErrors = if ($rb -and $rb.PSObject.Properties['Errors'] -and @($rb.Errors).Count -gt 0) {
+            ConvertTo-OpenPathInstallerRedactedText -Text (@($rb.Errors) -join '; ') -SensitiveValues $sensitiveValues
+        }
+        elseif ($rollbackUnexpectedError) {
+            $rollbackUnexpectedError
+        }
+        else {
+            'none'
+        }
+        Write-OpenPathInstallerLogEntry `
+            -OpenPathRoot $OpenPathRoot `
+            -Level ERROR `
+            -CreateLogDirectory:$true `
+            -SensitiveValues $sensitiveValues `
+            -Message "Install rollback result: phase=$failurePhase code=$codeForLog success=$rbSuccess verifiedNonOperational=$rbVerified dnsRestored=$rbDnsRestored errors=$rbErrors"
+    }
+
     Write-OpenPathInstallerFailureStatus `
         -Path $FailureStatusPath `
         -Phase $failurePhase `
+        -Code $failureCode `
         -RollbackAttempted ([bool]$script:OpenPathInstallerMutated) `
         -RollbackResult $script:OpenPathInstallRollbackResult `
         -AppControlDiagnostic $script:OpenPathAppControlDiagnostic
-    Write-InstallerError "ERROR: $($_.Exception.Message)"
+    Write-InstallerError "ERROR: $redactedFailureMessage"
+    if ($rollbackUnexpectedError) {
+        Write-InstallerError "ERROR: Rollback also failed: $rollbackUnexpectedError"
+    }
     exit 1
 }
 
@@ -421,6 +448,7 @@ $script:installPlan = $installPlan
 $script:OpenPathInstallPhaseResults = @()
 $script:OpenPathInstallerMutated = $false
 $script:OpenPathInstallerRollingBack = $false
+$script:OpenPathInstallerFailureCode = ''
 $script:OpenPathAppControlDiagnostic = $null
 
 
@@ -503,6 +531,22 @@ if ($WhatIfPreference) {
     }
     exit 0
 }
+
+$script:OpenPathSystemSupportResult = $null
+$phaseResult = Invoke-OpenPathPlannedPhase -Name 'system-support' -Action {
+    $support = Test-OpenPathInstallerSystemSupport `
+        -AppControlRequired:$enforceManagedBrowserBoundary `
+        -OpenPathRoot $OpenPathRoot
+    Set-Variable -Name OpenPathSystemSupportResult -Scope Script -Value $support
+    if (-not $support.Supported) {
+        $script:OpenPathInstallerFailureCode = [string]$support.ReasonCode
+        throw "This Windows installation cannot enforce application control ($($support.ReasonCode)). No changes were made."
+    }
+    if ($support.WarningCode) {
+        Write-InstallerWarning "  WARNING: AppLocker pre-check reported $($support.WarningCode); continuing with web filtering while application blocking may not enforce."
+    }
+}
+Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'existing-install-cleanup' -Action {
     $scriptDir = Copy-OpenPathInstallerSourceForReinstall `
@@ -1115,7 +1159,7 @@ $phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-not
         . (Join-Path $OpenPathRoot 'lib\internal\EndpointPosture.ps1')
         $editionPosture = Get-OpenPathAppLockerEditionPosture
         if ($editionPosture.State -eq 'not-enforced') {
-            $editionMessage = "AppLocker is not enforced on this Windows ($($editionPosture.EditionId) $($editionPosture.Build).$($editionPosture.Revision)): students can open any program, including other browsers. Install the latest Windows updates (October 2022 or later) and restart."
+            $editionMessage = "Web filtering is active, but AppLocker is not enforced on this Windows ($($editionPosture.EditionId) $($editionPosture.Build).$($editionPosture.Revision)): students can still open any program, including other browsers."
             Write-Host "  AppLocker: $editionMessage" -ForegroundColor Yellow
             try { Write-OpenPathLog $editionMessage -Level WARN } catch { }
             if ($WarningStatusPath) {

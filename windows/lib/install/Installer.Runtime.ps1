@@ -385,12 +385,150 @@ function Write-OpenPathInstallerSummary {
     Write-Host ''
 }
 
+if (-not (Get-Command -Name 'ConvertTo-OpenPathRedactedValue' -ErrorAction SilentlyContinue) -and $PSScriptRoot) {
+    $commonRedactionPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'internal\Common.Redaction.ps1'
+    if (Test-Path -LiteralPath $commonRedactionPath -PathType Leaf) {
+        . $commonRedactionPath
+    }
+}
+
+function ConvertTo-OpenPathInstallerRedactedText {
+    # Redacts known tokens, secrets, and bearer headers from installer diagnostics and
+    # flattens line breaks so multi-line errors cannot forge log entries.
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Text = '',
+
+        [string[]]$SensitiveValues = @()
+    )
+
+    if ([string]::IsNullOrEmpty($Text)) {
+        return ''
+    }
+
+    $redacted = $Text
+    if (Get-Command -Name 'ConvertTo-OpenPathRedactedValue' -ErrorAction SilentlyContinue) {
+        $redacted = [string](ConvertTo-OpenPathRedactedValue -Value $redacted)
+    }
+
+    $redacted = $redacted -replace '/w/[^/\s?#]+/', '/w/[redacted]/'
+    $redacted = $redacted -replace '(?i)(token=)[^&\s]+', '$1[redacted]'
+    $redacted = $redacted -replace '(?i)(Bearer\s+)[^\s"''`]+', '$1[redacted]'
+    $redacted = $redacted -replace '(?i)((?:machine|enrollment|registration|request|access|refresh|api)[_-]?token["''\s:=]+)[^\s"''&,;)}\]]+', '$1[redacted]'
+
+    foreach ($secret in @($SensitiveValues)) {
+        $secretText = [string]$secret
+        if (-not [string]::IsNullOrEmpty($secretText)) {
+            $redacted = [regex]::Replace($redacted, [regex]::Escape($secretText), '[redacted]')
+        }
+    }
+
+    $redacted = $redacted -replace '[\r\n]+', ' '
+    return $redacted.Trim()
+}
+
+function Get-OpenPathInstallerSensitiveValues {
+    # Collects secret strings held by the installer so error logs never echo them.
+    param(
+        [string]$WhitelistUrl = '',
+        [string]$EnrollmentToken = '',
+        [string]$RegistrationToken = '',
+        [string]$HealthApiSecret = '',
+        [string]$DeferredEnrollmentPin = ''
+    )
+
+    $values = [System.Collections.Generic.List[string]]::new()
+    if ($WhitelistUrl -and $WhitelistUrl -match '/w/([^/\s?#]+)/') {
+        $tokenSegment = [string]$Matches[1]
+        if ($tokenSegment -and $tokenSegment -ne '[redacted]') {
+            [void]$values.Add($tokenSegment)
+        }
+    }
+    foreach ($candidate in @($EnrollmentToken, $RegistrationToken, $HealthApiSecret, $DeferredEnrollmentPin)) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+            [void]$values.Add([string]$candidate)
+        }
+    }
+    return $values.ToArray()
+}
+
+function Write-OpenPathInstallerLogEntry {
+    # Appends a redacted diagnostic line directly to <OpenPathRoot>\data\logs\openpath.log
+    # without requiring Common.psm1 or emitting Write-Error. Leaves a nonexistent log directory
+    # alone unless -CreateLogDirectory is passed.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Message,
+
+        [ValidateSet('INFO', 'WARN', 'ERROR')]
+        [string]$Level = 'ERROR',
+
+        [switch]$CreateLogDirectory,
+
+        [string[]]$SensitiveValues = @()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OpenPathRoot)) {
+        return
+    }
+
+    try {
+        $logDir = Join-Path $OpenPathRoot 'data\logs'
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            if (-not $CreateLogDirectory) {
+                return
+            }
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+
+        $logPath = Join-Path $logDir 'openpath.log'
+        $safeMessage = ConvertTo-OpenPathInstallerRedactedText -Text $Message -SensitiveValues $SensitiveValues
+        $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        $entry = "$timestamp [$Level] [Install-OpenPath.ps1] [PID:$PID] $safeMessage$([Environment]::NewLine)"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($entry)
+
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            $stream = $null
+            try {
+                $stream = [System.IO.File]::Open(
+                    $logPath,
+                    [System.IO.FileMode]::OpenOrCreate,
+                    [System.IO.FileAccess]::Write,
+                    [System.IO.FileShare]::ReadWrite
+                )
+                $stream.Seek(0, [System.IO.SeekOrigin]::End) | Out-Null
+                $stream.Write($bytes, 0, $bytes.Length)
+                break
+            }
+            catch {
+                if ($attempt -lt 5) {
+                    Start-Sleep -Milliseconds (50 * $attempt)
+                }
+            }
+            finally {
+                if ($null -ne $stream) {
+                    $stream.Dispose()
+                }
+            }
+        }
+    }
+    catch {
+        # Failure diagnostics must never replace the original installer error.
+    }
+}
+
 function Write-OpenPathInstallerFailureStatus {
     param(
         [string]$Path = '',
         [string]$Phase = 'startup',
+        [string]$Code = '',
         [bool]$RollbackAttempted = $false,
-        [object]$RollbackResult = $null
+        [object]$RollbackResult = $null,
+        [object]$AppControlDiagnostic = $null
     )
 
     if (-not $Path) {
@@ -398,6 +536,7 @@ function Write-OpenPathInstallerFailureStatus {
     }
 
     $safePhase = if ($Phase -match '^[A-Za-z0-9-]{1,64}$') { $Phase } else { 'startup' }
+    $safeCode = if ($Code -and $Code -match '^[A-Za-z0-9_-]{1,64}$') { $Code } else { '' }
     try {
         $parent = Split-Path $Path -Parent
         if ($parent -and -not (Test-Path -LiteralPath $parent)) {
@@ -405,16 +544,138 @@ function Write-OpenPathInstallerFailureStatus {
         }
         Set-Content -LiteralPath $Path -Value $safePhase -NoNewline -Encoding ASCII -Force
 
+        $codePath = "$Path.code"
+        if ($safeCode) {
+            Set-Content -LiteralPath $codePath -Value $safeCode -NoNewline -Encoding ASCII -Force
+        }
+        elseif (Test-Path -LiteralPath $codePath -PathType Leaf) {
+            Remove-Item -LiteralPath $codePath -Force -ErrorAction SilentlyContinue
+        }
+
         $jsonPath = "$Path.json"
         $statusObj = [pscustomobject]@{
-            Phase             = $safePhase
-            RollbackAttempted = $RollbackAttempted
-            RollbackResult    = $RollbackResult
+            Phase                = $safePhase
+            Code                 = $safeCode
+            RollbackAttempted    = $RollbackAttempted
+            RollbackResult       = $RollbackResult
+            AppControlDiagnostic = $AppControlDiagnostic
         }
         Write-OpenPathAtomicJsonFile -Path $jsonPath -Data $statusObj -Depth 10
     }
     catch {
         # Failure diagnostics must never replace the original installer error.
+    }
+}
+
+function Invoke-OpenPathInstallerFailureHandling {
+    # Logs the first failure before running rollback, logs the rollback outcome afterwards,
+    # keeps the original cause first even when rollback fails, and writes bounded status files.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OpenPathRoot,
+
+        [string]$FailureStatusPath = '',
+
+        [string]$Phase = 'startup',
+
+        [string]$Code = '',
+
+        [string]$ErrorMessage = '',
+
+        [bool]$Mutated = $false,
+
+        [object]$AppControlDiagnostic = $null,
+
+        [string[]]$SensitiveValues = @(),
+
+        [scriptblock]$RollbackAction = $null
+    )
+
+    $safePhase = if ($Phase -match '^[A-Za-z0-9-]{1,64}$') { $Phase } else { 'startup' }
+    $safeCode = if ($Code -and $Code -match '^[A-Za-z0-9_-]{1,64}$') { $Code } else { '' }
+    if (-not $safeCode -and $AppControlDiagnostic -and $AppControlDiagnostic.PSObject.Properties['ReasonCodes']) {
+        $firstReason = [string](@($AppControlDiagnostic.ReasonCodes) | Select-Object -First 1)
+        if ($firstReason -match '^[A-Za-z0-9_-]{1,64}$') {
+            $safeCode = $firstReason
+        }
+    }
+
+    $redactedMessage = ConvertTo-OpenPathInstallerRedactedText -Text $ErrorMessage -SensitiveValues $SensitiveValues
+    $codeForLog = if ($safeCode) { $safeCode } else { 'none' }
+
+    Write-OpenPathInstallerLogEntry `
+        -OpenPathRoot $OpenPathRoot `
+        -Level ERROR `
+        -CreateLogDirectory:$Mutated `
+        -SensitiveValues $SensitiveValues `
+        -Message "Install failed: phase=$safePhase code=$codeForLog message=$redactedMessage"
+
+    $rollbackResult = $null
+    $rollbackUnexpectedError = ''
+    if ($Mutated) {
+        try {
+            if ($RollbackAction) {
+                $rollbackResult = & $RollbackAction $OpenPathRoot
+            }
+            else {
+                $rollbackResult = Invoke-OpenPathInstallRollback -OpenPathRoot $OpenPathRoot
+            }
+        }
+        catch {
+            $rollbackUnexpectedError = ConvertTo-OpenPathInstallerRedactedText -Text ([string]$_.Exception.Message) -SensitiveValues $SensitiveValues
+            $rollbackResult = [pscustomobject]@{
+                Attempted              = $true
+                Success                = $false
+                VerifiedNonOperational = $false
+                DnsRestored            = $false
+                Errors                 = @("dns: rollback exception: $rollbackUnexpectedError")
+            }
+        }
+
+        if ($null -eq $rollbackResult) {
+            $rollbackResult = $script:OpenPathInstallRollbackResult
+        }
+        $rbSuccess = if ($rollbackResult -and $rollbackResult.PSObject.Properties['Success']) { [bool]$rollbackResult.Success } else { $false }
+        $rbVerified = if ($rollbackResult -and $rollbackResult.PSObject.Properties['VerifiedNonOperational']) { [bool]$rollbackResult.VerifiedNonOperational } else { $false }
+        $rbDnsRestored = if ($rollbackResult -and $rollbackResult.PSObject.Properties['DnsRestored']) { [bool]$rollbackResult.DnsRestored } else { $false }
+        $rbErrors = if ($rollbackResult -and $rollbackResult.PSObject.Properties['Errors'] -and @($rollbackResult.Errors).Count -gt 0) {
+            ConvertTo-OpenPathInstallerRedactedText -Text (@($rollbackResult.Errors) -join '; ') -SensitiveValues $SensitiveValues
+        }
+        elseif ($rollbackUnexpectedError) {
+            $rollbackUnexpectedError
+        }
+        else {
+            'none'
+        }
+
+        Write-OpenPathInstallerLogEntry `
+            -OpenPathRoot $OpenPathRoot `
+            -Level ERROR `
+            -CreateLogDirectory:$true `
+            -SensitiveValues $SensitiveValues `
+            -Message "Install rollback result: phase=$safePhase code=$codeForLog success=$rbSuccess verifiedNonOperational=$rbVerified dnsRestored=$rbDnsRestored errors=$rbErrors"
+    }
+
+    Write-OpenPathInstallerFailureStatus `
+        -Path $FailureStatusPath `
+        -Phase $safePhase `
+        -Code $safeCode `
+        -RollbackAttempted $Mutated `
+        -RollbackResult $rollbackResult `
+        -AppControlDiagnostic $AppControlDiagnostic
+
+    if (Get-Command -Name Write-InstallerError -ErrorAction SilentlyContinue) {
+        Write-InstallerError "ERROR: $redactedMessage"
+        if ($rollbackUnexpectedError) {
+            Write-InstallerError "ERROR: Rollback also failed: $rollbackUnexpectedError"
+        }
+    }
+
+    return [pscustomobject]@{
+        Phase           = $safePhase
+        Code            = $safeCode
+        RedactedMessage = $redactedMessage
+        RollbackResult  = $rollbackResult
     }
 }
 

@@ -973,6 +973,11 @@ test('real NSIS failures preserve bounded structured AppControl diagnosis', () =
   );
   assert.match(
     nsiSource,
+    /CopyFiles \/SILENT "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code" "\$TEMP"/,
+    'NSIS should publish the bounded failure-code marker to the evidence temp root'
+  );
+  assert.match(
+    nsiSource,
     /CopyFiles \/SILENT "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.json" "\$TEMP"/,
     'NSIS should publish the structured installer diagnostic before its private extraction root is deleted'
   );
@@ -980,6 +985,16 @@ test('real NSIS failures preserve bounded structured AppControl diagnosis', () =
     nsiSource,
     /Delete "\$TEMP\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt"/,
     'NSIS should remove a stale installer failure-phase marker before a new run'
+  );
+  assert.match(
+    nsiSource,
+    /Delete "\$TEMP\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code"/,
+    'NSIS should remove a stale installer failure-code marker before a new run'
+  );
+  assert.match(
+    nsiSource,
+    /installer_child_failed:\s+Call ResolveInstallerFailureMessage\s+MessageBox MB_ICONSTOP\|MB_OK "\$InstallerFailureMessage" \/SD IDOK/,
+    'NSIS should resolve clear bounded failure messages from status files'
   );
   assert.match(
     nsiSource,

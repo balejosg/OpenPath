@@ -727,6 +727,7 @@ Describe "Installer cleanup helper" {
 
             $global:openPathInstallerFirewallEvents = [System.Collections.Generic.List[string]]::new()
             $global:openPathInstallerOutboundState = $null
+            $global:openPathInstallerFirewallRulesCleared = $false
             # Never read or delete real C:\OpenPath state on a Windows runner: every data file is
             # absent unless a test provides the outbound state text.
             Mock Test-Path {
@@ -748,12 +749,14 @@ Describe "Installer cleanup helper" {
             }
             Mock Get-NetFirewallRule {
                 param($DisplayName, $Group)
+                if ($global:openPathInstallerFirewallRulesCleared) { return @() }
                 if ($Group) { return [PSCustomObject]@{ DisplayName = 'OpenPath-group-rule' } }
                 return [PSCustomObject]@{ DisplayName = 'OpenPath-DNS-rule' }
             }
             Mock Remove-NetFirewallRule {
                 param([string[]]$DisplayName, [string]$Group, [Parameter(ValueFromPipeline = $true)]$InputObject)
                 process {
+                    $global:openPathInstallerFirewallRulesCleared = $true
                     if ($null -ne $InputObject) {
                         $global:openPathInstallerFirewallEvents.Add("remove:$($InputObject.DisplayName)")
                         return
@@ -768,7 +771,7 @@ Describe "Installer cleanup helper" {
         }
 
         AfterEach {
-            Remove-Variable -Name openPathInstallerFirewallEvents, openPathInstallerOutboundState -Scope Global -ErrorAction SilentlyContinue
+            Remove-Variable -Name openPathInstallerFirewallEvents, openPathInstallerOutboundState, openPathInstallerFirewallRulesCleared -Scope Global -ErrorAction SilentlyContinue
             if ($script:createdCDrive) {
                 Microsoft.PowerShell.Management\Remove-PSDrive -Name C -Scope Global -ErrorAction SilentlyContinue
             }
@@ -2060,6 +2063,114 @@ Describe "Installer cleanup with two DNS engines" {
 
             $script:services[$Expected].Status | Should -Be 'Running'
             $script:services[$Expected].StartType | Should -Be 'Automatic'
+        }
+
+        It "Reports DnsRestored=true with no retry when neither loopback DNS nor OpenPath firewall rules remain" {
+            Mock Test-OpenPathInstallerFirewallRulesPresent { $false }
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.DnsRestored | Should -BeTrue
+            $result.DnsRestoreRetryAttempted | Should -BeFalse
+            $result.Success | Should -BeTrue
+            Should -Invoke Restore-OpenPathInstallerDnsSettings -Times 1 -Exactly
+            Should -Invoke Remove-OpenPathInstallerFirewallRules -Times 1 -Exactly
+        }
+
+        It "Retries DNS restore once and logs it when loopback DNS remains after the first pass" {
+            $script:loopbackChecks = 0
+            Mock Test-OpenPathDnsLoopbackResolverPresent {
+                $script:loopbackChecks++
+                return ($script:loopbackChecks -eq 1)
+            }
+            Mock Test-OpenPathInstallerFirewallRulesPresent { $false }
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.DnsRestoreRetryAttempted | Should -BeTrue
+            $result.DnsRestored | Should -BeTrue
+            $result.Success | Should -BeTrue
+            Should -Invoke Restore-OpenPathInstallerDnsSettings -Times 2 -Exactly
+            Get-Content -LiteralPath (Join-Path $script:root 'data\logs\openpath.log') -Raw |
+                Should -Match 'retrying DNS/firewall restore once'
+        }
+
+        It "Retries firewall removal once and logs it when OpenPath firewall rules remain after the first pass" {
+            $script:fwChecks = 0
+            Mock Test-OpenPathDnsLoopbackResolverPresent { $false }
+            Mock Test-OpenPathInstallerFirewallRulesPresent {
+                $script:fwChecks++
+                return ($script:fwChecks -eq 1)
+            }
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.DnsRestoreRetryAttempted | Should -BeTrue
+            $result.DnsRestored | Should -BeTrue
+            $result.Success | Should -BeTrue
+            Should -Invoke Remove-OpenPathInstallerFirewallRules -Times 2 -Exactly
+            Get-Content -LiteralPath (Join-Path $script:root 'data\logs\openpath.log') -Raw |
+                Should -Match 'firewall-rules'
+        }
+
+        It "Reports DnsRestored=false and records a firewall error when OpenPath rules still remain after retry" {
+            Mock Test-OpenPathDnsLoopbackResolverPresent { $false }
+            Mock Test-OpenPathInstallerFirewallRulesPresent { $true }
+
+            $result = Invoke-OpenPathInstallRollback -OpenPathRoot $script:root
+
+            $result.DnsRestoreRetryAttempted | Should -BeTrue
+            $result.DnsRestored | Should -BeFalse
+            $result.Success | Should -BeFalse
+            $result.VerifiedNonOperational | Should -BeFalse
+            @($result.Errors | Where-Object { $_ -like 'firewall:*' }).Count | Should -Be 1
+            Should -Invoke Remove-OpenPathInstallerFirewallRules -Times 2 -Exactly
+        }
+
+        It "Reports no AppLocker error on Home without cmdlets, while Pro without cmdlets records applocker error" {
+            $noModuleRoot = Join-Path $TestDrive ('no-module-root-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $noModuleRoot 'data\logs') -Force | Out-Null
+            $noModuleCleanup = Join-Path $noModuleRoot 'pkg'
+            foreach ($folder in @('install', 'internal')) {
+                $target = Join-Path $noModuleCleanup 'lib' $folder
+                New-Item -ItemType Directory -Path $target -Force | Out-Null
+                Copy-Item -Path (Join-Path $PSScriptRoot '..' 'lib' $folder '*.ps1') -Destination $target -Force
+            }
+            $resultJson = & pwsh -NoProfile -Command @"
+. '$noModuleCleanup\lib\install\Installer.Cleanup.ps1'
+function global:Get-Command {
+    [CmdletBinding()]
+    param([Parameter(Position=0)][string[]]`$Name, [string]`$CommandType, [string]`$Module)
+    if (@(`$Name) -contains 'Get-AppLockerPolicy') { return `$null }
+    Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
+}
+function global:Stop-OpenPathInstallerScheduledTasks { }
+function global:Restore-OpenPathInstallerDnsSettings { }
+function global:Remove-OpenPathInstallerFirewallRules { }
+function global:Restore-OpenPathVmInternet { param(`$OpenPathRoot) }
+function global:Remove-OpenPathInstallerRestrictedGroup { }
+function global:Remove-OpenPathInstallerBrowserArtifacts { }
+function global:Stop-OpenPathInstallerAcrylicService { param([switch]`$KeepAcrylic) }
+function global:Remove-OpenPathInstallerAgentService { }
+function global:Remove-OpenPathDnsEngineRecord { param(`$OpenPathRoot) }
+function global:Remove-OpenPathInstallerDnsFailureArtifacts { param(`$OpenPathRoot) }
+function global:Test-OpenPathDnsLoopbackResolverPresent { `$false }
+function global:Test-OpenPathInstallerFirewallRulesPresent { `$false }
+function global:Test-OpenPathRestrictedLocalGroupPresent { `$false }
+function global:Test-OpenPathWindowsHomeEdition { `$true }
+`$script:OpenPathInstallerRollingBack = `$false
+`$homeRes = Invoke-OpenPathInstallRollback -OpenPathRoot '$noModuleRoot'
+function global:Test-OpenPathWindowsHomeEdition { `$false }
+`$script:OpenPathInstallerRollingBack = `$false
+`$proRes = Invoke-OpenPathInstallRollback -OpenPathRoot '$noModuleRoot'
+[pscustomobject]@{ Home = `$homeRes; Pro = `$proRes } | ConvertTo-Json -Depth 5 -Compress
+"@ | ConvertFrom-Json
+
+            $resultJson.Home.Success | Should -BeTrue
+            $resultJson.Home.VerifiedNonOperational | Should -BeTrue
+            @($resultJson.Home.Errors | Where-Object { $_ -like 'applocker*' }).Count | Should -Be 0
+            $resultJson.Pro.Success | Should -BeFalse
+            @($resultJson.Pro.Errors | Where-Object { $_ -like 'applocker:*' }).Count | Should -Be 1
         }
     }
 }

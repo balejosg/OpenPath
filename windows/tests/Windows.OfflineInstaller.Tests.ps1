@@ -991,6 +991,115 @@ Describe "Offline installer" {
         }
     }
 
+    Context "NSIS installer failure and warning messages" {
+        BeforeAll {
+            $script:nsiPath = Join-Path $PSScriptRoot '..' 'offline-installer' 'OpenPath-Windows-Setup.nsi'
+            $script:nsiContent = Get-Content -LiteralPath $script:nsiPath -Raw
+            $fnStart = $script:nsiContent.IndexOf('Function ResolveInstallerFailureMessage')
+            $fnEnd = $script:nsiContent.IndexOf('FunctionEnd', $fnStart)
+            $script:resolveFn = $script:nsiContent.Substring($fnStart, $fnEnd - $fnStart)
+
+            function script:Resolve-NsisFailureMessageFromSource {
+                param(
+                    [AllowEmptyString()][string]$CodeContent = '',
+                    [AllowEmptyString()][string]$PhaseContent = '',
+                    [int]$ExitCode = 1
+                )
+
+                $safeCode = ''
+                if ($CodeContent) {
+                    $trimmed = $CodeContent.TrimEnd("`r", "`n")
+                    if ($trimmed -match '^[A-Za-z0-9_-]{1,64}$') { $safeCode = $trimmed }
+                }
+                $safePhase = ''
+                if ($PhaseContent) {
+                    $trimmed = $PhaseContent.TrimEnd("`r", "`n")
+                    if ($trimmed -match '^[A-Za-z0-9-]{1,64}$') { $safePhase = $trimmed }
+                }
+
+                $messages = @{}
+                foreach ($m in [regex]::Matches($script:resolveFn, '(?m)^\s*(failure_msg_[a-z_]+):\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"')) {
+                    $messages[$m.Groups[1].Value] = $m.Groups[2].Value
+                }
+
+                if ($safeCode -eq 'install_unsupported_app_control') { return $messages['failure_msg_unsupported'] }
+                if ($safePhase -eq 'app-control') { return $messages['failure_msg_app_control'] }
+                if ($safePhase -eq 'enrollment' -or $safePhase.StartsWith('enrollment-')) { return $messages['failure_msg_enrollment'] }
+                if ($safePhase -eq 'preflight') { return $messages['failure_msg_preflight'] }
+                if ($safePhase) {
+                    return $messages['failure_msg_generic'] -replace '\$InstallerFailurePhase', $safePhase -replace '\$1', "$ExitCode"
+                }
+                return $messages['failure_msg_generic_no_phase'] -replace '\$1', "$ExitCode"
+            }
+        }
+
+        It "maps each known code and phase to its distinct English message" {
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailureCode "install_unsupported_app_control" failure_msg_unsupported'
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "app-control" failure_msg_app_control'
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "enrollment" failure_msg_enrollment'
+            $script:resolveFn | Should -Match 'StrCmp \$R4 "enrollment-" failure_msg_enrollment'
+            $script:resolveFn | Should -Match 'StrCmp \$InstallerFailurePhase "preflight" failure_msg_preflight'
+
+            # Parse the generic phase branch directly since it precedes failure_msg_unsupported without a label.
+            $genericWithPhase = [regex]::Match($script:resolveFn, 'StrCmp \$InstallerFailurePhase "" failure_msg_generic_no_phase\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+            $genericWithPhase | Should -Not -BeNullOrEmpty
+
+            $unsupported = [regex]::Match($script:resolveFn, 'failure_msg_unsupported:\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+            $appControl = [regex]::Match($script:resolveFn, 'failure_msg_app_control:\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+            $enrollment = [regex]::Match($script:resolveFn, 'failure_msg_enrollment:\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+            $preflight = [regex]::Match($script:resolveFn, 'failure_msg_preflight:\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+            $genericNoPhase = [regex]::Match($script:resolveFn, 'failure_msg_generic_no_phase:\s*\r?\n\s*StrCpy \$InstallerFailureMessage "([^"]+)"').Groups[1].Value
+
+            $unsupported | Should -Match 'cannot enforce application blocking'
+            $unsupported | Should -Match 'no changes were made'
+            $appControl | Should -Match 'NOT protected'
+            $appControl | Should -Match 'rolled back'
+            $enrollment | Should -Match 'network connection'
+            $enrollment | Should -Match 'PIN'
+            $preflight | Should -Match 'prerequisite'
+            $preflight | Should -Match 'openpath\.log'
+            $genericWithPhase | Should -Match '\$InstallerFailurePhase'
+            $genericWithPhase | Should -Match 'openpath\.log'
+            $genericNoPhase | Should -Match 'exit code \$1'
+            $genericNoPhase | Should -Match 'openpath\.log'
+
+            # Invalid free text must never pass validation or be echoed.
+            Resolve-NsisFailureMessageFromSource -CodeContent 'not valid code!' -PhaseContent '' -ExitCode 9 | Should -Match 'exit code 9'
+            Resolve-NsisFailureMessageFromSource -CodeContent '' -PhaseContent 'free text with spaces' -ExitCode 7 | Should -Not -Match 'free text'
+            Resolve-NsisFailureMessageFromSource -CodeContent '' -PhaseContent '' -ExitCode 5 | Should -Match 'exit code 5'
+        }
+
+        It "wires ResolveInstallerFailureMessage and ReadBoundedStatusToken without modifying exit code register `$1" {
+            $tokStart = $script:nsiContent.IndexOf('Function ReadBoundedStatusToken')
+            $tokStart | Should -BeGreaterOrEqual 0
+            $tokEnd = $script:nsiContent.IndexOf('FunctionEnd', $tokStart)
+            $tokFn = $script:nsiContent.Substring($tokStart, $tokEnd - $tokStart)
+
+            $tokFn | Should -Match 'StrCmp \$R8 \$R9 read_token_char_ok'
+            $tokFn | Should -Not -Match '\$\{If\}.*>=\s*"A"|<=\s*"Z"'
+            $tokFn | Should -Not -Match '(?m)^\s*(StrCpy|IntOp|Pop|FileRead)\s+\$1\b'
+            $script:resolveFn | Should -Match 'Push "abcdefghijklmnopqrstuvwxyz0123456789-_"'
+            $script:resolveFn | Should -Match 'Push "abcdefghijklmnopqrstuvwxyz0123456789-"'
+            $script:resolveFn | Should -Match 'Call ReadBoundedStatusToken'
+            $script:resolveFn | Should -Not -Match '\$\{If\}.*>=\s*"A"|<=\s*"Z"'
+            $script:resolveFn | Should -Not -Match '(?m)^\s*(StrCpy|IntOp|Pop|FileRead)\s+\$1\b'
+            $script:nsiContent | Should -Match 'installer_child_failed:\s*\r?\n\s*Call ResolveInstallerFailureMessage\s*\r?\n\s*MessageBox MB_ICONSTOP\|MB_OK "\$InstallerFailureMessage" /SD IDOK\s*\r?\n\s*SetErrorLevel \$1'
+            $script:nsiContent | Should -Match 'Delete "\$TEMP\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code"'
+            $script:nsiContent | Should -Match 'CopyFiles /SILENT "\$INSTDIR\\OpenPathOfflineSetup-\$EXEFILE-installer-failure-phase\.txt\.code" "\$TEMP"'
+        }
+
+        It "updates appcontrol_edition_not_enforced warning without asking for Windows updates" {
+            $warningMatch = [regex]::Match($script:nsiContent, 'StrCmp \$R3 "appcontrol_edition_not_enforced" 0 installer_warning_done\s*\r?\n\s*MessageBox MB_ICONEXCLAMATION\|MB_OK "([^"]+)" /SD IDOK')
+            $warningMatch.Success | Should -BeTrue
+            $warningText = $warningMatch.Groups[1].Value
+            $warningText | Should -Match 'web filtering is active'
+            $warningText | Should -Match 'does not enforce AppLocker'
+            $warningText | Should -Match 'open any program'
+            $warningText | Should -Not -Match 'Windows updates'
+            $warningText | Should -Not -Match 'October 2022'
+        }
+    }
+
     Context "Uninstall deletion" {
         It "Explicitly removes pending enrollment state files during uninstall" {
             $uninstall = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw

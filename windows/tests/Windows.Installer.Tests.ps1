@@ -47,6 +47,7 @@ Describe "Installer" {
 
             $plan.Type | Should -Be 'OpenPathInstallPlan'
             @($plan.Phases.Name) | Should -Be @(
+                'system-support',
                 'existing-install-cleanup',
                 'preflight',
                 'smart-app-control',
@@ -184,6 +185,7 @@ Describe "Installer" {
             $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             $phaseNames = @(
+                'system-support',
                 'configuration',
                 'acrylic',
                 'scheduled-tasks',
@@ -287,6 +289,16 @@ Describe "Installer" {
             $content | Should -Not -Match '(?m)^\s*function\s+Get-OpenPathInstallPhaseFromPlan\b'
             $content | Should -Not -Match '(?m)^\s*function\s+Invoke-OpenPathPlannedWarningPhase\b'
             $content | Should -Not -Match '(?m)^\s*function\s+Assert-OpenPathInstallPhaseSucceeded\b'
+        }
+
+        It "Enforces that Install-OpenPath.ps1 does not duplicate Write-OpenPathInstallerFailureStatus" {
+            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $runtimePath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $content = Get-Content $scriptPath -Raw
+            $runtimeContent = Get-Content $runtimePath -Raw
+
+            $content | Should -Not -Match '(?m)^\s*function\s+Write-OpenPathInstallerFailureStatus\b'
+            $runtimeContent | Should -Match '(?m)^\s*function\s+Write-OpenPathInstallerFailureStatus\b'
         }
 
         It "Enforces that Installer.Config.ps1 does not duplicate Write-OpenPathAtomicJsonFile" {
@@ -3461,6 +3473,132 @@ Describe "Uninstaller" {
             $runtimeText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Runtime.ps1') -Raw
             $runtimeText | Should -Match 'Write-InstallerNotice "  \$line"'
             $runtimeText | Should -Match 'Write-OpenPathLog "Privacy notice: \$line"'
+        }
+    }
+
+    Context 'Installer failure logging and status redaction' {
+        BeforeAll {
+            . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Runtime.ps1')
+        }
+
+        It 'logs the failure before rollback and logs rollback results after it while surviving rollback' {
+            $root = Join-Path $TestDrive ('fail-log-order-' + [guid]::NewGuid().ToString('N'))
+            $logsDir = Join-Path $root 'data\logs'
+            $statusPath = Join-Path $TestDrive ('fail-log-status-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+            $logPath = Join-Path $logsDir 'openpath.log'
+
+            $script:linesSeenDuringRollback = @()
+            $null = Invoke-OpenPathInstallerFailureHandling `
+                -OpenPathRoot $root `
+                -FailureStatusPath $statusPath `
+                -Phase 'app-control' `
+                -Code 'appcontrol_commit_failed' `
+                -ErrorMessage 'Set-AppLockerPolicy refused policy' `
+                -Mutated $true `
+                -RollbackAction {
+                    param($TargetRoot)
+                    $script:linesSeenDuringRollback = @(Get-Content -LiteralPath (Join-Path $TargetRoot 'data\logs\openpath.log'))
+                    return [pscustomobject]@{
+                        Attempted              = $true
+                        Success                = $true
+                        VerifiedNonOperational = $true
+                        DnsRestored            = $true
+                        Errors                 = @()
+                    }
+                }
+
+            @($script:linesSeenDuringRollback).Count | Should -Be 1
+            $script:linesSeenDuringRollback[0] | Should -Match '\[ERROR\].*phase=app-control code=appcontrol_commit_failed message=Set-AppLockerPolicy refused policy'
+
+            Test-Path -LiteralPath $logPath | Should -BeTrue
+            $finalLines = @(Get-Content -LiteralPath $logPath)
+            $finalLines.Count | Should -Be 2
+            $finalLines[0] | Should -Match 'Install failed: phase=app-control code=appcontrol_commit_failed'
+            $finalLines[1] | Should -Match 'Install rollback result: phase=app-control code=appcontrol_commit_failed success=True verifiedNonOperational=True dnsRestored=True errors=none'
+            (Get-Content -LiteralPath $statusPath -Raw).Trim() | Should -Be 'app-control'
+            (Get-Content -LiteralPath "$statusPath.code" -Raw).Trim() | Should -Be 'appcontrol_commit_failed'
+            $json = Get-Content -LiteralPath "$statusPath.json" -Raw | ConvertFrom-Json
+            $json.Phase | Should -Be 'app-control'
+            $json.Code | Should -Be 'appcontrol_commit_failed'
+        }
+
+        It 'redacts machine and enrollment tokens from logs and status outputs' {
+            $root = Join-Path $TestDrive ('fail-log-redact-' + [guid]::NewGuid().ToString('N'))
+            $logsDir = Join-Path $root 'data\logs'
+            $statusPath = Join-Path $TestDrive ('fail-redact-status-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+            $logPath = Join-Path $logsDir 'openpath.log'
+
+            $urlToken = 'mach-tok-secret-999'
+            $enrollToken = 'enroll-tok-secret-888'
+            $sensitive = @(Get-OpenPathInstallerSensitiveValues `
+                    -WhitelistUrl "https://api.example.test/w/$urlToken/whitelist.txt" `
+                    -EnrollmentToken $enrollToken)
+
+            $rawError = "Failed GET https://api.example.test/w/$urlToken/whitelist.txt?token=query-secret-777 Authorization: Bearer bearer-secret-666 enroll=$enrollToken`nsecond-line"
+            $result = Invoke-OpenPathInstallerFailureHandling `
+                -OpenPathRoot $root `
+                -FailureStatusPath $statusPath `
+                -Phase 'enrollment' `
+                -Code 'enrollment_failed' `
+                -ErrorMessage $rawError `
+                -Mutated $false `
+                -SensitiveValues $sensitive
+
+            $logText = Get-Content -LiteralPath $logPath -Raw
+            $statusText = (Get-Content -LiteralPath $statusPath -Raw) + (Get-Content -LiteralPath "$statusPath.code" -Raw) + (Get-Content -LiteralPath "$statusPath.json" -Raw)
+            foreach ($secret in @($urlToken, $enrollToken, 'query-secret-777', 'bearer-secret-666')) {
+                $logText | Should -Not -Match ([regex]::Escape($secret))
+                $statusText | Should -Not -Match ([regex]::Escape($secret))
+                $result.RedactedMessage | Should -Not -Match ([regex]::Escape($secret))
+            }
+            $logText | Should -Match '/w/\[redacted\]/'
+        }
+
+        It 'keeps the original failure first when rollback itself throws' {
+            $root = Join-Path $TestDrive ('fail-both-' + [guid]::NewGuid().ToString('N'))
+            $logsDir = Join-Path $root 'data\logs'
+            $statusPath = Join-Path $TestDrive ('fail-both-status-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+            $logPath = Join-Path $logsDir 'openpath.log'
+
+            $null = Invoke-OpenPathInstallerFailureHandling `
+                -OpenPathRoot $root `
+                -FailureStatusPath $statusPath `
+                -Phase 'app-control' `
+                -Code 'appcontrol_failed' `
+                -ErrorMessage 'primary app-control failure' `
+                -Mutated $true `
+                -RollbackAction { throw 'secondary rollback failure' }
+
+            $lines = @(Get-Content -LiteralPath $logPath)
+            $lines.Count | Should -Be 2
+            $lines[0] | Should -Match 'primary app-control failure'
+            $lines[1] | Should -Match 'secondary rollback failure'
+            $json = Get-Content -LiteralPath "$statusPath.json" -Raw | ConvertFrom-Json
+            $json.Phase | Should -Be 'app-control'
+            $json.Code | Should -Be 'appcontrol_failed'
+            $json.RollbackResult.Success | Should -BeFalse
+            $json.RollbackResult.DnsRestored | Should -BeFalse
+        }
+
+        It 'writes only bounded code tokens to .code and .json and drops free text' {
+            $statusPath = Join-Path $TestDrive ('fail-code-bound-' + [guid]::NewGuid().ToString('N'))
+
+            Write-OpenPathInstallerFailureStatus -Path $statusPath -Phase 'app-control' -Code 'free text with spaces!' -RollbackAttempted $false
+            (Get-Content -LiteralPath $statusPath -Raw).Trim() | Should -Be 'app-control'
+            Test-Path -LiteralPath "$statusPath.code" | Should -BeFalse
+            (Get-Content -LiteralPath "$statusPath.json" -Raw | ConvertFrom-Json).Code | Should -Be ''
+
+            Write-OpenPathInstallerFailureStatus -Path $statusPath -Phase 'system-support' -Code 'install_unsupported_app_control' -RollbackAttempted $false
+            (Get-Content -LiteralPath $statusPath -Raw).Trim() | Should -Be 'system-support'
+            (Get-Content -LiteralPath "$statusPath.code" -Raw).Trim() | Should -Be 'install_unsupported_app_control'
+            (Get-Content -LiteralPath "$statusPath.json" -Raw | ConvertFrom-Json).Code | Should -Be 'install_unsupported_app_control'
+
+            # Clearing code removes any stale .code file from an earlier run.
+            Write-OpenPathInstallerFailureStatus -Path $statusPath -Phase 'preflight' -Code '' -RollbackAttempted $false
+            Test-Path -LiteralPath "$statusPath.code" | Should -BeFalse
         }
     }
 }

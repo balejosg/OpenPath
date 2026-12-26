@@ -102,6 +102,7 @@ function New-OpenPathInstallPlan {
     }
 
     $phases = @(
+        New-OpenPathInstallPhase -Name 'system-support' -Inputs @{ EnforceManagedBrowserBoundary = $Parameters.EnforceManagedBrowserBoundary } -RecoveryHint 'Use a Windows edition that supports AppLocker or enable the MDM AppControl channel.'
         New-OpenPathInstallPhase -Name 'existing-install-cleanup' -RecoveryHint 'Check file locks and rerun the installer as Administrator.'
         New-OpenPathInstallPhase -Name 'preflight' -Step 0 -TotalSteps 7 -Status 'Running preflight validation' -Inputs @{ SkipPreflight = $Parameters.SkipPreflight } -RecoveryHint 'Run Pre-Install-Validation.ps1 manually and fix reported prerequisites.'
         # Phase 8e E1: Smart App Control decision, before any unsigned binary
@@ -145,7 +146,7 @@ function New-OpenPathInstallPlan {
         New-OpenPathInstallPhase -Name 'sac-native-host-notice' -RecoveryHint 'Review the Smart App Control posture and the native host signature state.'
         # Warning only: this Windows loads AppLocker policies without enforcing
         # them (no October 2022 update, KB5024351). Runs after the summary.
-        New-OpenPathInstallPhase -Name 'app-control-edition-notice' -RecoveryHint 'Install the latest Windows updates (October 2022 or later) so this edition enforces AppLocker, then restart.'
+        New-OpenPathInstallPhase -Name 'app-control-edition-notice' -RecoveryHint 'Web filtering stays active, but students can still open any program until application control is enforced on this computer.'
     )
 
     [pscustomobject]@{
