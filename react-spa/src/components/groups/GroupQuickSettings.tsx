@@ -13,18 +13,19 @@ interface GroupQuickSettingsProps {
 export function GroupQuickSettings({ groupId, groupName, onClose }: GroupQuickSettingsProps) {
   const t = useT();
   const settings = useGroupSettings({ groupId, active: true });
-  const opened = useRef(false);
+  const wasOpen = useRef(false);
   const { metadata, isOpen, open } = settings;
 
+  // React may run this effect again before `open()` shows in `isOpen`, so only a
+  // drawer that has been open counts as closed.
   useEffect(() => {
-    if (!opened.current) {
-      if (!metadata) return;
-      opened.current = true;
-      open();
+    if (isOpen) {
+      wasOpen.current = true;
       return;
     }
     // Closing, saving and deleting all end with the drawer shut.
-    if (!isOpen) onClose();
+    if (wasOpen.current) onClose();
+    else if (metadata) open();
   }, [metadata, isOpen, open, onClose]);
 
   return (
