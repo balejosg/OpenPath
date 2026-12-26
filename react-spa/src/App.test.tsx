@@ -25,10 +25,19 @@ vi.mock('./lib/auth', () => ({
 }));
 
 vi.mock('./components/Header', () => ({
-  default: ({ title, onMenuClick }: { title: string; onMenuClick: () => void }) => (
+  default: ({
+    title,
+    onMenuClick,
+    onOpenAppRequest,
+  }: {
+    title: string;
+    onMenuClick: () => void;
+    onOpenAppRequest?: (classroomId: string) => void;
+  }) => (
     <div>
       <h1>{title}</h1>
       <button onClick={onMenuClick}>Abrir menu</button>
+      <button onClick={() => onOpenAppRequest?.('classroom-2')}>Aviso de aplicacion</button>
     </div>
   ),
 }));
@@ -91,11 +100,27 @@ vi.mock('./views/Classrooms', () => ({
   default: ({
     initialSelectedClassroomId = null,
     onInitialSelectedClassroomIdConsumed,
+    initialDetailTab,
+    detailOpen,
+    onOpenClassroom,
+    onCloseDetail,
   }: {
     initialSelectedClassroomId?: string | null;
     onInitialSelectedClassroomIdConsumed?: () => void;
+    initialDetailTab?: { tab: string } | null;
+    detailOpen?: boolean;
+    onOpenClassroom?: (classroomId: string) => void;
+    onCloseDetail?: () => void;
   }) => {
     const [mountedSelection] = useState(initialSelectedClassroomId);
+    const [selection, setSelection] = useState(initialSelectedClassroomId);
+    const [detailTab, setDetailTab] = useState(initialDetailTab?.tab ?? null);
+    if (initialSelectedClassroomId !== null && initialSelectedClassroomId !== selection) {
+      setSelection(initialSelectedClassroomId);
+    }
+    if (initialDetailTab && initialDetailTab.tab !== detailTab) {
+      setDetailTab(initialDetailTab.tab);
+    }
 
     useEffect(() => {
       if (initialSelectedClassroomId !== null) {
@@ -107,7 +132,17 @@ vi.mock('./views/Classrooms', () => ({
       initialSelectedClassroomId,
     });
 
-    return <div>Classrooms {mountedSelection ?? 'none'}</div>;
+    return (
+      <div>
+        <div>Classrooms {mountedSelection ?? 'none'}</div>
+        <div>Screen {detailOpen ? 'detail' : 'list'}</div>
+        <div>Selected {selection ?? 'none'}</div>
+        <div>Tab {detailTab ?? 'default'}</div>
+        <button onClick={() => onOpenClassroom?.('classroom-1')}>Tocar aula 1</button>
+        <button onClick={() => onOpenClassroom?.('classroom-2')}>Tocar aula 2</button>
+        <button onClick={onCloseDetail}>Volver a la lista</button>
+      </div>
+    );
   },
 }));
 
@@ -303,7 +338,8 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByText('Classroom management')).toBeInTheDocument();
       expect(screen.getByText('Classrooms classroom-3')).toBeInTheDocument();
-      expect(window.location.pathname).toBe('/classrooms');
+      expect(window.location.pathname).toBe('/classrooms/classroom-3');
+      expect(screen.getByText('Screen detail')).toBeInTheDocument();
     });
 
     expect(testDoubles.classroomPropsSpy).toHaveBeenCalledWith({
@@ -332,6 +368,154 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByText('Classrooms none')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/classrooms');
+    });
+  });
+
+  describe('classroom routes', () => {
+    const renderAt = (path: string, state: unknown = null) => {
+      window.history.pushState(state, '', path);
+      return render(<App />);
+    };
+    const goBack = async (path: string) => {
+      window.history.back();
+      await waitFor(() => {
+        expect(window.location.pathname).toBe(path);
+      });
+    };
+
+    it('opens the detail named by the path on load', async () => {
+      renderAt('/classrooms/classroom-2');
+
+      expect(await screen.findByText('Selected classroom-2')).toBeInTheDocument();
+      expect(screen.getByText('Screen detail')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+    });
+
+    it('keeps the detail path while logged out and opens it after signing in', async () => {
+      testDoubles.isAuthenticated.mockReturnValue(false);
+      renderAt('/classrooms/classroom-2');
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+
+      fireEvent.click(screen.getByText('Completar login'));
+
+      expect(await screen.findByText('Selected classroom-2')).toBeInTheDocument();
+      expect(screen.getByText('Screen detail')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+    });
+
+    it('treats a malformed id as the list', () => {
+      renderAt('/classrooms/%E0%A4%A');
+
+      expect(screen.getByText('Screen list')).toBeInTheDocument();
+      expect(screen.getByText('Selected none')).toBeInTheDocument();
+    });
+
+    it('pushes an entry from the list, replaces it between classrooms and goes back', async () => {
+      renderAt('/classrooms');
+      const entries = window.history.length;
+
+      fireEvent.click(screen.getByText('Tocar aula 1'));
+      expect(window.location.pathname).toBe('/classrooms/classroom-1');
+      expect(screen.getByText('Screen detail')).toBeInTheDocument();
+      expect(window.history.length).toBe(entries + 1);
+
+      fireEvent.click(screen.getByText('Tocar aula 2'));
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+      expect(window.history.length).toBe(entries + 1);
+
+      const back = vi.spyOn(window.history, 'back');
+      fireEvent.click(screen.getByText('Volver a la lista'));
+      expect(screen.getByText('Screen list')).toBeInTheDocument();
+      expect(back).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(window.location.pathname).toBe('/classrooms');
+      });
+      back.mockRestore();
+    });
+
+    it('follows Back and Forward between the list and the detail', async () => {
+      renderAt('/classrooms');
+      fireEvent.click(screen.getByText('Tocar aula 2'));
+
+      await goBack('/classrooms');
+      expect(await screen.findByText('Screen list')).toBeInTheDocument();
+
+      window.history.forward();
+      expect(await screen.findByText('Screen detail')).toBeInTheDocument();
+      expect(screen.getByText('Selected classroom-2')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+    });
+
+    it('replaces a deep link with the list when closing it', () => {
+      renderAt('/classrooms/classroom-2');
+      const entries = window.history.length;
+      const back = vi.spyOn(window.history, 'back');
+
+      fireEvent.click(screen.getByText('Volver a la lista'));
+
+      expect(back).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe('/classrooms');
+      expect(window.history.length).toBe(entries);
+      expect(screen.getByText('Screen list')).toBeInTheDocument();
+      back.mockRestore();
+    });
+
+    it('goes back from a reloaded detail that was opened from the list', () => {
+      renderAt('/classrooms/classroom-2', { classroomFromList: true });
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+
+      fireEvent.click(screen.getByText('Volver a la lista'));
+
+      expect(back).toHaveBeenCalledTimes(1);
+      back.mockRestore();
+    });
+
+    it('leaves the list path alone when the view closes a detail that is not open', () => {
+      renderAt('/classrooms');
+      const back = vi.spyOn(window.history, 'back');
+      const replace = vi.spyOn(window.history, 'replaceState');
+
+      fireEvent.click(screen.getByText('Volver a la lista'));
+
+      expect(back).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      back.mockRestore();
+      replace.mockRestore();
+    });
+
+    it('shows the list when Classrooms is pressed with a detail open', () => {
+      renderAt('/classrooms/classroom-2');
+
+      fireEvent.click(screen.getByText('Ir aulas'));
+
+      expect(window.location.pathname).toBe('/classrooms');
+      expect(screen.getByText('Screen list')).toBeInTheDocument();
+    });
+
+    it('opens the applications tab of the classroom named by a request', () => {
+      renderAt('/classrooms');
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+
+      fireEvent.click(screen.getByText('Aviso de aplicacion'));
+
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+      expect(screen.getByText('Screen detail')).toBeInTheDocument();
+      expect(screen.getByText('Selected classroom-2')).toBeInTheDocument();
+      expect(screen.getByText('Tab apps')).toBeInTheDocument();
+      fireEvent.click(screen.getByText('Volver a la lista'));
+      expect(back).toHaveBeenCalledTimes(1);
+      back.mockRestore();
+    });
+
+    it('replaces the open classroom with the one of a request', () => {
+      renderAt('/classrooms/classroom-1');
+      const entries = window.history.length;
+
+      fireEvent.click(screen.getByText('Aviso de aplicacion'));
+
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+      expect(screen.getByText('Selected classroom-2')).toBeInTheDocument();
+      expect(window.history.length).toBe(entries);
     });
   });
 

@@ -14,8 +14,23 @@ vi.mock('../views/TeacherDashboard', () => ({
 }));
 
 vi.mock('../views/Classrooms', () => ({
-  default: ({ initialSelectedClassroomId }: { initialSelectedClassroomId?: string | null }) => (
-    <div>Classrooms view {initialSelectedClassroomId ?? 'none'}</div>
+  default: ({
+    initialSelectedClassroomId,
+    detailOpen,
+    onOpenClassroom,
+    onCloseDetail,
+  }: {
+    initialSelectedClassroomId?: string | null;
+    detailOpen?: boolean;
+    onOpenClassroom?: (classroomId: string) => void;
+    onCloseDetail?: () => void;
+  }) => (
+    <div>
+      <div>Classrooms view {initialSelectedClassroomId ?? 'none'}</div>
+      <div>Detail open {String(detailOpen)}</div>
+      <button onClick={() => onOpenClassroom?.('classroom-9')}>Open classroom</button>
+      <button onClick={onCloseDetail}>Close classroom</button>
+    </div>
   ),
 }));
 
@@ -44,6 +59,9 @@ describe('app-main-content', () => {
     activeTab: 'dashboard',
     admin: true,
     pendingSelectedClassroomId: null as string | null,
+    classroomDetailOpen: false,
+    onOpenClassroom: vi.fn(),
+    onCloseClassroom: vi.fn(),
     selectedGroup: null,
     onBackFromRules: vi.fn(),
     onInitialSelectedClassroomIdConsumed: vi.fn(),
@@ -68,6 +86,27 @@ describe('app-main-content', () => {
     expect(getTitleForTabLocale('rules', true, { id: 'g1', name: 'Grupo 1' }, 'es')).toBe(
       'Reglas: Grupo 1'
     );
+  });
+
+  it('connects the classrooms view to the route of the host', () => {
+    const onOpenClassroom = vi.fn();
+    const onCloseClassroom = vi.fn();
+    render(
+      <AppMainContent
+        {...baseProps}
+        activeTab="classrooms"
+        classroomDetailOpen
+        onOpenClassroom={onOpenClassroom}
+        onCloseClassroom={onCloseClassroom}
+      />
+    );
+
+    expect(screen.getByText('Detail open true')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open classroom' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close classroom' }));
+
+    expect(onOpenClassroom).toHaveBeenCalledWith('classroom-9');
+    expect(onCloseClassroom).toHaveBeenCalledTimes(1);
   });
 
   it('renders admin dashboard, classrooms, rules and settings tabs', () => {

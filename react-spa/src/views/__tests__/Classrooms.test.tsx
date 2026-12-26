@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import Classrooms from '../Classrooms';
 import { USER_KEY } from '../../lib/auth-storage';
+import { trpc } from '../../lib/trpc';
 import { renderWithQueryClient } from '../../test-utils/query';
 
 const hookOverrides = vi.hoisted(() => ({
@@ -227,6 +228,7 @@ function installHookOverrides(options?: {
       decommissionAll: vi.fn(),
       forgetAll: vi.fn(),
     },
+    loadedClassrooms: [{ id: 'classroom-1' }, { id: 'classroom-2' }],
     filteredClassrooms:
       options?.isInitialLoading || options?.loadError
         ? []
@@ -1092,6 +1094,156 @@ describe('Classrooms', () => {
       expect(
         (await within(panel).findAllByText('Could not load applications')).length
       ).toBeGreaterThan(0);
+    });
+  });
+
+  describe('as two screens below xl', () => {
+    const room = (id: string, name: string) => ({
+      id,
+      name,
+      displayName: name,
+      defaultGroupId: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      status: 'operational',
+      machineCount: 0,
+      onlineMachineCount: 0,
+    });
+    const ROOMS = [room('classroom-1', 'Aula 1'), room('classroom-2', 'Aula 2')];
+
+    beforeEach(() => {
+      mockClassroomsListQuery.mockResolvedValue(ROOMS);
+      localStorage.setItem(USER_KEY, JSON.stringify({ roles: [{ role: 'admin' }] }));
+    });
+
+    const panes = (container: HTMLElement) => {
+      const [list, detail] = Array.from(container.firstElementChild?.children ?? []);
+      return { list, detail };
+    };
+    const expectScreen = (container: HTMLElement, screenName: 'list' | 'detail') => {
+      const { list, detail } = panes(container);
+      const [shown, hidden] = screenName === 'list' ? [list, detail] : [detail, list];
+      expect(shown).not.toHaveClass('hidden');
+      expect(hidden).toHaveClass('hidden', 'xl:flex');
+    };
+    const backBarButton = () => screen.getByRole('button', { name: 'Classrooms' });
+    const findCard = (name: string) => screen.findByRole('button', { name });
+
+    it('opens a tapped classroom and goes back from its bar', async () => {
+      const onOpenClassroom = vi.fn();
+      const onCloseDetail = vi.fn();
+      const { container } = renderClassrooms({ onOpenClassroom, onCloseDetail });
+      const card = await findCard('Aula 2');
+      expectScreen(container, 'list');
+      expect(onOpenClassroom).not.toHaveBeenCalled();
+
+      fireEvent.click(card);
+
+      expectScreen(container, 'detail');
+      expect(onOpenClassroom).toHaveBeenCalledWith('classroom-2');
+      expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
+      expect(document.activeElement).toBe(backBarButton());
+
+      fireEvent.click(backBarButton());
+
+      expectScreen(container, 'list');
+      expect(onCloseDetail).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('keeps the list search while a detail is open', async () => {
+      const { container } = renderClassrooms();
+      await findCard('Aula 2');
+      const search = screen.getByPlaceholderText('Search classroom...');
+      fireEvent.change(search, { target: { value: 'aula 2' } });
+
+      fireEvent.click(await findCard('Aula 2'));
+      fireEvent.click(backBarButton());
+
+      expectScreen(container, 'list');
+      expect(screen.getByPlaceholderText('Search classroom...')).toBe(search);
+      expect(search).toHaveValue('aula 2');
+    });
+
+    it('shows the screen the host asks for', async () => {
+      const { container, rerender } = renderClassrooms({ detailOpen: true });
+      await findCard('Aula 2');
+      expectScreen(container, 'detail');
+
+      rerender(<Classrooms detailOpen={false} />);
+
+      expectScreen(container, 'list');
+    });
+
+    it('closes the detail of a requested classroom that is not in the list', async () => {
+      const onCloseDetail = vi.fn();
+      const onOpenClassroom = vi.fn();
+      const { container } = renderClassrooms({
+        initialSelectedClassroomId: 'gone',
+        onCloseDetail,
+        onOpenClassroom,
+      });
+
+      await waitFor(() => expect(onCloseDetail).toHaveBeenCalledTimes(1));
+      expectScreen(container, 'list');
+      expect(onOpenClassroom).not.toHaveBeenCalled();
+    });
+
+    it('closes the detail of a requested classroom when the list is empty', async () => {
+      mockClassroomsListQuery.mockResolvedValue([]);
+      const onCloseDetail = vi.fn();
+      renderClassrooms({ initialSelectedClassroomId: 'gone', detailOpen: true, onCloseDetail });
+
+      await waitFor(() => expect(onCloseDetail).toHaveBeenCalledTimes(1));
+    });
+
+    it('keeps the request while the list cannot be loaded', async () => {
+      mockClassroomsListQuery.mockRejectedValue(new Error('down'));
+      const onCloseDetail = vi.fn();
+      const { container } = renderClassrooms({
+        initialSelectedClassroomId: 'classroom-2',
+        detailOpen: true,
+        onCloseDetail,
+      });
+
+      expect(await screen.findByRole('button', { name: /retry/i })).toBeInTheDocument();
+      expectScreen(container, 'list');
+      expect(onCloseDetail).not.toHaveBeenCalled();
+    });
+
+    it('closes the detail of a classroom after deleting it', async () => {
+      vi.mocked(trpc.classrooms.delete.mutate).mockImplementation(() => {
+        mockClassroomsListQuery.mockResolvedValue([ROOMS[0]]);
+        return Promise.resolve({ success: true });
+      });
+      const onCloseDetail = vi.fn();
+      const { container } = renderClassrooms({ onCloseDetail });
+      fireEvent.click(await findCard('Aula 2'));
+
+      fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/i }));
+
+      await waitFor(() => expect(onCloseDetail).toHaveBeenCalledTimes(1));
+      expectScreen(container, 'list');
+    });
+
+    it('opens the classroom it has just created', async () => {
+      vi.mocked(trpc.classrooms.create.mutate).mockImplementation(() => {
+        mockClassroomsListQuery.mockResolvedValue([...ROOMS, room('classroom-3', 'Aula 3')]);
+        return Promise.resolve({ id: 'classroom-3' } as never);
+      });
+      const onOpenClassroom = vi.fn();
+      const { container } = renderClassrooms({ onOpenClassroom });
+      await findCard('Aula 2');
+
+      fireEvent.click(screen.getByTestId('classrooms-new-button'));
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Aula 3' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: /create/i }));
+
+      await waitFor(() => expect(onOpenClassroom).toHaveBeenCalledWith('classroom-3'));
+      expectScreen(container, 'detail');
+      expect(screen.getByTitle('Aula 3')).toBeInTheDocument();
     });
   });
 });

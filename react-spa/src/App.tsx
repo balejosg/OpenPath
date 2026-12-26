@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import { isAuthenticated, onAuthChange, isAdmin } from './lib/auth';
@@ -7,11 +7,15 @@ import type { ClassroomDetailTabRequest } from './components/classrooms/Classroo
 import AppMainContent, { getTitleForTab, type SelectedGroup } from './app-main-content';
 import {
   type AuthView,
+  CLASSROOM_FROM_LIST_STATE,
   getAuthViewFromPathname,
+  getClassroomIdFromPathname,
   getPathForAuthView,
+  getPathForClassroom,
   getPathForTab,
   getTabFromPathname,
   isAuthPath,
+  isFromClassroomList,
 } from './app-navigation';
 import { OpenPathI18nProvider, useT } from './i18n/product-i18n';
 import { BrandingProvider, useBranding } from './lib/branding';
@@ -35,7 +39,12 @@ const AppContent: React.FC = () => {
   const { collapsed: sidebarCollapsed, toggleCollapsed: toggleSidebarCollapsed } =
     useSidebarCollapsed();
   const pendingDomainRequests = usePendingDomainRequests(isAuth && isAdmin());
-  const [pendingSelectedClassroomId, setPendingSelectedClassroomId] = useState<string | null>(null);
+  const [openClassroomId, setOpenClassroomId] = useState(() =>
+    getClassroomIdFromPathname(initialPathname)
+  );
+  const [pendingSelectedClassroomId, setPendingSelectedClassroomId] = useState(() =>
+    getClassroomIdFromPathname(initialPathname)
+  );
   const [pendingClassroomDetailTab, setPendingClassroomDetailTab] =
     useState<ClassroomDetailTabRequest | null>(null);
   const isAuthRef = useRef(isAuth);
@@ -51,6 +60,15 @@ const AppContent: React.FC = () => {
   // State for rules manager navigation
   const [selectedGroup, setSelectedGroup] = useState<SelectedGroup | null>(null);
 
+  /** Shows the screen named by a path the user arrived at. */
+  const showPathname = useCallback((pathname: string) => {
+    const classroomId = getClassroomIdFromPathname(pathname);
+    setActiveTab(getTabFromPathname(pathname));
+    setOpenClassroomId(classroomId);
+    setPendingSelectedClassroomId(classroomId);
+    setPendingClassroomDetailTab(null);
+  }, []);
+
   useEffect(() => {
     return onAuthChange(() => {
       const authed = isAuthenticated();
@@ -58,14 +76,16 @@ const AppContent: React.FC = () => {
 
       if (typeof window !== 'undefined') {
         const pathname = window.location.pathname;
-        if (authed) {
+        if (!authed) {
+          setAuthView(getAuthViewFromPathname(pathname));
+        } else if (isAuthRef.current) {
           setActiveTab(getTabFromPathname(pathname));
         } else {
-          setAuthView(getAuthViewFromPathname(pathname));
+          showPathname(pathname);
         }
       }
     });
-  }, []);
+  }, [showPathname]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -73,7 +93,7 @@ const AppContent: React.FC = () => {
     const handlePopState = () => {
       const pathname = window.location.pathname;
       if (isAuthRef.current) {
-        setActiveTab(getTabFromPathname(pathname));
+        showPathname(pathname);
       } else {
         setAuthView(getAuthViewFromPathname(pathname));
       }
@@ -81,12 +101,20 @@ const AppContent: React.FC = () => {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [showPathname]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     if (isAuth) {
+      // Paths below /classrooms are written by the classroom handlers.
+      if (
+        activeTab === 'classrooms' &&
+        getTabFromPathname(window.location.pathname) === 'classrooms'
+      ) {
+        return;
+      }
+
       const nextPath = getPathForTab(activeTab);
       if (window.location.pathname !== nextPath) {
         window.history.pushState(null, '', nextPath);
@@ -107,13 +135,13 @@ const AppContent: React.FC = () => {
   const handleLogin = () => {
     setIsAuth(true);
     if (typeof window !== 'undefined') {
-      setActiveTab(getTabFromPathname(window.location.pathname));
+      showPathname(window.location.pathname);
     }
   };
   const handleRegister = () => {
     setIsAuth(true);
     if (typeof window !== 'undefined') {
-      setActiveTab(getTabFromPathname(window.location.pathname));
+      showPathname(window.location.pathname);
     }
   };
 
@@ -129,16 +157,42 @@ const AppContent: React.FC = () => {
     setActiveTab('groups');
   };
 
+  const showClassroom = (classroomId: string) => {
+    const nextPath = getPathForClassroom(classroomId);
+    const { pathname } = window.location;
+
+    if (getClassroomIdFromPathname(pathname) !== null) {
+      window.history.replaceState(window.history.state, '', nextPath);
+    } else {
+      const fromList = getTabFromPathname(pathname) === 'classrooms';
+      window.history.pushState(fromList ? CLASSROOM_FROM_LIST_STATE : null, '', nextPath);
+    }
+
+    setOpenClassroomId(classroomId);
+    setActiveTab('classrooms');
+  };
+
+  const handleCloseClassroom = () => {
+    setOpenClassroomId(null);
+    if (getClassroomIdFromPathname(window.location.pathname) === null) return;
+
+    if (isFromClassroomList(window.history.state)) {
+      window.history.back();
+    } else {
+      window.history.replaceState(null, '', getPathForClassroom(null));
+    }
+  };
+
   const handleNavigateToClassroom = (classroom: { id: string; name: string }) => {
     setPendingSelectedClassroomId(classroom.id);
     setPendingClassroomDetailTab(null);
-    setActiveTab('classrooms');
+    showClassroom(classroom.id);
   };
 
   const handleOpenAppRequest = (classroomId: string) => {
     setPendingSelectedClassroomId(classroomId);
     setPendingClassroomDetailTab({ tab: 'apps' });
-    setActiveTab('classrooms');
+    showClassroom(classroomId);
   };
 
   const handlePendingSelectedClassroomIdConsumed = () => {
@@ -149,6 +203,10 @@ const AppContent: React.FC = () => {
   const handleSidebarTabChange = (tab: string) => {
     setPendingSelectedClassroomId(null);
     setPendingClassroomDetailTab(null);
+    setOpenClassroomId(null);
+    if (tab === 'classrooms' && getClassroomIdFromPathname(window.location.pathname) !== null) {
+      window.history.pushState(null, '', getPathForClassroom(null));
+    }
     setActiveTab(tab);
     setSidebarOpen(false);
   };
@@ -220,6 +278,9 @@ const AppContent: React.FC = () => {
               admin={admin}
               pendingSelectedClassroomId={pendingSelectedClassroomId}
               pendingClassroomDetailTab={pendingClassroomDetailTab}
+              classroomDetailOpen={openClassroomId !== null}
+              onOpenClassroom={showClassroom}
+              onCloseClassroom={handleCloseClassroom}
               selectedGroup={selectedGroup}
               onBackFromRules={handleBackFromRules}
               onInitialSelectedClassroomIdConsumed={handlePendingSelectedClassroomIdConsumed}

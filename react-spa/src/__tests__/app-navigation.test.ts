@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLASSROOM_FROM_LIST_STATE,
   getAuthViewFromPathname,
+  getClassroomIdFromPathname,
   getPathForAuthView,
+  getPathForClassroom,
   getPathForTab,
   getTabFromPathname,
   isAuthPath,
+  isFromClassroomList,
   normalizePathname,
 } from '../app-navigation';
 
@@ -60,5 +64,35 @@ describe('app-navigation', () => {
     expect(getPathForAuthView('register')).toBe('/register');
     expect(getPathForAuthView('forgot-password')).toBe('/forgot-password');
     expect(getPathForAuthView('reset-password')).toBe('/reset-password');
+  });
+
+  it('reads the classroom of a detail path and builds that path back', () => {
+    expect(getClassroomIdFromPathname('/classrooms/room-1')).toBe('room-1');
+    expect(getClassroomIdFromPathname('/classrooms/room-1/')).toBe('room-1');
+    expect(getPathForClassroom('room-1')).toBe('/classrooms/room-1');
+    expect(getPathForClassroom(null)).toBe('/classrooms');
+  });
+
+  it('encodes and decodes the classroom id', () => {
+    const id = 'Aula 1/2 #3?';
+    const path = getPathForClassroom(id);
+
+    expect(path).toBe('/classrooms/Aula%201%2F2%20%233%3F');
+    expect(getClassroomIdFromPathname(path)).toBe(id);
+  });
+
+  it('treats paths without a single well formed id as the classroom list', () => {
+    expect(getClassroomIdFromPathname('/classrooms')).toBeNull();
+    expect(getClassroomIdFromPathname('/classrooms/')).toBeNull();
+    expect(getClassroomIdFromPathname('/classrooms/room-1/machines')).toBeNull();
+    expect(getClassroomIdFromPathname('/classrooms/%E0%A4%A')).toBeNull();
+    expect(getClassroomIdFromPathname('/users/room-1')).toBeNull();
+  });
+
+  it('recognizes a history entry opened from the classroom list', () => {
+    expect(isFromClassroomList(CLASSROOM_FROM_LIST_STATE)).toBe(true);
+    expect(isFromClassroomList(null)).toBe(false);
+    expect(isFromClassroomList({})).toBe(false);
+    expect(isFromClassroomList('classroomFromList')).toBe(false);
   });
 });

@@ -12,6 +12,7 @@ export const NAMED_TEST_SUITES: Readonly<Record<string, readonly string[]>> = {
     'tests/agent-release-signature.test.ts',
     'tests/agent-release.service.test.ts',
     'tests/app-bootstrap-helpers.test.ts',
+    'tests/app-routes-spa.test.ts',
     'tests/app.test.ts',
     'tests/auth-account-recovery.service.test.ts',
     'tests/auth-google.service.test.ts',

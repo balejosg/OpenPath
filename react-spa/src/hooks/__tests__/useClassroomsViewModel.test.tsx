@@ -592,4 +592,126 @@ describe('useClassroomsViewModel', () => {
     expect(result.current.deleteDialog.isOpen).toBe(true);
     expect(result.current.deleteDialog.error).toBe('Could not remove the computers. Try again.');
   });
+
+  const plainRoom = (id: string, name: string) => ({
+    id,
+    name,
+    displayName: name,
+    defaultGroupId: null,
+    activeGroupId: null,
+    currentGroupId: null,
+    currentGroupSource: 'none',
+    status: 'operational',
+    machineCount: 0,
+    onlineMachineCount: 0,
+    machines: [],
+  });
+
+  it('returns the created classroom and shows it even if the search hid it', async () => {
+    mockListClassrooms
+      .mockResolvedValueOnce([plainRoom('classroom-1', 'Aula 1')])
+      .mockResolvedValue([plainRoom('classroom-1', 'Aula 1'), plainRoom('classroom-2', 'Taller')]);
+    const { result } = renderUseClassroomsViewModel();
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+    act(() => {
+      result.current.setSearchQuery('aula');
+      result.current.newModal.setName('Taller');
+    });
+
+    let createdId: string | null = null;
+    await act(async () => {
+      createdId = await result.current.newModal.create();
+    });
+
+    expect(createdId).toBe('classroom-2');
+    await waitFor(() => {
+      expect(result.current.searchQuery).toBe('');
+      expect(result.current.selectedClassroom?.id).toBe('classroom-2');
+    });
+  });
+
+  it('returns no classroom when creating fails', async () => {
+    mockListClassrooms.mockResolvedValue([plainRoom('classroom-1', 'Aula 1')]);
+    mockCreateClassroom.mockRejectedValue(new Error('nope'));
+    const { result } = renderUseClassroomsViewModel();
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+    act(() => {
+      result.current.newModal.setName('Taller');
+    });
+
+    let createdId: string | null = 'unset';
+    await act(async () => {
+      createdId = await result.current.newModal.create();
+    });
+
+    expect(createdId).toBeNull();
+  });
+
+  it('keeps a search filter that already shows the requested classroom', async () => {
+    mockListClassrooms.mockResolvedValue([
+      plainRoom('classroom-1', 'Aula 1'),
+      plainRoom('classroom-2', 'Aula 2'),
+    ]);
+    let initialSelectedClassroomId: string | null = null;
+    const rendered = renderHookWithQueryClient(() =>
+      useClassroomsViewModel({ initialSelectedClassroomId })
+    );
+    queryClient = rendered.queryClient;
+    const { result, rerender } = rendered;
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+    act(() => {
+      result.current.setSearchQuery('aula');
+    });
+
+    initialSelectedClassroomId = 'classroom-2';
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.selectedClassroomId).toBe('classroom-2');
+    });
+    expect(result.current.searchQuery).toBe('aula');
+  });
+
+  it('offers the whole list to check ids only once it can be trusted', async () => {
+    let resolveList: (value: unknown) => void = () => undefined;
+    mockListClassrooms.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      })
+    );
+    const { result } = renderUseClassroomsViewModel();
+    expect(result.current.loadedClassrooms).toBeNull();
+
+    await act(async () => {
+      resolveList([plainRoom('classroom-1', 'Aula 1'), plainRoom('classroom-2', 'Taller')]);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.setSearchQuery('aula');
+    });
+
+    await waitFor(() => {
+      expect(result.current.filteredClassrooms).toHaveLength(1);
+      expect(result.current.loadedClassrooms?.map((room) => room.id)).toEqual([
+        'classroom-1',
+        'classroom-2',
+      ]);
+    });
+  });
+
+  it('offers no list to check ids after a failed load', async () => {
+    mockListClassrooms.mockRejectedValue(new Error('down'));
+    const { result } = renderUseClassroomsViewModel();
+
+    await waitFor(() => {
+      expect(result.current.loadError).not.toBeNull();
+    });
+    expect(result.current.loadedClassrooms).toBeNull();
+  });
 });

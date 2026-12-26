@@ -122,7 +122,37 @@ async function navigateToClassrooms(page: Page): Promise<void> {
 
   await page.getByRole('button', { name: /Classrooms|Aulas/i }).click();
   await waitForNetworkIdle(page).catch(() => {});
-  await expect(page.getByRole('heading', { name: 'Layout Room 01', level: 2 })).toBeVisible();
+  await expect(classroomCard(page, 'Layout Room 01')).toBeVisible();
+}
+
+function classroomCard(page: Page, name: string): Locator {
+  return page.getByRole('button', { name, exact: true });
+}
+
+const backBar = (page: Page) => page.getByRole('button', { name: /^(Classrooms|Aulas)$/ }).last();
+const tabList = (page: Page) => page.getByRole('tablist', { name: /classroom detail sections/i });
+const detailHeading = (page: Page, name: string) =>
+  page.getByRole('heading', { name, level: 2, exact: true });
+
+/** Below `xl` either the window or `main` scrolls; positions are read from both. */
+async function scrollPosition(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const main = document.querySelector('[data-testid="openpath-shell-main"]');
+    return window.scrollY + (main?.scrollTop ?? 0);
+  });
+}
+
+async function expectListScreen(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/classrooms$/);
+  await expect(classroomCard(page, 'Layout Room 01')).toBeVisible();
+  await expect(tabList(page)).toBeHidden();
+}
+
+async function expectDetailScreen(page: Page, id: string, name: string): Promise<void> {
+  await expect(page).toHaveURL(new RegExp(`/classrooms/${id}$`));
+  await expect(backBar(page)).toBeVisible();
+  await expect(detailHeading(page, name)).toBeVisible();
+  await expect(classroomCard(page, 'Layout Room 01')).toBeHidden();
 }
 
 async function getClassroomListScrollArea(page: Page): Promise<Locator> {
@@ -135,6 +165,11 @@ test.describe('Classrooms split-view layout', () => {
   test.beforeEach(async ({ page }) => {
     await installClassroomsLayoutPatch(page);
     await loginAsAdmin(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    // Requests still in flight would fail their route when the page closes.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   test('keeps desktop scrolling inside the split-view panes', async ({ page }) => {
@@ -219,63 +254,133 @@ test.describe('Classrooms split-view layout', () => {
     await expect(monthLabel).toHaveText(currentWeekLabel ?? '');
   });
 
-  test('keeps mobile layout vertical with usable tabs', async ({ page }) => {
+  test('shows the list and the detail as two screens on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await navigateToClassrooms(page);
+    await expectListScreen(page);
 
-    const mobileScroll = await page.getByTestId('openpath-shell-main').evaluate((main) => ({
-      scrollHeight: main.scrollHeight,
-      clientHeight: main.clientHeight,
-      overflowY: window.getComputedStyle(main).overflowY,
+    // The list takes the height of the page instead of scrolling in a box of its own.
+    const listScrollArea = await getClassroomListScrollArea(page);
+    const listMetrics = await listScrollArea.evaluate((list) => ({
+      scrollHeight: list.scrollHeight,
+      clientHeight: list.clientHeight,
     }));
-    expect(mobileScroll.overflowY).toBe('auto');
-    expect(mobileScroll.scrollHeight).toBeGreaterThanOrEqual(mobileScroll.clientHeight);
+    expect(listMetrics.scrollHeight).toBeLessThanOrEqual(listMetrics.clientHeight + 2);
 
-    await page.getByRole('tab', { name: /Schedule/i }).scrollIntoViewIfNeeded();
+    await classroomCard(page, 'Layout Room 10').scrollIntoViewIfNeeded();
+    const listPosition = await scrollPosition(page);
+    expect(listPosition).toBeGreaterThan(100);
+    await classroomCard(page, 'Layout Room 10').click();
+
+    await expectDetailScreen(page, 'layout-room-10', 'Layout Room 10');
+    await expect(backBar(page)).toBeFocused();
+    await expect(backBar(page)).toBeInViewport();
+    expect(await scrollPosition(page)).toBe(0);
+
     await page.getByRole('tab', { name: /Schedule/i }).click();
     const schedulePanel = page.locator('#classroom-detail-panel-schedule');
     await expect(schedulePanel).toBeVisible();
     await expect(page.getByText('Classroom schedule')).toBeVisible();
+    await expect(backBar(page)).toBeVisible();
 
     const tabBox = await page.getByRole('tab', { name: /Schedule/i }).boundingBox();
     const panelBox = await schedulePanel.boundingBox();
     expect(tabBox).not.toBeNull();
     expect(panelBox).not.toBeNull();
     expect(tabBox!.y + tabBox!.height).toBeLessThanOrEqual(panelBox!.y + 4);
+
+    await backBar(page).click();
+
+    await expectListScreen(page);
+    await expect(classroomCard(page, 'Layout Room 10')).toBeFocused();
+    expect(await scrollPosition(page)).toBe(listPosition);
   });
 
   test('keeps compact layouts usable when the classroom list is long', async ({ page }) => {
     for (const width of [760, 900]) {
       await page.setViewportSize({ width, height: 800 });
       await navigateToClassrooms(page);
+      await expectListScreen(page);
 
-      const listScrollArea = await getClassroomListScrollArea(page);
-      const listMetrics = await listScrollArea.evaluate((list) => ({
-        scrollHeight: list.scrollHeight,
-        clientHeight: list.clientHeight,
-        overflowY: window.getComputedStyle(list).overflowY,
-      }));
-      expect(listMetrics.overflowY).toBe('auto');
-      expect(listMetrics.scrollHeight).toBeGreaterThan(listMetrics.clientHeight + 100);
-      expect(listMetrics.clientHeight).toBeLessThanOrEqual(360);
+      await classroomCard(page, 'Layout Room 24').click();
+      await expectDetailScreen(page, 'layout-room-24', 'Layout Room 24');
 
-      const tabListBox = await page
-        .getByRole('tablist', { name: /classroom detail sections/i })
-        .boundingBox();
+      const tabListBox = await tabList(page).boundingBox();
       expect(tabListBox).not.toBeNull();
       expect(tabListBox!.y).toBeLessThan(760);
 
-      const tabListOverflow = await page
-        .getByRole('tablist', { name: /classroom detail sections/i })
-        .evaluate((tabList) => ({
-          overflowX: window.getComputedStyle(tabList).overflowX,
-          overflowY: window.getComputedStyle(tabList).overflowY,
-          scrollHeight: tabList.scrollHeight,
-          clientHeight: tabList.clientHeight,
-        }));
+      const tabListOverflow = await tabList(page).evaluate((list) => ({
+        overflowX: window.getComputedStyle(list).overflowX,
+        overflowY: window.getComputedStyle(list).overflowY,
+        scrollHeight: list.scrollHeight,
+        clientHeight: list.clientHeight,
+      }));
       expect(tabListOverflow.overflowX).toBe('auto');
       expect(tabListOverflow.overflowY).toBe('hidden');
       expect(tabListOverflow.scrollHeight).toBeLessThanOrEqual(tabListOverflow.clientHeight + 2);
+
+      await backBar(page).click();
+      await expectListScreen(page);
+    }
+  });
+
+  test('moves between the list and the detail with Back and Forward', async ({ page }) => {
+    // Short enough for the detail to scroll.
+    await page.setViewportSize({ width: 768, height: 600 });
+    await navigateToClassrooms(page);
+    await classroomCard(page, 'Layout Room 20').scrollIntoViewIfNeeded();
+    const listPosition = await scrollPosition(page);
+    await classroomCard(page, 'Layout Room 20').click();
+    await expectDetailScreen(page, 'layout-room-20', 'Layout Room 20');
+
+    await page.goBack();
+
+    await expectListScreen(page);
+    await expect(classroomCard(page, 'Layout Room 20')).toBeFocused();
+    await expect.poll(() => scrollPosition(page)).toBe(listPosition);
+
+    await page.goForward();
+
+    await expectDetailScreen(page, 'layout-room-20', 'Layout Room 20');
+    await expect(backBar(page)).toBeFocused();
+    await expect(backBar(page)).toBeInViewport();
+
+    // The bar leaves the entry with the list already on screen, at its scroll position.
+    await backBar(page).click();
+    await expectListScreen(page);
+    await page.goForward();
+
+    await expectDetailScreen(page, 'layout-room-20', 'Layout Room 20');
+    await expect.poll(() => scrollPosition(page)).toBe(0);
+  });
+
+  test('keeps the detail after a reload, and its bar returns to the list', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await navigateToClassrooms(page);
+    await classroomCard(page, 'Layout Room 03').click();
+    await expectDetailScreen(page, 'layout-room-3', 'Layout Room 03');
+    const historyLength = await page.evaluate(() => window.history.length);
+
+    await page.reload();
+
+    await expectDetailScreen(page, 'layout-room-3', 'Layout Room 03');
+    await backBar(page).click();
+    await expectListScreen(page);
+    // Going back keeps the entry ahead; replacing it would have left the list twice.
+    await page.goForward();
+    await expectDetailScreen(page, 'layout-room-3', 'Layout Room 03');
+    expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
+  });
+
+  test('ends on the list for a classroom that does not exist', async ({ page }) => {
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('./classrooms/no-such-room');
+
+      await expect(page).toHaveURL(/\/classrooms$/);
+      await expect(classroomCard(page, 'Layout Room 01')).toBeVisible();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(tabList(page)).toBeVisible({ visible: width >= 1280 });
     }
   });
 });

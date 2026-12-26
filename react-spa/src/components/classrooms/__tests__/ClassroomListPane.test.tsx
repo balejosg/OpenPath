@@ -120,3 +120,35 @@ describe('ClassroomListPane exclusive access', () => {
     expect(screen.getByRole('button', { name: 'Aula 2' })).not.toHaveTextContent('Exclusiva');
   });
 });
+
+describe('ClassroomListPane as one of two screens', () => {
+  it('takes the page height below xl and scrolls inside its box only from xl', () => {
+    const { container } = render(<ClassroomListPane {...buildProps()} />);
+
+    const list = container.querySelector('.custom-scrollbar');
+    expect(list?.className).not.toContain('max-h-');
+    expect(list).toHaveClass('xl:overflow-y-auto');
+    expect(list).not.toHaveClass('overflow-y-auto');
+  });
+
+  it('can be hidden below xl while staying shown from xl', () => {
+    const { container, rerender } = render(<ClassroomListPane {...buildProps()} />);
+    expect(container.firstElementChild).toHaveClass('flex');
+    expect(container.firstElementChild).not.toHaveClass('hidden');
+
+    rerender(<ClassroomListPane {...buildProps()} hiddenBelowXl />);
+
+    expect(container.firstElementChild).toHaveClass('hidden', 'xl:flex');
+    expect(container.firstElementChild).not.toHaveClass('flex');
+  });
+
+  it('marks each card and the search field so that focus can return to them', () => {
+    render(<ClassroomListPane {...buildProps()} />);
+
+    expect(screen.getByRole('button', { name: 'Aula 2' })).toHaveAttribute(
+      'data-classroom-id',
+      'classroom-2'
+    );
+    expect(screen.getByRole('textbox')).toHaveAttribute('data-classroom-search');
+  });
+});

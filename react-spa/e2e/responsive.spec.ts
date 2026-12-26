@@ -83,7 +83,7 @@ async function signIn(page: Page): Promise<void> {
 async function openClassroom(page: Page, name: string): Promise<void> {
   await visit(page, '/classrooms');
   await press(page.getByRole('button', { name, exact: true }));
-  await expect(page.getByRole('tablist', { name: /classroom detail sections/i })).toBeAttached();
+  await expect(page.getByRole('tablist', { name: /classroom detail sections/i })).toBeVisible();
 }
 
 async function openClassroomTab(page: Page, tab: string): Promise<Locator> {

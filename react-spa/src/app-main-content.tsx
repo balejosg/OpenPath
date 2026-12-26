@@ -22,6 +22,9 @@ interface AppMainContentProps {
   admin: boolean;
   pendingSelectedClassroomId: string | null;
   pendingClassroomDetailTab?: ClassroomDetailTabRequest | null;
+  classroomDetailOpen: boolean;
+  onOpenClassroom: (classroomId: string) => void;
+  onCloseClassroom: () => void;
   selectedGroup: SelectedGroup | null;
   onBackFromRules: () => void;
   onInitialSelectedClassroomIdConsumed: () => void;
@@ -76,6 +79,9 @@ const AppMainContent: FC<AppMainContentProps> = ({
   admin,
   pendingSelectedClassroomId,
   pendingClassroomDetailTab = null,
+  classroomDetailOpen,
+  onOpenClassroom,
+  onCloseClassroom,
   selectedGroup,
   onBackFromRules,
   onInitialSelectedClassroomIdConsumed,
@@ -106,6 +112,9 @@ const AppMainContent: FC<AppMainContentProps> = ({
           initialSelectedClassroomId={pendingSelectedClassroomId}
           onInitialSelectedClassroomIdConsumed={onInitialSelectedClassroomIdConsumed}
           initialDetailTab={pendingClassroomDetailTab}
+          detailOpen={classroomDetailOpen}
+          onOpenClassroom={onOpenClassroom}
+          onCloseDetail={onCloseClassroom}
         />
       );
     case 'groups':

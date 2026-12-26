@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isAdmin } from '../lib/auth';
 import { toClassroomsFromModels } from '../lib/classrooms';
 import { selectFilteredClassroomsFromModels, sortFavoritesFirst } from '../lib/classroom-selectors';
@@ -25,12 +25,6 @@ export function useClassroomsViewModel({
   const t = useT();
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewModal, setShowNewModal] = useState(false);
-
-  useEffect(() => {
-    if (initialSelectedClassroomId !== null) {
-      setSearchQuery('');
-    }
-  }, [initialSelectedClassroomId]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newGroup, setNewGroup] = useState('');
@@ -71,6 +65,19 @@ export function useClassroomsViewModel({
     [classroomModels, normalizedSearchQuery, favoriteIds]
   );
 
+  // A search filter stays unless it hides the classroom that was asked for.
+  const handledRequestRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (initialSelectedClassroomId === handledRequestRef.current) return;
+    handledRequestRef.current = initialSelectedClassroomId;
+    if (
+      initialSelectedClassroomId !== null &&
+      !filteredClassrooms.some((classroom) => classroom.id === initialSelectedClassroomId)
+    ) {
+      setSearchQuery('');
+    }
+  }, [initialSelectedClassroomId, filteredClassrooms]);
+
   const {
     selectedId: selectedClassroomId,
     selectedItem: selectedClassroom,
@@ -82,6 +89,9 @@ export function useClassroomsViewModel({
   const allowedGroupsError = groupsQueryError ? t('classroomsViewModel.error.unableToLoad') : null;
   const isInitialLoading = classroomsQuery.loading || groupsLoading || favoritesLoading;
   const loadError = loadingError ?? allowedGroupsError;
+  // The whole list, only while it can be trusted to tell that a classroom does not exist.
+  const loadedClassrooms =
+    isInitialLoading || loadError || classroomsQuery.fetching ? null : classroomModels;
 
   const calendarGroupsForDisplay = useMemo(
     () =>
@@ -123,10 +133,10 @@ export function useClassroomsViewModel({
     setNewError('');
   }, []);
 
-  const handleCreateClassroom = useCallback(async () => {
+  const handleCreateClassroom = useCallback(async (): Promise<string | null> => {
     if (!newName.trim()) {
       setNewError(t('classroomsViewModel.error.nameRequired'));
-      return;
+      return null;
     }
 
     try {
@@ -139,14 +149,17 @@ export function useClassroomsViewModel({
       const updated = await refetchClassrooms();
       const createdClassroom = updated.find((classroom) => classroom.id === created.id);
       if (createdClassroom) {
+        setSearchQuery('');
         setSelectedClassroomId(createdClassroom.id);
       }
       setNewName('');
       setNewGroup('');
       setShowNewModal(false);
+      return createdClassroom?.id ?? null;
     } catch (err) {
       reportError('Failed to create classroom:', err);
       setNewError(t('classroomsViewModel.error.unableToCreate'));
+      return null;
     } finally {
       setSaving(false);
     }
@@ -237,6 +250,7 @@ export function useClassroomsViewModel({
     groupOptions,
     calendarGroupsForDisplay,
     filteredClassrooms,
+    loadedClassrooms,
     isFavoriteClassroom: isFavorite,
     toggleFavoriteClassroom: toggleFavorite,
     isInitialLoading,

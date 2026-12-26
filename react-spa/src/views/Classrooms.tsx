@@ -5,8 +5,10 @@ import { MonitorCog, Trash2 } from 'lucide-react';
 import { useClassroomGroupControls } from '../hooks/useClassroomGroupControls';
 import { useClassroomMachines } from '../hooks/useClassroomMachines';
 import { useClassroomSchedules } from '../hooks/useClassroomSchedules';
+import { useClassroomScreens } from '../hooks/useClassroomScreens';
 import { useClassroomsViewModel } from '../hooks/useClassroomsViewModel';
 import ClassroomAppsCard from '../components/classrooms/ClassroomAppsCard';
+import ClassroomDetailBackBar from '../components/classrooms/ClassroomDetailBackBar';
 import ClassroomExclusiveAccessCard from '../components/classrooms/ClassroomExclusiveAccessCard';
 import ClassroomVmInternetCard, {
   getClassroomVmInternetStateLine,
@@ -24,6 +26,7 @@ import ScheduleFormModal from '../components/ScheduleFormModal';
 import OneOffScheduleFormModal from '../components/OneOffScheduleFormModal';
 import { ConfirmDialog, DangerConfirmDialog } from '../components/ui/ConfirmDialog';
 import { useOpenPathI18n } from '../i18n/product-i18n';
+import { cn } from '../lib/utils';
 
 interface ClassroomsProps {
   initialSelectedClassroomId?: string | null;
@@ -33,6 +36,18 @@ interface ClassroomsProps {
    * object for every request (for example, each click on an application request in the bell).
    */
   initialDetailTab?: ClassroomDetailTabRequest | null;
+  /**
+   * Which of the two screens shows below `xl`. When omitted the view keeps this itself,
+   * starting on the list, or on the detail if `initialSelectedClassroomId` is set.
+   */
+  detailOpen?: boolean;
+  /** The user tapped or created a classroom. Not called for the automatic first selection. */
+  onOpenClassroom?: (classroomId: string) => void;
+  /**
+   * The user went back to the list, the open classroom was deleted, or the requested
+   * classroom is not in the loaded list.
+   */
+  onCloseDetail?: () => void;
   /**
    * Called when the classroom shown in the detail pane changes, including the automatic
    * first selection, so a host can mirror it (for example, in the URL). `null` means that
@@ -55,6 +70,9 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
   initialDetailTab = null,
+  detailOpen,
+  onOpenClassroom,
+  onCloseDetail,
   onSelectedClassroomChange,
   onActiveTabChange,
   renderWindowsInstallAction,
@@ -91,6 +109,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     toggleFavoriteClassroom,
     groupById,
     isInitialLoading,
+    loadedClassrooms,
     loadError,
     newModal,
     refetchClassrooms,
@@ -111,6 +130,23 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   }, [initialSelectedClassroomId, onInitialSelectedClassroomIdConsumed]);
 
   const shownClassroomId = selectedClassroom?.id ?? null;
+  const { showDetail, openClassroom, closeDetail, rootRef, backButtonRef } = useClassroomScreens({
+    requestedClassroomId: initialSelectedClassroomId,
+    detailOpen,
+    onOpenClassroom,
+    onCloseDetail,
+    shownClassroomId,
+    loadedClassrooms,
+  });
+  const handleSelectClassroom = (classroomId: string) => {
+    setSelectedClassroomId(classroomId);
+    openClassroom(classroomId);
+  };
+  const handleCreateClassroom = async () => {
+    const createdId = await newModal.create();
+    if (createdId) openClassroom(createdId);
+  };
+
   const reportedClassroomIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (reportedClassroomIdRef.current === shownClassroomId) return;
@@ -237,8 +273,12 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     ) : undefined;
 
   return (
-    <div className="flex flex-col gap-6 xl:h-full xl:min-h-0 xl:flex-row xl:overflow-hidden">
+    <div
+      ref={rootRef}
+      className="flex flex-col gap-6 xl:h-full xl:min-h-0 xl:flex-row xl:overflow-hidden"
+    >
       <ClassroomListPane
+        hiddenBelowXl={showDetail}
         admin={admin}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -247,7 +287,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         loadError={loadError}
         filteredClassrooms={filteredClassrooms}
         selectedClassroomId={selectedClassroomId}
-        onSelectClassroom={(id) => setSelectedClassroomId(id)}
+        onSelectClassroom={handleSelectClassroom}
         isFavoriteClassroom={isFavoriteClassroom}
         onToggleFavoriteClassroom={toggleFavoriteClassroom}
         groupById={groupById}
@@ -255,7 +295,19 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       />
 
       {/* Detail Column */}
-      <div className="min-w-0 flex-1 flex flex-col xl:min-h-0 xl:overflow-hidden">
+      <div
+        className={cn(
+          'min-w-0 flex-1 flex-col xl:flex xl:min-h-0 xl:overflow-hidden',
+          showDetail ? 'flex' : 'hidden'
+        )}
+      >
+        {selectedClassroom && (
+          <ClassroomDetailBackBar
+            classroomName={selectedClassroom.name}
+            onBack={closeDetail}
+            buttonRef={backButtonRef}
+          />
+        )}
         <ClassroomDetailPane
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}
@@ -351,7 +403,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         onClose={newModal.close}
         onNameChange={newModal.setName}
         onGroupChange={newModal.setGroup}
-        onCreate={() => void newModal.create()}
+        onCreate={() => void handleCreateClassroom()}
       />
 
       <ConfirmDialog

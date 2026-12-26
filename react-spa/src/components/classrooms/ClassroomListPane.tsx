@@ -9,6 +9,7 @@ import {
   type GroupLike,
 } from '../groups/GroupLabel';
 import { useT } from '../../i18n/product-i18n';
+import { cn } from '../../lib/utils';
 
 interface ClassroomListPaneProps {
   admin: boolean;
@@ -24,6 +25,8 @@ interface ClassroomListPaneProps {
   onToggleFavoriteClassroom: (id: string) => void;
   groupById: ReadonlyMap<string, GroupLike>;
   onRetry: () => void;
+  /** Below `xl` the list is a screen of its own; this hides it while the detail shows. */
+  hiddenBelowXl?: boolean;
 }
 
 const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
@@ -40,10 +43,16 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
   onToggleFavoriteClassroom,
   groupById,
   onRetry,
+  hiddenBelowXl = false,
 }) => {
   const t = useT();
   return (
-    <div className="w-full min-h-0 shrink-0 flex flex-col gap-4 xl:w-80 xl:min-h-0">
+    <div
+      className={cn(
+        'w-full min-h-0 shrink-0 flex-col gap-4 xl:w-80 xl:min-h-0',
+        hiddenBelowXl ? 'hidden xl:flex' : 'flex'
+      )}
+    >
       <div className="flex justify-between items-center px-1">
         <h2 className="text-lg font-bold text-slate-800">{t('classrooms.list.title')}</h2>
         {admin && (
@@ -61,6 +70,7 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
         <Search size={16} className="absolute left-3 top-3 text-slate-400" />
         <input
           type="text"
+          data-classroom-search
           placeholder={t('classrooms.list.searchPlaceholder')}
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
@@ -68,7 +78,7 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
         />
       </div>
 
-      <div className="min-h-0 max-h-[42vh] flex-1 space-y-3 overflow-y-auto pr-2 custom-scrollbar xl:max-h-none xl:overflow-y-auto">
+      <div className="min-h-0 flex-1 space-y-3 custom-scrollbar xl:overflow-y-auto xl:pr-2">
         {isInitialLoading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
@@ -108,6 +118,7 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
             return (
               <div
                 key={room.id}
+                data-classroom-id={room.id}
                 role="button"
                 tabIndex={0}
                 aria-label={room.name}

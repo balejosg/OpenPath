@@ -1,5 +1,10 @@
 export type AuthView = 'login' | 'register' | 'forgot-password' | 'reset-password';
 
+const CLASSROOM_PATH_PREFIX = '/classrooms/';
+
+/** History state of a classroom entry pushed from the classroom list. */
+export const CLASSROOM_FROM_LIST_STATE = { classroomFromList: true } as const;
+
 export function normalizePathname(pathname: string): string {
   const trimmed = pathname.replace(/\/+$/, '');
   return trimmed.length === 0 ? '/' : trimmed;
@@ -61,6 +66,30 @@ export function getPathForTab(tab: string): string {
     default:
       return '/';
   }
+}
+
+export function getClassroomIdFromPathname(pathname: string): string | null {
+  const normalized = normalizePathname(pathname);
+  if (!normalized.startsWith(CLASSROOM_PATH_PREFIX)) return null;
+
+  const segment = normalized.slice(CLASSROOM_PATH_PREFIX.length);
+  if (segment.includes('/')) return null;
+
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+export function getPathForClassroom(classroomId: string | null): string {
+  return classroomId === null
+    ? getPathForTab('classrooms')
+    : `${CLASSROOM_PATH_PREFIX}${encodeURIComponent(classroomId)}`;
+}
+
+export function isFromClassroomList(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && 'classroomFromList' in state;
 }
 
 export function getPathForAuthView(view: AuthView): string {

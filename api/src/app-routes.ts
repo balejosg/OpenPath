@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -124,6 +123,7 @@ function registerSpaRoutes(
       return;
     }
 
-    res.sendFile(path.join(reactSpaPath, 'index.html'));
+    // Given an absolute path, Express refuses any folder that starts with a dot.
+    res.sendFile('index.html', { root: reactSpaPath });
   });
 }
