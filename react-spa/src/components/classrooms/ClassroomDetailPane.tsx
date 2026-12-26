@@ -37,6 +37,8 @@ interface ClassroomDetailPaneProps {
   /** Called when the visible tab changes (user, request or reset); not on the initial tab. */
   onActiveTabChange?: (tab: ClassroomDetailTab) => void;
   enrollmentPinPanel?: React.ReactNode;
+  /** A new value discards the dialogs the computers card has open. */
+  dialogResetKey?: React.Key;
   allowedGroups: readonly GroupLike[];
   calendarGroupsForDisplay: CalendarGroupDisplay[];
   classroomConfigError: string;
@@ -86,6 +88,8 @@ export type ClassroomDetailTab = 'settings' | 'machines' | 'schedule' | 'apps';
 
 export interface ClassroomDetailTabRequest {
   tab: ClassroomDetailTab;
+  /** Also focus the tab, when nothing else brings the user to it. */
+  moveFocus?: boolean;
 }
 
 export default function ClassroomDetailPane({
@@ -99,6 +103,7 @@ export default function ClassroomDetailPane({
   onRequestedTabApplied,
   onActiveTabChange,
   enrollmentPinPanel,
+  dialogResetKey,
   allowedGroups,
   calendarGroupsForDisplay,
   classroomConfigError,
@@ -152,6 +157,9 @@ export default function ClassroomDetailPane({
     if (requestedTab.tab === 'apps' && !hasAppsTab) return;
     // Each request is a new object, so the same tab can be requested again.
     setActiveTab(requestedTab.tab);
+    if (requestedTab.moveFocus) {
+      document.getElementById(`classroom-detail-tab-${requestedTab.tab}`)?.focus();
+    }
     onRequestedTabApplied?.(requestedTab);
   }, [hasAppsTab, onRequestedTabApplied, requestedTab]);
 
@@ -255,6 +263,7 @@ export default function ClassroomDetailPane({
           className="h-full min-h-0 xl:overflow-y-auto custom-scrollbar"
         >
           <ClassroomMachinesCard
+            key={dialogResetKey}
             admin={admin}
             classroom={selectedClassroom}
             enrollmentPinPanel={enrollmentPinPanel}

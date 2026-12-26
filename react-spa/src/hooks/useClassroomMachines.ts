@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Classroom, OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { getAuthTokenForHeader } from '../lib/auth-storage';
 import { reportError } from '../lib/reportError';
@@ -161,7 +161,11 @@ export function useClassroomMachines(params: {
   const { requestDecommission, cancelDecommission, forgetMachine, removalMutating, removalError } =
     useClassroomMachineRemoval(selectedClassroom, refetchClassrooms);
 
+  // Counts dismissals, so that a ticket asked for before one does not open the dialog.
+  const dismissalsRef = useRef(0);
+
   const openEnrollModal = useCallback(async () => {
+    const dismissals = dismissalsRef.current;
     setLoadingToken(true);
     try {
       if (!selectedClassroom) {
@@ -194,6 +198,7 @@ export function useClassroomMachines(params: {
         throw new Error('No enrollment token received');
       }
 
+      if (dismissals !== dismissalsRef.current) return;
       setEnrollToken(data.enrollmentToken);
       setEnrollPlatform('windows');
       setShowEnrollModal(true);
@@ -209,6 +214,11 @@ export function useClassroomMachines(params: {
     clearEnrollCommandCopied();
     setShowEnrollModal(false);
   }, [clearEnrollCommandCopied]);
+
+  const dismissEnrollModal = useCallback(() => {
+    dismissalsRef.current += 1;
+    closeEnrollModal();
+  }, [closeEnrollModal]);
 
   const apiUrl = window.location.origin;
   const { linuxCommand, windowsCommand } = buildEnrollCommands({
@@ -245,6 +255,7 @@ export function useClassroomMachines(params: {
       loadingToken,
       open: openEnrollModal,
       close: closeEnrollModal,
+      dismiss: dismissEnrollModal,
       selectPlatform: setEnrollPlatform,
       copy: copyEnrollmentCommand,
       isCopied: isEnrollCommandCopied('enroll-command'),

@@ -54,7 +54,9 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
       )}
     >
       <div className="flex justify-between items-center px-1">
-        <h2 className="text-lg font-bold text-slate-800">{t('classrooms.list.title')}</h2>
+        <h2 data-classroom-list-heading tabIndex={-1} className="text-lg font-bold text-slate-800">
+          {t('classrooms.list.title')}
+        </h2>
         {admin && (
           <button
             onClick={onOpenNewModal}

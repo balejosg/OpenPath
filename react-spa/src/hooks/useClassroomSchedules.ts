@@ -106,6 +106,18 @@ export const useClassroomSchedules = ({
     setScheduleFormOpen(true);
   }, []);
 
+  /** Closes every schedule dialog, also while it saves; the change itself goes on. */
+  const dismissScheduleDialogs = useCallback(() => {
+    setScheduleFormOpen(false);
+    setEditingSchedule(null);
+    setScheduleFormDay(undefined);
+    setScheduleFormStartTime(undefined);
+    setOneOffFormOpen(false);
+    setEditingOneOffSchedule(null);
+    setScheduleDeleteTarget(null);
+    setScheduleError('');
+  }, []);
+
   const openScheduleEdit = useCallback((schedule: ScheduleWithPermissions) => {
     setScheduleError('');
     setEditingSchedule(schedule);
@@ -308,6 +320,7 @@ export const useClassroomSchedules = ({
     requestScheduleDelete,
     requestOneOffScheduleDelete,
     closeScheduleDelete,
+    dismissScheduleDialogs,
     handleConfirmDeleteSchedule,
     refetchSchedules,
   };

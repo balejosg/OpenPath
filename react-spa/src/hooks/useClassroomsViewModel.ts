@@ -17,10 +17,13 @@ const NO_CLASSROOMS: Classroom[] = [];
 
 interface UseClassroomsViewModelOptions {
   initialSelectedClassroomId?: string | null;
+  /** The classroom the host says is open. It is the selected one whenever it is in the list. */
+  openClassroomId?: string | null;
 }
 
 export function useClassroomsViewModel({
   initialSelectedClassroomId = null,
+  openClassroomId = null,
 }: UseClassroomsViewModelOptions = {}) {
   const t = useT();
   const [searchQuery, setSearchQuery] = useState('');
@@ -65,25 +68,43 @@ export function useClassroomsViewModel({
     [classroomModels, normalizedSearchQuery, favoriteIds]
   );
 
-  // A search filter stays unless it hides the classroom that was asked for.
-  const handledRequestRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (initialSelectedClassroomId === handledRequestRef.current) return;
-    handledRequestRef.current = initialSelectedClassroomId;
-    if (
-      initialSelectedClassroomId !== null &&
-      !filteredClassrooms.some((classroom) => classroom.id === initialSelectedClassroomId)
-    ) {
-      setSearchQuery('');
-    }
-  }, [initialSelectedClassroomId, filteredClassrooms]);
-
   const {
     selectedId: selectedClassroomId,
     selectedItem: selectedClassroom,
     setSelectedId: setSelectedClassroomId,
   } = useListDetailSelection(favoritesLoading ? NO_CLASSROOMS : filteredClassrooms, {
-    initialSelectedId: initialSelectedClassroomId,
+    initialSelectedId: openClassroomId ?? initialSelectedClassroomId,
+  });
+
+  // A search filter stays unless it hides the classroom that was asked for.
+  const hiddenBySearch = (classroomId: string) =>
+    !filteredClassrooms.some((classroom) => classroom.id === classroomId);
+
+  // Selected while rendering, so that no frame shows the previous classroom in its place.
+  const targetId = openClassroomId ?? initialSelectedClassroomId;
+  const targetInList =
+    !favoritesLoading && classroomModels.some((classroom) => classroom.id === targetId)
+      ? targetId
+      : null;
+  const [seenTargetId, setSeenTargetId] = useState<string | null>(null);
+  if (seenTargetId !== targetInList) {
+    setSeenTargetId(targetInList);
+    if (targetInList !== null) {
+      setSelectedClassroomId(targetInList);
+      if (hiddenBySearch(targetInList)) setSearchQuery('');
+    }
+  }
+
+  // A request selects its classroom again, also when that one is the open one. It waits
+  // while the host still has another classroom open.
+  const handledRequestRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (initialSelectedClassroomId === handledRequestRef.current) return;
+    handledRequestRef.current = initialSelectedClassroomId;
+    if (initialSelectedClassroomId === null) return;
+    if ((openClassroomId ?? initialSelectedClassroomId) !== initialSelectedClassroomId) return;
+    if (hiddenBySearch(initialSelectedClassroomId)) setSearchQuery('');
+    setSelectedClassroomId(initialSelectedClassroomId);
   });
 
   const allowedGroupsError = groupsQueryError ? t('classroomsViewModel.error.unableToLoad') : null;
@@ -133,37 +154,50 @@ export function useClassroomsViewModel({
     setNewError('');
   }, []);
 
-  const handleCreateClassroom = useCallback(async (): Promise<string | null> => {
-    if (!newName.trim()) {
-      setNewError(t('classroomsViewModel.error.nameRequired'));
-      return null;
-    }
-
-    try {
-      setSaving(true);
-      setNewError('');
-      const created = await trpc.classrooms.create.mutate({
-        name: newName.trim(),
-        defaultGroupId: newGroup || undefined,
-      });
-      const updated = await refetchClassrooms();
-      const createdClassroom = updated.find((classroom) => classroom.id === created.id);
-      if (createdClassroom) {
-        setSearchQuery('');
-        setSelectedClassroomId(createdClassroom.id);
+  const handleCreateClassroom = useCallback(
+    async (
+      /** Asked once the classroom exists: whether the user still waits to be shown it. */
+      stillWanted: () => boolean = () => true
+    ): Promise<string | null> => {
+      if (!newName.trim()) {
+        setNewError(t('classroomsViewModel.error.nameRequired'));
+        return null;
       }
-      setNewName('');
-      setNewGroup('');
-      setShowNewModal(false);
-      return createdClassroom?.id ?? null;
-    } catch (err) {
-      reportError('Failed to create classroom:', err);
-      setNewError(t('classroomsViewModel.error.unableToCreate'));
-      return null;
-    } finally {
-      setSaving(false);
-    }
-  }, [newName, newGroup, refetchClassrooms, setSelectedClassroomId]);
+
+      try {
+        setSaving(true);
+        setNewError('');
+        const created = await trpc.classrooms.create.mutate({
+          name: newName.trim(),
+          defaultGroupId: newGroup || undefined,
+        });
+        const updated = await refetchClassrooms();
+        const createdClassroom = updated.find((classroom) => classroom.id === created.id);
+        const shownId = createdClassroom && stillWanted() ? createdClassroom.id : null;
+        if (shownId !== null) {
+          setSearchQuery('');
+          setSelectedClassroomId(shownId);
+        }
+        setNewName('');
+        setNewGroup('');
+        setShowNewModal(false);
+        return shownId;
+      } catch (err) {
+        reportError('Failed to create classroom:', err);
+        setNewError(t('classroomsViewModel.error.unableToCreate'));
+        return null;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [newName, newGroup, refetchClassrooms, setSelectedClassroomId]
+  );
+
+  /** Closes the dialog even while it works; the removal itself goes on. */
+  const dismissDeleteConfirm = useCallback(() => {
+    setShowDeleteConfirm(false);
+    setDeleteError(null);
+  }, []);
 
   const openDeleteConfirm = useCallback(() => {
     setDeleteError(null);
@@ -281,6 +315,7 @@ export function useClassroomsViewModel({
       error: deleteError,
       open: openDeleteConfirm,
       close: closeDeleteConfirm,
+      dismiss: dismissDeleteConfirm,
       confirm: handleDeleteClassroom,
       decommissionAll: decommissionAllMachines,
       forgetAll: forgetAllMachines,

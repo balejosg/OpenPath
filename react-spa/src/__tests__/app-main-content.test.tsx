@@ -16,18 +16,18 @@ vi.mock('../views/TeacherDashboard', () => ({
 vi.mock('../views/Classrooms', () => ({
   default: ({
     initialSelectedClassroomId,
-    detailOpen,
+    openClassroomId,
     onOpenClassroom,
     onCloseDetail,
   }: {
     initialSelectedClassroomId?: string | null;
-    detailOpen?: boolean;
+    openClassroomId?: string | null;
     onOpenClassroom?: (classroomId: string) => void;
     onCloseDetail?: () => void;
   }) => (
     <div>
       <div>Classrooms view {initialSelectedClassroomId ?? 'none'}</div>
-      <div>Detail open {String(detailOpen)}</div>
+      <div>Open classroom id {String(openClassroomId)}</div>
       <button onClick={() => onOpenClassroom?.('classroom-9')}>Open classroom</button>
       <button onClick={onCloseDetail}>Close classroom</button>
     </div>
@@ -59,7 +59,7 @@ describe('app-main-content', () => {
     activeTab: 'dashboard',
     admin: true,
     pendingSelectedClassroomId: null as string | null,
-    classroomDetailOpen: false,
+    openClassroomId: null,
     onOpenClassroom: vi.fn(),
     onCloseClassroom: vi.fn(),
     selectedGroup: null,
@@ -95,13 +95,13 @@ describe('app-main-content', () => {
       <AppMainContent
         {...baseProps}
         activeTab="classrooms"
-        classroomDetailOpen
+        openClassroomId="classroom-4"
         onOpenClassroom={onOpenClassroom}
         onCloseClassroom={onCloseClassroom}
       />
     );
 
-    expect(screen.getByText('Detail open true')).toBeInTheDocument();
+    expect(screen.getByText('Open classroom id classroom-4')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open classroom' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close classroom' }));
 

@@ -372,6 +372,22 @@ test.describe('Classrooms split-view layout', () => {
     expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
   });
 
+  test('closes the dialog of the classroom when the browser goes back', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await navigateToClassrooms(page);
+    await classroomCard(page, 'Layout Room 03').click();
+    await expectDetailScreen(page, 'layout-room-3', 'Layout Room 03');
+    await page.getByRole('tab', { name: /Schedule/i }).click();
+    await page.getByRole('button', { name: /^(Weekly|Semanal)$/ }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+
+    await page.goBack();
+
+    await expectListScreen(page);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(classroomCard(page, 'Layout Room 03')).toBeFocused();
+  });
+
   test('ends on the list for a classroom that does not exist', async ({ page }) => {
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 800 });

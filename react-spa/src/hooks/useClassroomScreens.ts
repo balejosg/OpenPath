@@ -4,8 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 const SIDE_BY_SIDE_QUERY = '(min-width: 80rem)';
 
 interface UseClassroomScreensOptions {
+  /** The classroom whose detail is open; `undefined` when the view keeps this itself. */
+  openClassroomId: string | null | undefined;
   requestedClassroomId: string | null;
-  detailOpen?: boolean;
   onOpenClassroom?: (classroomId: string) => void;
   onCloseDetail?: () => void;
   shownClassroomId: string | null;
@@ -33,30 +34,24 @@ function isSideBySide(): boolean {
  * go when it changes.
  */
 export function useClassroomScreens({
+  openClassroomId,
   requestedClassroomId,
-  detailOpen,
   onOpenClassroom,
   onCloseDetail,
   shownClassroomId,
   loadedClassrooms,
 }: UseClassroomScreensOptions) {
-  const [ownDetailOpen, setOwnDetailOpen] = useState(requestedClassroomId !== null);
-  // The classroom the user or the host asked for; `null` for the automatic selection.
-  const [openId, setOpenId] = useState(requestedClassroomId);
+  const [ownOpenId, setOwnOpenId] = useState(requestedClassroomId);
   const [seenRequest, setSeenRequest] = useState(requestedClassroomId);
   if (seenRequest !== requestedClassroomId) {
     setSeenRequest(requestedClassroomId);
-    if (requestedClassroomId !== null) {
-      setOpenId(requestedClassroomId);
-      setOwnDetailOpen(true);
-    }
+    if (requestedClassroomId !== null) setOwnOpenId(requestedClassroomId);
   }
 
-  const wantsDetail = detailOpen ?? ownDetailOpen;
-  // Another classroom is never shown in the place of the one that was asked for.
-  const showDetail =
-    wantsDetail && shownClassroomId !== null && (openId === null || openId === shownClassroomId);
-  const openedId = showDetail ? shownClassroomId : null;
+  const openId = openClassroomId === undefined ? ownOpenId : openClassroomId;
+  // Another classroom is never shown in the place of the open one.
+  const showDetail = openId !== null && openId === shownClassroomId;
+  const openedId = showDetail ? openId : null;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
@@ -70,19 +65,23 @@ export function useClassroomScreens({
 
   const openClassroom = (classroomId: string) => {
     if (openedId === null) rememberListPositions();
-    setOpenId(classroomId);
-    setOwnDetailOpen(true);
+    setOwnOpenId(classroomId);
     onOpenClassroom?.(classroomId);
   };
 
+  // A host may apply the change later, so it is asked only once per open classroom.
+  const closingIdRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    closingIdRef.current = null;
+  }, [openId]);
   const closeDetail = useCallback(() => {
-    setOpenId(null);
-    setOwnDetailOpen(false);
+    if (openId === null || closingIdRef.current === openId) return;
+    closingIdRef.current = openId;
+    setOwnOpenId(null);
     onCloseDetail?.();
-  }, [onCloseDetail]);
+  }, [openId, onCloseDetail]);
 
   const isMissing =
-    wantsDetail &&
     openId !== null &&
     loadedClassrooms !== null &&
     !loadedClassrooms.some((classroom) => classroom.id === openId);
@@ -119,9 +118,10 @@ export function useClassroomScreens({
     const card = Array.from(root.querySelectorAll<HTMLElement>('[data-classroom-id]')).find(
       (element) => element.dataset.classroomId === previousId
     );
-    const target = card ?? root.querySelector<HTMLElement>('[data-classroom-search]');
+    // Not the search field: focusing it opens the keyboard of a phone.
+    const target = card ?? root.querySelector<HTMLElement>('[data-classroom-list-heading]');
     target?.focus({ preventScroll: positions !== null });
   }, [openedId]);
 
-  return { showDetail, openClassroom, closeDetail, rootRef, backButtonRef };
+  return { openId, showDetail, openClassroom, closeDetail, rootRef, backButtonRef };
 }

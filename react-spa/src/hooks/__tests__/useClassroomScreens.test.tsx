@@ -15,6 +15,9 @@ function Harness(props: Options & { cards?: string[] }) {
     <div data-testid="scroller">
       <div ref={rootRef}>
         <p>{showDetail ? 'detail screen' : 'list screen'}</p>
+        <h2 data-classroom-list-heading tabIndex={-1}>
+          Classrooms
+        </h2>
         <input data-classroom-search aria-label="search" />
         {cards.map((id) => (
           <button key={id} data-classroom-id={id} onClick={() => openClassroom(id)}>
@@ -31,6 +34,7 @@ function Harness(props: Options & { cards?: string[] }) {
 
 function options(overrides: Partial<Options & { cards?: string[] }> = {}) {
   return {
+    openClassroomId: undefined,
     requestedClassroomId: null,
     shownClassroomId: 'room-1',
     loadedClassrooms: ROOMS,
@@ -82,20 +86,30 @@ describe('useClassroomScreens', () => {
       expect(screen.getByText('detail screen')).toBeInTheDocument();
     });
 
-    it('follows the host when it says which screen shows', () => {
-      const { rerender } = render(<Harness {...options({ detailOpen: false })} />);
+    it('follows the host when it says which classroom is open', () => {
+      const { rerender } = render(<Harness {...options({ openClassroomId: null })} />);
 
       fireEvent.click(card('room-1'));
       expect(screen.getByText('list screen')).toBeInTheDocument();
 
-      rerender(<Harness {...options({ detailOpen: true })} />);
+      rerender(<Harness {...options({ openClassroomId: 'room-1' })} />);
       expect(screen.getByText('detail screen')).toBeInTheDocument();
+    });
+
+    it('never shows another classroom in the place of the open one', () => {
+      render(<Harness {...options({ openClassroomId: 'room-2' })} />);
+
+      expect(screen.getByText('list screen')).toBeInTheDocument();
     });
 
     it('stays on the list while there is no classroom to show', () => {
       render(
         <Harness
-          {...options({ detailOpen: true, shownClassroomId: null, loadedClassrooms: null })}
+          {...options({
+            openClassroomId: 'room-1',
+            shownClassroomId: null,
+            loadedClassrooms: null,
+          })}
         />
       );
 
@@ -104,21 +118,16 @@ describe('useClassroomScreens', () => {
   });
 
   describe('a classroom that is not in the list', () => {
-    const missing = { requestedClassroomId: 'gone', detailOpen: true };
+    const missing = { openClassroomId: 'gone' };
 
     it('closes the detail once the list is loaded, and only once', () => {
       const onCloseDetail = vi.fn();
       const props = { ...missing, onCloseDetail, shownClassroomId: null };
       const { rerender } = render(<Harness {...options({ ...props, loadedClassrooms: null })} />);
-      rerender(
-        <Harness {...options({ ...props, requestedClassroomId: null, loadedClassrooms: null })} />
-      );
       expect(onCloseDetail).not.toHaveBeenCalled();
 
-      rerender(<Harness {...options({ ...props, requestedClassroomId: null })} />);
-      rerender(
-        <Harness {...options({ ...props, requestedClassroomId: null, loadedClassrooms: [] })} />
-      );
+      rerender(<Harness {...options(props)} />);
+      rerender(<Harness {...options({ ...props, loadedClassrooms: [] })} />);
 
       expect(onCloseDetail).toHaveBeenCalledTimes(1);
     });
@@ -184,17 +193,15 @@ describe('useClassroomScreens', () => {
     it('does not close for a classroom that is no longer open', () => {
       const onCloseDetail = vi.fn();
       const { rerender } = render(
-        <Harness
-          {...options({ onCloseDetail, requestedClassroomId: 'room-1', detailOpen: true })}
-        />
+        <Harness {...options({ onCloseDetail, openClassroomId: 'room-1' })} />
       );
 
-      rerender(<Harness {...options({ onCloseDetail, detailOpen: false })} />);
+      rerender(<Harness {...options({ onCloseDetail, openClassroomId: null })} />);
       rerender(
         <Harness
           {...options({
             onCloseDetail,
-            detailOpen: false,
+            openClassroomId: null,
             shownClassroomId: 'room-2',
             loadedClassrooms: [{ id: 'room-2' }],
           })}
@@ -202,6 +209,28 @@ describe('useClassroomScreens', () => {
       );
 
       expect(onCloseDetail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('closing from the bar', () => {
+    it('asks the host once per open classroom, also on a double tap', () => {
+      const onCloseDetail = vi.fn();
+      const open = { openClassroomId: 'room-1', onCloseDetail };
+      const { rerender } = render(<Harness {...options(open)} />);
+
+      fireEvent.click(back());
+      fireEvent.click(back());
+      rerender(<Harness {...options(open)} />);
+      fireEvent.click(back());
+
+      expect(onCloseDetail).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('detail screen')).toBeInTheDocument();
+
+      rerender(<Harness {...options({ openClassroomId: null, onCloseDetail })} />);
+      rerender(<Harness {...options(open)} />);
+      fireEvent.click(back());
+
+      expect(onCloseDetail).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -220,9 +249,9 @@ describe('useClassroomScreens', () => {
     });
 
     it('stays at the top when the browser then restores a position for the entry', async () => {
-      const { rerender } = render(<Harness {...options({ detailOpen: false })} />);
+      const { rerender } = render(<Harness {...options({ openClassroomId: null })} />);
 
-      rerender(<Harness {...options({ detailOpen: true })} />);
+      rerender(<Harness {...options({ openClassroomId: 'room-1' })} />);
       scroller().scrollTop = 130;
       await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
@@ -243,21 +272,21 @@ describe('useClassroomScreens', () => {
     });
 
     it('keeps the list position for a screen change decided by the host', () => {
-      const { rerender } = render(<Harness {...options({ detailOpen: false })} />);
+      const { rerender } = render(<Harness {...options({ openClassroomId: null })} />);
       act(() => {
         scroller().scrollTop = 120;
         fireEvent.scroll(scroller());
       });
 
-      rerender(<Harness {...options({ detailOpen: true })} />);
+      rerender(<Harness {...options({ openClassroomId: 'room-1' })} />);
       expect(scroller().scrollTop).toBe(0);
-      rerender(<Harness {...options({ detailOpen: false })} />);
+      rerender(<Harness {...options({ openClassroomId: null })} />);
 
       expect(scroller().scrollTop).toBe(120);
       expect(document.activeElement).toBe(card('room-1'));
     });
 
-    it('focuses the search field when the classroom that was open is gone', () => {
+    it('focuses the list heading when the classroom that was open is gone', () => {
       const { rerender } = render(<Harness {...options()} />);
       fireEvent.click(card('room-1'));
 
@@ -271,7 +300,7 @@ describe('useClassroomScreens', () => {
         />
       );
 
-      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'search' }));
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Classrooms' }));
     });
 
     it('moves the focus again when another classroom is opened from a detail', () => {

@@ -1,6 +1,8 @@
+import { Profiler, useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import Classrooms from '../Classrooms';
+import type { ClassroomDetailTabRequest } from '../../components/classrooms/ClassroomDetailPane';
 import { USER_KEY } from '../../lib/auth-storage';
 import { trpc } from '../../lib/trpc';
 import { renderWithQueryClient } from '../../test-utils/query';
@@ -1165,12 +1167,13 @@ describe('Classrooms', () => {
       expect(search).toHaveValue('aula 2');
     });
 
-    it('shows the screen the host asks for', async () => {
-      const { container, rerender } = renderClassrooms({ detailOpen: true });
+    it('shows the classroom the host says is open', async () => {
+      const { container, rerender } = renderClassrooms({ openClassroomId: 'classroom-2' });
       await findCard('Aula 2');
       expectScreen(container, 'detail');
+      expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
 
-      rerender(<Classrooms detailOpen={false} />);
+      rerender(<Classrooms openClassroomId={null} />);
 
       expectScreen(container, 'list');
     });
@@ -1179,7 +1182,7 @@ describe('Classrooms', () => {
       const onCloseDetail = vi.fn();
       const onOpenClassroom = vi.fn();
       const { container } = renderClassrooms({
-        initialSelectedClassroomId: 'gone',
+        openClassroomId: 'gone',
         onCloseDetail,
         onOpenClassroom,
       });
@@ -1192,7 +1195,7 @@ describe('Classrooms', () => {
     it('closes the detail of a requested classroom when the list is empty', async () => {
       mockClassroomsListQuery.mockResolvedValue([]);
       const onCloseDetail = vi.fn();
-      renderClassrooms({ initialSelectedClassroomId: 'gone', detailOpen: true, onCloseDetail });
+      renderClassrooms({ openClassroomId: 'gone', onCloseDetail });
 
       await waitFor(() => expect(onCloseDetail).toHaveBeenCalledTimes(1));
     });
@@ -1201,8 +1204,7 @@ describe('Classrooms', () => {
       mockClassroomsListQuery.mockRejectedValue(new Error('down'));
       const onCloseDetail = vi.fn();
       const { container } = renderClassrooms({
-        initialSelectedClassroomId: 'classroom-2',
-        detailOpen: true,
+        openClassroomId: 'classroom-2',
         onCloseDetail,
       });
 
@@ -1244,6 +1246,474 @@ describe('Classrooms', () => {
       await waitFor(() => expect(onOpenClassroom).toHaveBeenCalledWith('classroom-3'));
       expectScreen(container, 'detail');
       expect(screen.getByTitle('Aula 3')).toBeInTheDocument();
+    });
+
+    it('does not take the user back to a classroom created after they moved on', async () => {
+      let finish: (value: never) => void = () => undefined;
+      vi.mocked(trpc.classrooms.create.mutate).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const onOpenClassroom = vi.fn();
+      const { container, rerender } = renderClassrooms({ openClassroomId: null, onOpenClassroom });
+      await findCard('Aula 2');
+      fireEvent.click(screen.getByTestId('classrooms-new-button'));
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Aula 3' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: /create/i }));
+
+      rerender(<Classrooms openClassroomId="classroom-2" onOpenClassroom={onOpenClassroom} />);
+      mockClassroomsListQuery.mockResolvedValue([...ROOMS, room('classroom-3', 'Aula 3')]);
+      await act(async () => {
+        finish({ id: 'classroom-3' } as never);
+        await Promise.resolve();
+      });
+
+      await findCard('Aula 3');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(onOpenClassroom).not.toHaveBeenCalled();
+      expectScreen(container, 'detail');
+      expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
+    });
+
+    it('opens nothing when the view is gone before the classroom is created', async () => {
+      let finish: (value: never) => void = () => undefined;
+      vi.mocked(trpc.classrooms.create.mutate).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const onOpenClassroom = vi.fn();
+      const { unmount } = renderClassrooms({ onOpenClassroom });
+      await findCard('Aula 2');
+      fireEvent.click(screen.getByTestId('classrooms-new-button'));
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Aula 3' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: /create/i }));
+
+      unmount();
+      mockClassroomsListQuery.mockResolvedValue([...ROOMS, room('classroom-3', 'Aula 3')]);
+      await act(async () => {
+        finish({ id: 'classroom-3' } as never);
+        await Promise.resolve();
+      });
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+      expect(onOpenClassroom).not.toHaveBeenCalled();
+    });
+
+    it('does not close the open classroom while the list is being fetched again', async () => {
+      mockClassroomsListQuery.mockResolvedValue([ROOMS[0]]);
+      const onCloseDetail = vi.fn();
+      const { rerender } = renderClassrooms({ openClassroomId: null, onCloseDetail });
+      await findCard('Aula 1');
+      let finish: (value: unknown) => void = () => undefined;
+      mockClassroomsListQuery.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      act(() => {
+        void queryClient?.refetchQueries({ queryKey: ['classrooms.list'] });
+      });
+      await waitFor(() => expect(queryClient?.isFetching()).toBe(1));
+
+      rerender(<Classrooms openClassroomId="classroom-2" onCloseDetail={onCloseDetail} />);
+      expect(onCloseDetail).not.toHaveBeenCalled();
+
+      await act(async () => {
+        finish(ROOMS);
+        await Promise.resolve();
+      });
+
+      expect(await screen.findByTitle('Aula 2')).toBeInTheDocument();
+      expect(onCloseDetail).not.toHaveBeenCalled();
+    });
+
+    describe('with a host that commits what it is asked in a later task', () => {
+      interface Commit {
+        open: string | null;
+        detail: string | null;
+      }
+
+      /** Stands for a host whose state is its URL. */
+      function renderLateHost(initial: string | null) {
+        const commits: Commit[] = [];
+        const listFocus: string[] = [];
+        const onCloseDetail = vi.fn();
+        const current = { open: initial };
+        const host = {
+          navigate: (() => undefined) as (classroomId: string | null) => void,
+          request: (() => undefined) as (classroomId: string) => void,
+        };
+        const later = (action: () => void) => void setTimeout(action, 0);
+        const record = () => {
+          const detail = document.querySelector('[data-testid="late-host"]')?.firstElementChild
+            ?.children[1];
+          if (!detail) return;
+          commits.push({
+            open: current.open,
+            detail: detail.classList.contains('hidden')
+              ? null
+              : (detail.querySelector('p[title]')?.getAttribute('title') ?? '(empty)'),
+          });
+        };
+
+        function Host() {
+          const [open, setOpen] = useState(initial);
+          const [request, setRequest] = useState<{
+            id: string;
+            tab: ClassroomDetailTabRequest;
+          } | null>(null);
+          current.open = open;
+          host.navigate = setOpen;
+          host.request = (id) => {
+            setRequest({ id, tab: { tab: 'apps' } });
+            later(() => setOpen(id));
+          };
+
+          return (
+            <div data-testid="late-host">
+              <Profiler id="classrooms" onRender={record}>
+                <Classrooms
+                  openClassroomId={open}
+                  initialSelectedClassroomId={request?.id ?? null}
+                  initialDetailTab={request?.tab ?? null}
+                  onInitialSelectedClassroomIdConsumed={() => setRequest(null)}
+                  onOpenClassroom={(id) => later(() => setOpen(id))}
+                  onCloseDetail={() => {
+                    onCloseDetail();
+                    later(() => setOpen(null));
+                  }}
+                />
+              </Profiler>
+            </div>
+          );
+        }
+
+        const rendered = renderWithQueryClient(<Host />);
+        queryClient = rendered.queryClient;
+        rendered.container.addEventListener('focusin', (event) => {
+          const target = event.target as HTMLElement;
+          if (
+            target.matches(
+              '[data-classroom-id], [data-classroom-search], [data-classroom-list-heading]'
+            )
+          ) {
+            listFocus.push(target.textContent);
+          }
+        });
+        return { commits, listFocus, onCloseDetail, host };
+      }
+
+      const names: Record<string, string> = { 'classroom-1': 'Aula 1', 'classroom-2': 'Aula 2' };
+      const expectOnlyTheOpenOne = (commits: Commit[]) => {
+        const wrong = commits.filter(
+          ({ open, detail }) => detail !== null && detail !== names[open ?? '']
+        );
+        expect(wrong).toEqual([]);
+      };
+      const layout = () => screen.getByTestId('late-host').firstElementChild as HTMLElement;
+      const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      const waitForScreen = (name: 'list' | 'detail') =>
+        waitFor(() => {
+          const detail = layout().children[1];
+          expect(detail.classList.contains('hidden')).toBe(name === 'list');
+        });
+      const search = () => screen.getByPlaceholderText('Search classroom...');
+
+      it('never shows another classroom after deleting the open one', async () => {
+        vi.mocked(trpc.classrooms.delete.mutate).mockImplementation(() => {
+          mockClassroomsListQuery.mockResolvedValue([ROOMS[0]]);
+          return Promise.resolve({ success: true });
+        });
+        const { commits, onCloseDetail } = renderLateHost(null);
+        fireEvent.click(await findCard('Aula 2'));
+        await waitForScreen('detail');
+
+        fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i }));
+        fireEvent.click(
+          within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/i })
+        );
+        await waitFor(() => expect(onCloseDetail).toHaveBeenCalled());
+        await settle();
+
+        await waitForScreen('list');
+        expect(onCloseDetail).toHaveBeenCalledTimes(1);
+        expectOnlyTheOpenOne(commits);
+      });
+
+      it('never shows a classroom for an unknown one reached by a link', async () => {
+        const { commits, onCloseDetail } = renderLateHost('gone');
+        await findCard('Aula 2');
+        await settle();
+
+        await waitForScreen('list');
+        expect(onCloseDetail).toHaveBeenCalledTimes(1);
+        expect(commits.filter(({ detail }) => detail !== null)).toEqual([]);
+      });
+
+      it.each(['the bar', 'the browser'])(
+        'opens the right classroom going Forward after going back with %s',
+        async (way) => {
+          const { commits, host, onCloseDetail } = renderLateHost(null);
+          fireEvent.click(await findCard('Aula 1'));
+          await waitForScreen('detail');
+
+          if (way === 'the bar') {
+            fireEvent.click(backBarButton());
+            fireEvent.click(backBarButton());
+          } else {
+            act(() => host.navigate(null));
+          }
+          await settle();
+          await waitForScreen('list');
+          fireEvent.change(search(), { target: { value: 'aula 2' } });
+          await settle();
+
+          act(() => host.navigate('classroom-1'));
+          await settle();
+
+          await waitForScreen('detail');
+          expect(screen.getByTitle('Aula 1')).toBeInTheDocument();
+          expect(search()).toHaveValue('');
+          expect(onCloseDetail).toHaveBeenCalledTimes(way === 'the bar' ? 1 : 0);
+          expectOnlyTheOpenOne(commits);
+        }
+      );
+
+      it('goes from one classroom to a requested one without passing through the list', async () => {
+        const { commits, listFocus, host } = renderLateHost(null);
+        fireEvent.click(await findCard('Aula 1'));
+        await waitForScreen('detail');
+        const before = commits.length;
+        listFocus.length = 0;
+
+        act(() => host.request('classroom-2'));
+        await settle();
+
+        expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
+        expect(commits.slice(before).filter(({ detail }) => detail === null)).toEqual([]);
+        expect(listFocus).toEqual([]);
+        expect(document.activeElement).toBe(backBarButton());
+        expectOnlyTheOpenOne(commits);
+      });
+    });
+
+    describe('leaving a classroom', () => {
+      const openTab = (name: RegExp) => fireEvent.click(screen.getByRole('tab', { name }));
+      const dialogs = () =>
+        [
+          ...screen.queryAllByRole('dialog'),
+          ...screen.queryAllByTestId('schedule-form-modal'),
+          ...screen.queryAllByTestId('one-off-schedule-form-modal'),
+        ].length;
+
+      beforeEach(() => {
+        mockClassroomsListQuery.mockResolvedValue([
+          {
+            ...room('classroom-1', 'Aula 1'),
+            machineCount: 1,
+            onlineMachineCount: 1,
+            machines: [{ id: 'm1', hostname: 'pc-01', lastSeen: null, status: 'online' }],
+          },
+          ROOMS[1],
+        ]);
+        mockSchedulesByClassroomQuery.mockResolvedValue({
+          schedules: [],
+          oneOffSchedules: [
+            {
+              id: 'one-off-1',
+              classroomId: 'classroom-1',
+              startAt: '2030-01-07T08:00:00Z',
+              endAt: '2030-01-07T09:00:00Z',
+              groupId: 'group-1',
+              teacherId: 'teacher-1',
+              recurrence: 'one_off',
+              createdAt: '2026-01-01T00:00:00Z',
+              isMine: true,
+              canEdit: true,
+            },
+          ],
+        });
+        mockListApprovedAppsQuery.mockResolvedValue([]);
+        mockListAppRequestsQuery.mockResolvedValue([
+          {
+            id: 'request-1',
+            productName: 'Product',
+            publisherOrganization: 'Vendor',
+            displayName: 'Product',
+            sampleBinary: 'product.exe',
+            requestCount: 1,
+            machineHostnames: [],
+          },
+        ]);
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(() =>
+            Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ success: true, enrollmentToken: 'ticket' }),
+            })
+          )
+        );
+      });
+
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      const openers: [string, () => Promise<void> | void][] = [
+        [
+          'weekly schedule',
+          () => {
+            openTab(/Schedule/i);
+            fireEvent.click(screen.getByRole('button', { name: 'Weekly' }));
+          },
+        ],
+        [
+          'one-off schedule',
+          () => {
+            openTab(/Schedule/i);
+            fireEvent.click(screen.getByRole('button', { name: 'One-off' }));
+          },
+        ],
+        [
+          'schedule removal',
+          async () => {
+            openTab(/Schedule/i);
+            fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+          },
+        ],
+        [
+          'classroom removal',
+          () => fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i })),
+        ],
+        [
+          'installation',
+          () => {
+            openTab(/Computers/i);
+            fireEvent.click(screen.getByRole('button', { name: 'Install computers' }));
+          },
+        ],
+        [
+          'exemption',
+          () => {
+            openTab(/Computers/i);
+            fireEvent.click(screen.getByRole('checkbox', { name: 'Select pc-01' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Exempt selected (1)' }));
+          },
+        ],
+        [
+          'application approval',
+          async () => {
+            openTab(/Applications/i);
+            fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+          },
+        ],
+      ];
+
+      it.each(openers)('closes the %s dialog', async (_name, open) => {
+        const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+        await screen.findByTitle('Aula 1');
+        await open();
+        await waitFor(() => expect(dialogs()).toBe(1));
+
+        rerender(<Classrooms openClassroomId={null} />);
+
+        await waitFor(() => expect(dialogs()).toBe(0));
+        rerender(<Classrooms openClassroomId="classroom-1" />);
+        expect(dialogs()).toBe(0);
+      });
+
+      it('closes the dialogs where both panes are shown too', async () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: true }));
+        const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+        await screen.findByTitle('Aula 1');
+        openTab(/Schedule/i);
+        fireEvent.click(screen.getByRole('button', { name: 'Weekly' }));
+
+        rerender(<Classrooms openClassroomId={null} />);
+
+        expect(dialogs()).toBe(0);
+      });
+
+      it('keeps the new classroom dialog', async () => {
+        const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+        await screen.findByTitle('Aula 1');
+        fireEvent.click(screen.getByTestId('classrooms-new-button'));
+
+        rerender(<Classrooms openClassroomId={null} />);
+
+        expect(dialogs()).toBe(1);
+      });
+
+      it('does not open the installation dialog for a ticket that arrives afterwards', async () => {
+        let finish: (value: unknown) => void = () => undefined;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(
+            () =>
+              new Promise((resolve) => {
+                finish = resolve;
+              })
+          )
+        );
+        const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+        await screen.findByTitle('Aula 1');
+        openTab(/Computers/i);
+        fireEvent.click(screen.getByRole('button', { name: 'Install computers' }));
+
+        rerender(<Classrooms openClassroomId={null} />);
+        await act(async () => {
+          finish({
+            ok: true,
+            json: () => Promise.resolve({ success: true, enrollmentToken: 'ticket' }),
+          });
+          await Promise.resolve();
+        });
+
+        expect(dialogs()).toBe(0);
+      });
+    });
+
+    it('focuses the requested tab of the classroom that is already open', async () => {
+      const { rerender } = renderClassrooms({ openClassroomId: 'classroom-2' });
+      await screen.findByTitle('Aula 2');
+      expect(document.activeElement).toBe(backBarButton());
+
+      rerender(
+        <Classrooms
+          openClassroomId="classroom-2"
+          initialSelectedClassroomId="classroom-2"
+          initialDetailTab={{ tab: 'apps' }}
+        />
+      );
+
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: /Applications/i }));
+    });
+
+    it('keeps the focus on the bar when a request opens another classroom', async () => {
+      const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+      await screen.findByTitle('Aula 1');
+
+      rerender(
+        <Classrooms
+          openClassroomId="classroom-2"
+          initialSelectedClassroomId="classroom-2"
+          initialDetailTab={{ tab: 'apps' }}
+        />
+      );
+
+      expect(screen.getByRole('tab', { name: /Applications/i })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      expect(document.activeElement).toBe(backBarButton());
     });
   });
 });

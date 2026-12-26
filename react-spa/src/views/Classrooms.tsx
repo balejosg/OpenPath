@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClassroomVmInternetStatus } from '@openpath/shared';
 import { MonitorCog, Trash2 } from 'lucide-react';
 
@@ -37,15 +37,16 @@ interface ClassroomsProps {
    */
   initialDetailTab?: ClassroomDetailTabRequest | null;
   /**
-   * Which of the two screens shows below `xl`. When omitted the view keeps this itself,
-   * starting on the list, or on the detail if `initialSelectedClassroomId` is set.
+   * The classroom whose detail is open; `null` is the list. A host driven by its URL derives
+   * it on every render. When omitted the view keeps this itself, starting on the list, or on
+   * the detail if `initialSelectedClassroomId` is set.
    */
-  detailOpen?: boolean;
+  openClassroomId?: string | null;
   /** The user tapped or created a classroom. Not called for the automatic first selection. */
   onOpenClassroom?: (classroomId: string) => void;
   /**
    * The user went back to the list, the open classroom was deleted, or the requested
-   * classroom is not in the loaded list.
+   * classroom is not in the loaded list. Called once per open classroom.
    */
   onCloseDetail?: () => void;
   /**
@@ -70,7 +71,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   initialSelectedClassroomId = null,
   onInitialSelectedClassroomIdConsumed,
   initialDetailTab = null,
-  detailOpen,
+  openClassroomId,
   onOpenClassroom,
   onCloseDetail,
   onSelectedClassroomChange,
@@ -91,11 +92,17 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     status: ClassroomVmInternetStatus;
   } | null>(null);
 
+  // The classroom that was open until the change being applied.
+  const openIdRef = useRef<string | null>(null);
+  const seenDetailTabRef = useRef<ClassroomDetailTabRequest | null>(null);
   useEffect(() => {
-    if (initialDetailTab !== null) {
-      setRequestedDetailTab(initialDetailTab);
-    }
-  }, [initialDetailTab]);
+    if (initialDetailTab === null || initialDetailTab === seenDetailTabRef.current) return;
+    seenDetailTabRef.current = initialDetailTab;
+    // Opening a classroom moves focus to it; one that is already open needs the tab focused.
+    const moveFocus =
+      initialSelectedClassroomId !== null && initialSelectedClassroomId === openIdRef.current;
+    setRequestedDetailTab(moveFocus ? { ...initialDetailTab, moveFocus } : initialDetailTab);
+  }, [initialDetailTab, initialSelectedClassroomId]);
   const handleRequestedDetailTabApplied = useCallback(() => {
     setRequestedDetailTab(null);
   }, []);
@@ -121,6 +128,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     setSelectedClassroomId,
   } = useClassroomsViewModel({
     initialSelectedClassroomId,
+    openClassroomId,
   });
 
   useEffect(() => {
@@ -130,20 +138,31 @@ const Classrooms: React.FC<ClassroomsProps> = ({
   }, [initialSelectedClassroomId, onInitialSelectedClassroomIdConsumed]);
 
   const shownClassroomId = selectedClassroom?.id ?? null;
-  const { showDetail, openClassroom, closeDetail, rootRef, backButtonRef } = useClassroomScreens({
-    requestedClassroomId: initialSelectedClassroomId,
-    detailOpen,
-    onOpenClassroom,
-    onCloseDetail,
-    shownClassroomId,
-    loadedClassrooms,
-  });
+  const { openId, showDetail, openClassroom, closeDetail, rootRef, backButtonRef } =
+    useClassroomScreens({
+      openClassroomId,
+      requestedClassroomId: initialSelectedClassroomId,
+      onOpenClassroom,
+      onCloseDetail,
+      shownClassroomId,
+      loadedClassrooms,
+    });
   const handleSelectClassroom = (classroomId: string) => {
     setSelectedClassroomId(classroomId);
     openClassroom(classroomId);
   };
+  const isMountedRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const handleCreateClassroom = async () => {
-    const createdId = await newModal.create();
+    const startedFrom = openIdRef.current;
+    const createdId = await newModal.create(
+      () => isMountedRef.current && openIdRef.current === startedFrom
+    );
     if (createdId) openClassroom(createdId);
   };
 
@@ -156,6 +175,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
 
   const {
     activeGroupOverwriteConfirm,
+    dismissActiveGroupOverwriteConfirm,
     activeGroupOverwriteLoading,
     activeGroupSelectValue,
     classroomConfigError,
@@ -199,6 +219,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     requestScheduleDelete,
     requestOneOffScheduleDelete,
     closeScheduleDelete,
+    dismissScheduleDialogs,
     handleConfirmDeleteSchedule,
     refetchSchedules,
   } = useClassroomSchedules({
@@ -229,6 +250,30 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     oneOffSchedules,
     refetchClassrooms,
   });
+
+  // Leaving a classroom closes its dialogs; the browser's Back does not go through them.
+  const [classroomsLeft, setClassroomsLeft] = useState(0);
+  const dismissDialogs = () => {
+    dismissScheduleDialogs();
+    dismissActiveGroupOverwriteConfirm();
+    deleteDialog.dismiss();
+    enrollModal.dismiss();
+    setClassroomsLeft((count) => count + 1);
+  };
+  const dismissDialogsRef = useRef(dismissDialogs);
+  useLayoutEffect(() => {
+    dismissDialogsRef.current = dismissDialogs;
+  });
+  const dialogsClassroomIdRef = useRef(openId);
+  useLayoutEffect(() => {
+    const previous = dialogsClassroomIdRef.current;
+    dialogsClassroomIdRef.current = openId;
+    if (previous !== null && previous !== openId) dismissDialogsRef.current();
+  }, [openId]);
+  // After the request for a tab above, which needs the classroom that was open until now.
+  useEffect(() => {
+    openIdRef.current = openId;
+  }, [openId]);
 
   const windowsInstallAction = selectedClassroom
     ? (renderWindowsInstallAction?.(selectedClassroom.id) ?? (
@@ -315,6 +360,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           exclusiveAccessCard={
             admin && selectedClassroom ? (
               <ClassroomExclusiveAccessCard
+                key={classroomsLeft}
                 classroomId={selectedClassroom.id}
                 exclusiveAccess={selectedClassroom.exclusiveAccess ?? false}
                 exclusiveTeacherId={selectedClassroom.exclusiveTeacherId ?? null}
@@ -329,6 +375,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
             selectedClassroom ? (
               <div className="space-y-4">
                 <ClassroomVmInternetCard
+                  key={`vm-${String(classroomsLeft)}`}
                   classroomId={selectedClassroom.id}
                   admin={admin}
                   onStatusChange={(status) => {
@@ -338,6 +385,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
                   }}
                 />
                 <ClassroomAppsCard
+                  key={`apps-${String(classroomsLeft)}`}
                   classroomId={selectedClassroom.id}
                   onPendingCountChange={(count) =>
                     setAppsPending({ classroomId: selectedClassroom.id, count })
@@ -353,6 +401,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
           onRequestedTabApplied={handleRequestedDetailTabApplied}
           onActiveTabChange={onActiveTabChange}
           enrollmentPinPanel={machinesPinPanel}
+          dialogResetKey={classroomsLeft}
           allowedGroups={allowedGroups}
           calendarGroupsForDisplay={calendarGroupsForDisplay}
           classroomConfigError={classroomConfigError}

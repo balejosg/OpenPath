@@ -105,6 +105,11 @@ export function useClassroomGroupControls(params: {
     setActiveGroupOverwriteConfirm(null);
   }, [activeGroupOverwriteLoading]);
 
+  /** Closes the confirmation even while it applies; the change itself goes on. */
+  const dismissActiveGroupOverwriteConfirm = useCallback(() => {
+    setActiveGroupOverwriteConfirm(null);
+  }, []);
+
   const confirmActiveGroupOverwrite = useCallback(async () => {
     if (!activeGroupOverwriteConfirm) {
       return;
@@ -137,5 +142,6 @@ export function useClassroomGroupControls(params: {
     resolveGroupName,
     selectedClassroomSource,
     closeActiveGroupOverwriteConfirm,
+    dismissActiveGroupOverwriteConfirm,
   };
 }

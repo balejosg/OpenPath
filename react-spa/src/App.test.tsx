@@ -101,22 +101,24 @@ vi.mock('./views/Classrooms', () => ({
     initialSelectedClassroomId = null,
     onInitialSelectedClassroomIdConsumed,
     initialDetailTab,
-    detailOpen,
+    openClassroomId,
     onOpenClassroom,
     onCloseDetail,
   }: {
     initialSelectedClassroomId?: string | null;
     onInitialSelectedClassroomIdConsumed?: () => void;
     initialDetailTab?: { tab: string } | null;
-    detailOpen?: boolean;
+    openClassroomId?: string | null;
     onOpenClassroom?: (classroomId: string) => void;
     onCloseDetail?: () => void;
   }) => {
     const [mountedSelection] = useState(initialSelectedClassroomId);
     const [selection, setSelection] = useState(initialSelectedClassroomId);
+    // Like the view, the open classroom is the selected one.
+    const asked = openClassroomId ?? initialSelectedClassroomId;
     const [detailTab, setDetailTab] = useState(initialDetailTab?.tab ?? null);
-    if (initialSelectedClassroomId !== null && initialSelectedClassroomId !== selection) {
-      setSelection(initialSelectedClassroomId);
+    if (asked !== null && asked !== selection) {
+      setSelection(asked);
     }
     if (initialDetailTab && initialDetailTab.tab !== detailTab) {
       setDetailTab(initialDetailTab.tab);
@@ -130,12 +132,13 @@ vi.mock('./views/Classrooms', () => ({
 
     testDoubles.classroomPropsSpy({
       initialSelectedClassroomId,
+      openClassroomId,
     });
 
     return (
       <div>
         <div>Classrooms {mountedSelection ?? 'none'}</div>
-        <div>Screen {detailOpen ? 'detail' : 'list'}</div>
+        <div>Screen {openClassroomId ? 'detail' : 'list'}</div>
         <div>Selected {selection ?? 'none'}</div>
         <div>Tab {detailTab ?? 'default'}</div>
         <button onClick={() => onOpenClassroom?.('classroom-1')}>Tocar aula 1</button>
@@ -337,13 +340,14 @@ describe('App', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Classroom management')).toBeInTheDocument();
-      expect(screen.getByText('Classrooms classroom-3')).toBeInTheDocument();
+      expect(screen.getByText('Selected classroom-3')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/classrooms/classroom-3');
       expect(screen.getByText('Screen detail')).toBeInTheDocument();
     });
 
     expect(testDoubles.classroomPropsSpy).toHaveBeenCalledWith({
-      initialSelectedClassroomId: 'classroom-3',
+      initialSelectedClassroomId: null,
+      openClassroomId: 'classroom-3',
     });
   });
 
@@ -353,7 +357,7 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Abrir Informatica 3'));
 
     await waitFor(() => {
-      expect(screen.getByText('Classrooms classroom-3')).toBeInTheDocument();
+      expect(screen.getByText('Selected classroom-3')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByText('Ir dashboard'));
@@ -366,7 +370,7 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Ir aulas'));
 
     await waitFor(() => {
-      expect(screen.getByText('Classrooms none')).toBeInTheDocument();
+      expect(screen.getByText('Selected none')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/classrooms');
     });
   });
@@ -481,6 +485,23 @@ describe('App', () => {
       expect(replace).not.toHaveBeenCalled();
       back.mockRestore();
       replace.mockRestore();
+    });
+
+    it('replaces a detail reached from another section with the list', async () => {
+      renderAt('/classrooms');
+      fireEvent.click(screen.getByText('Ir dashboard'));
+      fireEvent.click(screen.getByText('Abrir Informatica 3'));
+      expect(await screen.findByText('Screen detail')).toBeInTheDocument();
+      const entries = window.history.length;
+      const back = vi.spyOn(window.history, 'back');
+
+      fireEvent.click(screen.getByText('Volver a la lista'));
+
+      expect(back).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe('/classrooms');
+      expect(window.history.length).toBe(entries);
+      expect(screen.getByText('Screen list')).toBeInTheDocument();
+      back.mockRestore();
     });
 
     it('shows the list when Classrooms is pressed with a detail open', () => {
