@@ -45,6 +45,11 @@ export function useRuleEditor({
   const [editValue, setEditValue] = useState('');
   const [editComment, setEditComment] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  // The editor that is open now, for a save that ends after its row was left.
+  const openEditorRef = useRef(editing);
+  useLayoutEffect(() => {
+    openEditorRef.current = editing;
+  }, [editing]);
 
   const startEdit = useCallback((rule: Rule, origin: EditOrigin = 'button') => {
     setEditing({ id: rule.id, origin });
@@ -98,12 +103,12 @@ export function useRuleEditor({
       comment: commentChanged ? editComment.trim() || null : undefined,
     });
 
-    if (success) {
+    if (success && openEditorRef.current === editing) {
       cancelEdit();
     }
 
     setIsSaving(false);
-  }, [cancelEdit, editComment, editValue, editingId, isSaving, onSave, resolveRule]);
+  }, [cancelEdit, editComment, editValue, editing, editingId, isSaving, onSave, resolveRule]);
 
   const handleEditKeyDown = useCallback(
     (event: KeyboardEvent) => {

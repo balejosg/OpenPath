@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RulesTable, Rule } from '../RulesTable';
 
@@ -827,6 +827,49 @@ describe('RulesTable Component', () => {
 
       await user.click(screen.getByRole('button', { name: 'Show all' }));
       expect(screen.getByRole('button', { name: 'Show all' })).toHaveFocus();
+    });
+
+    it('keeps the editor of another row when a save ends', async () => {
+      const user = userEvent.setup();
+      const both = [rules[0], mockRules[1]];
+      let finishSave: () => void = noop;
+
+      function SlowSavingTable() {
+        const [list, setList] = useState({ loading: false, rules: both });
+        return (
+          <RulesTable
+            rules={list.rules}
+            loading={list.loading}
+            onDelete={noop}
+            onSave={async () => {
+              await new Promise<void>((resolve) => {
+                finishSave = resolve;
+              });
+              setList({ loading: true, rules: both });
+              await new Promise((resolve) => setTimeout(resolve, 0));
+              setList({
+                loading: false,
+                rules: [{ ...rules[0], value: 'zulu.orgx' }, mockRules[1]],
+              });
+              return true;
+            }}
+          />
+        );
+      }
+      render(<SlowSavingTable />);
+
+      await user.click(screen.getByRole('button', { name: 'zulu.org' }));
+      await user.type(screen.getByTestId('edit-value-input'), 'x{Enter}');
+      await user.click(screen.getByRole('button', { name: 'ads.example.com' }));
+      await user.type(screen.getByTestId('edit-value-input'), 'y');
+      await act(async () => {
+        finishSave();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+
+      expect(screen.getByRole('button', { name: 'zulu.orgx' })).toBeInTheDocument();
+      expect(screen.getByTestId('edit-value-input')).toHaveValue('ads.example.comy');
+      expect(screen.getByTestId('edit-value-input')).toHaveFocus();
     });
   });
 
