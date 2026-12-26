@@ -285,7 +285,23 @@ Describe "Firewall teardown leaf" {
             @($global:openPathRuleEvents) | Should -Contain 'remove:rule:OpenPath-DNS-legacy-rule'
         }
 
+        It "Ignores a removal failure, in any language, when no rule is left: <Message>" -ForEach @(
+            @{ Message = 'A general error occurred that is not covered by a more specific error code.' },
+            @{ Message = 'Se ha producido un error general.' }
+        ) {
+            $script:providerMessage = $Message
+            Mock Get-NetFirewallRule { throw $script:providerMessage }
+            Mock Test-OpenPathFirewallRegistryRulesPresent { $false }
+
+            $result = Remove-OpenPathFirewallOwnedRules -ManifestPath $script:manifestPath -RulePrefix 'OpenPath-DNS'
+
+            @($result.Errors).Count | Should -Be 0
+            @($result.PrefixErrors).Count | Should -Be 0
+            Should -Invoke Test-OpenPathFirewallRegistryRulesPresent -Times 1 -Exactly -ParameterFilter { $RulePrefix -eq 'OpenPath-DNS' }
+        }
+
         It "Collects removal failures instead of throwing" {
+            Mock Test-OpenPathFirewallRegistryRulesPresent { $true }
             $global:openPathRemainingRules.Add([PSCustomObject]@{ DisplayName = 'OpenPath-DNS-legacy-rule' })
             Mock Remove-NetFirewallRule {
                 param($DisplayName, $Group, [Parameter(ValueFromPipeline = $true)]$InputObject)

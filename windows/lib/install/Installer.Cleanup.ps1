@@ -578,7 +578,7 @@ function Test-OpenPathInstallerFirewallRulesPresent {
     <#
     .SYNOPSIS
         Returns true when any OpenPath-DNS-* or OpenPath-VM-* firewall rule still exists,
-        or when the firewall rule store cannot be queried.
+        or when neither the firewall provider nor the registry can be queried.
     #>
     if (-not (Get-Command -Name Get-NetFirewallRule -ErrorAction SilentlyContinue)) { return $false }
 
@@ -595,7 +595,8 @@ function Test-OpenPathInstallerFirewallRulesPresent {
                 $message -match 'No MSFT_NetFirewallRule objects found') {
                 continue
             }
-            return $true
+            # A failed provider says nothing about the rules (see Remove-OpenPathFirewallOwnedRules).
+            return (Test-OpenPathFirewallRegistryRulesPresent -RulePrefix 'OpenPath-DNS', 'OpenPath-VM')
         }
     }
 

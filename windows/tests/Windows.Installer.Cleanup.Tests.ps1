@@ -832,6 +832,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Throws when the OpenPath-DNS-* removal fails, as before" {
+            Mock Test-OpenPathFirewallRegistryRulesPresent { $true }
             Mock Remove-NetFirewallRule {
                 param([string[]]$DisplayName, [string]$Group, [Parameter(ValueFromPipeline = $true)]$InputObject)
                 process {
@@ -2234,6 +2235,29 @@ Describe "Installer cleanup with two DNS engines" {
             $result.VerifiedNonOperational | Should -BeFalse
             @($result.Errors | Where-Object { $_ -like 'firewall:*' }).Count | Should -Be 1
             Should -Invoke Remove-OpenPathInstallerFirewallRules -Times 2 -Exactly
+        }
+
+        It "Asks the registry whether OpenPath rules remain when the firewall provider fails: <Case>" -ForEach @(
+            @{ Case = 'no OpenPath rule'; Rules = @('v2.30|Action=Allow|Active=TRUE|Dir=In|Name=Other-DNS-Rule|'); Expected = $false },
+            @{ Case = 'a DNS rule'; Rules = @('v2.30|Action=Block|Active=TRUE|Dir=Out|Name=OpenPath-DNS-Block-DoH|'); Expected = $true },
+            @{ Case = 'a virtual machine rule'; Rules = @('v2.30|Action=Block|Active=TRUE|Dir=Out|Name=OpenPath-VM-Block-VM-1|'); Expected = $true },
+            @{ Case = 'unreadable registry'; Rules = $null; Expected = $true }
+        ) {
+            function Get-NetFirewallRule {
+                [CmdletBinding()]
+                param([string]$DisplayName)
+                throw "A general error occurred that is not covered by a more specific error code. ($DisplayName)"
+            }
+            $script:firewallRegistryRules = $Rules
+            Mock Get-Item -ParameterFilter { "$LiteralPath" -like '*FirewallPolicy*' } {
+                if ($null -eq $script:firewallRegistryRules) { throw 'the registry cannot be read' }
+                $key = [pscustomobject]@{ Values = @($script:firewallRegistryRules) }
+                $key | Add-Member -MemberType ScriptMethod -Name GetValueNames -Value { 0..($this.Values.Count - 1) | ForEach-Object { "$_" } }
+                $key | Add-Member -MemberType ScriptMethod -Name GetValue -Value { param($name) $this.Values[[int]$name] }
+                return $key
+            }
+
+            Test-OpenPathInstallerFirewallRulesPresent | Should -Be $Expected
         }
 
         It "Reports no AppLocker error on Home without cmdlets, while Pro without cmdlets records applocker error" {

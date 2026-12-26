@@ -246,6 +246,31 @@ function Invoke-OpenPathFirewallAuditRestore {
     return $result
 }
 
+function Test-OpenPathFirewallRegistryRulesPresent {
+    <#
+    .SYNOPSIS
+        Returns true when Windows still stores a firewall rule named <RulePrefix>-*, or when the
+        registry cannot be read. For when the firewall cmdlets fail.
+    #>
+    param([Parameter(Mandatory = $true)][string[]]$RulePrefix)
+
+    try {
+        # Each value is one rule: "v2.30|Action=Block|...|Name=OpenPath-DNS-...|".
+        $path = 'HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules'
+        $key = Get-Item -LiteralPath $path -ErrorAction Stop
+        foreach ($name in $key.GetValueNames()) {
+            $rule = [string]$key.GetValue($name)
+            foreach ($prefix in $RulePrefix) {
+                if ($rule -like "*|Name=$prefix-*") { return $true }
+            }
+        }
+        return $false
+    }
+    catch {
+        return $true
+    }
+}
+
 function Remove-OpenPathFirewallOwnedRules {
     <#
     .SYNOPSIS
@@ -256,9 +281,9 @@ function Remove-OpenPathFirewallOwnedRules {
         scan per rule. The group selector is intentionally not used: the NetSecurity provider
         reports a generic CIM failure for it on some partially installed machines. An
         unreadable manifest sets ManifestError and the prefix removal still runs. Removal
-        failures are collected in Errors, never thrown; PrefixErrors holds the ones of the
-        final prefix sweep. With -RemoveManifest the manifest is deleted after the rule
-        removal. Returns at once when the firewall rule cmdlets are unavailable.
+        failures that leave a rule behind are collected in Errors, never thrown; PrefixErrors
+        holds the ones of the final prefix sweep. With -RemoveManifest the manifest is deleted
+        after the rule removal. Returns at once when the firewall rule cmdlets are unavailable.
     #>
     param(
         [Parameter(Mandatory = $true)][string]$ManifestPath,
@@ -289,11 +314,10 @@ function Remove-OpenPathFirewallOwnedRules {
     }
     catch {
         $message = [string]$_
-        # The CIM provider can be unavailable while a partial install is still settling. The old
-        # manifest/group sweeps were best-effort in that state, so do not fail the rollback on
-        # this provider error; real removal failures are still reported below.
-        $providerUnavailable = $message -match 'A general error occurred that is not covered by a more specific error code'
-        if (-not $providerUnavailable -and $_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') {
+        # The CIM provider can fail with a generic error while a partial install is still
+        # settling. Its text is localized, so the registry says whether a rule was left behind.
+        if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*' -and
+            (Test-OpenPathFirewallRegistryRulesPresent -RulePrefix $RulePrefix)) {
             $prefixErrors.Add($message)
             $errors.Add($message)
         }
