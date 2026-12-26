@@ -11,7 +11,7 @@ const now = Date.now();
 const iso = (offsetHours: number): string => new Date(now + offsetHours * HOUR).toISOString();
 
 export const LONG_CLASSROOM_NAME = 'Computer Science and Robotics Laboratory - Second Floor East';
-const LONG_HOSTNAME = 'lab-computer-robotics-second-floor-pc-01';
+export const LONG_HOSTNAME = 'lab-computer-robotics-second-floor-pc-01';
 /** Machines of the long-named classroom, in the order the list shows them. */
 export const MACHINE_HOSTNAMES = [
   'pc-online',
@@ -219,7 +219,13 @@ const domainRequest = (
   blockCause: { kind: 'not_allowed' },
   access:
     status === 'approved'
-      ? { state: 'allowed', rules: [domain], expiresAt: null, untilClassEnds: false }
+      ? {
+          state: 'allowed',
+          // A rule for the whole site lets a subdomain in, so removing its access asks first.
+          rules: [domain.replace(/^media\./, '')],
+          expiresAt: null,
+          untilClassEnds: false,
+        }
       : { state: 'none', rules: [], expiresAt: null, untilClassEnds: false },
   classDurationAvailable: true,
   status,
@@ -314,6 +320,9 @@ const reads: Record<string, (input: Input) => unknown> = {
   }),
   'schedules.getByClassroom': () => ({ schedules: weeklySchedules, oneOffSchedules }),
   'groups.list': () => groups,
+  'groups.deletionStatus': () => ({ canDelete: true, usages: [] }),
+  'groups.libraryList': () =>
+    groups.slice(0, 2).map((g) => ({ ...g, visibility: 'instance_public' })),
   'groups.listRules': (input) => filterRules(input),
   'groups.listRulesPaginated': (input) => ({ rules: filterRules(input), total: RULE_TOTAL }),
   'groups.listRulesGrouped': () => ({
@@ -385,4 +394,10 @@ export const unbrokenRequestReads: typeof reads = {
   'requests.listGroups': () => [
     { id: 'rg-long', name: UNBROKEN_NAMES.group, path: UNBROKEN_NAMES.group },
   ],
+};
+
+/** What the app shows before the first classroom and the first group. */
+export const emptyReads: typeof reads = {
+  'classrooms.list': () => [],
+  'groups.list': () => [],
 };

@@ -110,7 +110,7 @@ export default function WindowsOfflineInstallerAction({ classroomId }: Props): R
         tabIndex={isGenerating ? -1 : 0}
         onClick={handleDownloadClick}
         onKeyDown={handleDownloadKeyDown}
-        className={`text-xs font-medium underline underline-offset-2 transition-colors ${
+        className={`text-xs font-medium underline underline-offset-2 transition-colors touch:inline-flex touch:min-h-11 touch:items-center ${
           isGenerating
             ? 'pointer-events-none cursor-wait text-slate-400'
             : 'cursor-pointer text-blue-600 hover:text-blue-700'

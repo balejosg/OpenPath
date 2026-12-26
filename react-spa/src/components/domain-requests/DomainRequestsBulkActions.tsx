@@ -60,25 +60,25 @@ export function DomainRequestsBulkActions({
               className="px-3 py-2 border border-blue-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={onApproveSelected}
               disabled={bulkLoading}
-              className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg disabled:opacity-50"
+              className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg disabled:opacity-50 touch:min-h-11"
             >
               {bulkLoading ? t('common.processing') : t('domainRequests.bulk.approveSelected')}
             </button>
             <button
               onClick={onRejectSelected}
               disabled={bulkLoading}
-              className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg disabled:opacity-50"
+              className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg disabled:opacity-50 touch:min-h-11"
             >
               {bulkLoading ? t('common.processing') : t('domainRequests.bulk.rejectSelected')}
             </button>
             <button
               onClick={onClearSelection}
               disabled={bulkLoading}
-              className="px-3 py-2 bg-white border border-slate-300 text-slate-700 text-sm rounded-lg disabled:opacity-50"
+              className="px-3 py-2 bg-white border border-slate-300 text-slate-700 text-sm rounded-lg disabled:opacity-50 touch:min-h-11"
             >
               {t('domainRequests.bulk.clearSelection')}
             </button>
@@ -113,14 +113,14 @@ export function DomainRequestsBulkActions({
               <button
                 onClick={onSelectFailed}
                 disabled={bulkLoading}
-                className="px-2 py-1 bg-white border border-red-300 text-red-700 rounded disabled:opacity-50"
+                className="px-2 py-1 bg-white border border-red-300 text-red-700 rounded disabled:opacity-50 touch:min-h-11"
               >
                 {t('domainRequests.bulk.selectFailed')}
               </button>
               <button
                 onClick={onRetryFailed}
                 disabled={bulkLoading}
-                className="px-2 py-1 bg-red-600 hover:bg-red-700 text-white rounded disabled:opacity-50"
+                className="px-2 py-1 bg-red-600 hover:bg-red-700 text-white rounded disabled:opacity-50 touch:min-h-11"
               >
                 {t('domainRequests.bulk.retryFailed')}
               </button>

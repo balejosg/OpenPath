@@ -183,7 +183,7 @@ export default function ClassroomDetailPane({
         {admin && (
           <button
             onClick={onOpenNewModal}
-            className="mt-6 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm inline-flex items-center gap-2 transition-colors shadow-sm font-medium"
+            className="mt-6 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm inline-flex items-center gap-2 transition-colors shadow-sm font-medium touch:min-h-11"
           >
             <Plus size={16} /> {t('classrooms.empty.create')}
           </button>

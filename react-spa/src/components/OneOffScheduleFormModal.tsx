@@ -244,14 +244,14 @@ const OneOffScheduleFormModal: React.FC<OneOffScheduleFormModalProps> = ({
           <button
             onClick={handleClose}
             disabled={saving}
-            className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
+            className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50 touch:min-h-11"
           >
             {t('common.cancel')}
           </button>
           <button
             onClick={handleSubmit}
             disabled={saving}
-            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2 touch:min-h-11"
           >
             {saving && <Loader2 size={16} className="animate-spin" />}
             {isEdit ? t('common.saveChanges') : t('oneOffScheduleForm.createAssignment')}

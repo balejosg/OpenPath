@@ -132,14 +132,14 @@ export function GroupSettingsForm({
         <button
           onClick={onCancel}
           disabled={saving}
-          className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50 touch:min-h-11"
         >
           {t('common.cancel')}
         </button>
         <button
           onClick={onSave}
           disabled={saving}
-          className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+          className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2 touch:min-h-11"
         >
           {saving && <Loader2 size={16} className="animate-spin" />}
           {t('common.saveChanges')}
@@ -169,14 +169,14 @@ export function GroupSettingsForm({
                 <button
                   onClick={() => setConfirmingDelete(false)}
                   disabled={deleting}
-                  className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50 touch:min-h-11"
                 >
                   {t('common.cancel')}
                 </button>
                 <button
                   onClick={onDelete}
                   disabled={deleting}
-                  className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2 touch:min-h-11"
                 >
                   {deleting && <Loader2 size={16} className="animate-spin" />}
                   {t('groups.delete.confirmButton')}
@@ -188,7 +188,7 @@ export function GroupSettingsForm({
               <p className="mt-1 text-xs text-slate-500">{t('groups.delete.hint')}</p>
               <button
                 onClick={() => setConfirmingDelete(true)}
-                className="mt-3 px-4 py-2 border border-red-200 rounded-lg text-red-700 hover:bg-red-50 text-sm font-medium flex items-center gap-2"
+                className="mt-3 px-4 py-2 border border-red-200 rounded-lg text-red-700 hover:bg-red-50 text-sm font-medium flex items-center gap-2 touch:min-h-11"
               >
                 <Trash2 size={16} />
                 {t('groups.delete.button')}

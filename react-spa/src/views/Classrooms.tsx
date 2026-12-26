@@ -311,7 +311,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
         <button
           type="button"
           onClick={() => setRequestedDetailTab({ tab: 'apps' })}
-          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
         >
           {t('classrooms.detail.vmSummary.manage')}
         </button>

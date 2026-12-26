@@ -181,7 +181,7 @@ export default function ClassroomAppsCard({
                 data-testid="pending-app-request"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 break-words">
                     <p
                       data-testid="app-request-identity"
                       className="text-base font-semibold text-slate-900"
@@ -258,7 +258,7 @@ export default function ClassroomAppsCard({
                 data-testid="allowed-app-row"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 break-words">
                     <p className="text-base font-semibold text-slate-900">
                       {appIdentity(app.productName, app.publisherOrganization)}
                     </p>

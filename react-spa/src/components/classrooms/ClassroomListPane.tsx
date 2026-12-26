@@ -60,7 +60,7 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
         {admin && (
           <button
             onClick={onOpenNewModal}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium touch:min-h-11"
             data-testid="classrooms-new-button"
           >
             <Plus size={16} /> {t('classrooms.list.new')}
@@ -90,7 +90,10 @@ const ClassroomListPane: React.FC<ClassroomListPaneProps> = ({
           <div className="text-center py-8">
             <AlertCircle className="w-6 h-6 text-red-400 mx-auto" />
             <span className="text-red-500 text-sm mt-2 block">{loadError}</span>
-            <button onClick={onRetry} className="text-blue-600 hover:text-blue-800 text-sm mt-2">
+            <button
+              onClick={onRetry}
+              className="text-blue-600 hover:text-blue-800 text-sm mt-2 touch:min-h-8"
+            >
               {t('common.retry')}
             </button>
           </div>

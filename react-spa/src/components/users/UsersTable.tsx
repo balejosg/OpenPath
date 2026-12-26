@@ -96,7 +96,7 @@ export function UsersTable({
                   <span className="text-red-500 text-sm mt-2 block">{error}</span>
                   <button
                     onClick={() => void fetchUsers()}
-                    className="text-blue-600 hover:text-blue-800 text-sm mt-2"
+                    className="text-blue-600 hover:text-blue-800 text-sm mt-2 touch:min-h-8"
                   >
                     {t('common.retry')}
                   </button>

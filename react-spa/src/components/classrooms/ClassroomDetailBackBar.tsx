@@ -28,7 +28,10 @@ const ClassroomDetailBackBar: React.FC<ClassroomDetailBackBarProps> = ({
         <ArrowLeft size={16} aria-hidden="true" />
         {t('classrooms.detail.back')}
       </button>
-      <p className="min-w-0 truncate text-sm font-semibold text-slate-900" title={classroomName}>
+      <p
+        className="min-w-0 truncate text-sm font-semibold text-slate-900 touch:whitespace-normal touch:text-clip touch:[overflow-wrap:anywhere]"
+        title={classroomName}
+      >
         {classroomName}
       </p>
     </div>

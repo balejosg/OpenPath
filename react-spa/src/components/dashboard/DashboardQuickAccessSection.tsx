@@ -154,7 +154,7 @@ export function DashboardQuickAccessSection({
 
                   <button
                     onClick={() => onNavigateToRules({ id: group.id, name: getGroupLabel(group) })}
-                    className={`w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    className={`touch:min-h-11 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                       isInactive
                         ? 'bg-slate-200 text-slate-500 hover:bg-slate-300'
                         : 'bg-blue-600 text-white hover:bg-blue-700'

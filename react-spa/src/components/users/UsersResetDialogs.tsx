@@ -42,7 +42,7 @@ export function UsersResetDialogs({
         {resetUser ? (
           <div className="space-y-2 text-sm text-slate-600">
             <p>{t('users.resetDialog.confirmBody', { name: resetUser.name })}</p>
-            <p className="font-mono text-xs text-slate-500">{resetUser.email}</p>
+            <p className="break-words font-mono text-xs text-slate-500">{resetUser.email}</p>
           </div>
         ) : null}
       </DangerConfirmDialog>
@@ -70,7 +70,7 @@ export function UsersResetDialogs({
           <div className="flex justify-end">
             <button
               onClick={closeResetFlow}
-              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors touch:min-h-11"
             >
               {t('common.close')}
             </button>

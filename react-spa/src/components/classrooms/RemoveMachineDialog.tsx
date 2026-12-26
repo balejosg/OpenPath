@@ -114,7 +114,7 @@ export default function RemoveMachineDialog({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700"
+            className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700 touch:min-h-11"
           >
             {t('common.cancel')}
           </button>
@@ -122,7 +122,7 @@ export default function RemoveMachineDialog({
             type="button"
             onClick={confirm}
             disabled={busy}
-            className="px-3 py-1.5 text-sm rounded-md bg-red-600 text-white disabled:opacity-50"
+            className="px-3 py-1.5 text-sm rounded-md bg-red-600 text-white disabled:opacity-50 touch:min-h-11"
           >
             {t('common.confirm')}
           </button>

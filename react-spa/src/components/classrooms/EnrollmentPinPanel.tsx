@@ -198,7 +198,7 @@ export default function EnrollmentPinPanel({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 touch:min-h-11"
             >
               {copied ? <Check size={14} className="text-green-600" /> : <Copy size={14} />}
               {copied ? t('enroll.pin.copied') : t('enroll.pin.copy')}
@@ -224,7 +224,7 @@ export default function EnrollmentPinPanel({
                   type="button"
                   onClick={() => void runAction(confirming)}
                   disabled={busy !== null}
-                  className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 touch:min-h-11"
                 >
                   {confirming === 'generate'
                     ? t('enroll.pin.confirmRegenerateAction')
@@ -233,7 +233,7 @@ export default function EnrollmentPinPanel({
                 <button
                   type="button"
                   onClick={() => setConfirming(null)}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 touch:min-h-11"
                 >
                   {t('common.cancel')}
                 </button>
@@ -244,7 +244,7 @@ export default function EnrollmentPinPanel({
                   type="button"
                   onClick={() => setConfirming('generate')}
                   disabled={busy !== null}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 touch:min-h-11"
                 >
                   <RefreshCw size={14} />
                   {t('enroll.pin.regenerate')}
@@ -253,7 +253,7 @@ export default function EnrollmentPinPanel({
                   type="button"
                   onClick={() => setConfirming('revoke')}
                   disabled={busy !== null}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 touch:min-h-11"
                 >
                   <ShieldX size={14} />
                   {t('enroll.pin.revoke')}
@@ -268,7 +268,7 @@ export default function EnrollmentPinPanel({
               type="button"
               onClick={() => void runAction('generate')}
               disabled={busy !== null}
-              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 touch:min-h-11"
             >
               <KeyRound size={14} />
               {busy === 'generate' ? t('enroll.pin.generating') : t('enroll.pin.generate')}

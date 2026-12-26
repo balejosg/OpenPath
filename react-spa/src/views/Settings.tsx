@@ -176,7 +176,7 @@ const Settings: React.FC<SettingsProps> = ({ notificationsSection }) => {
             <button
               type="button"
               onClick={openPasswordModal}
-              className="w-full mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium py-2 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors"
+              className="w-full mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium py-2 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors touch:min-h-11"
             >
               {t('settings.security.changePassword')}
             </button>
@@ -251,14 +251,14 @@ const Settings: React.FC<SettingsProps> = ({ notificationsSection }) => {
               <div className="flex gap-3 pt-2">
                 <button
                   onClick={closePasswordModal}
-                  className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+                  className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 touch:min-h-11"
                 >
                   {t('common.cancel')}
                 </button>
                 <button
                   onClick={() => void handleChangePassword()}
                   disabled={isChangingPassword}
-                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-60 disabled:cursor-not-allowed touch:min-h-11"
                 >
                   {isChangingPassword ? (
                     <span className="inline-flex items-center gap-2">

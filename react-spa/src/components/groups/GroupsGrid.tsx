@@ -57,7 +57,10 @@ export function GroupsGrid({
         <div className="col-span-full text-center py-12">
           <AlertCircle className="w-6 h-6 text-red-400 mx-auto" />
           <span className="text-red-500 text-sm mt-2 block">{error}</span>
-          <button onClick={onRetry} className="text-blue-600 hover:text-blue-800 text-sm mt-2">
+          <button
+            onClick={onRetry}
+            className="text-blue-600 hover:text-blue-800 text-sm mt-2 touch:min-h-8"
+          >
             {t('common.retry')}
           </button>
         </div>
@@ -67,7 +70,7 @@ export function GroupsGrid({
           <button
             type="button"
             onClick={onClearFilters}
-            className="mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium"
+            className="mt-2 text-sm text-blue-600 hover:text-blue-800 font-medium touch:min-h-8"
           >
             {t('groups.filters.clear')}
           </button>
@@ -89,7 +92,7 @@ export function GroupsGrid({
             <div className="mt-4">
               <button
                 onClick={onOpenNewModal}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm"
+                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm touch:min-h-11"
               >
                 {admin ? t('groups.grid.createFirstGroup') : t('groups.grid.createFirstPolicy')}
               </button>
@@ -214,7 +217,7 @@ export function GroupsGrid({
                           event.stopPropagation();
                           openRules();
                         }}
-                        className="text-xs text-slate-700 hover:text-slate-900 flex items-center gap-1 font-medium"
+                        className="text-xs text-slate-700 hover:text-slate-900 flex items-center gap-1 font-medium touch:min-h-8"
                         title={t('groups.grid.viewRulesTitle')}
                       >
                         <ArrowRight size={12} /> {t('common.view')}
@@ -226,7 +229,7 @@ export function GroupsGrid({
                           onOpenCloneModal(group.id);
                         }}
                         disabled={group.status !== 'Active'}
-                        className={`text-xs flex items-center gap-1 font-medium ${
+                        className={`text-xs flex items-center gap-1 font-medium touch:min-h-8 ${
                           group.status === 'Active'
                             ? 'text-blue-600 hover:text-blue-800'
                             : 'text-slate-400 cursor-not-allowed'

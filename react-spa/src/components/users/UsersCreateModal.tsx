@@ -123,14 +123,14 @@ export function UsersCreateModal({
               resetNewUserForm();
             }}
             disabled={saving}
-            className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50 touch:min-h-11"
           >
             {t('common.cancel')}
           </button>
           <button
             onClick={() => void createUser()}
             disabled={saving}
-            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 flex items-center justify-center gap-2 touch:min-h-11"
           >
             {saving && <Loader2 size={16} className="animate-spin" />}
             {t('users.createModal.createButton')}

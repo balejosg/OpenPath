@@ -27,12 +27,12 @@ describe('ClassroomDetailBackBar', () => {
     expect(screen.getByRole('button', { name: 'Aulas' })).toBeInTheDocument();
   });
 
-  it('keeps a long name on one line with the full text in the title', () => {
+  it('cuts a long name with a mouse, with the full text in the title, and wraps it on touch', () => {
     render(<ClassroomDetailBackBar classroomName={LONG_NAME} onBack={vi.fn()} />);
 
     const name = screen.getByTitle(LONG_NAME);
     expect(name).toHaveTextContent(LONG_NAME);
-    expect(name).toHaveClass('truncate', 'min-w-0');
+    expect(name).toHaveClass('truncate', 'min-w-0', 'touch:whitespace-normal', 'touch:text-clip');
   });
 
   it('is only shown below the side by side width and is a full touch target', () => {

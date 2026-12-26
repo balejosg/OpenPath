@@ -301,7 +301,7 @@ export default function ClassroomMachinesCard({
             <button
               onClick={() => void onOpenEnrollModal()}
               disabled={enrollModalLoadingToken}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium disabled:opacity-50"
+              className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium disabled:opacity-50 touch:min-h-11"
             >
               {enrollModalLoadingToken ? (
                 <Loader2 size={16} className="animate-spin" />
@@ -557,7 +557,9 @@ export default function ClassroomMachinesCard({
                         <div className={`w-2.5 h-2.5 shrink-0 rounded-full ${statusColor}`} />
                       </div>
                       <div className="min-w-24 flex-auto md:-mr-2 md:touch:min-w-48">
-                        <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
+                        <p className="text-sm font-medium text-slate-900 truncate touch:whitespace-normal touch:text-clip touch:[overflow-wrap:anywhere]">
+                          {displayName}
+                        </p>
                         {/* Only the name asks for width; the lines below use what it gets. */}
                         <div className="w-0 min-w-full break-words">
                           <p
@@ -630,7 +632,7 @@ export default function ClassroomMachinesCard({
                         <button
                           onClick={() => void onDeleteExemption(machine.id)}
                           disabled={mutating}
-                          className="shrink-0 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
+                          className="shrink-0 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50 touch:min-h-11"
                         >
                           {mutating
                             ? t('common.loadingEllipsis')
@@ -640,7 +642,7 @@ export default function ClassroomMachinesCard({
                         <button
                           onClick={() => openOperationalModal([machine.id])}
                           disabled={mutating || loadingExemptions}
-                          className="shrink-0 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
+                          className="shrink-0 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50 touch:min-h-11"
                         >
                           {mutating ? t('common.loadingEllipsis') : t('classrooms.machines.exempt')}
                         </button>
@@ -668,7 +670,7 @@ export default function ClassroomMachinesCard({
                           <button
                             type="button"
                             disabled={mutating || loadingExemptions}
-                            className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
+                            className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50 touch:min-h-11"
                             onClick={() =>
                               void onCreateExemption(
                                 machine.id,
@@ -841,7 +843,7 @@ export default function ClassroomMachinesCard({
           <button
             type="button"
             onClick={closeOperationalModal}
-            className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700"
+            className="px-3 py-1.5 text-sm rounded-md border border-slate-300 text-slate-700 touch:min-h-11"
           >
             {t('common.cancel')}
           </button>
@@ -849,7 +851,7 @@ export default function ClassroomMachinesCard({
             type="button"
             onClick={submitOperationalExemption}
             disabled={!canSubmitOperational}
-            className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-50"
+            className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-50 touch:min-h-11"
           >
             {t('classrooms.machines.createExemption')}
           </button>

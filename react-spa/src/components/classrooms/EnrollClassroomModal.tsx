@@ -107,7 +107,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
           <div className="bg-slate-900 text-green-400 rounded-lg p-4 font-mono text-xs overflow-x-auto relative">
             <button
               onClick={onCopy}
-              className="absolute top-2 right-2 inline-flex items-center gap-1 text-slate-400 hover:text-white"
+              className="absolute top-2 right-2 inline-flex items-center gap-1 text-slate-400 hover:text-white touch:min-h-8 touch:min-w-8 touch:justify-center"
               title={isCopied ? t('common.copied') : t('common.copyToClipboard')}
               aria-label={isCopied ? t('common.copied') : t('common.copyToClipboard')}
             >
@@ -122,7 +122,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
                 <Copy size={16} />
               )}
             </button>
-            <pre className="whitespace-pre-wrap pr-8">{enrollCommand}</pre>
+            <pre className="whitespace-pre-wrap break-words pr-8">{enrollCommand}</pre>
           </div>
           <p className="text-xs text-slate-500 mt-3">{t('enroll.modal.windowsNote')}</p>
         </>
@@ -131,7 +131,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
           <div className="bg-slate-900 text-green-400 rounded-lg p-4 font-mono text-xs overflow-x-auto relative">
             <button
               onClick={onCopy}
-              className="absolute top-2 right-2 inline-flex items-center gap-1 text-slate-400 hover:text-white"
+              className="absolute top-2 right-2 inline-flex items-center gap-1 text-slate-400 hover:text-white touch:min-h-8 touch:min-w-8 touch:justify-center"
               title={isCopied ? t('common.copied') : t('common.copyToClipboard')}
               aria-label={isCopied ? t('common.copied') : t('common.copyToClipboard')}
             >
@@ -146,7 +146,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
                 <Copy size={16} />
               )}
             </button>
-            <pre className="whitespace-pre-wrap pr-8">{enrollCommand}</pre>
+            <pre className="whitespace-pre-wrap break-words pr-8">{enrollCommand}</pre>
           </div>
           <p className="text-xs text-slate-500 mt-3">{t('enroll.modal.linuxNote')}</p>
         </>
@@ -154,7 +154,7 @@ const EnrollClassroomModal: React.FC<EnrollClassroomModalProps> = ({
       <div className="mt-6 flex justify-end">
         <button
           onClick={onClose}
-          className="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors font-medium"
+          className="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors font-medium touch:min-h-11"
         >
           {t('common.close')}
         </button>

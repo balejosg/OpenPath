@@ -79,13 +79,13 @@ export default function ClassroomScheduleCard({
         <div className="flex flex-wrap gap-2">
           <button
             onClick={onOpenOneOffScheduleCreate}
-            className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium border border-slate-200"
+            className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium border border-slate-200 touch:min-h-11"
           >
             <Plus size={16} /> {t('classrooms.schedule.oneOff')}
           </button>
           <button
             onClick={() => onOpenScheduleCreate()}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium touch:min-h-11"
           >
             <Plus size={16} /> {t('classrooms.schedule.weekly')}
           </button>
@@ -132,7 +132,7 @@ export default function ClassroomScheduleCard({
               </h4>
               <button
                 onClick={onOpenOneOffScheduleCreate}
-                className="text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1.5 rounded-lg transition-colors"
+                className="text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1.5 rounded-lg transition-colors touch:min-h-11"
               >
                 <span className="inline-flex items-center gap-1">
                   <Plus size={14} /> {t('classrooms.schedule.new')}
@@ -166,10 +166,10 @@ export default function ClassroomScheduleCard({
                       className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/50"
                     >
                       <div className="min-w-0 flex-1 basis-48 break-words">
-                        <p className="text-sm font-semibold text-slate-900 md:truncate">
+                        <p className="text-sm font-semibold text-slate-900 md:truncate touch:whitespace-normal touch:text-clip">
                           {groupName}
                         </p>
-                        <p className="text-xs text-slate-500 md:truncate">
+                        <p className="text-xs text-slate-500 md:truncate touch:whitespace-normal touch:text-clip">
                           {formatOneOffDateLabel(schedule.startAt, locale)} –{' '}
                           {formatOneOffDateLabel(schedule.endAt, locale)}
                           {schedule.teacherName ? ` · ${schedule.teacherName}` : ''}
