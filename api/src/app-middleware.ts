@@ -7,7 +7,7 @@ import rateLimit from 'express-rate-limit';
 import type { Config } from './config.js';
 import { isAgentReleaseTokenAuthorized } from './lib/agent-release-auth.js';
 import { requestIdMiddleware } from './lib/error-tracking.js';
-import { logger } from './lib/logger.js';
+import { logger, redactSensitiveUrlText } from './lib/logger.js';
 import { hashMachineToken } from './lib/machine-download-token.js';
 import { getBearerTokenValue } from './lib/server-request-auth.js';
 import { isCookieAuthenticatedMutation, isTrustedCsrfOrigin } from './lib/server-request-auth.js';
@@ -314,11 +314,12 @@ function registerCsrfProtection(app: express.Express, trustedBrowserOrigins: str
       return;
     }
 
+    const referer = req.get('referer');
     logger.warn('Rejected cookie-authenticated request with invalid CSRF origin', {
-      path: req.originalUrl || req.url,
+      path: redactSensitiveUrlText(req.originalUrl || req.url),
       method: req.method,
       origin: req.get('origin'),
-      referer: req.get('referer'),
+      referer: referer === undefined ? undefined : redactSensitiveUrlText(referer),
       requestOrigin: `${req.protocol}://${req.get('host') ?? 'localhost'}`,
     });
 

@@ -7,7 +7,7 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import { logger } from './logger.js';
+import { logger, redactSensitiveUrlText } from './logger.js';
 
 // =============================================================================
 // Types
@@ -82,14 +82,17 @@ export function logError(
     requestId: req.id ?? 'unknown',
     category: category,
     method: req.method,
-    path: req.path,
+    path: redactSensitiveUrlText(req.path),
     userAgent: req.headers['user-agent'],
     ip: req.ip,
     error: {
-      message: err.message,
+      message: redactSensitiveUrlText(err.message),
       name: err.name,
       code: err.code,
-      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
+      stack:
+        process.env.NODE_ENV === 'development' && err.stack !== undefined
+          ? redactSensitiveUrlText(err.stack)
+          : undefined,
     },
   };
 
