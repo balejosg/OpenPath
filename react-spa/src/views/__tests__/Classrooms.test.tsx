@@ -845,22 +845,22 @@ describe('Classrooms', () => {
 
     await screen.findByText('Classroom settings and status');
 
-    const splitView = container.querySelector('[class*="flex-col"][class*="lg:flex-row"]');
+    const splitView = container.querySelector('[class*="flex-col"][class*="xl:flex-row"]');
     expect(splitView).not.toBeNull();
 
     const listPane = splitView?.children.item(0);
     const detailPane = splitView?.children.item(1);
     const splitViewTokens = (splitView?.className ?? '').split(/\s+/);
 
-    expect(splitViewTokens).toContain('lg:h-full');
-    expect(splitViewTokens).toContain('lg:min-h-0');
-    expect(splitViewTokens).toContain('lg:overflow-hidden');
+    expect(splitViewTokens).toContain('xl:h-full');
+    expect(splitViewTokens).toContain('xl:min-h-0');
+    expect(splitViewTokens).toContain('xl:overflow-hidden');
     expect(listPane?.className).toContain('shrink-0');
-    expect(listPane?.className).toContain('lg:w-80');
+    expect(listPane?.className).toContain('xl:w-80');
     expect(detailPane?.className).toContain('min-w-0');
   });
 
-  it('only constrains the classrooms split view height from lg upwards', async () => {
+  it('only constrains the classrooms split view height from xl upwards', async () => {
     mockClassroomsListQuery.mockResolvedValue([
       {
         id: 'classroom-1',
@@ -879,19 +879,19 @@ describe('Classrooms', () => {
 
     await screen.findByText('Classroom settings and status');
 
-    const splitView = container.querySelector('[class*="flex-col"][class*="lg:flex-row"]');
+    const splitView = container.querySelector('[class*="flex-col"][class*="xl:flex-row"]');
     expect(splitView).not.toBeNull();
 
     const splitViewTokens = (splitView?.className ?? '').split(/\s+/);
     const detailPane = splitView?.children.item(1);
     const detailPaneTokens = (detailPane?.className ?? '').split(/\s+/);
 
-    expect(splitViewTokens).toContain('lg:h-full');
-    expect(splitViewTokens).toContain('lg:min-h-0');
-    expect(splitViewTokens).toContain('lg:overflow-hidden');
+    expect(splitViewTokens).toContain('xl:h-full');
+    expect(splitViewTokens).toContain('xl:min-h-0');
+    expect(splitViewTokens).toContain('xl:overflow-hidden');
     expect(splitViewTokens).not.toContain('h-[calc(100vh-8rem)]');
-    expect(detailPaneTokens).toContain('lg:min-h-0');
-    expect(detailPaneTokens).toContain('lg:overflow-hidden');
+    expect(detailPaneTokens).toContain('xl:min-h-0');
+    expect(detailPaneTokens).toContain('xl:overflow-hidden');
     expect(detailPaneTokens).not.toContain('overflow-y-auto');
   });
 

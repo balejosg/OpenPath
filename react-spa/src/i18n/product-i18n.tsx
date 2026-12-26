@@ -194,7 +194,7 @@ export const productI18nCatalogs = {
     'classrooms.schedule.weekly': 'Weekly',
     'classrooms.schedule.loading': 'Loading schedules...',
     'classrooms.schedule.tip':
-      'Tip: click a cell to create a block. You can edit or delete your blocks on hover.',
+      'Tip: select a cell to create a block, or one of yours to edit it. Yours can be deleted.',
     'classrooms.schedule.oneOffAssignments': 'One-off assignments',
     'classrooms.schedule.new': 'New',
     'classrooms.schedule.noneOneOff': 'No one-off assignments.',
@@ -1358,7 +1358,7 @@ export const productI18nCatalogs = {
     'classrooms.schedule.weekly': 'Semanal',
     'classrooms.schedule.loading': 'Cargando horarios...',
     'classrooms.schedule.tip':
-      'Consejo: haz clic en una celda para crear un bloque. Puedes editar o eliminar tus bloques al pasar el cursor.',
+      'Consejo: pulsa una celda para crear un bloque, o uno tuyo para editarlo. Los tuyos se pueden eliminar.',
     'classrooms.schedule.oneOffAssignments': 'Asignaciones puntuales',
     'classrooms.schedule.new': 'Nueva',
     'classrooms.schedule.noneOneOff': 'No hay asignaciones puntuales.',

@@ -150,9 +150,9 @@ export default function ClassroomConfigCard({
     : t('classrooms.detail.noDefaultGroup');
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-sm">
+    <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-sm">
       <div className="flex justify-between items-start">
-        <div>
+        <div className="min-w-0 break-words">
           <h2 className="text-2xl font-bold text-slate-900 mb-1">{classroom.name}</h2>
           <p className="text-slate-500 text-sm">{t('classrooms.detail.settingsStatus')}</p>
         </div>

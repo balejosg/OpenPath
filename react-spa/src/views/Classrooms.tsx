@@ -237,7 +237,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     ) : undefined;
 
   return (
-    <div className="flex flex-col gap-6 lg:h-full lg:min-h-0 lg:flex-row lg:overflow-hidden">
+    <div className="flex flex-col gap-6 xl:h-full xl:min-h-0 xl:flex-row xl:overflow-hidden">
       <ClassroomListPane
         admin={admin}
         searchQuery={searchQuery}
@@ -255,7 +255,7 @@ const Classrooms: React.FC<ClassroomsProps> = ({
       />
 
       {/* Detail Column */}
-      <div className="min-w-0 flex-1 flex flex-col lg:min-h-0 lg:overflow-hidden">
+      <div className="min-w-0 flex-1 flex flex-col xl:min-h-0 xl:overflow-hidden">
         <ClassroomDetailPane
           admin={admin}
           canDeleteClassroom={canDeleteClassroom ?? admin}

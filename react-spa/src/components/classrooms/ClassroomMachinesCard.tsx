@@ -272,7 +272,7 @@ export default function ClassroomMachinesCard({
   ];
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-6 flex-1 min-h-[300px] flex flex-col shadow-sm">
+    <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 flex-1 min-h-[300px] flex flex-col shadow-sm">
       <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
         <h3 className="font-semibold text-slate-900 flex items-center gap-2">
           <Monitor size={18} className="text-blue-500" />
@@ -380,7 +380,7 @@ export default function ClassroomMachinesCard({
                       includeNoneOption
                       noneLabel={t('classrooms.machines.groupSelect.unrestricted')}
                       inactiveBehavior="hide"
-                      className="bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:border-blue-500 outline-none"
+                      className="max-w-56 bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:border-blue-500 outline-none"
                     />
                     <button
                       type="button"
@@ -417,7 +417,7 @@ export default function ClassroomMachinesCard({
               {t('classrooms.machines.noSearchResults')}
             </div>
           ) : (
-            <div className="flex-1 space-y-2 overflow-auto">
+            <div className="flex-1 space-y-2">
               {filteredMachines.map((machine) => {
                 const exemption = exemptionByMachineId.get(machine.id);
                 const isExempt = exemption !== undefined;
@@ -479,6 +479,26 @@ export default function ClassroomMachinesCard({
                     })
                   : undefined;
 
+                const exemptionLabel = exemption
+                  ? [
+                      `${exemptionSourceLabel}: ${
+                        exemption.groupId
+                          ? t('classrooms.machines.exemption.group', {
+                              name:
+                                groups.find((g) => g.id === exemption.groupId)?.name ??
+                                exemption.groupId,
+                            })
+                          : t('classrooms.machines.exemption.noRestriction')
+                      }`,
+                      expiresTime
+                        ? t('classrooms.machines.exemption.until', { time: expiresTime })
+                        : '',
+                      exemption.source === 'operational' ? (exemption.reason ?? '') : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : '';
+
                 const openRemoveDialog = (forceForget: boolean) => {
                   setRemoveForceForget(forceForget);
                   setRemoveMachineId(machine.id);
@@ -504,85 +524,82 @@ export default function ClassroomMachinesCard({
                 return (
                   <div
                     key={machine.id}
-                    className="flex items-center justify-between p-3 rounded-lg border border-slate-200 bg-white"
+                    className="flex flex-col gap-2 p-3 rounded-lg border border-slate-200 bg-white md:flex-row md:items-center"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {!isExempt ? (
-                        <label className="flex shrink-0 touch:-m-3 touch:cursor-pointer touch:p-3">
-                          <input
-                            type="checkbox"
-                            checked={selectedMachineIds.has(machine.id)}
-                            onChange={() => toggleMachineSelection(machine.id)}
-                            aria-label={t('classrooms.machines.selectMachine', {
-                              hostname: displayName,
-                            })}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                          />
-                        </label>
-                      ) : null}
-                      <div className={`w-2.5 h-2.5 shrink-0 rounded-full ${statusColor}`} />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {machineStatusLabel}
-                          {lastSeenLabel ? ` · ${lastSeenLabel}` : ''}
-                        </p>
-                        {diagnosticsVisible && postureEntries.length > 0 && (
-                          <p className="text-xs text-slate-500 truncate">
-                            {t('classrooms.machines.posture.title')}: {postureLine}
-                          </p>
-                        )}
-                        {diagnosticsVisible && firefoxRegistrationLabel ? (
-                          <p
-                            className={`text-xs truncate ${
-                              firefoxRegistrationDegraded ? 'text-amber-600' : 'text-slate-500'
-                            }`}
-                            title={firefoxLastCheckedTitle}
-                          >
-                            {firefoxRegistrationLabel}
-                          </p>
+                    <div className="flex items-center gap-3 min-w-0 md:contents">
+                      <div className="flex shrink-0 items-center gap-3 md:mr-1">
+                        {!isExempt ? (
+                          <label className="flex shrink-0 touch:-m-3 touch:cursor-pointer touch:p-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedMachineIds.has(machine.id)}
+                              onChange={() => toggleMachineSelection(machine.id)}
+                              aria-label={t('classrooms.machines.selectMachine', {
+                                hostname: displayName,
+                              })}
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            />
+                          </label>
                         ) : null}
-                        {decommission?.state === 'pending' && (
-                          <p className="text-xs truncate text-amber-600">
-                            {t('classrooms.machines.removal.pending', { date: decommissionDate })}
+                        <div className={`w-2.5 h-2.5 shrink-0 rounded-full ${statusColor}`} />
+                      </div>
+                      <div className="min-w-24 flex-auto md:-mr-2">
+                        <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
+                        {/* Only the name asks for width; the lines below use what it gets. */}
+                        <div className="w-0 min-w-full break-words">
+                          <p className="text-xs text-slate-500 md:truncate">
+                            {machineStatusLabel}
+                            {lastSeenLabel ? ` · ${lastSeenLabel}` : ''}
                           </p>
-                        )}
-                        {decommission?.state === 'started' && (
-                          <p className="text-xs text-amber-600">
-                            {t('classrooms.machines.removal.started', { date: decommissionDate })}
-                            {decommission.lastError
-                              ? ` (${t('classrooms.machines.removal.startedFailure', {
-                                  attempt: decommission.attempt ?? 1,
-                                  error: decommission.lastError,
-                                })})`
-                              : ''}
-                          </p>
-                        )}
-                        {decommission?.state === 'failed' && (
-                          <p className="text-xs text-red-600">
-                            {t('classrooms.machines.removal.failed', { error: decommissionError })}
-                          </p>
-                        )}
+                          {diagnosticsVisible && postureEntries.length > 0 && (
+                            <p className="text-xs text-slate-500 md:truncate">
+                              {t('classrooms.machines.posture.title')}: {postureLine}
+                            </p>
+                          )}
+                          {diagnosticsVisible && firefoxRegistrationLabel ? (
+                            <p
+                              className={`text-xs md:truncate ${
+                                firefoxRegistrationDegraded ? 'text-amber-600' : 'text-slate-500'
+                              }`}
+                              title={firefoxLastCheckedTitle}
+                            >
+                              {firefoxRegistrationLabel}
+                            </p>
+                          ) : null}
+                          {decommission?.state === 'pending' && (
+                            <p className="text-xs md:truncate text-amber-600">
+                              {t('classrooms.machines.removal.pending', { date: decommissionDate })}
+                            </p>
+                          )}
+                          {decommission?.state === 'started' && (
+                            <p className="text-xs text-amber-600">
+                              {t('classrooms.machines.removal.started', { date: decommissionDate })}
+                              {decommission.lastError
+                                ? ` (${t('classrooms.machines.removal.startedFailure', {
+                                    attempt: decommission.attempt ?? 1,
+                                    error: decommission.lastError,
+                                  })})`
+                                : ''}
+                            </p>
+                          )}
+                          {decommission?.state === 'failed' && (
+                            <p className="text-xs text-red-600">
+                              {t('classrooms.machines.removal.failed', {
+                                error: decommissionError,
+                              })}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-2 md:contents">
                       {isExempt && (
-                        <span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full border border-green-200 font-medium">
-                          {exemptionSourceLabel}:{' '}
-                          {exemption.groupId
-                            ? t('classrooms.machines.exemption.group', {
-                                name:
-                                  groups.find((g) => g.id === exemption.groupId)?.name ??
-                                  exemption.groupId,
-                              })
-                            : t('classrooms.machines.exemption.noRestriction')}
-                          {expiresTime
-                            ? ` · ${t('classrooms.machines.exemption.until', { time: expiresTime })}`
-                            : ''}
-                          {exemption.source === 'operational' && exemption.reason
-                            ? ` · ${exemption.reason}`
-                            : ''}
+                        <span
+                          title={exemptionLabel}
+                          className="min-w-16 truncate text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full border border-green-200 font-medium md:shrink-[999]"
+                        >
+                          {exemptionLabel}
                         </span>
                       )}
 
@@ -590,7 +607,7 @@ export default function ClassroomMachinesCard({
                         <button
                           onClick={() => void onDeleteExemption(machine.id)}
                           disabled={mutating}
-                          className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
+                          className="shrink-0 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
                         >
                           {mutating
                             ? t('common.loadingEllipsis')
@@ -600,12 +617,12 @@ export default function ClassroomMachinesCard({
                         <button
                           onClick={() => openOperationalModal([machine.id])}
                           disabled={mutating || loadingExemptions}
-                          className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
+                          className="shrink-0 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm font-medium disabled:opacity-50"
                         >
                           {mutating ? t('common.loadingEllipsis') : t('classrooms.machines.exempt')}
                         </button>
                       ) : (
-                        <div className="machine-exempt-controls flex flex-wrap items-center gap-2">
+                        <div className="machine-exempt-controls flex flex-wrap items-center justify-end gap-2 md:shrink-0">
                           <label className="sr-only" htmlFor={`grp-${machine.id}`}>
                             {t('classrooms.machines.applyGroup')}
                           </label>
@@ -623,7 +640,7 @@ export default function ClassroomMachinesCard({
                             includeNoneOption
                             noneLabel={t('classrooms.machines.groupSelect.unrestricted')}
                             inactiveBehavior="hide"
-                            className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:opacity-50"
+                            className="max-w-56 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-500 outline-none shadow-sm disabled:opacity-50"
                           />
                           <button
                             type="button"

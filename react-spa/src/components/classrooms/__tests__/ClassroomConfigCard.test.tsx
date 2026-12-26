@@ -120,6 +120,15 @@ describe('ClassroomConfigCard', () => {
     expect(screen.getByText('No computers installed')).toBeInTheDocument();
   });
 
+  it('wraps a long classroom name and tightens the card padding below md', () => {
+    const name = 'Laboratorio_de_informatica_y_robotica_de_la_segunda_planta';
+    render(<ClassroomConfigCard {...buildProps({ classroom: buildClassroom({ name }) })} />);
+
+    const title = screen.getByRole('heading', { name }).parentElement;
+    expect(title).toHaveClass('min-w-0', 'break-words');
+    expect(title?.parentElement?.parentElement).toHaveClass('p-4', 'md:p-6');
+  });
+
   it('offers free browsing as an active group option', () => {
     const props = buildProps({ activeGroupSelectValue: '__free_browsing__' });
     render(<ClassroomConfigCard {...props} />);

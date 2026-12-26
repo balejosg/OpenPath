@@ -90,7 +90,10 @@ export default function RemoveMachineDialog({
           {options
             .filter((option) => !forceForget || option.value === 'forget')
             .map((option) => (
-              <label key={option.value} className="flex items-start gap-2 cursor-pointer">
+              <label
+                key={option.value}
+                className="flex touch:min-h-11 items-start gap-2 cursor-pointer"
+              >
                 <input
                   type="radio"
                   name="machine-removal-choice"

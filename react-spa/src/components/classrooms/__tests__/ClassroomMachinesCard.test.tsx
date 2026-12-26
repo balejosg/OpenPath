@@ -487,6 +487,20 @@ describe('ClassroomMachinesCard', () => {
       expect(props.onCancelDecommission).toHaveBeenCalledWith('machine-1');
     });
 
+    it('wraps the status and pending lines below md instead of cutting them', () => {
+      render(
+        <ClassroomMachinesCard
+          {...buildProps(withDecommission(decommission({ state: 'pending' })))}
+        />
+      );
+
+      const pending = screen.getByText(/Uninstall pending since/);
+      for (const line of [pending.parentElement?.firstElementChild, pending]) {
+        expect(line).toHaveClass('md:truncate');
+        expect(line).not.toHaveClass('truncate');
+      }
+    });
+
     it('started hides Cancel and shows attempt n/5 with lastError', () => {
       const props = buildProps(
         withDecommission(decommission({ state: 'started', attempt: 2, lastError: 'access denied' }))
@@ -686,5 +700,33 @@ describe('ClassroomMachinesCard', () => {
     expect(screen.getAllByRole('button', { name: 'Exempt' })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: /More actions for/ })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Remove computer' })).not.toBeInTheDocument();
+  });
+
+  it('lets the exemption label truncate before the machine name does, keeping its full text', () => {
+    render(
+      <ClassroomMachinesCard
+        {...buildProps({
+          exemptionByMachineId: new Map([
+            ['machine-1', { ...buildExemption(), source: 'operational', reason: 'Practical exam' }],
+          ]),
+        })}
+      />
+    );
+
+    const label = screen.getByText(/no restriction/);
+    expect(label).toHaveAttribute('title', label.textContent);
+    expect(label.textContent).toContain('Practical exam');
+    expect(label).toHaveClass('min-w-16', 'truncate');
+    expect(screen.getByText('pc-01').parentElement).toHaveClass('min-w-24', 'flex-auto');
+  });
+
+  it('puts name and status above the controls below md', () => {
+    render(<ClassroomMachinesCard {...buildProps()} />);
+
+    const row = screen.getByText('pc-02').closest('div.rounded-lg');
+    expect(row).toHaveClass('flex-col', 'md:flex-row');
+    for (const half of Array.from(row?.children ?? [])) {
+      expect(half).toHaveClass('md:contents');
+    }
   });
 });

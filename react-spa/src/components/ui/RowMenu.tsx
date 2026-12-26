@@ -19,9 +19,14 @@ export function RowMenu({ label, items, triggerClassName = '' }: RowMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    // The menu of a last row opens past the end of the page or of its pane.
+    // Partial: not every DOM implementation has scrollIntoView.
+    const menu: Partial<HTMLDivElement> | null = menuRef.current;
+    menu?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const handleMouseDown = (event: MouseEvent) => {
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -53,6 +58,7 @@ export function RowMenu({ label, items, triggerClassName = '' }: RowMenuProps) {
       </button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           className="absolute right-0 top-full z-20 mt-1 min-w-[14rem] rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
         >

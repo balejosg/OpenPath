@@ -61,7 +61,10 @@ export const WeeklyCalendarHeader: React.FC<WeeklyCalendarHeaderProps> = ({
           </button>
         </div>
       </div>
-      <div className="hidden md:grid grid-cols-[60px_repeat(5,1fr)] border-b border-slate-200 bg-slate-50">
+      <div
+        data-testid="weekly-calendar-days"
+        className="hidden md:grid grid-cols-[60px_repeat(5,minmax(0,1fr))] overflow-hidden border-b border-slate-200 bg-slate-50 [scrollbar-gutter:stable]"
+      >
         <div className="p-2 text-xs font-semibold text-slate-400 text-center flex items-center justify-center">
           {t('calendar.header.time')}
         </div>

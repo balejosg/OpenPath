@@ -157,20 +157,20 @@ const AppContent: React.FC = () => {
   const isClassroomsView = activeTab === 'classrooms';
   const appShellClassName = cn(
     'flex min-h-screen bg-slate-50 font-sans text-slate-900',
-    isClassroomsView ? 'lg:h-screen lg:overflow-hidden' : ''
+    isClassroomsView ? 'xl:h-screen xl:overflow-hidden' : ''
   );
   const contentShellClassName = cn(
     'flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-300',
     sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64',
-    isClassroomsView ? 'lg:h-full lg:min-h-0 lg:overflow-hidden' : ''
+    isClassroomsView ? 'xl:h-full xl:min-h-0 xl:overflow-hidden' : ''
   );
   const mainClassName = cn(
     'flex-1 p-6 md:p-8',
-    isClassroomsView ? 'overflow-y-auto lg:min-h-0 lg:overflow-hidden' : 'overflow-y-auto'
+    isClassroomsView ? 'overflow-y-auto xl:min-h-0 xl:overflow-hidden' : 'overflow-y-auto'
   );
   const contentWrapperClassName = cn(
     'mx-auto max-w-7xl',
-    isClassroomsView ? 'lg:h-full lg:min-h-0' : ''
+    isClassroomsView ? 'xl:h-full xl:min-h-0' : ''
   );
 
   if (!isAuth) {

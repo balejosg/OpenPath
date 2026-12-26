@@ -65,18 +65,18 @@ export default function ClassroomScheduleCard({
   return (
     <div
       className={cn(
-        'bg-white border border-slate-200 rounded-lg p-6 flex-1 flex flex-col shadow-sm',
+        'bg-white border border-slate-200 rounded-lg p-4 md:p-6 flex-1 flex flex-col shadow-sm',
         // The parent tabpanel is not a flex container, so flex-1 alone gives no height:
         // h-full bounds the card so the calendar scrolls instead of being clipped.
-        fillAvailable ? 'lg:h-full lg:min-h-0 lg:overflow-hidden' : ''
+        fillAvailable ? 'xl:h-full xl:min-h-0 xl:overflow-hidden' : ''
       )}
     >
-      <div className="flex justify-between items-center mb-4">
+      <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
         <h3 className="font-semibold text-slate-900 flex items-center gap-2">
           <Clock size={18} className="text-slate-500" />
           {t('classrooms.schedule.title')}
         </h3>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={onOpenOneOffScheduleCreate}
             className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition-colors shadow-sm font-medium border border-slate-200"
@@ -123,10 +123,10 @@ export default function ClassroomScheduleCard({
           <div
             className={cn(
               'mt-5 pt-4 border-t border-slate-200',
-              fillAvailable ? 'lg:max-h-56 lg:overflow-y-auto' : ''
+              fillAvailable ? 'xl:max-h-56 xl:overflow-y-auto' : ''
             )}
           >
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h4 className="text-sm font-semibold text-slate-900">
                 {t('classrooms.schedule.oneOffAssignments')}
               </h4>
@@ -163,11 +163,13 @@ export default function ClassroomScheduleCard({
                   return (
                     <div
                       key={schedule.id}
-                      className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/50"
+                      className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/50"
                     >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">{groupName}</p>
-                        <p className="text-xs text-slate-500 truncate">
+                      <div className="min-w-0 flex-1 basis-48 break-words">
+                        <p className="text-sm font-semibold text-slate-900 md:truncate">
+                          {groupName}
+                        </p>
+                        <p className="text-xs text-slate-500 md:truncate">
                           {formatOneOffDateLabel(schedule.startAt, locale)} –{' '}
                           {formatOneOffDateLabel(schedule.endAt, locale)}
                           {schedule.teacherName ? ` · ${schedule.teacherName}` : ''}
@@ -175,7 +177,7 @@ export default function ClassroomScheduleCard({
                       </div>
 
                       {schedule.canEdit && (
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="ml-auto flex items-center gap-2 shrink-0">
                           <button
                             onClick={() => onOpenOneOffScheduleEdit(schedule)}
                             className="text-xs font-semibold text-slate-700 hover:text-slate-900 px-2 py-1 rounded-lg hover:bg-white border border-transparent hover:border-slate-200 transition-colors"

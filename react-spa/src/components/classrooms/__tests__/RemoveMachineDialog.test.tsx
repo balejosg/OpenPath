@@ -79,6 +79,13 @@ describe('RemoveMachineDialog', () => {
     expect(props.onRequestDecommission).not.toHaveBeenCalled();
   });
 
+  it('makes each option label a touch target', () => {
+    setup('2026-12-04T12:00:00.000Z');
+    for (const radio of screen.getAllByRole('radio')) {
+      expect(radio.closest('label')).toHaveClass('touch:min-h-11');
+    }
+  });
+
   it('forget option shows the unfiltered warning text', () => {
     setup('2026-12-04T12:00:00.000Z');
     expect(screen.getByText(/it will browse without a filter/)).toBeInTheDocument();

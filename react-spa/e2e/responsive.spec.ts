@@ -11,6 +11,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { auditScreen } from './fixtures/responsive-checks';
 import {
   LONG_CLASSROOM_NAME,
+  MACHINE_HOSTNAMES,
   mockResponsiveData,
   PENDING_DOMAIN,
   RULE_ROOTS,
@@ -28,6 +29,12 @@ const SCREENS = [
 
 /** Below this width the sidebar is a drawer. */
 const DRAWER_BREAKPOINT = 1024;
+
+/** From this width the weekly calendar is a grid; below it, a list of days. */
+const CALENDAR_GRID_BREAKPOINT = 768;
+
+/** What a squeezed machine name must still show, unless its full text is shorter. */
+const MIN_NAME_WIDTH = 96;
 
 const DISABLE_MOTION =
   '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}';
@@ -85,6 +92,48 @@ async function openClassroomTab(page: Page, tab: string): Promise<Locator> {
   const panel = page.locator(`#classroom-detail-panel-${tab}`);
   await expect(panel).toBeAttached();
   return panel;
+}
+
+/** The audit does not see text squeezed by its neighbours. */
+async function expectReadableMachineNames(panel: Locator, where: string): Promise<void> {
+  for (const hostname of MACHINE_HOSTNAMES) {
+    const { shown, full } = await panel
+      .getByText(hostname, { exact: true })
+      .evaluate((name) => ({ shown: name.clientWidth, full: name.scrollWidth }));
+    expect
+      .soft(shown, `${where} width of the machine name ${hostname}`)
+      .toBeGreaterThanOrEqual(Math.min(MIN_NAME_WIDTH, full));
+  }
+}
+
+/** Each day header shows its whole name and sits on top of its column. */
+async function expectAlignedDayHeaders(panel: Locator, where: string): Promise<void> {
+  const columns = await panel.evaluate((root) => {
+    const cells = (selector: string) =>
+      Array.from(root.querySelectorAll(`${selector} > *`)).slice(1);
+    const days = cells('[data-testid="weekly-calendar-days"]');
+    const bodies = cells('[data-testid="weekly-calendar-scroll"] > div');
+    const bounds = root.getBoundingClientRect();
+    return days.map((cell, index) => {
+      const box = cell.getBoundingClientRect();
+      const body = bodies[index]?.getBoundingClientRect();
+      const name = cell.firstElementChild?.getBoundingClientRect();
+      return {
+        day: cell.firstElementChild?.textContent ?? '',
+        clipped:
+          !name || name.left < box.left || name.right > box.right || box.right > bounds.right,
+        misalignedBy: body
+          ? Math.round(Math.max(Math.abs(box.left - body.left), Math.abs(box.right - body.right)))
+          : -1,
+      };
+    });
+  });
+
+  expect.soft(columns.length, `${where} day headers found`).toBe(5);
+  for (const { day, clipped, misalignedBy } of columns) {
+    expect.soft(clipped, `${where} day header ${day} is clipped`).toBe(false);
+    expect.soft(misalignedBy, `${where} day header ${day} off its column, px`).toBe(0);
+  }
 }
 
 async function openRules(page: Page): Promise<void> {
@@ -208,13 +257,34 @@ for (const screen of SCREENS) {
         const panel = await openClassroomTab(page, 'machines');
         await loaded(panel.getByText('pc-online'));
         await loaded(panel.getByText(/Practical exam for the vocational training/));
+        await expectReadableMachineNames(panel, `${size} [classroom-machines]`);
         return undefined;
+      });
+      await check('classroom-machines-menu', async () => {
+        const panel = await openClassroomTab(page, 'machines');
+        await press(panel.getByRole('button', { name: /^More actions for/ }).last());
+        const menu = page.getByRole('menu');
+        // Takes clipping by any scrolling ancestor into account.
+        await expect.soft(menu).toBeInViewport({ ratio: 0.99 });
+        return menu;
       });
       await check('classroom-schedule', async () => {
         const panel = await openClassroomTab(page, 'schedule');
         // One weekly entry (calendar block or card) and the one-off list.
         await loaded(panel.locator('[data-testid^="schedule-"][data-testid$="rr-weekly-1"]'));
         await loaded(panel.getByText(/Maria Fernanda Gonzalez de la Torre/));
+        const where = `${size} [classroom-schedule]`;
+        const panelBox = await panel.boundingBox();
+        const weeklyBox = await panel
+          .getByRole('button', { name: 'Weekly', exact: true })
+          .boundingBox();
+        expect
+          .soft(
+            (weeklyBox?.x ?? 0) + (weeklyBox?.width ?? 0),
+            `${where} right edge of the "Weekly" button, against its card`
+          )
+          .toBeLessThanOrEqual((panelBox?.x ?? 0) + (panelBox?.width ?? 0));
+        if (width >= CALENDAR_GRID_BREAKPOINT) await expectAlignedDayHeaders(panel, where);
         return undefined;
       });
       await check('classroom-apps', async () => {

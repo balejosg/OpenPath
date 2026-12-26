@@ -12,6 +12,17 @@ const iso = (offsetHours: number): string => new Date(now + offsetHours * HOUR).
 
 export const LONG_CLASSROOM_NAME = 'Computer Science and Robotics Laboratory - Second Floor East';
 const LONG_HOSTNAME = 'lab-computer-robotics-second-floor-pc-01';
+/** Machines of the long-named classroom, in the order the list shows them. */
+export const MACHINE_HOSTNAMES = [
+  'pc-online',
+  'pc-exempt',
+  LONG_HOSTNAME,
+  'pc-stale',
+  'pc-05',
+  'pc-06',
+  'pc-07',
+  'pc-08',
+];
 const LONG_GROUP_NAME = 'Advanced Vocational Training - Web Development Allowed Sites';
 export const RULES_GROUP_NAME = 'responsive-group';
 export const PENDING_DOMAIN = 'interactive-simulations.science-education-platform.example';
@@ -40,16 +51,7 @@ const classrooms = Array.from({ length: 24 }, (_, index) => {
   const name = index === 0 ? LONG_CLASSROOM_NAME : `Room ${String(index + 1).padStart(2, '0')}`;
   const machines =
     index === 0
-      ? [
-          'pc-online',
-          'pc-exempt',
-          LONG_HOSTNAME,
-          'pc-stale',
-          'pc-05',
-          'pc-06',
-          'pc-07',
-          'pc-08',
-        ].map((hostname, machine) => ({
+      ? MACHINE_HOSTNAMES.map((hostname, machine) => ({
           id: `${id}-m${String(machine + 1)}`,
           hostname,
           lastSeen: iso(-1),

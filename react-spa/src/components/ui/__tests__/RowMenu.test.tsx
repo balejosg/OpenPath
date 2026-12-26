@@ -39,6 +39,18 @@ describe('RowMenu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it('scrolls the open menu into view, so the one of the last row can be used', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { trigger } = renderMenu();
+
+    fireEvent.click(trigger);
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(scrollIntoView.mock.contexts).toEqual([screen.getByRole('menu')]);
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
 });
 
 describe('RowMenu on touch devices', () => {

@@ -55,7 +55,7 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
     <div
       className={cn(
         'border border-slate-200 rounded-lg bg-white overflow-hidden shadow-sm',
-        fillAvailable ? 'lg:min-h-0 lg:flex-1 lg:flex lg:flex-col' : ''
+        fillAvailable ? 'xl:min-h-0 xl:flex-1 xl:flex xl:flex-col' : ''
       )}
     >
       <WeeklyCalendarHeader
@@ -71,12 +71,12 @@ const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
       <div
         data-testid="weekly-calendar-scroll"
         className={cn(
-          'hidden md:block overflow-y-auto',
-          fillAvailable ? 'max-h-[520px] lg:max-h-none lg:min-h-0 lg:flex-1' : 'max-h-[640px]'
+          'hidden md:block overflow-y-auto [scrollbar-gutter:stable]',
+          fillAvailable ? 'max-h-[520px] xl:max-h-none xl:min-h-0 xl:flex-1' : 'max-h-[640px]'
         )}
       >
         <div
-          className="grid grid-cols-[60px_repeat(5,1fr)] relative"
+          className="grid grid-cols-[60px_repeat(5,minmax(0,1fr))] relative"
           style={{ height: HOURS.length * rowHeight }}
         >
           <div className="relative border-r border-slate-200">
