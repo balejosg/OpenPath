@@ -93,7 +93,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
                 type="button"
                 disabled={isSaving}
                 onClick={() => onOpenClassroom(entry)}
-                className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 touch:min-h-11"
               >
                 {t('teacher.today.goToClassroom')}
               </button>
@@ -102,7 +102,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
               type="button"
               disabled={isSaving}
               onClick={() => onOpenRules(entry)}
-              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch:min-h-11"
             >
               {t('teacher.today.viewRules')}
             </button>
@@ -110,7 +110,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
               type="button"
               disabled={isSaving}
               onClick={() => onTakeControl(entry)}
-              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch:min-h-11"
             >
               {t('teacher.today.takeControl')}
             </button>
@@ -118,7 +118,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
               type="button"
               disabled={isSaving}
               onClick={() => onReleaseClassroom(entry)}
-              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch:min-h-11"
             >
               {t('teacher.today.releaseClassroom')}
             </button>
@@ -134,7 +134,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
               type="button"
               disabled={secondaryDisabled}
               onClick={() => onEditSchedule(entry)}
-              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch:min-h-11"
             >
               {t('teacher.detail.editSchedule')}
             </button>
@@ -142,7 +142,7 @@ export const TeacherScheduleDetailPanel: React.FC<TeacherScheduleDetailPanelProp
               type="button"
               disabled={secondaryDisabled}
               onClick={() => onDeleteSchedule(entry)}
-              className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 touch:min-h-11"
             >
               {t('teacher.detail.deleteSchedule')}
             </button>

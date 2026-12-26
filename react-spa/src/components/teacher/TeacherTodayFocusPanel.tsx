@@ -56,7 +56,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center justify-center rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+            className="inline-flex items-center justify-center rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 touch:min-h-11"
           >
             {t('common.retry')}
           </button>
@@ -153,7 +153,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onTakeControl(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700"
+                      className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700 touch:min-h-11"
                     >
                       {t('teacher.today.applyMyGroup')}
                     </button>
@@ -161,7 +161,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenClassroom(focusEntry)}
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                       >
                         {t('teacher.today.goToClassroom')}
                       </button>
@@ -169,14 +169,14 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenRules(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewRules')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onSelectEntry(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewDetails')}
                     </button>
@@ -187,7 +187,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenClassroom(focusEntry)}
-                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 touch:min-h-11"
                       >
                         {t('teacher.today.goToClassroom')}
                       </button>
@@ -195,7 +195,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenRules(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewRules')}
                     </button>
@@ -203,7 +203,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onReleaseClassroom(focusEntry)}
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                       >
                         {t('teacher.today.releaseClassroom')}
                       </button>
@@ -211,7 +211,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onFreeBrowsing(focusEntry)}
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                       >
                         {t('teacher.today.freeBrowsing')}
                       </button>
@@ -219,7 +219,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectEntry(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewDetails')}
                     </button>
@@ -230,7 +230,7 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenClassroom(focusEntry)}
-                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                        className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 touch:min-h-11"
                       >
                         {t('teacher.today.goToClassroom')}
                       </button>
@@ -238,21 +238,21 @@ export const TeacherTodayFocusPanel: React.FC<TeacherTodayFocusPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onTakeControl(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.takeControl')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenRules(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewRules')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onSelectEntry(focusEntry)}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
                     >
                       {t('teacher.today.viewDetails')}
                     </button>

@@ -114,7 +114,7 @@ export const TeacherClassroomControlCard: React.FC<TeacherClassroomControlCardPr
               <button
                 type="button"
                 onClick={() => onNavigateToRules({ id: selected.id, name: selected.name })}
-                className="mt-2 text-xs text-blue-600 hover:text-blue-800 font-medium underline"
+                className="mt-2 text-xs text-blue-600 hover:text-blue-800 font-medium underline touch:min-h-8"
               >
                 {t('teacher.control.manageRules')}
               </button>
@@ -125,7 +125,7 @@ export const TeacherClassroomControlCard: React.FC<TeacherClassroomControlCardPr
         <button
           onClick={handleTakeControl}
           disabled={!selectedClassroomForControl || controlLoading}
-          className="w-full mt-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-medium py-2 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors"
+          className="w-full mt-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-medium py-2 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors touch:min-h-11"
         >
           {controlLoading && <Loader2 size={16} className="animate-spin" />}
           {selectedGroupForControl

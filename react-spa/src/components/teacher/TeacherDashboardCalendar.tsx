@@ -109,7 +109,7 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center justify-center rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+            className="inline-flex items-center justify-center rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 touch:min-h-11"
           >
             {t('common.retry')}
           </button>
@@ -132,7 +132,7 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
             <button
               type="button"
               onClick={onCreateOneOff}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100 touch:min-h-11"
             >
               <Plus size={14} />
               {t('teacher.calendar.bookOneOff')}
@@ -142,7 +142,7 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
             <button
               type="button"
               onClick={() => onCreateWeekly()}
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 touch:min-h-11"
             >
               <Plus size={14} />
               {t('teacher.calendar.bookWeekly')}
@@ -151,21 +151,21 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
           <button
             type="button"
             onClick={onPrevWeek}
-            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
           >
             {t('teacher.calendar.previousWeek')}
           </button>
           <button
             type="button"
             onClick={onToday}
-            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
           >
             {t('teacher.calendar.today')}
           </button>
           <button
             type="button"
             onClick={onNextWeek}
-            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 touch:min-h-11"
           >
             {t('teacher.calendar.nextWeek')}
           </button>
@@ -179,7 +179,7 @@ export const TeacherDashboardCalendar: React.FC<TeacherDashboardCalendarProps> =
             <button
               type="button"
               onClick={() => onCreateWeekly()}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 touch:min-h-11"
             >
               <Plus size={14} />
               {t('teacher.calendar.emptyCta')}

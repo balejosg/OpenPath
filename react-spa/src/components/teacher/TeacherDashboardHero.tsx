@@ -47,7 +47,11 @@ export const TeacherDashboardHero: React.FC<TeacherDashboardHeroProps> = ({
         {classroomsError && !classroomsLoading && (
           <div className="mt-3 text-sm text-red-600">
             {classroomsError}{' '}
-            <button type="button" onClick={onRetry} className="underline hover:text-red-800">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="underline hover:text-red-800 touch:min-h-8"
+            >
               {t('common.retry')}
             </button>
           </div>

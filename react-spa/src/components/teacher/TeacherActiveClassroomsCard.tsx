@@ -56,7 +56,10 @@ export const TeacherActiveClassroomsCard: React.FC<TeacherActiveClassroomsCardPr
                   className="border border-slate-200 rounded-lg p-4 bg-slate-50 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <h4 className="font-semibold text-slate-800 text-sm truncate">
+                    <h4
+                      className="font-semibold text-slate-800 text-sm truncate touch:whitespace-normal touch:[overflow-wrap:anywhere]"
+                      title={c.classroomName}
+                    >
                       {c.classroomName}
                     </h4>
                     <p className="text-xs text-slate-500 mt-1">
@@ -77,7 +80,7 @@ export const TeacherActiveClassroomsCard: React.FC<TeacherActiveClassroomsCardPr
                         type="button"
                         disabled={isReleasing}
                         onClick={() => void handleReleaseClass(c.classroomId)}
-                        className="shrink-0 inline-flex items-center gap-1.5 text-xs bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg transition-colors font-medium shadow-sm disabled:opacity-50"
+                        className="shrink-0 inline-flex items-center gap-1.5 text-xs bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg transition-colors font-medium shadow-sm disabled:opacity-50 touch:min-h-11"
                       >
                         {isReleasing ? <Loader2 size={12} className="animate-spin" /> : null}
                         {t('teacher.activeClassrooms.endClass')}

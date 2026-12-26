@@ -401,3 +401,50 @@ export const emptyReads: typeof reads = {
   'classrooms.list': () => [],
   'groups.list': () => [],
 };
+
+/** A Wednesday of the mocked week, in the middle of that day's class. */
+export const TEACHER_NOW = new Date(2026, 9, 7, 10, 30);
+
+const atTeacherDay = (hour: number): string => new Date(2026, 9, 7, hour).toISOString();
+
+/** The session of a teacher, as the app stores it. */
+export const TEACHER_USER = {
+  id: scheduleBase.teacherId,
+  email: 'maria.fernanda.gonzalez.de.la.torre@secondary-school.example.org',
+  name: scheduleBase.teacherName,
+  roles: [{ role: 'teacher', groupIds: groups.map((g) => g.id) }],
+};
+
+export const teacherReads: typeof reads = {
+  'auth.me': () => ({ user: TEACHER_USER }),
+  // The first two groups are the teacher's own.
+  'groups.list': () =>
+    groups.map((g, index) => (index < 2 ? { ...g, ownerUserId: TEACHER_USER.id } : g)),
+  'classrooms.listExemptions': () => ({
+    exemptions: exemptions.map((e) => ({ ...e, expiresAt: atTeacherDay(12) })),
+  }),
+  'schedules.listMine': () => ({
+    schedules: weeklySchedules,
+    // Later the same day, so the today panel also lists what comes next.
+    oneOffSchedules: [
+      { ...oneOffSchedules[0], startAt: atTeacherDay(14), endAt: atTeacherDay(15) },
+    ],
+  }),
+};
+
+/** The first classroom follows its schedule; the second was taken by hand. */
+export const teacherClassInProgressReads: typeof reads = {
+  ...teacherReads,
+  'classrooms.list': () =>
+    classrooms.map((classroom) => {
+      if (classroom.id === 'rr-1') return { ...classroom, currentGroupSource: 'schedule' };
+      if (classroom.id !== 'rr-2') return classroom;
+      return {
+        ...classroom,
+        activeGroupId: 'rg-exam',
+        currentGroupId: 'rg-exam',
+        currentGroupDisplayName: 'Exam mode',
+        currentGroupSource: 'manual',
+      };
+    }),
+};

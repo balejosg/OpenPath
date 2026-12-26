@@ -1,6 +1,6 @@
 /**
  * Measures every main screen at phone, tablet and desktop widths, as an
- * administrator.
+ * administrator and as a teacher.
  *
  * Failures are soft and name the width, the screen and the element, so one run
  * lists everything that is wrong. RESPONSIVE_SCREENSHOTS=<dir> also saves one
@@ -23,6 +23,10 @@ import {
   UNBROKEN_NAMES,
   unbrokenRequestReads,
   emptyReads,
+  TEACHER_NOW,
+  TEACHER_USER,
+  teacherClassInProgressReads,
+  teacherReads,
 } from './fixtures/responsive-data';
 import { startWalk } from './fixtures/responsive-walk';
 import { ADMIN_CREDENTIALS } from './fixtures/test-utils';
@@ -735,6 +739,186 @@ for (const { screen, language } of ADMIN_WALKS) {
           return undefined;
         },
         (scope) => buttons(scope, t('groups.grid.createFirstGroup'))
+      );
+    });
+  });
+}
+
+for (const { width, height, touch } of SCREENS.filter((screen) =>
+  [360, 768, 1024].includes(screen.width)
+)) {
+  const size = `${String(width)}x${String(height)} touch as a teacher`;
+  const t = translator('en');
+
+  test.describe(`Responsive layout ${size}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+
+    test(`fits and stays usable at ${size} @responsive`, async ({ page }) => {
+      test.setTimeout(150_000);
+      // In the middle of a class of the mocked week.
+      await page.clock.setFixedTime(TEACHER_NOW);
+      await mockResponsiveData(page, teacherReads);
+      const { check } = await startWalk(page, {
+        label: size,
+        shotPrefix: `${String(width)}-teacher`,
+        width,
+        touch,
+        language: 'en',
+      });
+      await signIn(page);
+      // The app takes the role from the stored session.
+      await page.evaluate(
+        (user) => localStorage.setItem('openpath_user', JSON.stringify(user)),
+        TEACHER_USER
+      );
+
+      const button = (scope: Locator | Page, name: string): Locator =>
+        scope.getByRole('button', { name, exact: true });
+      const openDashboard = async () => {
+        await page.goto('./');
+        await loaded(page.getByRole('heading', { name: t('teacher.dashboard.hero.greeting') }));
+        await loaded(page.getByText(t('teacher.today.title')));
+        await loaded(button(page, t('teacher.today.viewDetails')));
+      };
+      const todayActions = [
+        t('teacher.today.goToClassroom'),
+        t('teacher.today.viewRules'),
+        t('teacher.today.viewDetails'),
+      ];
+
+      await check(
+        'dashboard',
+        async () => {
+          await openDashboard();
+          await loaded(button(page, t('teacher.today.takeControl')));
+          return undefined;
+        },
+        (scope) =>
+          buttons(
+            scope,
+            ...todayActions,
+            t('teacher.today.takeControl'),
+            t('teacher.control.releaseClassroom'),
+            t('teacher.calendar.bookWeekly'),
+            t('teacher.calendar.bookOneOff'),
+            t('teacher.calendar.previousWeek'),
+            t('teacher.calendar.today'),
+            t('teacher.calendar.nextWeek')
+          )
+      );
+      await check(
+        'dialog-schedule-detail',
+        async () => {
+          await openDashboard();
+          await press(button(page, t('teacher.today.viewDetails')));
+          const detail = page.getByRole('dialog', { name: t('teacher.detail.title') });
+          await expect(detail).toBeVisible();
+          return detail;
+        },
+        (scope) =>
+          buttons(
+            scope,
+            t('teacher.today.goToClassroom'),
+            t('teacher.today.viewRules'),
+            t('teacher.today.takeControl'),
+            t('teacher.detail.editSchedule'),
+            t('teacher.detail.deleteSchedule')
+          )
+      );
+
+      // A class is in progress in one classroom; another was taken by hand.
+      await mockResponsiveData(page, teacherClassInProgressReads);
+
+      await check(
+        'dashboard-class',
+        async () => {
+          await openDashboard();
+          await loaded(button(page, t('teacher.today.freeBrowsing')));
+          const name = page.getByRole('heading', {
+            name: LONG_CLASSROOM_NAME,
+            level: 4,
+            exact: true,
+          });
+          expect
+            .soft(await cutBy(name), `${size} [dashboard-class] classroom name cut, px`)
+            .toBeLessThanOrEqual(0);
+          return undefined;
+        },
+        (scope) => ({
+          ...buttons(scope, ...todayActions, t('teacher.today.freeBrowsing')),
+          'End class of a classroom': button(
+            scope.getByRole('heading', { name: 'Room 02', level: 4 }).locator('../..'),
+            t('teacher.activeClassrooms.endClass')
+          ),
+        })
+      );
+      await check('classroom-list', async () => {
+        await visit(page, '/classrooms');
+        await loaded(button(page, LONG_CLASSROOM_NAME));
+        await expect(page.getByTestId('classrooms-new-button')).toHaveCount(0);
+        return undefined;
+      });
+      await check(
+        'classroom-machines',
+        async () => {
+          const panel = await openClassroomTab(page, t, 'machines');
+          await loaded(panel.locator('#grp-rr-1-m1'));
+          await expectReadableMachineNames(panel, `${size} [classroom-machines]`);
+          await expectUncutMachineRowText(panel, t, `${size} [classroom-machines]`);
+          return undefined;
+        },
+        (scope) =>
+          buttons(scope, t('classrooms.machines.applyGroup'), t('classrooms.machines.restrict'))
+      );
+      await check(
+        'classroom-machines-selection',
+        async () => {
+          const panel = await openClassroomTab(page, t, 'machines');
+          await loaded(panel.locator('#grp-rr-1-m1'));
+          await press(panel.getByRole('checkbox').first());
+          await loaded(panel.locator('#bulk-exemption-group'));
+          await panel
+            .locator('#bulk-exemption-group')
+            .evaluate((select) => select.scrollIntoView({ block: 'center' }));
+          return undefined;
+        },
+        (scope) =>
+          buttons(
+            scope,
+            t('classrooms.machines.applySelected', { count: 7 }),
+            t('classrooms.machines.clearSelection')
+          )
+      );
+      await check(
+        'classroom-schedule',
+        async () => {
+          const panel = await openClassroomTab(page, t, 'schedule');
+          await loaded(panel.locator('[data-testid^="schedule-"][data-testid$="rr-weekly-1"]'));
+          await loaded(oneOffDates(panel).first());
+          await expectNothingCut(oneOffDates(panel), `${size} [classroom-schedule] one-off row`);
+          return undefined;
+        },
+        (scope) => buttons(scope, t('classrooms.schedule.weekly'), t('classrooms.schedule.oneOff'))
+      );
+      await check(
+        'groups',
+        async () => {
+          await visit(page, '/policies');
+          await loaded(button(page, RULES_GROUP_NAME));
+          return undefined;
+        },
+        (scope) => buttons(scope, t('groups.header.newGroup'))
+      );
+      await check(
+        'rules',
+        async () => {
+          await openRules(page);
+          return undefined;
+        },
+        (scope) => ({
+          ...buttons(scope.locator('section[aria-labelledby]').first(), t('common.add')),
+          Import: scope.getByTitle(t('rules.manager.importTitle')),
+        })
       );
     });
   });

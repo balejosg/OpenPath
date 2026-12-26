@@ -132,7 +132,7 @@ export function TeacherGettingStartedCard({
                 <button
                   type="button"
                   onClick={step.onAction}
-                  className="mt-2 text-sm font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                  className="mt-2 text-sm font-medium text-blue-700 hover:text-blue-900 hover:underline touch:min-h-8"
                 >
                   {step.action}
                 </button>
