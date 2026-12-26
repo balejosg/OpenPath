@@ -1157,6 +1157,18 @@ $phaseResult = Invoke-OpenPathPlannedWarningPhase -Name 'app-control-edition-not
         $editionNoticeAppControlEnabled = [bool](Get-OpenPathAppControlIntent -Config $config).Required
         if (-not $editionNoticeAppControlEnabled) { return }
         . (Join-Path $OpenPathRoot 'lib\internal\EndpointPosture.ps1')
+        if (-not (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue)) {
+            $channelHelperPath = Join-Path $OpenPathRoot 'lib\internal\AppControl.Channel.ps1'
+            if (Test-Path -LiteralPath $channelHelperPath -PathType Leaf) {
+                . $channelHelperPath
+            }
+        }
+        if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+            $editionChannel = Get-OpenPathAppControlChannel -Config $config -OpenPathRoot $OpenPathRoot
+            if ($editionChannel -and $editionChannel.Channel -eq 'Mdm' -and [string]::IsNullOrWhiteSpace([string]$editionChannel.ReasonCode)) {
+                return
+            }
+        }
         $editionPosture = Get-OpenPathAppLockerEditionPosture
         if ($editionPosture.State -eq 'not-enforced') {
             $editionMessage = "Web filtering is active, but AppLocker is not enforced on this Windows ($($editionPosture.EditionId) $($editionPosture.Build).$($editionPosture.Revision)): students can still open any program, including other browsers."

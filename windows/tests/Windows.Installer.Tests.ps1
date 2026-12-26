@@ -3601,4 +3601,101 @@ Describe "Uninstaller" {
             Test-Path -LiteralPath "$statusPath.code" | Should -BeFalse
         }
     }
+
+    Context 'AppControl edition notice suppression under MDM' {
+        BeforeAll {
+            $installerPath = Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1'
+            $tokens = $null
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$parseErrors)
+            $parseErrors.Count | Should -Be 0
+            $cmd = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -eq 'Invoke-OpenPathPlannedWarningPhase' -and
+                    $node.Extent.Text -match "-Name\s+'app-control-edition-notice'"
+                }, $true)
+            $cmd | Should -Not -BeNullOrEmpty
+            $actionIndex = -1
+            for ($i = 0; $i -lt $cmd.CommandElements.Count; $i++) {
+                if ($cmd.CommandElements[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and
+                    $cmd.CommandElements[$i].ParameterName -eq 'Action') {
+                    $actionIndex = $i + 1
+                    break
+                }
+            }
+            $actionIndex | Should -BeGreaterThan 0
+            $script:editionNoticeBlock = $cmd.CommandElements[$actionIndex].ScriptBlock.GetScriptBlock()
+            $script:createdEditionNoticeStubs = [System.Collections.Generic.List[string]]::new()
+            foreach ($fnName in @('Get-OpenPathAppControlIntent', 'Get-OpenPathAppControlChannel', 'Get-OpenPathAppLockerEditionPosture', 'Write-OpenPathLog')) {
+                if (-not (Get-Command -Name $fnName -ErrorAction SilentlyContinue)) {
+                    Set-Item -Path "Function:\global:$fnName" -Value { param($Config, $OpenPathRoot, $Message, $Level) }
+                    $script:createdEditionNoticeStubs.Add($fnName)
+                }
+            }
+        }
+
+        AfterAll {
+            foreach ($fnName in @($script:createdEditionNoticeStubs)) {
+                Remove-Item -Path "Function:\global:$fnName" -ErrorAction SilentlyContinue
+            }
+        }
+
+        It 'suppresses the warning and status file when the active channel is healthy MDM' {
+            $root = Join-Path $TestDrive ('ed-notice-mdm-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'lib\internal') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'lib\internal\EndpointPosture.ps1') -Value '# stub' -Encoding ascii
+            $warningFile = Join-Path $root 'warning.txt'
+            $OpenPathRoot = $root
+            $WarningStatusPath = $warningFile
+            $config = [pscustomobject]@{ appControlMdmChannelEnabled = $true }
+            $script:hostLines = [System.Collections.Generic.List[string]]::new()
+            $script:logLines = [System.Collections.Generic.List[string]]::new()
+
+            Mock Get-OpenPathAppControlIntent { [pscustomobject]@{ Required = $true } }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'Mdm'; ReasonCode = '' } }
+            Mock Get-OpenPathAppLockerEditionPosture { throw 'must not be called when MDM is active' }
+            Mock Write-Host { param($Object) $script:hostLines.Add([string]$Object) }
+            Mock Write-OpenPathLog { param($Message, $Level) $script:logLines.Add([string]$Message) }
+
+            & $script:editionNoticeBlock
+
+            Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
+            $script:hostLines.Count | Should -Be 0
+            $script:logLines.Count | Should -Be 0
+            Test-Path -LiteralPath $warningFile | Should -BeFalse
+        }
+
+        It 'emits the warning and writes appcontrol_edition_not_enforced on unenforced GroupPolicy' {
+            $root = Join-Path $TestDrive ('ed-notice-gpo-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $root 'lib\internal') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'lib\internal\EndpointPosture.ps1') -Value '# stub' -Encoding ascii
+            $warningFile = Join-Path $root 'warning.txt'
+            $OpenPathRoot = $root
+            $WarningStatusPath = $warningFile
+            $config = [pscustomobject]@{ appControlMdmChannelEnabled = $false }
+            $script:hostLines = [System.Collections.Generic.List[string]]::new()
+            $script:logLines = [System.Collections.Generic.List[string]]::new()
+
+            Mock Get-OpenPathAppControlIntent { [pscustomobject]@{ Required = $true } }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'GroupPolicy'; ReasonCode = 'appcontrol_edition_not_enforced' } }
+            Mock Get-OpenPathAppLockerEditionPosture {
+                [pscustomobject]@{
+                    State     = 'not-enforced'
+                    EditionId = 'Professional'
+                    Build     = '19044'
+                    Revision  = '1288'
+                }
+            }
+            Mock Write-Host { param($Object) $script:hostLines.Add([string]$Object) }
+            Mock Write-OpenPathLog { param($Message, $Level) $script:logLines.Add([string]$Message) }
+
+            & $script:editionNoticeBlock
+
+            Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 1 -Exactly
+            ($script:hostLines -join "`n") | Should -Match 'Web filtering is active, but AppLocker is not enforced'
+            ($script:logLines -join "`n") | Should -Match 'Professional 19044\.1288'
+            (Get-Content -LiteralPath $warningFile -Raw).Trim() | Should -Be 'appcontrol_edition_not_enforced'
+        }
+    }
 }
