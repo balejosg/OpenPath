@@ -13,6 +13,7 @@ import {
 import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import { expiresAtMidnight, formatRuleExpiryTime, type Rule } from '../../lib/rules';
+import type { EditOrigin } from '../../hooks/useRuleEditor';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { EditableText } from './EditableText';
 
@@ -24,9 +25,10 @@ interface HierarchicalRuleRowProps {
   hasSelectionFeature: boolean;
   canEdit: boolean;
   readOnly: boolean;
+  editOrigin?: EditOrigin;
   editValue: string;
   onToggleSelection?: (id: string) => void;
-  onStartEdit: (rule: Rule) => void;
+  onStartEdit: (rule: Rule, origin?: EditOrigin) => void;
   onSaveEdit: () => Promise<void>;
   onCancelEdit: () => void;
   onDelete: (rule: Rule) => void;
@@ -37,6 +39,7 @@ interface HierarchicalRuleRowProps {
 
 export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
   canEdit,
+  editOrigin,
   editValue,
   hasSelectionFeature,
   isEditing,
@@ -57,6 +60,7 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
   return (
     <tr
       role="row"
+      data-rule-id={rule.id}
       className={cn(
         'bg-white hover:bg-slate-50 transition-colors group',
         hasSelectionFeature ? 'max-md:relative max-md:pl-16' : 'max-md:pl-8',
@@ -84,7 +88,8 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
           </button>
         </td>
       )}
-      <td role="cell" className="max-md:hidden md:px-4 md:py-2"></td>
+      {/* Out of the layout on a card, not hidden: the column names are matched by position. */}
+      <td role="cell" className="max-md:sr-only max-md:min-w-0 md:px-4 md:py-2"></td>
       <td role="cell" className="md:py-2 md:pl-12 md:pr-4">
         <div className="flex items-center gap-2">
           <span className="text-slate-300">↳</span>
@@ -95,14 +100,15 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
               onChange={(e) => onSetEditValue(e.target.value)}
               onKeyDown={onHandleEditKeyDown}
               className="flex-1 px-2 py-1 text-sm font-mono border border-amber-300 rounded focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none bg-white"
-              autoFocus
+              autoFocus={editOrigin !== 'comment'}
               data-testid="edit-value-input"
             />
           ) : (
             <EditableText
               className="text-sm font-mono text-slate-600 break-all"
-              onStartEdit={canEdit ? () => onStartEdit(rule) : undefined}
+              onStartEdit={canEdit ? () => onStartEdit(rule, 'value') : undefined}
               title={canEdit ? t('rules.row.clickToEdit') : undefined}
+              editOrigin="value"
             >
               {rule.value}
             </EditableText>
@@ -163,6 +169,7 @@ export const HierarchicalRuleRow: React.FC<HierarchicalRuleRowProps> = ({
                     e.stopPropagation();
                     onStartEdit(rule);
                   }}
+                  data-edit-origin="button"
                   className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
                   title={t('common.edit')}
                   data-testid="edit-button"

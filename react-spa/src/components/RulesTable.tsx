@@ -54,8 +54,10 @@ export const RulesTable: React.FC<RulesTableProps> = ({
     !readOnly && selectedIds !== undefined && onToggleSelection !== undefined;
   const {
     cancelEdit,
+    containerRef,
     editComment,
     editingId,
+    editOrigin,
     editValue,
     handleEditKeyDown,
     isSaving,
@@ -64,6 +66,7 @@ export const RulesTable: React.FC<RulesTableProps> = ({
     setEditValue,
     startEdit,
   } = useRuleEditor({
+    loading,
     onSave,
     resolveRule: (id) => rules.find((rule) => rule.id === id),
   });
@@ -111,7 +114,7 @@ export const RulesTable: React.FC<RulesTableProps> = ({
         }
         sort={{ sortConfig, onSortChange: setSortConfig }}
       />
-      <div className="overflow-x-auto">
+      <div ref={containerRef} className="overflow-x-auto">
         <table role="table" className="card-table w-full text-left border-collapse">
           <RulesTableHeader
             hasSelection={hasSelection}
@@ -128,6 +131,7 @@ export const RulesTable: React.FC<RulesTableProps> = ({
                 key={rule.id}
                 canEdit={onSave !== undefined}
                 editComment={editComment}
+                editOrigin={editOrigin}
                 editValue={editValue}
                 formatDate={formatDate}
                 hasOnSave={onSave !== undefined}

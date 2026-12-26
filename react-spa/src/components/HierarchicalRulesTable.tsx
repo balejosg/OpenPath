@@ -70,7 +70,9 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
   const allRules = useMemo(() => groups.flatMap((group) => group.rules), [groups]);
   const {
     cancelEdit,
+    containerRef,
     editingId,
+    editOrigin,
     editValue,
     handleEditKeyDown,
     isSaving,
@@ -78,6 +80,7 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
     setEditValue,
     startEdit,
   } = useRuleEditor({
+    loading,
     onSave,
     resolveRule: (id) => allRules.find((rule) => rule.id === id),
   });
@@ -110,7 +113,7 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
           hasSelectionFeature ? { isAllSelected, hasSelection, onToggleSelectAll } : undefined
         }
       />
-      <div className="overflow-x-auto">
+      <div ref={containerRef} className="overflow-x-auto">
         <table role="table" className="card-table w-full text-left border-collapse">
           <thead role="rowgroup">
             <tr
@@ -176,6 +179,7 @@ export const HierarchicalRulesTable: React.FC<HierarchicalRulesTableProps> = ({
                         <HierarchicalRuleRow
                           key={rule.id}
                           canEdit={canEdit}
+                          editOrigin={editOrigin}
                           editValue={editValue}
                           hasSelectionFeature={hasSelectionFeature}
                           isEditing={editingId === rule.id}

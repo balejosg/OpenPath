@@ -40,6 +40,7 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
 }) => {
   const t = useT();
   const groupRuleIds = group.rules.map((rule) => rule.id);
+  const groupName = group.root || t('rules.group.globalPaths');
 
   return (
     <tr
@@ -82,7 +83,18 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
         </td>
       )}
       <td role="cell" className="text-slate-400 max-md:min-w-0 md:px-4 md:py-3">
-        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleGroup(group.root);
+          }}
+          aria-expanded={isExpanded}
+          aria-label={t('rules.group.rulesOf', { rootDomain: groupName })}
+          className="flex items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-blue-500 touch:min-h-6 touch:min-w-6"
+        >
+          {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        </button>
       </td>
       <td role="cell" className="max-md:min-w-0 max-md:flex-1 max-md:basis-40 md:px-4 md:py-3">
         <div className="flex items-center gap-2">
@@ -97,7 +109,7 @@ export const HierarchicalGroupRow: React.FC<HierarchicalGroupRowProps> = ({
               group.root ? 'text-slate-700' : 'text-slate-500 italic'
             )}
           >
-            {group.root || t('rules.group.globalPaths')}
+            {groupName}
           </span>
           <span className="shrink-0 text-xs text-slate-400 font-normal">
             ({group.rules.length})

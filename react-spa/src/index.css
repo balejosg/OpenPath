@@ -47,12 +47,21 @@ body {
 
 /*
  * A table that reads as a list of cards below md, and is a normal table from md.
- * Add `card-table` to the <table>, put `data-label="Column name"` on each cell
- * that needs its column name on the card, and give the elements their roles
- * (table, rowgroup, row, columnheader, cell): changing `display` drops table
- * semantics in some browsers. Below md the header row is only hidden visually:
- * offer its controls somewhere else, and give their header cells an aria-label.
- * Utilities on the elements still win over these rules.
+ *
+ * - Add `card-table` to the <table>, which needs a <thead> and a <tbody>. Row
+ *   headers (<th> in the body) and <tfoot> are not styled.
+ * - Put `data-label="Column name"` on each cell that needs its column name on the
+ *   card.
+ * - Give the elements their roles (table, rowgroup, row, columnheader, cell):
+ *   changing `display` drops table semantics in some browsers.
+ * - Utilities on the elements still win over these rules, so padding and width
+ *   utilities of cells meant for the table need the `md:` prefix.
+ * - Below md the header row is hidden visually and its controls can be neither
+ *   focused nor read: offer them somewhere else, and give their header cells an
+ *   aria-label.
+ * - Below md, a cell hidden while its header is not shifts the column names that
+ *   screen readers give to the cells after it. Hide the header as well, or keep
+ *   the cell and only take it out of the layout (`max-md:sr-only max-md:min-w-0`).
  */
 @layer components {
   @media (width < 48rem) {

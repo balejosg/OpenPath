@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -687,7 +688,7 @@ describe('RulesTable Component', () => {
       expect(comment.closest('td')).not.toHaveClass('hidden');
       expect(comment.closest('[title]')).toHaveAttribute(
         'title',
-        'Asked by the science department'
+        'Asked by the science department\nClick to edit'
       );
     });
 
@@ -722,5 +723,125 @@ describe('RulesTable Component', () => {
       await user.click(screen.getByText('Select all'));
       expect(handleToggleSelectAll).toHaveBeenCalled();
     });
+  });
+
+  describe('Focus around editing', () => {
+    const rules: Rule[] = [{ ...mockRules[0], value: 'zulu.org', comment: 'Old note' }];
+    const renderEditable = () =>
+      render(
+        <RulesTable
+          rules={rules}
+          loading={false}
+          onDelete={noop}
+          onSave={vi.fn().mockResolvedValue(true)}
+        />
+      );
+    const fields = [
+      { field: 'value', name: 'zulu.org', input: 'edit-value-input' },
+      { field: 'comment', name: 'Old note', input: 'edit-comment-input' },
+    ];
+    const closings = ['{Enter}', '{Escape}', 'save-edit-button', 'cancel-edit-button'];
+
+    it.each(fields)('edits the $field that was activated', async ({ name, input }) => {
+      const user = userEvent.setup();
+      renderEditable();
+
+      await user.click(screen.getByRole('button', { name }));
+
+      expect(screen.getByTestId(input)).toHaveFocus();
+    });
+
+    it.each(fields.flatMap((entry) => closings.map((closing) => ({ ...entry, closing }))))(
+      'returns to the $field after $closing',
+      async ({ name, closing }) => {
+        const user = userEvent.setup();
+        renderEditable();
+
+        screen.getByRole('button', { name }).focus();
+        await user.keyboard('{Enter}');
+        if (closing.startsWith('{')) await user.keyboard(closing);
+        else await user.click(screen.getByTestId(closing));
+
+        expect(screen.getByRole('button', { name })).toHaveFocus();
+      }
+    );
+
+    it('edits the value from the pencil and returns to the pencil', async () => {
+      const user = userEvent.setup();
+      renderEditable();
+
+      await user.click(screen.getByTestId('edit-button'));
+      expect(screen.getByTestId('edit-value-input')).toHaveFocus();
+      await user.keyboard('{Escape}');
+
+      expect(screen.getByTestId('edit-button')).toHaveFocus();
+    });
+
+    /** Saving reloads the list, as the rules page does: the rows are built again. */
+    function ReloadingTable({ afterSave }: { afterSave: Rule[] }) {
+      const [list, setList] = useState({ loading: false, rules });
+      return (
+        <>
+          <RulesTable
+            rules={list.rules}
+            loading={list.loading}
+            onDelete={noop}
+            onSave={async () => {
+              setList({ loading: true, rules });
+              await new Promise((resolve) => setTimeout(resolve, 0));
+              setList({ loading: false, rules: afterSave });
+              return true;
+            }}
+          />
+          <button type="button" onClick={() => setList({ loading: false, rules })}>
+            Show all
+          </button>
+        </>
+      );
+    }
+
+    it('returns to the field after a save that reloads the list', async () => {
+      const user = userEvent.setup();
+      render(<ReloadingTable afterSave={[{ ...rules[0], comment: 'New note' }]} />);
+
+      await user.click(screen.getByRole('button', { name: 'Old note' }));
+      await user.clear(screen.getByTestId('edit-comment-input'));
+      await user.type(screen.getByTestId('edit-comment-input'), 'New note{Enter}');
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'New note' })).toHaveFocus();
+      });
+    });
+
+    it('leaves focus alone when the saved row left the list, also if it comes back', async () => {
+      const user = userEvent.setup();
+      render(<ReloadingTable afterSave={[mockRules[1]]} />);
+
+      await user.click(screen.getByRole('button', { name: 'zulu.org' }));
+      await user.type(screen.getByTestId('edit-value-input'), 'x{Enter}');
+      await screen.findByText('ads.example.com');
+      await waitFor(() => {
+        expect(screen.queryByTestId('edit-value-input')).not.toBeInTheDocument();
+      });
+      expect(document.body).toHaveFocus();
+
+      await user.click(screen.getByRole('button', { name: 'Show all' }));
+      expect(screen.getByRole('button', { name: 'Show all' })).toHaveFocus();
+    });
+  });
+
+  it('gives the edit hint of a comment apart from its name', () => {
+    render(
+      <RulesTable
+        rules={mockRules}
+        loading={false}
+        onDelete={noop}
+        onSave={vi.fn().mockResolvedValue(true)}
+      />
+    );
+
+    const comment = screen.getByRole('button', { name: 'Search engine' });
+    expect(comment).toHaveAttribute('title', 'Search engine\nClick to edit');
+    expect(comment).toHaveAccessibleDescription('Click to edit');
   });
 });

@@ -115,10 +115,11 @@ export function UsersTable({
             ) : (
               visibleUsers.map((user) => (
                 <tr key={user.id} role="row" className="hover:bg-slate-50 transition-colors group">
+                  {/* From xl names get this width, and less only when the other columns need it. */}
                   <td
                     role="cell"
                     data-label={t('users.table.colUser')}
-                    className="md:px-3 md:py-3 xl:px-6"
+                    className="md:px-3 md:py-3 xl:w-56 xl:px-6 2xl:w-80"
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 shrink-0 rounded bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600 border border-slate-200">

@@ -5,6 +5,7 @@ import { getRootDomain } from '@openpath/shared/domain';
 import { HierarchicalRulesTable } from '../HierarchicalRulesTable';
 import type { DomainGroup } from '../HierarchicalRulesTable';
 import type { Rule } from '../RulesTable';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 
 // =============================================================================
 // getRootDomain Tests
@@ -781,6 +782,77 @@ describe('HierarchicalRulesTable Component', () => {
 
       await user.click(screen.getByText('Select all'));
       expect(handleToggleSelectAll).toHaveBeenCalled();
+    });
+  });
+
+  describe('Keyboard', () => {
+    const rules: Rule[] = [
+      {
+        id: '1',
+        groupId: 'group-1',
+        type: 'whitelist',
+        value: 'mail.google.com',
+        comment: null,
+        createdAt: '2024-01-15T10:00:00Z',
+      },
+    ];
+
+    it.each([
+      ['en', 'Rules of google.com'],
+      ['es', 'Reglas de google.com'],
+    ] as const)(
+      'opens and closes a group with Tab, Enter and Space, in %s',
+      async (locale, name) => {
+        const user = userEvent.setup();
+        render(
+          <OpenPathI18nProvider locale={locale}>
+            <HierarchicalRulesTable rules={rules} onDelete={vi.fn()} />
+          </OpenPathI18nProvider>
+        );
+
+        await user.tab();
+        const chevron = screen.getByRole('button', { name });
+        expect(chevron).toHaveFocus();
+        expect(chevron).toHaveAttribute('aria-expanded', 'false');
+
+        await user.keyboard('{Enter}');
+        expect(chevron).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByText('mail.google.com')).toBeInTheDocument();
+
+        await user.keyboard(' ');
+        expect(chevron).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByText('mail.google.com')).not.toBeInTheDocument();
+      }
+    );
+
+    it('toggles once when the chevron is clicked', async () => {
+      const user = userEvent.setup();
+      render(<HierarchicalRulesTable rules={rules} onDelete={vi.fn()} />);
+
+      await user.click(screen.getByRole('button', { name: 'Rules of google.com' }));
+
+      expect(screen.getByText('mail.google.com')).toBeInTheDocument();
+    });
+
+    it.each(['{Enter}', '{Escape}'])('returns to the rule after %s', async (closing) => {
+      const user = userEvent.setup();
+      render(
+        <HierarchicalRulesTable
+          rules={rules}
+          onDelete={vi.fn()}
+          onSave={vi.fn().mockResolvedValue(true)}
+        />
+      );
+      await user.click(screen.getByText('google.com'));
+
+      await user.click(screen.getByRole('button', { name: 'mail.google.com' }));
+      expect(screen.getByTestId('edit-value-input')).toHaveFocus();
+      await user.keyboard(closing);
+      expect(screen.getByRole('button', { name: 'mail.google.com' })).toHaveFocus();
+
+      await user.click(screen.getByTestId('edit-button'));
+      await user.keyboard(closing);
+      expect(screen.getByTestId('edit-button')).toHaveFocus();
     });
   });
 });

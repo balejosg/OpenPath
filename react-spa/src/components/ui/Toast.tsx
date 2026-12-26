@@ -107,8 +107,8 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
   if (toasts.length === 0) return null;
 
   return createPortal(
-    // Below xl a toast would reach the bulk action bar, so it sits above it.
-    <div className="fixed bottom-[calc(var(--bulk-bar-height,-1rem)+2rem)] left-4 right-4 z-[60] flex flex-col gap-2 max-w-sm sm:left-auto xl:bottom-4">
+    // A long toast would reach the bulk action bar, so it sits above it.
+    <div className="fixed bottom-[calc(var(--bulk-bar-height,-1rem)+2rem)] left-4 right-4 z-[60] flex flex-col gap-2 max-w-sm sm:left-auto">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}

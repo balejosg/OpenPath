@@ -445,7 +445,6 @@ for (const screen of SCREENS) {
   });
 }
 
-// Motion stays on here: a control that is still animating its visibility cannot take focus.
 test.describe('Rules on a phone', () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -463,6 +462,64 @@ test.describe('Rules on a phone', () => {
   });
 });
 
+/** The rows of the table on the page as screen readers get them: the text of each cell, in order. */
+const accessibleRows = async (page: Page): Promise<string[][]> => {
+  const session = await page.context().newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  await session.detach();
+  type AxNode = (typeof nodes)[number];
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  const childrenOf = (node: AxNode): AxNode[] =>
+    (node.childIds ?? []).flatMap((id) => byId.get(id) ?? []);
+  const textOf = (node: AxNode): string =>
+    node.role?.value === 'StaticText'
+      ? String(node.name?.value)
+      : childrenOf(node).map(textOf).join('');
+  const cellsOf = (node: AxNode): AxNode[] =>
+    childrenOf(node).flatMap((child) =>
+      !child.ignored && ['cell', 'columnheader'].includes(String(child.role?.value))
+        ? [child]
+        : cellsOf(child)
+    );
+
+  return nodes
+    .filter((node) => !node.ignored && node.role?.value === 'row')
+    .map((row) => cellsOf(row).map((cell) => textOf(cell) || String(cell.name?.value ?? '')));
+};
+
+/** A screen reader names the column of a cell by its position among the cells of the row. */
+const expectUnderColumn = async (page: Page, value: string, column: string): Promise<void> => {
+  await expect(page.getByText(value, { exact: true }).first()).toBeVisible();
+  const [header = [], ...rows] = await accessibleRows(page);
+  // The tree marks its rules with an arrow; headers may be written in capitals.
+  const texts = (cells: string[]) => cells.map((cell) => cell.replace('↳', ''));
+  const row = rows.map(texts).find((cells) => cells.includes(value)) ?? [];
+
+  expect(row, `cells of the row of ${value}`).toHaveLength(header.length);
+  expect(header[row.indexOf(value)]?.toLowerCase(), `column of ${value}`).toBe(
+    column.toLowerCase()
+  );
+};
+
+test.describe('Column names on a phone', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test('follow the cells of each card @responsive', async ({ page }) => {
+    await mockResponsiveData(page, { 'users.list': () => EVERYDAY_USERS });
+    await signIn(page);
+
+    await openRules(page);
+    await expectUnderColumn(page, 'ads.example.org', 'Value');
+    await page.getByTitle('Hierarchical view').tap();
+    await page.getByRole('button', { name: 'Rules of example.org' }).tap();
+    await expectUnderColumn(page, 'ads.example.org', 'Domain / rule');
+
+    await visit(page, '/users');
+    await expectUnderColumn(page, EVERYDAY_USERS[0].email, 'Email');
+  });
+});
+
+// Motion stays on here: a control that is still animating its visibility cannot take focus.
 test.describe('Navigation drawer', () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -512,19 +569,35 @@ test.describe('Controls on a touch device', () => {
   });
 });
 
+const pastItsBox = (table: Locator): Promise<number> =>
+  table.evaluate((element) => element.scrollWidth - (element.parentElement?.clientWidth ?? 0));
+
 test.describe('Users with a mouse', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('keeps addresses of everyday length on one line @responsive', async ({ page }) => {
+  test('keeps names and addresses of everyday length on one line @responsive', async ({ page }) => {
     await mockResponsiveData(page, { 'users.list': () => EVERYDAY_USERS });
     await signIn(page);
     await visit(page, '/users');
 
-    for (const { email } of EVERYDAY_USERS) {
-      expect(await boxHeight(page.getByText(email)), `lines of ${email}, px`).toBeLessThanOrEqual(
-        24
-      );
+    // The longest of them is long enough to take two lines.
+    const names = EVERYDAY_USERS.map(({ name }) => name).filter((name) => name.length < 20);
+    for (const text of [...names, ...EVERYDAY_USERS.map(({ email }) => email)]) {
+      expect(
+        await boxHeight(page.getByText(text, { exact: true })),
+        `lines of ${text}, px`
+      ).toBeLessThanOrEqual(24);
     }
+    expect(await pastItsBox(page.getByTestId('users-table')), 'table past its box, px').toBe(0);
+  });
+
+  test('fits long names and addresses in the table @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await visit(page, '/users');
+    await loaded(page.getByText(/maria\.fernanda\.gonzalez\.de\.la\.torre\.\d+@/));
+
+    expect(await pastItsBox(page.getByTestId('users-table')), 'table past its box, px').toBe(0);
   });
 });
 

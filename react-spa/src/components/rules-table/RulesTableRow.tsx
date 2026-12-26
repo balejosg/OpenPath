@@ -17,6 +17,7 @@ import { cn } from '../../lib/utils';
 import { getRuleTypeBadge } from '../../lib/ruleDetection';
 import type { Rule, RuleType } from '../../lib/rules';
 import { categorizeRuleType } from '../../lib/rules';
+import type { EditOrigin } from '../../hooks/useRuleEditor';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { EditableText } from './EditableText';
 
@@ -27,10 +28,11 @@ interface RulesTableRowProps {
   isSelected: boolean;
   hasSelectionFeature: boolean;
   readOnly: boolean;
+  editOrigin?: EditOrigin;
   editValue: string;
   editComment: string;
   onToggleSelection?: (id: string) => void;
-  onStartEdit: (rule: Rule) => void;
+  onStartEdit: (rule: Rule, origin?: EditOrigin) => void;
   onSaveEdit: () => Promise<void>;
   onCancelEdit: () => void;
   onDelete: (rule: Rule) => void;
@@ -65,6 +67,7 @@ function getTypeBadgeClass(type: RuleType) {
 export const RulesTableRow: React.FC<RulesTableRowProps> = ({
   canEdit,
   editComment,
+  editOrigin,
   editValue,
   formatDate,
   hasOnSave,
@@ -88,6 +91,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
   return (
     <tr
       role="row"
+      data-rule-id={rule.id}
       className={cn(
         'hover:bg-slate-50 transition-colors group',
         hasSelectionFeature && 'max-md:relative max-md:pl-14',
@@ -123,14 +127,15 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
             onChange={(e) => onSetEditValue(e.target.value)}
             onKeyDown={onHandleEditKeyDown}
             className="w-full px-2 py-1 text-sm font-mono border border-amber-300 rounded focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none bg-white"
-            autoFocus
+            autoFocus={editOrigin !== 'comment'}
             data-testid="edit-value-input"
           />
         ) : (
           <EditableText
             className="text-sm text-slate-800 font-mono break-all"
-            onStartEdit={hasOnSave ? () => onStartEdit(rule) : undefined}
+            onStartEdit={hasOnSave ? () => onStartEdit(rule, 'value') : undefined}
             title={hasOnSave ? t('rules.row.clickToEdit') : undefined}
+            editOrigin="value"
           >
             {rule.value}
           </EditableText>
@@ -163,14 +168,19 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
             onKeyDown={onHandleEditKeyDown}
             placeholder={t('rules.row.commentPlaceholder')}
             className="w-full px-2 py-1 text-sm border border-amber-300 rounded focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none bg-white"
+            autoFocus={editOrigin === 'comment'}
             data-testid="edit-comment-input"
           />
         ) : (
           <EditableText
             className="block max-w-xs truncate text-sm text-slate-500 max-xl:whitespace-normal touch:whitespace-normal [overflow-wrap:anywhere]"
-            onStartEdit={hasOnSave ? () => onStartEdit(rule) : undefined}
-            title={rule.comment ?? (hasOnSave ? t('rules.row.clickToEdit') : undefined)}
+            onStartEdit={hasOnSave ? () => onStartEdit(rule, 'comment') : undefined}
+            title={[rule.comment, hasOnSave ? t('rules.row.clickToEdit') : null]
+              .filter(Boolean)
+              .join('\n')}
+            description={rule.comment && hasOnSave ? t('rules.row.clickToEdit') : undefined}
             ariaLabel={rule.comment ? undefined : t('rules.row.editComment')}
+            editOrigin="comment"
           >
             {rule.comment ?? '-'}
           </EditableText>
@@ -211,6 +221,7 @@ export const RulesTableRow: React.FC<RulesTableRowProps> = ({
               {canEdit && (
                 <button
                   onClick={() => onStartEdit(rule)}
+                  data-edit-origin="button"
                   className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
                   title={t('common.edit')}
                   data-testid="edit-button"

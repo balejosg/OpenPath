@@ -119,4 +119,34 @@ describe('BulkActionBar Component', () => {
     unmount();
     expect(document.documentElement.style.getPropertyValue('--bulk-bar-height')).toBe('');
   });
+
+  it('publishes the new height when the bar wraps', () => {
+    let resize: () => void = () => undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      }
+    );
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(60);
+    const { unmount } = render(<BulkActionBar selectedCount={2} onDelete={noop} onClear={noop} />);
+    const published = () => document.documentElement.style.getPropertyValue('--bulk-bar-height');
+    expect(published()).toBe('60px');
+    expect(observe).toHaveBeenCalledWith(expect.any(HTMLDivElement));
+
+    height.mockReturnValue(104);
+    resize();
+    expect(published()).toBe('104px');
+
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+    height.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });

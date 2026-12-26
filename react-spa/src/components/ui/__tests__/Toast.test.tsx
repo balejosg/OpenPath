@@ -194,7 +194,7 @@ describe('Toast Component', () => {
     expect(screen.getByText('Third')).toBeInTheDocument();
   });
 
-  it('sits above the bulk action bar when there is one', () => {
+  it('sits above the bulk action bar at every width, when there is one', () => {
     render(
       <ToastContainer
         toasts={[{ id: '1', message: 'Deleted', type: 'success' }]}
@@ -202,9 +202,8 @@ describe('Toast Component', () => {
       />
     );
 
-    expect(screen.getByText('Deleted').closest('.fixed')).toHaveClass(
-      'bottom-[calc(var(--bulk-bar-height,-1rem)+2rem)]',
-      'xl:bottom-4'
-    );
+    const toasts = screen.getByText('Deleted').closest('.fixed');
+    expect(toasts).toHaveClass('bottom-[calc(var(--bulk-bar-height,-1rem)+2rem)]');
+    expect(toasts?.className).not.toContain(':bottom-');
   });
 });
