@@ -101,7 +101,11 @@ const Header: React.FC<HeaderProps> = ({
     <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-8 flex items-center justify-between gap-4 shadow-sm">
       <div className="flex min-w-0 flex-1 items-center gap-4">
         <button
-          onClick={onMenuClick}
+          onClick={(event) => {
+            // Safari does not focus a tapped button; the drawer returns focus to it on closing.
+            event.currentTarget.focus();
+            onMenuClick();
+          }}
           aria-label={t('header.openMenu')}
           className="shrink-0 lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
         >

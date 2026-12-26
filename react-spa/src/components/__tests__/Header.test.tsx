@@ -73,6 +73,20 @@ describe('Header', () => {
     expect(mockOnMenuClick).toHaveBeenCalledTimes(1);
   });
 
+  // Safari does not focus a tapped button, and the drawer returns focus to what had it.
+  it('has the focus on the menu button when the menu opens', () => {
+    let focused: Element | null = null;
+    mockOnMenuClick.mockImplementation(() => {
+      focused = document.activeElement;
+    });
+    render(<Header onMenuClick={mockOnMenuClick} title="Overview" />);
+    const menuButton = screen.getByRole('button', { name: 'Open menu' });
+
+    fireEvent.click(menuButton);
+
+    expect(focused).toBe(menuButton);
+  });
+
   it('shows a loading spinner when userLoading is true', () => {
     mockUseCurrentUser.mockReturnValue({ user: null, loading: true });
 
