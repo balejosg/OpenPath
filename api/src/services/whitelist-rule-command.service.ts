@@ -4,6 +4,7 @@ import {
   type ApplyWhitelistApprovalResult,
 } from '@openpath/domain-db/whitelist-rules';
 import type { TemporaryApprovalBounds } from '@openpath/domain-db/temporary-approval';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import { withTransaction, type DbExecutor } from '../db/index.js';
 import * as groupsStorage from '../lib/groups-storage.js';
 import { deleteRuleReturningGroup } from '../lib/groups-storage-rules-mutation.js';
@@ -170,47 +171,47 @@ export async function createManualWhitelistRule(
 export async function deleteWhitelistRule(
   input: { groupId?: string | undefined; id: string },
   deps: DeleteRuleDeps = defaultWhitelistRuleCommandDependencies
-): Promise<{ deleted: boolean }> {
-  const deleted = await withWhitelistEvents(deps, async (tx, events) => {
-    let wasDeleted: boolean;
+): Promise<{ deleted: boolean; deletedRules: DeletedRule[] }> {
+  return withWhitelistEvents(deps, async (tx, events) => {
+    let deleted: boolean;
     let deletedGroupId: string | null = null;
+    let deletedRules: DeletedRule[] = [];
 
     if (deps.deleteRuleReturningGroup) {
       const result = await deps.deleteRuleReturningGroup(input.id, tx);
-      wasDeleted = result.deleted;
+      deleted = result.deleted;
       deletedGroupId = result.groupId;
+      deletedRules = result.deletedRules;
     } else {
-      wasDeleted = await deps.deleteRule(input.id, tx);
+      deleted = await deps.deleteRule(input.id, tx);
     }
 
     const groupIdToPublish = deletedGroupId ?? input.groupId;
-    if (wasDeleted && groupIdToPublish) {
+    if (deleted && groupIdToPublish) {
       events.publishWhitelistChanged(groupIdToPublish);
     }
-    return wasDeleted;
+    return { deleted, deletedRules };
   });
-
-  return { deleted };
 }
 
 export async function bulkDeleteWhitelistRules(
   input: BulkDeleteWhitelistRulesInput,
   deps: BulkDeleteRuleDeps = defaultWhitelistRuleCommandDependencies
-): Promise<{ deleted: number }> {
-  const deleted = await withWhitelistEvents(deps, async (tx, events) => {
-    const deletedCount = await deps.bulkDeleteRules(input.ids, tx);
+): Promise<{ deletedRules: DeletedRule[] }> {
+  const deletedRules = await withWhitelistEvents(deps, async (tx, events) => {
+    const deleted = await deps.bulkDeleteRules(input.ids, tx);
 
-    if (deletedCount > 0) {
+    if (deleted.length > 0) {
       const affectedGroups = new Set(input.rules.map((rule) => rule.groupId));
       for (const groupId of affectedGroups) {
         events.publishWhitelistChanged(groupId);
       }
     }
 
-    return deletedCount;
+    return deleted;
   });
 
-  return { deleted };
+  return { deletedRules };
 }
 
 export async function approveWhitelistRequest(

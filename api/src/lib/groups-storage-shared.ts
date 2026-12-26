@@ -1,4 +1,5 @@
 import type { GroupVisibility } from '@openpath/shared';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import type { WhitelistGroup, WhitelistRule } from '../db/schema.js';
 import type { DbExecutor } from '../db/index.js';
 
@@ -182,7 +183,7 @@ export interface IGroupsStorage {
     values: string[],
     executor?: DbExecutor
   ): Promise<number>;
-  bulkDeleteRules(ids: string[], executor?: DbExecutor): Promise<number>;
+  bulkDeleteRules(ids: string[], executor?: DbExecutor): Promise<DeletedRule[]>;
   setRuleEnabled(id: string, enabled: boolean, executor?: DbExecutor): Promise<Rule | null>;
   bulkSetRulesEnabled(ids: string[], enabled: boolean, executor?: DbExecutor): Promise<number>;
   getStats(): Promise<GroupStats>;

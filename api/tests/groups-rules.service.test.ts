@@ -9,6 +9,7 @@ import {
   getRulesByIds,
   updateRule,
 } from '../src/services/groups-rules.service.js';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import type { GroupWithCounts, Rule } from '../src/lib/groups-storage.js';
 import type { UpdateRuleInput as StorageUpdateRuleInput } from '../src/lib/groups-storage-shared.js';
 
@@ -49,6 +50,21 @@ function createRuleRecord(overrides: Partial<Rule> = {}): Rule {
   };
 }
 
+function deletedRule(overrides: Partial<DeletedRule> = {}): DeletedRule {
+  return {
+    groupId: 'group-a',
+    type: 'whitelist',
+    value: 'example.com',
+    enabled: true,
+    comment: null,
+    expiresAt: null,
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
+    ...overrides,
+  };
+}
+
 await describe('groups rules service', async () => {
   await test('returns empty rules immediately for empty ids', async () => {
     assert.deepEqual(await getRulesByIds([]), []);
@@ -71,7 +87,7 @@ await describe('groups rules service', async () => {
         value: ' Example.COM ',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: (groupId, type, value, comment) => {
           createdRules.push({ comment, groupId, type, value });
           return Promise.resolve({ success: true, id: 'rule-1' });
@@ -109,7 +125,7 @@ await describe('groups rules service', async () => {
         value: 'http://LOCALHOST/',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: (_groupId, type, value) => {
           createdRules.push({ type, value });
           return Promise.resolve({ success: true, id: 'rule-localhost' });
@@ -138,7 +154,7 @@ await describe('groups rules service', async () => {
           value: inputValue,
         },
         {
-          bulkDeleteRules: () => Promise.resolve(0),
+          bulkDeleteRules: () => Promise.resolve([]),
           createRule: (_groupId, type, value) => {
             createdRules.push({ type, value });
             return Promise.resolve({ success: true, id: 'rule-file' });
@@ -171,7 +187,7 @@ await describe('groups rules service', async () => {
           value: input.value,
         },
         {
-          bulkDeleteRules: () => Promise.resolve(0),
+          bulkDeleteRules: () => Promise.resolve([]),
           createRule: () => Promise.resolve({ success: true, id: 'unexpected' }),
           deleteRule: () => Promise.resolve(false),
           getGroupById: () => Promise.resolve(createGroup()),
@@ -193,7 +209,7 @@ await describe('groups rules service', async () => {
         value: 'http://',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: () => Promise.resolve({ success: false }),
         deleteRule: () => Promise.resolve(false),
         getGroupById: () => Promise.resolve(null),
@@ -218,7 +234,7 @@ await describe('groups rules service', async () => {
         value: 'duplicate.example.com',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: () => Promise.resolve({ success: false, error: 'Rule already exists' }),
         deleteRule: () => Promise.resolve(false),
         getGroupById: () => Promise.resolve(createGroup()),
@@ -243,7 +259,7 @@ await describe('groups rules service', async () => {
         value: 'ads.example.com',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: () => Promise.resolve({ success: true }),
         deleteRule: () => Promise.resolve(false),
         getGroupById: () => Promise.resolve(createGroup()),
@@ -262,17 +278,21 @@ await describe('groups rules service', async () => {
 
   await test('returns empty delete outcome without opening a transaction for empty bulk input', async () => {
     const result = await bulkDeleteRules([], undefined, {
-      bulkDeleteRules: () => Promise.resolve(1),
+      bulkDeleteRules: () => Promise.reject(new Error('nothing to delete')),
       getRulesByIds: () => Promise.resolve([]),
       publishWhitelistChanged: () => undefined,
       withTransaction: () => Promise.reject(new Error('transaction should not be opened')),
     });
 
-    assert.deepEqual(result, { ok: true, data: { deleted: 0, rules: [] } });
+    assert.deepEqual(result, { ok: true, data: { deleted: 0, rules: [], undo: [] } });
   });
 
   await test('publishes affected groups on bulk delete', async () => {
     const publishedGroups: string[] = [];
+    const deletedRules = [
+      deletedRule({ groupId: 'group-a', value: 'a.example.com' }),
+      deletedRule({ groupId: 'group-b', value: 'b.example.com' }),
+    ];
 
     const result = await bulkDeleteRules(
       ['rule-1', 'rule-2'],
@@ -303,7 +323,7 @@ await describe('groups rules service', async () => {
         ],
       },
       {
-        bulkDeleteRules: () => Promise.resolve(2),
+        bulkDeleteRules: () => Promise.resolve(deletedRules),
         getRulesByIds: () => Promise.resolve([]),
         publishWhitelistChanged: (groupId: string) => {
           publishedGroups.push(groupId);
@@ -316,6 +336,7 @@ await describe('groups rules service', async () => {
       ok: true,
       data: {
         deleted: 2,
+        undo: deletedRules,
         rules: [
           {
             id: 'rule-1',
@@ -370,7 +391,7 @@ await describe('groups rules service', async () => {
 
     assert.deepEqual(result, {
       ok: true,
-      data: { deleted: true },
+      data: { deleted: true, undo: [] },
     });
     assert.deepEqual(publishedGroups, ['group-a']);
   });
@@ -561,7 +582,7 @@ await describe('groups rules service', async () => {
         value: 'HTTPS://Example.com/Docs/',
       },
       {
-        bulkDeleteRules: () => Promise.resolve(0),
+        bulkDeleteRules: () => Promise.resolve([]),
         createRule: (_groupId, type, value) => {
           createdRules.push({ type, value });
           return Promise.resolve({ success: true, id: 'rule-allowed' });
@@ -634,7 +655,12 @@ await describe('groups rules service', async () => {
 
     const result = await deleteRule('rule-1', 'otro-grupo', {
       deleteRule: () => Promise.reject(new Error('legacy deleteRule should not be used')),
-      deleteRuleReturningGroup: () => Promise.resolve({ deleted: true, groupId: 'group-real' }),
+      deleteRuleReturningGroup: () =>
+        Promise.resolve({
+          deleted: true,
+          groupId: 'group-real',
+          deletedRules: [deletedRule({ groupId: 'group-real' })],
+        }),
       getRuleById: () => Promise.resolve(null),
       publishWhitelistChanged: (groupId: string) => {
         publishedGroups.push(groupId);
@@ -642,7 +668,10 @@ await describe('groups rules service', async () => {
       withTransaction: runWithFakeTx,
     });
 
-    assert.deepEqual(result, { ok: true, data: { deleted: true } });
+    assert.deepEqual(result, {
+      ok: true,
+      data: { deleted: true, undo: [deletedRule({ groupId: 'group-real' })] },
+    });
     assert.deepEqual(publishedGroups, ['group-real']);
   });
 
@@ -651,7 +680,12 @@ await describe('groups rules service', async () => {
 
     const result = await deleteRule('rule-1', undefined, {
       deleteRule: () => Promise.reject(new Error('legacy deleteRule should not be used')),
-      deleteRuleReturningGroup: () => Promise.resolve({ deleted: true, groupId: 'group-real' }),
+      deleteRuleReturningGroup: () =>
+        Promise.resolve({
+          deleted: true,
+          groupId: 'group-real',
+          deletedRules: [deletedRule({ groupId: 'group-real' })],
+        }),
       getRuleById: () => Promise.reject(new Error('getRuleById should not be called')),
       publishWhitelistChanged: (groupId: string) => {
         publishedGroups.push(groupId);
@@ -659,7 +693,10 @@ await describe('groups rules service', async () => {
       withTransaction: runWithFakeTx,
     });
 
-    assert.deepEqual(result, { ok: true, data: { deleted: true } });
+    assert.deepEqual(result, {
+      ok: true,
+      data: { deleted: true, undo: [deletedRule({ groupId: 'group-real' })] },
+    });
     assert.deepEqual(publishedGroups, ['group-real']);
   });
 });

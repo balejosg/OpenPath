@@ -23,6 +23,9 @@ vi.mock('../trpc', () => ({
       createRule: {
         mutate: vi.fn(),
       },
+      restoreRules: {
+        mutate: vi.fn(),
+      },
       bulkCreateRules: {
         mutate: vi.fn(),
       },
@@ -43,6 +46,7 @@ import { trpc } from '../trpc';
 
 const mockListRules = trpc.groups.listRules.query as unknown as ReturnType<typeof vi.fn>;
 const mockCreateRule = trpc.groups.createRule.mutate as unknown as ReturnType<typeof vi.fn>;
+const mockRestoreRules = trpc.groups.restoreRules.mutate as unknown as ReturnType<typeof vi.fn>;
 const mockBulkCreateRules = trpc.groups.bulkCreateRules.mutate as unknown as ReturnType<
   typeof vi.fn
 >;
@@ -51,6 +55,18 @@ const mockBulkDeleteRules = trpc.groups.bulkDeleteRules.mutate as unknown as Ret
 >;
 const mockDeleteRule = trpc.groups.deleteRule.mutate as unknown as ReturnType<typeof vi.fn>;
 const mockUpdateRule = trpc.groups.updateRule.mutate as unknown as ReturnType<typeof vi.fn>;
+
+const temporaryRule = {
+  groupId: 'g1',
+  type: 'whitelist',
+  value: 'example.com',
+  enabled: false,
+  comment: null,
+  expiresAt: '2026-12-26T12:00:00.000Z',
+  boundClassroomId: 'classroom-1',
+  boundGroupSource: 'schedule',
+  restoreDisabled: true,
+};
 
 describe('rules-actions', () => {
   type OnToastFn = (message: string, type: 'success' | 'error', undoAction?: () => void) => void;
@@ -195,8 +211,9 @@ describe('rules-actions', () => {
   });
 
   it('deleteRuleWithUndoAction: deletes and exposes undo action', async () => {
-    mockDeleteRule.mockResolvedValue({ deleted: true });
-    mockCreateRule.mockResolvedValue({ id: 'restored' });
+    const undoData = [temporaryRule];
+    mockDeleteRule.mockResolvedValue({ deleted: true, undo: undoData });
+    mockRestoreRules.mockResolvedValue({ restored: 1 });
 
     await deleteRuleWithUndoAction(
       {
@@ -219,42 +236,45 @@ describe('rules-actions', () => {
     (undo as () => void)();
 
     await waitFor(() => {
-      expect(mockCreateRule).toHaveBeenCalledWith({
-        groupId: 'g1',
-        type: 'whitelist',
-        value: 'example.com',
-        comment: undefined,
-      });
+      expect(mockRestoreRules).toHaveBeenCalledWith({ rules: undoData });
     });
 
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('"example.com" restored', 'success');
     });
+    expect(mockCreateRule).not.toHaveBeenCalled();
+  });
+
+  it('deleteRuleWithUndoAction: says so when nothing was put back', async () => {
+    mockDeleteRule.mockResolvedValue({ deleted: true, undo: [temporaryRule] });
+    mockRestoreRules.mockResolvedValue({ restored: 0 });
+
+    await deleteRuleWithUndoAction(
+      { id: 'r1', groupId: 'g1', type: 'whitelist', value: 'example.com', comment: null },
+      { onToast, fetchRules, fetchCounts, t, locale: 'en' as const }
+    );
+    onToast.mock.calls[0]?.[2]?.();
+
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Unable to restore rule', 'error');
+    });
+  });
+
+  it('deleteRuleWithUndoAction: offers no undo when the rule was already gone', async () => {
+    mockDeleteRule.mockResolvedValue({ deleted: false, undo: [] });
+
+    await deleteRuleWithUndoAction(
+      { id: 'r1', groupId: 'g1', type: 'whitelist', value: 'example.com', comment: null },
+      { onToast, fetchRules, fetchCounts, t, locale: 'en' as const }
+    );
+
+    expect(onToast).toHaveBeenCalledWith('"example.com" deleted', 'success', undefined);
   });
 
   it('bulkDeleteRulesWithUndoAction: clears selection, toasts, and supports undo', async () => {
-    mockBulkDeleteRules.mockResolvedValue({
-      deleted: 2,
-      rules: [
-        {
-          id: 'r1',
-          groupId: 'g1',
-          type: 'whitelist',
-          value: 'a.com',
-          comment: null,
-          createdAt: '2024-01-01',
-        },
-        {
-          id: 'r2',
-          groupId: 'g1',
-          type: 'whitelist',
-          value: 'b.com',
-          comment: null,
-          createdAt: '2024-01-01',
-        },
-      ],
-    });
-    mockCreateRule.mockResolvedValue({ id: 'restored' });
+    const undoData = [temporaryRule, { ...temporaryRule, value: 'b.com' }];
+    mockBulkDeleteRules.mockResolvedValue({ deleted: 2, rules: [], undo: undoData });
+    mockRestoreRules.mockResolvedValue({ restored: 2 });
 
     const clearSelection = vi.fn();
 
@@ -278,7 +298,7 @@ describe('rules-actions', () => {
     (undo as () => void)();
 
     await waitFor(() => {
-      expect(mockCreateRule).toHaveBeenCalledTimes(2);
+      expect(mockRestoreRules).toHaveBeenCalledExactlyOnceWith({ rules: undoData });
     });
 
     await waitFor(() => {

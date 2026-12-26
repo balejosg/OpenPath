@@ -343,7 +343,11 @@ void describe('classroom exclusive access', { concurrency: 1 }, () => {
       await allowRequest(fromExclusive, other, options),
       await setRequestDuration(fromExclusive, other, 'permanent'),
       await revokeRequest(fromExclusive, other, 'remove_rules'),
-      await restoreRequest(fromExclusive, other, { removedRules: [], blockedHost: null }),
+      await restoreRequest(fromExclusive, other, {
+        removedRules: [],
+        blockedHost: null,
+        blockWasDisabled: false,
+      }),
       // One request out of reach refuses the whole call.
       await clearRequestHistory([fromShared, fromExclusive], other),
     ]) {

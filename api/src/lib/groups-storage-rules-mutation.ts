@@ -11,6 +11,7 @@ import {
   touchWhitelistGroupsUpdatedAt,
   updateWhitelistRule,
 } from '@openpath/domain-db/whitelist-rules';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import { db } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
 import { logger } from './logger.js';
@@ -89,7 +90,7 @@ export async function createRule(
 export async function deleteRuleReturningGroup(
   id: string,
   executor: DbExecutor = db
-): Promise<{ deleted: boolean; groupId: string | null }> {
+): Promise<{ deleted: boolean; groupId: string | null; deletedRules: DeletedRule[] }> {
   const result = await deleteWhitelistRulePrimitive(executor, { id });
 
   if (result.deleted && result.groupId) {
@@ -151,17 +152,20 @@ export async function enableRuleByValue(
   return enabled;
 }
 
-export async function bulkDeleteRules(ids: string[], executor: DbExecutor = db): Promise<number> {
-  if (ids.length === 0) return 0;
+export async function bulkDeleteRules(
+  ids: string[],
+  executor: DbExecutor = db
+): Promise<DeletedRule[]> {
+  if (ids.length === 0) return [];
 
-  const { deletedCount, affectedGroupIds } = await deleteWhitelistRulesByIds(executor, ids);
+  const { deletedRules, affectedGroupIds } = await deleteWhitelistRulesByIds(executor, ids);
 
-  if (deletedCount > 0) {
+  if (deletedRules.length > 0) {
     await touchWhitelistGroupsUpdatedAt(executor, affectedGroupIds);
   }
 
-  logger.debug('Bulk deleted rules', { count: deletedCount, requested: ids.length });
-  return deletedCount;
+  logger.debug('Bulk deleted rules', { count: deletedRules.length, requested: ids.length });
+  return deletedRules;
 }
 
 export async function setRuleEnabled(

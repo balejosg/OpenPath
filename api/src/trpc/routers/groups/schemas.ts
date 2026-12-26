@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { validateRuleValue } from '@openpath/shared/rules-validation';
+import { MAX_BULK_DELETE_RULES } from '@openpath/shared/schemas';
 
 export const RuleTypeSchema = z.enum([
   'whitelist',
@@ -101,7 +102,7 @@ export const BulkCreateRulesSchema = z
   });
 
 export const BulkDeleteRulesSchema = z.object({
-  ids: z.array(z.string().min(1)).min(1).max(100),
+  ids: z.array(z.string().min(1)).min(1).max(MAX_BULK_DELETE_RULES),
 });
 
 export const SetRuleEnabledSchema = z.object({

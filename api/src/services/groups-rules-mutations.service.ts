@@ -3,7 +3,10 @@ import { cleanRuleValueForType, validateRuleValue } from '@openpath/shared/rules
 import {
   WhitelistRuleError,
   normalizeWhitelistRuleValue,
+  restoreDeletedRules,
+  touchWhitelistGroupsUpdatedAt,
 } from '@openpath/domain-db/whitelist-rules';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import type { Rule } from '../lib/groups-storage.js';
 
 import DomainEventsService from './domain-events.service.js';
@@ -16,12 +19,15 @@ import type {
 import {
   defaultRulesDependencies,
   ensureGroupExists,
+  hasUnknownClassroom,
   type GroupsRulesDependencies,
 } from './groups-rules-shared.js';
 import {
   bulkDeleteWhitelistRules,
   createManualWhitelistRule,
+  defaultWhitelistRuleCommandDependencies,
   deleteWhitelistRule,
+  withWhitelistEvents,
 } from './whitelist-rule-command.service.js';
 
 export async function createRule(
@@ -89,14 +95,14 @@ export async function deleteRule(
     | 'publishWhitelistChanged'
     | 'withTransaction'
   > = defaultRulesDependencies
-): Promise<GroupsResult<{ deleted: boolean }>> {
+): Promise<GroupsResult<{ deleted: boolean; undo: DeletedRule[] }>> {
   let ruleGroupId = groupId;
   if (!ruleGroupId && !deps.deleteRuleReturningGroup) {
     const rule = await deps.getRuleById(id);
     ruleGroupId = rule?.groupId;
   }
 
-  const { deleted } = await deleteWhitelistRule(
+  const { deleted, deletedRules } = await deleteWhitelistRule(
     { groupId: ruleGroupId, id },
     {
       deleteRule: deps.deleteRule,
@@ -109,7 +115,7 @@ export async function deleteRule(
     }
   );
 
-  return { ok: true, data: { deleted } };
+  return { ok: true, data: { deleted, undo: deletedRules } };
 }
 
 export async function bulkDeleteRules(
@@ -119,13 +125,13 @@ export async function bulkDeleteRules(
     GroupsRulesDependencies,
     'bulkDeleteRules' | 'getRulesByIds' | 'publishWhitelistChanged' | 'withTransaction'
   > = defaultRulesDependencies
-): Promise<GroupsResult<{ deleted: number; rules: Rule[] }>> {
+): Promise<GroupsResult<{ deleted: number; rules: Rule[]; undo: DeletedRule[] }>> {
   if (ids.length === 0) {
-    return { ok: true, data: { deleted: 0, rules: [] } };
+    return { ok: true, data: { deleted: 0, rules: [], undo: [] } };
   }
 
   const rules = options?.rules ?? (await deps.getRulesByIds(ids));
-  const { deleted } = await bulkDeleteWhitelistRules(
+  const { deletedRules } = await bulkDeleteWhitelistRules(
     { ids, rules },
     {
       bulkDeleteRules: deps.bulkDeleteRules,
@@ -135,7 +141,44 @@ export async function bulkDeleteRules(
     }
   );
 
-  return { ok: true, data: { deleted, rules } };
+  return { ok: true, data: { deleted: deletedRules.length, rules, undo: deletedRules } };
+}
+
+/** Undo `deleteRule` or `bulkDeleteRules` with the data they returned. */
+export async function restoreRules(
+  rules: readonly DeletedRule[]
+): Promise<GroupsResult<{ restored: number }>> {
+  for (const groupId of new Set(rules.map((rule) => rule.groupId))) {
+    const group = await ensureGroupExists(groupId);
+    if (!group.ok) {
+      return group;
+    }
+  }
+  if (await hasUnknownClassroom(rules)) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: 'Classroom does not exist' } };
+  }
+
+  try {
+    const restored = await withWhitelistEvents(
+      defaultWhitelistRuleCommandDependencies,
+      async (tx, events) => {
+        const result = await restoreDeletedRules(tx, rules, new Date());
+        if (result.groupIds.length > 0) {
+          await touchWhitelistGroupsUpdatedAt(tx, result.groupIds);
+          for (const groupId of result.groupIds) {
+            events.publishWhitelistChanged(groupId);
+          }
+        }
+        return result.restored;
+      }
+    );
+    return { ok: true, data: { restored } };
+  } catch (error) {
+    if (error instanceof WhitelistRuleError) {
+      return { ok: false, error: { code: error.code, message: error.message } };
+    }
+    throw error;
+  }
 }
 
 export async function updateRule(

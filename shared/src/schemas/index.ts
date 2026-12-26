@@ -30,21 +30,32 @@ export const RequestAccess = z.object({
   untilClassEnds: z.boolean(),
 });
 export const RevokeAccessMode = z.enum(['remove_rules', 'block_host']);
+/** A rule that was taken out of a group, with the note and duration it had. */
+export const RemovedRule = z.object({
+  value: z.string().min(1).max(500),
+  comment: z.string().nullable(),
+  expiresAt: z.iso.datetime().nullable(),
+  boundClassroomId: z.string().max(50).nullable(),
+  boundGroupSource: z.enum(['manual', 'schedule', 'default']).nullable(),
+  restoreDisabled: z.boolean(),
+});
 /** Everything needed to put back exactly what revoking an access changed. */
 export const RequestAccessUndo = z.object({
-  removedRules: z
-    .array(
-      z.object({
-        value: z.string().min(1).max(500),
-        comment: z.string().nullable(),
-        expiresAt: z.iso.datetime().nullable(),
-        boundClassroomId: z.string().max(50).nullable(),
-        boundGroupSource: z.enum(['manual', 'schedule', 'default']).nullable(),
-        restoreDisabled: z.boolean(),
-      })
-    )
-    .max(50),
+  removedRules: z.array(RemovedRule).max(50),
   blockedHost: z.string().max(500).nullable(),
+  /** The blocking rule was already in the group, disabled, before it was used for `blockedHost`. */
+  blockWasDisabled: z.boolean(),
+});
+/** Everything needed to put a deleted rule back in its group as it was. */
+export const DeletedRule = RemovedRule.extend({
+  groupId: z.string().min(1).max(50),
+  type: z.enum(['whitelist', 'blocked_subdomain', 'blocked_path', 'allowed_path']),
+  enabled: z.boolean(),
+});
+/** Rules that one call can delete, and so the most that one undo can bring back. */
+export const MAX_BULK_DELETE_RULES = 100;
+export const RestoreRulesDTO = z.object({
+  rules: z.array(DeletedRule).min(1).max(MAX_BULK_DELETE_RULES),
 });
 /** Requests whose history can be cleared in one call; clients send longer lists in parts. */
 export const MAX_CLEAR_HISTORY_IDS = 500;
@@ -369,7 +380,9 @@ export type ApprovalDuration = z.infer<typeof ApprovalDuration>;
 export type RequestBlockCause = z.infer<typeof RequestBlockCause>;
 export type RequestAccess = z.infer<typeof RequestAccess>;
 export type RevokeAccessMode = z.infer<typeof RevokeAccessMode>;
+export type RemovedRule = z.infer<typeof RemovedRule>;
 export type RequestAccessUndo = z.infer<typeof RequestAccessUndo>;
+export type DeletedRule = z.infer<typeof DeletedRule>;
 export type MachineStatus = z.infer<typeof MachineStatus>;
 export type HealthStatus = z.infer<typeof HealthStatus>;
 

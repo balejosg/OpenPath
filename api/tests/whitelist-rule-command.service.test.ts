@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import type { DeletedRule } from '@openpath/shared/schemas';
 import type { DbExecutor } from '../src/db/index.js';
 import type { CreateRuleResult, Rule, RuleType } from '../src/lib/groups-storage.js';
 import type {
@@ -57,6 +58,21 @@ function createAutoRule(overrides: Partial<Rule> = {}): Rule {
   };
 }
 
+function deletedRule(overrides: Partial<DeletedRule> = {}): DeletedRule {
+  return {
+    groupId: 'group-a',
+    type: 'whitelist',
+    value: 'example.com',
+    enabled: true,
+    comment: null,
+    expiresAt: null,
+    boundClassroomId: null,
+    boundGroupSource: null,
+    restoreDisabled: false,
+    ...overrides,
+  };
+}
+
 function createDeps(
   overrides: Partial<WhitelistRuleCommandDependencies> = {},
   createRuleResult: CreateRuleResult = { success: true, id: 'rule-1' },
@@ -93,7 +109,7 @@ function createDeps(
     },
     bulkDeleteRules: () => {
       calls.push('delete:bulk');
-      return Promise.resolve(0);
+      return Promise.resolve([]);
     },
     createTransactionalWriter: DomainEventsService.createTransactionalWriter,
     createRule: (groupId, type, value, comment, executor) => {
@@ -391,21 +407,22 @@ await describe('whitelist rule command service', async () => {
     const { calls, deps } = createDeps({
       deleteRuleReturningGroup: (id, executor) => {
         calls.push(`delete-returning:${id}:${executor === tx ? 'tx' : 'root'}`);
-        return Promise.resolve({ deleted: false, groupId: null });
+        return Promise.resolve({ deleted: false, groupId: null, deletedRules: [] });
       },
     });
 
     const result = await deleteWhitelistRule({ groupId: 'group-a', id: 'missing' }, deps);
 
-    assert.deepEqual(result, { deleted: false });
+    assert.deepEqual(result, { deletedRules: [], deleted: false });
     assert.deepEqual(calls, ['begin', 'delete-returning:missing:tx', 'commit']);
   });
 
   await test('bulk deletion publishes each affected group after commit', async () => {
+    const deletedRules = [deletedRule({ groupId: 'group-a' }), deletedRule({ groupId: 'group-b' })];
     const { calls, deps } = createDeps({
       bulkDeleteRules: (_ids, executor) => {
         calls.push(`delete:bulk:${executor === tx ? 'tx' : 'root'}`);
-        return Promise.resolve(2);
+        return Promise.resolve(deletedRules);
       },
     });
 
@@ -420,7 +437,7 @@ await describe('whitelist rule command service', async () => {
       deps
     );
 
-    assert.deepEqual(result, { deleted: 2 });
+    assert.deepEqual(result, { deletedRules });
     assert.deepEqual(calls, [
       'begin',
       'delete:bulk:tx',

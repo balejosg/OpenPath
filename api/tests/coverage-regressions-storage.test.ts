@@ -144,7 +144,10 @@ void describe('coverage regressions - storage helpers', () => {
     assert.ok((await groupsStorage.getStats()).groupCount >= 1);
     assert.ok((await groupsStorage.getSystemStatus()).totalGroups >= 1);
     assert.strictEqual((await groupsStorage.toggleSystemStatus(false)).enabled, false);
-    assert.strictEqual(await groupsStorage.bulkDeleteRules(rules.map((rule) => rule.id)), 2);
+    assert.strictEqual(
+      (await groupsStorage.bulkDeleteRules(rules.map((rule) => rule.id))).length,
+      2
+    );
     assert.strictEqual(await groupsStorage.deleteGroup(groupId), true);
 
     const request = await storage.createRequest({

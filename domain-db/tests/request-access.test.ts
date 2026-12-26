@@ -213,6 +213,7 @@ void describe('revokeRequestAccess', () => {
         },
       ],
       blockedHost: null,
+      blockWasDisabled: false,
     });
     assert.equal(fake.trace[0]?.lockStrength, 'update');
     assert.equal(fake.trace[1]?.kind, 'delete');
@@ -246,7 +247,11 @@ void describe('revokeRequestAccess', () => {
 
     const undo = await revokeRequestAccess(executor, { ...reviewed, mode: 'block_host' });
 
-    assert.deepEqual(undo, { removedRules: [], blockedHost: 'a.example.test' });
+    assert.deepEqual(undo, {
+      removedRules: [],
+      blockedHost: 'a.example.test',
+      blockWasDisabled: false,
+    });
     assert.ok(fake.trace.every((entry) => entry.kind !== 'delete'));
     assert.equal(setOf(fake.trace[2]).resolutionNote, 'Blocked only a.example.test');
   });
@@ -260,9 +265,10 @@ void describe('revokeRequestAccess', () => {
       [{ id: 'req-1' }],
     ]);
 
-    await revokeRequestAccess(executor, { ...reviewed, mode: 'block_host' });
+    const undo = await revokeRequestAccess(executor, { ...reviewed, mode: 'block_host' });
 
     assert.deepEqual(setOf(fake.trace[3]), { enabled: 1 });
+    assert.equal(undo.blockWasDisabled, true);
   });
 
   void test('refuses to block local access', async () => {
@@ -305,8 +311,12 @@ void describe('restoreRequestAccess', () => {
 
   void test('rejects undo data that does not match the request', async () => {
     for (const undo of [
-      { removedRules: [], blockedHost: 'other.test' },
-      { removedRules: [{ ...removed, value: 'other.test' }], blockedHost: null },
+      { removedRules: [], blockedHost: 'other.test', blockWasDisabled: false },
+      {
+        removedRules: [{ ...removed, value: 'other.test' }],
+        blockedHost: null,
+        blockWasDisabled: false,
+      },
     ]) {
       const { executor, fake } = fakeExecutor([]);
       await assert.rejects(
@@ -322,12 +332,26 @@ void describe('restoreRequestAccess', () => {
 
     const result = await restoreRequestAccess(executor, {
       ...reviewed,
-      undo: { removedRules: [], blockedHost: 'a.example.test' },
+      undo: { removedRules: [], blockedHost: 'a.example.test', blockWasDisabled: false },
     });
 
     assert.deepEqual(result, { restored: true });
+    assert.equal(fake.trace[0]?.kind, 'delete');
     assert.equal(setOf(fake.trace[1]).status, 'approved');
     assert.equal(setOf(fake.trace[1]).resolutionNote, 'Access restored');
+  });
+
+  void test('disables again a blocking rule that was there disabled', async () => {
+    const { executor, fake } = fakeExecutor([[{ id: 'rule-2' }], [{ id: 'req-1' }]]);
+
+    const result = await restoreRequestAccess(executor, {
+      ...reviewed,
+      undo: { removedRules: [], blockedHost: 'a.example.test', blockWasDisabled: true },
+    });
+
+    assert.deepEqual(result, { restored: true });
+    assert.deepEqual(setOf(fake.trace[0]), { enabled: 0 });
+    assert.ok(fake.trace.every((entry) => entry.kind !== 'delete'));
   });
 
   void test('drops binding and restore flag from a permanent rule', async () => {
@@ -335,7 +359,7 @@ void describe('restoreRequestAccess', () => {
 
     await restoreRequestAccess(executor, {
       ...reviewed,
-      undo: { removedRules: [removed], blockedHost: null },
+      undo: { removedRules: [removed], blockedHost: null, blockWasDisabled: false },
     });
 
     const [values] = fake.trace[0]?.values as Record<string, unknown>[];
@@ -354,6 +378,7 @@ void describe('restoreRequestAccess', () => {
       undo: {
         removedRules: [{ ...removed, expiresAt: earlier.toISOString() }],
         blockedHost: null,
+        blockWasDisabled: false,
       },
     });
 
@@ -366,7 +391,7 @@ void describe('restoreRequestAccess', () => {
 
     const result = await restoreRequestAccess(executor, {
       ...reviewed,
-      undo: { removedRules: [removed], blockedHost: null },
+      undo: { removedRules: [removed], blockedHost: null, blockWasDisabled: false },
     });
 
     assert.deepEqual(result, { restored: false });

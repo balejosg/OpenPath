@@ -5,7 +5,9 @@ import {
   ClearRequestHistoryDTO,
   MAX_CLEAR_HISTORY_IDS,
   RequestAccess,
+  MAX_BULK_DELETE_RULES,
   RequestAccessUndo,
+  RestoreRulesDTO,
   RevokeAccessMode,
   DomainRequest,
   DomainSchema,
@@ -175,20 +177,45 @@ describe('Reviewed request access', () => {
 
   it('validates undo data', () => {
     assert.doesNotThrow(() =>
-      RequestAccessUndo.parse({ removedRules: [removedRule], blockedHost: null })
+      RequestAccessUndo.parse({
+        removedRules: [removedRule],
+        blockedHost: null,
+        blockWasDisabled: false,
+      })
     );
     assert.throws(() =>
       RequestAccessUndo.parse({
         removedRules: [{ ...removedRule, expiresAt: 'tomorrow' }],
         blockedHost: null,
+        blockWasDisabled: false,
       })
     );
     assert.throws(() =>
       RequestAccessUndo.parse({
         removedRules: Array.from({ length: 51 }, () => removedRule),
         blockedHost: null,
+        blockWasDisabled: false,
       })
     );
+  });
+
+  it('limits how many deleted rules one call restores', () => {
+    const rule = {
+      groupId: 'group-1',
+      type: 'blocked_path',
+      value: 'example.com/games',
+      enabled: false,
+      comment: null,
+      expiresAt: null,
+      boundClassroomId: null,
+      boundGroupSource: null,
+      restoreDisabled: false,
+    };
+    const rules = Array.from({ length: MAX_BULK_DELETE_RULES }, () => rule);
+    assert.doesNotThrow(() => RestoreRulesDTO.parse({ rules }));
+    assert.throws(() => RestoreRulesDTO.parse({ rules: [...rules, rule] }));
+    assert.throws(() => RestoreRulesDTO.parse({ rules: [] }));
+    assert.throws(() => RestoreRulesDTO.parse({ rules: [{ ...rule, type: 'other' }] }));
   });
 
   it('limits how many requests one call clears', () => {

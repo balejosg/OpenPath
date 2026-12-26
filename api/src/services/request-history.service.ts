@@ -19,9 +19,9 @@ import type { RequestAccessUndo, RevokeAccessMode } from '@openpath/shared/schem
 
 import { db, withTransaction, type DbExecutor } from '../db/index.js';
 import * as auth from '../lib/auth.js';
-import { getClassroomById } from '../lib/classroom-storage.js';
 import type { JWTPayload } from '../lib/auth.js';
 
+import { hasUnknownClassroom } from './groups-rules-shared.js';
 import {
   applyRequestApproval,
   resolveApprovalDuration,
@@ -173,20 +173,6 @@ export async function revokeRequest(
   });
 }
 
-async function hasUnknownClassroom(undo: RequestAccessUndo): Promise<boolean> {
-  const classroomIds = new Set(
-    undo.removedRules.flatMap((rule) =>
-      rule.boundClassroomId === null ? [] : [rule.boundClassroomId]
-    )
-  );
-  for (const classroomId of classroomIds) {
-    if (!(await getClassroomById(classroomId))) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export async function restoreRequest(
   id: string,
   user: JWTPayload,
@@ -197,7 +183,7 @@ export async function restoreRequest(
     return found;
   }
 
-  if (await hasUnknownClassroom(undo)) {
+  if (await hasUnknownClassroom(undo.removedRules)) {
     return { ok: false, error: { code: 'BAD_REQUEST', message: 'Classroom does not exist' } };
   }
 

@@ -214,11 +214,16 @@ void test('bulkCreateRules cleans, deduplicates, and performs a single insert', 
 
 void test('deleteRuleReturningGroup returns the real row groupId', async () => {
   const { deleteRuleReturningGroup } = await import('../src/lib/groups-storage-rules-mutation.js');
-  const { executor, fake } = fakeExecutor([[{ groupId: 'group-real' }], []]);
+  const { executor, fake } = fakeExecutor([
+    [{ groupId: 'group-real', type: 'whitelist', value: 'a.test', enabled: 1, expiresAt: null }],
+    [],
+  ]);
 
   const result = await deleteRuleReturningGroup('rule-1', executor);
 
-  assert.deepEqual(result, { deleted: true, groupId: 'group-real' });
+  assert.equal(result.deleted, true);
+  assert.equal(result.groupId, 'group-real');
+  assert.equal(result.deletedRules[0]?.value, 'a.test');
   assert.deepEqual(
     fake.trace.map((entry) => entry.kind),
     ['delete', 'update']

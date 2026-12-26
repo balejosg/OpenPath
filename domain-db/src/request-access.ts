@@ -11,7 +11,8 @@ import {
   expireWhitelistRules,
   getWhitelistRulesByGroup,
   insertWhitelistRuleIfAbsent,
-  normalizeWhitelistRuleValue,
+  removedRuleColumns,
+  toRemovedRule,
   WhitelistRuleError,
   type WhitelistRuleRow,
 } from './whitelist-rules.js';
@@ -197,15 +198,15 @@ export async function revokeRequestAccess(
       type: 'blocked_subdomain',
       value: host,
     });
-    if (!blocked.created) {
-      await enableWhitelistRuleByValue(executor, {
+    const blockWasDisabled =
+      !blocked.created &&
+      (await enableWhitelistRuleByValue(executor, {
         groupId: input.groupId,
         type: 'blocked_subdomain',
         value: host,
-      });
-    }
+      }));
     await recordDecision(executor, input, 'rejected', `Blocked only ${host}`);
-    return { removedRules: [], blockedHost: host };
+    return { removedRules: [], blockedHost: host, blockWasDisabled };
   }
 
   // A rule that was disabled before its temporary approval goes back to being disabled.
@@ -230,17 +231,30 @@ export async function revokeRequestAccess(
   );
 
   return {
-    removedRules: allowing.map((rule) => ({
-      value: rule.value,
-      comment: rule.comment,
-      expiresAt: rule.expiresAt?.toISOString() ?? null,
-      boundClassroomId: rule.boundClassroomId,
-      boundGroupSource:
-        rule.boundGroupSource as RequestAccessUndo['removedRules'][number]['boundGroupSource'],
-      restoreDisabled: rule.restoreDisabled,
-    })),
+    removedRules: allowing.map(toRemovedRule),
     blockedHost: null,
+    blockWasDisabled: false,
   };
+}
+
+async function disableBlockingRule(
+  executor: DbExecutor,
+  groupId: string,
+  host: string
+): Promise<boolean> {
+  const disabled = await executor
+    .update(whitelistRules)
+    .set({ enabled: 0 })
+    .where(
+      and(
+        eq(whitelistRules.groupId, groupId),
+        eq(whitelistRules.type, 'blocked_subdomain'),
+        eq(whitelistRules.value, host),
+        eq(whitelistRules.enabled, 1)
+      )
+    )
+    .returning({ id: whitelistRules.id });
+  return disabled.length > 0;
 }
 
 /**
@@ -253,7 +267,7 @@ export async function restoreRequestAccess(
   input: ReviewedRequestInput & { undo: RequestAccessUndo }
 ): Promise<{ restored: boolean }> {
   const host = normalizeRequestHost(input.domain);
-  const { blockedHost, removedRules } = input.undo;
+  const { blockedHost, blockWasDisabled, removedRules } = input.undo;
   if (
     (blockedHost !== null && blockedHost !== host) ||
     removedRules.some((rule) => !ruleReachesHost(host, rule.value))
@@ -263,11 +277,12 @@ export async function restoreRequestAccess(
 
   let restored = false;
   if (blockedHost !== null) {
-    const removed = await deleteBlockedRulesByValue(executor, {
-      groupId: input.groupId,
-      values: [blockedHost],
-    });
-    restored = removed > 0;
+    restored = blockWasDisabled
+      ? await disableBlockingRule(executor, input.groupId, blockedHost)
+      : (await deleteBlockedRulesByValue(executor, {
+          groupId: input.groupId,
+          values: [blockedHost],
+        })) > 0;
   }
 
   const inForce = removedRules.filter(
@@ -281,13 +296,7 @@ export async function restoreRequestAccess(
           id: randomUUID(),
           groupId: input.groupId,
           type: 'whitelist',
-          value: normalizeWhitelistRuleValue('whitelist', rule.value),
-          comment: rule.comment,
-          expiresAt: rule.expiresAt === null ? null : new Date(rule.expiresAt),
-          // Class binding and restore flag only make sense on a rule that expires.
-          boundClassroomId: rule.expiresAt === null ? null : rule.boundClassroomId,
-          boundGroupSource: rule.expiresAt === null ? null : rule.boundGroupSource,
-          restoreDisabled: rule.expiresAt !== null && rule.restoreDisabled,
+          ...removedRuleColumns('whitelist', rule),
         }))
       )
       // Revoking disabled this rule instead of deleting it; one that is enabled again stays.

@@ -1,5 +1,6 @@
 import * as groupsStorage from '../lib/groups-storage.js';
 import { deleteRuleReturningGroup } from '../lib/groups-storage-rules-mutation.js';
+import { getClassroomById } from '../lib/classroom-storage.js';
 import { withTransaction } from '../db/index.js';
 
 import DomainEventsService from './domain-events.service.js';
@@ -47,4 +48,17 @@ export async function ensureGroupExists(
   }
 
   return { ok: true, data: undefined };
+}
+
+/** Whether a rule that comes back from the client is bound to a classroom that is not there. */
+export async function hasUnknownClassroom(
+  rules: readonly { boundClassroomId: string | null }[]
+): Promise<boolean> {
+  const classroomIds = new Set(rules.map((rule) => rule.boundClassroomId));
+  for (const classroomId of classroomIds) {
+    if (classroomId !== null && !(await getClassroomById(classroomId))) {
+      return true;
+    }
+  }
+  return false;
 }

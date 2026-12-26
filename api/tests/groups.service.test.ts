@@ -21,7 +21,7 @@ function makeUser(overrides: Partial<JWTPayload> = {}): JWTPayload {
 }
 
 void describe('groups.service facade', () => {
-  void it('exposes the exact 32 keys on GroupsService and default export with strict identity', () => {
+  void it('exposes the exact 33 keys on GroupsService and default export with strict identity', () => {
     const expectedMap: Record<string, unknown> = {
       listGroups: groupsAccess.listGroups,
       listGroupsVisibleToUser: groupsAccess.listGroupsVisibleToUser,
@@ -48,6 +48,7 @@ void describe('groups.service facade', () => {
       deleteRule: groupsRules.deleteRule,
       bulkCreateRules: groupsRules.bulkCreateRules,
       bulkDeleteRules: groupsRules.bulkDeleteRules,
+      restoreRules: groupsRules.restoreRules,
       setRuleEnabled: groupsRules.setRuleEnabled,
       bulkSetRulesEnabled: groupsRules.bulkSetRulesEnabled,
       getStats: groupsManagement.getStats,
@@ -58,7 +59,7 @@ void describe('groups.service facade', () => {
     };
 
     const expectedKeys = Object.keys(expectedMap).sort();
-    assert.equal(expectedKeys.length, 32);
+    assert.equal(expectedKeys.length, 33);
     assert.equal(groupsServiceDefault, GroupsService);
     assert.deepEqual(Object.keys(GroupsService).sort(), expectedKeys);
 

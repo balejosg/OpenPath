@@ -284,6 +284,7 @@ void describe('reviewed request actions', () => {
           },
         ],
         blockedHost: null,
+        blockWasDisabled: false,
       }),
       { ok: false, error: { code: 'BAD_REQUEST', message: 'Classroom does not exist' } }
     );
@@ -299,7 +300,11 @@ void describe('reviewed request actions', () => {
 
     const revoked = await requestService.revokeRequest(closed, teacher, 'block_host');
     assert.equal(revoked.ok, true);
-    assert.deepEqual(revoked.data.undo, { removedRules: [], blockedHost: `a.${base}` });
+    assert.deepEqual(revoked.data.undo, {
+      removedRules: [],
+      blockedHost: `a.${base}`,
+      blockWasDisabled: false,
+    });
     assert.equal((await accessOf(closed, teacher)).state, 'blocked');
     assert.equal((await accessOf(sibling, teacher)).state, 'allowed');
     assert.ok(await ruleOf(groupId, base));
@@ -308,6 +313,28 @@ void describe('reviewed request actions', () => {
     assert.deepEqual(restored, { ok: true, data: { restored: true } });
     assert.equal((await accessOf(closed, teacher)).state, 'allowed');
     assert.equal(await ruleOf(groupId, `a.${base}`), undefined);
+  });
+
+  void test('undoing block_host leaves a blocking rule that was disabled as it was', async () => {
+    const { groupId, teacher } = await createGroup();
+    const host = randomHost();
+    await seedRule(groupId, host);
+    await seedRule(groupId, host, {
+      type: 'blocked_subdomain',
+      enabled: 0,
+      comment: 'only during exams',
+    });
+    const before = await rulesOf(groupId);
+    const id = await seedRequest(groupId, host);
+
+    const revoked = await requestService.revokeRequest(id, teacher, 'block_host');
+    assert.equal(revoked.ok, true);
+    assert.equal((await accessOf(id, teacher)).state, 'blocked');
+
+    const restored = await requestService.restoreRequest(id, teacher, revoked.data.undo);
+    assert.deepEqual(restored, { ok: true, data: { restored: true } });
+    assert.equal((await accessOf(id, teacher)).state, 'allowed');
+    assert.deepEqual(await rulesOf(groupId), before);
   });
 
   void test('removing a broad rule changes the access of a sibling request', async () => {
@@ -373,6 +400,7 @@ void describe('reviewed request actions', () => {
       await requestService.restoreRequest(id, other.teacher, {
         removedRules: [],
         blockedHost: host,
+        blockWasDisabled: false,
       }),
       await requestService.clearRequestHistory([ownId, id], other.teacher),
     ];

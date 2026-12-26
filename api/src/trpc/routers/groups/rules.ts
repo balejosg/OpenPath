@@ -1,3 +1,4 @@
+import { RestoreRulesDTO } from '@openpath/shared/schemas';
 import { teacherProcedure } from '../../trpc.js';
 import * as auth from '../../../lib/auth.js';
 import { GroupsService } from '../../../services/groups.service.js';
@@ -96,6 +97,19 @@ export const groupRuleProcedures = {
       }
       return result.data;
     }),
+
+  // Undo deleteRule or bulkDeleteRules
+  restoreRules: teacherProcedure.input(RestoreRulesDTO).mutation(async ({ input, ctx }) => {
+    for (const groupId of new Set(input.rules.map((rule) => rule.groupId))) {
+      await assertCanAccessGroupId(ctx.user, groupId);
+    }
+
+    const result = await GroupsService.restoreRules(input.rules);
+    if (!result.ok) {
+      throwServiceError(result.error);
+    }
+    return result.data;
+  }),
 
   setRuleEnabled: teacherGroupIdProcedure(SetRuleEnabledSchema).mutation(async ({ input }) => {
     const result = await GroupsService.setRuleEnabled({

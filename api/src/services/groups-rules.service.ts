@@ -11,6 +11,7 @@ import {
   bulkSetRulesEnabled,
   createRule,
   deleteRule,
+  restoreRules,
   setRuleEnabled,
   updateRule,
 } from './groups-rules-mutations.service.js';
@@ -26,6 +27,7 @@ export {
   listRules,
   listRulesGrouped,
   listRulesPaginated,
+  restoreRules,
   setRuleEnabled,
   updateRule,
 };
@@ -41,6 +43,7 @@ export const GroupsRulesService = {
   listRules,
   listRulesGrouped,
   listRulesPaginated,
+  restoreRules,
   setRuleEnabled,
   updateRule,
 };

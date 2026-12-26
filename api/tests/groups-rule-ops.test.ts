@@ -1,5 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { asc, eq } from 'drizzle-orm';
 
 import {
   type GroupStats,
@@ -9,6 +11,8 @@ import {
   startGroupsTestHarness,
   uniqueGroupName,
 } from './groups-test-harness.js';
+import { db } from '../src/db/index.js';
+import { whitelistRules } from '../src/db/schema.js';
 import { assertStatus, bearerAuth, parseTRPC, TEST_RUN_ID } from './test-utils.js';
 
 let harness: Awaited<ReturnType<typeof startGroupsTestHarness>> | undefined;
@@ -256,6 +260,117 @@ await describe(
         assert.ok(Array.isArray(remainingRules));
         assert.ok(!remainingRules.some((rule) => rule.id === idA));
         assert.ok(!remainingRules.some((rule) => rule.id === idB));
+      });
+    });
+
+    await describe('Undo Rule Deletion', async () => {
+      let groupId = '';
+
+      before(async () => {
+        groupId = (
+          await getHarness().createGroup({
+            displayName: 'Undo Delete Group',
+            name: uniqueGroupName('undo-delete'),
+          })
+        ).id;
+      });
+
+      async function storedRules(): Promise<Omit<typeof whitelistRules.$inferSelect, 'id'>[]> {
+        const rows = await db
+          .select()
+          .from(whitelistRules)
+          .where(eq(whitelistRules.groupId, groupId))
+          .orderBy(asc(whitelistRules.value));
+        // A restored rule is a new row; everything that decides what it does must match.
+        return rows.map(({ id: _id, createdAt: _createdAt, ...rest }) => ({
+          ...rest,
+          createdAt: null,
+        }));
+      }
+
+      async function mutate<T>(path: string, input: unknown): Promise<T> {
+        const response = await getHarness().trpcMutate(
+          path,
+          input,
+          bearerAuth(getHarness().adminToken)
+        );
+        assertStatus(response, 200);
+        const { data } = (await parseTRPC(response)) as { data?: T };
+        assert.ok(data !== undefined);
+        return data;
+      }
+
+      await test('puts temporary and disabled rules back as they were', async () => {
+        const ids = [randomUUID(), randomUUID(), randomUUID()] as const;
+        await db.insert(whitelistRules).values([
+          {
+            id: ids[0],
+            groupId,
+            type: 'whitelist',
+            value: 'a-temporary.example.test',
+            comment: 'for the lab',
+            expiresAt: new Date(Date.now() + 3_600_000),
+            boundGroupSource: 'manual',
+            restoreDisabled: true,
+          },
+          { id: ids[1], groupId, type: 'whitelist', value: 'b-off.example.test', enabled: 0 },
+          { id: ids[2], groupId, type: 'blocked_path', value: 'example.test/games' },
+        ]);
+        const before = await storedRules();
+
+        const single = await mutate<{ deleted: boolean; undo: unknown[] }>('groups.deleteRule', {
+          id: ids[0],
+          groupId,
+        });
+        assert.strictEqual(single.deleted, true);
+        assert.strictEqual((await storedRules()).length, 2);
+        assert.deepStrictEqual(await mutate('groups.restoreRules', { rules: single.undo }), {
+          restored: 1,
+        });
+        assert.deepStrictEqual(await storedRules(), before);
+
+        const current = await db
+          .select({ id: whitelistRules.id })
+          .from(whitelistRules)
+          .where(eq(whitelistRules.groupId, groupId));
+        const bulk = await mutate<{ undo: unknown[] }>('groups.bulkDeleteRules', {
+          ids: current.map((rule) => rule.id),
+        });
+        assert.deepStrictEqual(await storedRules(), []);
+        assert.deepStrictEqual(await mutate('groups.restoreRules', { rules: bulk.undo }), {
+          restored: 3,
+        });
+        assert.deepStrictEqual(await storedRules(), before);
+
+        // Undoing twice changes nothing.
+        assert.deepStrictEqual(await mutate('groups.restoreRules', { rules: bulk.undo }), {
+          restored: 0,
+        });
+        assert.deepStrictEqual(await storedRules(), before);
+      });
+
+      await test('refuses unknown groups and classrooms', async () => {
+        const rule = {
+          groupId,
+          type: 'whitelist',
+          value: 'c-refused.example.test',
+          enabled: true,
+          comment: null,
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          boundClassroomId: null,
+          boundGroupSource: null,
+          restoreDisabled: false,
+        };
+        const restore = (override: object): Promise<Response> =>
+          getHarness().trpcMutate(
+            'groups.restoreRules',
+            { rules: [{ ...rule, ...override }] },
+            bearerAuth(getHarness().adminToken)
+          );
+
+        assert.strictEqual((await restore({ groupId: randomUUID() })).status, 404);
+        assert.strictEqual((await restore({ boundClassroomId: 'no-such-room' })).status, 400);
+        assert.strictEqual((await restore({ value: 'not a domain' })).status, 400);
       });
     });
 

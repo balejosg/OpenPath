@@ -207,31 +207,53 @@ export async function updateRuleAction(
   }
 }
 
+type DeletedRules = Awaited<ReturnType<typeof trpc.groups.deleteRule.mutate>>['undo'];
+
+/**
+ * Undo action for deleted rules. The server puts back what it deleted, so a temporary or a
+ * disabled rule returns as it was. There is nothing to undo when nothing was deleted.
+ */
+function restoreDeletedRules(
+  rules: DeletedRules,
+  params: Pick<DeleteRuleParams, 'onToast' | 'fetchRules' | 'fetchCounts'>,
+  messages: { restored: (count: number) => string; failed: string }
+): (() => void) | undefined {
+  if (rules.length === 0) return undefined;
+
+  return () => {
+    void (async () => {
+      try {
+        const { restored } = await trpc.groups.restoreRules.mutate({ rules });
+        await params.fetchRules();
+        await params.fetchCounts();
+        if (restored > 0) {
+          params.onToast(messages.restored(restored), 'success');
+        } else {
+          params.onToast(messages.failed, 'error');
+        }
+      } catch (err) {
+        reportError('Failed to undo delete:', err);
+        params.onToast(messages.failed, 'error');
+      }
+    })();
+  };
+}
+
 export async function deleteRuleWithUndoAction(
   rule: RuleForUndo,
   params: DeleteRuleParams
 ): Promise<void> {
   try {
-    await trpc.groups.deleteRule.mutate({ id: rule.id, groupId: rule.groupId });
+    const { undo } = await trpc.groups.deleteRule.mutate({ id: rule.id, groupId: rule.groupId });
 
-    params.onToast(params.t('rulesActions.deleted', { value: rule.value }), 'success', () => {
-      void (async () => {
-        try {
-          await trpc.groups.createRule.mutate({
-            groupId: rule.groupId,
-            type: rule.type,
-            value: rule.value,
-            comment: rule.comment ?? undefined,
-          });
-          await params.fetchRules();
-          await params.fetchCounts();
-          params.onToast(params.t('rulesActions.restored', { value: rule.value }), 'success');
-        } catch (err) {
-          reportError('Failed to undo delete:', err);
-          params.onToast(params.t('rulesActions.unableToRestore'), 'error');
-        }
-      })();
-    });
+    params.onToast(
+      params.t('rulesActions.deleted', { value: rule.value }),
+      'success',
+      restoreDeletedRules(undo, params, {
+        restored: () => params.t('rulesActions.restored', { value: rule.value }),
+        failed: params.t('rulesActions.unableToRestore'),
+      })
+    );
 
     await params.fetchRules();
     await params.fetchCounts();
@@ -320,34 +342,16 @@ export async function bulkDeleteRulesWithUndoAction(params: BulkDeleteRulesParam
   try {
     const result = await trpc.groups.bulkDeleteRules.mutate({ ids: params.ids });
 
-    const deletedRules = result.rules;
-    const count = result.deleted;
-
     params.clearSelection?.();
 
-    params.onToast(params.t('rulesActions.bulkDeleted', { count }), 'success', () => {
-      void (async () => {
-        try {
-          for (const rule of deletedRules) {
-            await trpc.groups.createRule.mutate({
-              groupId: rule.groupId,
-              type: rule.type,
-              value: rule.value,
-              comment: rule.comment ?? undefined,
-            });
-          }
-          await params.fetchRules();
-          await params.fetchCounts();
-          params.onToast(
-            params.t('rulesActions.bulkRestored', { count: deletedRules.length }),
-            'success'
-          );
-        } catch (err) {
-          reportError('Failed to undo bulk delete:', err);
-          params.onToast(params.t('rulesActions.unableToRestoreRules'), 'error');
-        }
-      })();
-    });
+    params.onToast(
+      params.t('rulesActions.bulkDeleted', { count: result.deleted }),
+      'success',
+      restoreDeletedRules(result.undo, params, {
+        restored: (count) => params.t('rulesActions.bulkRestored', { count }),
+        failed: params.t('rulesActions.unableToRestoreRules'),
+      })
+    );
 
     await params.fetchRules();
     await params.fetchCounts();

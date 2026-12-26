@@ -18,6 +18,7 @@ import {
   insertWhitelistRuleIfAbsent,
   listTemporaryWhitelistRules,
   normalizeWhitelistRuleValue,
+  restoreDeletedRules,
   setWhitelistRuleEnabled,
   setWhitelistRulesEnabledByIds,
   touchWhitelistGroupsUpdatedAt,
@@ -25,6 +26,7 @@ import {
   type ExpiringWhitelistRule,
   type WhitelistRuleRow,
 } from '../src/whitelist-rules.js';
+import type { DeletedRule } from '@openpath/shared/schemas';
 import type { TemporaryApprovalBounds } from '../src/temporary-approval.js';
 import { fakeExecutor, type FakeTraceEntry } from './helpers/fake-executor.js';
 
@@ -531,11 +533,39 @@ void describe('whitelist rules domain primitives', () => {
   });
 
   void test('delete without groupId returns the real deleted groupId', async () => {
-    const { executor, fake } = fakeExecutor([[{ groupId: 'group-real' }]]);
+    const { executor, fake } = fakeExecutor([
+      [
+        makeRow({
+          groupId: 'group-real',
+          enabled: 0,
+          comment: 'for the lab',
+          expiresAt: new Date('2026-12-19T11:00:00Z'),
+          boundClassroomId: 'classroom-3',
+          boundGroupSource: 'schedule',
+          restoreDisabled: true,
+        }),
+      ],
+    ]);
 
     const result = await deleteWhitelistRule(executor, { id: 'rule-1' });
 
-    assert.deepEqual(result, { deleted: true, groupId: 'group-real' });
+    assert.deepEqual(result, {
+      deleted: true,
+      groupId: 'group-real',
+      deletedRules: [
+        {
+          groupId: 'group-real',
+          type: 'whitelist',
+          value: 'example.com',
+          enabled: false,
+          comment: 'for the lab',
+          expiresAt: '2026-12-19T11:00:00.000Z',
+          boundClassroomId: 'classroom-3',
+          boundGroupSource: 'schedule',
+          restoreDisabled: true,
+        },
+      ],
+    });
     assert.deepEqual(
       fake.trace.map((entry) => entry.kind),
       ['delete']
@@ -548,7 +578,7 @@ void describe('whitelist rules domain primitives', () => {
 
     const result = await deleteWhitelistRule(executor, { id: 'missing' });
 
-    assert.deepEqual(result, { deleted: false, groupId: null });
+    assert.deepEqual(result, { deleted: false, groupId: null, deletedRules: [] });
   });
 
   void test('delete with groupId and no matching row throws NOT_FOUND', async () => {
@@ -568,13 +598,17 @@ void describe('whitelist rules domain primitives', () => {
 
     const result = await deleteWhitelistRulesByIds(executor, []);
 
-    assert.deepEqual(result, { deletedCount: 0, affectedGroupIds: [] });
+    assert.deepEqual(result, { deletedRules: [], affectedGroupIds: [] });
     assert.equal(fake.trace.length, 0);
   });
 
   void test('delete by ids deduplicates ids and returns unique affected groups', async () => {
     const { executor, fake } = fakeExecutor([
-      [{ groupId: 'group-1' }, { groupId: 'group-2' }, { groupId: 'group-1' }],
+      [
+        makeRow({ value: 'a.test' }),
+        makeRow({ groupId: 'group-2', value: 'b.test' }),
+        makeRow({ value: 'c.test' }),
+      ],
     ]);
 
     const result = await deleteWhitelistRulesByIds(executor, [
@@ -584,7 +618,11 @@ void describe('whitelist rules domain primitives', () => {
       'rule-3',
     ]);
 
-    assert.deepEqual(result, { deletedCount: 3, affectedGroupIds: ['group-1', 'group-2'] });
+    assert.deepEqual(
+      result.deletedRules.map((rule) => rule.value),
+      ['a.test', 'b.test', 'c.test']
+    );
+    assert.deepEqual(result.affectedGroupIds, ['group-1', 'group-2']);
     assert.deepEqual(
       fake.trace.map((entry) => entry.kind),
       ['delete']
@@ -1034,6 +1072,98 @@ void describe('whitelist rules domain primitives', () => {
     assert.deepEqual(
       whereValues(fake.trace[0]).filter((value) => typeof value === 'string'),
       ['group-1']
+    );
+  });
+});
+
+void describe('restoreDeletedRules', () => {
+  const now = new Date('2026-12-19T10:00:00Z');
+  const deleted: DeletedRule = {
+    groupId: 'group-1',
+    type: 'whitelist',
+    value: 'example.com',
+    enabled: true,
+    comment: 'for the lab',
+    expiresAt: '2026-12-19T11:00:00.000Z',
+    boundClassroomId: 'classroom-3',
+    boundGroupSource: 'schedule',
+    restoreDisabled: false,
+  };
+
+  function insertedRow(fake: { trace: FakeTraceEntry[] }): Record<string, unknown> {
+    const [row] = fake.trace[0]?.values as Record<string, unknown>[];
+    assert.ok(row);
+    return row;
+  }
+
+  void test('puts a temporary rule back with its expiry and class', async () => {
+    const { executor, fake } = fakeExecutor([[{ groupId: 'group-1' }]]);
+
+    const result = await restoreDeletedRules(executor, [deleted], now);
+
+    assert.deepEqual(result, { restored: 1, groupIds: ['group-1'] });
+    const { id, ...row } = insertedRow(fake);
+    assert.equal(typeof id, 'string');
+    assert.deepEqual(row, {
+      groupId: 'group-1',
+      type: 'whitelist',
+      value: 'example.com',
+      enabled: 1,
+      comment: 'for the lab',
+      expiresAt: new Date('2026-12-19T11:00:00Z'),
+      boundClassroomId: 'classroom-3',
+      boundGroupSource: 'schedule',
+      restoreDisabled: false,
+    });
+    assert.equal(fake.trace[0]?.onConflictDoNothing, true);
+  });
+
+  void test('puts a disabled rule back disabled', async () => {
+    const { executor, fake } = fakeExecutor([[{ groupId: 'group-1' }]]);
+
+    await restoreDeletedRules(executor, [{ ...deleted, enabled: false, expiresAt: null }], now);
+
+    const row = insertedRow(fake);
+    assert.equal(row.enabled, 0);
+    assert.equal(row.expiresAt, null);
+    assert.equal(row.boundClassroomId, null);
+    assert.equal(row.boundGroupSource, null);
+  });
+
+  void test('leaves out a temporary rule that has expired meanwhile', async () => {
+    const { executor, fake } = fakeExecutor([]);
+
+    const result = await restoreDeletedRules(
+      executor,
+      [{ ...deleted, expiresAt: now.toISOString() }],
+      now
+    );
+
+    assert.deepEqual(result, { restored: 0, groupIds: [] });
+    assert.equal(fake.trace.length, 0);
+  });
+
+  void test('an expired rule that was disabled before goes back to being disabled', async () => {
+    const { executor, fake } = fakeExecutor([[{ groupId: 'group-1' }]]);
+
+    await restoreDeletedRules(
+      executor,
+      [{ ...deleted, expiresAt: now.toISOString(), restoreDisabled: true }],
+      now
+    );
+
+    const row = insertedRow(fake);
+    assert.equal(row.enabled, 0);
+    assert.equal(row.expiresAt, null);
+    assert.equal(row.restoreDisabled, false);
+  });
+
+  void test('refuses a value that is not valid for its type', async () => {
+    const { executor } = fakeExecutor([]);
+
+    await assert.rejects(
+      restoreDeletedRules(executor, [{ ...deleted, value: 'not a domain' }], now),
+      (error: unknown) => error instanceof WhitelistRuleError && error.code === 'BAD_REQUEST'
     );
   });
 });

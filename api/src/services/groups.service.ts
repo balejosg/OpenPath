@@ -40,6 +40,7 @@ import {
   listRules,
   listRulesGrouped,
   listRulesPaginated,
+  restoreRules,
   setRuleEnabled,
   updateRule,
 } from './groups-rules.service.js';
@@ -94,6 +95,7 @@ export const GroupsService = {
   deleteRule,
   bulkCreateRules,
   bulkDeleteRules,
+  restoreRules,
   setRuleEnabled,
   bulkSetRulesEnabled,
   getStats,

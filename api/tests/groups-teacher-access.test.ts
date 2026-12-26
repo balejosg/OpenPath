@@ -144,6 +144,28 @@ await describe('Groups Router - teacher access control', { timeout: 30000 }, asy
         bearerAuth(teacherToken)
       );
       assert.strictEqual(bulkResp.status, 403);
+
+      const rule = {
+        type: 'whitelist',
+        value: 'undo.example.test',
+        enabled: true,
+        comment: null,
+        expiresAt: null,
+        boundClassroomId: null,
+        boundGroupSource: null,
+        restoreDisabled: false,
+      };
+      const restoreResp = await getHarness().trpcMutate(
+        'groups.restoreRules',
+        {
+          rules: [
+            { ...rule, groupId: teacherGroupId },
+            { ...rule, groupId: otherGroupId },
+          ],
+        },
+        bearerAuth(teacherToken)
+      );
+      assert.strictEqual(restoreResp.status, 403);
     });
 
     await test('should forbid teacher from system-level group operations', async () => {

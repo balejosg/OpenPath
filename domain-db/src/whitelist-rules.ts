@@ -5,6 +5,7 @@ import {
   validateRuleValue,
   type RuleType,
 } from '@openpath/shared/rules-validation';
+import type { DeletedRule, RemovedRule } from '@openpath/shared/schemas';
 import type { DbExecutor } from './executor.js';
 import { whitelistGroups, whitelistRules } from './schema.js';
 import type { TemporaryApprovalBounds } from './temporary-approval.js';
@@ -277,47 +278,126 @@ export async function setWhitelistRulesEnabledByIds(
   };
 }
 
+/** The part of a removed rule that has to survive until its removal is undone. */
+export function toRemovedRule(row: WhitelistRuleRow): RemovedRule {
+  return {
+    value: row.value,
+    comment: row.comment,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    boundClassroomId: row.boundClassroomId,
+    boundGroupSource: row.boundGroupSource as RemovedRule['boundGroupSource'],
+    restoreDisabled: row.restoreDisabled,
+  };
+}
+
+export function toDeletedRule(row: WhitelistRuleRow): DeletedRule {
+  return {
+    ...toRemovedRule(row),
+    groupId: row.groupId,
+    type: row.type as DeletedRule['type'],
+    enabled: row.enabled === 1,
+  };
+}
+
+/** Columns that put a removed rule back. The rule comes from the client, so it is validated. */
+export function removedRuleColumns(
+  type: WhitelistRuleType,
+  rule: RemovedRule
+): Pick<
+  WhitelistRuleRow,
+  'value' | 'comment' | 'expiresAt' | 'boundClassroomId' | 'boundGroupSource' | 'restoreDisabled'
+> {
+  const temporary = rule.expiresAt !== null;
+  return {
+    value: normalizeWhitelistRuleValue(type, rule.value),
+    comment: rule.comment,
+    expiresAt: rule.expiresAt === null ? null : new Date(rule.expiresAt),
+    // Class binding and restore flag only make sense on a rule that expires.
+    boundClassroomId: temporary ? rule.boundClassroomId : null,
+    boundGroupSource: temporary ? rule.boundGroupSource : null,
+    restoreDisabled: temporary && rule.restoreDisabled,
+  };
+}
+
+/**
+ * Undo a deletion. A temporary rule that has expired meanwhile ends as the expiry sweep
+ * would have left it: gone, or disabled if it was disabled before it became temporary. A
+ * rule that is in the group again stays as it is.
+ */
+export async function restoreDeletedRules(
+  executor: DbExecutor,
+  rules: readonly DeletedRule[],
+  now: Date
+): Promise<{ restored: number; groupIds: string[] }> {
+  const rows = rules.flatMap((rule) => {
+    const expired = rule.expiresAt !== null && new Date(rule.expiresAt) <= now;
+    if (expired && !rule.restoreDisabled) return [];
+    return [
+      {
+        id: randomUUID(),
+        groupId: rule.groupId,
+        type: rule.type,
+        enabled: rule.enabled && !expired ? 1 : 0,
+        ...removedRuleColumns(rule.type, expired ? { ...rule, expiresAt: null } : rule),
+      },
+    ];
+  });
+  if (rows.length === 0) {
+    return { restored: 0, groupIds: [] };
+  }
+
+  const inserted = await executor
+    .insert(whitelistRules)
+    .values(rows)
+    .onConflictDoNothing({
+      target: [whitelistRules.groupId, whitelistRules.type, whitelistRules.value],
+    })
+    .returning({ groupId: whitelistRules.groupId });
+
+  return {
+    restored: inserted.length,
+    groupIds: [...new Set(inserted.map((row) => row.groupId))],
+  };
+}
+
 export async function deleteWhitelistRule(
   executor: DbExecutor,
   input: DeleteWhitelistRuleInput
-): Promise<{ deleted: boolean; groupId: string | null }> {
+): Promise<{ deleted: boolean; groupId: string | null; deletedRules: DeletedRule[] }> {
   const conditions =
     input.groupId === undefined
       ? eq(whitelistRules.id, input.id)
       : and(eq(whitelistRules.id, input.id), eq(whitelistRules.groupId, input.groupId));
 
-  const deleted = await executor
-    .delete(whitelistRules)
-    .where(conditions)
-    .returning({ groupId: whitelistRules.groupId });
+  const deleted = await executor.delete(whitelistRules).where(conditions).returning();
 
   const row = deleted[0];
   if (!row) {
     if (input.groupId !== undefined) {
       throw new WhitelistRuleError('NOT_FOUND', 'Rule not found');
     }
-    return { deleted: false, groupId: null };
+    return { deleted: false, groupId: null, deletedRules: [] };
   }
 
-  return { deleted: true, groupId: row.groupId };
+  return { deleted: true, groupId: row.groupId, deletedRules: [toDeletedRule(row)] };
 }
 
 export async function deleteWhitelistRulesByIds(
   executor: DbExecutor,
   ids: readonly string[]
-): Promise<{ deletedCount: number; affectedGroupIds: string[] }> {
+): Promise<{ deletedRules: DeletedRule[]; affectedGroupIds: string[] }> {
   if (ids.length === 0) {
-    return { deletedCount: 0, affectedGroupIds: [] };
+    return { deletedRules: [], affectedGroupIds: [] };
   }
 
   const uniqueIds = [...new Set(ids)];
   const deleted = await executor
     .delete(whitelistRules)
     .where(inArray(whitelistRules.id, uniqueIds))
-    .returning({ groupId: whitelistRules.groupId });
+    .returning();
 
   return {
-    deletedCount: deleted.length,
+    deletedRules: deleted.map(toDeletedRule),
     affectedGroupIds: [...new Set(deleted.map((row) => row.groupId))],
   };
 }
