@@ -129,7 +129,49 @@ void describe('Security tests - privacy boundaries and public rate limits', () =
     assert.ok(statuses.includes(429), `expected rate limit, got ${statuses.join(',')}`);
   });
 
-  void test('keeps the public manual request rate limit tight', async () => {
+  void test('limits unblock requests per machine, not per shared classroom IP', async () => {
+    const otherToken = generateMachineToken();
+    const otherHostname = `sec-other-host-${Date.now().toString()}`;
+    await db.insert(machines).values({
+      id: `sec-other-machine-${Date.now().toString()}`,
+      hostname: otherHostname,
+      downloadTokenHash: hashMachineToken(otherToken),
+    });
+
+    const submit = (
+      token: string,
+      hostname: string,
+      ip: string
+    ): Promise<{ body: unknown; status: number }> =>
+      request('/api/requests/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+        body: JSON.stringify({ domain: 'shared-ip.example', hostname, token }),
+      });
+
+    // Neither machine has a classroom, so every admitted request answers 404.
+    const classroomIp = '198.51.100.83';
+    for (let index = 0; index < 5; index += 1) {
+      const { status } = await submit(machineToken, machineHostname, classroomIp);
+      assert.equal(status, 404);
+    }
+
+    const sixth = await submit(machineToken, machineHostname, classroomIp);
+    assert.equal(sixth.status, 429);
+    assert.equal((sixth.body as { code?: string }).code, 'REQUEST_RATE_LIMITED');
+
+    // The API trims the token, so padding it must not open a new quota.
+    const paddedToken = await submit(` ${machineToken} `, machineHostname, classroomIp);
+    assert.equal(paddedToken.status, 429, 'whitespace around the token must not reset the quota');
+
+    const otherMachine = await submit(otherToken, otherHostname, classroomIp);
+    assert.equal(otherMachine.status, 404, 'a classmate behind the same IP keeps its own quota');
+
+    const sameMachineElsewhere = await submit(machineToken, machineHostname, '198.51.100.84');
+    assert.equal(sameMachineElsewhere.status, 429, 'changing network must not reset the quota');
+  });
+
+  void test('keeps requests without a machine token limited per client IP', async () => {
     const responses = await Promise.all(
       Array.from({ length: 6 }, () =>
         request('/api/requests/submit', {

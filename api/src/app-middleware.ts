@@ -9,9 +9,22 @@ import { isAgentReleaseTokenAuthorized } from './lib/agent-release-auth.js';
 import { requestIdMiddleware } from './lib/error-tracking.js';
 import { logger, redactSensitiveUrlText } from './lib/logger.js';
 import { hashMachineToken } from './lib/machine-download-token.js';
+import { parseSubmitRequestPayload } from './lib/public-request-input.js';
 import { getBearerTokenValue } from './lib/server-request-auth.js';
 import { isCookieAuthenticatedMutation, isTrustedCsrfOrigin } from './lib/server-request-auth.js';
 import { shouldBypassCompression, shouldForceCompression } from './app-bootstrap-helpers.js';
+
+const DOMAIN_REQUEST_LIMIT = {
+  windowMs: 60 * 1000,
+  max: 5,
+  message: {
+    success: false,
+    error: 'Too many domain requests, please try again later',
+    code: 'REQUEST_RATE_LIMITED',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+};
 
 export function getTrustedBrowserOrigins(runtimeConfig: Config): string[] {
   return [
@@ -56,6 +69,7 @@ export function registerAppMiddleware(
   app.use(requestIdMiddleware);
   registerCsrfProtection(app, trustedBrowserOrigins);
   app.use(logger.requestMiddleware);
+  registerUnblockRequestRateLimit(app, runtimeConfig);
 
   app.use(
     compression({
@@ -214,15 +228,7 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
   });
 
   const publicRequestLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 5,
-    message: {
-      success: false,
-      error: 'Too many domain requests, please try again later',
-      code: 'REQUEST_RATE_LIMITED',
-    },
-    standardHeaders: true,
-    legacyHeaders: false,
+    ...DOMAIN_REQUEST_LIMIT,
     keyGenerator: (req) => req.ip ?? 'unknown',
     skip: () => rateLimitDisabled,
   });
@@ -251,7 +257,6 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
   app.use('/api/setup/first-admin', authLimiter);
 
   app.use('/trpc/requests.create', publicRequestLimiter);
-  app.use('/api/requests/submit', publicRequestLimiter);
 
   const machineAppRequestKey = (req: express.Request): string => {
     const token = getBearerTokenValue(req.headers.authorization);
@@ -300,6 +305,27 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
     }
     next();
   });
+}
+
+/**
+ * A whole classroom usually shares one public IP, so unblock requests are
+ * limited per machine. The token travels in the body: register this after the
+ * JSON parser. Made-up tokens open new quotas, but they are rejected later and
+ * the global per-IP limit still bounds them.
+ */
+function registerUnblockRequestRateLimit(app: express.Express, runtimeConfig: Config): void {
+  app.use(
+    '/api/requests/submit',
+    rateLimit({
+      ...DOMAIN_REQUEST_LIMIT,
+      keyGenerator: (req) => {
+        // Trimmed like the token check does, so padding cannot open a new quota.
+        const token = parseSubmitRequestPayload(req.body).token.trim();
+        return token ? `token:${hashMachineToken(token)}` : `ip:${req.ip ?? 'unknown'}`;
+      },
+      skip: () => runtimeConfig.isTest && !runtimeConfig.enableRateLimitInTest,
+    })
+  );
 }
 
 function registerCsrfProtection(app: express.Express, trustedBrowserOrigins: string[]): void {
