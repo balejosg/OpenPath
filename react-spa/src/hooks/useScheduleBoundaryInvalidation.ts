@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { parseTimeOfDayToMinutes } from '../lib/time-of-day';
 
+/** A browser timer asked to wait longer than this fires at once. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 export type ScheduleBoundaryLike =
   | Pick<ScheduleWithPermissions, 'dayOfWeek' | 'startTime' | 'endTime'>
   | Pick<OneOffScheduleWithPermissions, 'startAt' | 'endAt'>;
@@ -103,22 +106,31 @@ export function useScheduleBoundaryInvalidation({
     let cancelled = false;
     let timeoutId: number | undefined;
 
+    // Waits in as many steps as a browser timer needs.
+    const waitUntil = (fireAt: number) => {
+      const delay = Math.min(Math.max(fireAt - Date.now(), 0), MAX_TIMER_DELAY_MS);
+
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        if (Date.now() < fireAt) {
+          waitUntil(fireAt);
+          return;
+        }
+        try {
+          onBoundaryRef.current();
+        } finally {
+          scheduleNext();
+        }
+      }, delay);
+    };
+
     const scheduleNext = () => {
       if (cancelled) return;
 
       const nextAt = getNextScheduleBoundaryAt(schedules, new Date());
       if (!nextAt) return;
 
-      const msUntil = Math.max(nextAt.getTime() - Date.now() + fireDelayMs, 0);
-
-      timeoutId = window.setTimeout(() => {
-        if (cancelled) return;
-        try {
-          onBoundaryRef.current();
-        } finally {
-          scheduleNext();
-        }
-      }, msUntil);
+      waitUntil(nextAt.getTime() + fireDelayMs);
     };
 
     scheduleNext();

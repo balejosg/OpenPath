@@ -117,4 +117,67 @@ describe('useScheduleBoundaryInvalidation', () => {
     });
     expect(onBoundary).toHaveBeenCalledTimes(0);
   });
+
+  describe('with a boundary further ahead than a browser timer can wait', () => {
+    const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = new Date('2026-02-23T09:00:00.000Z');
+    const inDays = (days: number) => new Date(now.getTime() + days * DAY_MS).toISOString();
+
+    const renderFarBoundary = (onBoundary: () => void) => {
+      vi.setSystemTime(now);
+      const schedules = [makeOneOff({ startAt: inDays(60), endAt: inDays(61) })];
+
+      return renderHook(() =>
+        useScheduleBoundaryInvalidation({ schedules, onBoundary, fireDelayMs: 1000 })
+      );
+    };
+
+    it('calls onBoundary once, when the boundary is reached', () => {
+      const onBoundary = vi.fn();
+      const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+
+      renderFarBoundary(onBoundary);
+      // A delay over the limit fires at once: fail here, before advancing for days.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(onBoundary).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(60 * DAY_MS - 1);
+      });
+      expect(onBoundary).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onBoundary).toHaveBeenCalledTimes(1);
+
+      const delays = setTimeoutSpy.mock.calls.map(([, delay]) => Number(delay));
+      expect(Math.max(...delays)).toBeLessThanOrEqual(MAX_TIMER_DELAY_MS);
+      setTimeoutSpy.mockRestore();
+    });
+
+    it('leaves no timer behind when unmounted in the middle of the wait', () => {
+      const onBoundary = vi.fn();
+      const { unmount } = renderFarBoundary(onBoundary);
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(onBoundary).not.toHaveBeenCalled();
+
+      // Past the first wait, so the pending timer is one for the rest.
+      act(() => {
+        vi.advanceTimersByTime(30 * DAY_MS);
+      });
+      expect(vi.getTimerCount()).toBe(1);
+
+      unmount();
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(onBoundary).not.toHaveBeenCalled();
+    });
+  });
 });
