@@ -16,6 +16,9 @@ type MachineFilter = 'all' | 'online' | 'offline' | 'firefox' | 'exempt';
 
 type Machine = NonNullable<Classroom['machines']>[number];
 
+/** Cut with an ellipsis only where a mouse can read the rest in `title`. */
+const CUT_WITH_MOUSE = 'md:truncate touch:whitespace-normal touch:text-clip';
+
 function isFirefoxDegraded(machine: Machine): boolean {
   const registration = machine.firefoxRegistration ?? null;
   return registration !== null && registration.registered < registration.targetCount;
@@ -386,7 +389,7 @@ export default function ClassroomMachinesCard({
                       type="button"
                       disabled={loadingExemptions}
                       onClick={handleBulkScheduleApply}
-                      className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
+                      className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 touch:min-h-11"
                     >
                       {t('classrooms.machines.applySelected', { count: activeSelectedIds.length })}
                     </button>
@@ -396,7 +399,7 @@ export default function ClassroomMachinesCard({
                     type="button"
                     disabled={loadingExemptions}
                     onClick={() => openOperationalModal(activeSelectedIds)}
-                    className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
+                    className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 touch:min-h-11"
                   >
                     {t('classrooms.machines.exemptSelected', { count: activeSelectedIds.length })}
                   </button>
@@ -404,7 +407,7 @@ export default function ClassroomMachinesCard({
                 <button
                   type="button"
                   onClick={() => setSelectedMachineIds(new Set())}
-                  className="rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  className="rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 touch:min-h-11"
                 >
                   {t('classrooms.machines.clearSelection')}
                 </button>
@@ -449,12 +452,16 @@ export default function ClassroomMachinesCard({
                       date: new Date(machine.lastSeen).toLocaleString(locale),
                     })
                   : '';
+                const statusLine = lastSeenLabel
+                  ? `${machineStatusLabel} · ${lastSeenLabel}`
+                  : machineStatusLabel;
                 const postureEntries = configPostureEntries(machine.configPosture);
-                const postureLine = postureEntries
+                const postureValues = postureEntries
                   .map(
                     (entry) => `${t(`classrooms.machines.posture.${entry.key}`)}: ${entry.value}`
                   )
                   .join(' · ');
+                const postureLine = `${t('classrooms.machines.posture.title')}: ${postureValues}`;
                 const firefoxRegistration = machine.firefoxRegistration ?? null;
                 const firefoxRegistrationLabel = firefoxRegistration
                   ? t('classrooms.machines.firefox.registration', {
@@ -521,6 +528,10 @@ export default function ClassroomMachinesCard({
                   onSelect: () => openRemoveDialog(decommission !== null),
                 });
 
+                const pendingLine = t('classrooms.machines.removal.pending', {
+                  date: decommissionDate,
+                });
+
                 return (
                   <div
                     key={machine.id}
@@ -543,32 +554,42 @@ export default function ClassroomMachinesCard({
                         ) : null}
                         <div className={`w-2.5 h-2.5 shrink-0 rounded-full ${statusColor}`} />
                       </div>
-                      <div className="min-w-24 flex-auto md:-mr-2">
+                      <div className="min-w-24 flex-auto md:-mr-2 md:touch:min-w-48">
                         <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
                         {/* Only the name asks for width; the lines below use what it gets. */}
                         <div className="w-0 min-w-full break-words">
-                          <p className="text-xs text-slate-500 md:truncate">
-                            {machineStatusLabel}
-                            {lastSeenLabel ? ` · ${lastSeenLabel}` : ''}
+                          <p
+                            className={`text-xs text-slate-500 ${CUT_WITH_MOUSE}`}
+                            title={statusLine}
+                          >
+                            {statusLine}
                           </p>
                           {diagnosticsVisible && postureEntries.length > 0 && (
-                            <p className="text-xs text-slate-500 md:truncate">
-                              {t('classrooms.machines.posture.title')}: {postureLine}
+                            <p
+                              className={`text-xs text-slate-500 ${CUT_WITH_MOUSE}`}
+                              title={postureLine}
+                            >
+                              {postureLine}
                             </p>
                           )}
                           {diagnosticsVisible && firefoxRegistrationLabel ? (
                             <p
-                              className={`text-xs md:truncate ${
+                              className={`text-xs ${CUT_WITH_MOUSE} ${
                                 firefoxRegistrationDegraded ? 'text-amber-600' : 'text-slate-500'
                               }`}
-                              title={firefoxLastCheckedTitle}
+                              title={[firefoxRegistrationLabel, firefoxLastCheckedTitle]
+                                .filter(Boolean)
+                                .join(' · ')}
                             >
                               {firefoxRegistrationLabel}
                             </p>
                           ) : null}
                           {decommission?.state === 'pending' && (
-                            <p className="text-xs md:truncate text-amber-600">
-                              {t('classrooms.machines.removal.pending', { date: decommissionDate })}
+                            <p
+                              className={`text-xs text-amber-600 ${CUT_WITH_MOUSE}`}
+                              title={pendingLine}
+                            >
+                              {pendingLine}
                             </p>
                           )}
                           {decommission?.state === 'started' && (
@@ -597,7 +618,7 @@ export default function ClassroomMachinesCard({
                       {isExempt && (
                         <span
                           title={exemptionLabel}
-                          className="min-w-16 truncate text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full border border-green-200 font-medium md:shrink-[999]"
+                          className={`min-w-16 break-words rounded-lg border border-green-200 bg-green-100 px-2 py-1 text-xs font-medium text-green-800 md:shrink-[999] md:rounded-full touch:rounded-lg ${CUT_WITH_MOUSE}`}
                         >
                           {exemptionLabel}
                         </span>

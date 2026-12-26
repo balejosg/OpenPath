@@ -106,6 +106,25 @@ async function expectReadableMachineNames(panel: Locator, where: string): Promis
   }
 }
 
+/** Touch has no hover to reveal cut text, so the row has to show all of it. */
+async function expectUncutMachineRowText(panel: Locator, where: string): Promise<void> {
+  const lines = [/Practical exam for the vocational training/, /Last seen:/, /Uninstall pending/];
+  for (const text of lines) {
+    const found = await panel.getByText(text).evaluateAll((elements) =>
+      elements.map((element) => ({
+        text: element.textContent,
+        cutBy: element.scrollWidth - element.clientWidth,
+        ellipsis: getComputedStyle(element).textOverflow === 'ellipsis',
+      }))
+    );
+    expect.soft(found.length, `${where} lines matching ${String(text)}`).toBeGreaterThan(0);
+    for (const { text: shown, cutBy, ellipsis } of found) {
+      expect.soft(cutBy, `${where} "${String(shown)}" is cut, px`).toBeLessThanOrEqual(0);
+      expect.soft(ellipsis, `${where} "${String(shown)}" ends in an ellipsis`).toBe(false);
+    }
+  }
+}
+
 /** Each day header shows its whole name and sits on top of its column. */
 async function expectAlignedDayHeaders(panel: Locator, where: string): Promise<void> {
   const columns = await panel.evaluate((root) => {
@@ -258,6 +277,11 @@ for (const screen of SCREENS) {
         await loaded(panel.getByText('pc-online'));
         await loaded(panel.getByText(/Practical exam for the vocational training/));
         await expectReadableMachineNames(panel, `${size} [classroom-machines]`);
+        if (touch) await expectUncutMachineRowText(panel, `${size} [classroom-machines]`);
+        // The screenshot is of the viewport: show the row with the longest label.
+        await panel
+          .getByText('pc-exempt', { exact: true })
+          .evaluate((name) => name.scrollIntoView({ block: 'center' }));
         return undefined;
       });
       await check('classroom-machines-menu', async () => {
@@ -266,6 +290,7 @@ for (const screen of SCREENS) {
         const menu = page.getByRole('menu');
         // Takes clipping by any scrolling ancestor into account.
         await expect.soft(menu).toBeInViewport({ ratio: 0.99 });
+        await expect.soft(menu.getByRole('menuitem')).toHaveCount(2);
         return menu;
       });
       await check('classroom-schedule', async () => {
@@ -278,12 +303,16 @@ for (const screen of SCREENS) {
         const weeklyBox = await panel
           .getByRole('button', { name: 'Weekly', exact: true })
           .boundingBox();
-        expect
-          .soft(
-            (weeklyBox?.x ?? 0) + (weeklyBox?.width ?? 0),
-            `${where} right edge of the "Weekly" button, against its card`
-          )
-          .toBeLessThanOrEqual((panelBox?.x ?? 0) + (panelBox?.width ?? 0));
+        expect.soft(panelBox, `${where} box of the schedule card`).not.toBeNull();
+        expect.soft(weeklyBox, `${where} box of the "Weekly" button`).not.toBeNull();
+        if (panelBox && weeklyBox) {
+          expect
+            .soft(
+              weeklyBox.x + weeklyBox.width,
+              `${where} right edge of the "Weekly" button, against its card`
+            )
+            .toBeLessThanOrEqual(panelBox.x + panelBox.width);
+        }
         if (width >= CALENDAR_GRID_BREAKPOINT) await expectAlignedDayHeaders(panel, where);
         return undefined;
       });

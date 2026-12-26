@@ -412,6 +412,7 @@ describe('ClassroomMachinesCard', () => {
     const label = screen.getByText('Firefox extension: 2/3 profiles');
     expect(label).toHaveClass('text-amber-600');
     expect(label).toHaveAttribute('title', expect.stringContaining('Last checked:'));
+    expect(label).toHaveAttribute('title', expect.stringContaining('2/3 profiles'));
   });
 
   it('renders full registration neutrally and omits the line for non-reporting machines', () => {
@@ -438,7 +439,7 @@ describe('ClassroomMachinesCard', () => {
 
     const label = screen.getByText('Firefox extension: 3/3 profiles');
     expect(label).toHaveClass('text-slate-500');
-    expect(label).not.toHaveAttribute('title');
+    expect(label).toHaveAttribute('title', label.textContent);
     // machine-2 sent no firefoxRegistration (old agent): no Firefox line at all.
     expect(screen.getAllByText(/Firefox extension:/)).toHaveLength(1);
   });
@@ -496,8 +497,9 @@ describe('ClassroomMachinesCard', () => {
 
       const pending = screen.getByText(/Uninstall pending since/);
       for (const line of [pending.parentElement?.firstElementChild, pending]) {
-        expect(line).toHaveClass('md:truncate');
+        expect(line).toHaveClass('md:truncate', 'touch:whitespace-normal', 'touch:text-clip');
         expect(line).not.toHaveClass('truncate');
+        expect(line).toHaveAttribute('title', line?.textContent);
       }
     });
 
@@ -608,6 +610,9 @@ describe('ClassroomMachinesCard', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Select all'));
+    for (const name of ['Exempt selected (2)', 'Clear']) {
+      expect(screen.getByRole('button', { name })).toHaveClass('touch:min-h-11');
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Exempt selected (2)' }));
 
     expect(screen.getByText('Exempt 2 computers')).toBeInTheDocument();
@@ -652,6 +657,7 @@ describe('ClassroomMachinesCard', () => {
     fireEvent.click(screen.getByLabelText('Select pc-02'));
     const bulkSelect = document.getElementById('bulk-exemption-group') as HTMLSelectElement;
     fireEvent.change(bulkSelect, { target: { value: 'group-x' } });
+    expect(screen.getByRole('button', { name: 'Apply to 2' })).toHaveClass('touch:min-h-11');
     fireEvent.click(screen.getByRole('button', { name: 'Apply to 2' }));
 
     expect(onCreateExemption).toHaveBeenNthCalledWith(1, 'machine-1', 'group-x');
@@ -695,6 +701,20 @@ describe('ClassroomMachinesCard', () => {
     }
   });
 
+  it('keeps the diagnostics lines whole on touch and titled where a mouse can cut them', () => {
+    const classroom = buildClassroom();
+    classroom.machines = classroom.machines?.map((m) => ({
+      ...m,
+      configPosture: { sinkholeFastFail: 'true' },
+    }));
+    render(<ClassroomMachinesCard {...buildProps({ classroom })} />);
+
+    for (const line of screen.getAllByText(/Technical diagnostics:/)) {
+      expect(line).toHaveClass('md:truncate', 'touch:whitespace-normal', 'touch:text-clip');
+      expect(line).toHaveAttribute('title', line.textContent);
+    }
+  });
+
   it('keeps exempting as the primary row action beside the menu', () => {
     render(<ClassroomMachinesCard {...buildProps({ exemptionByMachineId: new Map() })} />);
     expect(screen.getAllByRole('button', { name: 'Exempt' })).toHaveLength(2);
@@ -702,7 +722,7 @@ describe('ClassroomMachinesCard', () => {
     expect(screen.queryByRole('button', { name: 'Remove computer' })).not.toBeInTheDocument();
   });
 
-  it('lets the exemption label truncate before the machine name does, keeping its full text', () => {
+  it('lets the exemption label give way before the machine name, wrapping below md and on touch', () => {
     render(
       <ClassroomMachinesCard
         {...buildProps({
@@ -716,8 +736,16 @@ describe('ClassroomMachinesCard', () => {
     const label = screen.getByText(/no restriction/);
     expect(label).toHaveAttribute('title', label.textContent);
     expect(label.textContent).toContain('Practical exam');
-    expect(label).toHaveClass('min-w-16', 'truncate');
-    expect(screen.getByText('pc-01').parentElement).toHaveClass('min-w-24', 'flex-auto');
+    expect(label).toHaveClass('min-w-16', 'break-words', 'rounded-lg');
+    expect(label).toHaveClass('md:truncate', 'md:rounded-full');
+    expect(label).toHaveClass('touch:whitespace-normal', 'touch:text-clip', 'touch:rounded-lg');
+    expect(label).not.toHaveClass('truncate');
+    expect(label).not.toHaveClass('rounded-full');
+    expect(screen.getByText('pc-01').parentElement).toHaveClass(
+      'min-w-24',
+      'flex-auto',
+      'md:touch:min-w-48'
+    );
   });
 
   it('puts name and status above the controls below md', () => {

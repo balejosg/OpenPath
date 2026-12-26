@@ -56,6 +56,19 @@ const classrooms = Array.from({ length: 24 }, (_, index) => {
           hostname,
           lastSeen: iso(-1),
           status: machine === 3 ? 'stale' : machine > 5 ? 'offline' : 'online',
+          // The last row gets the longest menu and one more status line.
+          ...(machine === MACHINE_HOSTNAMES.length - 1
+            ? {
+                decommission: {
+                  state: 'pending',
+                  requestedAt: iso(-1),
+                  startedAt: null,
+                  attempt: null,
+                  failedAt: null,
+                  lastError: null,
+                },
+              }
+            : {}),
         }))
       : [];
   return {
