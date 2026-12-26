@@ -53,6 +53,9 @@ function resolveChromiumExecutablePath(): string | undefined {
 
 const chromiumExecutablePath = resolveChromiumExecutablePath();
 
+// Sets its own viewports and touch emulation, so it runs once, in the chromium project.
+const OWN_VIEWPORTS_SPEC = /responsive\.spec\.ts/;
+
 export default defineConfig({
   testDir: './e2e',
 
@@ -121,17 +124,20 @@ export default defineConfig({
           : {}),
       },
       grep: /@responsive|@mobile/,
+      testIgnore: OWN_VIEWPORTS_SPEC,
     },
-    /* Tablet viewport - use Galaxy Tab S4 (chromium-based) */
+    /* Tablet viewport in portrait, inside the 768-1023 px range - chromium-based touch device */
     {
       name: 'tablet',
       use: {
         ...devices['Galaxy Tab S4'],
+        viewport: { width: 810, height: 1080 },
         ...(chromiumExecutablePath
           ? { launchOptions: { executablePath: chromiumExecutablePath } }
           : {}),
       },
       grep: /@responsive|@tablet/,
+      testIgnore: OWN_VIEWPORTS_SPEC,
     },
   ],
 

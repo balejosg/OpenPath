@@ -1,0 +1,334 @@
+/**
+ * Mocked tRPC reads for responsive.spec.ts: long names, many rows and every row
+ * variant, so each screen is measured with the content that stresses its layout.
+ * Procedures that are not listed here reach the real e2e API.
+ */
+
+import type { Page, Route } from '@playwright/test';
+
+const HOUR = 3_600_000;
+const now = Date.now();
+const iso = (offsetHours: number): string => new Date(now + offsetHours * HOUR).toISOString();
+
+export const LONG_CLASSROOM_NAME = 'Computer Science and Robotics Laboratory - Second Floor East';
+const LONG_HOSTNAME = 'lab-computer-robotics-second-floor-pc-01';
+const LONG_GROUP_NAME = 'Advanced Vocational Training - Web Development Allowed Sites';
+export const RULES_GROUP_NAME = 'responsive-group';
+export const PENDING_DOMAIN = 'interactive-simulations.science-education-platform.example';
+export const RULE_ROOTS = ['example.org', 'wikipedia.org', 'school-resources.test', 'video.test'];
+
+const group = (id: string, name: string, displayName: string, enabled = true) => ({
+  id,
+  name,
+  displayName,
+  enabled,
+  whitelistCount: 1234,
+  blockedSubdomainCount: 56,
+  blockedPathCount: 78,
+  visibility: 'private',
+});
+
+const groups = [
+  group('rg-main', RULES_GROUP_NAME, 'Responsive Group'),
+  group('rg-long', 'vocational-web-development', LONG_GROUP_NAME),
+  group('rg-exam', 'exam-mode', 'Exam mode'),
+  group('rg-off', 'retired-group', 'Retired group', false),
+];
+
+const classrooms = Array.from({ length: 24 }, (_, index) => {
+  const id = `rr-${String(index + 1)}`;
+  const name = index === 0 ? LONG_CLASSROOM_NAME : `Room ${String(index + 1).padStart(2, '0')}`;
+  const machines =
+    index === 0
+      ? [
+          'pc-online',
+          'pc-exempt',
+          LONG_HOSTNAME,
+          'pc-stale',
+          'pc-05',
+          'pc-06',
+          'pc-07',
+          'pc-08',
+        ].map((hostname, machine) => ({
+          id: `${id}-m${String(machine + 1)}`,
+          hostname,
+          lastSeen: iso(-1),
+          status: machine === 3 ? 'stale' : machine > 5 ? 'offline' : 'online',
+        }))
+      : [];
+  return {
+    id,
+    name,
+    displayName: name,
+    defaultGroupId: 'rg-long',
+    defaultGroupDisplayName: LONG_GROUP_NAME,
+    activeGroup: null,
+    activeGroupId: null,
+    currentGroupId: 'rg-long',
+    currentGroupDisplayName: LONG_GROUP_NAME,
+    currentGroupSource: 'default',
+    status: index % 5 === 4 ? 'degraded' : 'operational',
+    machineCount: machines.length,
+    onlineMachineCount: machines.filter((machine) => machine.status === 'online').length,
+    computerCount: machines.length,
+    machines,
+  };
+});
+
+const exemptions = [
+  {
+    id: 'rr-exemption',
+    machineId: 'rr-1-m2',
+    machineHostname: 'pc-exempt',
+    classroomId: 'rr-1',
+    scheduleId: null,
+    groupId: 'rg-long',
+    source: 'operational',
+    reason: 'Practical exam for the vocational training students',
+    createdBy: 'admin',
+    createdAt: iso(-1),
+    expiresAt: iso(2),
+  },
+];
+
+const scheduleBase = {
+  classroomId: 'rr-1',
+  groupId: 'rg-long',
+  groupDisplayName: LONG_GROUP_NAME,
+  teacherId: 'rr-teacher',
+  teacherName: 'Maria Fernanda Gonzalez de la Torre',
+  createdAt: iso(-48),
+  isMine: true,
+  canEdit: true,
+};
+
+const weeklySchedules = [1, 2, 3, 4, 5].map((dayOfWeek) => ({
+  ...scheduleBase,
+  id: `rr-weekly-${String(dayOfWeek)}`,
+  dayOfWeek,
+  startTime: `${String(7 + dayOfWeek).padStart(2, '0')}:00`,
+  endTime: `${String(9 + dayOfWeek).padStart(2, '0')}:00`,
+  recurrence: 'weekly',
+}));
+
+const oneOffSchedules = [24, 48, 72].map((offset) => ({
+  ...scheduleBase,
+  id: `rr-oneoff-${String(offset)}`,
+  startAt: iso(offset),
+  endAt: iso(offset + 2),
+  recurrence: 'one_off',
+}));
+
+const LONG_COMMENT =
+  'Requested by the science department for the second term project; review again before the exams.';
+
+const rule = (index: number, type: string, value: string, enabled = true, comment = '') => ({
+  id: `rr-rule-${String(index)}`,
+  groupId: 'rg-main',
+  type,
+  value,
+  enabled,
+  comment: comment === '' ? null : comment,
+  createdAt: iso(-index),
+  expiresAt: null,
+  untilClassEnds: false,
+});
+
+const rules = [
+  rule(1, 'whitelist', 'example.org'),
+  rule(2, 'whitelist', 'documentation.example.org', true, LONG_COMMENT),
+  rule(3, 'blocked_subdomain', 'ads.example.org'),
+  rule(4, 'blocked_path', 'example.org/forum/threads/a-very-long-thread-identifier-about-games'),
+  rule(5, 'whitelist', 'wikipedia.org'),
+  rule(6, 'allowed_path', 'wikipedia.org/wiki/Photosynthesis', true, LONG_COMMENT),
+  rule(7, 'whitelist', 'school-resources.test', false),
+  rule(8, 'blocked_subdomain', 'chat.school-resources.test'),
+  rule(9, 'blocked_path', 'school-resources.test/profile/*', false, LONG_COMMENT),
+  rule(10, 'whitelist', 'video.test'),
+  rule(11, 'allowed_path', 'video.test/watch/lesson-01'),
+  rule(12, 'blocked_path', '*/*game*'),
+];
+
+/** Larger than one page, so the pagination bar is on screen. */
+const RULE_TOTAL = 120;
+
+const groupedRules = RULE_ROOTS.map((root) => {
+  const own = rules.filter((r) => r.value.split('/')[0]?.endsWith(root) ?? false);
+  return {
+    root,
+    rules: own,
+    status: own.some((r) => r.type.startsWith('blocked')) ? 'mixed' : 'allowed',
+  };
+});
+
+const users = Array.from({ length: 12 }, (_, index) => ({
+  id: `rr-user-${String(index + 1)}`,
+  name: `Maria Fernanda Gonzalez de la Torre ${String(index + 1)}`,
+  email: `maria.fernanda.gonzalez.de.la.torre.${String(index + 1)}@secondary-school.example.org`,
+  isActive: index % 4 !== 3,
+  roles: (['admin', 'teacher', 'student'] as const)
+    .slice(0, (index % 3) + 1)
+    .reverse()
+    .map((role) => ({ role, groupIds: [] })),
+}));
+
+const domainRequest = (
+  index: number,
+  status: 'pending' | 'approved' | 'rejected',
+  domain: string
+) => ({
+  id: `rr-request-${String(index)}`,
+  domain,
+  reason: 'We need this site for the practical activity of the second term.',
+  requesterEmail: 'maria.fernanda.gonzalez.de.la.torre@secondary-school.example.org',
+  groupId: 'rg-long',
+  source: 'firefox-extension',
+  machineHostname: LONG_HOSTNAME,
+  originHost: 'classroom-portal.example.org',
+  blockCause: { kind: 'not_allowed' },
+  access:
+    status === 'approved'
+      ? { state: 'allowed', rules: [domain], expiresAt: null, untilClassEnds: false }
+      : { state: 'none', rules: [], expiresAt: null, untilClassEnds: false },
+  classDurationAvailable: true,
+  status,
+  createdAt: iso(-index),
+  updatedAt: iso(-index),
+  resolvedAt: status === 'pending' ? null : iso(-index),
+  resolvedBy: status === 'pending' ? null : 'maria.fernanda.gonzalez.de.la.torre',
+});
+
+const requests = [
+  domainRequest(1, 'pending', PENDING_DOMAIN),
+  domainRequest(2, 'pending', 'khan.example'),
+  domainRequest(3, 'pending', 'a.example'),
+  domainRequest(4, 'approved', 'media.encyclopedia-for-students.example'),
+  domainRequest(5, 'approved', 'maps.example'),
+  domainRequest(6, 'rejected', 'free-online-games-and-videos.example'),
+];
+
+const appRequests = [
+  {
+    id: 'rr-app-request',
+    classroomId: 'rr-1',
+    publisherName: 'O=EDUCATIONAL SOFTWARE FOUNDATION',
+    publisherOrganization: 'Educational Software Foundation International',
+    productName: 'Interactive Robotics Programming Environment',
+    displayName: 'Robotics Programming Environment 2026',
+    sampleBinary: 'interactive-robotics-programming-environment-setup.exe',
+    reason: 'Needed for the robotics practice.',
+    clientVersion: '1.0.0',
+    status: 'pending',
+    requestCount: 3,
+    machineHostnames: [LONG_HOSTNAME, 'pc-online', 'pc-exempt'],
+    createdAt: iso(-2),
+    updatedAt: iso(-2),
+    resolvedAt: null,
+    resolvedBy: null,
+    resolutionNote: null,
+    interpreterWarning: true,
+  },
+];
+
+const approvedApps = [1, 2].map((index) => ({
+  id: `rr-app-${String(index)}`,
+  classroomId: 'rr-1',
+  publisherName: 'O=EDUCATIONAL SOFTWARE FOUNDATION',
+  publisherOrganization: 'Educational Software Foundation International',
+  productName: `Scientific Graphing Calculator ${String(index)}`,
+  approvedBy: 'maria.fernanda.gonzalez.de.la.torre@secondary-school.example.org',
+  approvedAt: iso(-24),
+  sourceRequestId: null,
+  interpreterWarning: index === 1,
+}));
+
+type Input = Record<string, unknown>;
+
+function filterRules(input: Input) {
+  return rules.filter(
+    (r) =>
+      (input.type === undefined || r.type === input.type) &&
+      (input.enabled === undefined || r.enabled === input.enabled)
+  );
+}
+
+const reads: Record<string, (input: Input) => unknown> = {
+  'classrooms.list': () => classrooms,
+  'classrooms.listExemptions': () => ({ exemptions }),
+  'classrooms.listFavorites': () => [],
+  'classrooms.listApprovedApps': () => approvedApps,
+  'classrooms.listAppRequests': () => appRequests,
+  'classrooms.getVmInternet': () => ({
+    classroomId: 'rr-1',
+    blockedByDefault: true,
+    allowedUntil: null,
+    effective: 'blocked',
+    classActive: true,
+    classEndAvailable: true,
+    machines: {
+      total: 8,
+      blocked: 5,
+      allowed: 0,
+      withoutVirtualBox: 1,
+      pending: ['pc-07'],
+      failed: ['pc-08'],
+      unconfirmed: 1,
+    },
+  }),
+  'enrollmentPin.getActivePin': () => ({
+    active: false,
+    pin: null,
+    expiresAt: null,
+    useCount: 0,
+  }),
+  'schedules.getByClassroom': () => ({ schedules: weeklySchedules, oneOffSchedules }),
+  'groups.list': () => groups,
+  'groups.listRules': (input) => filterRules(input),
+  'groups.listRulesPaginated': (input) => ({ rules: filterRules(input), total: RULE_TOTAL }),
+  'groups.listRulesGrouped': () => ({
+    groups: groupedRules,
+    totalGroups: RULE_TOTAL,
+    totalRules: RULE_TOTAL,
+  }),
+  'users.list': () => users,
+  'requests.list': (input) =>
+    requests.filter((r) => input.status === undefined || r.status === input.status),
+  'requests.listGroups': () => groups.map((g) => ({ id: g.id, name: g.name, path: g.name })),
+};
+
+async function fulfillTrpc(route: Route): Promise<void> {
+  const url = new URL(route.request().url());
+  const procedures = (url.pathname.split('/trpc/')[1] ?? '').split(',');
+  if (route.request().method() !== 'GET' || !procedures.some((name) => name in reads)) {
+    await route.fallback();
+    return;
+  }
+
+  const batched = url.searchParams.get('batch') === '1';
+  const parsed = JSON.parse(url.searchParams.get('input') ?? '{}') as Record<string, Input>;
+  const inputFor = (index: number): Input =>
+    (batched ? parsed[String(index)] : (parsed as Input)) ?? {};
+  const mocked = (name: string, index: number) => {
+    const read = reads[name];
+    return read ? { result: { data: read(inputFor(index)) } } : undefined;
+  };
+
+  if (procedures.every((name) => name in reads)) {
+    const body = procedures.map(mocked);
+    await route.fulfill({ json: batched ? body : body[0] });
+    return;
+  }
+
+  // A batch that mixes mocked and real procedures: keep the real entries and
+  // replace the whole mocked ones (the API answers errors for the made-up ids).
+  const response = await route.fetch();
+  const real = (await response.json()) as unknown[];
+  await route.fulfill({
+    status: 200,
+    json: procedures.map((name, index) => mocked(name, index) ?? real[index]),
+  });
+}
+
+export async function mockResponsiveData(page: Page): Promise<void> {
+  await page.route(/\/trpc\//, fulfillTrpc);
+}

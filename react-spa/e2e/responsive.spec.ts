@@ -1,0 +1,315 @@
+/**
+ * Measures every main screen at phone, tablet and desktop widths.
+ *
+ * Failures are soft and name the width, the screen and the element, so one run
+ * lists everything that is wrong. RESPONSIVE_SCREENSHOTS=<dir> also saves one
+ * screenshot per width and screen.
+ */
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { auditScreen } from './fixtures/responsive-checks';
+import {
+  LONG_CLASSROOM_NAME,
+  mockResponsiveData,
+  PENDING_DOMAIN,
+  RULE_ROOTS,
+  RULES_GROUP_NAME,
+} from './fixtures/responsive-data';
+import { ADMIN_CREDENTIALS } from './fixtures/test-utils';
+
+const SCREENS = [
+  { width: 360, height: 740, touch: true },
+  { width: 390, height: 844, touch: true },
+  { width: 768, height: 1024, touch: true },
+  { width: 1024, height: 768, touch: true },
+  { width: 1280, height: 800, touch: false },
+];
+
+/** Below this width the sidebar is a drawer. */
+const DRAWER_BREAKPOINT = 1024;
+
+const DISABLE_MOTION =
+  '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}';
+
+/** The content is there. Whether it has room to show is for the checks to say. */
+const loaded = (content: Locator): Promise<void> => expect(content.first()).toBeAttached();
+
+/**
+ * Loads the app and moves to a route the way Back/Forward does, so the spec does
+ * not depend on the server answering deep links.
+ */
+async function visit(page: Page, path: string): Promise<void> {
+  await page.goto('./');
+  await loaded(page.locator('#root > *'));
+  await page.evaluate((target) => {
+    window.history.pushState(null, '', target);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
+
+/**
+ * Screens are opened without pointer checks: a control that is off screen or
+ * covered must not stop the screen behind it from being measured. A disabled one
+ * ignores the event, so wait for it to be enabled.
+ */
+async function press(control: Locator): Promise<void> {
+  await expect(control).toBeEnabled();
+  await control.dispatchEvent('click');
+}
+
+/** Opens one classroom. Every visit to a classroom in this spec goes through here. */
+async function openClassroom(page: Page, name: string): Promise<void> {
+  await visit(page, '/classrooms');
+  await press(page.getByRole('button', { name, exact: true }));
+  await expect(page.getByRole('tablist', { name: /classroom detail sections/i })).toBeAttached();
+}
+
+async function openClassroomTab(page: Page, tab: string): Promise<Locator> {
+  await openClassroom(page, LONG_CLASSROOM_NAME);
+  await press(page.locator(`#classroom-detail-tab-${tab}`));
+  const panel = page.locator(`#classroom-detail-panel-${tab}`);
+  await expect(panel).toBeAttached();
+  return panel;
+}
+
+async function openRules(page: Page): Promise<void> {
+  await visit(page, '/policies');
+  await press(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
+  await expect(page.getByText(RULE_ROOTS[0] ?? '', { exact: true }).first()).toBeAttached();
+}
+
+for (const screen of SCREENS) {
+  const { width, height, touch } = screen;
+  const size = `${String(width)}x${String(height)} ${touch ? 'touch' : 'mouse'}`;
+
+  test.describe(`Responsive layout ${size}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+
+    test(`fits and stays usable at ${size} @responsive`, async ({ page }) => {
+      test.setTimeout(150_000);
+      page.setDefaultTimeout(5_000);
+
+      let pendingRequests = 0;
+      const isRead = (url: string) => url.includes('/trpc/') && !url.includes('Subscription');
+      page.on('request', (request) => {
+        if (isRead(request.url())) pendingRequests += 1;
+      });
+      page.on('requestfinished', (request) => {
+        if (isRead(request.url())) pendingRequests -= 1;
+      });
+      page.on('requestfailed', (request) => {
+        if (isRead(request.url())) pendingRequests -= 1;
+      });
+
+      await page.addInitScript((css) => {
+        document.addEventListener('DOMContentLoaded', () => {
+          const style = document.createElement('style');
+          style.textContent = css;
+          document.head.appendChild(style);
+        });
+      }, DISABLE_MOTION);
+      await mockResponsiveData(page);
+
+      const reportedOnce = new Set<string>();
+
+      /** Reaches a screen and measures it; a screen that cannot be reached is a failure too. */
+      const check = async (name: string, open: () => Promise<Locator | undefined>) => {
+        await test.step(name, async () => {
+          const where = `${size} [${name}]`;
+          let scope: Locator;
+          try {
+            scope = (await open()) ?? page.locator('body');
+            await expect.poll(() => pendingRequests, { timeout: 5_000 }).toBeLessThanOrEqual(0);
+          } catch (error) {
+            const reason = error instanceof Error ? error.message.split('\n').slice(0, 6) : [];
+            expect.soft('unreachable', `${where} screen not reached: ${reason.join(' ')}`).toBe('');
+            return;
+          }
+
+          const shots = process.env.RESPONSIVE_SCREENSHOTS;
+          if (shots) {
+            await page.screenshot({ path: `${shots}/${String(width)}-${name}.png` });
+          }
+
+          const found = await auditScreen(page, scope, { width, touch });
+          const parked = found.parked.filter((line) => !reportedOnce.has(line));
+          parked.forEach((line) => reportedOnce.add(line));
+
+          const results = {
+            'sideways scroll': found.scroll,
+            'controls outside the screen': found.outside,
+            'controls with opacity 0': found.invisible,
+            'touch targets under 24x24': found.small,
+            'hidden controls reachable by keyboard': parked,
+          };
+          for (const [title, lines] of Object.entries(results)) {
+            expect.soft(lines.length, `${where} ${title}:\n  - ${lines.join('\n  - ')}\n`).toBe(0);
+          }
+        });
+      };
+
+      await page.goto('./');
+      if (touch) {
+        const pointer = await page.evaluate(() => ({
+          noHover: matchMedia('(hover: none)').matches,
+          coarse: matchMedia('(pointer: coarse)').matches,
+        }));
+        expect(pointer, 'touch emulation is not active').toEqual({ noHover: true, coarse: true });
+      }
+
+      await check('login', async () => {
+        await expect(page.locator('input[type="password"]')).toBeVisible();
+        return undefined;
+      });
+      await check('register', async () => {
+        await visit(page, '/register');
+        await expect(page.locator('input[type="password"]').first()).toBeVisible();
+        return undefined;
+      });
+
+      await page.goto('./');
+      await page.locator('input[type="email"]').fill(ADMIN_CREDENTIALS.email);
+      await page.locator('input[type="password"]').fill(ADMIN_CREDENTIALS.password);
+      await page.getByRole('button', { name: /^(Entrar|Sign in)$/i }).click();
+      await expect(page.getByTestId('openpath-shell-main')).toBeVisible({ timeout: 15_000 });
+
+      await check('dashboard', async () => {
+        await page.goto('./');
+        await expect(page.getByTestId('openpath-shell-main')).toBeVisible();
+        return undefined;
+      });
+      await check('classroom-list', async () => {
+        await visit(page, '/classrooms');
+        await loaded(page.getByRole('button', { name: LONG_CLASSROOM_NAME, exact: true }));
+        return undefined;
+      });
+      await check('classroom-settings', async () => {
+        await openClassroomTab(page, 'settings');
+        return undefined;
+      });
+      await check('classroom-machines', async () => {
+        const panel = await openClassroomTab(page, 'machines');
+        await loaded(panel.getByText('pc-exempt'));
+        return undefined;
+      });
+      await check('classroom-schedule', async () => {
+        const panel = await openClassroomTab(page, 'schedule');
+        await loaded(panel.getByText('Classroom schedule'));
+        return undefined;
+      });
+      await check('classroom-apps', async () => {
+        const panel = await openClassroomTab(page, 'apps');
+        await loaded(panel.getByTestId('allowed-app-row'));
+        return undefined;
+      });
+      await check('groups', async () => {
+        await visit(page, '/policies');
+        await loaded(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
+        return undefined;
+      });
+      await check('rules-flat', async () => {
+        await openRules(page);
+        return undefined;
+      });
+      await check('rules-selection', async () => {
+        await openRules(page);
+        for (let selected = 0; selected < 3; selected += 1) {
+          await press(page.getByTitle('Select', { exact: true }).first());
+        }
+        // Only the bulk bar: the table behind it is measured in rules-flat.
+        const bar = page.getByTitle('Cancel selection').locator('../..');
+        await expect(bar).toBeVisible();
+        return bar;
+      });
+      await check('rules-tree', async () => {
+        await openRules(page);
+        await press(page.getByTitle('Hierarchical view'));
+        for (const root of RULE_ROOTS) {
+          await press(page.getByRole('row').filter({ hasText: root }).first());
+        }
+        await loaded(page.getByText('lesson-01'));
+        return undefined;
+      });
+      await check('users', async () => {
+        await visit(page, '/users');
+        await loaded(page.getByTestId('users-table'));
+        await loaded(page.getByText('maria.fernanda'));
+        return undefined;
+      });
+      await check('requests-pending', async () => {
+        await visit(page, '/domain-requests');
+        await loaded(page.getByText(PENDING_DOMAIN));
+        return undefined;
+      });
+      await check('requests-history', async () => {
+        await visit(page, '/domain-requests');
+        await press(page.getByRole('tab', { name: /History/ }));
+        await loaded(page.getByTestId('history-row'));
+        return undefined;
+      });
+      await check('settings', async () => {
+        await visit(page, '/settings');
+        await expect(page.getByTestId('openpath-shell-main')).toBeVisible();
+        return undefined;
+      });
+      await check('bell-panel', async () => {
+        await visit(page, '/settings');
+        await press(page.getByRole('button', { name: /pending (approval )?requests/i }));
+        const panel = page.getByRole('dialog', { name: /pending (approval )?requests/i });
+        await loaded(panel.getByText(PENDING_DOMAIN));
+        return panel;
+      });
+      if (width < DRAWER_BREAKPOINT) {
+        await check('navigation-drawer', async () => {
+          await visit(page, '/settings');
+          const menu = page.getByRole('button', { name: 'Open menu' });
+          await loaded(page.getByTestId('openpath-shell-main'));
+          if (!(await menu.isVisible())) {
+            throw new Error('there is no "Open menu" button: the sidebar is not a drawer here');
+          }
+          await press(menu);
+          const drawer = page.locator('aside').first();
+          await expect(drawer).toBeInViewport();
+          return drawer;
+        });
+      }
+
+      const dialog = async (): Promise<Locator> => {
+        const open = page.getByRole('dialog').last();
+        await expect(open).toBeVisible();
+        return open;
+      };
+      await check('dialog-new-classroom', async () => {
+        await visit(page, '/classrooms');
+        await press(page.getByTestId('classrooms-new-button'));
+        return dialog();
+      });
+      await check('dialog-weekly-schedule', async () => {
+        const panel = await openClassroomTab(page, 'schedule');
+        await press(panel.getByRole('button', { name: 'Weekly', exact: true }));
+        return dialog();
+      });
+      await check('dialog-one-off-schedule', async () => {
+        const panel = await openClassroomTab(page, 'schedule');
+        await press(panel.getByRole('button', { name: 'One-off', exact: true }));
+        return dialog();
+      });
+      await check('dialog-exemption', async () => {
+        const panel = await openClassroomTab(page, 'machines');
+        await press(panel.getByRole('button', { name: 'Exempt', exact: true }).first());
+        return dialog();
+      });
+      await check('dialog-approve-request', async () => {
+        await visit(page, '/domain-requests');
+        await press(
+          page
+            .getByRole('button', { name: 'Approve', exact: true })
+            .filter({ visible: true })
+            .first()
+        );
+        return dialog();
+      });
+    });
+  });
+}
