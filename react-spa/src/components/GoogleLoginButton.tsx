@@ -8,48 +8,73 @@ interface GoogleLoginButtonProps {
   disabled?: boolean;
 }
 
+/** Google draws its button at a fixed pixel width, within these limits. */
+const MIN_BUTTON_WIDTH = 200;
+const MAX_BUTTON_WIDTH = 300;
+
 const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({ onSuccess, disabled }) => {
   const { isLoaded, initGoogleAuth } = useGoogleAuth();
+  const containerRef = useRef<HTMLDivElement>(null);
   const googleButtonRef = useRef<HTMLDivElement>(null);
-  const initializedRef = useRef(false);
+  const onSuccessRef = useRef(onSuccess);
   const t = useT();
 
   useEffect(() => {
-    // Only initialize once when loaded and not disabled
-    if (isLoaded && !disabled && !initializedRef.current && googleButtonRef.current) {
-      initializedRef.current = true;
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
 
-      initGoogleAuth((response: GoogleCredentialResponse) => {
-        onSuccess(response.credential);
-      });
+  useEffect(() => {
+    const container = containerRef.current;
+    const target = googleButtonRef.current;
+    if (!isLoaded || disabled || !container || !target) return undefined;
 
-      // Render directly to the ref element
-      window.google?.accounts.id.renderButton(googleButtonRef.current, {
+    initGoogleAuth((response: GoogleCredentialResponse) => {
+      onSuccessRef.current(response.credential);
+    });
+
+    let drawnWidth = 0;
+    const draw = () => {
+      const available = container.clientWidth;
+      // Nothing to measure while hidden: keep what is drawn.
+      if (!available && drawnWidth) return;
+      const width = available
+        ? Math.min(Math.max(available, MIN_BUTTON_WIDTH), MAX_BUTTON_WIDTH)
+        : MAX_BUTTON_WIDTH;
+      if (width === drawnWidth) return;
+      drawnWidth = width;
+
+      target.replaceChildren();
+      window.google?.accounts.id.renderButton(target, {
         theme: 'outline',
         size: 'large',
-        width: '300', // Fixed width in pixels (not %)
+        width: String(width),
         text: 'signin_with',
         shape: 'rectangular',
         logo_alignment: 'left',
       });
-    }
-  }, [isLoaded, disabled, initGoogleAuth, onSuccess]);
+    };
 
-  // Reset initialized state if disabled changes
-  useEffect(() => {
-    if (disabled) {
-      initializedRef.current = false;
-    }
-  }, [disabled]);
+    draw();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(draw);
+    observer?.observe(container);
+    return () => {
+      observer?.disconnect();
+    };
+  }, [isLoaded, disabled, initGoogleAuth]);
 
   return (
-    <div className="w-full flex justify-center my-4" data-testid="google-login-container">
+    // Its content does not widen it, so it follows the space around it in both directions.
+    <div
+      ref={containerRef}
+      className="w-full flex justify-center my-4 [contain:inline-size]"
+      data-testid="google-login-container"
+    >
       <div
-        className={`${disabled === true ? 'opacity-50 pointer-events-none' : ''} flex justify-center`}
+        className={`${disabled === true ? 'opacity-50 pointer-events-none' : ''} flex w-full justify-center`}
       >
         {!isLoaded && disabled !== true && (
           <div
-            className="w-[300px] h-10 bg-slate-100 animate-pulse rounded-lg border border-slate-200"
+            className="w-full max-w-[300px] h-10 bg-slate-100 animate-pulse rounded-lg border border-slate-200"
             aria-label={t('googleLogin.loadingButton')}
           />
         )}

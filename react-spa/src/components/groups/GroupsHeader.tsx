@@ -29,8 +29,8 @@ export function GroupsHeader({
     canCreateGroups && (activeView === 'my' || (admin && activeView === 'all'));
 
   return (
-    <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-      <div className="flex items-start justify-between gap-4">
+    <div className="flex flex-col xl:flex-row xl:justify-between xl:items-center gap-3">
+      <div className="flex items-start justify-between gap-4 max-sm:flex-col">
         <div>
           <h2 className="text-xl font-bold text-slate-900">
             {activeView === 'library'
@@ -50,7 +50,7 @@ export function GroupsHeader({
           <button
             onClick={() => onActiveViewChange('my')}
             aria-pressed={activeView === 'my'}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'my' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+            className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'my' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <Folder size={16} />
             <span className="hidden sm:inline">{t('groups.header.tabMy')}</span>
@@ -62,7 +62,7 @@ export function GroupsHeader({
             <button
               onClick={() => onActiveViewChange('all')}
               aria-pressed={activeView === 'all'}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+              className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
             >
               <Layers size={16} />
               <span className="hidden sm:inline">{t('groups.header.tabAll')}</span>
@@ -72,7 +72,7 @@ export function GroupsHeader({
           <button
             onClick={() => onActiveViewChange('library')}
             aria-pressed={activeView === 'library'}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'library' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+            className={`flex items-center gap-2 max-xl:whitespace-nowrap px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeView === 'library' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <BookOpen size={16} />
             <span className="hidden sm:inline">{t('groups.header.tabLibrary')}</span>
@@ -81,7 +81,7 @@ export function GroupsHeader({
       </div>
 
       {(headerActions ?? canOpenNewModal) && (
-        <div className="flex items-center gap-2 sm:justify-end">
+        <div className="flex items-center gap-2 xl:justify-end">
           {headerActions}
           {canOpenNewModal && (
             <button

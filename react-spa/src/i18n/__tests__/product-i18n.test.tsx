@@ -120,7 +120,7 @@ describe('product i18n', () => {
       'Loading your schedule...',
       "Today's schedule",
       'Schedule details',
-      'Search by domain or computer...',
+      'Domain or computer...',
       'Limpiar busqueda',
       'Mas nuevas',
       'All caught up',

@@ -18,6 +18,8 @@ import {
   RULE_ROOTS,
   RULES_GROUP_NAME,
   LONG_COMMENT,
+  UNBROKEN_NAMES,
+  unbrokenRequestReads,
 } from './fixtures/responsive-data';
 import { ADMIN_CREDENTIALS } from './fixtures/test-utils';
 
@@ -631,3 +633,150 @@ test.describe('Controls with a mouse', () => {
     await expect(actions).toHaveCSS('opacity', '1');
   });
 });
+
+/** Width the text of a field's placeholder lacks to be read whole. */
+const placeholderCutBy = (field: Locator): Promise<number> =>
+  field.evaluate((input: HTMLInputElement) => {
+    const style = getComputedStyle(input);
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context) throw new Error('no canvas');
+    context.font = style.font;
+    const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return Math.ceil(context.measureText(input.placeholder).width - room);
+  });
+
+const cutBy = (text: Locator): Promise<number> =>
+  text.evaluate((element) => element.scrollWidth - element.clientWidth);
+
+for (const { width, height, touch } of SCREENS.filter((screen) => screen.width >= 768)) {
+  test.describe(`Requests with unbroken names at ${String(width)}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+
+    test('keep the actions in view @responsive', async ({ page }) => {
+      await mockResponsiveData(page, unbrokenRequestReads);
+      await signIn(page);
+      await visit(page, '/domain-requests');
+      const table = page.getByTestId('domain-requests-desktop').locator('table');
+      await loaded(table.getByText(UNBROKEN_NAMES.domain));
+
+      expect(await pastItsBox(table), 'table past its box, px').toBeLessThanOrEqual(0);
+      for (const name of ['Approve', 'Reject', 'Delete']) {
+        await expect(table.getByTitle(name, { exact: true }).first()).toBeInViewport({ ratio: 1 });
+      }
+      await expect(
+        table.getByText(UNBROKEN_NAMES.hostname, { exact: true }).filter({ visible: true })
+      ).toHaveCount(3);
+
+      await press(page.getByRole('tab', { name: /History/ }));
+      await loaded(page.getByTestId('history-row'));
+      expect(
+        await page
+          .getByTestId('request-history-list')
+          .evaluate((list) => list.scrollWidth - list.clientWidth),
+        'history past its box, px'
+      ).toBeLessThanOrEqual(0);
+    });
+  });
+}
+
+test.describe('Requests filters on a tablet', () => {
+  test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true });
+
+  test('keep a usable search field @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+    await visit(page, '/domain-requests');
+    const search = page.locator('input[name="domain-requests-search"]');
+    await loaded(page.getByText(PENDING_DOMAIN));
+
+    const field = await search.boundingBox();
+    const icon = await search.locator('..').locator('svg').boundingBox();
+    if (!field || !icon) throw new Error('the search field or its icon is not shown');
+    expect(field.width, 'width of the search field').toBeGreaterThanOrEqual(256);
+    expect(icon.y + icon.height, 'bottom of the magnifier').toBeLessThanOrEqual(
+      field.y + field.height
+    );
+  });
+});
+
+for (const language of ['en', 'es']) {
+  test.describe(`Text on a phone in ${language}`, () => {
+    test.use({
+      viewport: { width: 360, height: 740 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    test('shows whole placeholders @responsive', async ({ page }) => {
+      await mockResponsiveData(page);
+      await signIn(page);
+      await page.evaluate((locale) => localStorage.setItem('openpath.locale', locale), language);
+
+      await visit(page, '/domain-requests');
+      await loaded(page.getByText(PENDING_DOMAIN));
+      expect(
+        await placeholderCutBy(page.locator('input[name="domain-requests-search"]')),
+        'requests search, px cut'
+      ).toBeLessThanOrEqual(0);
+
+      await visit(page, '/policies');
+      await loaded(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
+      expect(
+        await placeholderCutBy(page.locator('input[type="search"]')),
+        'groups search, px cut'
+      ).toBeLessThanOrEqual(0);
+
+      await press(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
+      await loaded(page.getByText(RULE_ROOTS[0] ?? '', { exact: true }));
+      const addSection = page.locator('section[aria-labelledby]').first();
+      const intents = addSection.getByRole('group').getByRole('button');
+      for (const intent of [0, 1]) {
+        await intents.nth(intent).tap();
+        expect(
+          await placeholderCutBy(addSection.locator('input')),
+          `add-rule field, intent ${String(intent)}, px cut`
+        ).toBeLessThanOrEqual(0);
+      }
+    });
+  });
+}
+
+test.describe('Long names on a phone', () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test('are read whole on the dashboard and the groups @responsive', async ({ page }) => {
+    await mockResponsiveData(page);
+    await signIn(page);
+
+    const row = page.getByTestId('dashboard-classroom-rr-1');
+    expect(await cutBy(row.getByText(LONG_CLASSROOM_NAME)), 'classroom name, px').toBe(0);
+    expect((await row.getByText(LONG_CLASSROOM_NAME).boundingBox())?.width).toBeGreaterThan(96);
+
+    await visit(page, '/policies');
+    const card = page.getByRole('button', { name: 'vocational-web-development', exact: true });
+    expect(await cutBy(card.getByRole('heading')), 'group name, px').toBe(0);
+    expect(
+      await card
+        .getByText(/^Advanced Vocational/)
+        .evaluate((element) => element.scrollHeight - element.clientHeight),
+      'group description, px'
+    ).toBeLessThanOrEqual(0);
+  });
+});
+
+for (const { width, height, touch } of SCREENS.filter((screen) => screen.width === 768)) {
+  test.describe(`Groups header at ${String(width)}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+
+    test('keeps each button on one line @responsive', async ({ page }) => {
+      await mockResponsiveData(page);
+      await signIn(page);
+      await visit(page, '/policies');
+
+      for (const name of [/New group/, /My groups/, /All groups/]) {
+        const button = page.getByRole('button', { name }).first();
+        expect(await boxHeight(button), `${name.source}, height`).toBeLessThanOrEqual(48);
+      }
+    });
+  });
+}

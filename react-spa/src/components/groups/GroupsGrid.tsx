@@ -133,14 +133,23 @@ export function GroupsGrid({
                   <Folder size={20} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-semibold text-slate-900 text-sm truncate">
+                  <h3
+                    className="font-semibold text-slate-900 text-sm truncate touch:whitespace-normal touch:[overflow-wrap:anywhere]"
+                    title={activeView === 'library' ? group.displayName : group.name}
+                  >
                     {activeView === 'library' ? group.displayName : group.name}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+                  <p
+                    className="text-xs text-slate-500 mt-1 line-clamp-1 touch:line-clamp-none touch:[overflow-wrap:anywhere]"
+                    title={activeView === 'library' ? group.name : group.description}
+                  >
                     {activeView === 'library' ? group.name : group.description}
                   </p>
                   {activeView === 'all' && !group.isOwn && (
-                    <p className="text-xs text-slate-400 mt-1 truncate">
+                    <p
+                      className="text-xs text-slate-400 mt-1 truncate touch:whitespace-normal touch:[overflow-wrap:anywhere]"
+                      title={group.ownerName ?? undefined}
+                    >
                       {group.ownerName ?? t('groups.grid.ownerUnassigned')}
                     </p>
                   )}

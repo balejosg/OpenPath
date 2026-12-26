@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi, type MockedFunction } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockedFunction } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 
 import GoogleLoginButton from '../GoogleLoginButton';
@@ -128,5 +128,87 @@ describe('GoogleLoginButton', () => {
 
     // initializedRef prevents a second call on re-render
     expect(mockInitGoogleAuth).toHaveBeenCalledTimes(1);
+  });
+
+  describe('width', () => {
+    let available = 0;
+    let resize: () => void = () => undefined;
+    const disconnect = vi.fn();
+
+    const drawnWidths = () =>
+      mockRenderButton.mock.calls.map(([, options]) => (options as { width: string }).width);
+
+    beforeEach(() => {
+      mockUseGoogleAuth.mockReturnValue({ isLoaded: true, initGoogleAuth: mockInitGoogleAuth });
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => available);
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe = vi.fn();
+          disconnect = disconnect;
+        }
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      [180, '200'],
+      [232, '232'],
+      [280, '280'],
+      [500, '300'],
+    ])('in a container of %i px asks Google for %s px', (containerWidth, width) => {
+      available = containerWidth;
+
+      render(<GoogleLoginButton onSuccess={vi.fn()} />);
+
+      expect(drawnWidths()).toEqual([width]);
+    });
+
+    it('draws again only when a resize changes the button width', () => {
+      available = 500;
+      render(<GoogleLoginButton onSuccess={vi.fn()} />);
+
+      for (const containerWidth of [400, 250, 250, 0, 600]) {
+        available = containerWidth;
+        act(() => {
+          resize();
+        });
+      }
+
+      expect(drawnWidths()).toEqual(['300', '250', '300']);
+      expect(mockInitGoogleAuth).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops watching the container when it unmounts', () => {
+      available = 300;
+      const { unmount } = render(<GoogleLoginButton onSuccess={vi.fn()} />);
+      expect(disconnect).not.toHaveBeenCalled();
+
+      unmount();
+
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('hands the credential to the latest onSuccess', () => {
+    mockUseGoogleAuth.mockReturnValue({ isLoaded: true, initGoogleAuth: mockInitGoogleAuth });
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender } = render(<GoogleLoginButton onSuccess={first} />);
+    rerender(<GoogleLoginButton onSuccess={latest} />);
+
+    act(() => {
+      mockInitGoogleAuth.mock.calls[0]?.[0]({ credential: 'token' });
+    });
+
+    expect(latest).toHaveBeenCalledWith('token');
+    expect(first).not.toHaveBeenCalled();
   });
 });

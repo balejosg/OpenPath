@@ -283,9 +283,7 @@ test.describe('Domain Request Management', () => {
       await expect(historyRow).toHaveAttribute('data-access', 'allowed');
 
       // Searching first keeps the clear button away from other tests' history.
-      await page
-        .getByPlaceholder(/Search by domain or computer|Buscar por dominio o equipo/i)
-        .fill(request.domain);
+      await page.getByPlaceholder(/Domain or computer|Dominio o equipo/i).fill(request.domain);
       await page
         .getByRole('button', { name: /^(Delete the filtered record|Borrar el registro filtrado)/i })
         .click();

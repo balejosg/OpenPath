@@ -98,4 +98,19 @@ describe('RequestHistoryDialogs', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('This action cannot be undone.')).toBeInTheDocument();
   });
+
+  it('gives the revoke choices a whole touch target', () => {
+    render(
+      <RequestHistoryDialogs
+        actions={model({
+          revokeDialog: { row, rule: 'site.example', dependents: [], mode: 'block_host' },
+        })}
+        getGroupName={() => 'Grupo 1'}
+      />
+    );
+
+    for (const radio of screen.getAllByRole('radio')) {
+      expect(radio.closest('label')).toHaveClass('touch:min-h-11');
+    }
+  });
 });

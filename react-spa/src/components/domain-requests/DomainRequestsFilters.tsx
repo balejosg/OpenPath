@@ -83,8 +83,8 @@ export function DomainRequestsFilters({
           </button>
         </div>
       )}
-      <div className="flex flex-col sm:flex-row gap-4">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-4">
+        <div className="relative min-w-0 flex-[1_1_16rem]">
           <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             ref={searchInputRef}
@@ -99,7 +99,7 @@ export function DomainRequestsFilters({
                 onSearchChange(event.currentTarget.value);
               }
             }}
-            className="min-h-11 w-full pl-10 pr-24 py-2 sm:min-h-0 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className={`min-h-11 w-full pl-10 ${searchTerm.length > 0 ? 'pr-24' : 'pr-3'} py-2 sm:min-h-0 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent`}
           />
           {searchTerm.length > 0 ? (
             <button

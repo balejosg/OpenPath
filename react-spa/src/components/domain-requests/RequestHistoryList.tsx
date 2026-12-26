@@ -136,7 +136,9 @@ export function RequestHistoryList({
                 <span data-testid="domain-name" className="break-all font-medium text-slate-800">
                   {domain}
                 </span>
-                <span className="text-sm text-slate-600">{getGroupName(row)}</span>
+                <span className="min-w-0 text-sm text-slate-600 [overflow-wrap:anywhere]">
+                  {getGroupName(row)}
+                </span>
                 {access ? <AccessBadge access={access} label={getAccessLabel(access, t)} /> : null}
               </div>
               <p className="mt-0.5 break-words text-xs text-slate-500">{details.join(' · ')}</p>

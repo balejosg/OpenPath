@@ -312,4 +312,23 @@ describe('DomainRequestsTable', () => {
       typeof previousPageUpdater === 'function' ? previousPageUpdater(3) : previousPageUpdater
     ).toBe(2);
   });
+
+  it('keeps computer and date under the domain for a narrow table', () => {
+    render(<DomainRequestsTable model={buildModel()} />);
+
+    const cell = desktop().getByTestId('domain-name').closest('td');
+    if (!cell) throw new Error('the domain is not in a cell');
+    expect(within(cell).getByText('host-1')).toBeInTheDocument();
+    expect(within(cell).getByText('01/04/2026')).toBeInTheDocument();
+    expect(within(cell).getByText('Computer')).toHaveClass('sr-only');
+  });
+
+  it('gives the whole of a cut reason in its title', () => {
+    render(<DomainRequestsTable model={buildModel()} />);
+
+    expect(desktop().getByText('Necesario para clase')).toHaveAttribute(
+      'title',
+      'Necesario para clase'
+    );
+  });
 });

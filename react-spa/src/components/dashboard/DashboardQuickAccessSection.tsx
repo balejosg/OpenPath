@@ -113,7 +113,7 @@ export function DashboardQuickAccessSection({
                   data-testid={`group-card-${group.id}`}
                 >
                   <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       <div
                         className={`p-2 rounded-lg ${
                           isInactive ? 'bg-slate-100 text-slate-400' : 'bg-blue-50 text-blue-600'
@@ -121,7 +121,7 @@ export function DashboardQuickAccessSection({
                       >
                         <Folder size={16} />
                       </div>
-                      <div>
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <h4 className="font-medium text-slate-900 text-sm">
                           {getGroupLabel(group)}
                         </h4>

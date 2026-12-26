@@ -364,3 +364,25 @@ export async function mockResponsiveData(page: Page, overrides: typeof reads = {
   const mocks = { ...reads, ...overrides };
   await page.route(/\/trpc\//, (route) => fulfillTrpc(route, mocks));
 }
+
+/** Names with nowhere to break: what a table or a card cannot wrap between words. */
+export const UNBROKEN_NAMES = {
+  domain: `${'interactivesimulationsforscience'.repeat(2)}.example`,
+  hostname: `${'labcomputerrobotics'.repeat(2)}pc01`,
+  group: 'advancedvocationaltrainingwebdevelopment',
+};
+
+export const unbrokenRequestReads: typeof reads = {
+  'requests.list': (input) =>
+    requests
+      .filter((r) => input.status === undefined || r.status === input.status)
+      .map((r) => ({
+        ...r,
+        domain: `${r.status === 'pending' ? r.id : 'done'}.${UNBROKEN_NAMES.domain}`,
+        groupId: UNBROKEN_NAMES.group,
+        machineHostname: UNBROKEN_NAMES.hostname,
+      })),
+  'requests.listGroups': () => [
+    { id: 'rg-long', name: UNBROKEN_NAMES.group, path: UNBROKEN_NAMES.group },
+  ],
+};

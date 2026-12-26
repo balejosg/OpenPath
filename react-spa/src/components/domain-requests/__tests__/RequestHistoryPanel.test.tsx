@@ -258,7 +258,7 @@ describe('unblock request history', () => {
     const target = request();
     await openHistory([target]);
 
-    fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
+    fireEvent.change(screen.getByPlaceholderText('Domain or computer...'), {
       target: { value: 'nothing-like-this' },
     });
     expect(screen.getByText('No history matches these filters')).toBeInTheDocument();

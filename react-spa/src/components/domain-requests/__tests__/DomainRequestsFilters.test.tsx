@@ -26,7 +26,7 @@ describe('DomainRequestsFilters', () => {
       />
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
+    fireEvent.change(screen.getByPlaceholderText('Domain or computer...'), {
       target: { value: 'example.com' },
     });
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort requests' }), {

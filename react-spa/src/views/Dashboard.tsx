@@ -186,9 +186,11 @@ const Dashboard: React.FC<DashboardProps> = ({
               {activeGroupsByClassroom.map((row) => {
                 const rowContent = (
                   <>
-                    <span className="text-sm text-slate-700 truncate">{row.classroomName}</span>
+                    <span className="min-w-0 text-sm text-slate-700 [overflow-wrap:anywhere]">
+                      {row.classroomName}
+                    </span>
                     <GroupLabel
-                      className="text-xs whitespace-nowrap"
+                      className="min-w-0 text-xs [overflow-wrap:anywhere]"
                       groupId={row.groupId}
                       group={row.group}
                       source={row.source}
@@ -204,7 +206,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                     {onNavigateToClassroom ? (
                       <button
                         type="button"
-                        className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-white"
+                        className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-white"
                         data-testid={`dashboard-classroom-${row.classroomId}`}
                         onClick={() =>
                           onNavigateToClassroom({
@@ -216,7 +218,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         {rowContent}
                       </button>
                     ) : (
-                      <div className="flex items-center justify-between gap-3 px-2 py-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-1.5">
                         {rowContent}
                       </div>
                     )}

@@ -151,7 +151,7 @@ describe('DomainRequests - Original group approval', () => {
     renderDomainRequests();
 
     await findInTable('example.com');
-    fireEvent.change(screen.getByPlaceholderText('Search by domain or computer...'), {
+    fireEvent.change(screen.getByPlaceholderText('Domain or computer...'), {
       target: { value: 'exam' },
     });
     fireEvent.click(screen.getByRole('tab', { name: 'History' }));
@@ -163,7 +163,7 @@ describe('DomainRequests - Original group approval', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Pending/ }));
 
-    expect(screen.getByPlaceholderText('Search by domain or computer...')).toHaveValue('exam');
+    expect(screen.getByPlaceholderText('Domain or computer...')).toHaveValue('exam');
     expect(table().getByText('example.com')).toBeInTheDocument();
   });
 
@@ -257,7 +257,7 @@ describe('DomainRequests - Original group approval', () => {
 
     await findInTable('example.com');
 
-    const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
+    const searchInput = screen.getByPlaceholderText('Domain or computer...');
     fireEvent.change(searchInput, { target: { value: 'zzzz-not-found' } });
 
     expect(screen.getByText('No requests match the selected filters')).toBeInTheDocument();
@@ -273,7 +273,7 @@ describe('DomainRequests - Original group approval', () => {
 
     await findInTable('example.com');
 
-    const searchInput = screen.getByPlaceholderText('Search by domain or computer...');
+    const searchInput = screen.getByPlaceholderText('Domain or computer...');
     fireEvent.change(searchInput, { target: { value: '   EXAMPLE.COM   ' } });
 
     expect(table().getByText('example.com')).toBeInTheDocument();
