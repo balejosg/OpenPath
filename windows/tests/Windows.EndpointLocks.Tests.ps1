@@ -143,13 +143,15 @@ Describe 'Enter-OpenPathEndpointLock and Exit-OpenPathEndpointLock' {
     }
 
     It 'acquires a free lock without waiting' {
-        $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 0
+        # Count the waits instead of timing them: a loaded runner is slow too.
+        Mock Start-Sleep {}
+        $lock = Enter-OpenPathEndpointLock -Lock AgentUpdate -TimeoutMilliseconds 5000
         try {
             $lock.Acquired | Should -BeTrue
             $lock.Abandoned | Should -BeFalse
             $lock.BusyReason | Should -Be ''
             $lock.Name | Should -Be $script:OpenPathAgentUpdateLockName
-            $lock.WaitedMilliseconds | Should -BeLessThan 200
+            Should -Invoke Start-Sleep -Times 0 -Exactly
             $lock.Mutex | Should -Not -BeNullOrEmpty
         }
         finally {
@@ -158,13 +160,14 @@ Describe 'Enter-OpenPathEndpointLock and Exit-OpenPathEndpointLock' {
     }
 
     It 'skips a lock held by another runspace' {
+        Mock Start-Sleep {}
         $holder = Start-OpenPathTestMutexHolder -Name $script:OpenPathUpdateCycleLockName
         try {
             $lock = Enter-OpenPathEndpointLock -Lock UpdateCycle -TimeoutMilliseconds 0
             try {
                 $lock.Acquired | Should -BeFalse
                 $lock.BusyReason | Should -Be 'busy'
-                $lock.WaitedMilliseconds | Should -BeLessThan 200
+                Should -Invoke Start-Sleep -Times 0 -Exactly
                 $lock.Mutex | Should -BeNullOrEmpty
             }
             finally {

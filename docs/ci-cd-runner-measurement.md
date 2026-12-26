@@ -470,6 +470,33 @@ Follow-up: measure the next ten Windows pushes. The change failed if the hosted
 `Windows Agent Tests (Pester, hosted)` job stays above 4 min at p90 or if any
 shard reports a different test total.
 
+## Self-hosted Pester shard rebalance (2026-12-26)
+
+The self-hosted lane still used the older split: shards 1-4 ran only their
+AppControl partition and shards 5 and 6 shared the other 99 files. Time of
+`Run Windows Unit Tests` in the last runs (budget: 1500 s per shard):
+
+| Run           | SHA        | Shards 1-4 (AppControl) | Shard 5  | Shard 6                              |
+| ------------- | ---------- | ----------------------- | -------- | ------------------------------------ |
+| `51811606405` | `ed2a0b5a` | `45`-`141 s`            | `1135 s` | `914 s`                              |
+| `51859471284` | `c682f3cb` | `98`-`119 s`            | `905 s`  | `1458 s`                             |
+| `51967474740` | `5f9d918c` | `38`-`144 s`            | `1120 s` | `1486 s`, `Windows.Watchdog` skipped |
+
+In the last run no test of shard 6 failed: the budget ran out before
+`Windows.Watchdog.Tests.ps1` started (`skipped-budget`).
+
+Change: six shards now use the same Longest Processing Time plan as the hosted
+lane, and the weights were measured again (worst of hosted runs `51811606390`,
+`51859471234` and `51967474788`; suites under 8 s keep the 5 s default).
+Heaviest suites: `Windows.Update` 181 s, `Windows.Decommission` 177 s,
+`Windows.Installer` 167 s, `Windows.Watchdog` 138 s, `Windows.DnsEngineSwitch`
+97 s, `Windows.ModuleContracts` 92 s. A replay of the self-hosted times of run
+`51967474740` puts the slowest of the six shards at about `660 s`, and the
+hosted times put every one of the eight at about `300 s`.
+
+Measure again after the next Windows push. The change failed if a self-hosted
+shard needs more than 1000 s.
+
 ## Windows runtime dead-time removal (2026-12-14)
 
 Plan 2 of the Windows CI/CD roadmap removed dead waits inside Windows runtime

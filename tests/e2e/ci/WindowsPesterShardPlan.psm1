@@ -18,22 +18,20 @@
     so every partition stays below half of the 577 s target even at the worst
     observed slowdown.
 
-    Phase 9 C1: the six-shard self-hosted lane keeps that measured split (four
-    AppControl partitions on shards 1-4 plus two round-robin remainder shards)
-    because it is the canary gate on a physical VM. The eight-shard hosted lane
-    does not: round-robin leaves shard 5 with ~440 s of the heaviest remainder
-    suites while shards 1-4 finish the AppControl partitions in 41-71 s
-    (hosted progress artifacts of runs 49251684621 and 49256022353), a ~4.5x
-    spread. Shard counts of seven or more therefore schedule the measured
-    weights with Longest Processing Time first (LPT): the four AppControl
-    partitions seed shards 1-4, and every remaining leaf suite is assigned, in
-    descending measured weight and ascending file name, to the shard with the
-    lowest accumulated load. A shard can therefore carry one AppControl
-    partition plus untagged suites, which is why the plan exposes
-    ExtraSuitePaths next to SuitePaths/Tag.
+    Every sharded lane then schedules the measured weights with Longest
+    Processing Time first (LPT): the four AppControl partitions seed shards 1-4,
+    and every remaining leaf suite is assigned, in descending measured weight
+    and ascending file name, to the shard with the lowest accumulated load. A
+    shard can therefore carry one AppControl partition plus untagged suites,
+    which is why the plan exposes ExtraSuitePaths next to SuitePaths/Tag. The
+    eight-shard hosted lane has worked this way since Phase 9 C1. The six-shard
+    self-hosted lane kept two round-robin remainder shards until they needed
+    about 1500 s each, their whole budget, while shards 1-4 finished in 38-144 s
+    (progress artifacts of run 51967474740).
 
-    Weights are the measured worst case (seconds) of two consecutive hosted CI
-    runs. Anything not measured yet defaults to five seconds, so the plan stays
+    Weights are the measured worst case (seconds) of three hosted CI runs. The
+    self-hosted runners are slower, but the plan only needs the proportions.
+    Anything not measured yet defaults to five seconds, so the plan stays
     deterministic for new suites instead of guessing.
 #>
 
@@ -46,45 +44,65 @@ $script:HeavyPartitionTags = @(
     'AppControlShardB2'
 )
 
-# Measured hosted wall-clock seconds (worst of runs 49251684621 and
-# 49256022353, windows-2025). Keep in sync with the measurement table in
+# Measured hosted wall-clock seconds (worst of runs 51811606390, 51859471234 and
+# 51967474788, windows-2025). Keep in sync with the measurement table in
 # docs/ci-cd-runner-measurement.md.
 $script:MeasuredSuiteWeightSeconds = @{
-    'Windows.Decommission.Tests.ps1'                = 139
-    'Windows.Update.Tests.ps1'                      = 130
-    'Windows.Watchdog.Tests.ps1'                    = 90
-    'Windows.Installer.Tests.ps1'                   = 81
-    'Windows.Update.Recovery.Tests.ps1'             = 71
-    'Windows.BrowserBoundaryProbe.Tests.ps1'        = 55
-    'Windows.NativeHostParityProducers.Tests.ps1'   = 49
-    'Windows.Browser.NativeHost.Tests.ps1'          = 42
-    'Windows.FirstVisitLane.Tests.ps1'              = 37
-    'Windows.Common.Core.Tests.ps1'                 = 35
-    'Windows.DNS.Restart.Tests.ps1'                 = 33
-    'Windows.DisposableWindowsTarget.Tests.ps1'     = 25
-    'Windows.NativeHostBuild.Tests.ps1'             = 25
-    'Windows.DNS.Core.Tests.ps1'                    = 24
-    'Windows.NativeHostParity.Tests.ps1'            = 18
-    'Windows.PolicyStore.Tests.ps1'                 = 15
-    'Windows.Browser.RequestReadiness.Tests.ps1'    = 14
-    'Windows.DisposableTarget.Tests.ps1'            = 14
-    'Windows.Firewall.Tests.ps1'                    = 14
-    'Windows.Common.Mocked.Tests.ps1'               = 11
-    'Windows.EndpointLocks.Tests.ps1'               = 11
-    'Windows.EndpointPosture.Tests.ps1'             = 11
-    'Windows.Installer.Cleanup.Tests.ps1'           = 11
-    'Windows.AppControl.RuntimeIntegration.Tests.ps1' = 10
-    'Windows.Browser.ChromiumPolicy.Tests.ps1'      = 10
-    'Windows.Browser.FirefoxPolicy.Tests.ps1'       = 10
+    'Windows.Update.Tests.ps1'                        = 181
+    'Windows.Decommission.Tests.ps1'                  = 177
+    'Windows.Installer.Tests.ps1'                     = 167
+    'Windows.Watchdog.Tests.ps1'                      = 138
+    'Windows.DnsEngineSwitch.Tests.ps1'               = 97
+    'Windows.ModuleContracts.Tests.ps1'               = 92
+    'Windows.Update.Recovery.Tests.ps1'               = 80
+    'Windows.Browser.NativeHost.Tests.ps1'            = 67
+    'Windows.BrowserBoundaryProbe.Tests.ps1'          = 54
+    'Windows.Installer.Cleanup.Tests.ps1'             = 52
+    'Windows.CaptivePortal.DnsEngine.Tests.ps1'       = 50
+    'Windows.FirstVisitLane.Tests.ps1'                = 49
+    'Windows.NativeHostParityProducers.Tests.ps1'     = 49
+    'Windows.VmInternet.Tests.ps1'                    = 48
+    'Windows.NativeHostParity.Tests.ps1'              = 45
+    'Windows.StudentFlowArtifacts.Tests.ps1'          = 41
+    'Windows.E2EDnsEngine.Tests.ps1'                  = 38
+    'Windows.Common.Core.Tests.ps1'                   = 37
+    'Windows.DNS.Restart.Tests.ps1'                   = 37
+    'Windows.NativeHostBuild.Tests.ps1'               = 26
+    'Windows.DnsEnginePolicyWriters.Tests.ps1'        = 24
+    'Windows.DisposableWindowsTarget.Tests.ps1'       = 21
+    'Windows.Firewall.Tests.ps1'                      = 21
+    'Windows.Browser.RequestReadiness.Tests.ps1'      = 19
+    'Windows.DNS.Core.Tests.ps1'                      = 19
+    'Windows.AppControl.Transaction.Tests.ps1'        = 18
+    'Windows.PolicyStore.Tests.ps1'                   = 18
+    'Windows.AgentService.Tests.ps1'                  = 15
+    'Windows.Browser.FirefoxPolicy.Tests.ps1'         = 14
+    'Windows.EndpointLocks.Tests.ps1'                 = 14
+    'Windows.Common.Mocked.Tests.ps1'                 = 13
+    'Windows.AppControl.Grace.Tests.ps1'              = 12
+    'Windows.Browser.ChromiumPolicy.Tests.ps1'        = 12
+    'Windows.DisposableTarget.Tests.ps1'              = 12
+    'Windows.Watchdog.Stages.Tests.ps1'               = 12
+    'Windows.DirectRunnerStaging.Tests.ps1'           = 11
+    'Windows.EndpointMode.Tests.ps1'                  = 11
+    'Windows.EndpointPosture.Tests.ps1'               = 10
+    'Windows.Network.Tests.ps1'                       = 10
+    'Windows.RuntimeDependency.Worker.Tests.ps1'      = 10
+    'Windows.AppControl.RuntimeIntegration.Tests.ps1' = 9
+    'Windows.Cleanup.Leaves.Tests.ps1'                = 9
+    'Windows.Cli.Tests.ps1'                           = 9
+    'Windows.DNS.ControlPlaneValve.Tests.ps1'         = 9
+    'Windows.PesterShardPlan.Tests.ps1'               = 9
+    'Windows.RuntimeDependency.Limits.Tests.ps1'      = 9
 }
 
 # Measured hosted wall-clock seconds per AppControl partition (worst of the
-# same two runs). The partitions seed shards 1-4.
+# same three runs). The partitions seed shards 1-4.
 $script:MeasuredPartitionWeightSeconds = @{
-    'AppControlShardA1' = 68
+    'AppControlShardA1' = 66
     'AppControlShardA2' = 71
-    'AppControlShardB1' = 42
-    'AppControlShardB2' = 62
+    'AppControlShardB1' = 63
+    'AppControlShardB2' = 94
 }
 
 $script:DefaultSuiteWeightSeconds = 5
@@ -265,7 +283,6 @@ function Get-WindowsPesterShardPlan {
     $heavySuiteName = $script:HeavySuiteName
     $heavyPartitionTags = @($script:HeavyPartitionTags)
     $minimumShardCount = $heavyPartitionTags.Count + 2
-    $legacyShardCount = $heavyPartitionTags.Count + 2
     $heavySuitePath = @($AllSuitePaths | Where-Object { (Split-Path $_ -Leaf) -eq $heavySuiteName })
     $remainingSuitePaths = @($AllSuitePaths | Where-Object { (Split-Path $_ -Leaf) -ne $heavySuiteName })
 
@@ -285,37 +302,6 @@ function Get-WindowsPesterShardPlan {
     if ($heavySuitePath.Count -eq 1 -and $ShardCount -gt 1) {
         if ($ShardCount -lt $minimumShardCount) {
             throw "The measured Windows AppControl suite needs at least $minimumShardCount shards (four AppControl partitions plus two remainder shards); ShardCount=$ShardCount cannot bound its per-file budget."
-        }
-
-        if ($ShardCount -eq $legacyShardCount) {
-            # Six shards is the pinned self-hosted lane; keep its measured split.
-            if ($ShardIndex -le $heavyPartitionTags.Count) {
-                $tag = $heavyPartitionTags[$ShardIndex - 1]
-                return New-WindowsPesterShardResult `
-                    -SuitePaths @($heavySuitePath) `
-                    -Tag $tag `
-                    -EstimatedSeconds (Get-WindowsPesterPartitionWeightSeconds -PartitionTag $tag)
-            }
-
-            $remainderCount = $ShardCount - $heavyPartitionTags.Count
-            $remainderIndex = $ShardIndex - $heavyPartitionTags.Count - 1
-            $suitePaths = @(
-                for ($index = 0; $index -lt $remainingSuitePaths.Count; $index++) {
-                    if (($index % $remainderCount) -eq $remainderIndex) {
-                        $remainingSuitePaths[$index]
-                    }
-                }
-            )
-            if ($suitePaths.Count -eq 0) {
-                throw "Pester shard $ShardIndex of $ShardCount selected no test files."
-            }
-
-            $estimated = 0
-            foreach ($path in $suitePaths) {
-                $estimated += Get-WindowsPesterSuiteWeightSeconds -SuitePath $path
-            }
-
-            return New-WindowsPesterShardResult -SuitePaths @($suitePaths) -EstimatedSeconds $estimated
         }
 
         $plan = Get-WindowsPesterLongestProcessingTimePlan `

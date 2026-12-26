@@ -68,44 +68,31 @@ Describe 'Windows Pester shard plan' {
         Get-WindowsPesterUnitTimeoutSeconds -Unit $units[0] -PerFileAutoSeconds 240 -FileTimeoutSeconds 360 | Should -Be 360
     }
 
-    It 'keeps exactly one tagged unit for a six-shard AppControl shard' {
+    It 'starts a six-shard AppControl shard with its partition and adds untagged suites' {
         $units = @(Get-WindowsPesterRunUnits -Plan (Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex 2 -ShardCount 6))
-        $units.Count | Should -Be 1
+        $units.Count | Should -BeGreaterThan 1
         $units[0].Path | Should -Be $heavyPath
         $units[0].Tag | Should -Be 'AppControlShardA2'
+        @($units | Select-Object -Skip 1 | Where-Object { $_.Tag -or $_.Path -eq $heavyPath }).Count | Should -Be 0
     }
 
-    It 'keeps the measured six-shard split for the self-hosted lane' {
+    It 'balances the six-shard self-hosted lane with the same measured weights' {
+        # Shards 1-4 used to run only their AppControl partition, so shards 5 and
+        # 6 shared every other suite and ran out of their 1500 s budget.
         $plans = @(
             1..6 | ForEach-Object {
-                Get-WindowsPesterShardPlan -AllSuitePaths $allPaths -ShardIndex $_ -ShardCount 6
+                Get-WindowsPesterShardPlan -AllSuitePaths $measuredFixture -ShardIndex $_ -ShardCount 6
             }
         )
-        $expectedTags = @(
-            'AppControlShardA1',
-            'AppControlShardA2',
-            'AppControlShardB1',
-            'AppControlShardB2'
-        )
-        for ($shard = 1; $shard -le 4; $shard++) {
-            @($plans[$shard - 1].SuitePaths) | Should -Be @($heavyPath)
-            $plans[$shard - 1].Tag | Should -Be $expectedTags[$shard - 1]
-            $plans[$shard - 1].ExcludeTag | Should -BeNullOrEmpty
-            @($plans[$shard - 1].ExtraSuitePaths).Count | Should -Be 0
-        }
+        $units = Get-PlannedUnits -Plans $plans
+        @($units | Where-Object { $_.Path -eq $heavyPath } | ForEach-Object { $_.Tag }) | Should -Be $partitionTags
+        $nonHeavy = @($units | Where-Object { $_.Path -ne $heavyPath } | ForEach-Object { $_.Path })
+        @($nonHeavy | Sort-Object) | Should -Be @($measuredFixture | Where-Object { $_ -ne $heavyPath } | Sort-Object)
 
-        for ($shard = 5; $shard -le 6; $shard++) {
-            $plans[$shard - 1].Tag | Should -BeNullOrEmpty
-            $plans[$shard - 1].ExcludeTag | Should -BeNullOrEmpty
-            @($plans[$shard - 1].ExtraSuitePaths).Count | Should -Be 0
-        }
-
-        $remainder = @($plans[4..5] | ForEach-Object { $_.SuitePaths })
-        $remainder.Count | Should -Be 41
-        @($remainder | Sort-Object -Unique).Count | Should -Be 41
-        foreach ($path in $remainingPaths) {
-            @($remainder) | Should -Contain $path
-        }
+        $loads = @($plans | ForEach-Object { [int]$_.EstimatedSeconds })
+        $maxLoad = ($loads | Measure-Object -Maximum).Maximum
+        $minLoad = ($loads | Measure-Object -Minimum).Minimum
+        ($maxLoad / $minLoad) | Should -BeLessThan 1.5
     }
 
     It 'covers every leaf suite exactly once on the hosted eight-shard plan' {
@@ -167,7 +154,7 @@ Describe 'Windows Pester shard plan' {
 
         $maxLoad = ($loads | Measure-Object -Maximum).Maximum
         $minLoad = ($loads | Measure-Object -Minimum).Minimum
-        $totalPlanSeconds = 68 + 71 + 42 + 62 + 139 + 130 + 90 + 81 + 71 + (41 * 5)
+        $totalPlanSeconds = 66 + 71 + 63 + 94 + 177 + 181 + 138 + 167 + 80 + (41 * 5)
         $maxLoad | Should -BeLessThan ($totalPlanSeconds / 8 + 40)
         ($maxLoad / $minLoad) | Should -BeLessThan 1.5
 
