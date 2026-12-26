@@ -198,7 +198,9 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
     let subject = '';
     let low = -Infinity;
     let high = Infinity;
-    let clippedBy = 'the screen';
+    // Who sets each limit, so the message names what really clips.
+    let lowBy = 'the screen';
+    let highBy = 'the screen';
     const overflows = (): boolean => measured.left < low - 1 || measured.right > high + 1;
     let position = style.position;
     let onFixedPanel = position === 'fixed';
@@ -215,19 +217,33 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
         subject = 'its sideways scroller ';
         low = -Infinity;
         high = Infinity;
+        lowBy = 'the screen';
+        highBy = 'the screen';
         continue;
       }
       if (nodeStyle.overflowX === 'visible' || node === document.body) continue;
       if (node === document.documentElement) continue;
       const left = node.getBoundingClientRect().left + node.clientLeft;
       const right = left + node.clientWidth;
-      if (left > low || right < high) clippedBy = describe(node);
-      low = Math.max(low, left);
-      high = Math.min(high, right);
+      if (left > low) {
+        low = left;
+        lowBy = describe(node);
+      }
+      if (right < high) {
+        high = right;
+        highBy = describe(node);
+      }
     }
-    low = Math.max(low, 0);
-    high = Math.min(high, width);
+    if (low < 0) {
+      low = 0;
+      lowBy = 'the screen';
+    }
+    if (high > width) {
+      high = width;
+      highBy = 'the screen';
+    }
     if (overflows()) {
+      const clippedBy = measured.right > high + 1 ? highBy : lowBy;
       out.outside.push([
         describe(el),
         `${subject}spans x=${String(Math.round(measured.left))}..${String(Math.round(measured.right))}, ` +
