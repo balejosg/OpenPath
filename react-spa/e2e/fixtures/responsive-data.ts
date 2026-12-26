@@ -255,7 +255,7 @@ function filterRules(input: Input) {
 const reads: Record<string, (input: Input) => unknown> = {
   'classrooms.list': () => classrooms,
   'classrooms.listExemptions': () => ({ exemptions }),
-  'classrooms.listFavorites': () => [],
+  'classrooms.listFavorites': () => ({ classroomIds: ['rr-2'] }),
   'classrooms.listApprovedApps': () => approvedApps,
   'classrooms.listAppRequests': () => appRequests,
   'classrooms.getVmInternet': () => ({

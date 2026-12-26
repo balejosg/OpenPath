@@ -32,8 +32,14 @@ const DRAWER_BREAKPOINT = 1024;
 const DISABLE_MOTION =
   '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}';
 
-/** The content is there. Whether it has room to show is for the checks to say. */
-const loaded = (content: Locator): Promise<void> => expect(content.first()).toBeAttached();
+/**
+ * A landmark of the screen is showing. Every screen waits for one that only it has,
+ * built from the mocked data where the screen has data: otherwise another screen,
+ * an empty one or a hidden one is measured and every check passes. Screens that
+ * render the same rows twice (table and cards) match on whichever is displayed.
+ */
+const loaded = (content: Locator): Promise<void> =>
+  expect(content.filter({ visible: true }).first()).toBeVisible();
 
 /**
  * Loads the app and moves to a route the way Back/Forward does, so the spec does
@@ -76,7 +82,7 @@ async function openClassroomTab(page: Page, tab: string): Promise<Locator> {
 async function openRules(page: Page): Promise<void> {
   await visit(page, '/policies');
   await press(page.getByRole('button', { name: RULES_GROUP_NAME, exact: true }));
-  await expect(page.getByText(RULE_ROOTS[0] ?? '', { exact: true }).first()).toBeAttached();
+  await loaded(page.getByText(RULE_ROOTS[0] ?? '', { exact: true }));
 }
 
 for (const screen of SCREENS) {
@@ -139,6 +145,7 @@ for (const screen of SCREENS) {
           const results = {
             'sideways scroll': found.scroll,
             'controls outside the screen': found.outside,
+            'controls squeezed to nothing': found.squeezed,
             'controls with opacity 0': found.invisible,
             'touch targets under 24x24': found.small,
             'hidden controls reachable by keyboard': parked,
@@ -159,12 +166,12 @@ for (const screen of SCREENS) {
       }
 
       await check('login', async () => {
-        await expect(page.locator('input[type="password"]')).toBeVisible();
+        await loaded(page.getByRole('heading', { name: 'Sign in', exact: true }));
         return undefined;
       });
       await check('register', async () => {
         await visit(page, '/register');
-        await expect(page.locator('input[type="password"]').first()).toBeVisible();
+        await loaded(page.getByRole('heading', { name: 'Institution registration' }));
         return undefined;
       });
 
@@ -176,31 +183,42 @@ for (const screen of SCREENS) {
 
       await check('dashboard', async () => {
         await page.goto('./');
-        await expect(page.getByTestId('openpath-shell-main')).toBeVisible();
+        await loaded(page.getByTestId('dashboard-classroom-rr-1'));
+        await loaded(page.getByText('Responsive Group'));
+        await expect(page.getByTestId('stat-value-skeleton')).toHaveCount(0);
         return undefined;
       });
       await check('classroom-list', async () => {
         await visit(page, '/classrooms');
         await loaded(page.getByRole('button', { name: LONG_CLASSROOM_NAME, exact: true }));
+        await loaded(page.getByRole('button', { name: 'Room 24', exact: true }));
         return undefined;
       });
       await check('classroom-settings', async () => {
-        await openClassroomTab(page, 'settings');
+        const panel = await openClassroomTab(page, 'settings');
+        await loaded(panel.getByRole('heading', { name: LONG_CLASSROOM_NAME }));
+        await expect(panel.locator('#classroom-default-group')).toHaveValue('rg-long');
         return undefined;
       });
       await check('classroom-machines', async () => {
         const panel = await openClassroomTab(page, 'machines');
-        await loaded(panel.getByText('pc-exempt'));
+        await loaded(panel.getByText('pc-online'));
+        await loaded(panel.getByText(/Practical exam for the vocational training/));
         return undefined;
       });
       await check('classroom-schedule', async () => {
         const panel = await openClassroomTab(page, 'schedule');
-        await loaded(panel.getByText('Classroom schedule'));
+        // One weekly entry (calendar block or card) and the one-off list.
+        await loaded(panel.locator('[data-testid^="schedule-"][data-testid$="rr-weekly-1"]'));
+        await loaded(panel.getByText(/Maria Fernanda Gonzalez de la Torre/));
         return undefined;
       });
       await check('classroom-apps', async () => {
         const panel = await openClassroomTab(page, 'apps');
-        await loaded(panel.getByTestId('allowed-app-row'));
+        await loaded(panel.getByText('Scientific Graphing Calculator 2'));
+        await loaded(panel.getByText('Robotics Programming Environment 2026'));
+        // That card appears before its data: the failed computer is named once it arrives.
+        await loaded(panel.getByTestId('classroom-vm-internet-card').getByText(/pc-08/));
         return undefined;
       });
       await check('groups', async () => {
@@ -219,7 +237,7 @@ for (const screen of SCREENS) {
         }
         // Only the bulk bar: the table behind it is measured in rules-flat.
         const bar = page.getByTitle('Cancel selection').locator('../..');
-        await expect(bar).toBeVisible();
+        await loaded(bar.getByText('3 selected', { exact: true }));
         return bar;
       });
       await check('rules-tree', async () => {
@@ -233,8 +251,7 @@ for (const screen of SCREENS) {
       });
       await check('users', async () => {
         await visit(page, '/users');
-        await loaded(page.getByTestId('users-table'));
-        await loaded(page.getByText('maria.fernanda'));
+        await loaded(page.getByText(/maria\.fernanda\.gonzalez\.de\.la\.torre\.\d+@/));
         return undefined;
       });
       await check('requests-pending', async () => {
@@ -246,11 +263,12 @@ for (const screen of SCREENS) {
         await visit(page, '/domain-requests');
         await press(page.getByRole('tab', { name: /History/ }));
         await loaded(page.getByTestId('history-row'));
+        await loaded(page.getByText('media.encyclopedia-for-students.example'));
         return undefined;
       });
       await check('settings', async () => {
         await visit(page, '/settings');
-        await expect(page.getByTestId('openpath-shell-main')).toBeVisible();
+        await loaded(page.getByRole('button', { name: 'Change password' }));
         return undefined;
       });
       await check('bell-panel', async () => {
@@ -270,35 +288,41 @@ for (const screen of SCREENS) {
           }
           await press(menu);
           const drawer = page.locator('aside').first();
-          await expect(drawer).toBeInViewport();
+          await expect(drawer.getByRole('button', { name: /Users and roles/ })).toBeInViewport();
           return drawer;
         });
       }
 
-      const dialog = async (): Promise<Locator> => {
-        const open = page.getByRole('dialog').last();
+      const dialog = async (title: string): Promise<Locator> => {
+        const open = page.getByRole('dialog', { name: title, exact: true });
         await expect(open).toBeVisible();
+        return open;
+      };
+      /** A dialog whose group list has been filled from the mocked groups. */
+      const groupDialog = async (title: string): Promise<Locator> => {
+        const open = await dialog(title);
+        await expect(open.locator('option', { hasText: 'exam-mode' }).first()).toBeAttached();
         return open;
       };
       await check('dialog-new-classroom', async () => {
         await visit(page, '/classrooms');
         await press(page.getByTestId('classrooms-new-button'));
-        return dialog();
+        return groupDialog('New classroom');
       });
       await check('dialog-weekly-schedule', async () => {
         const panel = await openClassroomTab(page, 'schedule');
         await press(panel.getByRole('button', { name: 'Weekly', exact: true }));
-        return dialog();
+        return groupDialog('New schedule');
       });
       await check('dialog-one-off-schedule', async () => {
         const panel = await openClassroomTab(page, 'schedule');
         await press(panel.getByRole('button', { name: 'One-off', exact: true }));
-        return dialog();
+        return groupDialog('New one-off assignment');
       });
       await check('dialog-exemption', async () => {
         const panel = await openClassroomTab(page, 'machines');
         await press(panel.getByRole('button', { name: 'Exempt', exact: true }).first());
-        return dialog();
+        return groupDialog('Exempt computer');
       });
       await check('dialog-approve-request', async () => {
         await visit(page, '/domain-requests');
@@ -308,7 +332,9 @@ for (const screen of SCREENS) {
             .filter({ visible: true })
             .first()
         );
-        return dialog();
+        const approval = await dialog('Approve request');
+        await loaded(approval.getByText(/interactive-simulations|khan\.example|a\.example/));
+        return approval;
       });
     });
   });

@@ -3,14 +3,22 @@
  *
  * A "visible control" is a link, form field, button, element with a widget role
  * or a non-negative tabindex that:
- *   - has a box larger than 1x1 px (so display:none and sr-only do not count),
- *   - is not visibility:hidden, inside [inert] or inside a collapsed
- *     (zero-sized, overflow hidden) ancestor,
+ *   - is rendered (not display:none or visibility:hidden) and not inside [inert],
+ *   - is not for screen readers only (the sr-only pattern: an absolute, clipped
+ *     1x1 px box),
+ *   - is not inside an ancestor collapsed in height (zero-high, overflow hidden),
+ *     which is how a closed section looks,
  *   - is not part of a fixed panel parked completely outside the screen (a closed
  *     drawer). Nobody sees those, so they are not measured; if the keyboard can
  *     still reach them, that is reported once as its own defect.
  * Opacity is deliberately not part of the definition: a control with opacity 0 is
- * still there for the layout, and check 3 reports it.
+ * still there for the layout, and check 3 reports it. A visible control left 1 px
+ * or less wide or high, or inside a box squeezed to zero width, is reported as
+ * squeezed to nothing.
+ *
+ * Only a tab list or a command/code block that really scrolls (computed
+ * overflow-x auto or scroll) may hold content wider than itself; the box that
+ * scrolls must still be on screen.
  */
 
 import type { Locator, Page } from '@playwright/test';
@@ -18,6 +26,7 @@ import type { Locator, Page } from '@playwright/test';
 export interface ScreenFindings {
   scroll: string[];
   outside: string[];
+  squeezed: string[];
   invisible: string[];
   small: string[];
   parked: string[];
@@ -31,6 +40,7 @@ interface AuditOptions {
 interface RawFindings {
   scroll: [string, string][];
   outside: [string, string][];
+  squeezed: [string, string][];
   invisible: [string, string][];
   small: [string, string][];
   parked: [string, string][];
@@ -56,7 +66,14 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
     '[role="option"]',
     '[tabindex]:not([tabindex="-1"])',
   ].join(',');
-  const out: RawFindings = { scroll: [], outside: [], invisible: [], small: [], parked: [] };
+  const out: RawFindings = {
+    scroll: [],
+    outside: [],
+    squeezed: [],
+    invisible: [],
+    small: [],
+    parked: [],
+  };
 
   const describe = (el: Element): string => {
     const tag = el.tagName.toLowerCase();
@@ -79,12 +96,14 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
     return `<${tag}${role ? ` role=${role}` : ''}> "${name}"${testId ? ` [${testId}]` : ''} {${classes}}`;
   };
 
+  const scrolls = (value: string): boolean => value === 'auto' || value === 'scroll';
+  const clips = (value: string): boolean => value === 'hidden' || value === 'clip';
+
   // Only tab lists and command/code blocks may scroll sideways in their own box.
   const mayScrollSideways = (el: Element): boolean =>
-    el.matches('[role="tablist"], pre, code') ||
-    (el.children.length === 1 && el.firstElementChild?.matches('pre, code') === true);
-
-  const scrolls = (value: string): boolean => value === 'auto' || value === 'scroll';
+    scrolls(getComputedStyle(el).overflowX) &&
+    (el.matches('[role="tablist"], pre, code') ||
+      (el.children.length === 1 && el.firstElementChild?.matches('pre, code') === true));
 
   const everything = [root, ...root.querySelectorAll('*')];
 
@@ -125,28 +144,34 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
   for (const el of everything.filter((candidate) => candidate.matches(CONTROLS))) {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    if (rect.width <= 1 || rect.height <= 1 || style.visibility !== 'visible') continue;
+    if (!el.checkVisibility() || style.visibility !== 'visible') continue;
     if (el.closest('[inert]')) continue;
 
+    let screenReaderOnly = false;
     let collapsed = false;
+    let squeezedBy: Element | null = null;
     let parked: Element | null = null;
     let opacity = 1;
     for (let node: Element | null = el; node; node = node.parentElement) {
       const nodeStyle = getComputedStyle(node);
       opacity *= Number(nodeStyle.opacity);
+      const box = node.getBoundingClientRect();
       if (
-        node !== el &&
-        nodeStyle.overflow === 'hidden' &&
-        (node.clientWidth <= 1 || node.clientHeight <= 1)
+        nodeStyle.position === 'absolute' &&
+        box.width <= 1 &&
+        box.height <= 1 &&
+        clips(nodeStyle.overflowX) &&
+        (nodeStyle.clip !== 'auto' || nodeStyle.clipPath !== 'none')
       ) {
-        collapsed = true;
+        screenReaderOnly = true;
       }
-      if (nodeStyle.position === 'fixed') {
-        const box = node.getBoundingClientRect();
-        if (box.right <= 1 || box.left >= width - 1) parked = node;
+      if (node !== el && clips(nodeStyle.overflowY) && node.clientHeight <= 1) collapsed = true;
+      if (node !== el && clips(nodeStyle.overflowX) && node.clientWidth <= 1) squeezedBy ??= node;
+      if (nodeStyle.position === 'fixed' && (box.right <= 1 || box.left >= width - 1)) {
+        parked = node;
       }
     }
-    if (collapsed) continue;
+    if (screenReaderOnly || collapsed) continue;
 
     if (parked) {
       if ((el as HTMLElement).tabIndex >= 0 && !el.matches(':disabled')) {
@@ -158,10 +183,23 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
       continue;
     }
 
-    // Horizontal room left by the screen and by every ancestor that clips.
-    let low = 0;
-    let high = width;
+    if (rect.width <= 1 || rect.height <= 1 || squeezedBy) {
+      out.squeezed.push([
+        describe(el),
+        `${String(Math.round(rect.width))}x${String(Math.round(rect.height))}px` +
+          (squeezedBy ? ` inside zero-width ${describe(squeezedBy)}` : ''),
+      ]);
+      continue;
+    }
+
+    // Horizontal room left by every ancestor that clips, and then by the screen.
+    // Past an allowed sideways scroller, what has to fit is the scroller itself.
+    let measured = rect;
+    let subject = '';
+    let low = -Infinity;
+    let high = Infinity;
     let clippedBy = 'the screen';
+    const overflows = (): boolean => measured.left < low - 1 || measured.right > high + 1;
     let position = style.position;
     let onFixedPanel = position === 'fixed';
     for (let node = el.parentElement; node && position !== 'fixed'; node = node.parentElement) {
@@ -171,9 +209,13 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
       position = nodeStyle.position;
       onFixedPanel ||= position === 'fixed';
       if (mayScrollSideways(node)) {
+        // Clipped before reaching the scroller: scrolling it does not help.
+        if (overflows()) break;
+        measured = node.getBoundingClientRect();
+        subject = 'its sideways scroller ';
         low = -Infinity;
         high = Infinity;
-        break;
+        continue;
       }
       if (nodeStyle.overflowX === 'visible' || node === document.body) continue;
       if (node === document.documentElement) continue;
@@ -183,10 +225,12 @@ function auditDom(root: Element, { width, touch, mark }: AuditOptions & { mark: 
       low = Math.max(low, left);
       high = Math.min(high, right);
     }
-    if (rect.left < low - 1 || rect.right > high + 1) {
+    low = Math.max(low, 0);
+    high = Math.min(high, width);
+    if (overflows()) {
       out.outside.push([
         describe(el),
-        `spans x=${String(Math.round(rect.left))}..${String(Math.round(rect.right))}, ` +
+        `${subject}spans x=${String(Math.round(measured.left))}..${String(Math.round(measured.right))}, ` +
           `room ${String(Math.round(low))}..${String(Math.round(high))} left by ${clippedBy}` +
           // Phones widen the layout viewport to fit an overflowing page, and fixed
           // panels follow it: they may be fine once the page stops overflowing.
@@ -259,7 +303,13 @@ export async function auditScreen(
     const stillHidden: [string, string][] = [];
     for (const [index, finding] of invisible.entries()) {
       const control = page.locator(`[${MARK}="${String(index)}"]`);
-      await control.hover({ force: true, timeout: 2000 });
+      try {
+        await control.hover({ force: true, timeout: 2000 });
+      } catch {
+        // A control the pointer cannot reach stays hidden; the other screens go on.
+        stillHidden.push(finding);
+        continue;
+      }
       const opacity = await control.evaluate((el) => {
         let value = 1;
         for (let node: Element | null = el; node; node = node.parentElement) {
@@ -281,6 +331,7 @@ export async function auditScreen(
   return {
     scroll: summarize(raw.scroll),
     outside: summarize(raw.outside),
+    squeezed: summarize(raw.squeezed),
     invisible: summarize(invisible),
     small: summarize(raw.small),
     parked: summarize(raw.parked),
