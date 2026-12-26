@@ -8,13 +8,11 @@ import { CLASSROOM_UNRESTRICTED_SELECT_VALUE } from '../components/groups/GroupL
 interface UseClassroomConfigActionsParams {
   selectedClassroom: Classroom | null;
   refetchClassrooms: () => Promise<Classroom[]>;
-  setSelectedClassroom: (classroom: Classroom | null) => void;
 }
 
 export const useClassroomConfigActions = ({
   selectedClassroom,
   refetchClassrooms,
-  setSelectedClassroom,
 }: UseClassroomConfigActionsParams) => {
   const [classroomConfigError, setClassroomConfigError] = useState('');
 
@@ -37,16 +35,12 @@ export const useClassroomConfigActions = ({
           groupId: nextGroupId,
           ...(unrestricted ? { unrestricted: true } : {}),
         });
-        const updatedClassrooms = await refetchClassrooms();
-        const updated = updatedClassrooms.find((c) => c.id === selectedClassroom.id);
-        if (updated) {
-          setSelectedClassroom(updated);
-        }
+        await refetchClassrooms();
       } catch (err) {
         reportError('Failed to update active group:', err);
       }
     },
-    [selectedClassroom, refetchClassrooms, setSelectedClassroom]
+    [selectedClassroom, refetchClassrooms]
   );
 
   const handleDefaultGroupChange = useCallback(
@@ -59,11 +53,7 @@ export const useClassroomConfigActions = ({
           id: selectedClassroom.id,
           defaultGroupId: groupId || null,
         });
-        const updatedClassrooms = await refetchClassrooms();
-        const updated = updatedClassrooms.find((c) => c.id === selectedClassroom.id);
-        if (updated) {
-          setSelectedClassroom(updated);
-        }
+        await refetchClassrooms();
       } catch (err) {
         reportError('Failed to update default group:', err);
         setClassroomConfigError(
@@ -76,7 +66,7 @@ export const useClassroomConfigActions = ({
         );
       }
     },
-    [selectedClassroom, refetchClassrooms, setSelectedClassroom]
+    [selectedClassroom, refetchClassrooms]
   );
 
   const handleCaptivePortalDomainsChange = useCallback(
@@ -89,11 +79,7 @@ export const useClassroomConfigActions = ({
           id: selectedClassroom.id,
           captivePortalDomains,
         });
-        const updatedClassrooms = await refetchClassrooms();
-        const updated = updatedClassrooms.find((c) => c.id === selectedClassroom.id);
-        if (updated) {
-          setSelectedClassroom(updated);
-        }
+        await refetchClassrooms();
         return true;
       } catch (err) {
         reportError('Failed to update captive portal domains:', err);
@@ -106,7 +92,7 @@ export const useClassroomConfigActions = ({
         return false;
       }
     },
-    [selectedClassroom, refetchClassrooms, setSelectedClassroom]
+    [selectedClassroom, refetchClassrooms]
   );
 
   return {

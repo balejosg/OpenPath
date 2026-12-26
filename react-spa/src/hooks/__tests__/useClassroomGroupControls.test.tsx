@@ -56,7 +56,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: baseClassroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -76,7 +75,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: null,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -94,7 +92,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: baseClassroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -112,7 +109,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: baseClassroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -138,7 +134,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: classroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -169,7 +164,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: classroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -200,7 +194,6 @@ describe('useClassroomGroupControls', () => {
         selectedClassroom: classroom,
         groupById,
         refetchClassrooms: vi.fn(),
-        setSelectedClassroom: vi.fn(),
       })
     );
 
@@ -229,7 +222,6 @@ describe('useClassroomGroupControls', () => {
           selectedClassroom,
           groupById,
           refetchClassrooms: vi.fn(),
-          setSelectedClassroom: vi.fn(),
         }),
       { initialProps: { selectedClassroom: classroom } }
     );

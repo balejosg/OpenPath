@@ -96,6 +96,8 @@ export default function ClassroomMachinesCard({
     setMachineFilter('all');
     setSelectedMachineIds(new Set());
     setBulkGroupId('');
+    setOperationalMachineIds([]);
+    setRemoveMachineId(null);
   }, [classroom.id]);
 
   // During a scheduled class teachers release a machine until the slot ends;

@@ -29,7 +29,6 @@ describe('useClassroomConfigActions', () => {
     onlineMachineCount: 0,
   };
 
-  const setSelectedClassroom = vi.fn();
   const refetchClassrooms = vi.fn();
 
   beforeEach(() => {
@@ -42,7 +41,7 @@ describe('useClassroomConfigActions', () => {
     ]);
   });
 
-  it('updates active group and refreshes the selected classroom', async () => {
+  it('updates active group and refreshes the classrooms', async () => {
     mockSetActiveGroupMutate.mockResolvedValue(undefined);
     refetchClassrooms.mockResolvedValue([
       {
@@ -55,7 +54,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -67,9 +65,7 @@ describe('useClassroomConfigActions', () => {
       id: 'classroom-1',
       groupId: 'group-manual',
     });
-    expect(setSelectedClassroom).toHaveBeenCalledWith(
-      expect.objectContaining({ activeGroup: 'group-manual' })
-    );
+    expect(refetchClassrooms).toHaveBeenCalledTimes(1);
   });
 
   it('maps the free browsing option to unrestricted with no group', async () => {
@@ -79,7 +75,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -101,7 +96,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -115,14 +109,13 @@ describe('useClassroomConfigActions', () => {
     });
   });
 
-  it('updates selected classroom when default group change succeeds', async () => {
+  it('refreshes the classrooms when the default group change succeeds', async () => {
     mockUpdateMutate.mockResolvedValue(undefined);
 
     const { result } = renderHook(() =>
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -134,9 +127,7 @@ describe('useClassroomConfigActions', () => {
       id: 'classroom-1',
       defaultGroupId: 'group-calendar',
     });
-    expect(setSelectedClassroom).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultGroupId: 'group-calendar' })
-    );
+    expect(refetchClassrooms).toHaveBeenCalledTimes(1);
   });
 
   it('sets actionable error when clearing default group fails with 400-like error', async () => {
@@ -146,7 +137,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -166,7 +156,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -186,7 +175,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -207,7 +195,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 
@@ -225,7 +212,6 @@ describe('useClassroomConfigActions', () => {
       useClassroomConfigActions({
         selectedClassroom: null,
         refetchClassrooms,
-        setSelectedClassroom,
       })
     );
 

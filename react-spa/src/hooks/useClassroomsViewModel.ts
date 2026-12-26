@@ -221,9 +221,13 @@ export function useClassroomsViewModel({
     try {
       setDeleting(true);
       setDeleteError(null);
-      await trpc.classrooms.delete.mutate({ id: selectedClassroom.id });
+      const deletedId = selectedClassroom.id;
+      await trpc.classrooms.delete.mutate({ id: deletedId });
       const updated = await refetchClassrooms();
-      setSelectedClassroomId(updated[0]?.id ?? null);
+      // The user may have moved to another classroom meanwhile.
+      setSelectedClassroomId((current) =>
+        current === deletedId ? (updated[0]?.id ?? null) : current
+      );
       setShowDeleteConfirm(false);
     } catch (err) {
       reportError('Failed to delete classroom:', err);

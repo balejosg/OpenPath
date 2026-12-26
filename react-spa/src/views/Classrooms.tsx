@@ -192,7 +192,6 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     selectedClassroom,
     groupById,
     refetchClassrooms,
-    setSelectedClassroom: (classroom) => setSelectedClassroomId(classroom?.id ?? null),
   });
 
   const {
@@ -258,7 +257,9 @@ const Classrooms: React.FC<ClassroomsProps> = ({
     dismissActiveGroupOverwriteConfirm();
     deleteDialog.dismiss();
     enrollModal.dismiss();
-    setClassroomsLeft((count) => count + 1);
+    // The cards keep their own dialogs, so back on the list they start again. On a switch their
+    // classroom changes, and new instances would load it twice.
+    if (openId === null) setClassroomsLeft((count) => count + 1);
   };
   const dismissDialogsRef = useRef(dismissDialogs);
   useLayoutEffect(() => {

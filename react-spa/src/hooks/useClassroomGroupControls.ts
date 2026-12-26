@@ -15,10 +15,9 @@ export function useClassroomGroupControls(params: {
   selectedClassroom: Classroom | null;
   groupById: ReadonlyMap<string, GroupLike>;
   refetchClassrooms: () => Promise<Classroom[]>;
-  setSelectedClassroom: (classroom: Classroom | null) => void;
 }) {
   const t = useT();
-  const { admin, selectedClassroom, groupById, refetchClassrooms, setSelectedClassroom } = params;
+  const { admin, selectedClassroom, groupById, refetchClassrooms } = params;
   const [activeGroupOverwriteConfirm, setActiveGroupOverwriteConfirm] = useState<{
     classroomId: string;
     currentGroupId: string;
@@ -34,7 +33,6 @@ export function useClassroomGroupControls(params: {
   } = useClassroomConfigActions({
     selectedClassroom,
     refetchClassrooms,
-    setSelectedClassroom,
   });
 
   const {

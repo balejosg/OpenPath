@@ -1278,6 +1278,88 @@ describe('Classrooms', () => {
       expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
     });
 
+    it('does not take the user back to a classroom whose change ends late', async () => {
+      let finish: (value: unknown) => void = () => undefined;
+      mockClassroomsUpdateMutate.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const onCloseDetail = vi.fn();
+      const { container } = renderClassrooms({ onCloseDetail });
+      fireEvent.click(await findCard('Aula 1'));
+      fireEvent.change(await screen.findByLabelText(/default group/i), {
+        target: { value: 'group-calendar' },
+      });
+      await waitFor(() => expect(mockClassroomsUpdateMutate).toHaveBeenCalled());
+      fireEvent.click(backBarButton());
+      fireEvent.click(await findCard('Aula 2'));
+      const reads = mockClassroomsListQuery.mock.calls.length;
+
+      await act(async () => {
+        finish({});
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mockClassroomsListQuery.mock.calls.length).toBeGreaterThan(reads));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+      expectScreen(container, 'detail');
+      expect(screen.getByTitle('Aula 2')).toBeInTheDocument();
+      expect(onCloseDetail).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not take the user back to the list when a deletion ends late', async () => {
+      const rooms = [...ROOMS, room('classroom-3', 'Aula 3')];
+      mockClassroomsListQuery.mockResolvedValue(rooms);
+      let finish: (value: { success: true }) => void = () => undefined;
+      vi.mocked(trpc.classrooms.delete.mutate).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const onCloseDetail = vi.fn();
+      const { container, rerender } = renderClassrooms({
+        openClassroomId: 'classroom-1',
+        onCloseDetail,
+      });
+      await screen.findByTitle('Aula 1');
+      fireEvent.click(screen.getByRole('button', { name: /Delete classroom/i }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/i }));
+      rerender(<Classrooms openClassroomId={null} onCloseDetail={onCloseDetail} />);
+      rerender(<Classrooms openClassroomId="classroom-3" onCloseDetail={onCloseDetail} />);
+
+      mockClassroomsListQuery.mockResolvedValue(rooms.slice(1));
+      await act(async () => {
+        finish({ success: true });
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Aula 1' })).not.toBeInTheDocument()
+      );
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+      expectScreen(container, 'detail');
+      expect(screen.getByTitle('Aula 3')).toBeInTheDocument();
+      expect(onCloseDetail).not.toHaveBeenCalled();
+    });
+
+    it('asks once for the data of the classroom the user switches to', async () => {
+      mockListApprovedAppsQuery.mockResolvedValue([]);
+      mockListAppRequestsQuery.mockResolvedValue([]);
+      renderClassrooms();
+      fireEvent.click(await findCard('Aula 1'));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      const reads = [mockGetVmInternetQuery, mockListApprovedAppsQuery, mockListAppRequestsQuery];
+      reads.forEach((read) => read.mockClear());
+
+      fireEvent.click(await findCard('Aula 2'));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+      expect(reads.map((read) => read.mock.calls.length)).toEqual([1, 1, 1]);
+    });
+
     it('opens nothing when the view is gone before the classroom is created', async () => {
       let finish: (value: never) => void = () => undefined;
       vi.mocked(trpc.classrooms.create.mutate).mockImplementation(
@@ -1529,8 +1611,8 @@ describe('Classrooms', () => {
             {
               id: 'one-off-1',
               classroomId: 'classroom-1',
-              startAt: '2030-01-07T08:00:00Z',
-              endAt: '2030-01-07T09:00:00Z',
+              startAt: '2020-01-06T08:00:00Z',
+              endAt: '2020-01-06T09:00:00Z',
               groupId: 'group-1',
               teacherId: 'teacher-1',
               recurrence: 'one_off',
@@ -1609,6 +1691,14 @@ describe('Classrooms', () => {
           },
         ],
         [
+          'computer removal',
+          () => {
+            openTab(/Computers/i);
+            fireEvent.click(screen.getByRole('button', { name: 'More actions for pc-01' }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /Remove/ }));
+          },
+        ],
+        [
           'application approval',
           async () => {
             openTab(/Applications/i);
@@ -1629,6 +1719,24 @@ describe('Classrooms', () => {
         rerender(<Classrooms openClassroomId="classroom-1" />);
         expect(dialogs()).toBe(0);
       });
+
+      it.each(openers)(
+        'closes the %s dialog on a switch to another classroom',
+        async (_name, open) => {
+          const { rerender } = renderClassrooms({ openClassroomId: 'classroom-1' });
+          await screen.findByTitle('Aula 1');
+          await open();
+          await waitFor(() => expect(dialogs()).toBe(1));
+
+          rerender(<Classrooms openClassroomId="classroom-2" />);
+
+          await screen.findByTitle('Aula 2');
+          await waitFor(() => expect(dialogs()).toBe(0));
+          rerender(<Classrooms openClassroomId="classroom-1" />);
+          await screen.findByTitle('Aula 1');
+          expect(dialogs()).toBe(0);
+        }
+      );
 
       it('closes the dialogs where both panes are shown too', async () => {
         vi.stubGlobal('matchMedia', () => ({ matches: true }));
