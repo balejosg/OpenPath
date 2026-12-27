@@ -34,7 +34,11 @@ export async function resolveEnrollmentContext(input: {
   if (authHeader?.startsWith('Bearer ') !== true) {
     return {
       ok: false,
-      error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authorization header required',
+        reason: 'missing_enrollment_token',
+      },
     };
   }
 
@@ -43,14 +47,22 @@ export async function resolveEnrollmentContext(input: {
   if (!payload) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid enrollment token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid enrollment token',
+        reason: 'invalid_enrollment_token',
+      },
     };
   }
 
   if (payload.classroomId !== input.classroomId) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Enrollment token does not match classroom' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Enrollment token does not match classroom',
+        reason: 'enrollment_token_mismatch',
+      },
     };
   }
 
@@ -58,7 +70,7 @@ export async function resolveEnrollmentContext(input: {
   if (!classroom) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     };
   }
 
@@ -77,7 +89,11 @@ export async function resolveEnrollmentTokenAccess(
   if (authorizationHeader?.startsWith('Bearer ') !== true) {
     return {
       ok: false,
-      error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authorization header required',
+        reason: 'missing_enrollment_token',
+      },
     };
   }
 
@@ -86,7 +102,11 @@ export async function resolveEnrollmentTokenAccess(
   if (!payload) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid enrollment token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid enrollment token',
+        reason: 'invalid_enrollment_token',
+      },
     };
   }
 
@@ -94,7 +114,7 @@ export async function resolveEnrollmentTokenAccess(
   if (!classroom) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     };
   }
 
@@ -148,6 +168,7 @@ export async function issueEnrollmentTicket(input: {
       error: {
         code: access.error.code,
         message: access.error.message,
+        reason: access.error.reason,
       },
     };
   }

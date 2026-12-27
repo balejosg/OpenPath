@@ -9,6 +9,7 @@ import { createRequest } from './request-command.service.js';
 import type { RequestCreationInput } from './request-command.service.js';
 import type { RequestResult, RequestServiceError } from './request-service-shared.js';
 import type { EffectivePolicyContext } from '../lib/classroom-storage.js';
+import { annotateRequestMachine } from '../lib/server-request-auth.js';
 
 export type PublicRequestServiceError = RequestServiceError;
 export type PublicRequestResult<T> = RequestResult<T>;
@@ -105,7 +106,11 @@ export async function resolveMachineRequestAdmission(
     deps.logger.warn(`${input.logContext} rejected: invalid machine token`, { hostname });
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid machine token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid machine token',
+        reason: 'invalid_machine_token',
+      },
     };
   }
 
@@ -117,15 +122,20 @@ export async function resolveMachineRequestAdmission(
     });
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Token is not valid for this hostname' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Token is not valid for this hostname',
+        reason: 'hostname_mismatch',
+      },
     };
   }
 
+  annotateRequestMachine(access.machine);
   const domainParse = parseWhitelistDomain(input.domainRaw);
   if (!domainParse.ok) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: domainParse.error },
+      error: { code: 'BAD_REQUEST', message: domainParse.error, reason: 'invalid_domain' },
     };
   }
 
@@ -133,7 +143,11 @@ export async function resolveMachineRequestAdmission(
   if (!policyContext) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'No active group found for machine hostname' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No active group found for machine hostname',
+        reason: 'no_policy_context',
+      },
     };
   }
 
@@ -143,6 +157,7 @@ export async function resolveMachineRequestAdmission(
       error: {
         code: 'BAD_REQUEST',
         message: 'Machine classroom is unrestricted and does not require access requests',
+        reason: 'classroom_unrestricted',
       },
     };
   }

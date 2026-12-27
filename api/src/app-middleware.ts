@@ -2,7 +2,8 @@ import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { type Options } from 'express-rate-limit';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 import type { Config } from './config.js';
 import { isAgentReleaseTokenAuthorized } from './lib/agent-release-auth.js';
@@ -26,6 +27,38 @@ const DOMAIN_REQUEST_LIMIT = {
   legacyHeaders: false,
 };
 
+type RateLimitKeyType = 'ip' | 'machine_token';
+
+/** A limiter whose refusals say on the request line which quota ran out. */
+function createRateLimiter(
+  bucket: string,
+  options: Partial<Options>,
+  keyType: (req: express.Request) => RateLimitKeyType = () => 'ip'
+): express.RequestHandler {
+  return rateLimit({
+    ...options,
+    // The answer is the one of the library's own handler.
+    handler: (req, res, _next, applied) => {
+      annotateRequestLog({
+        'openpath.result.reason': 'rate_limited',
+        'openpath.rate_limit.bucket': bucket,
+        'openpath.rate_limit.limit': Number(applied.limit),
+        'openpath.rate_limit.key_type': keyType(req),
+      });
+      res.status(applied.statusCode).send(applied.message);
+    },
+  });
+}
+
+/** One quota per machine token, or per address when there is none. */
+function tokenOrIpKey(token: string | null | undefined, req: express.Request): string {
+  return token ? `token:${hashMachineToken(token)}` : `ip:${req.ip ?? 'unknown'}`;
+}
+
+function keyTypeOf(key: string): RateLimitKeyType {
+  return key.startsWith('token:') ? 'machine_token' : 'ip';
+}
+
 export function getTrustedBrowserOrigins(runtimeConfig: Config): string[] {
   return [
     ...runtimeConfig.corsAllowedOrigins,
@@ -43,6 +76,9 @@ export function registerAppMiddleware(
     logger.info('Express trust proxy configured', { trustProxy: runtimeConfig.trustProxy });
   }
 
+  // First, so that a request refused by anything below still gets its line.
+  app.use(requestIdMiddleware);
+  app.use(logger.requestMiddleware);
   registerSecurityHeaders(app, runtimeConfig);
   registerExtensionRequestCors(app, runtimeConfig);
   registerCors(app, runtimeConfig);
@@ -66,9 +102,7 @@ export function registerAppMiddleware(
     next();
   });
   app.use(express.json({ limit: '10kb' }));
-  app.use(requestIdMiddleware);
   registerCsrfProtection(app, trustedBrowserOrigins);
-  app.use(logger.requestMiddleware);
   registerUnblockRequestRateLimit(app, runtimeConfig);
 
   app.use(
@@ -183,7 +217,7 @@ function isTrustedExtensionOrigin(origin: string): boolean {
 function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
   const rateLimitDisabled = runtimeConfig.isTest && !runtimeConfig.enableRateLimitInTest;
 
-  const globalLimiter = rateLimit({
+  const globalLimiter = createRateLimiter('global', {
     windowMs: runtimeConfig.globalRateLimitWindowMs,
     max: runtimeConfig.globalRateLimitMax,
     message: {
@@ -198,7 +232,7 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
   });
   app.use(globalLimiter);
 
-  const agentDeliveryLimiter = rateLimit({
+  const agentDeliveryLimiter = createRateLimiter('agent_delivery', {
     windowMs: runtimeConfig.agentDeliveryRateLimitWindowMs,
     max: runtimeConfig.agentDeliveryRateLimitMax,
     message: {
@@ -213,7 +247,7 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
   });
   app.use('/api/agent', agentDeliveryLimiter);
 
-  const authLimiter = rateLimit({
+  const authLimiter = createRateLimiter('auth', {
     windowMs: runtimeConfig.authRateLimitWindowMs,
     max: runtimeConfig.authRateLimitMax,
     message: {
@@ -227,13 +261,13 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
     skip: () => rateLimitDisabled,
   });
 
-  const publicRequestLimiter = rateLimit({
+  const publicRequestLimiter = createRateLimiter('public_request', {
     ...DOMAIN_REQUEST_LIMIT,
     keyGenerator: (req) => req.ip ?? 'unknown',
     skip: () => rateLimitDisabled,
   });
 
-  const enrollmentPinExchangeLimiter = rateLimit({
+  const enrollmentPinExchangeLimiter = createRateLimiter('enrollment_pin', {
     windowMs: 15 * 60 * 1000,
     max: 10,
     skipSuccessfulRequests: true,
@@ -258,41 +292,46 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
 
   app.use('/trpc/requests.create', publicRequestLimiter);
 
-  const machineAppRequestKey = (req: express.Request): string => {
-    const token = getBearerTokenValue(req.headers.authorization);
-    if (token) {
-      return `token:${hashMachineToken(token)}`;
-    }
-    return `ip:${req.ip ?? 'unknown'}`;
-  };
+  const machineAppRequestKey = (req: express.Request): string =>
+    tokenOrIpKey(getBearerTokenValue(req.headers.authorization), req);
+  const machineAppRequestKeyType = (req: express.Request): RateLimitKeyType =>
+    keyTypeOf(machineAppRequestKey(req));
 
-  const machineAppRequestLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 5,
-    message: {
-      success: false,
-      error: 'Too many app unlock requests, please try again later',
-      code: 'APP_REQUEST_RATE_LIMITED',
+  const machineAppRequestLimiter = createRateLimiter(
+    'app_request',
+    {
+      windowMs: 60 * 1000,
+      max: 5,
+      message: {
+        success: false,
+        error: 'Too many app unlock requests, please try again later',
+        code: 'APP_REQUEST_RATE_LIMITED',
+      },
+      standardHeaders: true,
+      legacyHeaders: false,
+      keyGenerator: machineAppRequestKey,
+      skip: () => rateLimitDisabled,
     },
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: machineAppRequestKey,
-    skip: () => rateLimitDisabled,
-  });
+    machineAppRequestKeyType
+  );
 
-  const machineAppRequestStatusLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 30,
-    message: {
-      success: false,
-      error: 'Too many app request status checks, please try again later',
-      code: 'APP_REQUEST_STATUS_RATE_LIMITED',
+  const machineAppRequestStatusLimiter = createRateLimiter(
+    'app_request_status',
+    {
+      windowMs: 60 * 1000,
+      max: 30,
+      message: {
+        success: false,
+        error: 'Too many app request status checks, please try again later',
+        code: 'APP_REQUEST_STATUS_RATE_LIMITED',
+      },
+      standardHeaders: true,
+      legacyHeaders: false,
+      keyGenerator: machineAppRequestKey,
+      skip: () => rateLimitDisabled,
     },
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: machineAppRequestKey,
-    skip: () => rateLimitDisabled,
-  });
+    machineAppRequestKeyType
+  );
 
   app.use('/api/machines/app-requests', (req, res, next) => {
     if (req.method === 'POST') {
@@ -314,17 +353,21 @@ function registerRateLimits(app: express.Express, runtimeConfig: Config): void {
  * the global per-IP limit still bounds them.
  */
 function registerUnblockRequestRateLimit(app: express.Express, runtimeConfig: Config): void {
+  // Trimmed like the token check does, so padding cannot open a new quota.
+  const key = (req: express.Request): string =>
+    tokenOrIpKey(parseSubmitRequestPayload(req.body).token.trim(), req);
+
   app.use(
     '/api/requests/submit',
-    rateLimit({
-      ...DOMAIN_REQUEST_LIMIT,
-      keyGenerator: (req) => {
-        // Trimmed like the token check does, so padding cannot open a new quota.
-        const token = parseSubmitRequestPayload(req.body).token.trim();
-        return token ? `token:${hashMachineToken(token)}` : `ip:${req.ip ?? 'unknown'}`;
+    createRateLimiter(
+      'unblock_request',
+      {
+        ...DOMAIN_REQUEST_LIMIT,
+        keyGenerator: key,
+        skip: () => runtimeConfig.isTest && !runtimeConfig.enableRateLimitInTest,
       },
-      skip: () => runtimeConfig.isTest && !runtimeConfig.enableRateLimitInTest,
-    })
+      (req) => keyTypeOf(key(req))
+    )
   );
 }
 

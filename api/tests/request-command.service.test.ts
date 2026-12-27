@@ -76,7 +76,10 @@ void test('request-command approveRequest covers permission and validation failu
       unblock: false,
       duration: 'permanent',
     }),
-    { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } }
+    {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    }
   );
 
   assert.deepEqual(
@@ -87,7 +90,11 @@ void test('request-command approveRequest covers permission and validation failu
     }),
     {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have permission to approve for this group' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to approve for this group',
+        reason: 'group_permission_denied',
+      },
     }
   );
 
@@ -97,7 +104,14 @@ void test('request-command approveRequest covers permission and validation failu
       unblock: false,
       duration: 'permanent',
     }),
-    { ok: false, error: { code: 'BAD_REQUEST', message: 'Target group does not exist' } }
+    {
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Target group does not exist',
+        reason: 'group_not_found',
+      },
+    }
   );
 
   const approved = await requestCommandService.approveRequest(requestId, undefined, adminUser, {
@@ -113,7 +127,14 @@ void test('request-command approveRequest covers permission and validation failu
       unblock: false,
       duration: 'permanent',
     }),
-    { ok: false, error: { code: 'BAD_REQUEST', message: 'Request is already approved' } }
+    {
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Request is already approved',
+        reason: 'request_not_pending',
+      },
+    }
   );
 });
 
@@ -304,6 +325,7 @@ void test('request-command rejects temporary unblock approvals and unavailable c
     error: {
       code: 'BAD_REQUEST',
       message: 'Temporary approval is not available when unblocking blocked rules',
+      reason: 'temporary_with_unblock',
     },
   });
 
@@ -315,7 +337,11 @@ void test('request-command rejects temporary unblock approvals and unavailable c
   );
   assert.deepEqual(classApproval, {
     ok: false,
-    error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+    error: {
+      code: 'BAD_REQUEST',
+      message: 'Class duration is not available for this request',
+      reason: 'class_duration_unavailable',
+    },
   });
 
   const rows = await db
@@ -348,6 +374,6 @@ void test('request-command service deletes existing requests and reports missing
 
   assert.deepEqual(await requestCommandService.deleteRequest(requestId), {
     ok: false,
-    error: { code: 'NOT_FOUND', message: 'Request not found' },
+    error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
   });
 });

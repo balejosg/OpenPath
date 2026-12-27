@@ -1,6 +1,7 @@
 import type { Request } from 'express';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
-import { verifyAccessToken } from './auth.js';
+import { isAdminToken, verifyAccessToken, type JWTPayload } from './auth.js';
 import { getSessionCookieConfig } from './session-cookies.js';
 import AuthContextService from '../services/auth-context.service.js';
 
@@ -81,6 +82,16 @@ export function isTrustedCsrfOrigin(req: Request, allowedOrigins: string[]): boo
   return candidateOrigin === getRequestOrigin(req) || allowedOrigins.includes(candidateOrigin);
 }
 
+/** Puts a teacher or an admin on the request line; nobody else is named there. */
+export function annotateRequestUser(user: JWTPayload): void {
+  const role = isAdminToken(user)
+    ? 'admin'
+    : user.roles.some((entry) => entry.role === 'teacher')
+      ? 'teacher'
+      : null;
+  if (role !== null) annotateRequestLog({ 'user.id': user.sub, 'user.role': role });
+}
+
 export async function verifyAccessTokenFromRequest(
   req: Pick<Request, 'headers'>
 ): Promise<Awaited<ReturnType<typeof verifyAccessToken>>> {
@@ -95,7 +106,9 @@ export async function verifyAccessTokenFromRequest(
   for (const token of candidates) {
     const decoded = await verifyAccessToken(token);
     if (decoded) {
-      return await AuthContextService.syncJwtRolesFromDb(decoded);
+      const user = await AuthContextService.syncJwtRolesFromDb(decoded);
+      annotateRequestUser(user);
+      return user;
     }
   }
 

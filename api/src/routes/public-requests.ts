@@ -8,8 +8,11 @@ import {
 import RequestService from '../services/request.service.js';
 import { parseSubmitRequestPayload } from '../lib/public-request-input.js';
 import { createAsyncRouteHandler, sendJsonInternalError } from './route-helpers.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
+import type { RequestServiceError } from '../services/request-service-shared.js';
 
-function sendRequestServiceError(res: Response, error: { code: string; message: string }): void {
+function sendRequestServiceError(res: Response, error: RequestServiceError): void {
+  annotateRequestLog({ 'openpath.result.reason': error.reason });
   const statusMap: Record<string, number> = {
     CONFLICT: 409,
     NOT_FOUND: 404,
@@ -54,6 +57,7 @@ export function registerPublicRequestRoutes(app: Express): void {
         const body = parseSubmitRequestPayload(req.body);
 
         if (!body.domainRaw || !body.hostnameRaw || !body.token) {
+          annotateRequestLog({ 'openpath.result.reason': 'missing_request_fields' });
           res.status(400).json({
             success: false,
             error: 'domain, hostname and token are required',

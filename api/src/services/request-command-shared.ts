@@ -4,6 +4,7 @@ import * as storage from '../lib/storage.js';
 
 import type { DbExecutor } from '../db/index.js';
 import type { JWTPayload } from '../lib/auth.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 type DomainRequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -174,4 +175,9 @@ export function canApproveResolvedTarget(
     auth.canApproveGroup(user, resolvedTarget.id) ||
     auth.canApproveGroup(user, resolvedTarget.name)
   );
+}
+
+/** Puts an access request on the request line. Only once the caller may see it. */
+export function annotateAccessRequest(request: { id: string; groupId: string }): void {
+  annotateRequestLog({ 'openpath.request.id': request.id, 'openpath.group.id': request.groupId });
 }

@@ -8,6 +8,7 @@ import {
 import { deriveMachineDecommissionState, type MachineDecommissionStatus } from '@openpath/shared';
 import type { MachineHealthSnapshot } from '@openpath/domain-db/machine-health';
 import type { JWTPayload } from '../types/index.js';
+import type { Reason } from '../lib/reasons.js';
 
 export type MachineStatus = SharedMachineStatus;
 export type ClassroomStatus = SharedClassroomStatus;
@@ -148,12 +149,11 @@ export interface ClassroomMachineListItem {
   downloadTokenLastRotatedAt: string | null;
 }
 
-export type ClassroomServiceError =
-  | { code: 'BAD_REQUEST'; message: string }
-  | { code: 'FORBIDDEN'; message: string }
-  | { code: 'NOT_FOUND'; message: string }
-  | { code: 'CONFLICT'; message: string }
-  | { code: 'INTERNAL_SERVER_ERROR'; message: string };
+export interface ClassroomServiceError {
+  code: 'BAD_REQUEST' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'INTERNAL_SERVER_ERROR';
+  message: string;
+  reason?: Reason;
+}
 
 export type ClassroomResult<T> =
   | { ok: true; data: T }
@@ -161,7 +161,7 @@ export type ClassroomResult<T> =
 
 export type ClassroomAccessResult =
   | { ok: true; data: ClassroomAccessScope }
-  | { ok: false; error: { code: 'FORBIDDEN' | 'NOT_FOUND'; message: string } };
+  | { ok: false; error: { code: 'FORBIDDEN' | 'NOT_FOUND'; message: string; reason: Reason } };
 
 export function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

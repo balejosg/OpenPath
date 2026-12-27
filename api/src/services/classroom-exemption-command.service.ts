@@ -21,6 +21,7 @@ import type {
   MachineExemptionInfo,
 } from './classroom-service-shared.js';
 import { toMachineExemptionInfo } from './classroom-service-shared.js';
+import { reasonOf } from '../lib/reasons.js';
 
 export async function createExemptionForClassroom(
   user: ClassroomUser,
@@ -37,6 +38,7 @@ export async function createExemptionForClassroom(
       error: {
         code: 'BAD_REQUEST',
         message: 'Machine exemptions are only available while a schedule controls the classroom',
+        reason: 'exemption_requires_schedule',
       },
     };
   }
@@ -45,14 +47,22 @@ export async function createExemptionForClassroom(
   if (currentSchedule?.id !== input.scheduleId) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Schedule is not active for this classroom' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Schedule is not active for this classroom',
+        reason: 'schedule_not_active',
+      },
     };
   }
 
   if (input.groupId && !canApproveGroup(user, input.groupId)) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You cannot apply this group' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You cannot apply this group',
+        reason: 'group_permission_denied',
+      },
     };
   }
 
@@ -72,7 +82,10 @@ export async function createExemptionForClassroom(
     return { ok: true, data: toMachineExemptionInfo(created) };
   } catch (error: unknown) {
     if (error instanceof MachineExemptionError) {
-      return { ok: false, error: { code: error.code, message: error.message } };
+      return {
+        ok: false,
+        error: { code: error.code, message: error.message, ...reasonOf(error) },
+      };
     }
 
     return {
@@ -94,7 +107,11 @@ export async function createOperationalExemptionForClassroom(
   if (input.groupId && !canApproveGroup(user, input.groupId)) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You cannot apply this group' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You cannot apply this group',
+        reason: 'group_permission_denied',
+      },
     };
   }
 
@@ -116,7 +133,10 @@ export async function createOperationalExemptionForClassroom(
     return { ok: true, data: toMachineExemptionInfo(created) };
   } catch (error: unknown) {
     if (error instanceof MachineExemptionError) {
-      return { ok: false, error: { code: error.code, message: error.message } };
+      return {
+        ok: false,
+        error: { code: error.code, message: error.message, ...reasonOf(error) },
+      };
     }
 
     return {
@@ -135,7 +155,10 @@ export async function deleteExemptionForClassroom(
 ): Promise<ClassroomResult<{ success: true }>> {
   const existing = await getMachineExemptionById(exemptionId);
   if (!existing) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Exemption not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Exemption not found', reason: 'exemption_not_found' },
+    };
   }
 
   const access = await ensureUserCanAccessClassroom(user, existing.classroomId);
@@ -153,6 +176,7 @@ export async function deleteExemptionForClassroom(
       error: {
         code: 'FORBIDDEN',
         message: 'Only administrators can revoke exemptions created by an administrator',
+        reason: 'exemption_admin_owned',
       },
     };
   }
@@ -165,7 +189,10 @@ export async function deleteExemptionForClassroom(
     return removed;
   });
   if (!deleted) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Exemption not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Exemption not found', reason: 'exemption_not_found' },
+    };
   }
   return { ok: true, data: { success: true } };
 }

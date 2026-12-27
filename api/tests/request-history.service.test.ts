@@ -172,7 +172,11 @@ void describe('reviewed request actions', () => {
     const revoked = await requestService.revokeRequest(id, teacher, 'remove_rules');
     assert.deepEqual(revoked, {
       ok: false,
-      error: { code: 'CONFLICT', message: 'The domain is no longer allowed' },
+      error: {
+        code: 'CONFLICT',
+        message: 'The domain is no longer allowed',
+        reason: 'access_no_longer_allowed',
+      },
     });
   });
 
@@ -202,7 +206,14 @@ void describe('reviewed request actions', () => {
         unblock: false,
         duration: 'permanent',
       }),
-      { ok: false, error: { code: 'BAD_REQUEST', message: 'Request is still pending' } }
+      {
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Request is still pending',
+          reason: 'request_still_pending',
+        },
+      }
     );
   });
 
@@ -216,7 +227,14 @@ void describe('reviewed request actions', () => {
         unblock: false,
         duration: 'permanent',
       }),
-      { ok: false, error: { code: 'BAD_REQUEST', message: 'Request is already rejected' } }
+      {
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Request is already rejected',
+          reason: 'request_not_pending',
+        },
+      }
     );
   });
 
@@ -286,7 +304,14 @@ void describe('reviewed request actions', () => {
         blockedHost: null,
         blockWasDisabled: false,
       }),
-      { ok: false, error: { code: 'BAD_REQUEST', message: 'Classroom does not exist' } }
+      {
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Classroom does not exist',
+          reason: 'classroom_not_found',
+        },
+      }
     );
     assert.deepEqual(await rulesOf(groupId), []);
   });
@@ -376,7 +401,11 @@ void describe('reviewed request actions', () => {
     const unavailable = await requestService.setRequestDuration(id, teacher, 'class');
     assert.deepEqual(unavailable, {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Class duration is not available for this request',
+        reason: 'class_duration_unavailable',
+      },
     });
   });
 

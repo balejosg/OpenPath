@@ -123,7 +123,7 @@ void describe('request-query block cause', () => {
     const missingStatus = await requestQueryService.getRequestStatus('missing-request');
     assert.deepEqual(missingStatus, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Request not found' },
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
     });
 
     const stats = await requestQueryService.getStats();
@@ -154,7 +154,7 @@ void describe('request-query block cause', () => {
     const missing = await requestQueryService.getRequest('missing-request', adminUser);
     assert.deepEqual(missing, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Request not found' },
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
     });
   });
 });

@@ -123,7 +123,11 @@ await describe('enrollment service', async () => {
       await resolveEnrollmentContext({ classroomId: 'c1', authorizationHeader: 'invalid' }),
       {
         ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+        error: {
+          code: 'UNAUTHORIZED',
+          message: 'Authorization header required',
+          reason: 'missing_enrollment_token',
+        },
       }
     );
 
@@ -131,7 +135,11 @@ await describe('enrollment service', async () => {
       await resolveEnrollmentContext({ classroomId: 'c1', authorizationHeader: 'Bearer not-jwt' }),
       {
         ok: false,
-        error: { code: 'FORBIDDEN', message: 'Invalid enrollment token' },
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Invalid enrollment token',
+          reason: 'invalid_enrollment_token',
+        },
       }
     );
 
@@ -143,7 +151,11 @@ await describe('enrollment service', async () => {
       }),
       {
         ok: false,
-        error: { code: 'FORBIDDEN', message: 'Enrollment token does not match classroom' },
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Enrollment token does not match classroom',
+          reason: 'enrollment_token_mismatch',
+        },
       }
     );
 
@@ -155,7 +167,7 @@ await describe('enrollment service', async () => {
       }),
       {
         ok: false,
-        error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+        error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
       }
     );
 
@@ -174,18 +186,26 @@ await describe('enrollment service', async () => {
   await test('resolveEnrollmentTokenAccess handles validation and success cases', async () => {
     assert.deepEqual(await resolveEnrollmentTokenAccess(undefined), {
       ok: false,
-      error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authorization header required',
+        reason: 'missing_enrollment_token',
+      },
     });
 
     assert.deepEqual(await resolveEnrollmentTokenAccess('Bearer not-valid'), {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid enrollment token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid enrollment token',
+        reason: 'invalid_enrollment_token',
+      },
     });
 
     const tokenMissing = generateEnrollmentToken('non-existent-room-2');
     assert.deepEqual(await resolveEnrollmentTokenAccess(`Bearer ${tokenMissing}`), {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
 
     const classroomName = `access-room-${Math.random().toString(36).slice(2, 8)}`;

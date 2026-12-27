@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { createExpressMiddleware } from '@trpc/server/adapters/express';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 import type { Config } from './config.js';
 import { logger } from './lib/logger.js';
@@ -81,7 +82,7 @@ function registerTrpcRoutes(app: express.Express): void {
       router: appRouter,
       createContext,
       onError({ path, ctx, error }) {
-        logTrpcError({ path, ctx, error });
+        logTrpcError({ path, ctx, error, procedures: appRouter._def.procedures });
       },
     })
   );
@@ -111,7 +112,13 @@ function registerSpaRoutes(
     return;
   }
 
-  app.use(express.static(reactSpaPath));
+  app.use(
+    express.static(reactSpaPath, {
+      setHeaders: () => {
+        annotateRequestLog({ 'http.route': 'static' });
+      },
+    })
+  );
   logger.info('React SPA enabled at /', {
     isProduction: runtimeConfig.isProduction,
   });

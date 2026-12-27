@@ -16,7 +16,11 @@ await describe('machine registration service', async () => {
 
     assert.deepEqual(result, {
       ok: false,
-      error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authorization header required',
+        reason: 'missing_registration_token',
+      },
     });
   });
 });

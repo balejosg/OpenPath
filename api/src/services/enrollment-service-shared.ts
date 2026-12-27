@@ -1,11 +1,11 @@
 import { quotePowerShellSingle } from '../lib/server-assets.js';
+import type { Reason } from '../lib/reasons.js';
 
-export type EnrollmentServiceError =
-  | { code: 'UNAUTHORIZED'; message: string }
-  | { code: 'FORBIDDEN'; message: string }
-  | { code: 'NOT_FOUND'; message: string }
-  | { code: 'BAD_REQUEST'; message: string }
-  | { code: 'MISCONFIGURED'; message: string };
+export interface EnrollmentServiceError {
+  code: 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'BAD_REQUEST' | 'MISCONFIGURED';
+  message: string;
+  reason?: Reason | undefined;
+}
 
 export type EnrollmentServiceResult<T> =
   | { ok: true; data: T }

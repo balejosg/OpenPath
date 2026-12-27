@@ -8,12 +8,14 @@ import {
 } from '../lib/machine-download-token.js';
 import { createMachineRequestToken } from '../lib/machine-request-token.js';
 import * as setupStorage from '../lib/setup-storage.js';
+import { annotateRequestMachine } from '../lib/server-request-auth.js';
+import type { Reason } from '../lib/reasons.js';
 
-export type MachineRegistrationServiceError =
-  | { code: 'UNAUTHORIZED'; message: string }
-  | { code: 'FORBIDDEN'; message: string }
-  | { code: 'NOT_FOUND'; message: string }
-  | { code: 'BAD_REQUEST'; message: string };
+export interface MachineRegistrationServiceError {
+  code: 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'BAD_REQUEST';
+  message: string;
+  reason: Reason;
+}
 
 export type MachineRegistrationResult<T> =
   | { ok: true; data: T }
@@ -61,7 +63,11 @@ export async function registerMachineWithToken(
   if (authHeader?.startsWith('Bearer ') !== true) {
     return {
       ok: false,
-      error: { code: 'UNAUTHORIZED', message: 'Authorization header required' },
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authorization header required',
+        reason: 'missing_registration_token',
+      },
     };
   }
 
@@ -69,7 +75,7 @@ export async function registerMachineWithToken(
   if (!hostname) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'hostname is required' },
+      error: { code: 'BAD_REQUEST', message: 'hostname is required', reason: 'hostname_required' },
     };
   }
 
@@ -84,13 +90,24 @@ export async function registerMachineWithToken(
       if (input.classroomId && input.classroomId !== enrollmentPayload.classroomId) {
         return {
           ok: false,
-          error: { code: 'FORBIDDEN', message: 'Enrollment token does not match classroom' },
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Enrollment token does not match classroom',
+            reason: 'enrollment_token_mismatch',
+          },
         };
       }
 
       const classroom = await classroomStorage.getClassroomById(enrollmentPayload.classroomId);
       if (!classroom) {
-        return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+        return {
+          ok: false,
+          error: {
+            code: 'NOT_FOUND',
+            message: 'Classroom not found',
+            reason: 'classroom_not_found',
+          },
+        };
       }
 
       return { ok: true, classroom };
@@ -98,11 +115,25 @@ export async function registerMachineWithToken(
 
     const isValid = await setupStorage.validateRegistrationToken(providedToken);
     if (!isValid) {
-      return { ok: false, error: { code: 'FORBIDDEN', message: 'Invalid registration token' } };
+      return {
+        ok: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Invalid registration token',
+          reason: 'invalid_registration_token',
+        },
+      };
     }
 
     if (!input.classroomName) {
-      return { ok: false, error: { code: 'BAD_REQUEST', message: 'classroomName is required' } };
+      return {
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'classroomName is required',
+          reason: 'classroom_name_required',
+        },
+      };
     }
 
     const classroom = await classroomStorage.getClassroomByName(input.classroomName);
@@ -112,6 +143,7 @@ export async function registerMachineWithToken(
         error: {
           code: 'NOT_FOUND',
           message: `Classroom "${input.classroomName}" not found`,
+          reason: 'classroom_not_found',
         },
       };
     }
@@ -133,6 +165,7 @@ export async function registerMachineWithToken(
   });
 
   const { requestToken, whitelistUrl } = await issueMachineTokens(machine.id);
+  annotateRequestMachine(machine);
 
   return {
     ok: true,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from './executor.js';
 import { machineExemptions, machines, schedules } from './schema.js';
+import { withReason } from '@openpath/shared/request-log';
 import { getScheduleClock, parseTimeHHMM, resolveScheduleWallTime } from './schedule-clock.js';
 
 export { parseTimeHHMM } from './schedule-clock.js';
@@ -33,7 +34,10 @@ export function buildExpiresAtForScheduleEnd(
   const expiresAt = resolveScheduleWallTime(now, parts.hours, parts.minutes, timeZone);
 
   if (expiresAt.getTime() <= now.getTime()) {
-    throw new MachineExemptionError('BAD_REQUEST', 'Schedule is not active');
+    throw withReason(
+      new MachineExemptionError('BAD_REQUEST', 'Schedule is not active'),
+      'schedule_not_active'
+    );
   }
 
   return expiresAt;
@@ -330,11 +334,17 @@ export async function createScheduleMachineExemption(
     .limit(1);
   const machine = machineRows[0];
   if (!machine) {
-    throw new MachineExemptionError('NOT_FOUND', 'Machine not found');
+    throw withReason(
+      new MachineExemptionError('NOT_FOUND', 'Machine not found'),
+      'machine_not_found'
+    );
   }
 
   if (machine.classroomId !== input.classroomId) {
-    throw new MachineExemptionError('BAD_REQUEST', 'Machine does not belong to classroom');
+    throw withReason(
+      new MachineExemptionError('BAD_REQUEST', 'Machine does not belong to classroom'),
+      'machine_not_in_classroom'
+    );
   }
 
   const oneOffRows = await executor
@@ -357,7 +367,10 @@ export async function createScheduleMachineExemption(
       throw new MachineExemptionError('BAD_REQUEST', 'Invalid one-off schedule endAt');
     }
     if (endAt.getTime() <= now.getTime()) {
-      throw new MachineExemptionError('BAD_REQUEST', 'Schedule is not active');
+      throw withReason(
+        new MachineExemptionError('BAD_REQUEST', 'Schedule is not active'),
+        'schedule_not_active'
+      );
     }
 
     return await upsertMachineExemption(executor, {
@@ -375,7 +388,10 @@ export async function createScheduleMachineExemption(
 
   const { dayOfWeek, timeHHMM: currentTime } = getScheduleClock(now, options?.timeZone);
   if (dayOfWeek === 0 || dayOfWeek === 6) {
-    throw new MachineExemptionError('BAD_REQUEST', 'Schedules are inactive on weekends');
+    throw withReason(
+      new MachineExemptionError('BAD_REQUEST', 'Schedules are inactive on weekends'),
+      'schedule_not_active'
+    );
   }
 
   const scheduleRows = await executor
@@ -395,7 +411,10 @@ export async function createScheduleMachineExemption(
 
   const schedule = scheduleRows[0];
   if (!schedule) {
-    throw new MachineExemptionError('BAD_REQUEST', 'Schedule is not active');
+    throw withReason(
+      new MachineExemptionError('BAD_REQUEST', 'Schedule is not active'),
+      'schedule_not_active'
+    );
   }
 
   if (schedule.endTime === null || schedule.endTime.length === 0) {
@@ -461,11 +480,17 @@ export async function createOperationalMachineExemption(
     .limit(1);
   const machine = machineRows[0];
   if (!machine) {
-    throw new MachineExemptionError('NOT_FOUND', 'Machine not found');
+    throw withReason(
+      new MachineExemptionError('NOT_FOUND', 'Machine not found'),
+      'machine_not_found'
+    );
   }
 
   if (machine.classroomId !== input.classroomId) {
-    throw new MachineExemptionError('BAD_REQUEST', 'Machine does not belong to classroom');
+    throw withReason(
+      new MachineExemptionError('BAD_REQUEST', 'Machine does not belong to classroom'),
+      'machine_not_in_classroom'
+    );
   }
 
   return await upsertMachineExemption(executor, {

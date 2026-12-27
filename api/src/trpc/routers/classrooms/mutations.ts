@@ -1,5 +1,3 @@
-import { TRPCError } from '@trpc/server';
-
 import ClassroomService from '../../../services/classroom.service.js';
 import * as ClassroomAppsService from '../../../services/classroom-apps.service.js';
 import * as ExclusiveAccessService from '../../../services/classroom-exclusive-access.service.js';
@@ -37,6 +35,7 @@ import {
   toCreateClassroomInput,
   toUpdateClassroomData,
 } from './shared.js';
+import { refusal } from '../../../lib/trpc-errors.js';
 
 async function resolveEnrollmentRegistration(
   request: Context['req'],
@@ -55,17 +54,19 @@ async function resolveEnrollmentRegistration(
   const enrollment = await requireEnrollmentTokenAccess(request);
 
   if (input.classroomId && input.classroomId !== enrollment.classroomId) {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: 'Enrollment token is not valid for this classroom',
-    });
+    throw refusal(
+      'FORBIDDEN',
+      'Enrollment token is not valid for this classroom',
+      'enrollment_token_mismatch'
+    );
   }
 
   if (input.classroomName && input.classroomName !== enrollment.classroomName) {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: 'Enrollment token is not valid for this classroom',
-    });
+    throw refusal(
+      'FORBIDDEN',
+      'Enrollment token is not valid for this classroom',
+      'enrollment_token_mismatch'
+    );
   }
 
   return {

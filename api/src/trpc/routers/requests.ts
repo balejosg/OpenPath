@@ -16,11 +16,11 @@ import {
   RequestAccessUndo,
   RevokeAccessMode,
 } from '@openpath/shared/schemas';
-import { TRPCError } from '@trpc/server';
 import { CreateRequestData } from '../../types/storage.js';
 import { stripUndefined } from '../../lib/utils.js';
 import RequestService from '../../services/request.service.js';
 import * as auth from '../../lib/auth.js';
+import { refusal, toServiceTrpcError } from '../../lib/trpc-errors.js';
 
 /**
  * Source values a PUBLIC (unauthenticated) caller may declare on requests.create.
@@ -61,7 +61,7 @@ export const requestsRouter = router({
     );
 
     if (!result.ok) {
-      throw new TRPCError({ code: result.error.code, message: result.error.message });
+      throw toServiceTrpcError(result.error);
     }
     return result.data;
   }),
@@ -73,7 +73,7 @@ export const requestsRouter = router({
   getStatus: publicProcedure.input(z.object({ id: z.string() })).query(async ({ input }) => {
     const result = await RequestService.getRequestStatus(input.id);
     if (!result.ok) {
-      throw new TRPCError({ code: result.error.code, message: result.error.message });
+      throw toServiceTrpcError(result.error);
     }
     return result.data;
   }),
@@ -100,7 +100,7 @@ export const requestsRouter = router({
   get: protectedProcedure.input(z.object({ id: z.string() })).query(async ({ input, ctx }) => {
     const result = await RequestService.getRequest(input.id, ctx.user);
     if (!result.ok) {
-      throw new TRPCError({ code: result.error.code, message: result.error.message });
+      throw toServiceTrpcError(result.error);
     }
     return result.data;
   }),
@@ -126,7 +126,7 @@ export const requestsRouter = router({
         duration: input.duration ?? DEFAULT_APPROVAL_DURATION,
       });
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -137,7 +137,7 @@ export const requestsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await RequestService.rejectRequest(input.id, input.reason, ctx.user);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -162,7 +162,7 @@ export const requestsRouter = router({
         duration: input.duration ?? DEFAULT_APPROVAL_DURATION,
       });
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -173,7 +173,7 @@ export const requestsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await RequestService.setRequestDuration(input.id, ctx.user, input.duration);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -184,7 +184,7 @@ export const requestsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await RequestService.revokeRequest(input.id, ctx.user, input.mode);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -195,7 +195,7 @@ export const requestsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await RequestService.restoreRequest(input.id, ctx.user, input.undo);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -204,7 +204,7 @@ export const requestsRouter = router({
   clearHistory: teacherProcedure.input(ClearRequestHistoryDTO).mutation(async ({ input, ctx }) => {
     const result = await RequestService.clearRequestHistory(input.ids, ctx.user);
     if (!result.ok) {
-      throw new TRPCError({ code: result.error.code, message: result.error.message });
+      throw toServiceTrpcError(result.error);
     }
     return result.data;
   }),
@@ -213,7 +213,7 @@ export const requestsRouter = router({
   delete: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
     const result = await RequestService.deleteRequest(input.id);
     if (!result.ok) {
-      throw new TRPCError({ code: result.error.code, message: result.error.message });
+      throw toServiceTrpcError(result.error);
     }
     return result.data;
   }),
@@ -245,10 +245,11 @@ export const requestsRouter = router({
       // passing an arbitrary groupId. Admins (canApproveGroup -> true) may check
       // any group.
       if (!auth.canApproveGroup(ctx.user, input.groupId)) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'You do not have access to this group',
-        });
+        throw refusal(
+          'FORBIDDEN',
+          'You do not have access to this group',
+          'group_permission_denied'
+        );
       }
       return await RequestService.checkDomainBlocked(input.groupId, input.domain);
     }),

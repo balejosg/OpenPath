@@ -1,6 +1,7 @@
 import type { CreateExpressContextOptions } from '@trpc/server/adapters/express';
 import * as auth from '../lib/auth.js';
 import type { JWTPayload } from '../lib/auth.js';
+import { annotateRequestUser } from '../lib/server-request-http.js';
 import AuthContextService from '../services/auth-context.service.js';
 
 export interface Context {
@@ -46,6 +47,7 @@ export async function createContext({ req, res }: CreateExpressContextOptions): 
 
   if (user) {
     user = await AuthContextService.syncJwtRolesFromDb(user);
+    annotateRequestUser(user);
   }
 
   return { user, req, res };

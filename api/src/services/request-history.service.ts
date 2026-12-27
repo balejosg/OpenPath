@@ -27,13 +27,18 @@ import {
   resolveApprovalDuration,
   type ApproveRequestOptions,
 } from './request-command-review.service.js';
-import { getStoredRequestById, type StoredDomainRequest } from './request-command-shared.js';
+import {
+  annotateAccessRequest,
+  getStoredRequestById,
+  type StoredDomainRequest,
+} from './request-command-shared.js';
 import { canReachRequestClassroom } from './request-query.service.js';
 import type { RequestResult } from './request-service-shared.js';
 import {
   defaultWhitelistRuleCommandDependencies,
   withWhitelistEvents,
 } from './whitelist-rule-command.service.js';
+import { reasonOf } from '../lib/reasons.js';
 
 async function getManageableRequest(
   id: string,
@@ -41,7 +46,10 @@ async function getManageableRequest(
 ): Promise<RequestResult<StoredDomainRequest>> {
   const request = await getStoredRequestById(id);
   if (!request) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    };
   }
 
   if (
@@ -50,10 +58,17 @@ async function getManageableRequest(
   ) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have permission to manage this request' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to manage this request',
+        reason: auth.canApproveGroup(user, request.groupId)
+          ? 'classroom_exclusive'
+          : 'group_permission_denied',
+      },
     };
   }
 
+  annotateAccessRequest(request);
   return { ok: true, data: request };
 }
 
@@ -80,7 +95,10 @@ async function changeGroupRules<TResult>(
     return { ok: true, data };
   } catch (error) {
     if (error instanceof WhitelistRuleError) {
-      return { ok: false, error: { code: error.code, message: error.message } };
+      return {
+        ok: false,
+        error: { code: error.code, message: error.message, ...reasonOf(error) },
+      };
     }
     throw error;
   }
@@ -106,7 +124,10 @@ async function getStoredRequestAfterChange(
   const updated = await getStoredRequestById(id);
   return updated
     ? { ok: true, data: updated }
-    : { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    : {
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+      };
 }
 
 export async function allowRequest(
@@ -120,7 +141,14 @@ export async function allowRequest(
   }
 
   if (found.data.status === 'pending') {
-    return { ok: false, error: { code: 'BAD_REQUEST', message: 'Request is still pending' } };
+    return {
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Request is still pending',
+        reason: 'request_still_pending',
+      },
+    };
   }
 
   return applyRequestApproval(found.data, undefined, user, options);
@@ -184,7 +212,14 @@ export async function restoreRequest(
   }
 
   if (await hasUnknownClassroom(undo.removedRules)) {
-    return { ok: false, error: { code: 'BAD_REQUEST', message: 'Classroom does not exist' } };
+    return {
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Classroom does not exist',
+        reason: 'classroom_not_found',
+      },
+    };
   }
 
   return changeGroupRules(found.data.groupId, async (tx) => {
@@ -206,13 +241,15 @@ export async function clearRequestHistory(
     userId: user.sub,
     admin: auth.isAdminToken(user),
   });
-  if (
-    reachable.length < origins.length ||
-    !origins.every((origin) => auth.canApproveGroup(user, origin.groupId))
-  ) {
+  const hasGroupPermission = origins.every((origin) => auth.canApproveGroup(user, origin.groupId));
+  if (reachable.length < origins.length || !hasGroupPermission) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have permission to manage these requests' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to manage these requests',
+        reason: hasGroupPermission ? 'classroom_exclusive' : 'group_permission_denied',
+      },
     };
   }
 

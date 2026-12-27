@@ -8,6 +8,7 @@ import { db, whitelistGroups } from '../db/index.js';
 import type { DomainRequest, RequestStatus } from '../types/index.js';
 import type { CreateRequestData } from '../types/storage.js';
 import { getRows } from './utils.js';
+import { withReason } from '@openpath/shared/request-log';
 
 export interface LegacyRequestRow {
   id: string;
@@ -77,6 +78,10 @@ export async function findExistingGroupId(rawGroup: string): Promise<string | nu
   return groupByName?.id ?? null;
 }
 
+function groupNotFound(message: string): Error {
+  return withReason(new Error(message), 'group_not_found');
+}
+
 export async function resolveRequestGroupId(requestData: CreateRequestData): Promise<string> {
   const requestedGroup = requestData.groupId?.trim();
   if (requestedGroup) {
@@ -85,7 +90,7 @@ export async function resolveRequestGroupId(requestData: CreateRequestData): Pro
       return resolvedGroupId;
     }
 
-    throw new Error(`Request group "${requestedGroup}" does not exist`);
+    throw groupNotFound(`Request group "${requestedGroup}" does not exist`);
   }
 
   const configuredDefaultGroup = process.env.DEFAULT_GROUP?.trim();
@@ -95,7 +100,7 @@ export async function resolveRequestGroupId(requestData: CreateRequestData): Pro
       return resolvedGroupId;
     }
 
-    throw new Error(`DEFAULT_GROUP "${configuredDefaultGroup}" does not exist`);
+    throw groupNotFound(`DEFAULT_GROUP "${configuredDefaultGroup}" does not exist`);
   }
 
   const legacyDefaultGroupId = await findExistingGroupId('default');
@@ -103,7 +108,7 @@ export async function resolveRequestGroupId(requestData: CreateRequestData): Pro
     return legacyDefaultGroupId;
   }
 
-  throw new Error(
+  throw groupNotFound(
     'No request group is available. Provide groupId or configure DEFAULT_GROUP to an existing whitelist group.'
   );
 }

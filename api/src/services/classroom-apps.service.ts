@@ -35,6 +35,8 @@ import type {
   ClassroomUser,
 } from './classroom-service-shared.js';
 import { formatErrorMessage } from './classroom-service-shared.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
+import type { Reason } from '../lib/reasons.js';
 
 export type MachineClassroomAppErrorCode =
   | 'NOT_FOUND'
@@ -45,7 +47,15 @@ export type MachineClassroomAppErrorCode =
 export interface MachineClassroomAppError {
   code: MachineClassroomAppErrorCode;
   message: string;
+  reason: Reason;
 }
+
+const APP_ERROR_REASONS = {
+  NOT_FOUND: 'app_request_not_found',
+  BAD_REQUEST: 'invalid_app_request',
+  NEVER_APPROVABLE: 'app_never_approvable',
+  CONFLICT: 'app_request_conflict',
+} as const satisfies Record<MachineClassroomAppErrorCode, Reason>;
 
 export type MachineClassroomAppResult<T> =
   | { ok: true; data: T }
@@ -53,7 +63,7 @@ export type MachineClassroomAppResult<T> =
 
 function mapDomainError(error: unknown): MachineClassroomAppError {
   if (error instanceof ClassroomAppError) {
-    return { code: error.code, message: error.message };
+    return { code: error.code, message: error.message, reason: APP_ERROR_REASONS[error.code] };
   }
   throw error;
 }
@@ -81,7 +91,14 @@ export async function submitMachineAppRequest(
   }>
 > {
   if (!machine.classroomId) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'No classroom for this machine' } };
+    return {
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No classroom for this machine',
+        reason: 'machine_without_classroom',
+      },
+    };
   }
 
   try {
@@ -95,6 +112,7 @@ export async function submitMachineAppRequest(
       reason: input.reason,
       clientVersion: input.clientVersion,
     });
+    annotateRequestLog({ 'openpath.request.id': result.requestId ?? undefined });
     return { ok: true, data: result };
   } catch (error: unknown) {
     if (error instanceof ClassroomAppError) {
@@ -114,7 +132,14 @@ export async function getMachineAppRequestStatus(
   }>
 > {
   if (!machine.classroomId) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'No classroom for this machine' } };
+    return {
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No classroom for this machine',
+        reason: 'machine_without_classroom',
+      },
+    };
   }
 
   const status = await getClassroomAppRequestStatusPrimitive(db, {
@@ -122,8 +147,16 @@ export async function getMachineAppRequestStatus(
     classroomId: machine.classroomId,
   });
   if (status === null) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Application request not found' } };
+    return {
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Application request not found',
+        reason: 'app_request_not_found',
+      },
+    };
   }
+  annotateRequestLog({ 'openpath.request.id': requestId });
   return { ok: true, data: status };
 }
 

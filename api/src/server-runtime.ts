@@ -125,7 +125,8 @@ export function createServerRuntime(
       });
     }
 
-    deps.loggerInstance.info('Server started', {
+    deps.loggerInstance.info('Service started', {
+      'process.runtime.version': process.version,
       host: runtimeConfig.host,
       port: String(runtimeConfig.port),
       env: env.NODE_ENV,

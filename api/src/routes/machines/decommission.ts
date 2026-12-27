@@ -4,6 +4,7 @@ import type { Express, Request, Response } from 'express';
 import { authenticateMachineToken } from '../../lib/server-request-auth.js';
 import { acknowledgeMachineDecommission } from '../../services/classroom-machine-command.service.js';
 import { createRouteHandler, sendJsonInternalError } from './helpers.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 export function registerMachineDecommissionRoutes(app: Express): void {
   app.post(
@@ -25,6 +26,7 @@ export function registerMachineDecommissionRoutes(app: Express): void {
 
         const result = await acknowledgeMachineDecommission(machine, parsed.data);
         if (!result.ok) {
+          annotateRequestLog({ 'openpath.result.reason': result.error.reason });
           res.status(400).json({ success: false, error: result.error.message });
           return;
         }

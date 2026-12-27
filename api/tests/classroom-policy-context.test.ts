@@ -122,7 +122,11 @@ await describe('classroom effective policy context', async () => {
     const access = await ensureUserCanAccessClassroom(teacher, classroom.id);
     assert.deepStrictEqual(access, {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have access to this classroom' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have access to this classroom',
+        reason: 'classroom_access_denied',
+      },
     });
 
     const enroll = await ensureUserCanEnrollClassroom(teacher, classroom.id);

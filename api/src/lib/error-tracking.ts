@@ -7,7 +7,8 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import { logger, redactSensitiveUrlText } from './logger.js';
+import { annotateRequestLog, type ErrorOrigin } from '@openpath/shared/request-log';
+import { errorOrigin, logger, redactSensitiveUrlText } from './logger.js';
 
 // =============================================================================
 // Types
@@ -15,10 +16,6 @@ import { logger, redactSensitiveUrlText } from './logger.js';
 
 interface RequestWithId extends Request {
   id?: string;
-  user?: {
-    id: string;
-    email: string;
-  };
 }
 
 interface ErrorWithStatus extends Error {
@@ -27,21 +24,15 @@ interface ErrorWithStatus extends Error {
   code?: string;
 }
 
-interface LogEntry {
-  timestamp: string;
+interface LogEntry extends ErrorOrigin {
   requestId: string;
   category: ErrorCategory;
-  method: string;
-  path: string;
-  userAgent: string | undefined;
-  ip: string | undefined;
   error: {
     message: string;
     name: string;
     code: string | undefined;
     stack: string | undefined;
   };
-  userId?: string;
   [key: string]: unknown;
 }
 
@@ -71,20 +62,19 @@ function categorizeError(err: ErrorWithStatus, statusCode: number): ErrorCategor
   return ErrorCategory.INTERNAL;
 }
 
+/** The detail of an error; the request line already says what was asked. */
 export function logError(
   err: ErrorWithStatus,
   req: RequestWithId,
   category: ErrorCategory
 ): LogEntry {
   const isServerFailure = (err.statusCode ?? err.status ?? 500) >= 500;
+  const origin = isServerFailure ? errorOrigin(err) : {};
+  annotateRequestLog(origin);
   const logEntry: LogEntry = {
-    timestamp: new Date().toISOString(),
     requestId: req.id ?? 'unknown',
     category: category,
-    method: req.method,
-    path: redactSensitiveUrlText(req.path),
-    userAgent: req.headers['user-agent'],
-    ip: req.ip,
+    ...origin,
     error: {
       message: redactSensitiveUrlText(err.message),
       name: err.name,
@@ -94,10 +84,6 @@ export function logError(
     },
   };
 
-  if (req.user) {
-    logEntry.userId = req.user.id;
-  }
-
   logger[isServerFailure ? 'error' : 'warn']('Request error', logEntry);
   return logEntry;
 }
@@ -106,13 +92,17 @@ export function logError(
 // Middleware
 // =============================================================================
 
+const INBOUND_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
+
 export const requestIdMiddleware: RequestHandler = (
   req: RequestWithId,
   res: Response,
   next: NextFunction
 ): void => {
-  const headerRequestId = req.headers['x-request-id'];
-  req.id = (typeof headerRequestId === 'string' ? headerRequestId : undefined) ?? uuidv4();
+  const inbound = req.headers['x-request-id'];
+  req.id = typeof inbound === 'string' && INBOUND_REQUEST_ID.test(inbound) ? inbound : uuidv4();
+  // So that nothing further on reads a value that was refused.
+  req.headers['x-request-id'] = req.id;
   res.setHeader('X-Request-ID', req.id);
   next();
 };

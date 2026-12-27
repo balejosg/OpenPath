@@ -6,11 +6,13 @@ import { resolveRequestGroupId } from '../lib/request-storage-legacy.js';
 
 import type { RequestResult } from './request-service-shared.js';
 import {
+  annotateAccessRequest,
   createStoredRequest,
   toErrorMessage,
   type RequestCreationInput,
   type StoredDomainRequest,
 } from './request-command-shared.js';
+import { reasonOf } from '../lib/reasons.js';
 
 export async function createRequest(
   input: RequestCreationInput
@@ -31,7 +33,7 @@ export async function createRequest(
   } catch (error) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: toErrorMessage(error) },
+      error: { code: 'BAD_REQUEST', message: toErrorMessage(error), ...reasonOf(error) },
     };
   }
 
@@ -44,17 +46,21 @@ export async function createRequest(
   ) {
     return {
       ok: false,
-      error: { code: 'CONFLICT', message: 'Pending request exists for this domain' },
+      error: {
+        code: 'CONFLICT',
+        message: 'Pending request exists for this domain',
+        reason: 'request_already_pending',
+      },
     };
   }
 
   try {
     const request = await createStoredRequest({ ...normalizedInput, groupId: resolvedGroupId });
 
+    annotateAccessRequest(request);
     push.notifyTeachersOfNewRequest(request).catch((error: unknown) => {
       logger.error('Failed to notify teachers of new request', {
         requestId: request.id,
-        domain: request.domain,
         error: toErrorMessage(error),
       });
     });
@@ -71,7 +77,10 @@ export async function createRequest(
 export async function deleteRequest(id: string): Promise<RequestResult<{ success: boolean }>> {
   const deleted = await storage.deleteRequest(id);
   if (!deleted) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    };
   }
   return { ok: true, data: { success: true } };
 }

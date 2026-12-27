@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { stripVTControlCharacters } from 'node:util';
 
+import { withReason } from '@openpath/shared/request-log';
 import { TRPCError } from '@trpc/server';
 import { OAuth2Client } from 'google-auth-library';
 
@@ -143,14 +144,30 @@ function logged(error: Error): Promise<string> {
 }
 
 void describe('log levels', async () => {
-  await test('an expected tRPC error is a warning without a stack', async () => {
-    const output = await logged(new TRPCError({ code: 'NOT_FOUND', message: 'No such group' }));
+  await test('a refusal with a reason gets no line besides the request line', async () => {
+    const refusal = new TRPCError({ code: 'NOT_FOUND', message: 'No such group' });
+    const output = await logged(withReason(refusal, 'group_not_found'));
 
+    assert.equal(output, '');
+  });
+
+  await test('a refusal without a reason says what was wrong, without a stack', async () => {
+    const output = await logged(
+      new TRPCError({ code: 'BAD_REQUEST', message: 'domain is required' })
+    );
+
+    assert.equal(output.trim().split('\n').length, 1, output);
     assert.match(output, /warn: +tRPC request failed/);
     assert.match(output, /"path":"groups\.list"/);
-    assert.match(output, /"error":"No such group"/);
-    assert.match(output, /"code":"NOT_FOUND"/);
-    assert.doesNotMatch(output, /"stack"|error: +tRPC/);
+    assert.match(output, /"code":"BAD_REQUEST"/);
+    assert.match(output, /"error":"domain is required"/);
+    assert.doesNotMatch(output, /"stack"/);
+  });
+
+  await test('a missing session gets no line besides the request line', async () => {
+    const output = await logged(new TRPCError({ code: 'UNAUTHORIZED', message: 'Sign in' }));
+
+    assert.equal(output, '');
   });
 
   await test('an unexpected tRPC error is an error with the stack of its cause', async () => {
@@ -196,7 +213,8 @@ void describe('log levels', async () => {
       );
 
       assert.match(output, new RegExp(`${level}: .*Request error`));
-      assert.match(output, /"userId":"user-7"/);
+      // Who asked is on the request line, not repeated here.
+      assert.doesNotMatch(output, /user-7/);
       assert.equal(output.includes('"stack"'), level === 'error');
       assert.doesNotMatch(output, /person@school\.example/);
     });

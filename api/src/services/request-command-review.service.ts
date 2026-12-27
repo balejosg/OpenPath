@@ -17,6 +17,7 @@ import { resolveRequestClassContext } from './request-approval-class-context.ser
 
 import type { RequestResult } from './request-service-shared.js';
 import {
+  annotateAccessRequest,
   canApproveResolvedTarget,
   getStoredRequestById,
   resolveGroupTarget,
@@ -26,6 +27,7 @@ import {
 } from './request-command-shared.js';
 import { approveWhitelistRequest } from './whitelist-rule-command.service.js';
 import type { JWTPayload } from '../lib/auth.js';
+import type { Reason } from '../lib/reasons.js';
 
 export interface ApproveRequestOptions {
   scope: ApprovalScope;
@@ -35,7 +37,7 @@ export interface ApproveRequestOptions {
 
 export type ResolveApprovalDurationResult =
   | { ok: true; bounds: TemporaryApprovalBounds | null; temporaryNote: string | undefined }
-  | { ok: false; error: { code: 'BAD_REQUEST'; message: string } };
+  | { ok: false; error: { code: 'BAD_REQUEST'; message: string; reason: Reason } };
 
 /** How long an access granted now lasts, with the note that says so. */
 export async function resolveApprovalDuration(
@@ -56,7 +58,11 @@ export async function resolveApprovalDuration(
   if (!boundsResult.ok) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Class duration is not available for this request',
+        reason: 'class_duration_unavailable',
+      },
     };
   }
   const bounds = boundsResult.bounds;
@@ -79,13 +85,20 @@ export async function approveRequest(
 ): Promise<RequestResult<StoredDomainRequest>> {
   const request = await getStoredRequestById(id);
   if (!request) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    };
   }
 
   if (request.status !== 'pending') {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: `Request is already ${request.status}` },
+      error: {
+        code: 'BAD_REQUEST',
+        message: `Request is already ${request.status}`,
+        reason: 'request_not_pending',
+      },
     };
   }
 
@@ -112,16 +125,26 @@ export async function applyRequestApproval(
   if (!hasGroupPermission || !(await canReachRequestClassroom(user, request))) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have permission to approve for this group' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to approve for this group',
+        reason: hasGroupPermission ? 'classroom_exclusive' : 'group_permission_denied',
+      },
     };
   }
 
   if (!resolvedTarget) {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Target group does not exist' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Target group does not exist',
+        reason: 'group_not_found',
+      },
     };
   }
+
+  annotateAccessRequest({ id: request.id, groupId: resolvedTarget.id });
 
   if (options.unblock && options.duration !== 'permanent') {
     return {
@@ -129,6 +152,7 @@ export async function applyRequestApproval(
       error: {
         code: 'BAD_REQUEST',
         message: 'Temporary approval is not available when unblocking blocked rules',
+        reason: 'temporary_with_unblock',
       },
     };
   }
@@ -152,6 +176,7 @@ export async function applyRequestApproval(
       error: {
         code: 'BAD_REQUEST',
         message: `Blocked by rule ${blockCause.matchedRule}; approve with unblock to remove it`,
+        reason: 'blocked_by_rule',
       },
     };
   }
@@ -204,13 +229,20 @@ export async function rejectRequest(
 ): Promise<RequestResult<StoredDomainRequest>> {
   const request = await getStoredRequestById(id);
   if (!request) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    };
   }
 
   if (request.status !== 'pending') {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: `Request is already ${request.status}` },
+      error: {
+        code: 'BAD_REQUEST',
+        message: `Request is already ${request.status}`,
+        reason: 'request_not_pending',
+      },
     };
   }
 
@@ -220,13 +252,27 @@ export async function rejectRequest(
   ) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have permission to manage this request' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to manage this request',
+        reason: auth.canApproveGroup(user, request.groupId)
+          ? 'classroom_exclusive'
+          : 'group_permission_denied',
+      },
     };
   }
 
+  annotateAccessRequest(request);
   const updated = await updateStoredRequestStatus(request.id, 'rejected', user.name, reason);
   if (!updated) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Failed to update request status' } };
+    return {
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Failed to update request status',
+        reason: 'request_not_found',
+      },
+    };
   }
 
   return { ok: true, data: updated };

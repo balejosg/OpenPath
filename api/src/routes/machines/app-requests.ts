@@ -12,8 +12,10 @@ import {
   type MachineClassroomAppError,
 } from '../../services/classroom-apps.service.js';
 import { createRouteHandler, sendJsonInternalError } from './helpers.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 function sendAppRequestError(res: Response, error: MachineClassroomAppError): void {
+  annotateRequestLog({ 'openpath.result.reason': error.reason });
   if (error.code === 'NEVER_APPROVABLE') {
     res.status(403).json({
       success: false,
@@ -51,6 +53,7 @@ export function registerMachineAppRequestRoutes(app: Express): void {
 
         const parsed = MachineAppRequestSubmitSchema.safeParse(req.body);
         if (!parsed.success) {
+          annotateRequestLog({ 'openpath.result.reason': 'invalid_app_request' });
           res.status(400).json({
             success: false,
             code: 'APP_INVALID_IDENTITY',
@@ -88,6 +91,7 @@ export function registerMachineAppRequestRoutes(app: Express): void {
 
         const requestId = getFirstParam(req.params.id);
         if (!requestId) {
+          annotateRequestLog({ 'openpath.result.reason': 'app_request_not_found' });
           res.status(404).json({ success: false, error: 'Application request not found' });
           return;
         }

@@ -38,6 +38,10 @@
       "types": "./dist/schedule-time.d.ts",
       "import": "./dist/schedule-time.js"
     },
+    "./request-log": {
+      "types": "./dist/request-log.d.ts",
+      "import": "./dist/request-log.js"
+    },
     "./windows-offline-installer": {
       "types": "./dist/windows-offline-installer.d.ts",
       "import": "./dist/windows-offline-installer.js"

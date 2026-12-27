@@ -12,6 +12,8 @@ import { HealthReport } from '../../lib/health-reports.js';
 import { PROBLEM_HEALTH_STATUSES } from '../../lib/health-status.js';
 import { stripUndefined } from '../../lib/utils.js';
 import { HealthReportSubmitInput } from '@openpath/shared';
+import { refusal } from '../../lib/trpc-errors.js';
+import { annotateRequestMachine } from '../../lib/server-request-auth.js';
 
 // =============================================================================
 // Enforcement-telemetry alerting constants
@@ -74,11 +76,13 @@ export const healthReportsRouter = router({
   submit: publicProcedure.input(HealthReportSubmitInput).mutation(async ({ input, ctx }) => {
     const machine = await requireMachineTokenAccess(ctx.req);
     if (!machineMatchesHostname(machine, input.hostname)) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: 'Machine token is not valid for this hostname',
-      });
+      throw refusal(
+        'FORBIDDEN',
+        'Machine token is not valid for this hostname',
+        'hostname_mismatch'
+      );
     }
+    annotateRequestMachine(machine);
 
     // Resolve canonical `agentVersion` — new agents send `agentVersion`;
     // deployed agents send legacy `version`.  Accept both; canonical wins.

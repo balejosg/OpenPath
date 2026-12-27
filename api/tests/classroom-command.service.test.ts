@@ -156,7 +156,7 @@ await describe('classroom command service exports', async () => {
     });
     assert.deepEqual(missingUpdate, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
 
     const invalidUpdate = await service.updateClassroom(created.data.id, {
@@ -168,7 +168,7 @@ await describe('classroom command service exports', async () => {
     const missingDelete = await service.deleteClassroom('missing-classroom');
     assert.deepEqual(missingDelete, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
   });
 
@@ -203,7 +203,7 @@ await describe('classroom command service exports', async () => {
 
     assert.deepEqual(missing, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
   });
 
@@ -264,6 +264,7 @@ await describe('classroom command service exports', async () => {
       error: {
         code: 'BAD_REQUEST',
         message: 'Machine exemptions are only available while a schedule controls the classroom',
+        reason: 'exemption_requires_schedule',
       },
     });
 
@@ -282,7 +283,11 @@ await describe('classroom command service exports', async () => {
 
     assert.deepEqual(mismatchResult, {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Schedule is not active for this classroom' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Schedule is not active for this classroom',
+        reason: 'schedule_not_active',
+      },
     });
   });
 
@@ -302,7 +307,11 @@ await describe('classroom command service exports', async () => {
 
     assert.deepEqual(result, {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Machine does not belong to classroom' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Machine does not belong to classroom',
+        reason: 'machine_not_in_classroom',
+      },
     });
   });
 
@@ -329,7 +338,11 @@ await describe('classroom command service exports', async () => {
     });
     assert.deepEqual(foreignGroup, {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You cannot apply this group' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You cannot apply this group',
+        reason: 'group_permission_denied',
+      },
     });
 
     const invalidReason = await service.createOperationalExemptionForClassroom(teacher, {
@@ -384,6 +397,7 @@ await describe('classroom command service exports', async () => {
       error: {
         code: 'FORBIDDEN',
         message: 'Only administrators can revoke exemptions created by an administrator',
+        reason: 'exemption_admin_owned',
       },
     });
 
@@ -431,7 +445,11 @@ await describe('classroom command service exports', async () => {
     const listResult = await service.listExemptionsForClassroom(unauthorizedTeacher, classroom.id);
     assert.deepEqual(listResult, {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have access to this classroom' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have access to this classroom',
+        reason: 'classroom_access_denied',
+      },
     });
 
     const createResult = await service.createOperationalExemptionForClassroom(ADMIN_USER, {
@@ -443,13 +461,13 @@ await describe('classroom command service exports', async () => {
     });
     assert.deepEqual(createResult, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
 
     const deleteResult = await service.deleteExemptionForClassroom(ADMIN_USER, 'missing-exemption');
     assert.deepEqual(deleteResult, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Exemption not found' },
+      error: { code: 'NOT_FOUND', message: 'Exemption not found', reason: 'exemption_not_found' },
     });
   });
 });

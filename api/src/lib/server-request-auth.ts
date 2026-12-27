@@ -8,6 +8,7 @@ export {
 } from './server-request-http.js';
 export {
   authenticateMachineRequestToken,
+  annotateRequestMachine,
   authenticateMachineToken,
   resolveMachineRequestTokenAccess,
   resolveMachineRequestTokenHostnameAccess,

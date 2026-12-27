@@ -243,7 +243,11 @@ void describe('classroom exclusive access', { concurrency: 1 }, () => {
 
     assert.deepEqual(await assign(OWNER, [confirmed]), {
       ok: false,
-      error: { code: 'CONFLICT', message: 'EXCLUSIVE_ACCESS_UNCONFIRMED_RESERVATIONS' },
+      error: {
+        code: 'CONFLICT',
+        message: 'EXCLUSIVE_ACCESS_UNCONFIRMED_RESERVATIONS',
+        reason: 'unconfirmed_reservations',
+      },
     });
     assert.deepEqual(await scheduleIds(), [confirmed, late].sort());
     assert.equal((await ensureUserCanAccessClassroom(other, ROOM)).ok, true);

@@ -1,12 +1,20 @@
 import type { Request, Response } from 'express';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
-import { logger } from '../lib/logger.js';
+import { errorOrigin, logger } from '../lib/logger.js';
 
 export type AsyncRouteHandler = (req: Request, res: Response) => Promise<void>;
 export type RouteErrorResponder = (res: Response) => void;
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** A route that threw: where from goes on the request line, the detail stays here. */
+export function logRouteFailure(logMessage: string, error: unknown): void {
+  const origin = errorOrigin(error);
+  annotateRequestLog(origin);
+  logger.error(logMessage, {
+    ...origin,
+    error: error instanceof Error ? error.message : String(error),
+    stack: error instanceof Error ? error.stack : undefined,
+  });
 }
 
 export function sendJsonError(
@@ -41,9 +49,7 @@ export function createAsyncRouteHandler(
 ): (req: Request, res: Response) => void {
   return (req: Request, res: Response): void => {
     void handler(req, res).catch((error: unknown) => {
-      logger.error(logMessage, {
-        error: getErrorMessage(error),
-      });
+      logRouteFailure(logMessage, error);
       if (!res.headersSent) {
         onError(res);
       }

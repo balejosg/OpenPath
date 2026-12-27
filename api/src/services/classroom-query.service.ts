@@ -19,7 +19,7 @@ import {
   isMachineEligibleForHealth,
   toClassroomMachineListItem,
 } from './classroom-service-shared.js';
-import { canAccessClassroomScope } from './classroom-access.service.js';
+import { accessRefusalReason, canAccessClassroomScope } from './classroom-access.service.js';
 
 export async function listClassrooms(
   user?: ClassroomUser,
@@ -98,7 +98,10 @@ export async function getClassroom(
 ): Promise<ClassroomResult<ClassroomWithMachines>> {
   const classroom = await classroomStorage.getClassroomById(id);
   if (!classroom) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
 
   const [rawMachines, scope] = await Promise.all([
@@ -110,7 +113,11 @@ export async function getClassroom(
   if (user && !canAccessClassroomScope(user, result)) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have access to this classroom' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have access to this classroom',
+        reason: accessRefusalReason(result),
+      },
     };
   }
 

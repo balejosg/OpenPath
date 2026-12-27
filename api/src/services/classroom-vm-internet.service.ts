@@ -25,7 +25,7 @@ import {
 
 const NOT_FOUND = {
   ok: false,
-  error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+  error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
 } as const;
 
 interface VmInternetSnapshot {

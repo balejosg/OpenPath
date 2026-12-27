@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { router, protectedProcedure } from '../trpc.js';
-import { TRPCError } from '@trpc/server';
 import {
   CreateScheduleDTOSchema,
   CreateOneOffScheduleDTOSchema,
   UpdateOneOffScheduleDTOSchema,
 } from '../../types/index.js';
 import ScheduleService from '../../services/schedule.service.js';
+import { toServiceTrpcError } from '../../lib/trpc-errors.js';
 
 export const schedulesRouter = router({
   getByClassroom: protectedProcedure
@@ -14,7 +14,7 @@ export const schedulesRouter = router({
     .query(async ({ input, ctx }) => {
       const result = await ScheduleService.getSchedulesByClassroom(input.classroomId, ctx.user);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -45,7 +45,7 @@ export const schedulesRouter = router({
       );
 
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -64,7 +64,7 @@ export const schedulesRouter = router({
       );
 
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -98,7 +98,7 @@ export const schedulesRouter = router({
       );
 
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -117,7 +117,7 @@ export const schedulesRouter = router({
       );
 
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -127,7 +127,7 @@ export const schedulesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await ScheduleService.deleteSchedule(input.id, ctx.user);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
       return result.data;
     }),
@@ -137,7 +137,7 @@ export const schedulesRouter = router({
     .query(async ({ input, ctx }) => {
       const result = await ScheduleService.getCurrentScheduleForUser(input.classroomId, ctx.user);
       if (!result.ok) {
-        throw new TRPCError({ code: result.error.code, message: result.error.message });
+        throw toServiceTrpcError(result.error);
       }
 
       return {

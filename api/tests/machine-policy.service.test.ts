@@ -248,6 +248,7 @@ await describe('machine policy service', async () => {
       error: {
         code: 'UNAUTHORIZED',
         message: 'Machine token required (Authorization: Bearer or query param)',
+        reason: 'missing_machine_token',
       },
     });
   });

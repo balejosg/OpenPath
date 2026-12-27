@@ -15,6 +15,11 @@ import type {
 } from './classroom-service-shared.js';
 import { formatErrorMessage } from './classroom-service-shared.js';
 
+/** What a change touched, without the values: they name rooms and people. */
+function fieldNames(change: object): string[] {
+  return Object.entries(change).flatMap(([name, value]) => (value === undefined ? [] : [name]));
+}
+
 export async function createClassroom(
   input: CreateClassroomInput
 ): Promise<ClassroomResult<Awaited<ReturnType<typeof classroomStorage.createClassroom>>>> {
@@ -30,7 +35,10 @@ export async function createClassroom(
     const created = await classroomStorage.createClassroom(createData);
     return { ok: true, data: created };
   } catch (error) {
-    logger.error('classrooms.create error', { error: formatErrorMessage(error), input });
+    logger.error('classrooms.create error', {
+      error: formatErrorMessage(error),
+      changedFields: fieldNames(input),
+    });
     if (error instanceof Error) {
       if (error.message.includes('already exists')) {
         return { ok: false, error: { code: 'CONFLICT', message: error.message } };
@@ -63,12 +71,19 @@ export async function updateClassroom(
       return refreshed;
     });
     if (!updated) {
-      return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+      return {
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+      };
     }
 
     return { ok: true, data: updated };
   } catch (error) {
-    logger.error('classrooms.update error', { error: formatErrorMessage(error), id, updates });
+    logger.error('classrooms.update error', {
+      error: formatErrorMessage(error),
+      id,
+      changedFields: fieldNames(updates),
+    });
     if (error instanceof Error && error.message.includes('Captive portal domains')) {
       return { ok: false, error: { code: 'BAD_REQUEST', message: error.message } };
     }
@@ -116,7 +131,10 @@ export async function setClassroomActiveGroup(
     return refreshed;
   });
   if (!updated) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
 
   const result = await getClassroom(input.id, user);
@@ -137,7 +155,10 @@ export async function deleteClassroom(id: string): Promise<ClassroomResult<{ suc
   const result = await classroomStorage.deleteClassroomIfEmpty(id);
 
   if (result.status === 'not_found') {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
   if (result.status === 'has_machines') {
     return {

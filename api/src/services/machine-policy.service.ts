@@ -17,17 +17,21 @@ import { hashMachineToken, reportUnknownMachineToken } from '../lib/machine-down
 import { createMachineRequestToken } from '../lib/machine-request-token.js';
 import { buildStaticEtag } from '../lib/server-assets.js';
 import {
+  annotateRequestMachine,
   getBearerTokenValue,
   resolveMachineTokenAccess,
   type AuthenticatedMachine,
 } from '../lib/server-request-auth.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
+import type { Reason } from '../lib/reasons.js';
 
 const FAIL_OPEN_RESPONSE = '#DESACTIVADO\n';
 
-export type MachinePolicyServiceError =
-  | { code: 'UNAUTHORIZED'; message: string }
-  | { code: 'FORBIDDEN'; message: string }
-  | { code: 'NOT_FOUND'; message: string };
+export interface MachinePolicyServiceError {
+  code: 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND';
+  message: string;
+  reason: Reason;
+}
 
 export type MachinePolicyResult<T> =
   | { ok: true; data: T }
@@ -71,20 +75,24 @@ function failOpenResponse(): MachineWhitelistDelivery {
   };
 }
 
+function annotateListReason(reason: Reason): void {
+  annotateRequestLog({ 'openpath.result.reason': reason });
+}
+
 // Only a token the server cannot account for is ever refused: a machine an
 // administrator removed keeps failing open. A failed lookup must reach the
 // caller, which answers neither way.
 async function resolveUnknownTokenDelivery(
   tokenHash: string | null
 ): Promise<MachineWhitelistDelivery> {
-  if (
-    config.machineUnknownTokenMode === 'observe' ||
-    (tokenHash !== null && (await isRemovedMachineTokenHash(db, tokenHash)))
-  ) {
-    return failOpenResponse();
-  }
+  const observe = config.machineUnknownTokenMode === 'observe';
+  const lookup =
+    tokenHash === null ? Promise.resolve(false) : isRemovedMachineTokenHash(db, tokenHash);
+  // In observe mode the answer does not depend on the lookup, so neither may its failure.
+  const removed = await (observe ? lookup.catch(() => false) : lookup);
+  annotateListReason(removed ? 'removed_machine_token' : 'unknown_machine_token');
 
-  return { kind: 'rejected' };
+  return observe || removed ? failOpenResponse() : { kind: 'rejected' };
 }
 
 export interface MachineSeenRecord {
@@ -152,9 +160,17 @@ export async function resolveMachineWhitelist(
       machine,
       currentEvaluationTime
     );
+  annotateRequestMachine(machine);
   if (!effectiveContext) {
+    annotateListReason('no_policy_context');
     return failOpenResponse();
   }
+
+  annotateListReason(`${effectiveContext.mode}:${effectiveContext.reason}`);
+  annotateRequestLog({
+    'openpath.classroom.id': effectiveContext.classroomId,
+    'openpath.group.id': effectiveContext.groupId ?? undefined,
+  });
 
   if (effectiveContext.mode === 'unrestricted') {
     const etag = buildStaticEtag('openpath:unrestricted');
@@ -177,11 +193,13 @@ export async function resolveMachineWhitelist(
   }
 
   if (!effectiveContext.groupId) {
+    annotateListReason('no_policy_context');
     return failOpenResponse();
   }
 
   const snapshot = await getGroupWhitelistSnapshot(effectiveContext.groupId);
   if (!snapshot) {
+    annotateListReason('group_not_found');
     return failOpenResponse();
   }
 
@@ -209,7 +227,11 @@ export async function resolveMachineClientConfig(
   if (!machine.classroomId) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'No classroom for this machine' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No classroom for this machine',
+        reason: 'machine_without_classroom',
+      },
     };
   }
 
@@ -217,7 +239,11 @@ export async function resolveMachineClientConfig(
   if (!classroom) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'No classroom for this machine' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No classroom for this machine',
+        reason: 'machine_without_classroom',
+      },
     };
   }
 
@@ -258,6 +284,7 @@ export async function resolveMachineEventsAccess(params: {
       error: {
         code: 'UNAUTHORIZED',
         message: 'Machine token required (Authorization: Bearer or query param)',
+        reason: 'missing_machine_token',
       },
     };
   }
@@ -266,7 +293,11 @@ export async function resolveMachineEventsAccess(params: {
   if (!machine) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid machine token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid machine token',
+        reason: 'invalid_machine_token',
+      },
     };
   }
 
@@ -276,7 +307,11 @@ export async function resolveMachineEventsAccess(params: {
   if (!effectiveContext) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'No active group for this machine' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No active group for this machine',
+        reason: 'no_policy_context',
+      },
     };
   }
 
@@ -284,10 +319,19 @@ export async function resolveMachineEventsAccess(params: {
   if (!groupId) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'No active group for this machine' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No active group for this machine',
+        reason: 'no_policy_context',
+      },
     };
   }
 
+  annotateRequestMachine(machine);
+  annotateRequestLog({
+    'openpath.classroom.id': effectiveContext.classroomId,
+    'openpath.group.id': groupId,
+  });
   return {
     ok: true,
     data: {

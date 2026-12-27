@@ -44,6 +44,7 @@ import {
   sendWhitelistDelivery,
   type MachineRouteDeps,
 } from './helpers.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 const publishAgentReleaseSchema = z.object({
   build: z.string().optional(),
@@ -517,6 +518,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
   );
 
   app.get('/w/whitelist.txt', (_req: Request, res: Response): void => {
+    annotateRequestLog({ 'openpath.result.reason': 'unknown_machine_token' });
     if (config.machineUnknownTokenMode === 'reject') {
       sendRejectedMachineToken(res);
       return;

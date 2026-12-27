@@ -16,6 +16,7 @@ import {
   WhitelistRuleError,
   type WhitelistRuleRow,
 } from './whitelist-rules.js';
+import { withReason } from '@openpath/shared/request-log';
 
 // Actions on requests that were already reviewed. The request row records the last
 // decision; whether the domain is open right now only follows from the group's rules,
@@ -146,7 +147,10 @@ async function lockAllowingRules(
 
   const access = evaluateRequestAccess(input.domain, rules, input.now);
   if (access.state !== 'allowed') {
-    throw new WhitelistRuleError('CONFLICT', 'The domain is no longer allowed');
+    throw withReason(
+      new WhitelistRuleError('CONFLICT', 'The domain is no longer allowed'),
+      'access_no_longer_allowed'
+    );
   }
 
   return selectRulesInForce(rules, 'whitelist', normalizeRequestHost(input.domain), input.now);
@@ -172,7 +176,10 @@ async function recordDecision(
     .returning({ id: requests.id });
 
   if (updated.length === 0) {
-    throw new WhitelistRuleError('CONFLICT', 'The request has not been reviewed');
+    throw withReason(
+      new WhitelistRuleError('CONFLICT', 'The request has not been reviewed'),
+      'request_still_pending'
+    );
   }
 }
 
@@ -190,7 +197,10 @@ export async function revokeRequestAccess(
   if (input.mode === 'block_host') {
     const host = normalizeRequestHost(input.domain);
     if (getLocalAccessRule(host) !== null) {
-      throw new WhitelistRuleError('BAD_REQUEST', 'Local access can only be removed');
+      throw withReason(
+        new WhitelistRuleError('BAD_REQUEST', 'Local access can only be removed'),
+        'local_access_only_removable'
+      );
     }
 
     const blocked = await insertWhitelistRuleIfAbsent(executor, {
@@ -272,7 +282,10 @@ export async function restoreRequestAccess(
     (blockedHost !== null && blockedHost !== host) ||
     removedRules.some((rule) => !ruleReachesHost(host, rule.value))
   ) {
-    throw new WhitelistRuleError('BAD_REQUEST', 'The undo data does not match the request');
+    throw withReason(
+      new WhitelistRuleError('BAD_REQUEST', 'The undo data does not match the request'),
+      'undo_data_mismatch'
+    );
   }
 
   let restored = false;

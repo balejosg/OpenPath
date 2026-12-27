@@ -24,12 +24,16 @@ export interface SetExclusiveTeacherResult {
 
 const CLASSROOM_NOT_FOUND = {
   ok: false,
-  error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+  error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
 } as const;
 
 const NOT_A_TEACHER = {
   ok: false,
-  error: { code: 'BAD_REQUEST', message: 'EXCLUSIVE_ACCESS_NOT_A_TEACHER' },
+  error: {
+    code: 'BAD_REQUEST',
+    message: 'EXCLUSIVE_ACCESS_NOT_A_TEACHER',
+    reason: 'not_a_teacher',
+  },
 } as const;
 
 /** Reservations that giving the classroom to this teacher would delete. */
@@ -88,7 +92,11 @@ export async function setExclusiveTeacher(input: {
   if (result.status === 'unconfirmed_reservations') {
     return {
       ok: false,
-      error: { code: 'CONFLICT', message: 'EXCLUSIVE_ACCESS_UNCONFIRMED_RESERVATIONS' },
+      error: {
+        code: 'CONFLICT',
+        message: 'EXCLUSIVE_ACCESS_UNCONFIRMED_RESERVATIONS',
+        reason: 'unconfirmed_reservations',
+      },
     };
   }
   return {

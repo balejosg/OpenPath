@@ -118,7 +118,7 @@ await describe('classroom delete protection and bulk machine decommission', asyn
     const missing = await classroomService.deleteClassroom(classroom.id);
     assert.deepEqual(missing, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
   });
 
@@ -315,13 +315,13 @@ await describe('classroom delete protection and bulk machine decommission', asyn
     );
     assert.deepEqual(decommission, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
 
     const forget = await machineCommands.forgetClassroomMachines('missing-classroom');
     assert.deepEqual(forget, {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     });
   });
 });

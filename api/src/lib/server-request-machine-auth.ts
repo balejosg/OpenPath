@@ -4,10 +4,19 @@ import * as classroomStorage from './classroom-storage.js';
 import { hashMachineToken } from './machine-download-token.js';
 import { isMachineRequestTokenFor, readMachineRequestTokenId } from './machine-request-token.js';
 import { getBearerTokenValue } from './server-request-http.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 type MachineByToken = Awaited<ReturnType<typeof classroomStorage.getMachineByDownloadTokenHash>>;
 export type AuthenticatedMachine = NonNullable<MachineByToken>;
 type MachineHostnameRecord = Pick<AuthenticatedMachine, 'hostname' | 'reportedHostname'>;
+
+/** Puts a machine on the request line. Only for one the caller has proven to be. */
+export function annotateRequestMachine(machine: { id: string; classroomId: string | null }): void {
+  annotateRequestLog({
+    'openpath.machine.id': machine.id,
+    'openpath.classroom.id': machine.classroomId ?? undefined,
+  });
+}
 
 export function validateMachineHostnameAccess(
   machine: MachineHostnameRecord,
@@ -96,16 +105,19 @@ async function authenticateBearerMachine(
 ): Promise<AuthenticatedMachine | null> {
   const machineToken = getBearerTokenValue(req.headers.authorization);
   if (!machineToken) {
+    annotateRequestLog({ 'openpath.result.reason': 'missing_machine_token' });
     res.status(401).json({ success: false, error: 'Authorization header required' });
     return null;
   }
 
   const machine = await resolveAccess(machineToken);
   if (!machine) {
+    annotateRequestLog({ 'openpath.result.reason': 'invalid_machine_token' });
     res.status(403).json({ success: false, error: 'Invalid machine token' });
     return null;
   }
 
+  annotateRequestMachine(machine);
   return machine;
 }
 

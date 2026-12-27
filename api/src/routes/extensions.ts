@@ -6,6 +6,7 @@ import type { Express, Response } from 'express';
 import { logger } from '../lib/logger.js';
 import { getFirefoxReleaseXpiFile, readFirefoxReleaseMetadata } from '../lib/server-assets.js';
 import { getActiveCanaryFirefoxXpi } from '../services/agent-release.service.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
 
 const EXTENSION_VERSION_PATTERN = /^\d+(?:\.\d+){1,3}$/;
 const EXTENSION_VERSION_MAX_LENGTH = 64;
@@ -53,6 +54,7 @@ export function registerExtensionRoutes(
   app.get('/api/extensions/firefox/openpath.xpi', async (req, res) => {
     const deployed = readFirefoxReleaseMetadata();
     if (!deployed) {
+      annotateRequestLog({ 'openpath.result.reason': 'firefox_extension_unavailable' });
       res.status(404).type('text/plain').send('Firefox release extension package unavailable');
       return;
     }

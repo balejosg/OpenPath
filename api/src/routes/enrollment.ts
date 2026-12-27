@@ -13,11 +13,11 @@ import {
   sendJsonInternalError,
   sendTextInternalError,
 } from './route-helpers.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
+import type { EnrollmentServiceError } from '../services/enrollment-service-shared.js';
 
-function sendEnrollmentServiceErrorJson(
-  res: Response,
-  error: { code: string; message: string }
-): void {
+function sendEnrollmentServiceErrorJson(res: Response, error: EnrollmentServiceError): void {
+  annotateRequestLog({ 'openpath.result.reason': error.reason });
   const statusMap: Record<string, number> = {
     UNAUTHORIZED: 401,
     FORBIDDEN: 403,
@@ -28,10 +28,8 @@ function sendEnrollmentServiceErrorJson(
   res.status(statusMap[error.code] ?? 400).json({ success: false, error: error.message });
 }
 
-function sendEnrollmentServiceErrorText(
-  res: Response,
-  error: { code: string; message: string }
-): void {
+function sendEnrollmentServiceErrorText(res: Response, error: EnrollmentServiceError): void {
+  annotateRequestLog({ 'openpath.result.reason': error.reason });
   const statusMap: Record<string, number> = {
     UNAUTHORIZED: 401,
     FORBIDDEN: 403,

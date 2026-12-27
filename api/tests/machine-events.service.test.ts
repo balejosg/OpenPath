@@ -24,6 +24,7 @@ await describe('machine events service', async () => {
       error: {
         code: 'UNAUTHORIZED',
         message: 'Machine token required (Authorization: Bearer or query param)',
+        reason: 'missing_machine_token',
       },
     });
     assert.deepEqual(writes, []);

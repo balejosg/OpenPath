@@ -245,7 +245,11 @@ void describe('request approval class context', () => {
     );
     assert.deepEqual(endedApproval, {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Class duration is not available for this request',
+        reason: 'class_duration_unavailable',
+      },
     });
 
     const otherClassroomId = await createClassroom({
@@ -270,7 +274,11 @@ void describe('request approval class context', () => {
     );
     assert.deepEqual(otherApproval, {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Class duration is not available for this request' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Class duration is not available for this request',
+        reason: 'class_duration_unavailable',
+      },
     });
 
     const rows = await db

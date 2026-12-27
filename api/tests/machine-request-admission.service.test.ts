@@ -95,6 +95,7 @@ await describe('machine request admission service — submit path', async () => 
       error: {
         code: 'BAD_REQUEST',
         message: 'Machine classroom is unrestricted and does not require access requests',
+        reason: 'classroom_unrestricted',
       },
     });
   });

@@ -7,6 +7,7 @@ import type {
   ClassroomUser,
 } from './classroom-service-shared.js';
 import { normalizeCurrentGroupSource } from './classroom-service-shared.js';
+import type { Reason } from '../lib/reasons.js';
 
 type ClassroomExclusivityScope = Pick<
   ClassroomAccessScope,
@@ -51,6 +52,11 @@ function canAccessClassroomScope(
   ].filter((groupId): groupId is string => typeof groupId === 'string' && groupId.length > 0);
 
   return candidateGroupIds.some((groupId) => auth.canApproveGroup(user, groupId));
+}
+
+/** Why a teacher was kept out of a classroom. */
+export function accessRefusalReason(scope: ClassroomExclusivityScope): Reason {
+  return scope.exclusiveAccess ? 'classroom_exclusive' : 'classroom_access_denied';
 }
 
 type ClassroomAccessPurpose = 'view' | 'enroll';
@@ -100,13 +106,20 @@ async function ensureUserCanUseClassroom(
 ): Promise<ClassroomAccessResult> {
   const scope = await resolveClassroomAccessScope(classroomId);
   if (!scope) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
 
   if (!canUseClassroomScope(user, scope, purpose)) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have access to this classroom' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have access to this classroom',
+        reason: accessRefusalReason(scope),
+      },
     };
   }
 

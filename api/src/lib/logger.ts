@@ -6,8 +6,20 @@
  * Provides consistent log format across the application
  */
 
+import { accessSync, constants, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import winston from 'winston';
 import type { Request, Response, NextFunction } from 'express';
+import {
+  createRequestLog,
+  describeErrorOrigin,
+  runWithRequestLog,
+  scrubLogText,
+  scrubLogValue,
+  type ErrorOrigin,
+} from '@openpath/shared/request-log';
 
 // =============================================================================
 // Types
@@ -29,18 +41,6 @@ interface RequestWithId extends Request {
   id?: string;
 }
 
-interface RequestLogData {
-  requestId: string | undefined;
-  method: string;
-  path: string;
-  statusCode: number;
-  durationMs: number;
-  userAgent: string | undefined;
-  ip: string | undefined;
-  slow?: boolean | undefined;
-  threshold?: number | undefined;
-}
-
 // =============================================================================
 // Configuration
 // =============================================================================
@@ -51,24 +51,42 @@ const logLevel = process.env.LOG_LEVEL ?? (isProduction ? 'info' : 'debug');
 // Slow request threshold (configurable via env, default 1000ms)
 const SLOW_REQUEST_THRESHOLD_MS = parseInt(process.env.SLOW_REQUEST_THRESHOLD_MS ?? '1000', 10);
 
+const SERVICE_NAME = 'openpath-api';
+const SERVICE_VERSION = /^[A-Za-z0-9._-]{1,64}$/u.test(process.env.SERVICE_VERSION ?? '')
+  ? process.env.SERVICE_VERSION
+  : 'unknown';
+
+// Container health checks call these all the time.
+const HEALTH_CHECK_PATHS = new Set(['/health', '/ready']);
+
+// The folder that holds api/, whether this runs from src or from dist.
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(
+  moduleDir,
+  moduleDir.includes(`${path.sep}dist${path.sep}`) ? '../../../..' : '../../..'
+);
+
+/** Where an internal error comes from, as safe fields. */
+export function errorOrigin(error: unknown): ErrorOrigin {
+  return describeErrorOrigin(error, APP_ROOT);
+}
+
 // =============================================================================
 // Redaction
 // =============================================================================
 
-// Case-insensitive on purpose: Express also delivers /W/<token>/whitelist.txt.
-const MACHINE_TOKEN_PATH_PATTERN = /(\/w\/)[^/?#\s"'<>]+/giu;
-const SENSITIVE_QUERY_PARAMETER_PATTERN =
-  /([?&](?:ref|token|access_token|accessToken|enrollmentToken|jwt|authorization|cookie)=)[^&#\s"'<>]*/giu;
-// tRPC queries carry their whole input here, invitation tokens included.
-const TRPC_INPUT_PARAMETER_PATTERN = /([?&]input=)[^&#\s]*/giu;
+/** Removes credentials and personal values from a URL or from free text. */
+export const redactSensitiveUrlText = scrubLogText;
 
-/** Removes credentials from a URL, or from free text that may contain one. */
-export function redactSensitiveUrlText(value: string): string {
-  return value
-    .replace(MACHINE_TOKEN_PATH_PATTERN, '$1[REDACTED]')
-    .replace(SENSITIVE_QUERY_PARAMETER_PATTERN, '$1[REDACTED]')
-    .replace(TRPC_INPUT_PARAMETER_PATTERN, '$1[REDACTED]');
-}
+// Every line passes through here, so that no call site can forget it.
+const scrubFormat = winston.format((info) => {
+  for (const key of Object.keys(info)) {
+    info[key] = scrubLogValue(info[key]);
+  }
+  info['service.name'] = SERVICE_NAME;
+  info['service.version'] = SERVICE_VERSION;
+  return info;
+});
 
 // =============================================================================
 // Formats
@@ -76,6 +94,7 @@ export function redactSensitiveUrlText(value: string): string {
 
 // Custom format for development (colorized, readable)
 const devFormat = winston.format.combine(
+  scrubFormat(),
   winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
   winston.format.colorize(),
   winston.format.printf(({ timestamp, level, message, requestId, ...meta }) => {
@@ -86,7 +105,11 @@ const devFormat = winston.format.combine(
 );
 
 // Custom format for production (JSON for log aggregation)
-const prodFormat = winston.format.combine(winston.format.timestamp(), winston.format.json());
+const prodFormat = winston.format.combine(
+  scrubFormat(),
+  winston.format.timestamp(),
+  winston.format.json()
+);
 
 // =============================================================================
 // Logger Instance
@@ -95,7 +118,7 @@ const prodFormat = winston.format.combine(winston.format.timestamp(), winston.fo
 const baseLogger = winston.createLogger({
   level: logLevel,
   format: isProduction ? prodFormat : devFormat,
-  defaultMeta: { service: 'openpath-api' },
+  defaultMeta: { service: SERVICE_NAME },
   transports: [
     new winston.transports.Console({
       handleExceptions: true,
@@ -104,23 +127,63 @@ const baseLogger = winston.createLogger({
   ],
 });
 
-// Add file transport in production
+interface FileStreamFactory {
+  _createStream: (source: unknown) => NodeJS.EventEmitter;
+}
+
+/**
+ * A log file that cannot be written must not stop the service. Winston throws
+ * for a folder it cannot create, and hides the errors of the file stream while
+ * it holds every later line in memory: drop the file at the first failure.
+ */
+function addLogFile(options: winston.transports.FileTransportOptions & { filename: string }): void {
+  let transport: winston.transports.FileTransportInstance | undefined;
+  let reported = false;
+  const fail = (error: unknown): void => {
+    if (transport) baseLogger.remove(transport);
+    if (reported) return;
+    reported = true;
+    baseLogger.error('Log file unavailable, logging to the console only', {
+      file: options.filename,
+      error,
+    });
+  };
+
+  try {
+    const folder = path.dirname(options.filename);
+    mkdirSync(folder, { recursive: true });
+    accessSync(folder, constants.W_OK);
+    transport = new winston.transports.File(options);
+  } catch (error) {
+    fail(error);
+    return;
+  }
+
+  // The file is opened later, and again at each rotation.
+  const files = transport as unknown as FileStreamFactory;
+  const createStream = files._createStream.bind(transport);
+  files._createStream = (source): NodeJS.EventEmitter => createStream(source).on('error', fail);
+  baseLogger.add(transport);
+  transport.on('error', fail);
+}
+
+// Add file transport in production. `tailable` keeps the current file name.
 if (isProduction) {
-  baseLogger.add(
-    new winston.transports.File({
-      filename: 'logs/error.log',
-      level: 'error',
-      maxsize: 5242880, // 5MB
-      maxFiles: 5,
-    })
-  );
-  baseLogger.add(
-    new winston.transports.File({
-      filename: 'logs/combined.log',
-      maxsize: 5242880, // 5MB
-      maxFiles: 5,
-    })
-  );
+  // Winston emits the error of a transport on the logger too.
+  baseLogger.on('error', () => undefined);
+  addLogFile({
+    filename: 'logs/error.log',
+    level: 'error',
+    maxsize: 5 * 1024 * 1024,
+    maxFiles: 5,
+    tailable: true,
+  });
+  addLogFile({
+    filename: 'logs/combined.log',
+    maxsize: 10 * 1024 * 1024,
+    maxFiles: 10,
+    tailable: true,
+  });
 }
 
 // =============================================================================
@@ -147,47 +210,74 @@ function createChildLogger(meta: LogMeta): ChildLogger {
   };
 }
 
+/** The pattern Express matched, never the URL the caller sent. */
+function requestRoute(req: Request): string {
+  // A mount path is matched without regard to case. It is unset, whatever the
+  // type says, when the answer comes from the Express final handler.
+  const mount = (req.baseUrl as string | undefined)?.toLowerCase() ?? '';
+  if (mount === '/trpc' || mount.startsWith('/trpc/')) return '/trpc/:procedure';
+  const route = req.route as { path: string | RegExp } | undefined;
+  if (route === undefined) return mount === '' ? 'unmatched' : mount;
+  // The only regular expression route serves the SPA entry.
+  return route.path instanceof RegExp ? 'static' : `${mount}${route.path}`;
+}
+
 /**
- * Express middleware for request logging with slow request detection
+ * Writes one line per request, when the answer is sent or the connection is
+ * gone, and keeps what the rest of the request learns about it.
  */
 function requestMiddleware(req: RequestWithId, res: Response, next: NextFunction): void {
   const start = Date.now();
+  const log = createRequestLog();
+  const { socket } = req;
+  // Read now: mounts rewrite the path, and a closed socket has no address.
+  const requestPath = req.path;
+  const ip = req.ip;
+  let done = false;
 
-  const safePath = redactSensitiveUrlText(req.path);
+  const complete = (): void => {
+    if (done) return;
+    done = true;
 
-  res.on('finish', () => {
-    const duration = Date.now() - start;
-    const isSlow = duration > SLOW_REQUEST_THRESHOLD_MS;
+    const durationMs = Date.now() - start;
+    const status = res.statusCode;
+    const clientGone = !res.writableFinished && (socket.readableEnded || socket.errored !== null);
+    // An event stream is meant to stay open until one side leaves.
+    const isEventStream = String(res.getHeader('content-type')).startsWith('text/event-stream');
+    const aborted = !isEventStream && clientGone;
+    const slow = !isEventStream && durationMs > SLOW_REQUEST_THRESHOLD_MS;
+    const recorded = log.fields();
 
-    // Determine log level: error for 5xx, warn for 4xx or slow, info for success
-    let level: 'info' | 'warn' | 'error' = 'info';
-    if (res.statusCode >= 500) {
+    let level: 'error' | 'warn' | 'info' | 'debug' = 'info';
+    if (status >= 500) {
       level = 'error';
-    } else if (res.statusCode >= 400 || isSlow) {
+    } else if (!isEventStream && (status >= 400 || aborted || slow)) {
       level = 'warn';
+    } else if (HEALTH_CHECK_PATHS.has(requestPath)) {
+      level = 'debug';
     }
 
-    const logData: RequestLogData = {
+    baseLogger[level]('HTTP request completed', {
       requestId: req.id,
-      method: req.method,
-      path: safePath,
-      statusCode: res.statusCode,
-      durationMs: duration,
+      'http.request.method': req.method,
+      ...recorded,
+      'http.route': recorded['http.route'] ?? requestRoute(req),
+      'http.response.status_code': status,
+      durationMs,
+      aborted,
+      ...(isEventStream
+        ? { 'openpath.sse.close_reason': clientGone ? 'client_closed' : 'server_closed' }
+        : {}),
+      path: requestPath,
+      ip,
       userAgent: req.get('user-agent'),
-      ip: req.ip,
-    };
+      ...(slow ? { slow, threshold: SLOW_REQUEST_THRESHOLD_MS } : {}),
+    });
+  };
 
-    // Add slow request flag for alerting
-    if (isSlow) {
-      logData.slow = true;
-      logData.threshold = SLOW_REQUEST_THRESHOLD_MS;
-    }
-
-    const message = `${req.method} ${safePath} ${String(res.statusCode)} ${String(duration)}ms${isSlow ? ' [SLOW]' : ''}`;
-    baseLogger[level](message, logData);
-  });
-
-  next();
+  res.once('finish', complete);
+  res.once('close', complete);
+  runWithRequestLog(log, next);
 }
 
 // =============================================================================

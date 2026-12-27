@@ -1,7 +1,9 @@
-export type RequestServiceError =
-  | { code: 'CONFLICT'; message: string }
-  | { code: 'NOT_FOUND'; message: string }
-  | { code: 'FORBIDDEN'; message: string }
-  | { code: 'BAD_REQUEST'; message: string };
+import type { Reason } from '../lib/reasons.js';
+
+export interface RequestServiceError {
+  code: 'CONFLICT' | 'NOT_FOUND' | 'FORBIDDEN' | 'BAD_REQUEST';
+  message: string;
+  reason?: Reason;
+}
 
 export type RequestResult<T> = { ok: true; data: T } | { ok: false; error: RequestServiceError };

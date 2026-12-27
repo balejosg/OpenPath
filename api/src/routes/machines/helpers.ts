@@ -1,10 +1,12 @@
 import type { Request, Response } from 'express';
 
-import { logger } from '../../lib/logger.js';
 import {
   FAIL_OPEN_RESPONSE,
   type MachineWhitelistDelivery,
 } from '../../services/machine-policy.service.js';
+import { annotateRequestLog } from '@openpath/shared/request-log';
+import type { Reason } from '../../lib/reasons.js';
+import { logRouteFailure } from '../route-helpers.js';
 
 export interface MachineRouteDeps {
   getCurrentEvaluationTime: () => Date;
@@ -23,8 +25,9 @@ export function getWildcardPathParam(value: string | string[] | undefined): stri
 
 export function sendMachineServiceError(
   res: Response,
-  error: { code: string; message: string }
+  error: { code: string; message: string; reason?: Reason | undefined }
 ): void {
+  annotateRequestLog({ 'openpath.result.reason': error.reason });
   const statusMap: Record<string, number> = {
     UNAUTHORIZED: 401,
     FORBIDDEN: 403,
@@ -90,9 +93,7 @@ export function createRouteHandler(
 ): (req: Request, res: Response) => void {
   return (req: Request, res: Response): void => {
     void handler(req, res).catch((error: unknown) => {
-      logger.error(logMessage, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      logRouteFailure(logMessage, error);
       if (!res.headersSent) {
         onError(res);
       }

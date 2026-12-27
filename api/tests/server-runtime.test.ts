@@ -93,6 +93,46 @@ await describe('server runtime', async () => {
     assert.equal(events.includes('default-admin'), true);
   });
 
+  await test('announces the start with the runtime version', async () => {
+    const started: unknown[] = [];
+    const fakeApp = {
+      listen: (_port: number, _host: string, callback?: () => void): { close: () => void } => {
+        callback?.();
+        return { close: (): void => undefined };
+      },
+    };
+    const config = loadConfig({
+      ...process.env,
+      NODE_ENV: 'test',
+      JWT_SECRET: 'server-runtime-test-secret',
+      ENABLE_SWAGGER: 'false',
+    });
+
+    const runtime = createServerRuntime(
+      fakeApp as never,
+      config,
+      { ...process.env, SKIP_DB_MIGRATIONS: 'true' },
+      {
+        cleanupTokenBlacklist: () => Promise.resolve(),
+        ensureDefaultAdmin: () => Promise.resolve(),
+        exitProcess: (): void => undefined,
+        initializeSchema: () => Promise.resolve(),
+        loggerInstance: {
+          ...createLogger([]),
+          info: (message: string, meta?: Record<string, unknown>): void => {
+            if (message === 'Service started') started.push(meta?.['process.runtime.version']);
+          },
+        },
+        processApi: { on: () => undefined },
+      }
+    );
+
+    await runtime.startServer();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(started, [process.version]);
+  });
+
   await test('runs the offline installer readiness preflight before accepting traffic', async () => {
     const events: string[] = [];
     const fakeApp = {

@@ -1,13 +1,12 @@
-import { TRPCError } from '@trpc/server';
-
 import type {
   ClassroomServiceError,
   CreateClassroomInput,
   UpdateClassroomData,
 } from '../../../services/classroom.service.js';
+import { toServiceTrpcError } from '../../../lib/trpc-errors.js';
 
 export function throwClassroomServiceError(error: ClassroomServiceError): never {
-  throw new TRPCError({ code: error.code, message: error.message });
+  throw toServiceTrpcError(error);
 }
 
 export function toCreateClassroomInput(input: {

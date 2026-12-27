@@ -7,6 +7,7 @@ import type {
   MachineRegistrationResult,
   RegisterMachineInput,
 } from './classroom-service-shared.js';
+import { annotateRequestMachine } from '../lib/server-request-auth.js';
 
 export async function registerMachine(
   input: RegisterMachineInput
@@ -14,7 +15,7 @@ export async function registerMachine(
   if (!input.hostname || input.hostname.trim() === '') {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Hostname required' },
+      error: { code: 'BAD_REQUEST', message: 'Hostname required', reason: 'hostname_required' },
     };
   }
 
@@ -29,7 +30,11 @@ export async function registerMachine(
   if (!classroomId) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Valid classroom_id or classroom_name is required' },
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Valid classroom_id or classroom_name is required',
+        reason: 'classroom_not_found',
+      },
     };
   }
 
@@ -37,7 +42,7 @@ export async function registerMachine(
   if (!classroom) {
     return {
       ok: false,
-      error: { code: 'NOT_FOUND', message: 'Classroom not found' },
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
     };
   }
 
@@ -49,6 +54,7 @@ export async function registerMachine(
     classroomId: classroom.id,
     ...(input.version ? { version: input.version } : {}),
   });
+  annotateRequestMachine(machine);
 
   return {
     ok: true,
@@ -112,7 +118,10 @@ export async function requestClassroomMachinesDecommission(
 ): Promise<ClassroomResult<{ requested: number; skipped: number }>> {
   const classroom = await classroomStorage.getClassroomById(classroomId);
   if (!classroom) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
 
   const result = await classroomStorage.requestClassroomMachinesDecommission(classroomId, userId);
@@ -128,7 +137,10 @@ export async function forgetClassroomMachines(
 ): Promise<ClassroomResult<{ removed: number }>> {
   const classroom = await classroomStorage.getClassroomById(classroomId);
   if (!classroom) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Classroom not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Classroom not found', reason: 'classroom_not_found' },
+    };
   }
 
   const result = await classroomStorage.forgetClassroomMachines(classroomId);
@@ -165,7 +177,11 @@ export async function acknowledgeMachineDecommission(
   if (result === 'stale_command') {
     return {
       ok: false,
-      error: { code: 'BAD_REQUEST', message: 'Decommission command is no longer current' },
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Decommission command is no longer current',
+        reason: 'stale_decommission_command',
+      },
     };
   }
   return { ok: true, data: { success: true } };

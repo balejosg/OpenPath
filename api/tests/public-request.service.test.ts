@@ -17,7 +17,11 @@ await describe('public request service', async () => {
 
     assert.deepEqual(result, {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'Invalid machine token' },
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Invalid machine token',
+        reason: 'invalid_machine_token',
+      },
     });
   });
 });

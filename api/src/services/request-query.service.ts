@@ -12,13 +12,17 @@ import type { JWTPayload } from '../lib/auth.js';
 import type { RequestStats } from '../types/storage.js';
 import type { DomainRequest, RequestStatus } from '../types/index.js';
 import type { RequestResult } from './request-service-shared.js';
+import { annotateAccessRequest } from './request-command-shared.js';
 
 export async function getRequestStatus(
   id: string
 ): Promise<RequestResult<Pick<DomainRequest, 'id' | 'domain' | 'status'>>> {
   const request = await storage.getRequestById(id);
   if (!request) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
+    return {
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
+    };
   }
 
   return {
@@ -142,20 +146,26 @@ export async function getRequest(
 ): Promise<RequestResult<DomainRequest>> {
   const request = await storage.getRequestById(id);
   if (!request) {
-    return { ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } };
-  }
-
-  const groups = auth.getApprovalGroups(user);
-  if (
-    (groups !== 'all' && !groups.includes(request.groupId)) ||
-    !(await canReachRequestClassroom(user, request))
-  ) {
     return {
       ok: false,
-      error: { code: 'FORBIDDEN', message: 'You do not have access to this request' },
+      error: { code: 'NOT_FOUND', message: 'Request not found', reason: 'request_not_found' },
     };
   }
 
+  const groups = auth.getApprovalGroups(user);
+  const hasGroupPermission = groups === 'all' || groups.includes(request.groupId);
+  if (!hasGroupPermission || !(await canReachRequestClassroom(user, request))) {
+    return {
+      ok: false,
+      error: {
+        code: 'FORBIDDEN',
+        message: 'You do not have access to this request',
+        reason: hasGroupPermission ? 'classroom_exclusive' : 'group_permission_denied',
+      },
+    };
+  }
+
+  annotateAccessRequest(request);
   const [requestWithCause] = await attachAccess(await attachBlockCauses([request]));
   return { ok: true, data: requestWithCause ?? request };
 }
