@@ -505,7 +505,7 @@ export class RulesManagerPage {
     this.rulesTable = page.locator('table');
     this.searchInput = page.getByPlaceholder(/Buscar en|Search across/i);
     this.addRuleInput = page.getByPlaceholder(/Añadir dominio|Add domain/i);
-    this.addRuleButton = page.getByRole('button', { name: /Añadir|Add/i });
+    this.addRuleButton = page.getByRole('button', { name: /^(Añadir|Add)$/i });
   }
 
   async search(value: string): Promise<void> {
