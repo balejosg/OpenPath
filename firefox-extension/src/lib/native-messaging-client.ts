@@ -230,6 +230,11 @@ export interface NativeMessagingClient {
   requestLocalWhitelistUpdate: (domains?: string[]) => Promise<boolean>;
   /** Cheap periodic reads (policy version, blocked subdomains, allowed paths). */
   sendCheapRead: (message: unknown) => Promise<unknown>;
+  /**
+   * The policy version, for callers that ask every few seconds: unlike
+   * `sendCheapRead` it never starts a host process. `null` when unavailable.
+   */
+  readPolicyVersionOverPort: () => Promise<string | null>;
   sendMessage: (message: unknown) => Promise<unknown>;
   warmUp: () => Promise<void>;
 }
@@ -453,6 +458,26 @@ export function createNativeMessagingClient(options: {
 
   function supportsCheapReads(): boolean {
     return transport.isReady() && isProtocolVersionSupported(transport.getProtocolVersion());
+  }
+
+  async function readPolicyVersionOverPort(): Promise<string | null> {
+    if (!supportsCheapReads()) {
+      if (transport.getState() === 'backoff') {
+        void transport.ensureConnected();
+      }
+      return null;
+    }
+    try {
+      const response = (await transport.call(
+        { action: 'get-policy-version' },
+        { timeoutMs: NATIVE_TRANSPORT_CHEAP_READ_TIMEOUT_MS }
+      )) as { success?: unknown; version?: unknown };
+      return response.success === true && typeof response.version === 'string' && response.version
+        ? response.version
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   async function sendCheapRead(message: unknown): Promise<unknown> {
@@ -1172,6 +1197,7 @@ export function createNativeMessagingClient(options: {
     reportExtensionDiagnostics,
     requestLocalWhitelistUpdate,
     sendCheapRead,
+    readPolicyVersionOverPort,
     sendMessage,
     warmUp,
   };

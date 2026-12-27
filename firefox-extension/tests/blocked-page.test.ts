@@ -1,7 +1,8 @@
 import assert from 'node:assert';
-import { describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 
 import { main } from '../src/blocked-page.js';
+import { installFakeClock, type FakeClock } from './fake-clock.js';
 
 class MockElement {
   private currentTextContent = '';
@@ -227,6 +228,9 @@ void describe('blocked page entrypoint', () => {
                   },
                 });
               }
+              if (action === 'getLocalPolicyVersion') {
+                return Promise.resolve({ success: true, version: 'v1' });
+              }
               if (action === 'verifyDomains') {
                 return Promise.resolve({
                   success: true,
@@ -323,7 +327,13 @@ void describe('blocked page entrypoint', () => {
 
       assert.deepEqual(
         runtimeMessages.map((message) => (message as { action?: string }).action),
-        ['getBlockedPageContext', 'triggerWhitelistUpdate', 'verifyDomains']
+        [
+          'getBlockedPageContext',
+          'getLocalPolicyVersion',
+          'verifyDomains',
+          'triggerWhitelistUpdate',
+          'verifyDomains',
+        ]
       );
       assert.deepEqual(
         runtimeMessages.find(
@@ -697,32 +707,554 @@ void describe('blocked page entrypoint', () => {
     assert.ok(elements.get('request-status')?.classes.has('success'));
   });
 
-  void test('keeps visible pending timeout state without navigation', async () => {
+  void test('keeps visible pending timeout state after 60 minutes without navigation', async () => {
     clearBlockedPageGlobals();
-
-    const originalDateNow = Date.now;
-    let now = 1_000;
-    Date.now = (): number => {
-      now += 31_000;
-      return now;
-    };
+    const clock = installFakeClock();
 
     try {
-      const { elements, navigations } = installSubmitFixture({
-        statusPayloads: [{ success: true, status: 'pending', domain: 'blocked.example' }],
+      const session = new Map<string, string>();
+      const { elements, fetchUrls, navigations } = installSubmitFixture({
+        clock,
+        session,
+        statusResponses: [pendingStatus],
       });
 
       main();
       elements.get('submit-unblock-request')?.click();
-      for (let i = 0; i < 5; i += 1) {
-        await waitForAsyncHandlers();
-      }
+      await flushUntil(() =>
+        (elements.get('request-status')?.textContent ?? '').includes('still pending')
+      );
+
+      assert.equal(clock.elapsed(), 3_600_000);
+      assert.ok(fetchUrls.length > 200 && fetchUrls.length < 250, String(fetchUrls.length));
+      assert.deepEqual(navigations, []);
+      assert.ok(elements.get('request-status')?.classes.has('pending'));
+      assert.equal(elements.get('submit-unblock-request')?.disabled, false);
+      assert.equal(session.size, 0);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('opens the page when the approval arrives after 54 seconds', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations } = installSubmitFixture({
+        clock,
+        statusResponses: [
+          (): Response => (clock.elapsed() < 54_000 ? pendingStatus() : approvedStatus()),
+        ],
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      assert.ok(clock.elapsed() >= 54_000 && clock.elapsed() <= 72_000);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('keeps waiting through rate limiting, server errors and network errors', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations } = installSubmitFixture({
+        clock,
+        statusResponses: [
+          pendingStatus,
+          statusReply({ success: false, error: 'Too many requests' }, 429, { 'Retry-After': '9' }),
+          statusReply({ success: false }, 503),
+          (): Response => {
+            throw new TypeError('NetworkError when attempting to fetch resource.');
+          },
+          approvedStatus,
+        ],
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('opens the page once the computer allows it, without waiting for the server', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, fetchUrls, navigations } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus],
+        verify: () => localAnswer(clock.elapsed() >= 6_000),
+        policyVersion: () => (clock.elapsed() >= 6_000 ? 'v2' : 'v1'),
+      });
+
+      // Before the second server check is due.
+      clock.holdAt(14_000);
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      assert.equal(fetchUrls.length, 1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('does not navigate on a host that was already allowed when the wait started', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, fetchUrls, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus],
+      });
+
+      clock.holdAt(300_000);
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => clock.isHeld());
 
       assert.deepEqual(navigations, []);
-      assert.match(elements.get('request-status')?.textContent ?? '', /still pending/);
-      assert.ok(elements.get('request-status')?.classes.has('pending'));
+      assert.equal(countActions(runtimeMessages, 'verifyDomains'), 1);
+      assert.equal(countActions(runtimeMessages, 'triggerWhitelistUpdate'), 0);
+      assert.ok(fetchUrls.length <= 26, String(fetchUrls.length));
+      clock.freeze();
     } finally {
-      Date.now = originalDateNow;
+      clock.restore();
+    }
+  });
+
+  for (const [name, changesAt, checks] of [
+    ['one local check in 10 minutes without policy changes', Number.POSITIVE_INFINITY, 1],
+    ['one more local check, and no navigation, after an unrelated change', 20_000, 2],
+  ] as const) {
+    void test(`makes ${name}`, async () => {
+      clearBlockedPageGlobals();
+      const clock = installFakeClock();
+
+      try {
+        const { elements, navigations, runtimeMessages } = installSubmitFixture({
+          clock,
+          statusResponses: [pendingStatus],
+          verify: () => localAnswer(false),
+          policyVersion: () => (clock.elapsed() >= changesAt ? 'v2' : 'v1'),
+        });
+
+        clock.holdAt(600_000);
+        main();
+        elements.get('submit-unblock-request')?.click();
+        await flushUntil(() => clock.isHeld());
+
+        assert.equal(countActions(runtimeMessages, 'verifyDomains'), checks);
+        assert.ok(countActions(runtimeMessages, 'getLocalPolicyVersion') >= 300);
+        assert.deepEqual(navigations, []);
+        clock.freeze();
+      } finally {
+        clock.restore();
+      }
+    });
+  }
+
+  void test('relies on the server while the policy version is unavailable', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus, pendingStatus, approvedStatus],
+        verify: () => localAnswer(countActions(runtimeMessages, 'triggerWhitelistUpdate') > 0),
+        policyVersion: () => null,
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      // The first look, and the verification after the approval.
+      assert.equal(countActions(runtimeMessages, 'verifyDomains'), 2);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('does not take a whitelisted answer without embeddedOnly as allowed', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus],
+        verify: () =>
+          clock.elapsed() < 6_000
+            ? localAnswer(false)
+            : Promise.resolve({
+                success: true,
+                results: [{ domain: 'blocked.example', inWhitelist: true }],
+              }),
+        policyVersion: () => (clock.elapsed() >= 6_000 ? 'v2' : 'v1'),
+      });
+
+      clock.holdAt(60_000);
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => clock.isHeld());
+
+      assert.deepEqual(navigations, []);
+      assert.equal(countActions(runtimeMessages, 'triggerWhitelistUpdate'), 0);
+      // The first look, then 6 at the new version.
+      assert.equal(countActions(runtimeMessages, 'verifyDomains'), 7);
+      clock.freeze();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('still opens the page through the server when the local check always fails', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus, pendingStatus, approvedStatus],
+        verify: () =>
+          countActions(runtimeMessages, 'triggerWhitelistUpdate') > 0
+            ? localAnswer(true)
+            : Promise.reject(new Error('native host unavailable')),
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      // The first look, 5 repeats, and the verification after the approval.
+      assert.equal(countActions(runtimeMessages, 'verifyDomains'), 7);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('navigates once when both signals arrive at the same moment', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [
+          (): Response => (clock.elapsed() < 14_000 ? pendingStatus() : approvedStatus()),
+        ],
+        verify: () => localAnswer(clock.elapsed() >= 14_000),
+        policyVersion: () => (clock.elapsed() >= 14_000 ? 'v2' : 'v1'),
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length > 0);
+      await flushTurns(30);
+
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      assert.equal(countActions(runtimeMessages, 'triggerWhitelistUpdate'), 1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('stops the local check when the request is rejected', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, navigations, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus, statusReply({ success: true, status: 'rejected' })],
+        verify: () => localAnswer(false),
+        policyVersion: () => `v${clock.elapsed().toString()}`,
+      });
+
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() =>
+        (elements.get('request-status')?.textContent ?? '').includes('rejected')
+      );
+      const checks = countActions(runtimeMessages, 'verifyDomains');
+      await flushTurns(30);
+
+      assert.ok(checks > 1);
+      assert.equal(countActions(runtimeMessages, 'verifyDomains'), checks);
+      assert.deepEqual(navigations, []);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  for (const [name, answer] of [
+    ['a deleted request', statusReply({ success: false, error: 'Request not found' }, 404)],
+    ['an unsuccessful payload', statusReply({ success: false, error: 'Request not found' })],
+  ] as const) {
+    void test(`stops waiting on ${name} and does not resume it`, async () => {
+      clearBlockedPageGlobals();
+      const clock = installFakeClock();
+
+      try {
+        const session = new Map<string, string>();
+        const first = installSubmitFixture({
+          clock,
+          session,
+          statusResponses: [answer, approvedStatus],
+        });
+
+        main();
+        first.elements.get('submit-unblock-request')?.click();
+        await flushUntil(
+          () => first.elements.get('request-status')?.textContent === 'Request not found'
+        );
+        await flushTurns(10);
+
+        assert.equal(first.fetchUrls.length, 1);
+        assert.equal(first.elements.get('submit-unblock-request')?.disabled, false);
+        await assertNoResume(clock, session);
+      } finally {
+        clock.restore();
+      }
+    });
+  }
+
+  void test('keeps the button disabled and ignores clicks while waiting', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const { elements, fetchUrls, runtimeMessages } = installSubmitFixture({
+        clock,
+        statusResponses: [pendingStatus],
+      });
+
+      clock.holdAt(60_000);
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => clock.isHeld());
+      assert.equal(elements.get('submit-unblock-request')?.disabled, true);
+      elements.get('submit-unblock-request')?.click();
+      await flushTurns(10);
+
+      assert.ok(fetchUrls.length > 1);
+      assert.equal(countActions(runtimeMessages, 'submitBlockedDomainRequest'), 1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('resumes the wait after a reload and opens the page on approval', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      await submitAndLeave(clock, session);
+      // Longer than the lifetime of the stored status text.
+      clock.advance(300_000);
+
+      const reloaded = installSubmitFixture({
+        clock,
+        session,
+        originalUrl: 'https://blocked.example/other?y=2',
+        statusResponses: [pendingStatus, pendingStatus, approvedStatus],
+      });
+      main();
+
+      assert.equal(reloaded.elements.get('submit-unblock-request')?.disabled, true);
+      assert.match(
+        reloaded.elements.get('request-status')?.textContent ?? '',
+        /Waiting for approval/
+      );
+      reloaded.elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => reloaded.navigations.length > 0);
+
+      assert.deepEqual(reloaded.navigations, ['https://blocked.example/other?y=2']);
+      assert.deepEqual(
+        reloaded.runtimeMessages.map((entry) => (entry as { action?: string }).action),
+        [
+          'getBlockedPageContext',
+          'getLocalPolicyVersion',
+          'verifyDomains',
+          'triggerWhitelistUpdate',
+          'verifyDomains',
+        ]
+      );
+      assert.ok(reloaded.fetchUrls.every((url) => url.endsWith('/api/requests/status/request-1')));
+      await assertNoResume(clock, session);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('resumes with the requested domain when there is no original URL', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      const loopback = { blockedDomain: '127.0.0.1', error: 'LOOPBACK_NOT_ALLOWED:127.0.0.1' };
+      await submitAndLeave(clock, session, {
+        ...loopback,
+        submitPayload: { success: true, id: 'request-1', status: 'pending', domain: 'localhost' },
+      });
+
+      const reloaded = installSubmitFixture({
+        ...loopback,
+        clock,
+        session,
+        originalUrl: '',
+        statusResponses: [statusReply({ success: true, status: 'approved' })],
+        verifyResponse: { success: true, results: [{ domain: 'localhost', inWhitelist: true }] },
+      });
+      main();
+      await flushUntil(() => reloaded.navigations.length > 0);
+
+      assert.deepEqual(reloaded.navigations, ['http://localhost/']);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('does not let the background restore overwrite a resumed wait', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      await submitAndLeave(clock, session, { error: 'OPENPATH_NATIVE_POLICY_BLOCKED' });
+
+      const reloaded = installSubmitFixture({
+        clock,
+        session,
+        error: 'OPENPATH_NATIVE_POLICY_BLOCKED',
+        statusResponses: [pendingStatus],
+      });
+      clock.holdAt(clock.elapsed() + 60_000);
+      main();
+      await flushUntil(() => clock.isHeld());
+
+      assert.equal(
+        countActions(reloaded.runtimeMessages, 'getRecentBlockedDomainRequestStatus'),
+        0
+      );
+      assert.match(
+        reloaded.elements.get('request-status')?.textContent ?? '',
+        /Waiting for approval/
+      );
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('resumes a local-file request with the local-content flow', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      const local = { blockedDomain: 'juego.html', error: 'LOCAL_CONTENT_NOT_ALLOWED' };
+      await submitAndLeave(clock, session, local);
+
+      const reloaded = installSubmitFixture({
+        ...local,
+        clock,
+        session,
+        localContentResponses: [{ success: true, allowed: true }],
+      });
+      main();
+      await flushUntil(() =>
+        (reloaded.elements.get('request-status')?.textContent ?? '').includes('Open the file again')
+      );
+
+      assert.deepEqual(reloaded.runtimeMessages, [
+        { action: 'triggerWhitelistUpdate' },
+        { action: 'verifyLocalContentAccess' },
+      ]);
+      assert.deepEqual(reloaded.navigations, []);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  for (const status of ['rejected', 'approved'] as const) {
+    void test(`does not resume a request that was already ${status}`, async () => {
+      clearBlockedPageGlobals();
+      const clock = installFakeClock();
+
+      try {
+        const session = new Map<string, string>();
+        const first = installSubmitFixture({
+          clock,
+          session,
+          statusResponses: [statusReply({ success: true, status })],
+        });
+        main();
+        first.elements.get('submit-unblock-request')?.click();
+        await flushUntil(
+          () =>
+            first.fetchUrls.length > 0 &&
+            first.elements.get('submit-unblock-request')?.disabled === false
+        );
+
+        await assertNoResume(clock, session);
+      } finally {
+        clock.restore();
+      }
+    });
+  }
+
+  void test('does not resume a request submitted more than 60 minutes ago', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      await submitAndLeave(clock, session);
+      clock.advance(3_600_000);
+
+      await assertNoResume(clock, session);
+      assert.equal(session.size, 0);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('does not resume on a tampered native host page', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      await submitAndLeave(clock, session);
+
+      const tampered = installSubmitFixture({ clock, session, error: 'NATIVE_HOST_TAMPERED' });
+      main();
+      await flushTurns(10);
+
+      assert.deepEqual(tampered.fetchUrls, []);
+      assert.deepEqual(tampered.runtimeMessages, []);
+    } finally {
+      clock.restore();
     }
   });
 
@@ -927,7 +1459,7 @@ void describe('blocked page entrypoint', () => {
     const { elements, navigations } = installSubmitFixture({
       blockedDomain: 'dep-4d9a.example',
       error: 'EMBEDDED_ONLY_NAVIGATION',
-      verifyResponses: [answer(true), answer(true), answer(false)],
+      verifyResponses: [answer(true), answer(true), answer(true), answer(false)],
     });
 
     main();
@@ -951,7 +1483,7 @@ void describe('blocked page entrypoint', () => {
       blockedDomain: 'dep-trail.example',
       originalUrl: 'https://app.dep-trail.example./lesson',
       error: 'EMBEDDED_ONLY_NAVIGATION',
-      verifyResponses: [answer(true), answer(false)],
+      verifyResponses: [answer(true), answer(true), answer(false)],
     });
 
     main();
@@ -1039,6 +1571,79 @@ void describe('blocked page entrypoint', () => {
   });
 });
 
+/** Bounded by event loop turns, so that it does not depend on the faked clock. */
+async function flushUntil(predicate: () => boolean, maxTurns = 5_000): Promise<void> {
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (predicate()) {
+      return;
+    }
+    await waitForAsyncHandlers();
+  }
+
+  throw new Error('Timed out waiting for blocked page async handlers');
+}
+
+async function flushTurns(turns: number): Promise<void> {
+  for (let turn = 0; turn < turns; turn += 1) {
+    await waitForAsyncHandlers();
+  }
+}
+
+function statusReply(
+  payload: unknown,
+  status = 200,
+  headers: Record<string, string> = {}
+): () => Response {
+  return () => new Response(JSON.stringify(payload), { status, headers });
+}
+
+const pendingStatus = statusReply({ success: true, status: 'pending' });
+const approvedStatus = statusReply({
+  success: true,
+  status: 'approved',
+  domain: 'blocked.example',
+});
+
+function localAnswer(allowed: boolean): Promise<unknown> {
+  return Promise.resolve({
+    success: true,
+    results: [{ domain: 'blocked.example', inWhitelist: allowed, embeddedOnly: false }],
+  });
+}
+
+function countActions(messages: unknown[], action: string): number {
+  return messages.filter((entry) => (entry as { action?: string }).action === action).length;
+}
+
+/** Submits a request that is still pending when the page goes away. */
+async function submitAndLeave(
+  clock: FakeClock,
+  session: Map<string, string>,
+  options: Partial<Parameters<typeof installSubmitFixture>[0]> = {}
+): Promise<void> {
+  const page = installSubmitFixture({
+    ...options,
+    clock,
+    session,
+    statusResponses: [pendingStatus],
+  });
+  clock.holdAt(clock.elapsed());
+  main();
+  page.elements.get('submit-unblock-request')?.click();
+  await flushUntil(() => page.fetchUrls.length > 0 && clock.isHeld());
+  clock.freeze();
+  clock.holdAt(Number.POSITIVE_INFINITY);
+}
+
+async function assertNoResume(clock: FakeClock, session: Map<string, string>): Promise<void> {
+  const reloaded = installSubmitFixture({ clock, session, statusResponses: [approvedStatus] });
+  main();
+  await flushTurns(10);
+
+  assert.deepEqual(reloaded.fetchUrls, []);
+  assert.deepEqual(reloaded.navigations, []);
+}
+
 function installSubmitFixture(options: {
   blockedDomain?: string;
   error?: string;
@@ -1049,6 +1654,13 @@ function installSubmitFixture(options: {
   verifyResponse?: unknown;
   verifyResponses?: unknown[];
   localContentResponses?: unknown[];
+  clock?: FakeClock;
+  session?: Map<string, string>;
+  /** The last one repeats once the list is exhausted. */
+  statusResponses?: (() => Response)[];
+  verify?: () => Promise<unknown>;
+  /** The computer's policy version; `null` when it cannot be read. */
+  policyVersion?: () => string | null;
 }): {
   elements: Map<string, MockElement>;
   fetchBodies: unknown[];
@@ -1087,6 +1699,8 @@ function installSubmitFixture(options: {
   const statusPayloads = [...(options.statusPayloads ?? [])];
   const localContentResponses = [...(options.localContentResponses ?? [])];
   const verifyResponses = [...(options.verifyResponses ?? [])];
+  const statusResponses = [...(options.statusResponses ?? [])];
+  const session = options.session;
 
   Object.defineProperties(globalThis, {
     browser: {
@@ -1138,12 +1752,21 @@ function installSubmitFixture(options: {
                 context: { originalUrl },
               });
             }
+            if (action === 'getLocalPolicyVersion') {
+              const version = options.policyVersion ? options.policyVersion() : 'v1';
+              return Promise.resolve(
+                version === null ? { success: false } : { success: true, version }
+              );
+            }
             if (action === 'verifyDomains') {
+              if (options.verify) {
+                return options.verify();
+              }
               return Promise.resolve(
                 verifyResponses.shift() ??
                   options.verifyResponse ?? {
                     success: true,
-                    results: [{ domain: blockedDomain, inWhitelist: true }],
+                    results: [{ domain: blockedDomain, inWhitelist: true, embeddedOnly: false }],
                   }
               );
             }
@@ -1197,6 +1820,11 @@ function installSubmitFixture(options: {
           );
         }
         fetchUrls.push(url);
+        const statusResponse =
+          statusResponses.length > 1 ? statusResponses.shift() : statusResponses[0];
+        if (statusResponse) {
+          return Promise.resolve().then(statusResponse);
+        }
         const payload = statusPayloads.shift() ?? {
           success: true,
           status: 'approved',
@@ -1229,15 +1857,85 @@ function installSubmitFixture(options: {
           search: `?domain=${encodeURIComponent(blockedDomain)}&error=${encodeURIComponent(error)}`,
         },
         sessionStorage: {
-          getItem: () => null,
-          removeItem: () => undefined,
-          setItem: () => undefined,
+          getItem: (key: string): string | null => session?.get(key) ?? null,
+          removeItem: (key: string): void => {
+            session?.delete(key);
+          },
+          setItem: (key: string, value: string): void => {
+            session?.set(key, value);
+          },
         },
-        setTimeout: (listener: () => void): ReturnType<typeof setTimeout> =>
-          setTimeout(listener, 0),
+        setTimeout:
+          options.clock?.setTimeout ??
+          ((listener: () => void): ReturnType<typeof setTimeout> => setTimeout(listener, 0)),
       },
     },
   });
 
   return { elements, fetchBodies, fetchUrls, message, navigations, runtimeMessages };
 }
+
+/** Gives the page a back entry and records the use of `history.back()`. */
+function recordHistoryBack(): { count: number } {
+  const back = { count: 0 };
+  Object.assign((globalThis as unknown as { window: object }).window, {
+    history: {
+      length: 2,
+      back: (): void => {
+        back.count += 1;
+      },
+    },
+  });
+  return back;
+}
+
+void describe('blocked page destination after approval', () => {
+  afterEach(() => {
+    clearBlockedPageGlobals();
+  });
+
+  void test('opens the bare domain over http when no address was saved', async () => {
+    const { elements, navigations } = installSubmitFixture({ originalUrl: '' });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length > 0);
+
+    assert.deepEqual(navigations, ['http://blocked.example/']);
+  });
+
+  void test('goes back through history before the request is approved', async () => {
+    const clock = installFakeClock();
+    const { elements, fetchUrls, navigations } = installSubmitFixture({
+      clock,
+      statusResponses: [pendingStatus],
+    });
+    const back = recordHistoryBack();
+    clock.holdAt(clock.elapsed());
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => fetchUrls.length > 0 && clock.isHeld());
+    elements.get('go-back')?.click();
+
+    assert.equal(back.count, 1);
+    assert.deepEqual(navigations, []);
+    clock.freeze();
+    clock.holdAt(Number.POSITIVE_INFINITY);
+  });
+
+  void test('opens the approved address from go back while the site is opening', async () => {
+    const { elements, navigations } = installSubmitFixture({
+      originalUrl: 'http://blocked.example/',
+    });
+    const back = recordHistoryBack();
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length > 0);
+    elements.get('go-back')?.click();
+
+    assert.equal(back.count, 0);
+    assert.deepEqual(navigations, ['http://blocked.example/', 'http://blocked.example/']);
+  });
+});

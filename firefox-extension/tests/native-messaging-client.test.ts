@@ -1359,6 +1359,49 @@ await describe('native messaging client persistent transport', async () => {
     assert.equal(notReady.calls.length, 0);
   });
 
+  await test('reads the policy version over the port only, never through a one-shot host', async () => {
+    const answers: unknown[] = [
+      { success: true, version: 'v1' },
+      { success: false, error: 'policy-unavailable' },
+      { success: true, version: '' },
+    ];
+    const port = createFakeTransportStub({
+      callImpl: () => {
+        const answer = answers.shift();
+        return answer ? Promise.resolve(answer) : Promise.reject(new Error('port closed'));
+      },
+    });
+    const { browser, messages } = createRecordingBrowserStub(() => ({
+      success: true,
+      version: 'spawned',
+    }));
+    const client = createNativeMessagingClient({
+      browserApi: browser,
+      hostName: 'whitelist_native_host',
+      persistentTransport: port.transport,
+    });
+
+    assert.equal(await client.readPolicyVersionOverPort(), 'v1');
+    assert.equal(await client.readPolicyVersionOverPort(), null);
+    assert.equal(await client.readPolicyVersionOverPort(), null);
+    assert.equal(await client.readPolicyVersionOverPort(), null);
+    assert.deepEqual(
+      port.calls.map((call) => call.action),
+      Array.from({ length: 4 }, () => 'get-policy-version')
+    );
+    assert.equal(port.callOptions[0]?.timeoutMs, NATIVE_TRANSPORT_CHEAP_READ_TIMEOUT_MS);
+
+    const notReady = createFakeTransportStub({ ready: false });
+    const portless = createNativeMessagingClient({
+      browserApi: browser,
+      hostName: 'whitelist_native_host',
+      persistentTransport: notReady.transport,
+    });
+    assert.equal(await portless.readPolicyVersionOverPort(), null);
+    assert.equal(notReady.calls.length, 0);
+    assert.equal(messages.length, 0);
+  });
+
   await test('a second request for the same pending dependency resolves with the same ready state', async () => {
     const { transport } = createFakeTransportStub({
       callImpl: (message) => {

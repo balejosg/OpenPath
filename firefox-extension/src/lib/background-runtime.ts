@@ -31,6 +31,7 @@ import {
 } from './native-messaging-client.js';
 import { createRuntimeDependencyAutoReloadController } from './runtime-dependency-auto-reload.js';
 import { createNavigationState } from './navigation-state.js';
+import { createMainFrameHistory } from './main-frame-history.js';
 import { createEmbeddedOnlyNavigationGuard } from './embedded-only-navigation-guard.js';
 import { createCaptivePortalRecoveryController } from './captive-portal-recovery-controller.js';
 import {
@@ -237,9 +238,14 @@ export function createBackgroundRuntime(
         error: context.error,
         origin: context.origin,
       });
+      // A failed load leaves an error page behind the blocked screen: going back
+      // would only repeat it.
+      const replaceEntry =
+        context.replaceHistoryEntry === true ||
+        (await mainFrameHistory.settleFailedLoad(context.tabId, context.hostname));
       await browser.tabs.update(context.tabId, {
         url: redirectUrl,
-        ...(context.replaceHistoryEntry ? { loadReplace: true } : {}),
+        ...(replaceEntry ? { loadReplace: true } : {}),
       });
     } catch (error) {
       logger.error('[Monitor] No se pudo mostrar pantalla de bloqueo', {
@@ -281,6 +287,7 @@ export function createBackgroundRuntime(
   }
 
   const navigationState = createNavigationState();
+  const mainFrameHistory = createMainFrameHistory();
   const nativeTrustController = createNativeTrustController({
     browserApi: browser,
     extensionOrigin,
@@ -433,7 +440,10 @@ export function createBackgroundRuntime(
       return;
     }
 
-    const context = { domain: normalizedDomain, originalUrl: unwrapViewerUrl(originalUrl) };
+    const context = {
+      domain: normalizedDomain,
+      originalUrl: mainFrameHistory.requestedUrl(tabId, unwrapViewerUrl(originalUrl)),
+    };
     blockedPageContextByTabAndDomain.set(
       buildBlockedPageContextKey(tabId, normalizedDomain),
       context
@@ -742,6 +752,10 @@ export function createBackgroundRuntime(
       return response;
     },
     getNavigationPolicy,
+    getLocalPolicyVersion: () =>
+      nativeTrustController.getState() === 'tampered'
+        ? Promise.resolve(null)
+        : nativeMessagingClient.readPolicyVersionOverPort(),
     verifyDomains: checkDomainsWithNative,
     verifyLocalContentAccess: async () => {
       if (nativeTrustController.isManaged()) {
@@ -839,6 +853,7 @@ export function createBackgroundRuntime(
       recoverCaptivePortalNavigation,
       handleRuntimeMessage,
       navigationState,
+      mainFrameHistory,
       embeddedOnlyNavigationGuard,
       noteMainFrameNavigation: (context) => {
         runtimeDependencyAutoReload.noteNavigationStarted(context);

@@ -40,6 +40,7 @@ import {
 } from './background-loopback-policy.js';
 import type { OpenPathDependencyObservationEventInput } from './dependency-observation-diagnostics.js';
 import type { NavigationState } from './navigation-state.js';
+import type { MainFrameHistory } from './main-frame-history.js';
 import type { EmbeddedOnlyNavigationGuard } from './embedded-only-navigation-guard.js';
 
 const MAX_CAPTIVE_PORTAL_RECOVERY_HOSTS = 16;
@@ -102,6 +103,8 @@ interface BackgroundListenersOptions {
   handleRuntimeMessage: (message: unknown, sender: Runtime.MessageSender) => Promise<unknown>;
   localRuntimeDependencyTimeoutMs?: number;
   navigationState?: NavigationState;
+  /** Follows each tab's main-frame load: https upgrades and error pages. */
+  mainFrameHistory?: MainFrameHistory;
   /** Blocks top-level pages of hosts only learned as dependencies. */
   embeddedOnlyNavigationGuard?: EmbeddedOnlyNavigationGuard;
   noteMainFrameNavigation?: (context: MainFrameNavigationContext) => void;
@@ -632,6 +635,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       const dependencyHost = extractRequestHostname(details.url);
       const anchorHost = resolveAnchorHost(details, tabAnchorHosts);
       if (details.type === 'main_frame' && details.tabId >= 0) {
+        options.mainFrameHistory?.noteRequest(details);
         options.noteMainFrameRequest?.({
           tabId: details.tabId,
           url: details.url,
@@ -830,6 +834,23 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     );
   }
 
+  const webRequestOnBeforeRedirect = (
+    options.browser.webRequest as unknown as {
+      onBeforeRedirect?: {
+        addListener: (
+          listener: (details: WebRequest.OnBeforeRedirectDetailsType) => void,
+          filter: WebRequest.RequestFilter
+        ) => void;
+      };
+    }
+  ).onBeforeRedirect;
+  webRequestOnBeforeRedirect?.addListener(
+    (details: WebRequest.OnBeforeRedirectDetailsType) => {
+      options.mainFrameHistory?.noteRedirect(details);
+    },
+    { urls: ['<all_urls>'], types: ['main_frame'] }
+  );
+
   options.browser.webRequest.onErrorOccurred.addListener(
     (details: WebRequest.OnErrorOccurredDetailsType) => {
       if (details.type === 'main_frame') {
@@ -973,6 +994,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     if (details.frameId !== 0) {
       return;
     }
+    options.mainFrameHistory?.noteCommitted(details);
     // A webRequest redirect (e.g. to the blocked screen) reports its final
     // non-http(s) document only here, not through onBeforeNavigate.
     if (!extractRequestHostname(details.url)) {
@@ -1035,6 +1057,13 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
       if (typeof maybeError !== 'string' || maybeError.length === 0) {
         return;
       }
+      if (details.frameId === 0) {
+        options.mainFrameHistory?.noteError({
+          tabId: details.tabId,
+          url: details.url,
+          error: maybeError,
+        });
+      }
 
       void blockedScreenNavigation
         .handleBlockedScreenNavigationError(
@@ -1062,6 +1091,7 @@ export function registerBackgroundListeners(options: BackgroundListenersOptions)
     embeddedOnlyGuard?.disposeTab(tabId);
     tabAnchorHosts.delete(tabId);
     captivePortalRecoveryHostsByTab.delete(tabId);
+    options.mainFrameHistory?.disposeTab(tabId);
     options.disposeTab(tabId);
     logger.debug(`[Monitor] Tab ${tabId.toString()} cerrada, datos eliminados`);
   });

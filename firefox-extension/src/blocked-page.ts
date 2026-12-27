@@ -21,6 +21,7 @@ import { fetchWithFallback } from './lib/request-api.js';
 import { localizeDocument, t } from './lib/i18n.js';
 import { unwrapViewerUrl } from './lib/path-blocking.js';
 import { withTimeoutOrThrow } from './lib/async-timeout.js';
+import { REQUEST_STATUS_WAIT_LIMIT_MS, waitForRequestDecision } from './lib/request-status-wait.js';
 import { applyBranding, type BrandingStorage } from './lib/branding.js';
 import {
   isLocalContentBlockedError,
@@ -52,8 +53,6 @@ const RECENT_REQUEST_STATUS_TTL_MS = 120_000;
 const BACKGROUND_REQUEST_STATUS_RESTORE_WINDOW_MS = 30_000;
 const BACKGROUND_REQUEST_STATUS_RESTORE_INTERVAL_MS = 500;
 const SUBMIT_REQUEST_TIMEOUT_MS = 15_000;
-const REQUEST_STATUS_POLL_INTERVAL_MS = 1_000;
-const REQUEST_STATUS_POLL_TIMEOUT_MS = 30_000;
 const LOCAL_CONTENT_ACCESS_POLL_INTERVAL_MS = 2_000;
 const LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS = 60_000;
 const NATIVE_CONFIG_TIMEOUT_MS = 3_000;
@@ -65,6 +64,32 @@ interface RequestStatusResult {
   status?: 'pending' | 'approved' | 'rejected';
   domain?: string;
   error?: string;
+}
+
+/** A submitted request still waiting for its decision. */
+interface PendingRequest {
+  id: string;
+  submittedAt: number;
+  domain?: string;
+}
+
+interface StoredRequestStatus {
+  storedAt?: unknown;
+  text?: unknown;
+  type?: unknown;
+  request?: Partial<Record<keyof PendingRequest, unknown>>;
+}
+
+interface LocalAccessScope {
+  domains: string[];
+  /** The page to open. An allowed ancestor does not open it while it is embedded-only. */
+  destinationHost: string;
+}
+
+interface VerifyDomainsResponse {
+  success?: boolean;
+  results?: { domain?: string; inWhitelist?: boolean; embeddedOnly?: boolean }[];
+  error?: unknown;
 }
 
 function getElement(id: string): HTMLElement | null {
@@ -138,7 +163,39 @@ function clearRecentRequestStatus(domain: string): void {
   }
 }
 
-function saveRecentRequestStatus(domain: string, text: string, type: RequestStatusType): void {
+function readStoredRequestStatus(domain: string): StoredRequestStatus | null {
+  try {
+    const raw = getSessionStorage()?.getItem(buildRecentRequestStatusKey(domain));
+    return raw ? (JSON.parse(raw) as StoredRequestStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readPendingRequest(domain: string): PendingRequest | null {
+  const request = readStoredRequestStatus(domain)?.request;
+  if (
+    typeof request?.id !== 'string' ||
+    typeof request.submittedAt !== 'number' ||
+    Date.now() - request.submittedAt >= REQUEST_STATUS_WAIT_LIMIT_MS
+  ) {
+    return null;
+  }
+
+  return {
+    id: request.id,
+    submittedAt: request.submittedAt,
+    ...(typeof request.domain === 'string' ? { domain: request.domain } : {}),
+  };
+}
+
+/** A pending request outlives the status texts saved after it. */
+function saveRecentRequestStatus(
+  domain: string,
+  text: string,
+  type: RequestStatusType,
+  request: PendingRequest | null = readPendingRequest(domain)
+): void {
   try {
     getSessionStorage()?.setItem(
       buildRecentRequestStatusKey(domain),
@@ -146,6 +203,7 @@ function saveRecentRequestStatus(domain: string, text: string, type: RequestStat
         storedAt: Date.now(),
         text,
         type,
+        ...(request ? { request } : {}),
       })
     );
   } catch {
@@ -160,33 +218,20 @@ function showSubmittedRequestStatus(domain: string): void {
 }
 
 function restoreRecentRequestStatus(domain: string): void {
-  const storage = getSessionStorage();
-  if (!storage) return;
-
-  const key = buildRecentRequestStatusKey(domain);
-  try {
-    const rawStatus = storage.getItem(key);
-    if (!rawStatus) return;
-
-    const status = JSON.parse(rawStatus) as {
-      storedAt?: unknown;
-      text?: unknown;
-      type?: unknown;
-    };
-    if (
-      typeof status.storedAt !== 'number' ||
-      Date.now() - status.storedAt > RECENT_REQUEST_STATUS_TTL_MS ||
-      typeof status.text !== 'string' ||
-      !['success', 'error', 'pending'].includes(String(status.type))
-    ) {
-      storage.removeItem(key);
-      return;
+  const status = readStoredRequestStatus(domain);
+  if (
+    typeof status?.storedAt !== 'number' ||
+    Date.now() - status.storedAt > RECENT_REQUEST_STATUS_TTL_MS ||
+    typeof status.text !== 'string' ||
+    !['success', 'error', 'pending'].includes(String(status.type))
+  ) {
+    if (!readPendingRequest(domain)) {
+      clearRecentRequestStatus(domain);
     }
-
-    setRequestStatus(status.text, status.type as RequestStatusType);
-  } catch {
-    storage.removeItem(key);
+    return;
   }
+
+  setRequestStatus(status.text, status.type as RequestStatusType);
 }
 
 function delay(ms: number): Promise<void> {
@@ -362,7 +407,86 @@ function buildAncestorHosts(host: string): string[] {
   return hosts;
 }
 
-async function pollRequestStatus(requestId: string): Promise<RequestStatusResult> {
+function normalizeHostKey(host: string): string {
+  return host.trim().toLowerCase().replace(/\.+$/, '');
+}
+
+function buildLocalAccessScope(
+  originalUrl: string | null,
+  approvedDomain: string
+): LocalAccessScope {
+  const rawOriginalHost = getHostnameFromUrl(originalUrl);
+  const originalHost = rawOriginalHost ? normalizeHostKey(rawOriginalHost) : null;
+  const approved = normalizeHostKey(approvedDomain);
+
+  return {
+    domains: Array.from(
+      new Set([
+        ...buildAncestorHosts(approved),
+        ...(originalHost ? buildAncestorHosts(originalHost) : []),
+      ])
+    ),
+    destinationHost: normalizeHostKey(originalHost ?? approved),
+  };
+}
+
+function isAllowedByLocalPolicy(
+  results: NonNullable<VerifyDomainsResponse['results']>,
+  scope: LocalAccessScope
+): boolean {
+  const destinationEmbeddedOnly = results.some(
+    (result) =>
+      typeof result.domain === 'string' &&
+      normalizeHostKey(result.domain) === scope.destinationHost &&
+      result.embeddedOnly === true
+  );
+  const verified = scope.domains.some((domain) =>
+    results.some(
+      (result) =>
+        typeof result.domain === 'string' &&
+        normalizeHostKey(result.domain) === domain &&
+        result.inWhitelist === true &&
+        result.embeddedOnly !== true
+    )
+  );
+  return verified && !destinationEmbeddedOnly;
+}
+
+async function readLocalPolicyVersion(runtime: BlockedPageRuntime): Promise<string | null> {
+  const response = (await runtime.sendMessage({ action: 'getLocalPolicyVersion' })) as {
+    success?: boolean;
+    version?: unknown;
+  } | null;
+  return response?.success === true && typeof response.version === 'string' && response.version
+    ? response.version
+    : null;
+}
+
+async function checkLocalAccess(
+  runtime: BlockedPageRuntime,
+  scope: LocalAccessScope
+): Promise<boolean | null> {
+  const verify = (await runtime.sendMessage({
+    action: 'verifyDomains',
+    domains: scope.domains,
+  })) as VerifyDomainsResponse | null;
+  const results = verify?.success === true ? (verify.results ?? []) : [];
+  // Without the destination's `embeddedOnly` verdict, "whitelisted" may not open the page.
+  const judged = results.some(
+    (result) =>
+      typeof result.domain === 'string' &&
+      normalizeHostKey(result.domain) === scope.destinationHost &&
+      typeof result.embeddedOnly === 'boolean'
+  );
+  return judged ? isAllowedByLocalPolicy(results, scope) : null;
+}
+
+async function waitForApproval(input: {
+  request: PendingRequest;
+  blockedDomain: string;
+  originalUrl: string | null;
+  isLocalContent: boolean;
+}): Promise<RequestStatusResult> {
   const nativeRuntime = getNativeRuntime();
   const sendNativeMessage = (message: unknown): Promise<unknown> =>
     nativeRuntime?.sendNativeMessage?.(NATIVE_HOST_NAME, message) ??
@@ -380,41 +504,48 @@ async function pollRequestStatus(requestId: string): Promise<RequestStatusResult
     return { success: false, error: t('blockedRequestStatusConfigIncomplete') };
   }
 
-  const expiresAt = Date.now() + REQUEST_STATUS_POLL_TIMEOUT_MS;
-  do {
-    const response = await fetchWithFallback(
-      endpoints,
-      `/api/requests/status/${encodeURIComponent(requestId)}`,
-      { method: 'GET' },
-      config.requestTimeout
-    );
-    const payload = (await response.json().catch(() => ({}))) as RequestStatusResult;
-    if (!response.ok || payload.success === false) {
-      return {
-        success: false,
-        error: payload.error ?? t('blockedRequestStatusFailed', response.status.toString()),
-      };
-    }
+  // The computer cannot check `file://`, so local content only asks the server.
+  const runtime = input.isLocalContent ? null : getBrowserRuntime();
+  const scope = buildLocalAccessScope(input.originalUrl, input.blockedDomain);
+  const decision = await waitForRequestDecision({
+    submittedAt: input.request.submittedAt,
+    checkServer: (): Promise<Response> =>
+      fetchWithFallback(
+        endpoints,
+        `/api/requests/status/${encodeURIComponent(input.request.id)}`,
+        { method: 'GET' },
+        config.requestTimeout
+      ),
+    ...(runtime
+      ? {
+          localPolicy: {
+            readVersion: (): Promise<string | null> => readLocalPolicyVersion(runtime),
+            isAllowed: (): Promise<boolean | null> => checkLocalAccess(runtime, scope),
+          },
+        }
+      : {}),
+    delay,
+  });
 
-    if (payload.status === 'approved' || payload.status === 'rejected') {
+  switch (decision.kind) {
+    case 'allowed-locally':
+      return { success: true, status: 'approved', domain: input.blockedDomain };
+    case 'approved':
       return {
         success: true,
-        status: payload.status,
-        ...(payload.domain ? { domain: payload.domain } : {}),
+        status: 'approved',
+        ...(decision.domain ? { domain: decision.domain } : {}),
       };
-    }
-
-    if (Date.now() >= expiresAt) {
-      break;
-    }
-
-    await delay(REQUEST_STATUS_POLL_INTERVAL_MS);
-  } while (Date.now() < expiresAt);
-
-  return {
-    success: false,
-    error: t('blockedRequestStillPendingRetry'),
-  };
+    case 'rejected':
+      return { success: true, status: 'rejected' };
+    case 'failed':
+      return {
+        success: false,
+        error: decision.error ?? t('blockedRequestStatusFailed', decision.httpStatus.toString()),
+      };
+    case 'timeout':
+      return { success: false, error: t('blockedRequestStillPendingRetry') };
+  }
 }
 
 async function refreshAndVerifyLocalAccess(input: {
@@ -426,17 +557,9 @@ async function refreshAndVerifyLocalAccess(input: {
     return { success: false, error: t('blockedPermissionsExtensionUnavailable') };
   }
 
-  const normalizeHostKey = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '');
-  const rawOriginalHost = getHostnameFromUrl(input.originalUrl);
-  const originalHost = rawOriginalHost ? normalizeHostKey(rawOriginalHost) : null;
   const approvedDomain = normalizeHostKey(input.approvedDomain);
-  const domains = Array.from(
-    new Set([
-      ...buildAncestorHosts(approvedDomain),
-      ...(originalHost ? buildAncestorHosts(originalHost) : []),
-    ])
-  );
-  const updateDomains = approvedDomain ? [approvedDomain] : domains;
+  const scope = buildLocalAccessScope(input.originalUrl, approvedDomain);
+  const updateDomains = approvedDomain ? [approvedDomain] : scope.domains;
 
   const update = (await runtime.sendMessage({
     action: 'triggerWhitelistUpdate',
@@ -452,15 +575,12 @@ async function refreshAndVerifyLocalAccess(input: {
     };
   }
 
-  // The page to open. An allowed ancestor does not open it while it is embedded-only.
-  const destinationHost = normalizeHostKey(originalHost ?? approvedDomain);
   const expiresAt = Date.now() + LOCAL_CONTENT_ACCESS_POLL_TIMEOUT_MS;
   do {
-    const verify = (await runtime.sendMessage({ action: 'verifyDomains', domains })) as {
-      success?: boolean;
-      results?: { domain?: string; inWhitelist?: boolean; embeddedOnly?: boolean }[];
-      error?: unknown;
-    } | null;
+    const verify = (await runtime.sendMessage({
+      action: 'verifyDomains',
+      domains: scope.domains,
+    })) as VerifyDomainsResponse | null;
     if (verify?.success !== true) {
       return {
         success: false,
@@ -469,22 +589,7 @@ async function refreshAndVerifyLocalAccess(input: {
     }
 
     const results = verify.results ?? [];
-    const destinationEmbeddedOnly = results.some(
-      (result) =>
-        typeof result.domain === 'string' &&
-        normalizeHostKey(result.domain) === destinationHost &&
-        result.embeddedOnly === true
-    );
-    const verified = domains.some((domain) =>
-      results.some(
-        (result) =>
-          typeof result.domain === 'string' &&
-          normalizeHostKey(result.domain) === domain &&
-          result.inWhitelist === true &&
-          result.embeddedOnly !== true
-      )
-    );
-    if (verified && !destinationEmbeddedOnly) {
+    if (isAllowedByLocalPolicy(results, scope)) {
       return { success: true };
     }
     // Only a learned entry that the update has not replaced yet is worth waiting for.
@@ -586,6 +691,69 @@ async function restoreRecentRequestStatusFromBackground(domain: string): Promise
   } while (Date.now() < expiresAt);
 }
 
+/** Returns the address it opens. */
+function openApprovedDestination(originalUrl: string | null, approvedDomain: string): string {
+  // Firefox refuses to send an extension page to `view-source:`. Without a saved
+  // address, open the bare domain as typing it would: Firefox upgrades to https
+  // by itself and still falls back to http.
+  const destination = originalUrl ? unwrapViewerUrl(originalUrl) : `http://${approvedDomain}/`;
+  window.location.replace(destination);
+  return destination;
+}
+
+/** Everything after the request id is known, for a new or a resumed request. */
+async function followPendingRequest(input: {
+  request: PendingRequest;
+  blockedDomain: string;
+  isLocalContent: boolean;
+  reasonInput: HTMLInputElement;
+  onOpening: (destination: string) => void;
+}): Promise<void> {
+  const { request, blockedDomain, isLocalContent, reasonInput } = input;
+  setRequestStatus(t('blockedWaitingApproval'), 'pending');
+  saveRecentRequestStatus(blockedDomain, t('blockedWaitingApproval'), 'pending', request);
+  const originalUrl = isLocalContent ? null : await getBlockedPageOriginalUrl(blockedDomain);
+
+  const status = await waitForApproval({ request, blockedDomain, originalUrl, isLocalContent });
+  if (status.status === 'rejected') {
+    clearRecentRequestStatus(blockedDomain);
+    setRequestStatus(t('blockedRequestRejected'), 'error');
+    return;
+  }
+  if (status.status !== 'approved') {
+    clearRecentRequestStatus(blockedDomain);
+    setRequestStatus(status.error ?? t('blockedRequestStillPending'), 'pending');
+    return;
+  }
+
+  clearRecentRequestStatus(blockedDomain);
+  setRequestStatus(t('blockedRequestApprovedUpdating'), 'pending');
+  if (isLocalContent) {
+    // An extension page cannot navigate to a file: URL, so the student reopens it.
+    const allowed = await waitForLocalContentAccess();
+    const message = t(
+      allowed ? 'blockedLocalContentApproved' : 'blockedLocalContentApprovedWaiting'
+    );
+    const type = allowed ? 'success' : 'pending';
+    setRequestStatus(message, type);
+    saveRecentRequestStatus(blockedDomain, message, type);
+    reasonInput.value = '';
+    return;
+  }
+
+  const approvedDomain = status.domain ?? request.domain ?? blockedDomain;
+  const localAccess = await refreshAndVerifyLocalAccess({ originalUrl, approvedDomain });
+  if (!localAccess.success) {
+    clearRecentRequestStatus(blockedDomain);
+    setRequestStatus(localAccess.error ?? t('blockedLocalPermissionVerifyFailed'), 'error');
+    return;
+  }
+
+  showSubmittedRequestStatus(blockedDomain);
+  reasonInput.value = '';
+  input.onOpening(openApprovedDestination(originalUrl, approvedDomain));
+}
+
 function getLocalStorageArea(): BrandingStorage | null {
   const globalWithStorage = globalThis as {
     browser?: { storage?: { local?: BrandingStorage } };
@@ -631,7 +799,14 @@ export function main(): void {
   setText('blocked-origin', context.displayOrigin);
   applyBlockedReasonMessage(context.error);
 
+  // Set once the approved site is loading; this page stays on screen until it answers.
+  let openingDestination: string | null = null;
   getElement('go-back')?.addEventListener('click', () => {
+    if (openingDestination !== null) {
+      window.location.replace(openingDestination);
+      return;
+    }
+
     if (window.history.length > 1) {
       window.history.back();
       return;
@@ -667,121 +842,102 @@ export function main(): void {
     return;
   }
 
+  // One submission or wait at a time, with the button disabled meanwhile.
+  let busy = false;
+  const runExclusively = async (task: () => Promise<void>): Promise<void> => {
+    busy = true;
+    submitBtn.disabled = true;
+    try {
+      await task();
+    } catch (requestError) {
+      clearRecentRequestStatus(context.blockedDomain);
+      setRequestStatus(buildFallbackMessage(requestError), 'error');
+    } finally {
+      busy = false;
+      submitBtn.disabled = false;
+    }
+  };
+  const follow = (request: PendingRequest): Promise<void> =>
+    followPendingRequest({
+      request,
+      blockedDomain: context.blockedDomain,
+      isLocalContent,
+      reasonInput,
+      onOpening: (destination) => {
+        openingDestination = destination;
+      },
+    });
+
   restoreRecentRequestStatus(context.blockedDomain);
-  if (context.error === NATIVE_POLICY_BLOCKED_ERROR) {
+  const pendingRequest = readPendingRequest(context.blockedDomain);
+  if (context.error === NATIVE_POLICY_BLOCKED_ERROR && !pendingRequest) {
     void restoreRecentRequestStatusFromBackground(context.blockedDomain);
   }
 
   submitBtn.addEventListener('click', () => {
-    void (async (): Promise<void> => {
-      const reason = reasonInput.value.trim();
-      if (reason.length < 3) {
-        setRequestStatus(t('blockedBriefReasonRequired'), 'error');
+    if (busy) {
+      return;
+    }
+    const reason = reasonInput.value.trim();
+    if (reason.length < 3) {
+      setRequestStatus(t('blockedBriefReasonRequired'), 'error');
+      return;
+    }
+
+    const consentPromise = startBrowsingActivityConsentRequest(getDataCollectionPermissionsApi());
+    clearRecentRequestStatus(context.blockedDomain);
+    setRequestStatus(t('blockedCheckingFirefoxPermission'), 'pending');
+
+    void runExclusively(async () => {
+      const consent = await consentPromise;
+      if (!consent.granted) {
+        clearRecentRequestStatus(context.blockedDomain);
+        setRequestStatus(consent.error, 'error');
         return;
       }
 
-      const consentPromise = startBrowsingActivityConsentRequest(getDataCollectionPermissionsApi());
-
-      submitBtn.disabled = true;
-      clearRecentRequestStatus(context.blockedDomain);
-      setRequestStatus(t('blockedCheckingFirefoxPermission'), 'pending');
-
-      try {
-        const consent = await consentPromise;
-        if (!consent.granted) {
-          clearRecentRequestStatus(context.blockedDomain);
-          setRequestStatus(consent.error, 'error');
-          return;
-        }
-
-        setRequestStatus(t('blockedSendingRequest'), 'pending');
-        const response = (await submitUnblockRequest({
-          domain: resolveUnblockRequestDomain(context.blockedDomain, [context.error]),
-          reason,
-          origin: context.origin,
-          error: context.error,
-        })) as {
-          success?: boolean;
-          id?: unknown;
-          status?: string;
-          domain?: string;
-          error?: unknown;
-        } | null;
-        if (response?.success === true) {
-          if (typeof response.id !== 'string' || response.id.length === 0) {
-            if (response.status === 'pending') {
-              showSubmittedRequestStatus(context.blockedDomain);
-              reasonInput.value = '';
-              return;
-            }
-
-            clearRecentRequestStatus(context.blockedDomain);
-            setRequestStatus(t('blockedRequestSentWithoutId'), 'error');
-            return;
-          }
-
-          const originalUrl = isLocalContent
-            ? null
-            : await getBlockedPageOriginalUrl(context.blockedDomain);
-          setRequestStatus(t('blockedWaitingApproval'), 'pending');
-          saveRecentRequestStatus(context.blockedDomain, t('blockedWaitingApproval'), 'pending');
-          const status = await pollRequestStatus(response.id);
-          if (status.status === 'rejected') {
-            clearRecentRequestStatus(context.blockedDomain);
-            setRequestStatus(t('blockedRequestRejected'), 'error');
-            return;
-          }
-          if (status.status !== 'approved') {
-            clearRecentRequestStatus(context.blockedDomain);
-            setRequestStatus(status.error ?? t('blockedRequestStillPending'), 'pending');
-            return;
-          }
-
-          setRequestStatus(t('blockedRequestApprovedUpdating'), 'pending');
-          if (isLocalContent) {
-            // An extension page cannot navigate to a file: URL, so the student reopens it.
-            const allowed = await waitForLocalContentAccess();
-            const message = t(
-              allowed ? 'blockedLocalContentApproved' : 'blockedLocalContentApprovedWaiting'
-            );
-            const type = allowed ? 'success' : 'pending';
-            setRequestStatus(message, type);
-            saveRecentRequestStatus(context.blockedDomain, message, type);
-            reasonInput.value = '';
-            return;
-          }
-
-          const approvedDomain = status.domain ?? response.domain ?? context.blockedDomain;
-          const localAccess = await refreshAndVerifyLocalAccess({
-            originalUrl,
-            approvedDomain,
-          });
-          if (!localAccess.success) {
-            clearRecentRequestStatus(context.blockedDomain);
-            setRequestStatus(localAccess.error ?? t('blockedLocalPermissionVerifyFailed'), 'error');
-            return;
-          }
-
-          // Firefox refuses to send an extension page to `view-source:`.
-          const destination = originalUrl
-            ? unwrapViewerUrl(originalUrl)
-            : `https://${approvedDomain}/`;
-          showSubmittedRequestStatus(context.blockedDomain);
-          reasonInput.value = '';
-          window.location.replace(destination);
-          return;
-        }
-
+      setRequestStatus(t('blockedSendingRequest'), 'pending');
+      const response = (await submitUnblockRequest({
+        domain: resolveUnblockRequestDomain(context.blockedDomain, [context.error]),
+        reason,
+        origin: context.origin,
+        error: context.error,
+      })) as {
+        success?: boolean;
+        id?: unknown;
+        status?: string;
+        domain?: string;
+        error?: unknown;
+      } | null;
+      if (response?.success !== true) {
         clearRecentRequestStatus(context.blockedDomain);
         setRequestStatus(buildFallbackMessage(response?.error), 'error');
-      } catch (requestError) {
-        clearRecentRequestStatus(context.blockedDomain);
-        setRequestStatus(buildFallbackMessage(requestError), 'error');
-      } finally {
-        submitBtn.disabled = false;
+        return;
       }
-    })();
+
+      if (typeof response.id !== 'string' || response.id.length === 0) {
+        if (response.status === 'pending') {
+          showSubmittedRequestStatus(context.blockedDomain);
+          reasonInput.value = '';
+          return;
+        }
+
+        clearRecentRequestStatus(context.blockedDomain);
+        setRequestStatus(t('blockedRequestSentWithoutId'), 'error');
+        return;
+      }
+
+      await follow({
+        id: response.id,
+        submittedAt: Date.now(),
+        ...(response.domain !== undefined ? { domain: response.domain } : {}),
+      });
+    });
   });
+
+  if (pendingRequest) {
+    void runExclusively(() => follow(pendingRequest));
+  }
 
   setText('blocked-domain', context.blockedDomain);
 }

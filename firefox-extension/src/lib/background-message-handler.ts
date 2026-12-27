@@ -116,6 +116,8 @@ export interface BackgroundMessageHandlerDeps {
     input: SubmitBlockedDomainInput
   ) => Promise<SubmitBlockedDomainResult>;
   triggerWhitelistUpdate: (domains?: string[]) => Promise<NativeResponse>;
+  /** Cheap to ask often; `null` when the version cannot be read. */
+  getLocalPolicyVersion: () => Promise<string | null>;
   verifyDomains: (domains: string[]) => Promise<VerifyResponse>;
   verifyLocalContentAccess: () => Promise<{ success: boolean; allowed: boolean; error?: string }>;
 }
@@ -401,6 +403,11 @@ export function createBackgroundMessageHandler(
         } catch (error) {
           return { success: false, error: deps.getErrorMessage(error) };
         }
+
+      case 'getLocalPolicyVersion': {
+        const version = await deps.getLocalPolicyVersion().catch(() => null);
+        return version === null ? { success: false } : { success: true, version };
+      }
 
       case 'verifyLocalContentAccess':
         try {

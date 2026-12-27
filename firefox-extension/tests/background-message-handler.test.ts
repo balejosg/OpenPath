@@ -97,6 +97,7 @@ function createHandlerFixture(
     recordOpenPathDependencyObservationEvent: () => undefined,
     getSystemHostname: () => Promise.resolve({ success: true, hostname: 'lab-pc-01' }),
     isNativeHostAvailable: () => Promise.resolve(true),
+    getLocalPolicyVersion: () => Promise.resolve('v1'),
     getNavigationPolicy: () => Promise.resolve(null),
     retryLocalUpdate: () => Promise.resolve({ success: true }),
     submitBlockedDomainRequest: (input) =>
@@ -117,6 +118,20 @@ function createHandlerFixture(
 }
 
 await describe('background message handler', async () => {
+  await test('answers the local policy version, or that it cannot be read', async () => {
+    assert.deepEqual(await createHandlerFixture()({ action: 'getLocalPolicyVersion' }, {}), {
+      success: true,
+      version: 'v1',
+    });
+
+    const unavailable = createHandlerFixture({
+      getLocalPolicyVersion: () => Promise.resolve(null),
+    });
+    assert.deepEqual(await unavailable({ action: 'getLocalPolicyVersion' }, {}), {
+      success: false,
+    });
+  });
+
   await test('builds submit payload without display-only fields', () => {
     assert.deepEqual(
       buildSubmitBlockedDomainInput({

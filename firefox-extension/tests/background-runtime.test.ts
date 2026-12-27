@@ -74,11 +74,15 @@ function createRuntimeHarnessWithOptions(options: {
   webRequestHeadersListener: ((details: unknown) => unknown) | null;
   webNavigationBeforeListener: ((details: unknown) => unknown) | null;
   webNavigationCommittedListener: ((details: unknown) => unknown) | null;
+  webRequestFailureListener: ((details: unknown) => unknown) | null;
+  webRequestRedirectListener: ((details: unknown) => unknown) | null;
   tabUrls: Map<number, string>;
 } {
   let webNavigationCommittedListener: ((details: unknown) => unknown) | null = null;
   let webRequestHeadersListener: ((details: unknown) => unknown) | null = null;
   let webNavigationBeforeListener: ((details: unknown) => unknown) | null = null;
+  let webRequestFailureListener: ((details: unknown) => unknown) | null = null;
+  let webRequestRedirectListener: ((details: unknown) => unknown) | null = null;
   const nativeMessages: unknown[] = [];
   const fetchBodies: unknown[] = [];
   const responses: unknown[] = [];
@@ -283,8 +287,15 @@ function createRuntimeHarnessWithOptions(options: {
           webRequestBeforeRequestListener = listener;
         },
       },
+      onBeforeRedirect: {
+        addListener: (listener: (details: unknown) => unknown) => {
+          webRequestRedirectListener = listener;
+        },
+      },
       onErrorOccurred: {
-        addListener: () => undefined,
+        addListener: (listener: (details: unknown) => unknown) => {
+          webRequestFailureListener = listener;
+        },
       },
       onHeadersReceived: {
         addListener: (listener: (details: unknown) => unknown) => {
@@ -349,6 +360,12 @@ function createRuntimeHarnessWithOptions(options: {
     },
     get webNavigationCommittedListener(): ((details: unknown) => unknown) | null {
       return webNavigationCommittedListener;
+    },
+    get webRequestFailureListener(): ((details: unknown) => unknown) | null {
+      return webRequestFailureListener;
+    },
+    get webRequestRedirectListener(): ((details: unknown) => unknown) | null {
+      return webRequestRedirectListener;
     },
     tabUrls,
     get webNavigationBeforeListener(): ((details: unknown) => unknown) | null {
@@ -2004,6 +2021,14 @@ void test('background runtime suppresses navigation policy when native host is t
       responseHeaders: [{ name: 'content-type', value: 'text/html' }],
     });
     assert.equal(navPolicyCalls, 0);
+
+    let versionAnswer: unknown;
+    assert.ok(harness.runtimeMessage);
+    harness.runtimeMessage({ action: 'getLocalPolicyVersion' }, { tab: { id: 9 } }, (response) => {
+      versionAnswer = response;
+    });
+    await waitForAsyncRuntime();
+    assert.deepEqual(versionAnswer, { success: false });
   } finally {
     harness.restoreGlobals();
   }
@@ -2680,5 +2705,262 @@ void test('background runtime reconciles already-open tab when selfHostsControll
   } finally {
     globalThis.addEventListener = origAddEventListener;
     harness.restoreGlobals();
+  }
+});
+
+/** Plays the listener events Firefox emits for main-frame navigations of one runtime. */
+async function createNavigationDriver(): Promise<{
+  harness: ReturnType<typeof createRuntimeHarnessWithOptions>;
+  request: (tabId: number, requestId: string, url: string) => void;
+  upgrade: (tabId: number, requestId: string, url: string, statusCode?: number) => void;
+  /** The load fails: webNavigation reports it before the error page is committed. */
+  fail: (tabId: number, url: string) => void;
+  /** webRequest reports the same failure, at times only after that commit. */
+  lateNetworkError: (tabId: number, requestId: string, url: string) => void;
+  commit: (tabId: number, url: string) => void;
+  preflight: (tabId: number, url: string) => Promise<void>;
+  savedUrl: (tabId: number, domain: string) => Promise<string | null>;
+  blockedScreenReplaces: () => boolean[];
+}> {
+  const harness = createRuntimeHarnessWithOptions({
+    nativeMessageResponder: (message) => {
+      const { action, domains } = message as { action?: string; domains?: string[] };
+      return action === 'check'
+        ? {
+            success: true,
+            results: domains?.map((domain) => ({
+              domain,
+              in_whitelist: false,
+              policy_active: true,
+              policy_decision: 'blocked',
+              policy_reason: 'not-in-allowlist',
+              policy_version: 'policy-v1',
+            })),
+          }
+        : undefined;
+    },
+  });
+  const runtime = createBackgroundRuntime(harness.browser);
+  await runtime.init();
+  await waitForAsyncRuntime();
+  const request = (tabId: number, requestId: string, url: string): void => {
+    harness.tabUrls.set(tabId, 'about:blank');
+    harness.webRequestBeforeRequestListener?.({
+      frameId: 0,
+      method: 'GET',
+      requestId,
+      tabId,
+      type: 'main_frame',
+      url,
+    });
+  };
+  return {
+    harness,
+    request,
+    upgrade: (tabId, requestId, url, statusCode = 0): void => {
+      const redirectUrl = url.replace(/^http:/, 'https:');
+      harness.webRequestRedirectListener?.({
+        frameId: 0,
+        redirectUrl,
+        requestId,
+        statusCode,
+        tabId,
+        type: 'main_frame',
+        url,
+      });
+      request(tabId, requestId, redirectUrl);
+    },
+    fail: (tabId, url): void => {
+      // Firefox words these as codes; this one is NS_ERROR_UNKNOWN_HOST.
+      // The harness keeps this webNavigation listener under its older name.
+      harness.webRequestErrorListener?.({
+        error: 'Error code 2152398878',
+        frameId: 0,
+        tabId,
+        url,
+      });
+    },
+    lateNetworkError: (tabId, requestId, url): void => {
+      harness.webRequestFailureListener?.({
+        error: 'NS_ERROR_UNKNOWN_HOST',
+        frameId: 0,
+        requestId,
+        tabId,
+        type: 'main_frame',
+        url,
+      });
+    },
+    commit: (tabId, url): void => {
+      harness.tabUrls.set(tabId, url);
+      harness.webNavigationCommittedListener?.({ frameId: 0, tabId, url });
+    },
+    preflight: async (tabId, url): Promise<void> => {
+      harness.webNavigationBeforeListener?.({ frameId: 0, tabId, url });
+      await waitForAsyncRuntime();
+      await waitForAsyncRuntime();
+    },
+    savedUrl: async (tabId, domain): Promise<string | null> => {
+      let response: unknown;
+      harness.runtimeMessage?.(
+        { action: 'getBlockedPageContext', domain },
+        { tab: { id: tabId } },
+        (value) => {
+          response = value;
+        }
+      );
+      await waitForAsyncRuntime();
+      return (
+        (response as { context?: { originalUrl?: string } | null }).context?.originalUrl ?? null
+      );
+    },
+    blockedScreenReplaces: (): boolean[] =>
+      harness.tabUpdates
+        .filter(({ update }) => update.url?.includes('blocked/blocked.html'))
+        .map(({ update }) => (update as { loadReplace?: boolean }).loadReplace === true),
+  };
+}
+
+void test('background runtime saves the http address the browser upgraded to https', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'http://blocked.example/page?q=1');
+    nav.upgrade(5, '1', 'http://blocked.example/page?q=1');
+    await nav.preflight(5, 'https://blocked.example/page?q=1');
+
+    assert.equal(await nav.savedUrl(5, 'blocked.example'), 'http://blocked.example/page?q=1');
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime never downgrades an address that was https from the start', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'https://blocked.example/page');
+    await nav.preflight(5, 'https://blocked.example/page');
+
+    assert.equal(await nav.savedUrl(5, 'blocked.example'), 'https://blocked.example/page');
+
+    // The same tab asked for http before; a later https navigation is its own request.
+    nav.request(5, '2', 'http://blocked.example/page');
+    nav.upgrade(5, '2', 'http://blocked.example/page');
+    nav.request(5, '3', 'https://blocked.example/page');
+    await nav.preflight(5, 'https://blocked.example/page');
+
+    assert.equal(await nav.savedUrl(5, 'blocked.example'), 'https://blocked.example/page');
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime keeps https after a server redirect or for another address', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'http://blocked.example/');
+    nav.upgrade(5, '1', 'http://blocked.example/', 301);
+    await nav.preflight(5, 'https://blocked.example/');
+    assert.equal(await nav.savedUrl(5, 'blocked.example'), 'https://blocked.example/');
+
+    nav.request(6, '2', 'http://blocked.example/');
+    nav.upgrade(6, '2', 'http://blocked.example/');
+    await nav.preflight(6, 'https://blocked.example/other');
+    assert.equal(await nav.savedUrl(6, 'blocked.example'), 'https://blocked.example/other');
+
+    nav.request(7, '3', 'http://blocked.example/');
+    nav.upgrade(7, '3', 'http://blocked.example/');
+    await nav.preflight(7, 'https://other.example/');
+    assert.equal(await nav.savedUrl(7, 'other.example'), 'https://other.example/');
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime forgets an upgrade with its tab and never shares it', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'http://blocked.example/');
+    nav.upgrade(5, '1', 'http://blocked.example/');
+
+    await nav.preflight(6, 'https://blocked.example/');
+    assert.equal(await nav.savedUrl(6, 'blocked.example'), 'https://blocked.example/');
+
+    nav.harness.tabRemovedListener?.(5);
+    await nav.preflight(5, 'https://blocked.example/');
+    assert.equal(await nav.savedUrl(5, 'blocked.example'), 'https://blocked.example/');
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime replaces the failed attempt with the blocked screen', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'http://blocked.example/');
+    nav.upgrade(5, '1', 'http://blocked.example/');
+    nav.fail(5, 'https://blocked.example/');
+    nav.commit(5, 'https://blocked.example/');
+    nav.lateNetworkError(5, '1', 'https://blocked.example/');
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+
+    assert.deepEqual(nav.blockedScreenReplaces(), [true]);
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime keeps the open page while the blocked load has no error page', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    // Still loading: the history entry on screen is the page the student had open.
+    nav.request(5, '1', 'http://blocked.example/');
+    await nav.preflight(5, 'http://blocked.example/');
+
+    assert.deepEqual(nav.blockedScreenReplaces(), [false]);
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime covers a failed load once its error page is committed', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(6, '2', 'https://blocked.example/');
+    nav.fail(6, 'https://blocked.example/');
+    await nav.preflight(6, 'https://blocked.example/');
+    // Covering it now would race the error page, which would stay in the history.
+    assert.deepEqual(nav.blockedScreenReplaces(), []);
+
+    nav.commit(6, 'https://blocked.example/');
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+
+    assert.deepEqual(nav.blockedScreenReplaces(), [true]);
+  } finally {
+    nav.harness.restoreGlobals();
+  }
+});
+
+void test('background runtime does not replace a page loaded after a failed attempt', async () => {
+  const nav = await createNavigationDriver();
+  try {
+    nav.request(5, '1', 'https://allowed.example/');
+    nav.commit(5, 'https://allowed.example/');
+    await nav.preflight(5, 'https://blocked.example/');
+
+    // An error page that the student already left must not count either.
+    nav.request(6, '2', 'https://offline.example/');
+    nav.fail(6, 'https://offline.example/');
+    nav.commit(6, 'https://offline.example/');
+    await waitForAsyncRuntime();
+    await waitForAsyncRuntime();
+    nav.harness.tabUpdates.length = 0;
+    nav.request(6, '3', 'https://allowed.example/');
+    nav.commit(6, 'https://allowed.example/');
+    await nav.preflight(6, 'https://offline.example/');
+
+    assert.deepEqual(nav.blockedScreenReplaces(), [false]);
+  } finally {
+    nav.harness.restoreGlobals();
   }
 });
