@@ -622,6 +622,48 @@ function Invoke-WebDriverJson {
     return Invoke-RestMethod @parameters
 }
 
+function Enter-WeduTestFirefoxRemoteAutomation {
+    param(
+        [Parameter(Mandatory = $true)][string]$FirefoxPath
+    )
+
+    $mozillaCfgPath = Join-Path (Split-Path -Parent $FirefoxPath) 'mozilla.cfg'
+    $state = [pscustomobject]@{
+        Path = $mozillaCfgPath
+        Enabled = $false
+        OriginalBytes = $null
+    }
+    if (-not (Test-Path -LiteralPath $mozillaCfgPath -PathType Leaf)) {
+        return $state
+    }
+
+    $originalBytes = [System.IO.File]::ReadAllBytes($mozillaCfgPath)
+    $originalText = [System.Text.Encoding]::UTF8.GetString($originalBytes)
+    $filteredLines = @(
+        $originalText -split "`r?`n" | Where-Object {
+            $_ -notmatch '^\s*lockPref\("remote\.(policy\.disabled|active-protocols)"'
+        }
+    )
+    $temporaryText = $filteredLines -join "`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllBytes($mozillaCfgPath, $utf8NoBom.GetBytes($temporaryText))
+
+    $state.Enabled = $true
+    $state.OriginalBytes = $originalBytes
+    return $state
+}
+
+function Exit-WeduTestFirefoxRemoteAutomation {
+    param(
+        [AllowNull()][object]$State
+    )
+
+    if ($null -eq $State -or -not $State.Enabled) {
+        return
+    }
+    [System.IO.File]::WriteAllBytes($State.Path, $State.OriginalBytes)
+}
+
 function Invoke-WeduBrowserProbe {
     param(
         [Parameter(Mandatory = $true)][object]$Config,
@@ -648,7 +690,9 @@ function Invoke-WeduBrowserProbe {
         -WindowStyle Hidden
 
     $sessionId = ''
+    $remoteAutomationState = $null
     try {
+        $remoteAutomationState = Enter-WeduTestFirefoxRemoteAutomation -FirefoxPath $firefoxPath
         $statusUri = "http://127.0.0.1:$port/status"
         $ready = $false
         for ($attempt = 1; $attempt -le 30; $attempt++) {
@@ -772,6 +816,7 @@ return true;
         if ($geckoProcess -and -not $geckoProcess.HasExited) {
             Stop-Process -Id $geckoProcess.Id -Force -ErrorAction SilentlyContinue
         }
+        Exit-WeduTestFirefoxRemoteAutomation -State $remoteAutomationState
     }
 }
 
@@ -871,7 +916,9 @@ function Invoke-WeduPostAuthBrowserProbeWithRetry {
         -WindowStyle Hidden
 
     $sessionId = ''
+    $remoteAutomationState = $null
     try {
+        $remoteAutomationState = Enter-WeduTestFirefoxRemoteAutomation -FirefoxPath $firefoxPath
         $statusUri = "http://127.0.0.1:$port/status"
         $ready = $false
         for ($readyAttempt = 1; $readyAttempt -le 30; $readyAttempt++) {
@@ -970,6 +1017,7 @@ function Invoke-WeduPostAuthBrowserProbeWithRetry {
         if ($geckoProcess -and -not $geckoProcess.HasExited) {
             Stop-Process -Id $geckoProcess.Id -Force -ErrorAction SilentlyContinue
         }
+        Exit-WeduTestFirefoxRemoteAutomation -State $remoteAutomationState
     }
 }
 

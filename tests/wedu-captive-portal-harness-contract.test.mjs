@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const harness = readFileSync('tests/e2e/ci/run-windows-captive-portal-wedu-lab.ps1', 'utf8');
+const navigationHarness = readFileSync(
+  'tests/e2e/ci/run-windows-captive-portal-navigation.ps1',
+  'utf8'
+);
 
 function readSource(path) {
   return readFileSync(path, 'utf8');
@@ -15,6 +19,36 @@ function sourceBetween(content, startMarker, endMarker) {
   assert.notEqual(end, -1, `Expected source marker ${endMarker}`);
   return content.slice(start, end);
 }
+
+test('CI geckodriver probes temporarily relax only Firefox remote automation locks and restore original cfg bytes', () => {
+  for (const script of [navigationHarness, harness]) {
+    assert.match(script, /\[System\.IO\.File\]::ReadAllBytes\(\$mozillaCfgPath\)/);
+    assert.match(script, /\[System\.IO\.File\]::WriteAllBytes\(\$mozillaCfgPath,/);
+    assert.match(
+      script,
+      /\$_ -notmatch '\^\\s\*lockPref\\\("remote\\\.\(policy\\\.disabled\|active-protocols\)"/
+    );
+    assert.match(
+      script,
+      /function Exit-(?:OpenPath|Wedu)TestFirefoxRemoteAutomation[\s\S]*?\[System\.IO\.File\]::WriteAllBytes\(\$State\.Path, \$State\.OriginalBytes\)/
+    );
+    assert.match(
+      script,
+      /finally \{[\s\S]*?Exit-(?:OpenPath|Wedu)TestFirefoxRemoteAutomation -State \$remoteAutomationState[\s\S]*?\n {4}\}/
+    );
+  }
+  assert.match(harness, /Enter-WeduTestFirefoxRemoteAutomation -FirefoxPath \$firefoxPath/);
+  assert.equal(
+    (harness.match(/Enter-WeduTestFirefoxRemoteAutomation -FirefoxPath \$firefoxPath/g) ?? [])
+      .length,
+    2,
+    'both WEDU browser probes must relax the remote automation locks'
+  );
+  assert.match(
+    navigationHarness,
+    /Enter-OpenPathTestFirefoxRemoteAutomation -FirefoxPath \$FirefoxPath/
+  );
+});
 
 test('WEDU lab proves the watchdog never enters captive-portal mode under split DNS', () => {
   // Stage C2: the agent suppresses autonomous limited/passthrough entry when

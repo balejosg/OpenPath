@@ -114,5 +114,52 @@ Describe "Firefox network autoconfig" {
             [System.IO.File]::ReadAllText($script:MozillaCfgPath) | Should -Be '// vendor config'
             Test-Path $script:AutoconfigPath | Should -BeFalse
         }
+
+        It "Upgrades an existing OpenPath-marked mozilla.cfg lacking remote-control locks in place" {
+            $preHardeningCfg = @(
+                '// OpenPath managed Firefox network hardening'
+                '// Force direct connections: a user-set manual HTTP/SOCKS proxy at an IP literal would bypass DNS filtering.'
+                'lockPref("network.proxy.type", 0);'
+                'lockPref("network.trr.mode", 5);'
+                'lockPref("network.proxy.autoconfig_url", "");'
+            ) -join "`n"
+            $preHardeningAutoconfig = @(
+                '// OpenPath managed Firefox network hardening'
+                'pref("general.config.filename", "mozilla.cfg");'
+                'pref("general.config.obscure_value", 0);'
+            ) -join "`n"
+            [System.IO.File]::WriteAllText($script:MozillaCfgPath, $preHardeningCfg, (New-Object System.Text.UTF8Encoding($false)))
+            [System.IO.File]::WriteAllText($script:AutoconfigPath, $preHardeningAutoconfig, (New-Object System.Text.UTF8Encoding($false)))
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+
+            $upgraded = [System.IO.File]::ReadAllText($script:MozillaCfgPath)
+            $upgraded | Should -Match 'lockPref\("network\.proxy\.type", 0\);'
+            $upgraded | Should -Match 'lockPref\("remote\.policy\.disabled", true\);'
+            $upgraded | Should -Match 'lockPref\("remote\.active-protocols", 0\);'
+            $upgraded | Should -Match 'lockPref\("devtools\.debugger\.remote-enabled", false\);'
+            $upgraded | Should -Match 'lockPref\("devtools\.chrome\.enabled", false\);'
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeFalse
+        }
+    }
+
+    Context "Remote control hardening" {
+        It "Locks all four remote-control prefs in exact order and values while keeping DevTools available" {
+            $content = Browser.FirefoxConfig\New-OpenPathFirefoxNetworkAutoconfigContent
+
+            $remoteLines = @($content.MozillaCfg -split "`r?`n" | Where-Object {
+                    $_ -match 'lockPref\("(remote\.policy\.disabled|remote\.active-protocols|devtools\.debugger\.remote-enabled|devtools\.chrome\.enabled)"'
+                })
+
+            $remoteLines | Should -Be @(
+                'lockPref("remote.policy.disabled", true);',
+                'lockPref("remote.active-protocols", 0);',
+                'lockPref("devtools.debugger.remote-enabled", false);',
+                'lockPref("devtools.chrome.enabled", false);'
+            )
+            $content.MozillaCfg | Should -Not -Match 'devtools\.policy\.disabled'
+            $content.MozillaCfg | Should -Not -Match 'DisableDeveloperTools'
+        }
     }
 }

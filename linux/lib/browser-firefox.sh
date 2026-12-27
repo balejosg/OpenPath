@@ -244,6 +244,14 @@ lockPref("network.dns.localDomains", "");
 lockPref("network.proxy.autoconfig_url", "");
 EOF
 
+    cat >> "$firefox_dir/mozilla.cfg" << 'EOF'
+// Block Firefox remote automation and remote debugging protocols while keeping F12 DevTools available.
+lockPref("remote.policy.disabled", true);
+lockPref("remote.active-protocols", 0);
+lockPref("devtools.debugger.remote-enabled", false);
+lockPref("devtools.chrome.enabled", false);
+EOF
+
     log "✓ Firefox autoconfig generated"
     return 0
 }

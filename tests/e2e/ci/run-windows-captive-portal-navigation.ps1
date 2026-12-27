@@ -704,6 +704,48 @@ function Test-FirefoxNavigationBlockedByOpenPath {
     return $false
 }
 
+function Enter-OpenPathTestFirefoxRemoteAutomation {
+    param(
+        [Parameter(Mandatory = $true)][string]$FirefoxPath
+    )
+
+    $mozillaCfgPath = Join-Path (Split-Path -Parent $FirefoxPath) 'mozilla.cfg'
+    $state = [pscustomobject]@{
+        Path = $mozillaCfgPath
+        Enabled = $false
+        OriginalBytes = $null
+    }
+    if (-not (Test-Path -LiteralPath $mozillaCfgPath -PathType Leaf)) {
+        return $state
+    }
+
+    $originalBytes = [System.IO.File]::ReadAllBytes($mozillaCfgPath)
+    $originalText = [System.Text.Encoding]::UTF8.GetString($originalBytes)
+    $filteredLines = @(
+        $originalText -split "`r?`n" | Where-Object {
+            $_ -notmatch '^\s*lockPref\("remote\.(policy\.disabled|active-protocols)"'
+        }
+    )
+    $temporaryText = $filteredLines -join "`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllBytes($mozillaCfgPath, $utf8NoBom.GetBytes($temporaryText))
+
+    $state.Enabled = $true
+    $state.OriginalBytes = $originalBytes
+    return $state
+}
+
+function Exit-OpenPathTestFirefoxRemoteAutomation {
+    param(
+        [AllowNull()][object]$State
+    )
+
+    if ($null -eq $State -or -not $State.Enabled) {
+        return
+    }
+    [System.IO.File]::WriteAllBytes($State.Path, $State.OriginalBytes)
+}
+
 function Invoke-FirefoxNavigationInspection {
     param(
         [Parameter(Mandatory = $true)][string]$FirefoxPath,
@@ -727,7 +769,9 @@ function Invoke-FirefoxNavigationInspection {
         -WindowStyle Hidden
 
     $sessionId = ''
+    $remoteAutomationState = $null
     try {
+        $remoteAutomationState = Enter-OpenPathTestFirefoxRemoteAutomation -FirefoxPath $FirefoxPath
         $statusUri = "http://127.0.0.1:$port/status"
         $ready = $false
         for ($attempt = 1; $attempt -le 30; $attempt++) {
@@ -814,6 +858,7 @@ function Invoke-FirefoxNavigationInspection {
         if ($geckoProcess -and -not $geckoProcess.HasExited) {
             Stop-Process -Id $geckoProcess.Id -Force -ErrorAction SilentlyContinue
         }
+        Exit-OpenPathTestFirefoxRemoteAutomation -State $remoteAutomationState
     }
 }
 

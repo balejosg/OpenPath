@@ -179,6 +179,29 @@ PYEOF
     [ "$output" = "$(expected_bypass_prefs "$(canonical_restricted_domains)")" ]
 }
 
+@test "generate_firefox_autoconfig locks Firefox remote automation and debugging prefs without disabling DevTools" {
+    mkdir -p "$TEST_TMP_DIR/usr/lib/firefox-esr"
+    touch "$TEST_TMP_DIR/usr/lib/firefox-esr/firefox"
+
+    source "$PROJECT_DIR/linux/lib/browser.sh"
+
+    detect_firefox_dir() { echo "$TEST_TMP_DIR/usr/lib/firefox-esr"; }
+    export -f detect_firefox_dir
+
+    run generate_firefox_autoconfig
+    [ "$status" -eq 0 ]
+
+    local remote_lines
+    remote_lines=$(grep -E '^lockPref\("(remote\.policy\.disabled|remote\.active-protocols|devtools\.debugger\.remote-enabled|devtools\.chrome\.enabled)",' \
+        "$TEST_TMP_DIR/usr/lib/firefox-esr/mozilla.cfg")
+    [ "$remote_lines" = "$(printf '%s\n' \
+        'lockPref("remote.policy.disabled", true);' \
+        'lockPref("remote.active-protocols", 0);' \
+        'lockPref("devtools.debugger.remote-enabled", false);' \
+        'lockPref("devtools.chrome.enabled", false);')" ]
+    ! grep -q 'devtools.policy.disabled' "$TEST_TMP_DIR/usr/lib/firefox-esr/mozilla.cfg"
+}
+
 @test "generate_firefox_autoconfig handles absence of Firefox" {
     source "$PROJECT_DIR/linux/lib/browser.sh"
 

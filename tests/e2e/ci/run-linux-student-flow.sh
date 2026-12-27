@@ -753,6 +753,17 @@ install_browser_integrations \
 '
     fi
     docker exec "$CONTAINER_NAME" bash -lc '/usr/local/bin/openpath-update.sh'
+    # Throwaway E2E container: geckodriver runs Firefox with a Marionette session.
+    # Strip only the production remote-automation locks so future ESR releases that
+    # honor remote.policy.disabled keep the student-flow E2E harness working.
+    docker exec "$CONTAINER_NAME" bash -lc '
+set -euo pipefail
+for cfg in /opt/firefox/mozilla.cfg /usr/lib/firefox-esr/mozilla.cfg /usr/lib/firefox/mozilla.cfg; do
+    if [ -f "$cfg" ]; then
+        sed -i -E "/^[[:space:]]*lockPref\(\"remote\.(policy\.disabled|active-protocols)\"/d" "$cfg"
+    fi
+done
+'
     docker exec "$CONTAINER_NAME" bash -lc 'mkdir -p /root/.mozilla/native-messaging-hosts && cp /usr/lib/mozilla/native-messaging-hosts/whitelist_native_host.json /root/.mozilla/native-messaging-hosts/whitelist_native_host.json'
 
     local whitelist_url
