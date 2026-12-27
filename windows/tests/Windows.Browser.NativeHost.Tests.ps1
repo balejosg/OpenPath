@@ -3567,6 +3567,46 @@ Describe "Compiled native host health (Phase 5.2 D3)" {
         $health.ReasonCode | Should -Be "native_host_signature_invalid"
     }
 
+    It "Maps Failed with a rejected signature to native_host_signature_invalid" {
+        Mock -ModuleName Browser.FirefoxNativeHost Get-OpenPathSmartAppControlState { [pscustomobject]@{ State = "off" } }
+        [ordered]@{
+            status = "Failed"
+            signatureRejectedReason = "signature-invalid: untrusted root"
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.build.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.ReasonCode | Should -Be "native_host_signature_invalid"
+    }
+
+    It "Maps Failed under Smart App Control enforcement to native_host_smart_app_control_blocked" {
+        Mock -ModuleName Browser.FirefoxNativeHost Get-OpenPathSmartAppControlState { [pscustomobject]@{ State = "enforcement" } }
+        [ordered]@{
+            status = "Failed"
+            error = "Smart App Control blocked execution"
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.build.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.ReasonCode | Should -Be "native_host_smart_app_control_blocked"
+    }
+
+    It "Maps plain Failed without SAC evidence or rejected signature to native_host_compile_failed" {
+        Mock -ModuleName Browser.FirefoxNativeHost Get-OpenPathSmartAppControlState { [pscustomobject]@{ State = "off" } }
+        [ordered]@{
+            status = "Failed"
+            error = "copy failed"
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.build.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.ReasonCode | Should -Be "native_host_compile_failed"
+    }
+
+    It "Keeps compile precedence for CompilationFailed even with a rejected signature" {
+        Mock -ModuleName Browser.FirefoxNativeHost Get-OpenPathSmartAppControlState { [pscustomobject]@{ State = "off" } }
+        [ordered]@{
+            status = "CompilationFailed"
+            signatureRejectedReason = "signature-invalid: untrusted root"
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:NativeHealthNativeRoot "OpenPath-NativeHost.build.json") -Encoding UTF8
+        $health = Get-OpenPathFirefoxNativeHostCompiledHealth -Config $script:BoundaryConfig -NativeRoot $script:NativeHealthNativeRoot -OpenPathRoot $script:NativeHealthRoot -ManifestPath $script:NativeHealthManifest
+        $health.ReasonCode | Should -Be "native_host_compile_failed"
+    }
+
     It "Re-exports the compiled ensure/health entrypoints for every Browser consumer (Phase 8b)" {
         # The self-update retry, the watchdog health report and the installer
         # SAC notice resolve these through Browser.psm1 (Get-Command guarded);

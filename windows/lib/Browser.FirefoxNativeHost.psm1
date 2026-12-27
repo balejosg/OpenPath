@@ -560,13 +560,14 @@ function Get-OpenPathFirefoxNativeHostCompiledHealth {
     $health.CompileStatus = $status
     $health.SignatureRejectedReason = $signatureRejected
     $sac = Get-OpenPathSmartAppControlState
-    # Phase 8: the product's own failure text names Smart App Control when it
-    # enforced the block, so that cause wins over the generic health-ping code;
-    # a rejected prebuilt signature gets its own code as well.
+    # Phase 8: explicit Smart App Control evidence and rejected prebuilt
+    # signatures win over generic Failed diagnostics (NativeHost.Build.ps1
+    # writes status='Failed' when a signed candidate is rejected or copy/exec
+    # fails under SAC). CompilationFailed/SourceMissing keep compile precedence.
     $sacEvidence = ($sac.State -eq 'enforcement') -and ($buildError -match '(?i)smart app control')
-    $health.ReasonCode = if ($status -in @('CompilationFailed', 'SourceMissing', 'Failed')) { 'native_host_compile_failed' }
-        elseif ($sacEvidence) { 'native_host_smart_app_control_blocked' }
-        elseif ($signatureRejected -and -not $health.CompiledHealthy) { 'native_host_signature_invalid' }
+    $health.ReasonCode = if ($sacEvidence) { 'native_host_smart_app_control_blocked' }
+        elseif ($signatureRejected -and -not $health.CompiledHealthy -and $status -notin @('CompilationFailed', 'SourceMissing')) { 'native_host_signature_invalid' }
+        elseif ($status -in @('CompilationFailed', 'SourceMissing', 'Failed')) { 'native_host_compile_failed' }
         elseif ($status -eq 'HealthCheckFailed') { 'native_host_health_ping_failed' }
         elseif ($sac.State -eq 'enforcement' -and -not $health.CompiledHealthy) { 'native_host_smart_app_control_blocked' }
         else { 'native_host_compiled_unavailable' }
