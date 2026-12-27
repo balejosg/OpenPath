@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import { sql } from 'drizzle-orm';
 
 import { db } from '../src/db/index.js';
+import { healthReports } from '../src/db/schema.js';
 import { getAllReports } from '../src/lib/health-reports.js';
 
 import {
@@ -663,5 +664,44 @@ await describe('health-reports admin procedures', async () => {
     );
 
     assert.equal(response.status, 403, `Expected 403 FORBIDDEN, got ${String(response.status)}`);
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // report order
+  // ──────────────────────────────────────────────────────────────────────────
+
+  await test('list and getByHost use the newest reports, newest first', async () => {
+    const hostname = `health-order-host-${Date.now().toString()}`;
+    const start = Date.UTC(2026, 0, 1);
+    // Report n is n minutes newer than report 0 and counts n failures.
+    await db.insert(healthReports).values(
+      Array.from({ length: 25 }, (_, n) => ({
+        hostname,
+        status: 'HEALTHY',
+        failCount: n,
+        reportedAt: new Date(start + n * 60_000),
+      }))
+    );
+
+    const listResponse = await trpcQuery('healthReports.list', undefined, getAdminBearerAuth());
+    const list = (await parseTRPC(listResponse)).data as {
+      hosts: { hostname: string; recentFailCount: number }[];
+    };
+    assert.equal(list.hosts.find((host) => host.hostname === hostname)?.recentFailCount, 24);
+
+    const hostResponse = await trpcQuery(
+      'healthReports.getByHost',
+      { hostname },
+      getAdminBearerAuth()
+    );
+    const host = (await parseTRPC(hostResponse)).data as {
+      reportCount: number;
+      reports: { failCount: number }[];
+    };
+    assert.equal(host.reportCount, 25);
+    assert.deepEqual(
+      host.reports.map((report) => report.failCount),
+      Array.from({ length: 20 }, (_, index) => 24 - index)
+    );
   });
 });

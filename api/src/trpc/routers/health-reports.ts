@@ -149,7 +149,8 @@ export const healthReportsRouter = router({
       const status = host.currentStatus ?? 'UNKNOWN';
       summary.byStatus[status] = (summary.byStatus[status] ?? 0) + 1;
 
-      const lastReport = host.reports[host.reports.length - 1];
+      // Reports come newest first.
+      const lastReport = host.reports[0];
 
       summary.hosts.push({
         hostname,
@@ -289,7 +290,7 @@ export const healthReportsRouter = router({
       lastSeen: host.lastSeen,
       version: host.version,
       reportCount: host.reports.length,
-      reports: host.reports.slice(-20),
+      reports: host.reports.slice(0, 20),
     };
   }),
 });
