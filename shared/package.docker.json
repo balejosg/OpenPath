@@ -11,6 +11,7 @@
       "types": "./dist/classroom-status.d.ts",
       "import": "./dist/classroom-status.js"
     },
+    "./app-identity": { "types": "./dist/app-identity.d.ts", "import": "./dist/app-identity.js" },
     "./domain": { "types": "./dist/domain.d.ts", "import": "./dist/domain.js" },
     "./slug": { "types": "./dist/slug.d.ts", "import": "./dist/slug.js" },
     "./rules-validation": {

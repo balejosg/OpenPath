@@ -1,11 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
-import {
-  normalizeAppIdentityKey,
-  type ClassroomAppRequest,
-  type ClassroomApprovedApp,
-} from '@openpath/shared';
+import type { ClassroomAppRequest, ClassroomApprovedApp } from '@openpath/shared';
+import { normalizeAppIdentityKey } from '@openpath/shared/app-identity';
 
 import { useT } from '../../i18n/product-i18n';
 import { PENDING_CLASSROOM_APP_REQUESTS_QUERY_KEY } from '../../hooks/usePendingDomainRequests';
