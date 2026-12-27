@@ -1240,7 +1240,14 @@ Describe "AppControl Module" {
             }
             @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\curl.exe'
             @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\nslookup.exe'
-            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Not -Contain '%WINDIR%\System32\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Not -Contain '%WINDIR%\SysWOW64\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\OpenSSH\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\SysWOW64\OpenSSH\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\OpenSSH\scp.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\SysWOW64\OpenSSH\scp.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\System32\OpenSSH\sftp.exe'
+            @($spec.BlockedWindowsTools) | Should -Contain '%WINDIR%\SysWOW64\OpenSSH\sftp.exe'
             @($spec.BlockedWindowsTools) | Should -Contain '%OSDRIVE%\Users\*\AppData\Local\Microsoft\WindowsApps\winget.exe'
             # W-1(a): the inbox scripting/transfer hosts that can open a raw socket to an
             # IP literal must be blocked because enforcement is name-only with no transport
@@ -1359,6 +1366,61 @@ Describe "AppControl Module" {
             }
         }
 
+        It "Emits the real inbox OpenSSH client paths in Exe deny rules and %WINDIR% allow exceptions" {
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath'
+            [xml]$policy = New-OpenPathAppLockerPolicyXml -Spec $spec
+            $exe = @($policy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+            $restrictedWindowsAllow = @($exe.FilePathRule | Where-Object {
+                    $_.GetAttribute('Action') -eq 'Allow' -and
+                    $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                    $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\*'
+                })[0]
+            $restrictedWindowsAllow | Should -Not -BeNullOrEmpty
+            $exceptions = @($restrictedWindowsAllow.Exceptions.FilePathCondition | ForEach-Object { $_.GetAttribute('Path') })
+
+            foreach ($path in @(
+                    '%WINDIR%\System32\OpenSSH\ssh.exe',
+                    '%WINDIR%\SysWOW64\OpenSSH\ssh.exe',
+                    '%WINDIR%\System32\OpenSSH\scp.exe',
+                    '%WINDIR%\SysWOW64\OpenSSH\scp.exe',
+                    '%WINDIR%\System32\OpenSSH\sftp.exe',
+                    '%WINDIR%\SysWOW64\OpenSSH\sftp.exe'
+                )) {
+                @($spec.BlockedWindowsTools) | Should -Contain $path
+                $denyRules = @($exe.FilePathRule | Where-Object {
+                        $_.GetAttribute('Action') -eq 'Deny' -and
+                        $_.Conditions.FilePathCondition.GetAttribute('Path') -eq $path
+                    })
+                $denyRules.Count | Should -Be 1
+                $denyRules[0].GetAttribute('UserOrGroupSid') | Should -Be $spec.RestrictedSid
+                $exceptions | Should -Contain $path
+            }
+            @($spec.BlockedWindowsTools) | Should -Not -Contain '%WINDIR%\System32\ssh.exe'
+            @($spec.BlockedWindowsTools) | Should -Not -Contain '%WINDIR%\SysWOW64\ssh.exe'
+        }
+
+        It "Rejects an installed policy that has the legacy bare ssh.exe rule instead of the real OpenSSH client path" {
+            InModuleScope AppControl {
+                $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot 'C:\OpenPath'
+                $currentTools = @($spec.BlockedWindowsTools)
+                $spec.BlockedWindowsTools = @(
+                    $currentTools | Where-Object { $_ -ne '%WINDIR%\System32\OpenSSH\ssh.exe' }
+                ) + @('%WINDIR%\System32\ssh.exe')
+                [xml]$legacyPolicy = New-OpenPathAppLockerPolicyXml -Spec $spec
+
+                $exe = @($legacyPolicy.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Exe' })[0]
+                @($exe.FilePathRule | Where-Object {
+                        $_.GetAttribute('Action') -eq 'Deny' -and
+                        $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\System32\ssh.exe'
+                    }).Count | Should -Be 1
+                @($exe.FilePathRule | Where-Object {
+                        $_.GetAttribute('Action') -eq 'Deny' -and
+                        $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\System32\OpenSSH\ssh.exe'
+                    }).Count | Should -Be 0
+                Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $legacyPolicy -Mode 'Enforced' -OpenPathRoot 'C:\OpenPath' | Should -BeFalse
+            }
+        }
+
         It "Rejects an installed policy that lacks a blocked inbox tool deny rule" {
             # A machine installed before powershell_ise.exe joined BlockedWindowsTools
             # must read as invalid so the watchdog re-applies the policy.
@@ -1367,6 +1429,12 @@ Describe "AppControl Module" {
                 foreach ($path in @(
                         '%WINDIR%\System32\WindowsPowerShell\v1.0\powershell_ise.exe',
                         '%WINDIR%\System32\WindowsPowerShell\v1.0\powershell.exe',
+                        '%WINDIR%\System32\OpenSSH\ssh.exe',
+                        '%WINDIR%\SysWOW64\OpenSSH\ssh.exe',
+                        '%WINDIR%\System32\OpenSSH\scp.exe',
+                        '%WINDIR%\SysWOW64\OpenSSH\scp.exe',
+                        '%WINDIR%\System32\OpenSSH\sftp.exe',
+                        '%WINDIR%\SysWOW64\OpenSSH\sftp.exe',
                         '%PROGRAMFILES%\FileZilla FTP Client\*',
                         '%WINDIR%\System32\regsvr32.exe',
                         '%WINDIR%\SysWOW64\regsvr32.exe',

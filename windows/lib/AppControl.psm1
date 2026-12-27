@@ -1085,8 +1085,14 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
             '%WINDIR%\SysWOW64\curl.exe',
             '%WINDIR%\System32\nslookup.exe',
             '%WINDIR%\SysWOW64\nslookup.exe',
-            '%WINDIR%\System32\ssh.exe',
-            '%WINDIR%\SysWOW64\ssh.exe',
+            # Inbox OpenSSH client tools live under System32\OpenSSH, not directly in
+            # System32, so the full real path is required for AppLocker to match them.
+            '%WINDIR%\System32\OpenSSH\ssh.exe',
+            '%WINDIR%\SysWOW64\OpenSSH\ssh.exe',
+            '%WINDIR%\System32\OpenSSH\scp.exe',
+            '%WINDIR%\SysWOW64\OpenSSH\scp.exe',
+            '%WINDIR%\System32\OpenSSH\sftp.exe',
+            '%WINDIR%\SysWOW64\OpenSSH\sftp.exe',
             '%OSDRIVE%\Users\*\AppData\Local\Microsoft\WindowsApps\winget.exe',
             '%PROGRAMFILES%\WindowsApps\Microsoft.DesktopAppInstaller_*\winget.exe',
             '%WINDIR%\System32\certutil.exe',
