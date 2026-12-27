@@ -21,14 +21,24 @@ function resolveDbEventChannel(): string {
   return /^[a-zA-Z0-9_]+$/.test(raw) ? raw : 'openpath_events';
 }
 
+const MAX_RETRY_MS = 30_000;
+
 export function createDbEventBridge(params: {
   instanceId: string;
+  /** Delay before the first retry of a lost or refused LISTEN connection. */
+  firstRetryMs?: number;
   onEvent: (event: DbEventPayload) => void;
 }): DbEventBridge {
   const channel = resolveDbEventChannel();
 
+  const firstRetryMs = params.firstRetryMs ?? 1000;
   let client: PoolClient | null = null;
   let startPromise: Promise<void> | null = null;
+  let retryTimer: NodeJS.Timeout | undefined;
+  let retryMs = firstRetryMs;
+  let failing = false;
+  let hasListened = false;
+  let stopped = false;
 
   async function notify(event: DbEventPayload): Promise<void> {
     try {
@@ -118,55 +128,81 @@ export function createDbEventBridge(params: {
     }
   }
 
-  async function ensureStarted(): Promise<void> {
-    if (client) return;
-    if (startPromise) {
-      await startPromise;
+  function scheduleRetry(): void {
+    if (stopped) return;
+    retryTimer = setTimeout(() => {
+      void start();
+    }, retryMs);
+    retryTimer.unref();
+    retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+  }
+
+  function handleConnectionLost(lost: PoolClient, error?: Error): void {
+    // One loss may be told twice ('error', then 'end').
+    if (client !== lost) return;
+    client = null;
+    failing = true;
+    logger.warn('DB event bridge connection lost', {
+      channel,
+      error: error && getErrorMessage(error),
+    });
+    stopListeningToPgChannel(lost);
+    scheduleRetry();
+  }
+
+  async function connect(): Promise<void> {
+    try {
+      client = await listenToPgChannel({
+        channel,
+        onNotification: (msg: Notification) => {
+          handleNotificationPayload(msg.payload ?? null);
+        },
+        onLost: handleConnectionLost,
+      });
+    } catch (error: unknown) {
+      if (!failing) {
+        failing = true;
+        logger.warn('Failed to start DB event bridge', { error: getErrorMessage(error) });
+      }
+      scheduleRetry();
       return;
     }
 
-    startPromise = (async (): Promise<void> => {
-      try {
-        const c = await listenToPgChannel({
-          channel,
-          onNotification: (msg: Notification) => {
-            handleNotificationPayload(msg.payload ?? null);
-          },
-          onError: (err: unknown) => {
-            logger.warn('DB event bridge client error', {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          },
-        });
-        client = c;
-        logger.info('DB event bridge listening', { channel });
-      } catch (error: unknown) {
-        logger.warn('Failed to start DB event bridge', { error: getErrorMessage(error) });
-        try {
-          client?.release();
-        } catch {
-          // ignore
-        }
-        client = null;
-        startPromise = null;
-      }
-    })();
+    logger.info(failing ? 'DB event bridge listening again' : 'DB event bridge listening', {
+      channel,
+    });
+    failing = false;
+    retryMs = firstRetryMs;
 
-    await startPromise;
+    // Events sent while nothing was listening are lost: have everyone look again.
+    if (hasListened) params.onEvent({ type: 'broadcast' });
+    hasListened = true;
+  }
+
+  function start(): Promise<void> {
+    clearTimeout(retryTimer);
+    startPromise ??= connect().finally(() => {
+      startPromise = null;
+    });
+    return startPromise;
+  }
+
+  async function ensureStarted(): Promise<void> {
+    stopped = false;
+    if (client) return;
+    await start();
   }
 
   async function stop(): Promise<void> {
-    const c = client;
-    if (!c) return;
+    stopped = true;
+    clearTimeout(retryTimer);
+    await startPromise;
 
+    if (client) stopListeningToPgChannel(client);
     client = null;
-    startPromise = null;
-
-    try {
-      await stopListeningToPgChannel({ channel, client: c });
-    } catch {
-      // ignore
-    }
+    retryMs = firstRetryMs;
+    failing = false;
+    hasListened = false;
   }
 
   return {

@@ -8,25 +8,30 @@ export async function sendPgNotification(channel: string, payload: unknown): Pro
 export async function listenToPgChannel(params: {
   channel: string;
   onNotification: (msg: Notification) => void;
-  onError?: (error: unknown) => void;
+  /** The connection failed or ended; may be called more than once. */
+  onLost: (client: PoolClient, error?: Error) => void;
 }): Promise<PoolClient> {
   const client = await pool.connect();
 
   client.on('notification', params.onNotification);
-  if (params.onError) {
-    client.on('error', params.onError);
-  }
+  // Never removed: a late error without a listener would end the process.
+  client.on('error', (error) => {
+    params.onLost(client, error);
+  });
+  client.once('end', () => {
+    params.onLost(client);
+  });
 
-  await client.query(`LISTEN ${params.channel}`);
+  try {
+    await client.query(`LISTEN ${params.channel}`);
+  } catch (error) {
+    stopListeningToPgChannel(client);
+    throw error;
+  }
   return client;
 }
 
-export async function stopListeningToPgChannel(params: {
-  channel: string;
-  client: PoolClient;
-}): Promise<void> {
-  await params.client.query(`UNLISTEN ${params.channel}`);
-  params.client.removeAllListeners('notification');
-  params.client.removeAllListeners('error');
-  params.client.release();
+/** Closes the connection instead of returning it to the pool, which also ends the LISTEN. */
+export function stopListeningToPgChannel(client: PoolClient): void {
+  client.release(true);
 }
