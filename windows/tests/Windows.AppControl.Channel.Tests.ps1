@@ -85,6 +85,32 @@ Describe 'AppControl channel selection' {
         $channelEnabled.Channel | Should -Be 'Mdm'
         $channelDisabled.Channel | Should -Be 'None'
     }
+
+    It 'keeps the active collection catalog strictly on Exe, Script and Appx' {
+        $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+
+        @($catalog.Keys) | Should -Be @('Exe', 'Script', 'Appx')
+        @($catalog.Keys).Count | Should -Be 3
+    }
+
+    It 'exposes cleanup collections including optional MSI03 and DLL03' {
+        $catalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
+
+        @($catalog.Keys) | Should -Be @('Exe', 'Script', 'Appx', 'Msi', 'Dll')
+        $catalog.Exe.Class | Should -Be 'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'
+        $catalog.Exe.Instance | Should -Be 'EXE'
+        $catalog.Exe.Optional | Should -BeFalse
+        $catalog.Script.Instance | Should -Be 'Script'
+        $catalog.Script.Optional | Should -BeFalse
+        $catalog.Appx.Instance | Should -Be 'StoreApps'
+        $catalog.Appx.Optional | Should -BeFalse
+        $catalog.Msi.Class | Should -Be 'MDM_AppLocker_MSI03'
+        $catalog.Msi.Instance | Should -Be 'MSI'
+        $catalog.Msi.Optional | Should -BeTrue
+        $catalog.Dll.Class | Should -Be 'MDM_AppLocker_DLL03'
+        $catalog.Dll.Instance | Should -Be 'DLL'
+        $catalog.Dll.Optional | Should -BeTrue
+    }
 }
 
 Describe 'AppControl MDM channel edition reason suppression' {

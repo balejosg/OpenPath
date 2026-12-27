@@ -134,6 +134,38 @@ function Test-OpenPathMdmPolicyXmlEqual {
     return [string]::Equals($expectedCanonical, $actualCanonical, [System.StringComparison]::Ordinal)
 }
 
+function Test-OpenPathMdmClassNotFoundError {
+    param([AllowNull()][object]$ErrorRecord)
+
+    if ($null -eq $ErrorRecord) { return $false }
+    $message = ''
+    $fullyQualifiedId = ''
+    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) {
+        if ($null -ne $ErrorRecord.Exception) {
+            $message = [string]$ErrorRecord.Exception.Message
+            if ($null -ne $ErrorRecord.Exception.InnerException) {
+                $message = $message + ' ' + [string]$ErrorRecord.Exception.InnerException.Message
+            }
+        }
+        $fullyQualifiedId = [string]$ErrorRecord.FullyQualifiedErrorId
+    }
+    elseif ($ErrorRecord.PSObject.Properties['Exception'] -and $null -ne $ErrorRecord.Exception) {
+        $message = [string]$ErrorRecord.Exception.Message
+        if ($ErrorRecord.PSObject.Properties['FullyQualifiedErrorId']) {
+            $fullyQualifiedId = [string]$ErrorRecord.FullyQualifiedErrorId
+        }
+    }
+    else {
+        $message = [string]$ErrorRecord
+    }
+    if ([string]::IsNullOrWhiteSpace($message)) {
+        $message = [string]$ErrorRecord
+    }
+    if ($message -match '(?i)(invalid class|WBEM_E_INVALID_CLASS|MI_RESULT_INVALID_CLASS|0x80041010)') { return $true }
+    if ($fullyQualifiedId -match '(?i)(MI_RESULT_INVALID_CLASS|HRESULT 0x80041010|0x80041010)') { return $true }
+    return $false
+}
+
 function Get-OpenPathMdmClassInstances {
     param(
         [Parameter(Mandatory = $true)][string]$CollectionKey,
@@ -143,11 +175,31 @@ function Get-OpenPathMdmClassInstances {
     if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
         throw 'appcontrol_mdm_wmi_unavailable'
     }
-    $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+    $catalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
+    if (-not $catalog.Contains($CollectionKey)) {
+        $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+    }
     if (-not $catalog.Contains($CollectionKey)) { throw 'appcontrol_mdm_collection_invalid' }
     $spec = $catalog[$CollectionKey]
+    $isOptional = $false
+    if ($spec.Contains('Optional')) { $isOptional = [bool]$spec['Optional'] }
     $namespace = Get-OpenPathMdmAppLockerNamespace
-    $instances = @(Get-CimInstance -Namespace $namespace -ClassName ([string]$spec.Class) -ErrorAction Stop)
+    if ($isOptional -and (Get-Command -Name 'Get-CimClass' -ErrorAction SilentlyContinue)) {
+        try {
+            $null = Get-CimClass -Namespace $namespace -ClassName ([string]$spec.Class) -ErrorAction Stop
+        }
+        catch {
+            if (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_) { return @() }
+            throw
+        }
+    }
+    try {
+        $instances = @(Get-CimInstance -Namespace $namespace -ClassName ([string]$spec.Class) -ErrorAction Stop)
+    }
+    catch {
+        if ($isOptional -and (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_)) { return @() }
+        throw
+    }
     if (-not $OwnOnly) { return $instances }
     return @($instances | Where-Object {
             $null -ne $_ -and
@@ -158,9 +210,16 @@ function Get-OpenPathMdmClassInstances {
 
 function Get-OpenPathMdmCollectionMap {
     [CmdletBinding()]
-    param()
+    param(
+        [switch]$IncludeCleanupCollections
+    )
 
-    $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+    $catalog = if ($IncludeCleanupCollections) {
+        Get-OpenPathMdmAppLockerCleanupCollectionCatalog
+    }
+    else {
+        Get-OpenPathMdmAppLockerCollectionCatalog
+    }
     $map = @{}
     foreach ($key in $catalog.Keys) {
         $map[[string]$key] = ''
@@ -196,8 +255,8 @@ function Get-OpenPathMdmAppLockerPolicyXml {
     [CmdletBinding()]
     param()
 
-    $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
-    $map = Get-OpenPathMdmCollectionMap
+    $catalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
+    $map = Get-OpenPathMdmCollectionMap -IncludeCleanupCollections
     $parts = [System.Collections.Generic.List[string]]::new()
     foreach ($key in $catalog.Keys) {
         $collectionXml = [string]$map[[string]$key]
@@ -290,6 +349,18 @@ function Set-OpenPathMdmAppLockerPolicy {
                 return $false
             }
         }
+        $cleanupCatalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
+        foreach ($extraKey in $cleanupCatalog.Keys) {
+            if ($catalog.Contains($extraKey)) { continue }
+            foreach ($instance in @(Get-OpenPathMdmClassInstances -CollectionKey $extraKey -OwnOnly)) {
+                Remove-CimInstance -CimInstance $instance -ErrorAction Stop
+            }
+            $remaining = @(Get-OpenPathMdmClassInstances -CollectionKey $extraKey -OwnOnly)
+            if ($remaining.Count -gt 0) {
+                Set-OpenPathMdmAppControlLastError -Message 'appcontrol_mdm_policy_remove_unverified'
+                return $false
+            }
+        }
         return $true
     }
     catch {
@@ -307,7 +378,7 @@ function Remove-OpenPathMdmAppLockerPolicy {
     param()
 
     Set-OpenPathMdmAppControlLastError -Message ''
-    $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+    $catalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
     try {
         foreach ($key in $catalog.Keys) {
             foreach ($instance in @(Get-OpenPathMdmClassInstances -CollectionKey $key -OwnOnly)) {

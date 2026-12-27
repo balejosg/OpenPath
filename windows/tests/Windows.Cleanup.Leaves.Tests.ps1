@@ -604,6 +604,124 @@ Export-ModuleMember -Function Test-OpenPathAppControlMdmPolicyPresent, Remove-Op
                 Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
             }
         }
+
+        It "Counts OpenPath-owned MSI03 and DLL03 MDM instances and ignores foreign parents" {
+            if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param($Namespace, $ClassName, $ErrorAction) }
+            }
+            function global:Get-CimClass { param($Namespace, $ClassName, $ErrorAction) [pscustomobject]@{ CimClassName = [string]$ClassName } }
+            try {
+                Mock Get-CimInstance {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -like '*EXE03') {
+                        return @(
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'EXE' },
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/Other'; InstanceID = 'EXE' }
+                        )
+                    }
+                    if ($ClassName -like '*Script03') {
+                        return @([pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'Script' })
+                    }
+                    if ($ClassName -eq 'MDM_AppLocker_MSI03') {
+                        return @(
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'MSI' },
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/Other'; InstanceID = 'MSI' }
+                        )
+                    }
+                    if ($ClassName -eq 'MDM_AppLocker_DLL03') {
+                        return @(
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'DLL' },
+                            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/Other'; InstanceID = 'DLL' }
+                        )
+                    }
+                    return @()
+                }
+                Get-OpenPathManagedMdmAppLockerInstanceCount | Should -Be 4
+            }
+            finally {
+                Remove-Item Function:\Get-CimClass -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Skips Invalid class errors on optional MSI03 and DLL03 classes" {
+            if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param($Namespace, $ClassName, $ErrorAction) }
+            }
+            function global:Get-CimClass { param($Namespace, $ClassName, $ErrorAction) [pscustomobject]@{ CimClassName = [string]$ClassName } }
+            try {
+                Mock Get-CimInstance {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -like '*EXE03') {
+                        return @([pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'EXE' })
+                    }
+                    if ($ClassName -eq 'MDM_AppLocker_MSI03' -or $ClassName -eq 'MDM_AppLocker_DLL03') {
+                        throw 'Invalid class'
+                    }
+                    return @()
+                }
+                Get-OpenPathManagedMdmAppLockerInstanceCount | Should -Be 1
+
+                function global:Get-CimClass {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -eq 'MDM_AppLocker_MSI03' -or $ClassName -eq 'MDM_AppLocker_DLL03') {
+                        throw 'Invalid class'
+                    }
+                    [pscustomobject]@{ CimClassName = [string]$ClassName }
+                }
+                Get-OpenPathManagedMdmAppLockerInstanceCount | Should -Be 1
+            }
+            finally {
+                Remove-Item Function:\Get-CimClass -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Fails with manual recovery guidance on real errors on optional classes" {
+            if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param($Namespace, $ClassName, $ErrorAction) }
+            }
+            function global:Get-CimClass { param($Namespace, $ClassName, $ErrorAction) [pscustomobject]@{ CimClassName = [string]$ClassName } }
+            try {
+                Mock Get-CimInstance {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -eq 'MDM_AppLocker_MSI03') { throw 'Access denied' }
+                    return @()
+                }
+                { Get-OpenPathManagedMdmAppLockerInstanceCount } |
+                    Should -Throw '*Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.*'
+            }
+            finally {
+                Remove-Item Function:\Get-CimClass -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Fails with manual recovery guidance on any error on required class <ClassName>" -TestCases @(
+            @{ ClassName = 'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03' }
+            @{ ClassName = 'MDM_AppLocker_Script03' }
+            @{ ClassName = 'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03' }
+        ) {
+            param($ClassName)
+            if (-not (Get-Command -Name Get-CimInstance -ErrorAction SilentlyContinue)) {
+                function global:Get-CimInstance { param($Namespace, $ClassName, $ErrorAction) }
+            }
+            function global:Get-CimClass { param($Namespace, $ClassName, $ErrorAction) [pscustomobject]@{ CimClassName = [string]$ClassName } }
+            try {
+                $targetClassName = $ClassName
+                Mock Get-CimInstance {
+                    param($Namespace, $ClassName, $ErrorAction)
+                    if ($ClassName -eq $targetClassName) { throw 'Invalid class' }
+                    return @()
+                }
+                { Get-OpenPathManagedMdmAppLockerInstanceCount } |
+                    Should -Throw '*Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.*'
+            }
+            finally {
+                Remove-Item Function:\Get-CimClass -ErrorAction SilentlyContinue
+                Remove-Item Function:\Get-CimInstance -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     Context "DNS service removal" {

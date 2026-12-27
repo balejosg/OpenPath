@@ -9,8 +9,21 @@ Describe 'AppControl MDM channel' {
         $global:OpenPathMdmTestStore = @{}
         $global:OpenPathMdmTestFailSet = 0
         $global:OpenPathMdmTestSetCalls = 0
+        $global:OpenPathMdmTestGetClassErrors = @{}
+        $global:OpenPathMdmTestGetInstanceErrors = @{}
+        $global:OpenPathMdmTestRefuseRemove = @()
+        function global:Get-CimClass {
+            param($Namespace, $ClassName, $ErrorAction)
+            if ($global:OpenPathMdmTestGetClassErrors.ContainsKey([string]$ClassName)) {
+                throw $global:OpenPathMdmTestGetClassErrors[[string]$ClassName]
+            }
+            return [pscustomobject]@{ CimClassName = [string]$ClassName }
+        }
         function global:Get-CimInstance {
             param($Namespace, $ClassName, $ErrorAction)
+            if ($global:OpenPathMdmTestGetInstanceErrors.ContainsKey([string]$ClassName)) {
+                throw $global:OpenPathMdmTestGetInstanceErrors[[string]$ClassName]
+            }
             $list = $global:OpenPathMdmTestStore[[string]$ClassName]
             if ($null -eq $list) { return @() }
             return @($list.ToArray())
@@ -42,6 +55,11 @@ Describe 'AppControl MDM channel' {
         }
         function global:Remove-CimInstance {
             param($CimInstance, $ErrorAction)
+            if ($global:OpenPathMdmTestRefuseRemove -and
+                $CimInstance.PSObject.Properties['InstanceID'] -and
+                ([string]$CimInstance.InstanceID -in @($global:OpenPathMdmTestRefuseRemove))) {
+                return
+            }
             foreach ($className in @($global:OpenPathMdmTestStore.Keys)) {
                 $list = $global:OpenPathMdmTestStore[$className]
                 for ($index = $list.Count - 1; $index -ge 0; $index--) {
@@ -57,6 +75,9 @@ Describe 'AppControl MDM channel' {
         $global:OpenPathMdmTestStore = @{}
         $global:OpenPathMdmTestFailSet = 0
         $global:OpenPathMdmTestSetCalls = 0
+        $global:OpenPathMdmTestGetClassErrors = @{}
+        $global:OpenPathMdmTestGetInstanceErrors = @{}
+        $global:OpenPathMdmTestRefuseRemove = @()
     }
 
     function script:New-TestRulePolicyXml {
@@ -195,6 +216,135 @@ Describe 'AppControl MDM channel' {
         $global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'][0].ParentID | Should -BeLike '*OtherVendor'
         @($global:OpenPathMdmTestStore['MDM_AppLocker_Script03']).Count | Should -Be 0
         @($global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03']).Count | Should -Be 0
+    }
+
+    It 'removes OpenPath-owned MSI03 and DLL03 instances and leaves foreign instances untouched' {
+        $global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'EXE'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'MSI'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'MSI'; Policy = 'foreign' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'DLL'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'DLL'; Policy = 'foreign' })
+
+        Remove-OpenPathMdmAppLockerPolicy | Should -BeTrue
+
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'] | Where-Object { $_.ParentID -like '*OpenPath' }).Count | Should -Be 0
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_MSI03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'][0].ParentID | Should -BeLike '*OtherVendor'
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_DLL03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'][0].ParentID | Should -BeLike '*OtherVendor'
+    }
+
+    It 'fails closed when an OpenPath-owned <ClassName> instance refuses to delete' -TestCases @(
+        @{ ClassName = 'MDM_AppLocker_MSI03'; InstanceId = 'MSI' }
+        @{ ClassName = 'MDM_AppLocker_DLL03'; InstanceId = 'DLL' }
+    ) {
+        param($ClassName, $InstanceId)
+        $global:OpenPathMdmTestStore[$ClassName] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore[$ClassName].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = $InstanceId; Policy = 'own' })
+        $global:OpenPathMdmTestRefuseRemove = @($InstanceId)
+
+        $result = Remove-OpenPathMdmAppLockerPolicy
+
+        $result | Should -BeFalse
+        (Get-OpenPathMdmAppControlLastError) | Should -Be 'appcontrol_mdm_policy_remove_unverified'
+    }
+
+    It 'skips Invalid class errors on optional MSI03 and DLL03 classes' {
+        $global:OpenPathMdmTestGetClassErrors['MDM_AppLocker_MSI03'] = 'Invalid class'
+        $global:OpenPathMdmTestGetClassErrors['MDM_AppLocker_DLL03'] = 'Invalid class'
+        Remove-OpenPathMdmAppLockerPolicy | Should -BeTrue
+
+        $global:OpenPathMdmTestGetClassErrors = @{}
+        $global:OpenPathMdmTestGetInstanceErrors['MDM_AppLocker_MSI03'] = 'Invalid class'
+        $global:OpenPathMdmTestGetInstanceErrors['MDM_AppLocker_DLL03'] = 'Invalid class'
+        Remove-OpenPathMdmAppLockerPolicy | Should -BeTrue
+    }
+
+    It 'fails closed on non-class-not-found WMI errors on optional classes' {
+        $global:OpenPathMdmTestGetInstanceErrors['MDM_AppLocker_MSI03'] = 'Access denied'
+
+        $result = Remove-OpenPathMdmAppLockerPolicy
+
+        $result | Should -BeFalse
+        (Get-OpenPathMdmAppControlLastError) | Should -Match 'Access denied'
+
+        $global:OpenPathMdmTestGetInstanceErrors = @{}
+        $global:OpenPathMdmTestGetClassErrors['MDM_AppLocker_DLL03'] = 'Access denied'
+
+        $classProbeResult = Remove-OpenPathMdmAppLockerPolicy
+
+        $classProbeResult | Should -BeFalse
+        (Get-OpenPathMdmAppControlLastError) | Should -Match 'Access denied'
+    }
+
+    It 'returns non-empty XML when only an orphaned OpenPath-owned <ClassName> instance exists' -TestCases @(
+        @{ ClassName = 'MDM_AppLocker_MSI03'; InstanceId = 'MSI'; ExpectedType = 'Msi' }
+        @{ ClassName = 'MDM_AppLocker_DLL03'; InstanceId = 'DLL'; ExpectedType = 'Dll' }
+    ) {
+        param($ClassName, $InstanceId, $ExpectedType)
+        $global:OpenPathMdmTestStore[$ClassName] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore[$ClassName].Add(
+            [pscustomobject]@{
+                ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'
+                InstanceID = $InstanceId
+                Policy = [System.Net.WebUtility]::HtmlEncode("<RuleCollection Type=`"$ExpectedType`" EnforcementMode=`"Enabled`" />")
+            })
+
+        $xml = Get-OpenPathMdmAppLockerPolicyXml
+
+        $xml | Should -Not -BeNullOrEmpty
+        $xml | Should -Match "<RuleCollection Type=`"$ExpectedType`""
+    }
+
+    It 'removes orphaned OpenPath-owned MSI03 and DLL03 during apply while keeping foreign instances' {
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'MSI'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'MSI'; Policy = 'foreign' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'DLL'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'DLL'; Policy = 'foreign' })
+
+        Set-OpenPathMdmAppLockerPolicy -PolicyXml (New-TestRulePolicyXml) | Should -BeTrue
+
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_MSI03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'][0].ParentID | Should -BeLike '*OtherVendor'
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_DLL03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'][0].ParentID | Should -BeLike '*OtherVendor'
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03']).Count | Should -Be 1
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_Script03']).Count | Should -Be 1
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03']).Count | Should -Be 1
+    }
+
+    It 'never creates MSI03 or DLL03 instances while applying' {
+        Set-OpenPathMdmAppLockerPolicy -PolicyXml (New-TestRulePolicyXml) | Should -BeTrue
+
+        $global:OpenPathMdmTestStore.ContainsKey('MDM_AppLocker_MSI03') | Should -BeFalse
+        $global:OpenPathMdmTestStore.ContainsKey('MDM_AppLocker_DLL03') | Should -BeFalse
+    }
+
+    It 'fails closed when an orphaned MSI03 instance refuses to delete during apply' {
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'MSI'; Policy = 'own' })
+        $global:OpenPathMdmTestRefuseRemove = @('MSI')
+
+        $result = Set-OpenPathMdmAppLockerPolicy -PolicyXml (New-TestRulePolicyXml)
+
+        $result | Should -BeFalse
+        (Get-OpenPathMdmAppControlLastError) | Should -Be 'appcontrol_mdm_policy_remove_unverified'
     }
 
     It 'returns false and keeps the error when a write fails midway' {

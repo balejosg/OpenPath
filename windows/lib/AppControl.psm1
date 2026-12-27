@@ -5078,6 +5078,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAppControlAvailable',
     'Get-OpenPathAppControlChannel',
     'Get-OpenPathAppControlMdmChannelEnabled',
+    'Get-OpenPathMdmAppLockerCleanupCollectionCatalog',
     'Test-OpenPathMdmAppLockerClassesAvailable',
     'Set-OpenPathMdmAppLockerPolicy',
     'Get-OpenPathMdmAppLockerPolicyXml',

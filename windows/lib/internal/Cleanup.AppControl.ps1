@@ -85,6 +85,38 @@ function Get-OpenPathManagedAppLockerRuleCount {
     return $count
 }
 
+function Test-OpenPathCleanupMdmClassNotFoundError {
+    param([AllowNull()][object]$ErrorRecord)
+
+    if ($null -eq $ErrorRecord) { return $false }
+    $message = ''
+    $fullyQualifiedId = ''
+    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) {
+        if ($null -ne $ErrorRecord.Exception) {
+            $message = [string]$ErrorRecord.Exception.Message
+            if ($null -ne $ErrorRecord.Exception.InnerException) {
+                $message = $message + ' ' + [string]$ErrorRecord.Exception.InnerException.Message
+            }
+        }
+        $fullyQualifiedId = [string]$ErrorRecord.FullyQualifiedErrorId
+    }
+    elseif ($ErrorRecord.PSObject.Properties['Exception'] -and $null -ne $ErrorRecord.Exception) {
+        $message = [string]$ErrorRecord.Exception.Message
+        if ($ErrorRecord.PSObject.Properties['FullyQualifiedErrorId']) {
+            $fullyQualifiedId = [string]$ErrorRecord.FullyQualifiedErrorId
+        }
+    }
+    else {
+        $message = [string]$ErrorRecord
+    }
+    if ([string]::IsNullOrWhiteSpace($message)) {
+        $message = [string]$ErrorRecord
+    }
+    if ($message -match '(?i)(invalid class|WBEM_E_INVALID_CLASS|MI_RESULT_INVALID_CLASS|0x80041010)') { return $true }
+    if ($fullyQualifiedId -match '(?i)(MI_RESULT_INVALID_CLASS|HRESULT 0x80041010|0x80041010)') { return $true }
+    return $false
+}
+
 function Get-OpenPathManagedMdmAppLockerInstanceCount {
     <#
     .SYNOPSIS
@@ -107,17 +139,45 @@ function Get-OpenPathManagedMdmAppLockerInstanceCount {
     }
     $namespace = 'root\cimv2\mdm\dmmap'
     $parentId = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'
-    $classes = @(
+    $requiredClasses = @(
         'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03',
         'MDM_AppLocker_Script03',
         'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'
     )
+    $optionalClasses = @(
+        'MDM_AppLocker_MSI03',
+        'MDM_AppLocker_DLL03'
+    )
     $count = 0
-    foreach ($className in $classes) {
+    foreach ($className in $requiredClasses) {
         try {
             $instances = @(Get-CimInstance -Namespace $namespace -ClassName $className -ErrorAction Stop)
         }
         catch {
+            throw 'Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.'
+        }
+        foreach ($instance in $instances) {
+            if ($null -eq $instance) { continue }
+            if ($instance.PSObject.Properties['ParentID'] -and [string]$instance.ParentID -eq $parentId) {
+                $count++
+            }
+        }
+    }
+    foreach ($className in $optionalClasses) {
+        if (Get-Command -Name 'Get-CimClass' -ErrorAction SilentlyContinue) {
+            try {
+                $null = Get-CimClass -Namespace $namespace -ClassName $className -ErrorAction Stop
+            }
+            catch {
+                if (Test-OpenPathCleanupMdmClassNotFoundError -ErrorRecord $_) { continue }
+                throw 'Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.'
+            }
+        }
+        try {
+            $instances = @(Get-CimInstance -Namespace $namespace -ClassName $className -ErrorAction Stop)
+        }
+        catch {
+            if (Test-OpenPathCleanupMdmClassNotFoundError -ErrorRecord $_) { continue }
             throw 'Unable to inspect OpenPath MDM AppLocker instances; manual recovery is required.'
         }
         foreach ($instance in $instances) {

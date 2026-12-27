@@ -15,6 +15,13 @@ $script:OpenPathMdmCollectionCatalog = [ordered]@{
     Script = @{ Class = 'MDM_AppLocker_Script03'; Instance = 'Script' }
     Appx = @{ Class = 'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'; Instance = 'StoreApps' }
 }
+$script:OpenPathMdmCleanupCollectionCatalog = [ordered]@{
+    Exe = @{ Class = 'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03'; Instance = 'EXE'; Optional = $false }
+    Script = @{ Class = 'MDM_AppLocker_Script03'; Instance = 'Script'; Optional = $false }
+    Appx = @{ Class = 'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'; Instance = 'StoreApps'; Optional = $false }
+    Msi = @{ Class = 'MDM_AppLocker_MSI03'; Instance = 'MSI'; Optional = $true }
+    Dll = @{ Class = 'MDM_AppLocker_DLL03'; Instance = 'DLL'; Optional = $true }
+}
 # First published release keeps the MDM channel off unless the operator turns it
 # on in config.json. The next release can flip this default once rollback safety
 # with the channel-aware removal path is proven in the field.
@@ -29,6 +36,21 @@ function Get-OpenPathMdmAppLockerCollectionCatalog {
         $copy[$key] = @{
             Class = [string]$script:OpenPathMdmCollectionCatalog[$key].Class
             Instance = [string]$script:OpenPathMdmCollectionCatalog[$key].Instance
+        }
+    }
+    return $copy
+}
+
+function Get-OpenPathMdmAppLockerCleanupCollectionCatalog {
+    [CmdletBinding()]
+    param()
+
+    $copy = [ordered]@{}
+    foreach ($key in $script:OpenPathMdmCleanupCollectionCatalog.Keys) {
+        $copy[$key] = @{
+            Class = [string]$script:OpenPathMdmCleanupCollectionCatalog[$key].Class
+            Instance = [string]$script:OpenPathMdmCleanupCollectionCatalog[$key].Instance
+            Optional = [bool]$script:OpenPathMdmCleanupCollectionCatalog[$key].Optional
         }
     }
     return $copy
