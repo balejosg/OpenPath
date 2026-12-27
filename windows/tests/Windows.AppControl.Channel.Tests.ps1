@@ -76,6 +76,39 @@ Describe 'AppControl channel selection' {
         $enabled.appControlMdmChannelEnabled | Should -BeTrue
     }
 
+    It 'normalizes opt-in MSI and DLL AppLocker flags with safe defaults and truthy strings' {
+        . (Join-Path $script:InternalPath 'OpenPathConfig.Model.ps1')
+
+        $default = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ classroomId = 'c1' })
+        $default.appControlMsiRulesEnabled | Should -BeFalse
+        $default.appControlDllRulesEnabled | Should -BeFalse
+
+        $booleans = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{
+                appControlMsiRulesEnabled = $true
+                appControlDllRulesEnabled = $true
+            })
+        $booleans.appControlMsiRulesEnabled | Should -BeTrue
+        $booleans.appControlDllRulesEnabled | Should -BeTrue
+
+        foreach ($truthy in @('true', ' TRUE ', '1', 'yes', 'on', 'Enabled')) {
+            $parsed = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{
+                    appControlMsiRulesEnabled = $truthy
+                    appControlDllRulesEnabled = $truthy
+                })
+            $parsed.appControlMsiRulesEnabled | Should -BeTrue
+            $parsed.appControlDllRulesEnabled | Should -BeTrue
+        }
+
+        foreach ($falsy in @('false', '0', 'no', 'off', 'disabled', '')) {
+            $parsed = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{
+                    appControlMsiRulesEnabled = $falsy
+                    appControlDllRulesEnabled = $falsy
+                })
+            $parsed.appControlMsiRulesEnabled | Should -BeFalse
+            $parsed.appControlDllRulesEnabled | Should -BeFalse
+        }
+    }
+
     It 'does not require the AppLocker management cmdlets when MDM is selected' {
         $script:TestCommands = $false
         $script:TestMdmClasses = $true

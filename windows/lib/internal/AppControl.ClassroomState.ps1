@@ -352,15 +352,24 @@ function Invoke-OpenPathClassroomAppControlReconcile {
         $afterIntent = Get-OpenPathAppControlIntent -Config $Config -OpenPathRoot $OpenPathRoot
         $applied = $false
         try {
-            if (Get-Command -Name Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue) {
-                $applied = [bool](Set-OpenPathNonAdminAppControl `
-                        -OpenPathRoot $OpenPathRoot `
-                        -Mode $afterIntent.Mode `
-                        -ApprovedBrowsers $afterIntent.ApprovedBrowsers `
-                        -Profile $afterIntent.Profile `
-                        -ApplicationCatalog $afterIntent.ApplicationCatalog `
-                        -ClassroomApplications $applications `
-                        -ActivationTimeoutSeconds 6)
+            $setCommand = Get-Command -Name 'Set-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue
+            if ($setCommand) {
+                $setParams = @{
+                    OpenPathRoot             = $OpenPathRoot
+                    Mode                     = $afterIntent.Mode
+                    ApprovedBrowsers         = $afterIntent.ApprovedBrowsers
+                    Profile                  = $afterIntent.Profile
+                    ApplicationCatalog       = $afterIntent.ApplicationCatalog
+                    ClassroomApplications    = $applications
+                    ActivationTimeoutSeconds = 6
+                }
+                if ($setCommand.Parameters -and $setCommand.Parameters.ContainsKey('EnforceMsiRules')) {
+                    $setParams['EnforceMsiRules'] = [bool]$afterIntent.MsiRulesEnabled
+                }
+                if ($setCommand.Parameters -and $setCommand.Parameters.ContainsKey('EnforceDllRules')) {
+                    $setParams['EnforceDllRules'] = [bool]$afterIntent.DllRulesEnabled
+                }
+                $applied = [bool](Set-OpenPathNonAdminAppControl @setParams)
             }
         }
         catch {

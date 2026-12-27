@@ -150,27 +150,146 @@ Describe 'AppControl MDM channel' {
         $exeList[0].Policy | Should -Match 'caf'
     }
 
-    It 'compares full policies by their MDM collections and ignores Dll and Msi' {
-        $expected = @'
+    It 'compares full policies by their MDM collections and includes active Dll and Msi' {
+        $inactiveExpected = @'
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="NotConfigured" />
+  <RuleCollection Type="Msi" EnforcementMode="Enabled" />
+</AppLockerPolicy>
+'@
+        $inactiveActual = @'
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+</AppLockerPolicy>
+'@
+        Test-OpenPathMdmPolicyXmlEqual -Expected $inactiveExpected -Actual $inactiveActual | Should -BeTrue
+        Test-OpenPathMdmPolicyXmlEqual -Expected $inactiveExpected -Actual ($inactiveActual -replace 'exe allow', 'other') | Should -BeFalse
+
+        $activeExpected = @'
 <AppLockerPolicy Version="1">
   <RuleCollection Type="Exe" EnforcementMode="Enabled">
     <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
   </RuleCollection>
   <RuleCollection Type="Dll" EnforcementMode="Enabled">
-    <FilePathRule Id="44444444-4444-4444-4444-444444444444" Name="dll allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+    <FilePathRule Id="44444444-4444-4444-4444-444444444444" Name="dll allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\*" /></Conditions></FilePathRule>
   </RuleCollection>
-  <RuleCollection Type="Msi" EnforcementMode="NotConfigured" />
+  <RuleCollection Type="Msi" EnforcementMode="Enabled">
+    <FilePathRule Id="55555555-5555-5555-5555-555555555555" Name="msi allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\Installer\*" /></Conditions></FilePathRule>
+  </RuleCollection>
 </AppLockerPolicy>
 '@
-        $actual = @'
+        $missingDll = [regex]::Replace($activeExpected, '(?s)\s*<RuleCollection Type="Dll".*?</RuleCollection>', '')
+        $missingMsi = [regex]::Replace($activeExpected, '(?s)\s*<RuleCollection Type="Msi".*?</RuleCollection>', '')
+
+        Test-OpenPathMdmPolicyXmlEqual -Expected $activeExpected -Actual $activeExpected | Should -BeTrue
+        Test-OpenPathMdmPolicyXmlEqual -Expected $activeExpected -Actual $missingDll | Should -BeFalse
+        Test-OpenPathMdmPolicyXmlEqual -Expected $activeExpected -Actual $missingMsi | Should -BeFalse
+        Test-OpenPathMdmPolicyXmlEqual -Expected $activeExpected -Actual ($activeExpected -replace 'dll allow', 'dll changed') | Should -BeFalse
+        Test-OpenPathMdmPolicyXmlEqual -Expected $activeExpected -Actual ($activeExpected -replace 'msi allow', 'msi changed') | Should -BeFalse
+    }
+
+    It 'writes and reads back active MSI03 and DLL03 collections while preserving foreign instances' {
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'MSI'; Policy = 'foreign' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'DLL'; Policy = 'foreign' })
+
+        $policy = @'
 <AppLockerPolicy Version="1">
   <RuleCollection Type="Exe" EnforcementMode="Enabled">
     <FilePathRule Id="11111111-1111-1111-1111-111111111111" Name="exe allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
   </RuleCollection>
+  <RuleCollection Type="Script" EnforcementMode="Enabled">
+    <FilePathRule Id="22222222-2222-2222-2222-222222222222" Name="script allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="*" /></Conditions></FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Appx" EnforcementMode="Enabled">
+    <FilePublisherRule Id="33333333-3333-3333-3333-333333333333" Name="appx allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePublisherCondition PublisherName="CN=Test" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="*" HighSection="*" /></FilePublisherCondition></Conditions></FilePublisherRule>
+  </RuleCollection>
+  <RuleCollection Type="Msi" EnforcementMode="Enabled">
+    <FilePathRule Id="55555555-5555-5555-5555-555555555555" Name="msi allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\Installer\*" /></Conditions></FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="Enabled">
+    <FilePathRule Id="44444444-4444-4444-4444-444444444444" Name="dll allow" UserOrGroupSid="S-1-5-32-545" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\*" /></Conditions></FilePathRule>
+  </RuleCollection>
 </AppLockerPolicy>
 '@
-        Test-OpenPathMdmPolicyXmlEqual -Expected $expected -Actual $actual | Should -BeTrue
-        Test-OpenPathMdmPolicyXmlEqual -Expected $expected -Actual ($actual -replace 'exe allow', 'other') | Should -BeFalse
+
+        Set-OpenPathMdmAppLockerPolicy -PolicyXml $policy | Should -BeTrue
+
+        $msiList = @($global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'])
+        $dllList = @($global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'])
+        $msiList.Count | Should -Be 2
+        $dllList.Count | Should -Be 2
+        $ownMsi = @($msiList | Where-Object { $_.ParentID -like '*OpenPath' })
+        $ownDll = @($dllList | Where-Object { $_.ParentID -like '*OpenPath' })
+        $ownMsi.Count | Should -Be 1
+        $ownDll.Count | Should -Be 1
+        $ownMsi[0].InstanceID | Should -Be 'MSI'
+        $ownDll[0].InstanceID | Should -Be 'DLL'
+        $ownMsi[0].Policy | Should -Match '^&lt;RuleCollection'
+        $ownDll[0].Policy | Should -Match '^&lt;RuleCollection'
+        @($msiList | Where-Object { $_.ParentID -like '*OtherVendor' }).Count | Should -Be 1
+        @($dllList | Where-Object { $_.ParentID -like '*OtherVendor' }).Count | Should -Be 1
+
+        $read = Get-OpenPathMdmAppLockerPolicyXml
+        $document = [xml]$read
+        $msiCollection = @($document.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Msi' })[0]
+        $dllCollection = @($document.AppLockerPolicy.RuleCollection | Where-Object { $_.GetAttribute('Type') -eq 'Dll' })[0]
+        $msiCollection.FilePathRule.GetAttribute('Name') | Should -Be 'msi allow'
+        $dllCollection.FilePathRule.GetAttribute('Name') | Should -Be 'dll allow'
+    }
+
+    It 'deletes MSI03 and DLL03 on transition back to NotConfigured while preserving foreign instances' {
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'MSI'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'MSI'; Policy = 'foreign' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'] = [System.Collections.Generic.List[object]]::new()
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OpenPath'; InstanceID = 'DLL'; Policy = 'own' })
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'].Add(
+            [pscustomobject]@{ ParentID = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/OtherVendor'; InstanceID = 'DLL'; Policy = 'foreign' })
+
+        Set-OpenPathMdmAppLockerPolicy -PolicyXml (New-TestRulePolicyXml) | Should -BeTrue
+
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_MSI03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_MSI03'][0].ParentID | Should -BeLike '*OtherVendor'
+        @($global:OpenPathMdmTestStore['MDM_AppLocker_DLL03']).Count | Should -Be 1
+        $global:OpenPathMdmTestStore['MDM_AppLocker_DLL03'][0].ParentID | Should -BeLike '*OtherVendor'
+        $read = Get-OpenPathMdmAppLockerPolicyXml
+        $read | Should -Not -Match 'Type="Msi"'
+        $read | Should -Not -Match 'Type="Dll"'
+    }
+
+    It 'fails closed when active <Type> requires an absent <ClassName> class (<ErrorMode>)' -TestCases @(
+        @{ Type = 'Msi'; ClassName = 'MDM_AppLocker_MSI03'; ErrorMode = 'class' }
+        @{ Type = 'Msi'; ClassName = 'MDM_AppLocker_MSI03'; ErrorMode = 'instance' }
+        @{ Type = 'Dll'; ClassName = 'MDM_AppLocker_DLL03'; ErrorMode = 'class' }
+        @{ Type = 'Dll'; ClassName = 'MDM_AppLocker_DLL03'; ErrorMode = 'instance' }
+    ) {
+        param($Type, $ClassName, $ErrorMode)
+        if ($ErrorMode -eq 'class') {
+            $global:OpenPathMdmTestGetClassErrors[$ClassName] = 'Invalid class'
+        }
+        else {
+            $global:OpenPathMdmTestGetInstanceErrors[$ClassName] = 'Invalid class'
+        }
+        $policy = New-TestRulePolicyXml
+        $activeXml = "<RuleCollection Type=`"$Type`" EnforcementMode=`"Enabled`"><FilePathRule Id=`"55555555-5555-5555-5555-555555555555`" Name=`"$Type allow`" Description=`"test`" UserOrGroupSid=`"S-1-5-32-545`" Action=`"Allow`"><Conditions><FilePathCondition Path=`"%WINDIR%\Installer\*`" /></Conditions></FilePathRule></RuleCollection>"
+        $policy = $policy -replace "<RuleCollection Type=`"$Type`" EnforcementMode=`"NotConfigured`" />", $activeXml
+
+        $result = Set-OpenPathMdmAppLockerPolicy -PolicyXml $policy
+
+        $result | Should -BeFalse
+        (Get-OpenPathMdmAppControlLastError) | Should -Be 'appcontrol_mdm_class_unavailable'
     }
 
     It 'returns empty XML when no OpenPath policy is present' {

@@ -140,6 +140,49 @@ Describe 'AppControl intent' {
         $recorded.CommitState | Should -Be 'pending'
         $recorded.InstallState | Should -Be 'installing'
     }
+
+    It 'defaults opt-in MSI and DLL AppLocker flags to off in compatibility mode' {
+        $intent = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{})
+
+        $intent.Profile | Should -Be 'ManagedBrowserCompatibility'
+        $intent.MsiRulesEnabled | Should -BeFalse
+        $intent.DllRulesEnabled | Should -BeFalse
+    }
+
+    It 'forces MSI and DLL AppLocker flags on in the strict profile' {
+        $intent = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{
+                appControlProfile          = 'StrictApplicationAllowlist'
+                appControlMsiRulesEnabled = $false
+                appControlDllRulesEnabled = $false
+            })
+
+        $intent.Profile | Should -Be 'StrictApplicationAllowlist'
+        $intent.MsiRulesEnabled | Should -BeTrue
+        $intent.DllRulesEnabled | Should -BeTrue
+    }
+
+    It 'parses explicit boolean and truthy string MSI and DLL flags' {
+        $enabled = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{
+                appControlMsiRulesEnabled = $true
+                appControlDllRulesEnabled = ' YES '
+            })
+        $enabled.MsiRulesEnabled | Should -BeTrue
+        $enabled.DllRulesEnabled | Should -BeTrue
+
+        $disabled = Get-OpenPathAppControlIntent -Config ([pscustomobject]@{
+                appControlMsiRulesEnabled = $false
+                appControlDllRulesEnabled = 'off'
+            })
+        $disabled.MsiRulesEnabled | Should -BeFalse
+        $disabled.DllRulesEnabled | Should -BeFalse
+
+        $strings = Get-OpenPathAppControlIntent -Config ([ordered]@{
+                appControlMsiRulesEnabled = 'enabled'
+                appControlDllRulesEnabled = '1'
+            })
+        $strings.MsiRulesEnabled | Should -BeTrue
+        $strings.DllRulesEnabled | Should -BeTrue
+    }
 }
 
 Describe 'AppControl posture' {
@@ -447,6 +490,50 @@ Describe 'AppControl posture' {
         }
         finally {
             Remove-Variable -Name PostureObservedArguments -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'forwards opt-in MSI and DLL enforcement flags to a capable health command' {
+        $global:PostureObservedEnforcement = $null
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $OpenPathRoot, [bool]$EnforceMsiRules, [bool]$EnforceDllRules)
+            $global:PostureObservedEnforcement = [pscustomobject]@{
+                Msi = [bool]$EnforceMsiRules
+                Dll = [bool]$EnforceDllRules
+                Bound = $PSBoundParameters
+            }
+            [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
+        }
+
+        try {
+            $config = [pscustomobject]@{
+                appControlCommitState     = 'committed'
+                appControlProfile         = 'ManagedBrowserCompatibility'
+                activeAppControlProfile   = 'ManagedBrowserCompatibility'
+                appControlMsiRulesEnabled = $true
+                appControlDllRulesEnabled = $false
+            }
+            Get-OpenPathAppControlPosture -Config $config | Out-Null
+
+            $global:PostureObservedEnforcement.Msi | Should -BeTrue
+            $global:PostureObservedEnforcement.Dll | Should -BeFalse
+            $global:PostureObservedEnforcement.Bound.ContainsKey('EnforceMsiRules') | Should -BeTrue
+            $global:PostureObservedEnforcement.Bound.ContainsKey('EnforceDllRules') | Should -BeTrue
+
+            $strictConfig = [pscustomobject]@{
+                appControlCommitState     = 'committed'
+                appControlProfile         = 'StrictApplicationAllowlist'
+                activeAppControlProfile   = 'StrictApplicationAllowlist'
+                appControlMsiRulesEnabled = $false
+                appControlDllRulesEnabled = $false
+            }
+            Get-OpenPathAppControlPosture -Config $strictConfig | Out-Null
+
+            $global:PostureObservedEnforcement.Msi | Should -BeTrue
+            $global:PostureObservedEnforcement.Dll | Should -BeTrue
+        }
+        finally {
+            Remove-Variable -Name PostureObservedEnforcement -Scope Global -ErrorAction SilentlyContinue
         }
     }
 }

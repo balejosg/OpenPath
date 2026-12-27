@@ -60,7 +60,9 @@ function Get-OpenPathAppControlIntent {
         'classroomAppControl',
         'appControlCommitState',
         'activeAppControlProfile',
-        'installState'
+        'installState',
+        'appControlMsiRulesEnabled',
+        'appControlDllRulesEnabled'
     )
     $raw = @{}
     foreach ($name in $names) {
@@ -228,6 +230,31 @@ function Get-OpenPathAppControlIntent {
         $classroomListHash = Get-OpenPathClassroomApplicationListHash -Applications $classroomApplications
     }
 
+    $msiRulesEnabled = $false
+    $dllRulesEnabled = $false
+    foreach ($ruleFlagName in @('appControlMsiRulesEnabled', 'appControlDllRulesEnabled')) {
+        $ruleFlagPresent = [bool]$raw[$ruleFlagName].Present
+        $ruleFlagValue = $raw[$ruleFlagName].Value
+        $ruleFlagEnabled = $false
+        if ($ruleFlagPresent -and $null -ne $ruleFlagValue) {
+            if ($ruleFlagValue -is [bool]) {
+                $ruleFlagEnabled = [bool]$ruleFlagValue
+            }
+            elseif ($ruleFlagValue -is [string]) {
+                $ruleFlagEnabled = ([string]$ruleFlagValue).Trim().ToLowerInvariant() -in @('true', '1', 'yes', 'on', 'enabled')
+            }
+            else {
+                try { $ruleFlagEnabled = [bool]$ruleFlagValue } catch { $ruleFlagEnabled = $false }
+            }
+        }
+        if ($ruleFlagName -eq 'appControlMsiRulesEnabled') { $msiRulesEnabled = $ruleFlagEnabled }
+        else { $dllRulesEnabled = $ruleFlagEnabled }
+    }
+    if ($profile -eq 'StrictApplicationAllowlist') {
+        $msiRulesEnabled = $true
+        $dllRulesEnabled = $true
+    }
+
     return [pscustomobject][ordered]@{
         ConfigAvailable        = [bool]($null -ne $Config)
         Required               = [bool]$required
@@ -244,6 +271,8 @@ function Get-OpenPathAppControlIntent {
         ClassroomState         = [string]$classroomStateValue
         ClassroomApplications  = @($classroomApplications)
         ClassroomListHash      = [string]$classroomListHash
+        MsiRulesEnabled        = [bool]$msiRulesEnabled
+        DllRulesEnabled        = [bool]$dllRulesEnabled
     }
 }
 
@@ -296,6 +325,17 @@ function Get-OpenPathAppControlPosture {
                 $healthParameters['ClassroomApplications'] = @($intent.ClassroomApplications)
                 if (-not [string]::IsNullOrWhiteSpace($OpenPathRoot)) {
                     $healthParameters['OpenPathRoot'] = $OpenPathRoot
+                }
+                $healthCommand = Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue
+                if ($healthCommand -and $healthCommand.PSObject.Properties['Parameters'] -and
+                    $null -ne $healthCommand.Parameters -and
+                    $healthCommand.Parameters.ContainsKey('EnforceMsiRules')) {
+                    $healthParameters['EnforceMsiRules'] = [bool]$intent.MsiRulesEnabled
+                }
+                if ($healthCommand -and $healthCommand.PSObject.Properties['Parameters'] -and
+                    $null -ne $healthCommand.Parameters -and
+                    $healthCommand.Parameters.ContainsKey('EnforceDllRules')) {
+                    $healthParameters['EnforceDllRules'] = [bool]$intent.DllRulesEnabled
                 }
                 $observed = Get-OpenPathNonAdminAppControlHealth @healthParameters
             }

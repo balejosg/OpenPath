@@ -968,6 +968,13 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
         $approvedApplicationCatalog = Get-OpenPathInstallerConfigValue -Config $config -PropertyName 'approvedApplicationCatalog' -DefaultValue $null
         if ($enableNonAdminAppControl) {
             $appControlDiagnosticPath = if ($FailureStatusPath) { "$FailureStatusPath.appcontrol.json" } else { '' }
+            $appControlSetParameters = @{}
+            if ($script:OpenPathAppControlCommands.Set.Parameters -and $script:OpenPathAppControlCommands.Set.Parameters.ContainsKey('EnforceMsiRules')) {
+                $appControlSetParameters['EnforceMsiRules'] = [bool]$appControlIntent.MsiRulesEnabled
+            }
+            if ($script:OpenPathAppControlCommands.Set.Parameters -and $script:OpenPathAppControlCommands.Set.Parameters.ContainsKey('EnforceDllRules')) {
+                $appControlSetParameters['EnforceDllRules'] = [bool]$appControlIntent.DllRulesEnabled
+            }
             $appControlApplied = [bool](& $script:OpenPathAppControlCommands.Set `
                     -OpenPathRoot $OpenPathRoot `
                     -Mode $nonAdminAppControlMode `
@@ -976,6 +983,7 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
                     -ApplicationCatalog $approvedApplicationCatalog `
                     -ClassroomApplications $classroomApplications `
                     -DiagnosticStatusPath $appControlDiagnosticPath `
+                    @appControlSetParameters `
                     -WhatIf:$WhatIfPreference)
             if ($appControlDiagnosticPath -and (Test-Path -LiteralPath $appControlDiagnosticPath -PathType Leaf)) {
                 try {
@@ -988,12 +996,20 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control' -Action {
             if (-not $appControlApplied) {
                 throw 'Set-OpenPathNonAdminAppControl did not apply the required AppControl boundary.'
             }
+            $appControlTestParameters = @{}
+            if ($script:OpenPathAppControlCommands.Test.Parameters -and $script:OpenPathAppControlCommands.Test.Parameters.ContainsKey('EnforceMsiRules')) {
+                $appControlTestParameters['EnforceMsiRules'] = [bool]$appControlIntent.MsiRulesEnabled
+            }
+            if ($script:OpenPathAppControlCommands.Test.Parameters -and $script:OpenPathAppControlCommands.Test.Parameters.ContainsKey('EnforceDllRules')) {
+                $appControlTestParameters['EnforceDllRules'] = [bool]$appControlIntent.DllRulesEnabled
+            }
             if (-not (& $script:OpenPathAppControlCommands.Test `
                         -Mode $nonAdminAppControlMode `
                         -ApprovedBrowsers $approvedStudentBrowsers `
                         -Profile $appControlProfile `
                         -ApplicationCatalog $approvedApplicationCatalog `
-                        -ClassroomApplications $classroomApplications)) {
+                        -ClassroomApplications $classroomApplications `
+                        @appControlTestParameters)) {
                 throw 'OpenPath AppControl boundary did not validate after installation.'
             }
 

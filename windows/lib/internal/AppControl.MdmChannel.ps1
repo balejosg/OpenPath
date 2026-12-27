@@ -95,6 +95,18 @@ function ConvertTo-OpenPathMdmCanonicalXmlText {
     }
 }
 
+function Test-OpenPathMdmRuleCollectionActive {
+    param([AllowNull()][object]$Collection)
+
+    if ($null -eq $Collection) { return $false }
+    if ($Collection -isnot [System.Xml.XmlElement]) { return $false }
+    if ([string]$Collection.GetAttribute('EnforcementMode') -eq 'NotConfigured') { return $false }
+    $elementRules = @($Collection.ChildNodes | Where-Object {
+            $null -ne $_ -and $_.NodeType -eq [System.Xml.XmlNodeType]::Element
+        })
+    return ($elementRules.Count -gt 0)
+}
+
 function ConvertTo-OpenPathMdmComparableXmlText {
     param([AllowNull()][AllowEmptyString()][string]$XmlText = '')
 
@@ -108,9 +120,9 @@ function ConvertTo-OpenPathMdmComparableXmlText {
             foreach ($collection in @($document.AppLockerPolicy.RuleCollection)) {
                 if ($null -eq $collection) { continue }
                 $type = [string]$collection.GetAttribute('Type')
-                if ($type -notin @('Exe', 'Script', 'Appx')) {
-                    [void]$collection.ParentNode.RemoveChild($collection)
-                }
+                if ($type -in @('Exe', 'Script', 'Appx')) { continue }
+                if ($type -in @('Msi', 'Dll') -and (Test-OpenPathMdmRuleCollectionActive -Collection $collection)) { continue }
+                [void]$collection.ParentNode.RemoveChild($collection)
             }
         }
         return [string]$document.DocumentElement.OuterXml
@@ -169,7 +181,8 @@ function Test-OpenPathMdmClassNotFoundError {
 function Get-OpenPathMdmClassInstances {
     param(
         [Parameter(Mandatory = $true)][string]$CollectionKey,
-        [switch]$OwnOnly
+        [switch]$OwnOnly,
+        [switch]$RequireClass
     )
 
     if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
@@ -189,7 +202,10 @@ function Get-OpenPathMdmClassInstances {
             $null = Get-CimClass -Namespace $namespace -ClassName ([string]$spec.Class) -ErrorAction Stop
         }
         catch {
-            if (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_) { return @() }
+            if (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_) {
+                if ($RequireClass) { throw 'appcontrol_mdm_class_unavailable' }
+                return @()
+            }
             throw
         }
     }
@@ -197,7 +213,10 @@ function Get-OpenPathMdmClassInstances {
         $instances = @(Get-CimInstance -Namespace $namespace -ClassName ([string]$spec.Class) -ErrorAction Stop)
     }
     catch {
-        if ($isOptional -and (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_)) { return @() }
+        if ($isOptional -and (Test-OpenPathMdmClassNotFoundError -ErrorRecord $_)) {
+            if ($RequireClass) { throw 'appcontrol_mdm_class_unavailable' }
+            return @()
+        }
         throw
     }
     if (-not $OwnOnly) { return $instances }
@@ -285,7 +304,7 @@ function Set-OpenPathMdmAppLockerPolicy {
     )
 
     Set-OpenPathMdmAppControlLastError -Message ''
-    $catalog = Get-OpenPathMdmAppLockerCollectionCatalog
+    $fullCatalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
     try {
         if ([string]::IsNullOrWhiteSpace($PolicyXml)) {
             throw 'appcontrol_mdm_policy_invalid'
@@ -296,28 +315,35 @@ function Set-OpenPathMdmAppLockerPolicy {
         }
         $namespace = Get-OpenPathMdmAppLockerNamespace
         $expected = @{}
-        foreach ($key in $catalog.Keys) {
+        foreach ($key in $fullCatalog.Keys) {
             $expected[[string]$key] = ''
-            $spec = $catalog[$key]
+            $spec = $fullCatalog[$key]
             $collection = @($policyDocument.AppLockerPolicy.RuleCollection | Where-Object {
                     $null -ne $_ -and $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and
                     $_.GetAttribute('Type') -eq [string]$key
                 } | Select-Object -First 1)
-            $own = @(Get-OpenPathMdmClassInstances -CollectionKey $key -OwnOnly)
-            $matching = @($own | Where-Object {
-                    $_.PSObject.Properties['InstanceID'] -and
-                    [string]$_.InstanceID -eq [string]$spec.Instance
-                })
-            if ($collection.Count -eq 0 -or
-                @($collection[0].ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element }).Count -eq 0) {
+            $active = ($collection.Count -gt 0) -and (Test-OpenPathMdmRuleCollectionActive -Collection $collection[0])
+            if (-not $active) {
+                $own = @(Get-OpenPathMdmClassInstances -CollectionKey $key -OwnOnly)
                 foreach ($instance in @($own)) {
                     Remove-CimInstance -CimInstance $instance -ErrorAction Stop
                 }
+                $remaining = @(Get-OpenPathMdmClassInstances -CollectionKey $key -OwnOnly)
+                if ($remaining.Count -gt 0) {
+                    Set-OpenPathMdmAppControlLastError -Message 'appcontrol_mdm_policy_remove_unverified'
+                    return $false
+                }
+                $expected[[string]$key] = ''
                 continue
             }
 
             $collectionXml = [string]$collection[0].OuterXml
             $payload = [System.Net.WebUtility]::HtmlEncode($collectionXml)
+            $own = @(Get-OpenPathMdmClassInstances -CollectionKey $key -OwnOnly -RequireClass)
+            $matching = @($own | Where-Object {
+                    $_.PSObject.Properties['InstanceID'] -and
+                    [string]$_.InstanceID -eq [string]$spec.Instance
+                })
             if ($matching.Count -gt 0) {
                 $target = $matching[0]
                 if ($target.PSObject.Properties['Policy']) {
@@ -327,7 +353,7 @@ function Set-OpenPathMdmAppLockerPolicy {
                     $target | Add-Member -MemberType NoteProperty -Name Policy -Value $payload -Force
                 }
                 Set-CimInstance -CimInstance $target -ErrorAction Stop
-                foreach ($extra in @($matching | Select-Object -Skip 1)) {
+                foreach ($extra in @($own | Where-Object { -not [object]::ReferenceEquals($_, $target) })) {
                     Remove-CimInstance -CimInstance $extra -ErrorAction Stop
                 }
             }
@@ -338,26 +364,17 @@ function Set-OpenPathMdmAppLockerPolicy {
                     Policy = $payload
                 }
                 New-CimInstance -Namespace $namespace -ClassName ([string]$spec.Class) -Property $properties -ErrorAction Stop | Out-Null
+                foreach ($extra in @($own)) {
+                    Remove-CimInstance -CimInstance $extra -ErrorAction Stop
+                }
             }
             $expected[[string]$key] = $collectionXml
         }
 
-        $readbackMap = Get-OpenPathMdmCollectionMap
-        foreach ($key in $catalog.Keys) {
+        $readbackMap = Get-OpenPathMdmCollectionMap -IncludeCleanupCollections
+        foreach ($key in $fullCatalog.Keys) {
             if (-not (Test-OpenPathMdmPolicyXmlEqual -Expected ([string]$expected[[string]$key]) -Actual ([string]$readbackMap[[string]$key]))) {
                 Set-OpenPathMdmAppControlLastError -Message 'appcontrol_mdm_policy_readback_mismatch'
-                return $false
-            }
-        }
-        $cleanupCatalog = Get-OpenPathMdmAppLockerCleanupCollectionCatalog
-        foreach ($extraKey in $cleanupCatalog.Keys) {
-            if ($catalog.Contains($extraKey)) { continue }
-            foreach ($instance in @(Get-OpenPathMdmClassInstances -CollectionKey $extraKey -OwnOnly)) {
-                Remove-CimInstance -CimInstance $instance -ErrorAction Stop
-            }
-            $remaining = @(Get-OpenPathMdmClassInstances -CollectionKey $extraKey -OwnOnly)
-            if ($remaining.Count -gt 0) {
-                Set-OpenPathMdmAppControlLastError -Message 'appcontrol_mdm_policy_remove_unverified'
                 return $false
             }
         }

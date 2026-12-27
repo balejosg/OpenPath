@@ -111,6 +111,21 @@ function ConvertTo-OpenPathNormalizedConfig {
     }
     Set-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -Value ([bool]$mdmChannelEnabled)
 
+    # Opt-in AppLocker enforcement for MSI and DLL collections. Both default off
+    # for two-release rollback safety; missing keys keep the published default.
+    foreach ($ruleFlagName in @('appControlMsiRulesEnabled', 'appControlDllRulesEnabled')) {
+        $ruleFlagValue = Get-OpenPathConfigValue -Config $normalized -Name $ruleFlagName -DefaultValue $false
+        if ($ruleFlagValue -is [string]) {
+            $ruleFlagText = ([string]$ruleFlagValue).Trim().ToLowerInvariant()
+            if ($ruleFlagText -in @('true', '1', 'yes', 'on', 'enabled')) { $ruleFlagEnabled = $true }
+            else { $ruleFlagEnabled = $false }
+        }
+        else {
+            try { $ruleFlagEnabled = [bool]$ruleFlagValue } catch { $ruleFlagEnabled = $false }
+        }
+        Set-OpenPathConfigValue -Config $normalized -Name $ruleFlagName -Value ([bool]$ruleFlagEnabled)
+    }
+
     # Kill switch of the embedded-only navigation guard; a missing key keeps the rule active.
     $navigationGuardValue = Get-OpenPathConfigValue -Config $normalized -Name 'embeddedOnlyNavigationGuardDisabled' -DefaultValue $false
     $navigationGuardDisabled = ([string]$navigationGuardValue).Trim().ToLowerInvariant() -in @('1', 'true', 'yes', 'on', 'disabled')

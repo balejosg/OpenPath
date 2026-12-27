@@ -383,6 +383,57 @@ Describe "Watchdog Script" {
             }
         }
 
+        It "Forwards opt-in MSI and DLL enforcement flags to AppControl repair (Msi=<Msi>, Dll=<Dll>)" -TestCases @(
+            @{ Msi = $true; Dll = $false }
+            @{ Msi = $false; Dll = $true }
+        ) {
+            param($Msi, $Dll)
+            $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+            . $helperPath
+
+            $global:opRepairEnforcement = $null
+            function global:Write-OpenPathLog {}
+            function global:Get-LocalGroup { param([string]$Name) [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
+            function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+            function global:Get-OpenPathNonAdminAppControlHealth {
+                [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') }
+            }
+            function global:Set-OpenPathNonAdminAppControl {
+                param($OpenPathRoot, $Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $ClassroomApplications, [bool]$EnforceMsiRules, [bool]$EnforceDllRules)
+                $global:opRepairEnforcement = [pscustomobject]@{
+                    Msi   = [bool]$EnforceMsiRules
+                    Dll   = [bool]$EnforceDllRules
+                    Bound = $PSBoundParameters
+                }
+                return $false
+            }
+
+            try {
+                $config = [pscustomobject]@{
+                    enableNonAdminAppControl   = $true
+                    nonAdminAppControlMode     = 'Enforced'
+                    appControlProfile          = 'ManagedBrowserCompatibility'
+                    appControlMsiRulesEnabled = $Msi
+                    appControlDllRulesEnabled = $Dll
+                    appControlCommitState      = 'committed'
+                    activeAppControlProfile    = 'ManagedBrowserCompatibility'
+                }
+
+                $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $TestDrive
+
+                $global:opRepairEnforcement | Should -Not -BeNullOrEmpty
+                $global:opRepairEnforcement.Msi | Should -Be $Msi
+                $global:opRepairEnforcement.Dll | Should -Be $Dll
+                $global:opRepairEnforcement.Bound.ContainsKey('EnforceMsiRules') | Should -BeTrue
+                $global:opRepairEnforcement.Bound.ContainsKey('EnforceDllRules') | Should -BeTrue
+                $result.Issues | Should -Contain 'AppControl repair failed; policy is not active in Enforced mode'
+            }
+            finally {
+                Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Variable -Name opRepairEnforcement -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
         It "Passes DiagnosticStatusPath to repair, logs sanitized failure diagnostics, and removes them after verified recovery" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
             . $helperPath

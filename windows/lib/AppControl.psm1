@@ -498,6 +498,23 @@ function Get-OpenPathMicrosoftAppxPublisherNames {
     )
 }
 
+function Get-OpenPathBrowserPluginDllPublisherNames {
+    <#
+    .SYNOPSIS
+    Returns the signer distinguished names for browser plugin DLLs loaded in compatibility mode.
+    #>
+    [CmdletBinding()]
+    param()
+
+    return @(
+        'O=MOZILLA CORPORATION, L=SAN FRANCISCO, S=CALIFORNIA, C=US',
+        'O=MOZILLA CORPORATION, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US',
+        'O=MOZILLA FOUNDATION, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US',
+        'O=GOOGLE LLC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US',
+        'O=GOOGLE INC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US'
+    )
+}
+
 function Get-OpenPathSkypeAppxPackageIdentity {
     <#
     .SYNOPSIS
@@ -643,8 +660,15 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         [object[]]$ClassroomApplications = @(),
 
         [AllowNull()]
-        [string[]]$AdminUserSids = $null
+        [string[]]$AdminUserSids = $null,
+
+        [bool]$EnforceMsiRules = $false,
+
+        [bool]$EnforceDllRules = $false
     )
+
+    $effectiveEnforceMsi = ($Profile -eq 'StrictApplicationAllowlist') -or [bool]$EnforceMsiRules
+    $effectiveEnforceDll = ($Profile -eq 'StrictApplicationAllowlist') -or [bool]$EnforceDllRules
 
     if ($null -eq $AdminUserSids) {
         $AdminUserSids = @(Get-OpenPathAdministratorUserSids)
@@ -811,6 +835,14 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
     if ($Profile -eq 'ManagedBrowserCompatibility') {
         $allowPathsByCollection.Exe = @($allowPaths)
         $allowPathsByCollection.Script = @($allowPaths)
+        if ($effectiveEnforceMsi) {
+            $allowPathsByCollection.Msi = @('%WINDIR%\Installer\*')
+            $windowsRuntimeAllowPathsByCollection.Msi = @('%WINDIR%\Installer\*')
+        }
+        if ($effectiveEnforceDll) {
+            $windowsRuntimeAllowPathsByCollection.Dll = @('%WINDIR%\*', '%PROGRAMFILES%\*')
+            $allowPathsByCollection.Dll = @(@('%WINDIR%\*', $openPathRuntimePath, '%PROGRAMFILES%\*') + $windowsAppsPaths | Sort-Object -Unique)
+        }
     }
 
     $unapprovedBrowserDenyPaths = @()
@@ -1017,7 +1049,12 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         Profile = $Profile
         Mode = $Mode
         EnforcementMode = if ($Mode -eq 'AuditOnly') { 'AuditOnly' } else { 'Enabled' }
-        EnforcedCollections = if ($Profile -eq 'StrictApplicationAllowlist') { @('Exe', 'Script', 'Msi', 'Appx', 'Dll') } else { @('Exe', 'Script', 'Appx') }
+        EnforcedCollections = if ($Profile -eq 'StrictApplicationAllowlist') { @('Exe', 'Script', 'Msi', 'Appx', 'Dll') } else {
+            $enforced = @('Exe', 'Script', 'Appx')
+            if ($effectiveEnforceMsi) { $enforced += 'Msi' }
+            if ($effectiveEnforceDll) { $enforced += 'Dll' }
+            $enforced
+        }
         RestrictedSid = Get-OpenPathRestrictedGroupSid
         AdminSid = 'S-1-5-32-544'
         AdminUserSids = @($AdminUserSids)
@@ -1031,6 +1068,9 @@ function New-OpenPathNonAdminAppLockerPolicySpec {
         ApprovedApplicationPublishersByCollection = $approvedApplicationPublishersByCollection
         ApprovedApplicationHashesByCollection = $approvedApplicationHashesByCollection
         ClassroomApplicationPublishers = @($classroomApplicationPublishers)
+        BrowserPluginDllPublisherNames = if ($Profile -eq 'ManagedBrowserCompatibility' -and $effectiveEnforceDll) { @(Get-OpenPathBrowserPluginDllPublisherNames) } else { @() }
+        EnforceMsiRules = [bool]$effectiveEnforceMsi
+        EnforceDllRules = [bool]$effectiveEnforceDll
         ApprovedAppxBrowserProducts = @($approvedAppxBrowserProducts)
         WindowsRuntimeBaseline = $WindowsRuntimeBaseline
         BrowserInventory = $BrowserInventory
@@ -1273,7 +1313,11 @@ function New-OpenPathAppLockerPolicyXml {
 
     $ruleCollections = @()
     $strictProfile = $Spec.PSObject.Properties['Profile'] -and $Spec.Profile -eq 'StrictApplicationAllowlist'
-    $fileCollectionTypes = if ($strictProfile) { @('Exe', 'Script', 'Msi', 'Dll') } else { @('Exe', 'Script') }
+    $enforcedMsi = 'Msi' -in @($Spec.EnforcedCollections)
+    $enforcedDll = 'Dll' -in @($Spec.EnforcedCollections)
+    $fileCollectionTypes = @('Exe', 'Script')
+    if ($enforcedMsi) { $fileCollectionTypes += 'Msi' }
+    if ($enforcedDll) { $fileCollectionTypes += 'Dll' }
     foreach ($collectionType in $fileCollectionTypes) {
         $rules = @()
         $denyPaths = @($Spec.UserWritableDenyPaths)
@@ -1317,9 +1361,15 @@ function New-OpenPathAppLockerPolicyXml {
         # the machine.  Every enforced file collection that must start Windows
         # binaries keeps the same base as strict; the restricted-user projection
         # below still governs what non-admin users may launch.
-        $windowsRuntimeBaseCollections = if ($strictProfile) { @('Exe', 'Dll') } else { @('Exe') }
-        if ($collectionType -in $windowsRuntimeBaseCollections) {
+        $windowsRuntimeBaseCollections = if ($strictProfile) { @('Exe', 'Dll') } else { @('Exe', 'Dll', 'Msi') }
+        if ($collectionType -in @('Exe', 'Dll') -and $collectionType -in $windowsRuntimeBaseCollections) {
             $rules += New-OpenPathFilePathRuleXml -CollectionType $collectionType -Name "$script:OpenPathAppControlRulePrefix $collectionType Windows runtime base" -Sid 'S-1-1-0' -Action 'Allow' -Path '%WINDIR%\*' -Exceptions @('%WINDIR%\Temp\*')
+        }
+        if ($collectionType -eq 'Dll' -and -not $strictProfile) {
+            $rules += New-OpenPathFilePathRuleXml -CollectionType $collectionType -Name "$script:OpenPathAppControlRulePrefix $collectionType Windows runtime base Program Files" -Sid 'S-1-1-0' -Action 'Allow' -Path '%PROGRAMFILES%\*'
+        }
+        if ($collectionType -eq 'Msi' -and -not $strictProfile) {
+            $rules += New-OpenPathFilePathRuleXml -CollectionType $collectionType -Name "$script:OpenPathAppControlRulePrefix $collectionType Windows Installer cache" -Sid 'S-1-1-0' -Action 'Allow' -Path '%WINDIR%\Installer\*'
         }
 
         $collectionAllowPaths = @($Spec.AllowPaths)
@@ -1328,13 +1378,16 @@ function New-OpenPathAppLockerPolicyXml {
         }
         foreach ($path in $collectionAllowPaths) {
             $exceptions = @()
-            if ($strictProfile -and $collectionType -in @('Exe', 'Dll') -and $path -eq '%WINDIR%\*') {
+            if ($collectionType -eq 'Dll' -and $path -eq '%WINDIR%\*') {
                 # The Everyone runtime base deliberately excludes the
                 # user-writable Windows temp root.  Keep the same exclusion on
-                # the restricted-user projection; otherwise this narrower
-                # rule would re-open the writable location.
+                # the restricted-user projection in both profiles; otherwise
+                # this narrower rule would re-open the writable location.
                 $exceptions = @('%WINDIR%\Temp\*')
-                if ($collectionType -eq 'Exe') { $exceptions += @($Spec.BlockedWindowsTools) }
+            }
+            elseif ($strictProfile -and $collectionType -eq 'Exe' -and $path -eq '%WINDIR%\*') {
+                $exceptions = @('%WINDIR%\Temp\*')
+                $exceptions += @($Spec.BlockedWindowsTools)
             }
             elseif ($collectionType -eq 'Exe' -and $path -eq '%WINDIR%\*') {
                 $exceptions = @($Spec.BlockedWindowsTools)
@@ -1357,11 +1410,20 @@ function New-OpenPathAppLockerPolicyXml {
                     -Sid $Spec.RestrictedSid -Action 'Allow' -Sha256 $hash.Sha256 -FileName $hash.FileName
             }
         }
-        if ($collectionType -eq 'Exe' -and $Spec.PSObject.Properties['ClassroomApplicationPublishers']) {
+        if (($collectionType -eq 'Exe' -or ($collectionType -eq 'Dll' -and $enforcedDll -and -not $strictProfile)) -and $Spec.PSObject.Properties['ClassroomApplicationPublishers']) {
             foreach ($publisher in @($Spec.ClassroomApplicationPublishers)) {
                 $rules += New-OpenPathFilePublisherRuleXml -Name "$script:OpenPathAppControlRulePrefix $collectionType users allow classroom app $($publisher.Id)" `
                     -Sid $Spec.RestrictedSid -Action 'Allow' -PublisherName $publisher.PublisherName `
                     -ProductName $publisher.ProductName -BinaryName '*' -LowVersion '*' -HighVersion '*'
+            }
+        }
+        if ($collectionType -eq 'Dll' -and -not $strictProfile -and $Spec.PSObject.Properties['BrowserPluginDllPublisherNames']) {
+            foreach ($publisherName in @($Spec.BrowserPluginDllPublisherNames)) {
+                if ([string]::IsNullOrWhiteSpace([string]$publisherName)) { continue }
+                $publisherId = ([string]$publisherName -replace '[^0-9A-Za-z]+', '-').Trim('-')
+                $rules += New-OpenPathFilePublisherRuleXml -Name "$script:OpenPathAppControlRulePrefix $collectionType users allow browser plugin dll $publisherId" `
+                    -Sid $Spec.RestrictedSid -Action 'Allow' -PublisherName ([string]$publisherName) `
+                    -ProductName '*' -BinaryName '*' -LowVersion '*' -HighVersion '*'
             }
         }
 
@@ -1438,16 +1500,18 @@ function New-OpenPathAppLockerPolicyXml {
     }
     $ruleCollections += "    <RuleCollection Type=`"Appx`" EnforcementMode=`"$($Spec.EnforcementMode)`">`n$($appxRules -join "`n")`n    </RuleCollection>"
 
-    $emptyCollections = if (-not $strictProfile) {
-        "    <RuleCollection Type=`"Dll`" EnforcementMode=`"NotConfigured`" />`n    <RuleCollection Type=`"Msi`" EnforcementMode=`"NotConfigured`" />"
+    $emptyCollections = [System.Collections.Generic.List[string]]::new()
+    if (-not $enforcedDll) {
+        [void]$emptyCollections.Add('    <RuleCollection Type="Dll" EnforcementMode="NotConfigured" />')
     }
-    else {
-        ''
+    if (-not $enforcedMsi) {
+        [void]$emptyCollections.Add('    <RuleCollection Type="Msi" EnforcementMode="NotConfigured" />')
     }
+    $emptyCollectionsXml = $emptyCollections -join "`n"
     return @"
 <AppLockerPolicy Version="1">
 $($ruleCollections -join "`n")
-$emptyCollections
+$emptyCollectionsXml
 </AppLockerPolicy>
 "@
 }
@@ -2253,10 +2317,16 @@ function Test-OpenPathAppLockerBoundaryPolicy {
         [AllowNull()]
         [object[]]$ClassroomApplications = @(),
 
-        [string]$OpenPathRoot = $script:OpenPathRoot
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+
+        [bool]$EnforceMsiRules = $false,
+
+        [bool]$EnforceDllRules = $false
     )
 
-    $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $BrowserInventory -WindowsRuntimeBaseline $WindowsRuntimeBaseline -ClassroomApplications $ClassroomApplications
+    $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $BrowserInventory -WindowsRuntimeBaseline $WindowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -EnforceMsiRules $EnforceMsiRules -EnforceDllRules $EnforceDllRules
+    $enforcedMsi = 'Msi' -in @($spec.EnforcedCollections)
+    $enforcedDll = 'Dll' -in @($spec.EnforcedCollections)
     $expectedMode = $spec.EnforcementMode
     $exeCollection = Get-OpenPathAppLockerCollection -PolicyXml $PolicyXml -Type 'Exe'
     $scriptCollection = Get-OpenPathAppLockerCollection -PolicyXml $PolicyXml -Type 'Script'
@@ -2268,7 +2338,10 @@ function Test-OpenPathAppLockerBoundaryPolicy {
         @($exeCollection, $scriptCollection, $msiCollection, $dllCollection, $appxCollection)
     }
     else {
-        @($exeCollection, $scriptCollection, $appxCollection)
+        $required = @($exeCollection, $scriptCollection, $appxCollection)
+        if ($enforcedMsi) { $required += $msiCollection }
+        if ($enforcedDll) { $required += $dllCollection }
+        $required
     }
     foreach ($collection in $requiredCollections) {
         if (-not (Test-OpenPathAppLockerCollectionMode -Collection $collection -ExpectedMode $expectedMode)) {
@@ -2280,7 +2353,10 @@ function Test-OpenPathAppLockerBoundaryPolicy {
         @($exeCollection, $scriptCollection, $msiCollection, $dllCollection)
     }
     else {
-        @($exeCollection, $scriptCollection)
+        $adminFiles = @($exeCollection, $scriptCollection)
+        if ($enforcedMsi) { $adminFiles += $msiCollection }
+        if ($enforcedDll) { $adminFiles += $dllCollection }
+        $adminFiles
     }
     foreach ($collection in $adminFileCollections) {
         foreach ($sid in @($spec.AdminSid, $spec.SystemSid)) {
@@ -2386,6 +2462,112 @@ function Test-OpenPathAppLockerBoundaryPolicy {
         $runtimeBaseExceptions = @($runtimeBaseRules[0].Exceptions.FilePathCondition | ForEach-Object { $_.GetAttribute('Path') })
         if ($runtimeBaseExceptions.Count -ne 1 -or $runtimeBaseExceptions[0] -ne '%WINDIR%\Temp\*') { return $false }
 
+        if ($enforcedMsi) {
+            if (-not (Test-OpenPathFilePathRulePresent -Collection $msiCollection -Action 'Allow' -Sid 'S-1-1-0' -Path '%WINDIR%\Installer\*')) { return $false }
+            if (-not (Test-OpenPathFilePathRulePresent -Collection $msiCollection -Action 'Allow' -Sid $spec.RestrictedSid -Path '%WINDIR%\Installer\*')) { return $false }
+            foreach ($forbiddenPath in @('%WINDIR%\*', '%PROGRAMFILES%\*')) {
+                $forbiddenRules = @($msiCollection.FilePathRule | Where-Object {
+                        $null -ne $_ -and
+                        $_.GetAttribute('Action') -eq 'Allow' -and
+                        $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                        $_.Conditions.FilePathCondition.GetAttribute('Path') -eq $forbiddenPath
+                    })
+                if ($forbiddenRules.Count -gt 0) { return $false }
+            }
+        }
+
+        if ($enforcedDll) {
+            $dllRuntimeBaseRules = @($dllCollection.FilePathRule | Where-Object {
+                    $null -ne $_ -and
+                    $_.GetAttribute('Action') -eq 'Allow' -and
+                    $_.GetAttribute('UserOrGroupSid') -eq 'S-1-1-0' -and
+                    $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\*'
+                })
+            if ($dllRuntimeBaseRules.Count -ne 1) { return $false }
+            $dllRuntimeBaseExceptions = @($dllRuntimeBaseRules[0].Exceptions.FilePathCondition | ForEach-Object { $_.GetAttribute('Path') })
+            if ($dllRuntimeBaseExceptions.Count -ne 1 -or $dllRuntimeBaseExceptions[0] -ne '%WINDIR%\Temp\*') { return $false }
+            if (-not (Test-OpenPathFilePathRulePresent -Collection $dllCollection -Action 'Allow' -Sid 'S-1-1-0' -Path '%PROGRAMFILES%\*')) { return $false }
+
+            foreach ($path in @($spec.AllowPathsByCollection.Dll)) {
+                if (-not (Test-OpenPathFilePathRulePresent -Collection $dllCollection -Action 'Allow' -Sid $spec.RestrictedSid -Path ([string]$path))) { return $false }
+            }
+            $restrictedDllWindirRules = @($dllCollection.FilePathRule | Where-Object {
+                    $null -ne $_ -and
+                    $_.GetAttribute('Action') -eq 'Allow' -and
+                    $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                    $_.Conditions.FilePathCondition.GetAttribute('Path') -eq '%WINDIR%\*' -and
+                    (Test-OpenPathAppLockerRuleManaged -Rule $_)
+                })
+            if ($restrictedDllWindirRules.Count -ne 1) { return $false }
+            $restrictedDllWindirExceptions = @($restrictedDllWindirRules[0].Exceptions.FilePathCondition | ForEach-Object { $_.GetAttribute('Path') })
+            if ($restrictedDllWindirExceptions.Count -ne 1 -or $restrictedDllWindirExceptions[0] -ne '%WINDIR%\Temp\*') { return $false }
+
+            foreach ($publisherName in @($spec.BrowserPluginDllPublisherNames)) {
+                if (-not (Test-OpenPathFilePublisherRulePresent -Collection $dllCollection -Action 'Allow' -Sid $spec.RestrictedSid -ProductName '*' -PublisherName ([string]$publisherName) -BinaryName '*')) { return $false }
+                $matchingPluginRules = @($dllCollection.FilePublisherRule | Where-Object {
+                        $null -ne $_ -and
+                        $_.GetAttribute('Action') -eq 'Allow' -and
+                        $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                        $_.Conditions.FilePublisherCondition.GetAttribute('PublisherName') -eq [string]$publisherName -and
+                        $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq '*' -and
+                        $_.Conditions.FilePublisherCondition.GetAttribute('BinaryName') -eq '*' -and
+                        (Test-OpenPathAppLockerRuleManaged -Rule $_)
+                    })
+                $hasFullPluginVersionRange = $false
+                foreach ($matchingRule in $matchingPluginRules) {
+                    $versionRange = $matchingRule.Conditions.FilePublisherCondition.BinaryVersionRange
+                    if ($null -ne $versionRange -and
+                        $versionRange.GetAttribute('LowSection') -eq '*' -and
+                        $versionRange.GetAttribute('HighSection') -eq '*') {
+                        $hasFullPluginVersionRange = $true
+                    }
+                }
+                if (-not $hasFullPluginVersionRange) { return $false }
+            }
+
+            if ($spec.PSObject.Properties['ClassroomApplicationPublishers']) {
+                foreach ($publisher in @($spec.ClassroomApplicationPublishers)) {
+                    if (-not (Test-OpenPathFilePublisherRulePresent -Collection $dllCollection -Action 'Allow' -Sid $spec.RestrictedSid -ProductName $publisher.ProductName -PublisherName $publisher.PublisherName -BinaryName '*')) { return $false }
+                    $matchingClassroomRules = @($dllCollection.FilePublisherRule | Where-Object {
+                            $null -ne $_ -and
+                            $_.GetAttribute('Action') -eq 'Allow' -and
+                            $_.GetAttribute('UserOrGroupSid') -eq $spec.RestrictedSid -and
+                            $_.Conditions.FilePublisherCondition.GetAttribute('ProductName') -eq $publisher.ProductName -and
+                            $_.Conditions.FilePublisherCondition.GetAttribute('PublisherName') -eq $publisher.PublisherName -and
+                            $_.Conditions.FilePublisherCondition.GetAttribute('BinaryName') -eq '*' -and
+                            (Test-OpenPathAppLockerRuleManaged -Rule $_)
+                        })
+                    $hasFullClassroomDllRange = $false
+                    foreach ($matchingRule in $matchingClassroomRules) {
+                        $versionRange = $matchingRule.Conditions.FilePublisherCondition.BinaryVersionRange
+                        if ($null -ne $versionRange -and
+                            $versionRange.GetAttribute('LowSection') -eq '*' -and
+                            $versionRange.GetAttribute('HighSection') -eq '*') {
+                            $hasFullClassroomDllRange = $true
+                        }
+                    }
+                    if (-not $hasFullClassroomDllRange) { return $false }
+                }
+            }
+        }
+
+        if (-not $enforcedMsi -and $null -ne $msiCollection) {
+            foreach ($rule in @($msiCollection.ChildNodes)) {
+                if ($null -ne $rule -and $rule.NodeType -eq [System.Xml.XmlNodeType]::Element -and
+                    (Test-OpenPathAppLockerRuleManaged -Rule $rule)) {
+                    return $false
+                }
+            }
+        }
+        if (-not $enforcedDll -and $null -ne $dllCollection) {
+            foreach ($rule in @($dllCollection.ChildNodes)) {
+                if ($null -ne $rule -and $rule.NodeType -eq [System.Xml.XmlNodeType]::Element -and
+                    (Test-OpenPathAppLockerRuleManaged -Rule $rule)) {
+                    return $false
+                }
+            }
+        }
+
         # AppLocker matches the complete signer distinguished name.  Every
         # Microsoft DN must be present so the inbox/Store Microsoft packaged
         # apps (Notepad, Calculator) stay runnable for restricted users.
@@ -2452,9 +2634,8 @@ function Test-OpenPathAppLockerBoundaryPolicy {
     # read as invalid so the watchdog re-applies it; otherwise the location stays
     # executable on already-installed machines.
     $userWritableDenyCollections = @($exeCollection, $scriptCollection)
-    if ($spec.PSObject.Properties['Profile'] -and $spec.Profile -eq 'StrictApplicationAllowlist') {
-        $userWritableDenyCollections += @($msiCollection, $dllCollection)
-    }
+    if ($enforcedMsi) { $userWritableDenyCollections += $msiCollection }
+    if ($enforcedDll) { $userWritableDenyCollections += $dllCollection }
     foreach ($collection in $userWritableDenyCollections) {
         foreach ($path in @($spec.UserWritableDenyPaths)) {
             if (-not (Test-OpenPathFilePathRulePresent -Collection $collection -Action 'Deny' -Sid $spec.RestrictedSid -Path $path)) {
@@ -2499,7 +2680,7 @@ function Test-OpenPathAppLockerBoundaryPolicy {
 function ConvertTo-OpenPathAppControlComparablePolicyXml {
     param(
         [AllowNull()][AllowEmptyString()][string]$PolicyXml = '',
-        [string[]]$Types = @('Exe', 'Script', 'Appx')
+        [string[]]$Types = @('Exe', 'Script', 'Appx', 'Msi', 'Dll')
     )
 
     if ([string]::IsNullOrWhiteSpace($PolicyXml)) { return '' }
@@ -2518,6 +2699,13 @@ function ConvertTo-OpenPathAppControlComparablePolicyXml {
             continue
         }
         $mode = [string]$collection[0].GetAttribute('EnforcementMode')
+        $elementChildCount = @($collection[0].ChildNodes | Where-Object {
+                $null -ne $_ -and $_.NodeType -eq [System.Xml.XmlNodeType]::Element
+            }).Count
+        if ($mode -eq 'NotConfigured' -and $elementChildCount -eq 0) {
+            [void]$lines.Add("$type|missing")
+            continue
+        }
         $rules = [System.Collections.Generic.List[string]]::new()
         foreach ($child in @($collection[0].ChildNodes)) {
             if ($null -eq $child -or $child.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
@@ -2530,6 +2718,39 @@ function ConvertTo-OpenPathAppControlComparablePolicyXml {
         [void]$lines.Add("$type|$mode|" + ($sorted -join "`n"))
     }
     return ($lines -join "`n---`n")
+}
+
+function Get-OpenPathAppControlResolvedEnforcementRules {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('ManagedBrowserCompatibility', 'StrictApplicationAllowlist')]
+        [string]$Profile = 'ManagedBrowserCompatibility',
+
+        [string]$OpenPathRoot = $script:OpenPathRoot
+    )
+
+    $msiRulesEnabled = $Profile -eq 'StrictApplicationAllowlist'
+    $dllRulesEnabled = $Profile -eq 'StrictApplicationAllowlist'
+    if (-not $msiRulesEnabled -or -not $dllRulesEnabled) {
+        $installedConfig = $null
+        if (Get-Command -Name 'Get-OpenPathAppControlInstalledConfig' -ErrorAction SilentlyContinue) {
+            try { $installedConfig = Get-OpenPathAppControlInstalledConfig -OpenPathRoot $OpenPathRoot } catch { $installedConfig = $null }
+        }
+        if ($null -ne $installedConfig -and (Get-Command -Name 'Get-OpenPathAppControlIntent' -ErrorAction SilentlyContinue)) {
+            try {
+                $resolvedIntent = Get-OpenPathAppControlIntent -Config $installedConfig -OpenPathRoot $OpenPathRoot
+                if ($null -ne $resolvedIntent) {
+                    if ($resolvedIntent.PSObject.Properties['MsiRulesEnabled']) { $msiRulesEnabled = [bool]$resolvedIntent.MsiRulesEnabled }
+                    if ($resolvedIntent.PSObject.Properties['DllRulesEnabled']) { $dllRulesEnabled = [bool]$resolvedIntent.DllRulesEnabled }
+                }
+            }
+            catch { }
+        }
+    }
+    return [pscustomobject][ordered]@{
+        MsiRulesEnabled = [bool]$msiRulesEnabled
+        DllRulesEnabled = [bool]$dllRulesEnabled
+    }
 }
 
 function Get-OpenPathNonAdminAppControlHealth {
@@ -2566,8 +2787,16 @@ function Get-OpenPathNonAdminAppControlHealth {
 
         [string]$IgnoreTransactionId = '',
 
-        [string]$OpenPathRoot = $script:OpenPathRoot
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+
+        [bool]$EnforceMsiRules = $false,
+
+        [bool]$EnforceDllRules = $false
     )
+
+    $enforcementRules = Get-OpenPathAppControlResolvedEnforcementRules -Profile $Profile -OpenPathRoot $OpenPathRoot
+    $resolvedEnforceMsiRules = if ($PSBoundParameters.ContainsKey('EnforceMsiRules')) { [bool]$EnforceMsiRules } else { [bool]$enforcementRules.MsiRulesEnabled }
+    $resolvedEnforceDllRules = if ($PSBoundParameters.ContainsKey('EnforceDllRules')) { [bool]$EnforceDllRules } else { [bool]$enforcementRules.DllRulesEnabled }
 
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $Profile -Catalog $ApplicationCatalog)) {
         return [pscustomobject][ordered]@{
@@ -2693,11 +2922,11 @@ function Get-OpenPathNonAdminAppControlHealth {
                         throw 'appcontrol_windows_runtime_inventory_failed'
                     }
                 }
-                $localPolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $localPolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)
+                $localPolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $localPolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -EnforceMsiRules $resolvedEnforceMsiRules -EnforceDllRules $resolvedEnforceDllRules)
                 if ($Profile -eq 'StrictApplicationAllowlist' -and $windowsRuntimeBaselineValid) {
                     $localPolicyValid = $localPolicyValid -and [bool](Test-OpenPathWindowsRuntimePolicy -WindowsRuntimeBaseline $windowsRuntimeBaseline -PolicyXml $localPolicyXml)
                 }
-                $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications
+                $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -EnforceMsiRules $resolvedEnforceMsiRules -EnforceDllRules $resolvedEnforceDllRules
                 $desiredPolicyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
                 $expectedComparable = ConvertTo-OpenPathAppControlComparablePolicyXml -PolicyXml ([string]$desiredPolicyXml)
                 $actualComparable = ConvertTo-OpenPathAppControlComparablePolicyXml -PolicyXml ([string]$localPolicyText)
@@ -2867,7 +3096,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 $localPolicyPresent = $true
                 try {
                     $localPolicyXml = [xml]$localPolicyText
-                        $localPolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $localPolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)
+                        $localPolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $localPolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -EnforceMsiRules $resolvedEnforceMsiRules -EnforceDllRules $resolvedEnforceDllRules)
                         if ($Profile -eq 'StrictApplicationAllowlist' -and $windowsRuntimeBaselineValid) {
                             $localPolicyValid = $localPolicyValid -and [bool](Test-OpenPathWindowsRuntimePolicy -WindowsRuntimeBaseline $windowsRuntimeBaseline -PolicyXml $localPolicyXml)
                         }
@@ -2900,7 +3129,7 @@ function Get-OpenPathNonAdminAppControlHealth {
                 $effectivePolicyPresent = $true
                 try {
                     $effectivePolicyXml = [xml]$effectivePolicyText
-                        $effectivePolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $effectivePolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)
+                        $effectivePolicyValid = [bool](Test-OpenPathAppLockerBoundaryPolicy -PolicyXml $effectivePolicyXml -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $browserInventory -WindowsRuntimeBaseline $windowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -EnforceMsiRules $resolvedEnforceMsiRules -EnforceDllRules $resolvedEnforceDllRules)
                         if ($Profile -eq 'StrictApplicationAllowlist' -and $windowsRuntimeBaselineValid) {
                             $effectivePolicyValid = $effectivePolicyValid -and [bool](Test-OpenPathWindowsRuntimePolicy -WindowsRuntimeBaseline $windowsRuntimeBaseline -PolicyXml $effectivePolicyXml)
                         }
@@ -4203,7 +4432,11 @@ function Set-OpenPathNonAdminAppControl {
         [ValidateRange(0, 600)]
         [int]$ActivationTimeoutSeconds = 20,
 
-        [string]$DiagnosticStatusPath = ''
+        [string]$DiagnosticStatusPath = '',
+
+        [bool]$EnforceMsiRules = $false,
+
+        [bool]$EnforceDllRules = $false
     )
 
     if (-not (Test-OpenPathApplicationApprovalCatalog -Profile $Profile -Catalog $ApplicationCatalog)) {
@@ -4318,6 +4551,18 @@ function Set-OpenPathNonAdminAppControl {
             $installedIntent.ClassroomListHash -ne $requestedListHash) {
             throw 'appcontrol_config_unavailable'
         }
+        $installedMsiRulesEnabled = if ($installedIntent.PSObject.Properties['MsiRulesEnabled']) { [bool]$installedIntent.MsiRulesEnabled } else { $Profile -eq 'StrictApplicationAllowlist' }
+        $installedDllRulesEnabled = if ($installedIntent.PSObject.Properties['DllRulesEnabled']) { [bool]$installedIntent.DllRulesEnabled } else { $Profile -eq 'StrictApplicationAllowlist' }
+        if ($Profile -eq 'ManagedBrowserCompatibility') {
+            if ($PSBoundParameters.ContainsKey('EnforceMsiRules') -and [bool]$EnforceMsiRules -ne $installedMsiRulesEnabled) {
+                throw 'appcontrol_config_unavailable'
+            }
+            if ($PSBoundParameters.ContainsKey('EnforceDllRules') -and [bool]$EnforceDllRules -ne $installedDllRulesEnabled) {
+                throw 'appcontrol_config_unavailable'
+            }
+        }
+        $effectiveEnforceMsi = $installedMsiRulesEnabled
+        $effectiveEnforceDll = $installedDllRulesEnabled
         $channelName = [string](Get-OpenPathAppControlChannel -Config $installedConfig -OpenPathRoot $OpenPathRoot).Channel
 
         # Group membership is part of this serialized AppControl operation;
@@ -4342,10 +4587,10 @@ function Set-OpenPathNonAdminAppControl {
                 }
             }
             $diagnosticSubstep = 'policy-generation'
-            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications
+            $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll
             $policyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
             if ($Profile -eq 'StrictApplicationAllowlist' -and
-                -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$policyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)) {
+                -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$policyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll)) {
                 throw 'strict_required_rule_missing'
             }
             $diagnosticSubstep = 'service-config'
@@ -4369,7 +4614,7 @@ function Set-OpenPathNonAdminAppControl {
             Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'applied' | Out-Null
 
             $diagnosticSubstep = 'validation'
-            if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId))) {
+            if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId) -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll)) {
                 $health = $script:OpenPathLastAppControlHealth
                 if ($null -eq $health) {
                     $health = [pscustomobject]@{
@@ -4432,7 +4677,7 @@ function Set-OpenPathNonAdminAppControl {
         }
 
         $diagnosticSubstep = 'policy-generation'
-        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications
+        $spec = New-OpenPathNonAdminAppLockerPolicySpec -OpenPathRoot $OpenPathRoot -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll
         $policyXml = New-OpenPathAppLockerPolicyXml -Spec $spec
         $mergedPolicyXml = Merge-OpenPathAppLockerPolicyXml -CurrentPolicy ([xml]$currentPolicyText) -OpenPathPolicy ([xml]$policyXml)
         # Validate the candidate in memory before crossing the AppLocker
@@ -4440,7 +4685,7 @@ function Set-OpenPathNonAdminAppControl {
         # apply, but malformed strict candidates must never be applied first.
         $diagnosticSubstep = 'policy-preflight'
         if ($Profile -eq 'StrictApplicationAllowlist' -and
-            -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$mergedPolicyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot)) {
+            -not (Test-OpenPathAppLockerBoundaryPolicy -PolicyXml ([xml]$mergedPolicyXml) -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -BrowserInventory $spec.BrowserInventory -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll)) {
             throw 'strict_required_rule_missing'
         }
         if ($Profile -eq 'StrictApplicationAllowlist') {
@@ -4512,7 +4757,7 @@ function Set-OpenPathNonAdminAppControl {
         }
 
         $diagnosticSubstep = 'validation'
-        if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId))) {
+        if (-not (Test-OpenPathNonAdminAppControlActive -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $runtimeBaseline -ClassroomApplications $ClassroomApplications -OpenPathRoot $OpenPathRoot -IgnoreTransactionId ([string]$transaction.TransactionId) -EnforceMsiRules $effectiveEnforceMsi -EnforceDllRules $effectiveEnforceDll)) {
             $health = $script:OpenPathLastAppControlHealth
             if ($null -eq $health) {
                 $health = [pscustomobject]@{
@@ -4706,10 +4951,17 @@ function Test-OpenPathNonAdminAppControlActive {
 
         [string]$IgnoreTransactionId = '',
 
-        [string]$OpenPathRoot = $script:OpenPathRoot
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+
+        [bool]$EnforceMsiRules = $false,
+
+        [bool]$EnforceDllRules = $false
     )
 
-    $health = Get-OpenPathNonAdminAppControlHealth -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $WindowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -IgnoreTransactionId $IgnoreTransactionId -OpenPathRoot $OpenPathRoot
+    $enforcementRules = Get-OpenPathAppControlResolvedEnforcementRules -Profile $Profile -OpenPathRoot $OpenPathRoot
+    $resolvedEnforceMsiRules = if ($PSBoundParameters.ContainsKey('EnforceMsiRules')) { [bool]$EnforceMsiRules } else { [bool]$enforcementRules.MsiRulesEnabled }
+    $resolvedEnforceDllRules = if ($PSBoundParameters.ContainsKey('EnforceDllRules')) { [bool]$EnforceDllRules } else { [bool]$enforcementRules.DllRulesEnabled }
+    $health = Get-OpenPathNonAdminAppControlHealth -Mode $Mode -ApprovedBrowsers $ApprovedBrowsers -Profile $Profile -ApplicationCatalog $ApplicationCatalog -WindowsRuntimeBaseline $WindowsRuntimeBaseline -ClassroomApplications $ClassroomApplications -IgnoreTransactionId $IgnoreTransactionId -OpenPathRoot $OpenPathRoot -EnforceMsiRules $resolvedEnforceMsiRules -EnforceDllRules $resolvedEnforceDllRules
     $script:OpenPathLastAppControlHealth = $health
     return [bool]$health.Healthy
 }
@@ -5067,6 +5319,7 @@ function Reset-OpenPathAppControlPendingRecovery {
 Export-ModuleMember -Function @(
     'Get-OpenPathAlwaysDeniedAppxProductNames',
     'Get-OpenPathMicrosoftAppxPublisherNames',
+    'Get-OpenPathBrowserPluginDllPublisherNames',
     'Get-OpenPathSkypeAppxPackageIdentity',
     'Test-OpenPathApplicationApprovalCatalog',
     'New-OpenPathNonAdminAppLockerPolicySpec',

@@ -1057,6 +1057,12 @@ function Invoke-OpenPathWatchdogAppControlHealth {
                 if ($repairCommand.Parameters -and $repairCommand.Parameters.ContainsKey('DiagnosticStatusPath')) {
                     $repairParams['DiagnosticStatusPath'] = $repairDiagnosticPath
                 }
+                if ($repairCommand.Parameters -and $repairCommand.Parameters.ContainsKey('EnforceMsiRules')) {
+                    $repairParams['EnforceMsiRules'] = [bool]$intent.MsiRulesEnabled
+                }
+                if ($repairCommand.Parameters -and $repairCommand.Parameters.ContainsKey('EnforceDllRules')) {
+                    $repairParams['EnforceDllRules'] = [bool]$intent.DllRulesEnabled
+                }
                 $repairResult = [bool](Set-OpenPathNonAdminAppControl @repairParams)
             }
             catch {
