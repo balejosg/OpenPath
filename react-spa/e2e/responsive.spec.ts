@@ -1367,3 +1367,32 @@ test.describe('Groups header on a tablet', () => {
     }
   });
 });
+
+test.describe('Groups header beside the sidebar', () => {
+  // The narrowest width with the desktop layout: the open sidebar takes a quarter of it.
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  for (const language of ['en', 'es'] as const) {
+    test(`keeps each button on one line in ${language} @responsive`, async ({ page }) => {
+      const t = translator(language);
+      await mockResponsiveData(page);
+      await page.addInitScript(
+        (locale) => localStorage.setItem('openpath.locale', locale),
+        language
+      );
+      await signIn(page, language);
+      await visit(page, '/policies');
+
+      const names = ['tabMy', 'tabAll', 'tabLibrary', 'newGroup'].map((key) =>
+        t(`groups.header.${key}`)
+      );
+      for (const name of names) {
+        const button = page.getByRole('button', { name: startingWith(name) });
+        await loaded(button);
+        expect(await boxHeight(button), `${name}, height`).toBeLessThanOrEqual(48);
+      }
+      const main = page.locator('main');
+      expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    });
+  }
+});
