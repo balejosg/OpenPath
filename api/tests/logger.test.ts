@@ -110,7 +110,8 @@ void describe('secrets in logged URLs', async () => {
 
     try {
       const output = await captureLogLines(async () => {
-        const notFound = await fetch(`${base}/W/${MACHINE_TOKEN}/missing`);
+        // Not a GET: where the SPA is built, any unknown page answers with it.
+        const notFound = await fetch(`${base}/W/${MACHINE_TOKEN}/missing`, { method: 'POST' });
         assert.equal(notFound.status, 404);
 
         const rejected = await fetch(`${base}/trpc/auth.logout?token=${MACHINE_TOKEN}`, {
