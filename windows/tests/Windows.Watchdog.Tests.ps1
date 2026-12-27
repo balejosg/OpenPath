@@ -383,6 +383,133 @@ Describe "Watchdog Script" {
             }
         }
 
+        It "Passes DiagnosticStatusPath to repair, logs sanitized failure diagnostics, and removes them after verified recovery" {
+            $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+            . $helperPath
+
+            $global:opDiagnosticLogs = [System.Collections.Generic.List[string]]::new()
+            $global:opDiagnosticPath = ''
+            $global:opDiagnosticHealthCalls = 0
+            $global:opDiagnosticHealthyAfterRepair = $false
+            function global:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') [void]$global:opDiagnosticLogs.Add("$Level|$Message") }
+            function global:Get-LocalGroup { param([string]$Name) [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
+            function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+            function global:Get-OpenPathNonAdminAppControlHealth {
+                $global:opDiagnosticHealthCalls++
+                if ($global:opDiagnosticHealthCalls -eq 1 -or -not $global:opDiagnosticHealthyAfterRepair) {
+                    return [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') }
+                }
+                return [pscustomobject]@{ Healthy = $true; ReasonCodes = @() }
+            }
+            function global:Set-OpenPathNonAdminAppControl {
+                param($OpenPathRoot, $Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $ClassroomApplications, $DiagnosticStatusPath)
+                $global:opDiagnosticPath = [string]$DiagnosticStatusPath
+                if ($DiagnosticStatusPath) {
+                    [IO.Directory]::CreateDirectory((Split-Path -Parent $DiagnosticStatusPath)) | Out-Null
+                    [ordered]@{
+                        Substep = 'validation'
+                        ReasonCodes = @('appcontrol_effective_policy_absent')
+                        RollbackAttempted = $true
+                        RollbackSucceeded = $false
+                    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $DiagnosticStatusPath -Encoding UTF8
+                }
+                return $global:opDiagnosticHealthyAfterRepair
+            }
+
+            try {
+                $config = [pscustomobject]@{
+                    enableNonAdminAppControl = $true
+                    nonAdminAppControlMode = 'Enforced'
+                    appControlProfile = 'ManagedBrowserCompatibility'
+                    appControlCommitState = 'committed'
+                    installState = 'complete'
+                }
+                $failureRoot = Join-Path $TestDrive ('repair-diagnostic-failure-' + [guid]::NewGuid().ToString('N'))
+                $failure = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $failureRoot
+                $failure.Healthy | Should -BeFalse
+                $failure.ReasonCodes | Should -Contain 'appcontrol_repair_failed'
+                $global:opDiagnosticPath | Should -Be (Join-Path (Join-Path $failureRoot 'data') 'appcontrol-watchdog-repair-diagnostic.json')
+                Test-Path -LiteralPath $global:opDiagnosticPath -PathType Leaf | Should -BeTrue
+                $diagnosticLog = @($global:opDiagnosticLogs | Where-Object { $_ -like 'ERROR|Watchdog: AppControl repair diagnostic*' })
+                $diagnosticLog.Count | Should -Be 1
+                $diagnosticLog[0] | Should -Match 'substep=validation'
+                $diagnosticLog[0] | Should -Match 'reasonCodes=appcontrol_effective_policy_absent'
+                $diagnosticLog[0] | Should -Match 'rollbackAttempted=True'
+                $diagnosticLog[0] | Should -Match 'rollbackSucceeded=False'
+
+                $global:opDiagnosticLogs.Clear()
+                $global:opDiagnosticPath = ''
+                $global:opDiagnosticHealthCalls = 0
+                $global:opDiagnosticHealthyAfterRepair = $true
+                $successRoot = Join-Path $TestDrive ('repair-diagnostic-success-' + [guid]::NewGuid().ToString('N'))
+                $success = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $successRoot
+                $success.Healthy | Should -BeTrue
+                $global:opDiagnosticPath | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $global:opDiagnosticPath -PathType Leaf | Should -BeFalse
+                @($global:opDiagnosticLogs | Where-Object { $_ -like 'INFO|Watchdog: AppControl repair verified*' }).Count | Should -BeGreaterThan 0
+            }
+            finally {
+                Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Variable -Name opDiagnosticLogs, opDiagnosticPath, opDiagnosticHealthCalls, opDiagnosticHealthyAfterRepair -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Logs pending recovery journal details without clearing the journal" {
+            $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
+            . $helperPath
+
+            $global:opPendingRecoveryLogs = [System.Collections.Generic.List[string]]::new()
+            $global:opPendingRecoveryArchiveCalled = $false
+            function global:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') [void]$global:opPendingRecoveryLogs.Add("$Level|$Message") }
+            function global:Get-LocalGroup { param([string]$Name) [pscustomobject]@{ Name = 'OpenPath-Restricted' } }
+            function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+            function global:Get-OpenPathNonAdminAppControlHealth { [pscustomobject]@{ Healthy = $false; ReasonCodes = @('appcontrol_effective_policy_absent') } }
+            function global:Get-OpenPathAppControlPendingRecovery {
+                param([string]$OpenPathRoot)
+                return @([pscustomobject]@{
+                        TransactionId = 'tx-123'
+                        State = 'recovery-required'
+                        ReasonCodes = @('appcontrol_recovery_required', 'appcontrol_rollback_verification_failed', 'bad code')
+                    })
+            }
+            function global:Invoke-OpenPathAppControlRecovery { param([string]$OpenPathRoot) return $false }
+            function global:Move-OpenPathAppControlPendingRecoveryToArchive {
+                param($OpenPathRoot, $TransactionIds, $Reason)
+                $global:opPendingRecoveryArchiveCalled = $true
+                throw 'must not archive during watchdog health'
+            }
+            function global:Set-OpenPathNonAdminAppControl { throw 'must not repair while transition is blocked' }
+
+            try {
+                $config = [pscustomobject]@{
+                    enableNonAdminAppControl = $true
+                    nonAdminAppControlMode = 'Enforced'
+                    appControlProfile = 'ManagedBrowserCompatibility'
+                    appControlCommitState = 'committed'
+                    installState = 'complete'
+                }
+                $root = Join-Path $TestDrive ('pending-recovery-log-' + [guid]::NewGuid().ToString('N'))
+                $result = Invoke-OpenPathWatchdogAppControlHealth -Config $config -OpenPathRoot $root
+
+                $result.Healthy | Should -BeFalse
+                $result.ReasonCodes | Should -Contain 'appcontrol_recovery_required'
+                $result.Issues | Should -Contain 'AppControl transition is incomplete; repair is deferred'
+                $global:opPendingRecoveryArchiveCalled | Should -BeFalse
+                @($global:opPendingRecoveryLogs | Where-Object { $_ -match 'source=pending_recovery' }).Count | Should -BeGreaterThan 0
+                $detailLogs = @($global:opPendingRecoveryLogs | Where-Object { $_ -like 'WARN|Watchdog: AppControl pending recovery*' })
+                $detailLogs.Count | Should -Be 1
+                $detailLogs[0] | Should -Match 'transaction=tx-123'
+                $detailLogs[0] | Should -Match 'state=recovery-required'
+                $detailLogs[0] | Should -Match 'appcontrol_recovery_required'
+                $detailLogs[0] | Should -Match 'appcontrol_rollback_verification_failed'
+                $detailLogs[0] | Should -Not -Match 'bad code'
+            }
+            finally {
+                Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Get-OpenPathAppControlPendingRecovery, Function:\Invoke-OpenPathAppControlRecovery, Function:\Move-OpenPathAppControlPendingRecoveryToArchive, Function:\Set-OpenPathNonAdminAppControl -ErrorAction SilentlyContinue
+                Remove-Variable -Name opPendingRecoveryLogs, opPendingRecoveryArchiveCalled -Scope Global -ErrorAction SilentlyContinue
+            }
+        }
+
         It "Emits health issues and does not swallow failure when Set-OpenPathNonAdminAppControl returns false" {
             $helperPath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Watchdog.Runtime.ps1"
             . $helperPath

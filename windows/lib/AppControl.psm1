@@ -4838,6 +4838,232 @@ function Remove-OpenPathRestrictedGroup {
     }
 }
 
+function Get-OpenPathAppControlDoctorReport {
+    <#
+    .SYNOPSIS
+        Prints a read-only AppControl diagnostics report for an operator.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+        [AllowNull()][object]$Config = $null
+    )
+
+    $getProperty = {
+        param($Object, [string]$Name)
+        if ($null -eq $Object) { return $null }
+        foreach ($property in @($Object.PSObject.Properties)) {
+            if ($property.Name -ieq $Name) { return $property.Value }
+        }
+        return $null
+    }
+    $normalizeRollback = {
+        param($Value)
+        if ($null -eq $Value) { return 'not-observed' }
+        if ($Value -is [bool]) { return [string]$Value }
+        $text = [string]$Value
+        if ($text -eq 'not-observed') { return $text }
+        if ($text -match '^(?i)(true|false)$') { return [string]([bool]::Parse($text)) }
+        return 'not-observed'
+    }
+
+    if ($null -eq $Config -and (Get-Command -Name 'Get-OpenPathConfig' -ErrorAction SilentlyContinue)) {
+        try { $Config = Get-OpenPathConfig } catch { }
+    }
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('OpenPath AppControl doctor report')
+
+    $channelName = 'unavailable'
+    $channelReason = ''
+    if (Get-Command -Name 'Get-OpenPathAppControlChannel' -ErrorAction SilentlyContinue) {
+        try {
+            $channel = Get-OpenPathAppControlChannel -Config $Config -OpenPathRoot $OpenPathRoot
+            if ($null -ne $channel) {
+                $channelName = [string]$channel.Channel
+                if ($channel.PSObject.Properties['ReasonCode']) { $channelReason = [string]$channel.ReasonCode }
+            }
+        }
+        catch { $channelName = 'unavailable' }
+    }
+    if ($channelName -notmatch '^[A-Za-z]+$') { $channelName = 'unavailable' }
+    if ($channelReason -notmatch '^[a-z0-9_]+$') { $channelReason = '' }
+    $channelLine = "Channel: $channelName"
+    if ($channelReason) { $channelLine += " (reason=$channelReason)" }
+    $lines.Add($channelLine)
+
+    $posture = $null
+    if (Get-Command -Name 'Get-OpenPathAppControlPosture' -ErrorAction SilentlyContinue) {
+        try { $posture = Get-OpenPathAppControlPosture -Config $Config -OpenPathRoot $OpenPathRoot } catch { $posture = $null }
+    }
+    if ($null -ne $posture) {
+        $lines.Add("Required: $([bool]$posture.Required)")
+        $lines.Add("Boundary healthy: $([bool]$posture.BoundaryHealthy)")
+        $lines.Add("Healthy: $([bool]$posture.Healthy)")
+        if ($posture.PSObject.Properties['Intent'] -and $null -ne $posture.Intent) {
+            $intent = $posture.Intent
+            $intentMode = [string]$intent.Mode
+            $intentProfile = [string]$intent.Profile
+            $intentCommit = [string]$intent.CommitState
+            if ($intentMode -notmatch '^[A-Za-z0-9._-]+$') { $intentMode = 'unknown' }
+            if ($intentProfile -notmatch '^[A-Za-z0-9._-]+$') { $intentProfile = 'unknown' }
+            if ($intentCommit -notmatch '^[A-Za-z0-9._-]+$') { $intentCommit = 'unknown' }
+            $lines.Add("Intent: mode=$intentMode profile=$intentProfile commitState=$intentCommit")
+        }
+        $postureCodes = @()
+        if ($posture.PSObject.Properties['ReasonCodes']) {
+            $postureCodes = @($posture.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+        }
+        $lines.Add("Reason codes: $($postureCodes -join ', ')")
+        if ($posture.PSObject.Properties['ObservationError']) {
+            $observationError = [string]$posture.ObservationError
+            if ($observationError -match '^[a-z0-9_]+$') { $lines.Add("Observation error: $observationError") }
+        }
+    }
+    else {
+        $health = $null
+        $healthCommand = Get-Command -Name 'Get-OpenPathNonAdminAppControlHealth' -ErrorAction SilentlyContinue
+        if ($healthCommand) {
+            try {
+                $healthParams = @{ OpenPathRoot = $OpenPathRoot }
+                if ($null -ne $Config -and $healthCommand.Parameters -and $healthCommand.Parameters.ContainsKey('Config')) {
+                    $healthParams['Config'] = $Config
+                }
+                $health = Get-OpenPathNonAdminAppControlHealth @healthParams
+            }
+            catch { $health = $null }
+        }
+        if ($null -ne $health) {
+            $healthHealthy = if ($health.PSObject.Properties['Healthy']) { [bool]$health.Healthy } else { $false }
+            $lines.Add("Healthy: $healthHealthy")
+            $healthCodes = @()
+            if ($health.PSObject.Properties['ReasonCodes']) {
+                $healthCodes = @($health.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+            }
+            $lines.Add("Reason codes: $($healthCodes -join ', ')")
+        }
+        else {
+            $lines.Add('Posture: unavailable')
+        }
+    }
+
+    $pendingItems = @()
+    try { $pendingItems = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot) } catch { $pendingItems = @() }
+    $lines.Add("Pending recovery journals: $($pendingItems.Count)")
+    foreach ($item in $pendingItems) {
+        $transactionId = [string](& $getProperty $item 'TransactionId')
+        if ($transactionId -notmatch '^[A-Za-z0-9._-]+$' -or $transactionId -in @('.', '..')) { $transactionId = 'invalid-id' }
+        $stateText = [string](& $getProperty $item 'State')
+        if ($stateText -notmatch '^[a-z-]+$') { $stateText = 'unknown' }
+        $reasonValue = & $getProperty $item 'ReasonCodes'
+        $reasonCodes = @($reasonValue | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+        $lines.Add("  - transaction=$transactionId state=$stateText reasonCodes=$($reasonCodes -join ',')")
+    }
+
+    $pendingAgentUpdate = $false
+    if (Get-Command -Name 'Test-OpenPathAppControlPendingAgentUpdate' -ErrorAction SilentlyContinue) {
+        try { $pendingAgentUpdate = [bool](Test-OpenPathAppControlPendingAgentUpdate -OpenPathRoot $OpenPathRoot) } catch { $pendingAgentUpdate = $false }
+    }
+    $lines.Add("Pending agent update: $pendingAgentUpdate")
+
+    $diagnosticPath = Join-OpenPathAppControlPath -Base $OpenPathRoot -Parts @('data', 'appcontrol-watchdog-repair-diagnostic.json')
+    if (Test-Path -LiteralPath $diagnosticPath -PathType Leaf) {
+        try {
+            $diagnostic = Get-Content -LiteralPath $diagnosticPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $substepText = [string](& $getProperty $diagnostic 'Substep')
+            if ($substepText -notmatch '^[A-Za-z0-9._-]+$') { $substepText = 'not-observed' }
+            $diagnosticReasonValue = & $getProperty $diagnostic 'ReasonCodes'
+            $diagnosticReasonCodes = @($diagnosticReasonValue | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+            $rollbackAttempted = & $normalizeRollback (& $getProperty $diagnostic 'RollbackAttempted')
+            $rollbackSucceeded = & $normalizeRollback (& $getProperty $diagnostic 'RollbackSucceeded')
+            if ($rollbackAttempted -eq 'not-observed') {
+                $rollbackAttempted = & $normalizeRollback (& $getProperty $diagnostic 'InternalRollbackAttempted')
+            }
+            if ($rollbackSucceeded -eq 'not-observed') {
+                $rollbackSucceeded = & $normalizeRollback (& $getProperty $diagnostic 'InternalRollbackSucceeded')
+            }
+            $timestampRaw = & $getProperty $diagnostic 'timestamp'
+            if ($null -ne $timestampRaw) {
+                $timestampText = if ($timestampRaw -is [DateTime]) { ([DateTime]$timestampRaw).ToUniversalTime().ToString('O') }
+                    elseif ($timestampRaw -is [DateTimeOffset]) { ([DateTimeOffset]$timestampRaw).ToUniversalTime().ToString('O') }
+                    else { [string]$timestampRaw }
+                if ($timestampText -match '^[A-Za-z0-9._:+-]+$') {
+                    $lines.Add("Watchdog repair timestamp: $timestampText")
+                }
+            }
+            $lines.Add("Watchdog repair diagnostic: substep=$substepText reasonCodes=$($diagnosticReasonCodes -join ',') rollbackAttempted=$rollbackAttempted rollbackSucceeded=$rollbackSucceeded")
+        }
+        catch {
+            $lines.Add('Watchdog repair diagnostic: unreadable')
+        }
+    }
+    else {
+        $lines.Add('Watchdog repair diagnostic: none')
+    }
+
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Reset-OpenPathAppControlPendingRecovery {
+    <#
+    .SYNOPSIS
+        Archives stuck AppControl recovery journals under the machine lock.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$OpenPathRoot = $script:OpenPathRoot,
+        [string[]]$TransactionIds = @(),
+        [string]$Reason = 'operator-quarantine'
+    )
+
+    $getRemainingCount = {
+        try { return @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot).Count } catch { return 0 }
+    }
+    $makeResult = {
+        param([bool]$Cleared, [string[]]$Archived, [string[]]$Refused, [string]$ArchivePath, [int]$Remaining, [string]$FailureCode)
+        [PSCustomObject][ordered]@{
+            Cleared                = $Cleared
+            ArchivedTransactionIds = @($Archived)
+            RefusedTransactionIds  = @($Refused)
+            ArchivePath            = $ArchivePath
+            RemainingPendingCount  = $Remaining
+            FailureCode            = $FailureCode
+        }
+    }
+
+    if (-not (Get-Command -Name 'Test-AdminPrivileges' -ErrorAction SilentlyContinue)) {
+        return & $makeResult $false @() @() '' (& $getRemainingCount) 'appcontrol_admin_required'
+    }
+    try { $isAdmin = [bool](Test-AdminPrivileges) } catch { $isAdmin = $false }
+    if (-not $isAdmin) {
+        return & $makeResult $false @() @() '' (& $getRemainingCount) 'appcontrol_admin_required'
+    }
+    if (-not $PSCmdlet.ShouldProcess($OpenPathRoot, 'Archive stuck AppControl recovery journals')) {
+        return & $makeResult $false @() @() '' (& $getRemainingCount) 'appcontrol_apply_not_authorized'
+    }
+
+    $lock = $null
+    try {
+        $lock = Enter-OpenPathAppControlTransaction -OpenPathRoot $OpenPathRoot
+        if (-not $lock.Acquired) {
+            return & $makeResult $false @() @() '' (& $getRemainingCount) 'appcontrol_transaction_busy'
+        }
+        $res = Move-OpenPathAppControlPendingRecoveryToArchive -OpenPathRoot $OpenPathRoot -TransactionIds $TransactionIds -Reason $Reason
+        $failureCode = if (@($res.RefusedTransactionIds).Count -gt 0) { 'appcontrol_recovery_archive_refused' } else { '' }
+        return [PSCustomObject][ordered]@{
+            Cleared                = [bool]($res.RemainingPendingCount -eq 0)
+            ArchivedTransactionIds = @($res.ArchivedTransactionIds)
+            RefusedTransactionIds  = @($res.RefusedTransactionIds)
+            ArchivePath            = [string]$res.ArchivePath
+            RemainingPendingCount  = [int]$res.RemainingPendingCount
+            FailureCode            = $failureCode
+        }
+    }
+    finally {
+        if ($null -ne $lock) { Exit-OpenPathAppControlTransaction -Lock $lock }
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-OpenPathAlwaysDeniedAppxProductNames',
     'Get-OpenPathMicrosoftAppxPublisherNames',
@@ -4863,6 +5089,8 @@ Export-ModuleMember -Function @(
     'Test-OpenPathAppControlMdmPolicyPresent',
     'Remove-OpenPathAppControlMdmPolicy',
     'Test-OpenPathAppControlPendingAgentUpdate',
+    'Get-OpenPathAppControlDoctorReport',
+    'Reset-OpenPathAppControlPendingRecovery',
     'Invoke-OpenPathAppControlRecovery',
     'Set-OpenPathAppControlSystemPathAcl',
     'Set-OpenPathNonAdminAppControl',

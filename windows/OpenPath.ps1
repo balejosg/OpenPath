@@ -58,7 +58,8 @@ function Show-OpenPathHelp {
     Write-Host '  status           Show runtime status summary'
     Write-Host '  update           Trigger immediate whitelist update'
     Write-Host '  health           Run watchdog health check now'
-    Write-Host '  doctor           Print focused diagnostics (for example: browser)'
+    Write-Host '  doctor [target]  Print focused diagnostics (browser, appcontrol)'
+    Write-Host '  recover-appcontrol [--archive-stuck]  Resolve or archive stuck AppControl recovery journals'
     Write-Host '  domains [filter] List whitelisted domains (optional filter)'
     Write-Host '  check <domain>   Check whether a domain is allowed'
     Write-Host '  enable           Re-enable enforcement (DNS sinkhole + firewall)'
@@ -74,6 +75,8 @@ function Show-OpenPathHelp {
     Write-Host '  .\OpenPath.ps1 status'
     Write-Host '  .\OpenPath.ps1 update'
     Write-Host '  .\OpenPath.ps1 doctor browser'
+    Write-Host '  .\OpenPath.ps1 doctor appcontrol'
+    Write-Host '  .\OpenPath.ps1 recover-appcontrol'
     Write-Host '  .\OpenPath.ps1 domains edu'
     Write-Host '  .\OpenPath.ps1 check youtube.com'
     Write-Host '  .\OpenPath.ps1 enable'
@@ -399,9 +402,50 @@ try {
                 'browser' {
                     Write-Host (Get-OpenPathBrowserDoctorReport)
                 }
-                default {
-                    throw "Unknown doctor target: $doctorTarget. Supported targets: browser"
+                'appcontrol' {
+                    Write-Host (Get-OpenPathAppControlDoctorReport -OpenPathRoot $openPathRoot)
                 }
+                default {
+                    throw "Unknown doctor target: $doctorTarget. Supported targets: browser, appcontrol"
+                }
+            }
+        }
+        'recover-appcontrol' {
+            $archiveStuck = ($Arguments -contains '--archive-stuck') -or ($Arguments -contains '-ArchiveStuck')
+            $null = Invoke-OpenPathAppControlRecovery -OpenPathRoot $openPathRoot
+            $remaining = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $openPathRoot)
+            if ($remaining.Count -eq 0) {
+                Write-Host 'AppControl recovery complete: no pending recovery journals.' -ForegroundColor Green
+            }
+            elseif (-not $archiveStuck) {
+                Write-Host 'AppControl recovery is still required for pending journals:' -ForegroundColor Yellow
+                foreach ($item in $remaining) {
+                    $transactionId = [string]$item.TransactionId
+                    if ($transactionId -notmatch '^[A-Za-z0-9._-]+$' -or $transactionId -in @('.', '..')) { $transactionId = 'invalid-id' }
+                    $stateText = [string]$item.State
+                    if ($stateText -notmatch '^[a-z-]+$') { $stateText = 'unknown' }
+                    $reasonCodes = @()
+                    if ($item.PSObject.Properties['ReasonCodes']) {
+                        $reasonCodes = @($item.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+                    }
+                    Write-Host "  transaction=$transactionId state=$stateText reasonCodes=$($reasonCodes -join ',')"
+                }
+                Write-Host 'Inspect .\OpenPath.ps1 doctor appcontrol and verify live AppLocker policy before archiving.'
+                Write-Host 'Re-run .\OpenPath.ps1 recover-appcontrol --archive-stuck only after verifying live AppLocker policy.'
+                exit 1
+            }
+            else {
+                $reset = Reset-OpenPathAppControlPendingRecovery -OpenPathRoot $openPathRoot -Confirm:$false
+                if (-not $reset.Cleared) {
+                    Write-Host "AppControl recovery archive failed: code=$([string]$reset.FailureCode) remaining=$([int]$reset.RemainingPendingCount)" -ForegroundColor Red
+                    if (@($reset.RefusedTransactionIds).Count -gt 0) {
+                        Write-Host "Refused transaction ids: $(@($reset.RefusedTransactionIds) -join ', ')"
+                    }
+                    exit 1
+                }
+                Write-Host "Archived transaction ids: $(@($reset.ArchivedTransactionIds) -join ', ')"
+                Write-Host "Archive path: $([string]$reset.ArchivePath)"
+                Write-Host 'Run .\OpenPath.ps1 health and .\OpenPath.ps1 doctor appcontrol to verify live AppLocker policy.'
             }
         }
         'egress-report' {

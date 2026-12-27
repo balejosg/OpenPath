@@ -168,6 +168,97 @@ Describe 'AppControl transaction journal' {
         (Get-OpenPathAppControlTransaction -StateFile $tx.StateFile).State | Should -Be 'rolled-back'
     }
 
+    It 'preserves appcontrol_recovery_drift_detected alongside appcontrol_recovery_required' {
+        $root = Join-Path $TestDrive 'drift-reason'
+        $tx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective'
+        Write-OpenPathAppControlTransactionCandidate -Transaction $tx -CandidateXml 'candidate' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $tx -State 'apply-attempted' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $tx -State 'applied' | Out-Null
+
+        $result = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $root -ApplyLocalPolicy { param($snapshot) } -ReadLocalPolicy { 'unrelated-policy' } -ComparePolicy {
+            param($expected, $actual)
+            $expected -eq $actual
+        }
+
+        $result.Resolved | Should -BeFalse
+        $result.Pending.Count | Should -Be 1
+        $result.Pending[0].ReasonCodes | Should -Contain 'appcontrol_recovery_required'
+        $result.Pending[0].ReasonCodes | Should -Contain 'appcontrol_recovery_drift_detected'
+        $result.Pending[0].StateFile | Should -Be $tx.StateFile
+        $state = Get-Content -LiteralPath $tx.StateFile -Raw | ConvertFrom-Json
+        @($state.ReasonCodes) | Should -Contain 'appcontrol_recovery_required'
+        @($state.ReasonCodes) | Should -Contain 'appcontrol_recovery_drift_detected'
+    }
+
+    It 'preserves appcontrol_rollback_verification_failed alongside appcontrol_recovery_required' {
+        $root = Join-Path $TestDrive 'rollback-reason'
+        $tx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective'
+        Write-OpenPathAppControlTransactionCandidate -Transaction $tx -CandidateXml 'candidate' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $tx -State 'apply-attempted' | Out-Null
+        $readCalls = [ref]0
+
+        $result = Invoke-OpenPathAppControlTransactionRecovery -OpenPathRoot $root -ApplyLocalPolicy { param($snapshot) } -ReadLocalPolicy {
+            $readCalls.Value++
+            if ($readCalls.Value -eq 1) { 'candidate' } else { 'still-wrong' }
+        } -ComparePolicy {
+            param($expected, $actual)
+            $expected -eq $actual
+        }
+
+        $result.Resolved | Should -BeFalse
+        $result.Pending.Count | Should -Be 1
+        $result.Pending[0].ReasonCodes | Should -Contain 'appcontrol_recovery_required'
+        $result.Pending[0].ReasonCodes | Should -Contain 'appcontrol_rollback_verification_failed'
+        $result.Pending[0].StateFile | Should -Be $tx.StateFile
+        $state = Get-Content -LiteralPath $tx.StateFile -Raw | ConvertFrom-Json
+        @($state.ReasonCodes) | Should -Contain 'appcontrol_recovery_required'
+        @($state.ReasonCodes) | Should -Contain 'appcontrol_rollback_verification_failed'
+    }
+
+    It 'archives only pending recovery journals with a sanitized audit record' {
+        $root = Join-Path $TestDrive 'archive'
+        $pendingTx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective'
+        Write-OpenPathAppControlTransactionCandidate -Transaction $pendingTx -CandidateXml 'candidate' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $pendingTx -State 'apply-attempted' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $pendingTx -State 'recovery-required' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
+
+        $committedTx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata @{ RequireConfigCommit = $false }
+        Write-OpenPathAppControlTransactionCandidate -Transaction $committedTx -CandidateXml 'candidate' | Out-Null
+        foreach ($step in @('apply-attempted', 'applied', 'validated', 'committed')) {
+            Set-OpenPathAppControlTransactionState -Transaction $committedTx -State $step | Out-Null
+        }
+        $rolledBackTx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata @{ RequireConfigCommit = $false }
+        Write-OpenPathAppControlTransactionCandidate -Transaction $rolledBackTx -CandidateXml 'candidate' | Out-Null
+        foreach ($step in @('apply-attempted', 'rollback-attempted', 'rolled-back')) {
+            Set-OpenPathAppControlTransactionState -Transaction $rolledBackTx -State $step | Out-Null
+        }
+        $abortedTx = New-OpenPathAppControlTransaction -OpenPathRoot $root -LocalPolicyXml 'before' -EffectivePolicyXml 'effective' -ConfigurationMetadata @{ RequireConfigCommit = $false }
+        Write-OpenPathAppControlTransactionCandidate -Transaction $abortedTx -CandidateXml 'candidate' | Out-Null
+        Set-OpenPathAppControlTransactionState -Transaction $abortedTx -State 'aborted' | Out-Null
+
+        $result = Move-OpenPathAppControlPendingRecoveryToArchive -OpenPathRoot $root -TransactionIds @([string]$pendingTx.TransactionId, '../escape') -Reason 'operator-quarantine'
+
+        $result.Archived | Should -BeTrue
+        @($result.ArchivedTransactionIds) | Should -Be @([string]$pendingTx.TransactionId)
+        @($result.RefusedTransactionIds) | Should -Contain '../escape'
+        $result.RemainingPendingCount | Should -Be 0
+        $result.ArchivePath | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $result.ArchivePath ([string]$pendingTx.TransactionId)) -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath $pendingTx.StateFile -PathType Leaf | Should -BeFalse
+        Test-Path -LiteralPath $committedTx.StateFile -PathType Leaf | Should -BeTrue
+        Test-Path -LiteralPath $rolledBackTx.StateFile -PathType Leaf | Should -BeTrue
+        Test-Path -LiteralPath $abortedTx.StateFile -PathType Leaf | Should -BeTrue
+        $auditPath = Join-Path $result.ArchivePath 'quarantine-audit.json'
+        Test-Path -LiteralPath $auditPath -PathType Leaf | Should -BeTrue
+        $audit = Get-Content -LiteralPath $auditPath -Raw | ConvertFrom-Json
+        $audit.reason | Should -Be 'operator-quarantine'
+        @($audit.archivedTransactionIds) | Should -Be @([string]$pendingTx.TransactionId)
+        @($audit.entries).Count | Should -Be 1
+        $audit.entries[0].TransactionId | Should -Be ([string]$pendingTx.TransactionId)
+        $audit.entries[0].PriorState | Should -Be 'recovery-required'
+        @($audit.entries[0].PriorReasonCodes) | Should -Contain 'appcontrol_recovery_required'
+    }
+
     It 'serializes two processes and reports an abandoned owner' {
         $childHost = (Get-Command pwsh -ErrorAction SilentlyContinue)
         if ($null -eq $childHost) { $childHost = Get-Command powershell.exe -ErrorAction SilentlyContinue }

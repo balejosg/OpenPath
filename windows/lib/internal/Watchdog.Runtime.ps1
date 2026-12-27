@@ -908,7 +908,13 @@ function Invoke-OpenPathWatchdogAppControlHealth {
     $groupReconciliationFailed = [bool]$GroupSyncFailed
     $groupExists = $false
     $syncAvailable = [bool](Get-Command -Name 'Sync-OpenPathRestrictedGroup' -ErrorAction SilentlyContinue)
-    $transitionBlocked = [bool]($intent.InstallState -eq 'installing')
+    $transitionBlocked = $false
+    $transitionBlockSource = ''
+    $pendingRecoveryItems = @()
+    if ($intent.InstallState -eq 'installing') {
+        $transitionBlocked = $true
+        $transitionBlockSource = 'install_in_progress'
+    }
     if (-not $transitionBlocked -and (Get-Command -Name 'Get-OpenPathAppControlPendingRecovery' -ErrorAction SilentlyContinue)) {
         try {
             $pendingRecoveryItems = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
@@ -919,16 +925,41 @@ function Invoke-OpenPathWatchdogAppControlHealth {
                     $pendingRecoveryItems = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
                 }
             }
-            $transitionBlocked = $pendingRecoveryItems.Count -gt 0
+            if ($pendingRecoveryItems.Count -gt 0) {
+                $transitionBlocked = $true
+                $transitionBlockSource = 'pending_recovery'
+            }
         }
-        catch { $transitionBlocked = $true }
+        catch {
+            $transitionBlocked = $true
+            $transitionBlockSource = 'recovery_check_exception'
+        }
     }
     if (-not $transitionBlocked -and $intent.Required -and
         (Get-Command -Name 'Test-OpenPathAppControlPendingAgentUpdate' -ErrorAction SilentlyContinue) -and
         (Test-OpenPathAppControlPendingAgentUpdate -OpenPathRoot $OpenPathRoot)) {
         $transitionBlocked = $true
+        $transitionBlockSource = 'pending_agent_update'
     }
     if ($transitionBlocked) {
+        Write-OpenPathLog "Watchdog: AppControl transition is incomplete (source=$transitionBlockSource)" -Level WARN
+        if (@($pendingRecoveryItems).Count -gt 0) {
+            foreach ($pendingItem in @($pendingRecoveryItems)) {
+                $pendingTransactionId = ''
+                $pendingState = ''
+                $pendingReasonCodes = @()
+                if ($null -ne $pendingItem) {
+                    if ($pendingItem.PSObject.Properties['TransactionId']) { $pendingTransactionId = [string]$pendingItem.TransactionId }
+                    if ($pendingItem.PSObject.Properties['State']) { $pendingState = [string]$pendingItem.State }
+                    if ($pendingItem.PSObject.Properties['ReasonCodes']) {
+                        $pendingReasonCodes = @($pendingItem.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+                    }
+                }
+                if ($pendingTransactionId -notmatch '^[A-Za-z0-9._-]+$' -or $pendingTransactionId -in @('.', '..')) { $pendingTransactionId = 'invalid-id' }
+                if ($pendingState -notmatch '^[a-z-]+$') { $pendingState = 'unknown' }
+                Write-OpenPathLog "Watchdog: AppControl pending recovery transaction=$pendingTransactionId state=$pendingState reasonCodes=$($pendingReasonCodes -join ',')" -Level WARN
+            }
+        }
         & $addCode 'appcontrol_recovery_required'
         & $addIssue 'AppControl transition is incomplete; repair is deferred'
         & $addRecoveryIssue 'AppControl transition is incomplete'
@@ -1004,10 +1035,29 @@ function Invoke-OpenPathWatchdogAppControlHealth {
     $postRepairPosture = $null
     if ($initialPosture.NeedsRepair -and -not $transitionBlocked) {
         Write-OpenPathLog "Watchdog: AppControl is not active or uncommitted in $($intent.Mode) mode; attempting repair" -Level WARN
+        if ($OpenPathRoot -match '^[A-Za-z]:' -or $OpenPathRoot -match '^[\\/]{2}') {
+            $repairDiagnosticPath = $OpenPathRoot.TrimEnd('\', '/') + '\data\appcontrol-watchdog-repair-diagnostic.json'
+        }
+        else {
+            $repairDiagnosticPath = Join-Path (Join-Path $OpenPathRoot 'data') 'appcontrol-watchdog-repair-diagnostic.json'
+        }
+        Remove-Item -LiteralPath $repairDiagnosticPath -Force -ErrorAction SilentlyContinue
         $repairResult = $false
-        if (Get-Command -Name 'Set-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue) {
+        $repairCommand = Get-Command -Name 'Set-OpenPathNonAdminAppControl' -ErrorAction SilentlyContinue
+        if ($repairCommand) {
             try {
-                $repairResult = [bool](Set-OpenPathNonAdminAppControl -OpenPathRoot $OpenPathRoot -Mode $intent.Mode -ApprovedBrowsers $intent.ApprovedBrowsers -Profile $intent.Profile -ApplicationCatalog $intent.ApplicationCatalog -ClassroomApplications @($intent.ClassroomApplications))
+                $repairParams = @{
+                    OpenPathRoot        = $OpenPathRoot
+                    Mode                = $intent.Mode
+                    ApprovedBrowsers    = $intent.ApprovedBrowsers
+                    Profile             = $intent.Profile
+                    ApplicationCatalog  = $intent.ApplicationCatalog
+                    ClassroomApplications = @($intent.ClassroomApplications)
+                }
+                if ($repairCommand.Parameters -and $repairCommand.Parameters.ContainsKey('DiagnosticStatusPath')) {
+                    $repairParams['DiagnosticStatusPath'] = $repairDiagnosticPath
+                }
+                $repairResult = [bool](Set-OpenPathNonAdminAppControl @repairParams)
             }
             catch {
                 $repairResult = $false
@@ -1020,6 +1070,38 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             & $addIssue "AppControl repair failed; policy is not active in $($intent.Mode) mode"
             & $addRecoveryIssue 'AppControl repair failed'
             Write-OpenPathLog "Watchdog: AppControl repair failed; effective policy is not active in $($intent.Mode) mode" -Level ERROR
+            if (Test-Path -LiteralPath $repairDiagnosticPath -PathType Leaf) {
+                try {
+                    $repairDiagnostic = Get-Content -LiteralPath $repairDiagnosticPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    $repairSubstep = ''
+                    $repairReasonCodes = @()
+                    $rollbackAttemptedValue = $null
+                    $rollbackSucceededValue = $null
+                    foreach ($property in @($repairDiagnostic.PSObject.Properties)) {
+                        switch -Regex ($property.Name) {
+                            '^(?i)Substep$' { $repairSubstep = [string]$property.Value }
+                            '^(?i)ReasonCodes$' { $repairReasonCodes = @($property.Value) }
+                            '^(?i)(Internal)?RollbackAttempted$' { $rollbackAttemptedValue = $property.Value }
+                            '^(?i)(Internal)?RollbackSucceeded$' { $rollbackSucceededValue = $property.Value }
+                        }
+                    }
+                    if ($repairSubstep -notmatch '^[A-Za-z0-9._-]+$') { $repairSubstep = 'not-observed' }
+                    $repairReasonCodes = @($repairReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+                    $normalizeRollbackFlag = {
+                        param($Value)
+                        if ($null -eq $Value) { return 'not-observed' }
+                        if ($Value -is [bool]) { return [string]$Value }
+                        $text = [string]$Value
+                        if ($text -eq 'not-observed') { return $text }
+                        if ($text -match '^(?i)(true|false)$') { return [string]([bool]::Parse($text)) }
+                        return 'not-observed'
+                    }
+                    $rollbackAttemptedText = & $normalizeRollbackFlag $rollbackAttemptedValue
+                    $rollbackSucceededText = & $normalizeRollbackFlag $rollbackSucceededValue
+                    Write-OpenPathLog "Watchdog: AppControl repair diagnostic substep=$repairSubstep reasonCodes=$($repairReasonCodes -join ',') rollbackAttempted=$rollbackAttemptedText rollbackSucceeded=$rollbackSucceededText" -Level ERROR
+                }
+                catch { }
+            }
         }
         else {
             $postRepairPosture = Get-OpenPathAppControlPosture -Config $Config -OpenPathRoot $OpenPathRoot
@@ -1039,6 +1121,7 @@ function Invoke-OpenPathWatchdogAppControlHealth {
                 Write-OpenPathLog "Watchdog: AppControl repair reported success but effective policy is invalid in $($intent.Mode) mode" -Level ERROR
             }
             else {
+                Remove-Item -LiteralPath $repairDiagnosticPath -Force -ErrorAction SilentlyContinue
                 Write-OpenPathLog "Watchdog: AppControl repair verified in $($intent.Mode) mode"
             }
         }

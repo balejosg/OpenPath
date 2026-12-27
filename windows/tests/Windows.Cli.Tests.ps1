@@ -27,6 +27,27 @@ Describe "Operational Command Script" {
         }
     }
 
+    Context "AppControl doctor and recovery commands" {
+        It "Documents and routes doctor appcontrol plus fail-closed recover-appcontrol" {
+            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $content = Get-Content $scriptPath -Raw
+
+            Assert-ContentContainsAll -Content $content -Needles @(
+                "'appcontrol' {",
+                'Get-OpenPathAppControlDoctorReport -OpenPathRoot $openPathRoot',
+                'Unknown doctor target: $doctorTarget. Supported targets: browser, appcontrol',
+                "'recover-appcontrol' {",
+                '$archiveStuck = ($Arguments -contains ''--archive-stuck'') -or ($Arguments -contains ''-ArchiveStuck'')',
+                'Invoke-OpenPathAppControlRecovery -OpenPathRoot $openPathRoot',
+                'Get-OpenPathAppControlPendingRecovery -OpenPathRoot $openPathRoot',
+                'recover-appcontrol --archive-stuck only after verifying live AppLocker policy',
+                'Reset-OpenPathAppControlPendingRecovery -OpenPathRoot $openPathRoot -Confirm:$false',
+                'Write-Host ''  recover-appcontrol [--archive-stuck]'
+            )
+            $content | Should -Match "(?s)'recover-appcontrol' \{.*?exit 1.*?Reset-OpenPathAppControlPendingRecovery"
+        }
+    }
+
     Context "Egress floor report command" {
         It "Routes egress-report to the blocked-connection report and documents it in help" {
             $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"

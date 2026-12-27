@@ -90,7 +90,7 @@ function Set-OpenPathTransactionAcl {
                 try { [string]$_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
                 catch {
                     if ([string]$_.IdentityReference -match '(?i)SYSTEM') { 'S-1-5-18' }
-                    elseif ([string]$_.IdentityReference -match '(?i)Administrators') { 'S-1-5-32-544' }
+                    elseif ([string]$_.IdentityReference -match '(?i)(Administrators|Administradores)') { 'S-1-5-32-544' }
                     else { [string]$_.IdentityReference }
                 }
             }
@@ -559,14 +559,141 @@ function Invoke-OpenPathAppControlTransactionRecovery {
             Set-OpenPathAppControlTransactionState -Transaction $item -State 'rolled-back' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
         }
         catch {
+            $failureCode = [string]$_.Exception.Message
+            $failureReasons = @('appcontrol_recovery_required')
+            if ($failureCode -match '^appcontrol_[a-z0-9_]+$' -and $failureCode -ne 'appcontrol_recovery_required') {
+                $failureReasons += $failureCode
+            }
             try {
-                Set-OpenPathAppControlTransactionState -Transaction $item -State 'recovery-required' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
+                Set-OpenPathAppControlTransactionState -Transaction $item -State 'recovery-required' -ReasonCodes $failureReasons | Out-Null
             }
             catch {}
-            [void]$unresolved.Add([pscustomobject][ordered]@{ TransactionId = [string]$item.TransactionId; State = 'recovery-required'; ReasonCodes = @('appcontrol_recovery_required') })
+            [void]$unresolved.Add([pscustomobject][ordered]@{
+                    TransactionId = [string]$item.TransactionId
+                    State         = 'recovery-required'
+                    StateFile     = [string]$item.StateFile
+                    ReasonCodes   = @($failureReasons)
+                })
         }
     }
     [pscustomobject][ordered]@{ Resolved = $unresolved.Count -eq 0; Pending = $unresolved.ToArray() }
 }
 
-Export-ModuleMember -Function Enter-OpenPathAppControlTransaction, Exit-OpenPathAppControlTransaction, New-OpenPathAppControlTransaction, Set-OpenPathAppControlTransactionState, Write-OpenPathAppControlTransactionCandidate, Confirm-OpenPathAppControlTransactionConfigurationCommit, Invoke-OpenPathAppControlTransactionRollback, Get-OpenPathAppControlTransaction, Get-OpenPathAppControlPendingRecovery, Invoke-OpenPathAppControlTransactionRecovery
+
+function Move-OpenPathAppControlPendingRecoveryToArchive {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [string[]]$TransactionIds = @(),
+        [string]$Reason = 'operator-quarantine'
+    )
+
+    $txRoot = [IO.Path]::GetFullPath((Get-OpenPathTransactionRoot -OpenPathRoot $OpenPathRoot))
+    $txRootPrefix = $txRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $archiveBase = Join-Path (Join-Path ([IO.Path]::GetFullPath($OpenPathRoot)) 'data') 'appcontrol-transactions-archive'
+    $safeReason = if ([string]$Reason -match '^[A-Za-z0-9._-]+$' -and [string]$Reason -notin @('.', '..')) { [string]$Reason } else { 'operator-quarantine' }
+
+    $archivedIds = New-Object System.Collections.Generic.List[string]
+    $refusedIds = New-Object System.Collections.Generic.List[string]
+    $archivedEntries = New-Object System.Collections.Generic.List[object]
+    $batchDirPath = ''
+
+    $requestedList = @($TransactionIds)
+    $requestedValid = New-Object System.Collections.Generic.List[string]
+    foreach ($requested in $requestedList) {
+        $requestedText = [string]$requested
+        if ($requestedText -match '^[A-Za-z0-9._-]+$' -and $requestedText -notin @('.', '..')) {
+            if (-not $requestedValid.Contains($requestedText)) { [void]$requestedValid.Add($requestedText) }
+        }
+        else {
+            if (-not $refusedIds.Contains($requestedText)) { [void]$refusedIds.Add($requestedText) }
+        }
+    }
+    $hasRequested = $requestedList.Count -gt 0
+
+    $candidates = New-Object System.Collections.Generic.List[object]
+    $pending = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot)
+    foreach ($item in $pending) {
+        $candidateId = [string]$item.TransactionId
+        if ($hasRequested -and -not $requestedValid.Contains($candidateId)) { continue }
+        if ($candidateId -notmatch '^[A-Za-z0-9._-]+$' -or $candidateId -in @('.', '..')) {
+            if (-not $refusedIds.Contains($candidateId)) { [void]$refusedIds.Add($candidateId) }
+            continue
+        }
+        $dirPath = if ($null -ne $item.PSObject.Properties['StateFile'] -and -not [string]::IsNullOrWhiteSpace([string]$item.StateFile)) {
+            Split-Path -Parent ([string]$item.StateFile)
+        }
+        else {
+            Join-Path $txRoot $candidateId
+        }
+        if ([string]::IsNullOrWhiteSpace($dirPath)) {
+            if (-not $refusedIds.Contains($candidateId)) { [void]$refusedIds.Add($candidateId) }
+            continue
+        }
+        $resolvedDir = [IO.Path]::GetFullPath($dirPath)
+        if (-not $resolvedDir.StartsWith($txRootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $resolvedDir -PathType Container)) {
+            if (-not $refusedIds.Contains($candidateId)) { [void]$refusedIds.Add($candidateId) }
+            continue
+        }
+        try {
+            $dirItem = Get-Item -LiteralPath $resolvedDir -Force -ErrorAction Stop
+        }
+        catch {
+            if (-not $refusedIds.Contains($candidateId)) { [void]$refusedIds.Add($candidateId) }
+            continue
+        }
+        if (-not $dirItem.PSIsContainer -or (($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            if (-not $refusedIds.Contains($candidateId)) { [void]$refusedIds.Add($candidateId) }
+            continue
+        }
+        [void]$candidates.Add([pscustomobject][ordered]@{
+                TransactionId = $candidateId
+                Directory     = $resolvedDir
+                PriorState    = [string]$item.State
+                PriorReasonCodes = @(
+                    if ($null -ne $item.PSObject.Properties['ReasonCodes']) {
+                        @($item.ReasonCodes | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^[a-z0-9_]+$' } | Sort-Object -Unique)
+                    }
+                )
+            })
+    }
+
+    if ($candidates.Count -gt 0) {
+        [IO.Directory]::CreateDirectory($archiveBase) | Out-Null
+        Set-OpenPathTransactionAcl -Path $archiveBase -Directory
+        $batchName = ([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')) + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        $batchDir = Join-Path $archiveBase $batchName
+        [IO.Directory]::CreateDirectory($batchDir) | Out-Null
+        Set-OpenPathTransactionAcl -Path $batchDir -Directory
+        $batchDirPath = $batchDir
+        foreach ($candidate in $candidates) {
+            Move-Item -LiteralPath $candidate.Directory -Destination (Join-Path $batchDir $candidate.TransactionId) -ErrorAction Stop
+            [void]$archivedEntries.Add([pscustomobject][ordered]@{
+                    TransactionId    = $candidate.TransactionId
+                    PriorState       = $candidate.PriorState
+                    PriorReasonCodes = @($candidate.PriorReasonCodes)
+                })
+            [void]$archivedIds.Add($candidate.TransactionId)
+        }
+        $audit = [pscustomobject][ordered]@{
+            archivedAt             = [DateTime]::UtcNow.ToString('O')
+            reason                 = $safeReason
+            archivedTransactionIds = @($archivedIds.ToArray())
+            entries                = @($archivedEntries.ToArray())
+        }
+        $auditPath = Join-Path $batchDir 'quarantine-audit.json'
+        Write-OpenPathTransactionAtomic -Path $auditPath -Content ($audit | ConvertTo-Json -Depth 10)
+        Set-OpenPathTransactionAcl -Path $auditPath
+    }
+
+    [PSCustomObject][ordered]@{
+        Archived                = ($archivedIds.Count -gt 0)
+        ArchivedTransactionIds  = @($archivedIds.ToArray())
+        ArchivePath             = $batchDirPath
+        RefusedTransactionIds   = @($refusedIds.ToArray())
+        RemainingPendingCount   = @(Get-OpenPathAppControlPendingRecovery -OpenPathRoot $OpenPathRoot).Count
+    }
+}
+
+Export-ModuleMember -Function Enter-OpenPathAppControlTransaction, Exit-OpenPathAppControlTransaction, New-OpenPathAppControlTransaction, Set-OpenPathAppControlTransactionState, Write-OpenPathAppControlTransactionCandidate, Confirm-OpenPathAppControlTransactionConfigurationCommit, Invoke-OpenPathAppControlTransactionRollback, Get-OpenPathAppControlTransaction, Get-OpenPathAppControlPendingRecovery, Invoke-OpenPathAppControlTransactionRecovery, Move-OpenPathAppControlPendingRecoveryToArchive
