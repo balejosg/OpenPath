@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import type { DragEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenPathI18nProvider } from '../../i18n/product-i18n';
 import { useRulesManagerViewModel } from '../useRulesManagerViewModel';
@@ -6,6 +7,10 @@ import { useRulesManagerViewModel } from '../useRulesManagerViewModel';
 const flatRefetch = vi.fn().mockResolvedValue(undefined);
 const groupedRefetch = vi.fn().mockResolvedValue(undefined);
 const addRule = vi.fn().mockResolvedValue(true);
+const listState = vi.hoisted(() => ({ filter: 'all', search: '' }));
+const readMultipleFilesMock = vi.hoisted(() => vi.fn());
+
+vi.mock('../../lib/fileReader', () => ({ readMultipleFiles: readMultipleFilesMock }));
 
 vi.mock('../useRulesManager', () => ({
   useRulesManager: () => ({
@@ -16,9 +21,9 @@ vi.mock('../useRulesManager', () => ({
     page: 1,
     setPage: vi.fn(),
     totalPages: 1,
-    filter: 'all',
+    filter: listState.filter,
     setFilter: vi.fn(),
-    search: '',
+    search: listState.search,
     setSearch: vi.fn(),
     counts: { all: 0, allowed: 0, blocked: 0, disabled: 0 },
     selectedIds: new Set<string>(),
@@ -144,5 +149,54 @@ describe('useRulesManagerViewModel', () => {
     expect(result.current.validationError).toBe(
       'Formato de dominio inválido. Ejemplo válido: example.com'
     );
+  });
+
+  it.each([
+    ['all', '', 'No hay reglas configuradas. Añade una para empezar.'],
+    ['allowed', '', 'No hay reglas permitidas'],
+    ['blocked', '', 'No hay reglas bloqueadas'],
+    ['disabled', '', 'No hay reglas desactivadas'],
+    ['allowed', 'google', 'No hay resultados para tu búsqueda'],
+  ])('explains an empty %s list in Spanish (search: "%s")', (filter, search, message) => {
+    listState.filter = filter;
+    listState.search = search;
+
+    const { result } = renderHook(
+      () => useRulesManagerViewModel({ groupId: 'group-1', onToast: vi.fn(), onError: vi.fn() }),
+      {
+        wrapper: ({ children }) => (
+          <OpenPathI18nProvider locale="es">{children}</OpenPathI18nProvider>
+        ),
+      }
+    );
+
+    expect(result.current.emptyMessage).toBe(message);
+    listState.filter = 'all';
+    listState.search = '';
+  });
+
+  it('reports dropped files it cannot read in Spanish', async () => {
+    readMultipleFilesMock.mockRejectedValueOnce(new Error('unreadable'));
+    const onError = vi.fn();
+    const { result } = renderHook(
+      () => useRulesManagerViewModel({ groupId: 'group-1', onToast: vi.fn(), onError }),
+      {
+        wrapper: ({ children }) => (
+          <OpenPathI18nProvider locale="es">{children}</OpenPathI18nProvider>
+        ),
+      }
+    );
+
+    act(() => {
+      result.current.handleDrop({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        dataTransfer: { files: [new File(['a'], 'a.txt')] },
+      } as unknown as DragEvent);
+    });
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith('No se pudieron leer los archivos');
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { OpenPathI18nProvider } from '../../../i18n/product-i18n';
 import { RulesManagerHeader } from '../RulesManagerHeader';
 
 describe('RulesManagerHeader', () => {
@@ -101,5 +102,24 @@ describe('RulesManagerHeader', () => {
     );
 
     expect(screen.queryByRole('button', { name: /settings/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['Active', 'Activo'],
+    ['Inactive', 'Inactivo'],
+  ] as const)('shows the %s status in Spanish', (status, label) => {
+    render(
+      <OpenPathI18nProvider locale="es">
+        <RulesManagerHeader
+          groupName="Grupo 1"
+          viewMode="flat"
+          onBack={vi.fn()}
+          onViewModeChange={vi.fn()}
+          status={status}
+        />
+      </OpenPathI18nProvider>
+    );
+
+    expect(screen.getByText(label)).toBeInTheDocument();
   });
 });

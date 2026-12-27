@@ -182,11 +182,11 @@ export function useRulesManagerViewModel({
             onError('Solo se permiten archivos .txt, .csv o .list');
           }
         } catch {
-          onError('Unable to read files');
+          onError(t('bulkImport.error.readFiles'));
         }
       })();
     },
-    [onError]
+    [onError, t]
   );
 
   const handleImportModalClose = useCallback(() => {
@@ -198,15 +198,11 @@ export function useRulesManagerViewModel({
     collection.viewMode.change(nextViewMode);
   };
 
-  const emptyMessage = collection.filters.search
-    ? 'No results found for your search'
-    : collection.filters.active === 'allowed'
-      ? 'No allowed domains'
-      : collection.filters.active === 'blocked'
-        ? 'No blocked domains'
-        : collection.filters.active === 'disabled'
-          ? 'No disabled rules'
-          : 'No rules configured. Add one to get started.';
+  const emptyMessage = t(
+    collection.filters.search
+      ? 'rulesManager.empty.search'
+      : `rulesManager.empty.${collection.filters.active}`
+  );
 
   const tabs = buildRulesManagerTabs(collection.filters.counts, t);
 

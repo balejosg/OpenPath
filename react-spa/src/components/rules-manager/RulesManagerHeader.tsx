@@ -1,7 +1,6 @@
 import { ArrowLeft, GitBranch, List, Settings } from 'lucide-react';
 import type { GroupVisibility } from '@openpath/shared';
 import { cn } from '../../lib/utils';
-import { getEsActiveInactiveLabel } from '../../lib/status';
 import type { ViewMode } from '../../hooks/useRulesManagerViewModel';
 import { useT } from '../../i18n/product-i18n';
 
@@ -48,7 +47,7 @@ export function RulesManagerHeader({
                     : 'border-slate-200 bg-slate-100 text-slate-500'
                 )}
               >
-                {getEsActiveInactiveLabel(status)}
+                {status === 'Active' ? t('common.status.active') : t('common.status.inactive')}
               </span>
             )}
             {visibility && (
