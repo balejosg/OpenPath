@@ -753,12 +753,24 @@ Section "RunInstaller" SEC02
     Call WriteOfflineStage
     ; Keep only the bounded phase name for safe CI diagnostics. The child
     ; output, paths, and error text never leave the temporary evidence root.
+    ; Most of these files exist only after a failure or a warning, and NSIS
+    ; prints "Copy failed" for a missing source: copy only what was written.
     ClearErrors
-    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" "$TEMP"
-    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" "$TEMP"
-    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code" "$TEMP"
-    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json" "$TEMP"
-    CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" "$TEMP"
+    ${If} ${FileExists} "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json"
+        CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-runtime.json" "$TEMP"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt"
+        CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt" "$TEMP"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code"
+        CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.code" "$TEMP"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json"
+        CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-failure-phase.txt.json" "$TEMP"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt"
+        CopyFiles /SILENT "$INSTDIR\OpenPathOfflineSetup-$EXEFILE-installer-warning.txt" "$TEMP"
+    ${EndIf}
     ClearErrors
     StrCmp $1 0 installer_done installer_check_pending
 installer_check_pending:

@@ -1382,6 +1382,30 @@ test('NSIS warns when this Windows loads AppLocker without enforcing it', () => 
   );
 });
 
+test('NSIS publishes each child diagnostic only when the child wrote it', () => {
+  const nsiSource = readText('windows/offline-installer/OpenPath-Windows-Setup.nsi');
+  const runInstallerSection =
+    nsiSource.match(/Section "RunInstaller"[\s\S]*?SectionEnd/)?.[0] ?? '';
+  const copies = [
+    ...runInstallerSection.matchAll(/^[ \t]*CopyFiles \/SILENT ("[^"\n]+") "\$TEMP"$/gmu),
+  ].map((match) => match[1]);
+
+  assert.equal(copies.length, 5, 'the five child diagnostics should still be published');
+  // NSIS prints "Copy failed" for a missing source, so a clean install would
+  // look broken: most of these files exist only after a failure or a warning.
+  for (const source of copies) {
+    assert.ok(
+      runInstallerSection
+        .replace(/\r\n/g, '\n')
+        .replace(/^[ \t]+/gmu, '')
+        .includes(
+          `\${If} \${FileExists} ${source}\nCopyFiles /SILENT ${source} "$TEMP"\n\${EndIf}\n`
+        ),
+      `${source} should be copied only when it exists`
+    );
+  }
+});
+
 test('Windows personalized EXE lane generates the reusable v2 installer as an admin', () => {
   const lane = readText('tests/e2e/ci/run-windows-personalized-offline-installer-e2e.ps1');
   const canaryBody = extractFunctionBody(lane, 'Invoke-RealHttpCanary');
