@@ -214,9 +214,12 @@ OpenPath's own entries are not mistaken for vendor entries afterwards.
   fails, the remaining entries are kept in `Registry.pol` instead and a WARN is
   logged, so they are never lost. A value that held only OpenPath's entry is deleted.
 - Fail-open (`EndpointStateReconciler` calling
-  `Remove-BrowserPolicy -PreserveFirefoxManagedExtension`) keeps the Firefox
-  extension policy but removes the Chromium lists and scalars too, restoring
-  recorded originals. The Firefox hardening values stay in place.
+  `Remove-BrowserPolicy -PreserveFirefoxManagedExtension`) keeps and refreshes
+  the Firefox extension policy and the Firefox network autoconfig files
+  (`autoconfig.js` and `mozilla.cfg`) while removing the Chromium lists and
+  scalars too, restoring recorded originals. The Firefox hardening values stay
+  in place. Uninstall, reinstall cleanup and rollback without the preserve flag
+  still remove the Firefox network autoconfig files.
 - Uninstall, reinstall cleanup and install rollback remove `DisableSafeMode` and
   `BlockAboutConfig` through the store (restoring a recorded original).
   `DisableDeveloperTools` is the exception to the rule for scalars with no

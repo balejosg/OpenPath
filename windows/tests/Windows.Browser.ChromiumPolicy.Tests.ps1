@@ -296,9 +296,10 @@ Describe "Browser Module - Chromium Policy" {
             Mock Remove-OpenPathManagedPolicyValue { [PSCustomObject]@{ Removed = $true; FailureCode = '' } } -ModuleName Browser
             Mock Get-OpenPathPolicyValueOwner { [PSCustomObject]@{ Owner = 'None'; GpoName = ''; Evidence = @() } } -ModuleName Browser
             Mock Sync-OpenPathFirefoxManagedExtensionPolicy { return $true } -ModuleName Browser
+            Mock Sync-OpenPathFirefoxNetworkAutoconfig { return $false } -ModuleName Browser
             Mock Get-OpenPathFirefoxMachineExtensionSettingsState { throw 'Firefox managed extension policy should be preserved' } -ModuleName Browser.FirefoxPolicy
             Mock Remove-OpenPathManagedPolicyValue { throw 'Firefox hardening policies should be preserved' } -ModuleName Browser.FirefoxPolicy
-            Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
+            Mock Remove-OpenPathFirefoxNetworkAutoconfig { throw 'Firefox network autoconfig should be preserved' } -ModuleName Browser
 
             { Remove-BrowserPolicy -PreserveFirefoxManagedExtension } | Should -Not -Throw
 
@@ -306,6 +307,43 @@ Describe "Browser Module - Chromium Policy" {
 
             Should -Invoke Get-OpenPathFirefoxMachineExtensionSettingsState -ModuleName Browser.FirefoxPolicy -Times 0 -Exactly
             Should -Invoke Sync-OpenPathFirefoxManagedExtensionPolicy -ModuleName Browser -Times 1 -Exactly
+            Should -Invoke Remove-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 0 -Exactly
+            Should -Invoke Sync-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 1 -Exactly
+            @($script:removedBrowserPolicyPaths | Where-Object { $_ -like '*Mozilla Firefox*distribution*policies.json' }).Count | Should -Be 0
+        }
+
+        It "Logs a warning and keeps removing policies when refreshing the preserved Firefox network autoconfig fails" {
+            $script:removedBrowserPolicyPaths = @()
+            $script:networkAutoconfigLogs = @()
+            Mock Test-Path {
+                param([string]$Path)
+                return ($Path -like '*Mozilla Firefox*distribution*policies.json')
+            } -ModuleName Browser
+            Mock Remove-Item {
+                param([string]$Path)
+                $script:removedBrowserPolicyPaths += $Path
+            } -ModuleName Browser
+            Mock Write-OpenPathLog {
+                param([string]$Message, [string]$Level)
+                $script:networkAutoconfigLogs += [PSCustomObject]@{ Message = $Message; Level = $Level }
+            } -ModuleName Browser
+            Mock Remove-OpenPathManagedPolicyList { [PSCustomObject]@{ Removed = $true; FailureCode = '' } } -ModuleName Browser
+            Mock Remove-OpenPathManagedPolicyValue { [PSCustomObject]@{ Removed = $true; FailureCode = '' } } -ModuleName Browser
+            Mock Get-OpenPathPolicyValueOwner { [PSCustomObject]@{ Owner = 'None'; GpoName = ''; Evidence = @() } } -ModuleName Browser
+            Mock Sync-OpenPathFirefoxManagedExtensionPolicy { return $true } -ModuleName Browser
+            Mock Get-OpenPathFirefoxMachineExtensionSettingsState { throw 'Firefox managed extension policy should be preserved' } -ModuleName Browser.FirefoxPolicy
+            Mock Remove-OpenPathManagedPolicyValue { throw 'Firefox hardening policies should be preserved' } -ModuleName Browser.FirefoxPolicy
+            Mock Remove-OpenPathFirefoxNetworkAutoconfig { throw 'Firefox network autoconfig should be preserved' } -ModuleName Browser
+            Mock Sync-OpenPathFirefoxNetworkAutoconfig { throw 'cannot write autoconfig' } -ModuleName Browser
+
+            { Remove-BrowserPolicy -PreserveFirefoxManagedExtension } | Should -Not -Throw
+
+            Should -Invoke Remove-OpenPathManagedPolicyList -ModuleName Browser -Times 4 -Exactly
+            Should -Invoke Remove-OpenPathManagedPolicyValue -ModuleName Browser -Times 8 -Exactly
+            Should -Invoke Sync-OpenPathFirefoxManagedExtensionPolicy -ModuleName Browser -Times 1 -Exactly
+            Should -Invoke Sync-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 1 -Exactly
+            Should -Invoke Remove-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 0 -Exactly
+            @($script:networkAutoconfigLogs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -like '*Failed to refresh preserved Firefox network autoconfig*' }).Count | Should -Be 1
             @($script:removedBrowserPolicyPaths | Where-Object { $_ -like '*Mozilla Firefox*distribution*policies.json' }).Count | Should -Be 0
         }
 
@@ -341,7 +379,7 @@ Describe "Browser Module - Chromium Policy" {
                 Mock Get-OpenPathFirefoxMachineExtensionSettingsState {
                     [PSCustomObject]@{ Writable = $true; Settings = [ordered]@{}; Source = 'None'; Type = ''; Reason = '' }
                 } -ModuleName Browser.FirefoxPolicy
-                Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser.FirefoxConfig
+                Mock Remove-OpenPathFirefoxNetworkAutoconfig { } -ModuleName Browser
                 $script:firefoxValueRemovals = @()
                 $script:firefoxValueRemoveResult = $null
                 # The ledger records an original only for values OpenPath wrote.
@@ -368,6 +406,15 @@ Describe "Browser Module - Chromium Policy" {
                     $script:valueRemovals += [PSCustomObject]@{ Key = $Key; ValueName = $ValueName }
                     return [PSCustomObject]@{ Removed = $true; FailureCode = '' }
                 } -ModuleName Browser
+            }
+
+            It "Removes the Firefox network autoconfig without refreshing when not preserving" {
+                Mock Sync-OpenPathFirefoxNetworkAutoconfig { return $false } -ModuleName Browser
+
+                { Remove-BrowserPolicy } | Should -Not -Throw
+
+                Should -Invoke Remove-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 1 -Exactly
+                Should -Invoke Sync-OpenPathFirefoxNetworkAutoconfig -ModuleName Browser -Times 0 -Exactly
             }
 
             It "Remove-BrowserPolicy does not Remove-Item policy keys" {

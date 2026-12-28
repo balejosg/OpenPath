@@ -558,6 +558,12 @@ function Remove-BrowserPolicy {
         catch {
             Write-OpenPathLog "Failed to refresh preserved Firefox managed extension policy: $_" -Level WARN
         }
+        try {
+            Sync-OpenPathFirefoxNetworkAutoconfig | Out-Null
+        }
+        catch {
+            Write-OpenPathLog "Failed to refresh preserved Firefox network autoconfig: $_" -Level WARN
+        }
     }
     else {
         Browser.FirefoxPolicy\Remove-OpenPathFirefoxMachineExtensionPolicy | Out-Null
@@ -569,8 +575,8 @@ function Remove-BrowserPolicy {
             Write-OpenPathLog "Failed to remove Firefox hardening policies: $_" -Level WARN
             $failureCodes.Add('exception')
         }
+        Browser.FirefoxConfig\Remove-OpenPathFirefoxNetworkAutoconfig | Out-Null
     }
-    Browser.FirefoxConfig\Remove-OpenPathFirefoxNetworkAutoconfig | Out-Null
 
     $scalarNames = @(
         'DefaultSearchProviderEnabled',
