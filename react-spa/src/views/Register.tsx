@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Mail, Lock, User, ArrowRight, Loader2, Shield, Briefcase } from 'lucide-react';
 import { trpc } from '../lib/trpc';
+import { resolveTrpcErrorMessage } from '../lib/error-utils';
 import { reportError } from '../lib/reportError';
 import { useT } from '../i18n/product-i18n';
 import BrandLogo from '../components/BrandLogo';
@@ -67,8 +68,13 @@ const Register: React.FC<RegisterProps> = ({ onRegister, onNavigateToLogin }) =>
         onRegister();
       }, 1000);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('auth.register.createError');
-      setError(message);
+      setError(
+        resolveTrpcErrorMessage(err, {
+          conflict: t('auth.register.emailExists'),
+          badRequest: t('auth.register.invalidData'),
+          fallback: t('auth.register.createError'),
+        })
+      );
       reportError('Failed to register user:', err);
       setIsLoading(false);
     }

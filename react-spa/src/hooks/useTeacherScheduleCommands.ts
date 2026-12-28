@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import type { TeacherScheduleEntry } from '../components/teacher/teacher-schedule-model';
-import { resolveTrpcErrorMessage } from '../lib/error-utils';
+import { formatScheduleError } from '../lib/schedule-errors';
 import { useT } from '../i18n/product-i18n';
 import { reportError as defaultReportError } from '../lib/reportError';
 import { trpc as defaultTrpc } from '../lib/trpc';
@@ -75,18 +75,6 @@ interface UseTeacherScheduleCommandsParams {
   onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
   trpcClient?: TeacherScheduleCommandsTrpc;
   reportError?: (message: string, err: unknown) => void;
-}
-
-export function formatTeacherScheduleError(
-  err: unknown,
-  fallback: string,
-  conflictMessage: string
-): string {
-  const raw = err instanceof Error ? err.message : '';
-  return resolveTrpcErrorMessage(err, {
-    conflict: conflictMessage,
-    fallback: raw || fallback,
-  });
 }
 
 export function resolveTeacherScheduleGroupName(entry: TeacherScheduleEntry): string {
@@ -238,13 +226,7 @@ export function useTeacherScheduleCommands({
         setEditingEntry(null);
       } catch (err) {
         reportError('Failed to save schedule:', err);
-        setScheduleError(
-          formatTeacherScheduleError(
-            err,
-            t('scheduleCommands.error.saveSchedule'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -269,13 +251,7 @@ export function useTeacherScheduleCommands({
         setEditingEntry(null);
       } catch (err) {
         reportError('Failed to save one-off schedule:', err);
-        setScheduleError(
-          formatTeacherScheduleError(
-            err,
-            t('scheduleCommands.error.saveSchedule'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -323,13 +299,7 @@ export function useTeacherScheduleCommands({
         setCreatingWeekly(null);
       } catch (err) {
         reportError('Failed to create schedule:', err);
-        setScheduleError(
-          formatTeacherScheduleError(
-            err,
-            t('scheduleCommands.error.saveSchedule'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -354,13 +324,7 @@ export function useTeacherScheduleCommands({
         setCreatingOneOff(false);
       } catch (err) {
         reportError('Failed to create one-off schedule:', err);
-        setScheduleError(
-          formatTeacherScheduleError(
-            err,
-            t('scheduleCommands.error.saveSchedule'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -380,13 +344,7 @@ export function useTeacherScheduleCommands({
       setSelectedEntry(null);
     } catch (err) {
       reportError('Failed to delete schedule:', err);
-      setScheduleError(
-        formatTeacherScheduleError(
-          err,
-          t('scheduleCommands.error.deleteSchedule'),
-          t('classroomSchedules.error.conflictSlot')
-        )
-      );
+      setScheduleError(formatScheduleError(err, t, 'delete'));
     } finally {
       setScheduleSaving(false);
     }

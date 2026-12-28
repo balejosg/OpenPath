@@ -700,7 +700,11 @@ describe('TeacherDashboard', () => {
       expect.any(Error)
     );
 
-    mockSchedulesUpdate.mockRejectedValueOnce(new Error('That time slot is already reserved'));
+    mockSchedulesUpdate.mockRejectedValueOnce(
+      Object.assign(new Error('That time slot is already reserved'), {
+        data: { code: 'CONFLICT' },
+      })
+    );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Edit schedule' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save weekly schedule' }));
 
@@ -712,8 +716,12 @@ describe('TeacherDashboard', () => {
 
   it('keeps schedule dialogs open when release, one-off save, or delete attempts fail', async () => {
     mockSetActiveGroup.mockRejectedValueOnce(new Error('cannot release'));
-    mockSchedulesUpdateOneOff.mockRejectedValueOnce(new Error('one-off conflict'));
-    mockSchedulesDelete.mockRejectedValueOnce(new Error('cannot delete'));
+    mockSchedulesUpdateOneOff.mockRejectedValueOnce(
+      Object.assign(new Error('one-off conflict'), { data: { code: 'CONFLICT' } })
+    );
+    mockSchedulesDelete.mockRejectedValueOnce(
+      Object.assign(new Error('cannot delete'), { data: { code: 'NOT_FOUND' } })
+    );
 
     await renderTeacherDashboardReady();
     await waitFor(() => {
@@ -777,8 +785,12 @@ describe('TeacherDashboard', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByText('cannot delete').length).toBeGreaterThan(0);
+      expect(
+        screen.getAllByText('The schedule or the classroom no longer exists. Reload the page.')
+          .length
+      ).toBeGreaterThan(0);
     });
+    expect(screen.queryByText('cannot delete')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Delete schedule' })).toBeInTheDocument();
     expect(mockReportError).toHaveBeenCalledWith('Failed to delete schedule:', expect.any(Error));
   });

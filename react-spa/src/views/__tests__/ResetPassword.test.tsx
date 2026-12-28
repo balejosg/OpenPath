@@ -1,11 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import ResetPassword from '../ResetPassword';
 
-const { mockResetPassword } = vi.hoisted(() => ({
+const { mockResetPassword, mockReportError } = vi.hoisted(() => ({
   mockResetPassword: vi.fn(),
+  mockReportError: vi.fn(),
 }));
+
+const makeTrpcError = (message: string, code: string) =>
+  Object.assign(new Error(message), { data: { code } });
 
 vi.mock('../../lib/trpc', () => ({
   trpc: {
@@ -17,27 +22,30 @@ vi.mock('../../lib/trpc', () => ({
   },
 }));
 
+vi.mock('../../lib/reportError', () => ({
+  reportError: mockReportError,
+}));
+
 /** Fill out all four form fields to a valid state. */
 function fillValidForm(): void {
-  fireEvent.change(screen.getByPlaceholderText('user@example.com'), {
-    target: { value: 'user@example.com' },
-  });
-  fireEvent.change(screen.getByPlaceholderText('Paste your code here'), {
-    target: { value: 'tok-abc123' },
-  });
+  const [emailInput, tokenInput, passwordInput, confirmInput] = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input')
+  );
+  fireEvent.change(emailInput, { target: { value: 'user@example.com' } });
+  fireEvent.change(tokenInput, { target: { value: 'tok-abc123' } });
   // Password that satisfies all requirements
-  fireEvent.change(screen.getAllByPlaceholderText('••••••••')[0], {
-    target: { value: 'Secure1pass' },
-  });
-  fireEvent.change(screen.getAllByPlaceholderText('••••••••')[1], {
-    target: { value: 'Secure1pass' },
-  });
+  fireEvent.change(passwordInput, { target: { value: 'Secure1pass' } });
+  fireEvent.change(confirmInput, { target: { value: 'Secure1pass' } });
 }
 
 describe('ResetPassword View', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockResetPassword.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
   });
 
   it('renders the form fields', () => {
@@ -116,16 +124,88 @@ describe('ResetPassword View', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows an API error message when reset fails with a known error', async () => {
-    mockResetPassword.mockRejectedValueOnce(new Error('Token expired'));
+  it('shows the invalid-code message when reset fails with an expired token', async () => {
+    mockResetPassword.mockRejectedValueOnce(makeTrpcError('Token expired', 'UNAUTHORIZED'));
 
     render(<ResetPassword onNavigateToLogin={vi.fn()} onNavigateToForgot={vi.fn()} />);
 
     fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
 
-    expect(await screen.findByText('Token expired')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Check the email and the recovery code. The code may have expired.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Token expired')).not.toBeInTheDocument();
+    expect(mockReportError).toHaveBeenCalledWith('Failed to reset password:', expect.any(Error));
+    expect(mockReportError.mock.calls[0]).toHaveLength(2);
   });
+
+  it.each([
+    {
+      code: 'UNAUTHORIZED',
+      expected:
+        'Comprueba el correo y el código de recuperación. Puede que el código haya caducado.',
+    },
+    {
+      code: 'NOT_FOUND',
+      expected:
+        'Comprueba el correo y el código de recuperación. Puede que el código haya caducado.',
+    },
+    {
+      code: 'BAD_REQUEST',
+      expected:
+        'Comprueba el correo y el código de recuperación. Puede que el código haya caducado.',
+    },
+    {
+      code: 'INTERNAL_SERVER_ERROR',
+      expected: 'No se pudo restablecer la contraseña. Comprueba el código.',
+    },
+  ])(
+    'shows the Spanish reset-password message for $code and hides the server text',
+    async ({ code, expected }) => {
+      localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+      mockResetPassword.mockRejectedValueOnce(makeTrpcError('Server reset detail', code));
+
+      render(<ResetPassword onNavigateToLogin={vi.fn()} onNavigateToForgot={vi.fn()} />);
+      fillValidForm();
+      fireEvent.click(screen.getByRole('button', { name: 'Restablecer contraseña' }));
+
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(screen.queryByText('Server reset detail')).not.toBeInTheDocument();
+      expect(mockReportError.mock.calls[0]).toHaveLength(2);
+    }
+  );
+
+  it.each([
+    {
+      code: 'UNAUTHORIZED',
+      expected: 'Check the email and the recovery code. The code may have expired.',
+    },
+    {
+      code: 'NOT_FOUND',
+      expected: 'Check the email and the recovery code. The code may have expired.',
+    },
+    {
+      code: 'BAD_REQUEST',
+      expected: 'Check the email and the recovery code. The code may have expired.',
+    },
+    {
+      code: 'INTERNAL_SERVER_ERROR',
+      expected: 'Unable to reset the password. Check the code.',
+    },
+  ])(
+    'shows the English reset-password message for $code and hides the server text',
+    async ({ code, expected }) => {
+      mockResetPassword.mockRejectedValueOnce(makeTrpcError('Server reset detail', code));
+
+      render(<ResetPassword onNavigateToLogin={vi.fn()} onNavigateToForgot={vi.fn()} />);
+      fillValidForm();
+      fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(screen.queryByText('Server reset detail')).not.toBeInTheDocument();
+    }
+  );
 
   it('shows a generic error message when the thrown value is not an Error instance', async () => {
     mockResetPassword.mockRejectedValueOnce('unexpected');

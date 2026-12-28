@@ -367,7 +367,9 @@ describe('Register View', () => {
 
   it('surfaces registration API failures and reports them', async () => {
     const onRegister = vi.fn();
-    mockRegister.mockRejectedValueOnce(new Error('Correo ya registrado'));
+    mockRegister.mockRejectedValueOnce(
+      Object.assign(new Error('Correo ya registrado'), { data: { code: 'CONFLICT' } })
+    );
 
     render(<Register onRegister={onRegister} onNavigateToLogin={vi.fn()} />);
 
@@ -386,7 +388,12 @@ describe('Register View', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(await screen.findByText(/Correo ya registrado/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'An account with this email already exists. Sign in or recover your password.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Correo ya registrado')).not.toBeInTheDocument();
     expect(mockReportError).toHaveBeenCalledWith('Failed to register user:', expect.any(Error));
     expect(onRegister).not.toHaveBeenCalled();
   });

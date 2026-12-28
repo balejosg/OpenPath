@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../types';
 import { trpc } from '../lib/trpc';
-import { resolveTrpcErrorMessage } from '../lib/error-utils';
 import { reportError } from '../lib/reportError';
+import { formatScheduleError } from '../lib/schedule-errors';
 import { useOpenPathI18n, useT } from '../i18n/product-i18n';
-
-function formatScheduleError(err: unknown, fallback: string, conflictMessage: string): string {
-  const raw = err instanceof Error ? err.message : '';
-  return resolveTrpcErrorMessage(err, {
-    conflict: conflictMessage,
-    fallback: raw || fallback,
-  });
-}
 
 interface ScheduleFormData {
   dayOfWeek: number;
@@ -193,13 +185,7 @@ export const useClassroomSchedules = ({
         setScheduleFormStartTime(undefined);
       } catch (err: unknown) {
         reportError('Failed to save schedule:', err);
-        setScheduleError(
-          formatScheduleError(
-            err,
-            t('classroomSchedules.error.unableToSave'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -237,13 +223,7 @@ export const useClassroomSchedules = ({
         setEditingOneOffSchedule(null);
       } catch (err: unknown) {
         reportError('Failed to save one-off schedule:', err);
-        setScheduleError(
-          formatScheduleError(
-            err,
-            t('classroomSchedules.error.unableToSave'),
-            t('classroomSchedules.error.conflictSlot')
-          )
-        );
+        setScheduleError(formatScheduleError(err, t, 'save'));
       } finally {
         setScheduleSaving(false);
       }
@@ -290,13 +270,7 @@ export const useClassroomSchedules = ({
       setScheduleDeleteTarget(null);
     } catch (err: unknown) {
       reportError('Failed to delete schedule:', err);
-      setScheduleError(
-        formatScheduleError(
-          err,
-          t('classroomSchedules.error.unableToDelete'),
-          t('classroomSchedules.error.conflictSlot')
-        )
-      );
+      setScheduleError(formatScheduleError(err, t, 'delete'));
     } finally {
       setScheduleSaving(false);
     }

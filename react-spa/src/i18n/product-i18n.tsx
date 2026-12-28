@@ -597,6 +597,8 @@ export const productI18nCatalogs = {
     'auth.login.subtitle': 'Enter your credentials',
     'auth.login.invalidCredentials': 'Invalid credentials or connection error',
     'auth.login.googleError': 'Google sign-in failed',
+    'auth.login.googleForbidden':
+      'You cannot sign in with this Google account. Ask your administrator to review it.',
     'auth.login.rememberSession': 'Keep me signed in',
     'auth.login.recoverPassword': 'Recover password',
     'auth.login.alternativeDivider': 'Or continue with',
@@ -625,6 +627,9 @@ export const productI18nCatalogs = {
       ' and confirm that you represent a verified educational institution. External access is enabled after institutional approval.',
     'auth.register.createAccount': 'Create account',
     'auth.register.createError': 'Unable to register account',
+    'auth.register.emailExists':
+      'An account with this email already exists. Sign in or recover your password.',
+    'auth.register.invalidData': 'Check the name, the email and the password, and try again.',
     'auth.validation.passwordMismatch': 'Passwords do not match',
     'auth.validation.passwordMin': 'Password must be at least 8 characters',
     'rules.type.whitelist.label': 'Allowed domain',
@@ -700,12 +705,17 @@ export const productI18nCatalogs = {
     'classroomSchedules.error.unableToSave': 'Unable to save schedule',
     'classroomSchedules.error.unableToDelete': 'Unable to delete schedule',
     'classroomSchedules.error.conflictSlot': 'That time slot is already reserved',
+    'classroomSchedules.error.invalid': 'Check the day, the times and the group, and try again.',
+    'classroomSchedules.error.saveForbidden':
+      'You do not have permission to save this schedule in this classroom with this group.',
+    'classroomSchedules.error.deleteForbidden':
+      'You do not have permission to delete this schedule.',
+    'classroomSchedules.error.notFound':
+      'The schedule or the classroom no longer exists. Reload the page.',
     'teacherDashboard.error.loadGroups': 'Unable to load your groups',
     'teacherDashboard.error.applyGroup': 'Unable to apply the group to the classroom',
     'teacherDashboard.error.loadSchedules': 'Unable to load your schedules',
     'scheduleCommands.error.applyGroup': 'Unable to apply the group to the classroom',
-    'scheduleCommands.error.saveSchedule': 'Unable to save schedule',
-    'scheduleCommands.error.deleteSchedule': 'Unable to delete schedule',
     'usersActions.error.nameRequired': 'Name is required',
     'usersActions.error.emailRequired': 'Email is required',
     'usersActions.error.passwordMin': 'Password must be at least 8 characters',
@@ -745,6 +755,8 @@ export const productI18nCatalogs = {
     'resetPassword.newPasswordLabel': 'New password',
     'resetPassword.confirmPasswordLabel': 'Confirm password',
     'resetPassword.error.resetFailed': 'Unable to reset the password. Check the code.',
+    'resetPassword.error.invalidCode':
+      'Check the email and the recovery code. The code may have expired.',
     'resetPassword.success.title': 'Password reset',
     'resetPassword.success.body': 'Your password has been updated. You can now sign in.',
     'resetPassword.submitLabel': 'Reset password',
@@ -1802,6 +1814,8 @@ export const productI18nCatalogs = {
     'auth.login.subtitle': 'Introduce tus credenciales',
     'auth.login.invalidCredentials': 'Credenciales inválidas o error de conexión',
     'auth.login.googleError': 'Error al iniciar sesión con Google',
+    'auth.login.googleForbidden':
+      'No puedes entrar con esta cuenta de Google. Pide a tu administrador que la revise.',
     'auth.login.rememberSession': 'No cerrar sesión',
     'auth.login.recoverPassword': 'Recuperar contraseña',
     'auth.login.alternativeDivider': 'O continúa con',
@@ -1830,6 +1844,10 @@ export const productI18nCatalogs = {
       ' y confirmas que representas a una institución educativa verificada. Los accesos externos se habilitan después de la aprobación institucional.',
     'auth.register.createAccount': 'Crear cuenta',
     'auth.register.createError': 'No se pudo registrar la cuenta',
+    'auth.register.emailExists':
+      'Ya existe una cuenta con este correo. Inicia sesión o recupera la contraseña.',
+    'auth.register.invalidData':
+      'Revisa el nombre, el correo y la contraseña, e inténtalo de nuevo.',
     'auth.validation.passwordMismatch': 'Las contraseñas no coinciden',
     'auth.validation.passwordMin': 'La contraseña debe tener al menos 8 caracteres',
     'rules.type.whitelist.label': 'Dominio permitido',
@@ -1914,12 +1932,16 @@ export const productI18nCatalogs = {
     'classroomSchedules.error.unableToSave': 'No se pudo guardar el horario',
     'classroomSchedules.error.unableToDelete': 'No se pudo eliminar el horario',
     'classroomSchedules.error.conflictSlot': 'Ese horario ya está reservado',
+    'classroomSchedules.error.invalid':
+      'Revisa el día, las horas y el grupo, e inténtalo de nuevo.',
+    'classroomSchedules.error.saveForbidden':
+      'No tienes permiso para guardar este horario en esta aula con este grupo.',
+    'classroomSchedules.error.deleteForbidden': 'No tienes permiso para eliminar este horario.',
+    'classroomSchedules.error.notFound': 'El horario o el aula ya no existe. Recarga la página.',
     'teacherDashboard.error.loadGroups': 'No se pudieron cargar tus grupos',
     'teacherDashboard.error.applyGroup': 'No se pudo aplicar el grupo al aula',
     'teacherDashboard.error.loadSchedules': 'No se pudieron cargar tus horarios',
     'scheduleCommands.error.applyGroup': 'No se pudo aplicar el grupo al aula',
-    'scheduleCommands.error.saveSchedule': 'No se pudo guardar el horario',
-    'scheduleCommands.error.deleteSchedule': 'No se pudo eliminar el horario',
     'usersActions.error.nameRequired': 'El nombre es obligatorio',
     'usersActions.error.emailRequired': 'El correo electrónico es obligatorio',
     'usersActions.error.passwordMin': 'La contraseña debe tener al menos 8 caracteres',
@@ -1961,6 +1983,8 @@ export const productI18nCatalogs = {
     'resetPassword.newPasswordLabel': 'Nueva contraseña',
     'resetPassword.confirmPasswordLabel': 'Confirmar contraseña',
     'resetPassword.error.resetFailed': 'No se pudo restablecer la contraseña. Comprueba el código.',
+    'resetPassword.error.invalidCode':
+      'Comprueba el correo y el código de recuperación. Puede que el código haya caducado.',
     'resetPassword.success.title': 'Contraseña restablecida',
     'resetPassword.success.body': 'Tu contraseña se ha actualizado. Ya puedes iniciar sesión.',
     'resetPassword.submitLabel': 'Restablecer contraseña',

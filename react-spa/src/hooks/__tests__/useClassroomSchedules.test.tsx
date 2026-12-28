@@ -225,6 +225,67 @@ describe('useClassroomSchedules', () => {
     expect(result.current.scheduleError).toBe('That time slot is already reserved');
   });
 
+  it('shows the forbidden message when saving a schedule is forbidden', async () => {
+    mockCreateMutate.mockRejectedValueOnce({
+      data: { code: 'FORBIDDEN' },
+      message: 'Server forbids this save',
+    });
+
+    const { result } = renderHook(() =>
+      useClassroomSchedules({ selectedClassroomId: 'classroom-1' })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingSchedules).toBe(false);
+    });
+
+    act(() => {
+      result.current.openScheduleCreate(2, '10:00');
+    });
+
+    await act(async () => {
+      await result.current.handleScheduleSave({
+        dayOfWeek: 2,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-2',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe(
+      'You do not have permission to save this schedule in this classroom with this group.'
+    );
+    expect(result.current.scheduleError).not.toContain('Server forbids this save');
+  });
+
+  it('shows the forbidden message when deleting a schedule is forbidden', async () => {
+    mockDeleteMutate.mockRejectedValueOnce({
+      data: { code: 'FORBIDDEN' },
+      message: 'Server forbids this delete',
+    });
+    const schedule = makeSchedule({ id: 'schedule-delete' });
+    const { result } = renderHook(() =>
+      useClassroomSchedules({ selectedClassroomId: 'classroom-1' })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingSchedules).toBe(false);
+    });
+
+    act(() => {
+      result.current.requestScheduleDelete(schedule);
+    });
+
+    await act(async () => {
+      await result.current.handleConfirmDeleteSchedule();
+    });
+
+    expect(result.current.scheduleError).toBe(
+      'You do not have permission to delete this schedule.'
+    );
+    expect(result.current.scheduleError).not.toContain('Server forbids this delete');
+  });
+
   it('updates existing schedule when editing', async () => {
     const schedule = makeSchedule({ id: 'schedule-edit', dayOfWeek: 4, startTime: '12:00' });
     const { result } = renderHook(() =>
@@ -277,7 +338,8 @@ describe('useClassroomSchedules', () => {
     });
 
     expect(result.current.scheduleDeleteTarget?.id).toBe('schedule-delete');
-    expect(result.current.scheduleError).toBe('Delete failed');
+    expect(result.current.scheduleError).toBe('Unable to delete schedule');
+    expect(result.current.scheduleError).not.toContain('Delete failed');
 
     act(() => {
       result.current.closeScheduleDelete();

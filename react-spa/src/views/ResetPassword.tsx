@@ -11,6 +11,8 @@ import {
   Mail,
 } from 'lucide-react';
 import { trpc } from '../lib/trpc';
+import { resolveTrpcErrorMessage } from '../lib/error-utils';
+import { reportError } from '../lib/reportError';
 import { useT } from '../i18n/product-i18n';
 import BrandLogo from '../components/BrandLogo';
 import { useBranding } from '../lib/branding';
@@ -56,7 +58,16 @@ const ResetPassword: React.FC<ResetPasswordProps> = ({ onNavigateToLogin, onNavi
       await trpc.auth.resetPassword.mutate({ email, token, newPassword: password });
       setSuccess(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('resetPassword.error.resetFailed'));
+      const invalidCode = t('resetPassword.error.invalidCode');
+      setError(
+        resolveTrpcErrorMessage(err, {
+          unauthorized: invalidCode,
+          notFound: invalidCode,
+          badRequest: invalidCode,
+          fallback: t('resetPassword.error.resetFailed'),
+        })
+      );
+      reportError('Failed to reset password:', err);
     } finally {
       setIsLoading(false);
     }

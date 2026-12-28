@@ -271,6 +271,53 @@ describe('useTeacherScheduleCommands', () => {
     });
   });
 
+  it('shows the forbidden message when saving a schedule is forbidden', async () => {
+    const update = vi.fn().mockRejectedValue({
+      data: { code: 'FORBIDDEN' },
+      message: 'Server forbids this save',
+    });
+    const { result } = renderUseTeacherScheduleCommands({ update });
+
+    act(() => {
+      result.current.handleEditSchedule(makeEntry());
+    });
+
+    await act(async () => {
+      await result.current.handleSaveWeeklySchedule({
+        dayOfWeek: 4,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-2',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe(
+      'You do not have permission to save this schedule in this classroom with this group.'
+    );
+    expect(result.current.scheduleError).not.toContain('Server forbids this save');
+  });
+
+  it('shows the forbidden message when deleting a schedule is forbidden', async () => {
+    const deleteSchedule = vi.fn().mockRejectedValue({
+      data: { code: 'FORBIDDEN' },
+      message: 'Server forbids this delete',
+    });
+    const { result } = renderUseTeacherScheduleCommands({ deleteSchedule });
+
+    act(() => {
+      result.current.handleDeleteSchedule(makeEntry());
+    });
+
+    await act(async () => {
+      await result.current.handleConfirmDeleteSchedule();
+    });
+
+    expect(result.current.scheduleError).toBe(
+      'You do not have permission to delete this schedule.'
+    );
+    expect(result.current.scheduleError).not.toContain('Server forbids this delete');
+  });
+
   it('navigates to the classroom and closes any open detail entry when onNavigateToClassroom is provided', () => {
     const onNavigateToClassroom = vi.fn();
     const weeklyEntry = makeEntry();

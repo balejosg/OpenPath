@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import Login from '../Login';
+
+const makeTrpcError = (message: string, code: string) =>
+  Object.assign(new Error(message), { data: { code } });
 
 const { mockLogin, mockLoginWithGoogle, mockReportError } = vi.hoisted(() => ({
   mockLogin: vi.fn(),
@@ -51,6 +55,7 @@ describe('Login View', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
   });
 
   it('submits credentials and calls onLogin after a successful email/password login', async () => {
@@ -92,7 +97,7 @@ describe('Login View', () => {
   it('routes auxiliary actions through the provided callbacks and handles Google login failures', async () => {
     const onNavigateToForgot = vi.fn();
     const onNavigateToRegister = vi.fn();
-    mockLoginWithGoogle.mockRejectedValueOnce(new Error('Cuenta no aprobada'));
+    mockLoginWithGoogle.mockRejectedValueOnce(makeTrpcError('Cuenta no aprobada', 'FORBIDDEN'));
 
     render(
       <Login
@@ -110,7 +115,62 @@ describe('Login View', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar con Google' }));
 
-    expect(await screen.findByText('Cuenta no aprobada')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'You cannot sign in with this Google account. Ask your administrator to review it.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Cuenta no aprobada')).not.toBeInTheDocument();
     expect(mockReportError).toHaveBeenCalledWith('Failed to login with Google:', expect.any(Error));
   });
+
+  it.each([
+    {
+      code: 'FORBIDDEN',
+      expected:
+        'No puedes entrar con esta cuenta de Google. Pide a tu administrador que la revise.',
+    },
+    {
+      code: 'INTERNAL_SERVER_ERROR',
+      expected: 'Error al iniciar sesión con Google',
+    },
+  ])(
+    'shows the Spanish Google login message for $code and hides the server text',
+    async ({ code, expected }) => {
+      localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+      mockLoginWithGoogle.mockRejectedValueOnce(makeTrpcError('Server Google detail', code));
+
+      render(
+        <Login onLogin={vi.fn()} onNavigateToForgot={vi.fn()} onNavigateToRegister={vi.fn()} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar con Google' }));
+
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(screen.queryByText('Server Google detail')).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    {
+      code: 'FORBIDDEN',
+      expected: 'You cannot sign in with this Google account. Ask your administrator to review it.',
+    },
+    {
+      code: 'INTERNAL_SERVER_ERROR',
+      expected: 'Google sign-in failed',
+    },
+  ])(
+    'shows the English Google login message for $code and hides the server text',
+    async ({ code, expected }) => {
+      mockLoginWithGoogle.mockRejectedValueOnce(makeTrpcError('Server Google detail', code));
+
+      render(
+        <Login onLogin={vi.fn()} onNavigateToForgot={vi.fn()} onNavigateToRegister={vi.fn()} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar con Google' }));
+
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(screen.queryByText('Server Google detail')).not.toBeInTheDocument();
+    }
+  );
 });

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Mail, Lock, ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
 import { login, loginWithGoogle } from '../lib/auth';
+import { resolveTrpcErrorMessage } from '../lib/error-utils';
 import { reportError } from '../lib/reportError';
 import GoogleLoginButton from '../components/GoogleLoginButton';
 import { useT } from '../i18n/product-i18n';
@@ -42,8 +43,12 @@ const Login: React.FC<LoginProps> = ({ onLogin, onNavigateToRegister, onNavigate
       await loginWithGoogle(idToken);
       onLogin();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('auth.login.googleError');
-      setError(message);
+      setError(
+        resolveTrpcErrorMessage(err, {
+          forbidden: t('auth.login.googleForbidden'),
+          fallback: t('auth.login.googleError'),
+        })
+      );
       reportError('Failed to login with Google:', err);
     } finally {
       setIsLoading(false);
