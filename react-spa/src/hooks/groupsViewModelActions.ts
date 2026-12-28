@@ -123,7 +123,8 @@ export function useGroupsViewModelActions({
   };
 
   const openCloneModal = (groupId: string) => {
-    const group = data.libraryGroups.find((candidate) => candidate.id === groupId);
+    const isSource = (candidate: { id: string }) => candidate.id === groupId;
+    const group = data.allowedGroups.find(isSource) ?? data.libraryGroups.find(isSource);
     if (!group) return;
 
     state.setCloneSource(group);

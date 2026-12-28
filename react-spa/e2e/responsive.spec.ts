@@ -134,6 +134,25 @@ async function expectReadableMachineNames(panel: Locator, where: string): Promis
   }
 }
 
+/**
+ * Room left to each group card name, not the width of its text: a short name in
+ * a wide slot is fine, while a narrow slot squeezes even a short name.
+ */
+async function expectReadableGroupNames(scope: Locator, where: string): Promise<void> {
+  const names = await scope.locator('[role="button"] h3').evaluateAll((elements) =>
+    elements.map((element) => ({
+      name: element.textContent ?? '',
+      width: element.clientWidth,
+    }))
+  );
+  expect.soft(names.length, `${where}: group names to check`).toBeGreaterThan(0);
+  for (const { name, width } of names) {
+    expect
+      .soft(width, `${where} width of the group name slot ${name}`)
+      .toBeGreaterThanOrEqual(MIN_NAME_WIDTH);
+  }
+}
+
 /** Touch has no hover to reveal cut text, and text may not spill out of its box. */
 async function expectNothingCut(boxes: Locator, where: string): Promise<void> {
   const found = await boxes.evaluateAll((elements) =>
@@ -413,6 +432,7 @@ for (const { screen, language } of ADMIN_WALKS) {
         async () => {
           await visit(page, '/policies');
           await loaded(button(page, RULES_GROUP_NAME));
+          await expectReadableGroupNames(page.locator('main'), `${size} [groups]`);
           return undefined;
         },
         (scope) => buttons(scope, t('groups.header.newGroup'))
@@ -909,6 +929,7 @@ for (const { width, height, touch } of SCREENS.filter((screen) =>
         async () => {
           await visit(page, '/policies');
           await loaded(button(page, RULES_GROUP_NAME));
+          await expectReadableGroupNames(page.locator('main'), `${size} [groups]`);
           return undefined;
         },
         (scope) => buttons(scope, t('groups.header.newGroup'))

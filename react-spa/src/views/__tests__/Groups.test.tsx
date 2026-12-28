@@ -178,6 +178,32 @@ describe('Groups view', () => {
     });
   });
 
+  it('lets a teacher clone a private group from My groups and opens the copy', async () => {
+    isAdminMock.mockReturnValue(false);
+    isTeacherMock.mockReturnValue(true);
+    mockCloneGroup.mockResolvedValue({ id: 'clone-2', name: 'grupo-1-copia' });
+    const onNavigateToRules = vi.fn();
+
+    renderGroups({ onNavigateToRules });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Clone grupo-1' }));
+    expect(await screen.findByText('Clone: Grupo 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
+
+    await waitFor(() => {
+      expect(mockCloneGroup).toHaveBeenCalledWith({
+        sourceGroupId: 'group-1',
+        name: 'grupo-1-copia',
+        displayName: 'Grupo 1 Copia',
+      });
+    });
+    await waitFor(() => {
+      expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'clone-2', name: 'Grupo 1 Copia' });
+    });
+    expect(onNavigateToRules).toHaveBeenCalledTimes(1);
+    expect(mockLibraryListGroups).not.toHaveBeenCalled();
+  });
+
   it('opens admins in My groups when they own a group and shows ownership in All groups', async () => {
     mockListGroups.mockResolvedValue([
       {

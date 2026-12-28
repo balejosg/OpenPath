@@ -1,3 +1,4 @@
+import type React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { GroupsGrid } from '../GroupsGrid';
@@ -76,8 +77,8 @@ describe('GroupsGrid', () => {
       />
     );
 
-    // The card itself and its single action.
-    expect(screen.getAllByRole('button')).toHaveLength(2);
+    // The card itself, clone and manage domains.
+    expect(screen.getAllByRole('button')).toHaveLength(3);
     expect(screen.getByText('Active')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('grupo-1'));
@@ -125,5 +126,67 @@ describe('GroupsGrid', () => {
     fireEvent.keyDown(screen.getByTitle(/manage domains/i), { key: 'Enter' });
 
     expect(onNavigateToRules).toHaveBeenCalledTimes(2);
+  });
+
+  describe('cloning from My groups', () => {
+    const ownGroup = {
+      id: 'group-1',
+      name: 'grupo-1',
+      displayName: 'Grupo 1',
+      description: 'Grupo 1',
+      domainCount: 3,
+      status: 'Active' as const,
+      visibility: 'private' as const,
+      isOwn: true,
+      ownerName: 'Teacher',
+    };
+
+    function renderTeacherGrid(overrides: Partial<React.ComponentProps<typeof GroupsGrid>> = {}) {
+      const onNavigateToRules = vi.fn();
+      const onOpenCloneModal = vi.fn();
+      render(
+        <GroupsGrid
+          activeView="my"
+          groups={[ownGroup]}
+          loading={false}
+          error={null}
+          admin={false}
+          teacherCanCreateGroups
+          onRetry={vi.fn()}
+          onOpenNewModal={vi.fn()}
+          onNavigateToRules={onNavigateToRules}
+          onOpenCloneModal={onOpenCloneModal}
+          {...overrides}
+        />
+      );
+      return { onNavigateToRules, onOpenCloneModal };
+    }
+
+    it('lets a teacher clone a group without opening its rules', () => {
+      const { onNavigateToRules, onOpenCloneModal } = renderTeacherGrid();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clone grupo-1' }));
+
+      expect(onOpenCloneModal).toHaveBeenCalledWith('group-1');
+      expect(onNavigateToRules).not.toHaveBeenCalled();
+    });
+
+    it('disables cloning for inactive groups and says why', () => {
+      const { onOpenCloneModal } = renderTeacherGrid({
+        groups: [{ ...ownGroup, status: 'Inactive' }],
+      });
+
+      const cloneButton = screen.getByRole('button', { name: 'Clone grupo-1' });
+      expect(cloneButton).toBeDisabled();
+      expect(cloneButton).toHaveAttribute('title', 'Inactive groups cannot be cloned');
+      fireEvent.click(cloneButton);
+      expect(onOpenCloneModal).not.toHaveBeenCalled();
+    });
+
+    it('hides cloning from users who cannot create groups', () => {
+      renderTeacherGrid({ teacherCanCreateGroups: false });
+
+      expect(screen.queryByRole('button', { name: /clone/i })).not.toBeInTheDocument();
+    });
   });
 });

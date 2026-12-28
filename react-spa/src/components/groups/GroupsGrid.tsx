@@ -42,8 +42,9 @@ export function GroupsGrid({
   onOpenSettings,
 }: GroupsGridProps) {
   const t = useT();
+  const canCloneManagedGroups = activeView !== 'library' && (admin || teacherCanCreateGroups);
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {loading ? (
         <div className="col-span-full flex items-center justify-center py-12">
           <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
@@ -157,6 +158,25 @@ export function GroupsGrid({
                     </p>
                   )}
                 </div>
+                {canCloneManagedGroups && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenCloneModal(group.id);
+                    }}
+                    disabled={group.status !== 'Active'}
+                    className="p-1.5 rounded-md text-slate-400 enabled:hover:text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-label={t('groups.grid.cloneAria', { name: group.name })}
+                    title={
+                      group.status === 'Active'
+                        ? t('groups.grid.cloneAria', { name: group.name })
+                        : t('groups.grid.cloneInactiveTitle')
+                    }
+                  >
+                    <Copy size={16} />
+                  </button>
+                )}
                 {activeView !== 'library' && onOpenSettings && (
                   <button
                     type="button"
