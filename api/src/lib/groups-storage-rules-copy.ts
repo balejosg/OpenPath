@@ -26,6 +26,7 @@ export async function copyRulesToGroup(
       groupId: params.toGroupId,
       type: rule.type,
       value: rule.value,
+      enabled: rule.enabled,
       comment: rule.comment ?? null,
     }));
 

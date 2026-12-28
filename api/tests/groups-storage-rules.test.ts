@@ -92,6 +92,31 @@ void test('copyRulesToGroup skips temporary rules', async () => {
   assert.notEqual(first.id, 'permanent-1');
 });
 
+void test('copyRulesToGroup keeps disabled rules disabled', async () => {
+  const { executor, fake } = fakeExecutor([
+    [
+      makeRow({ id: 'enabled-1', value: 'enabled.example.test', enabled: 1 }),
+      makeRow({ id: 'disabled-1', value: 'disabled.example.test', enabled: 0 }),
+    ],
+    [],
+  ]);
+
+  await GroupsStorageRules.copyRulesToGroup(
+    { fromGroupId: 'group-1', toGroupId: 'group-2' },
+    executor
+  );
+
+  const insert = fake.trace.find((entry) => entry.kind === 'insert');
+  const inserted = insert?.values as { value: string; enabled: number }[];
+  assert.deepEqual(
+    inserted.map(({ value, enabled }) => ({ value, enabled })),
+    [
+      { value: 'enabled.example.test', enabled: 1 },
+      { value: 'disabled.example.test', enabled: 0 },
+    ]
+  );
+});
+
 void test('updateRule only touching the comment does not touch whitelist_groups', async () => {
   const existing = makeRow();
   const updated = makeRow({ comment: 'New comment' });
