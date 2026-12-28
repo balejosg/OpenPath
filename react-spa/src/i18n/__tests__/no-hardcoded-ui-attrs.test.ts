@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = resolve(__dirname, '../..');
 const ROOTS = [join(SRC, 'components'), join(SRC, 'views')];
+const HOOKS_ROOT = join(SRC, 'hooks');
 const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
 
 // Exact `attr="value"` strings that are legitimately not translatable (example values, brand
@@ -45,10 +46,81 @@ const PATTERNS = [
   new RegExp(`\\b(${ATTRS.join('|')})=\\{"([^"]*)"\\}`, 'g'),
 ];
 
+const ERROR_CALL_PATTERNS = [
+  /\b(?:set\w*Error|onError)\(\s*'([^']*)'/g,
+  /\b(?:set\w*Error|onError)\(\s*"([^"]*)"/g,
+  /\b(?:set\w*Error|onError)\(\s*`([^`]*)`/g,
+];
+const ERROR_FIELD_PATTERNS = [
+  /\b(badRequest|conflict|forbidden|unauthorized|notFound|fallback)\s*:\s*'([^']*)'/g,
+  /\b(badRequest|conflict|forbidden|unauthorized|notFound|fallback)\s*:\s*"([^"]*)"/g,
+  /\b(badRequest|conflict|forbidden|unauthorized|notFound|fallback)\s*:\s*`([^`]*)`/g,
+];
+
 function looksEnglish(value: string): boolean {
   if (value.includes('@')) return false; // example emails like user@example.com
   if (/[•]/.test(value)) return false; // password bullet masks
   return /[A-Za-z]{3,}/.test(value); // contains a 3+ letter word
+}
+
+function walkHooks(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) {
+      if (name === '__tests__') continue;
+      out.push(...walkHooks(p));
+    } else if (
+      (name.endsWith('.ts') || name.endsWith('.tsx')) &&
+      !name.endsWith('.test.ts') &&
+      !name.endsWith('.test.tsx')
+    ) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function isUserFacingLiteral(value: string): boolean {
+  if (value === '') return false; // clearing an error is valid
+  // Lowercase code tokens (e.g. GroupDeleteError 'in-use' | 'forbidden' | 'failed') are state
+  // codes rendered through the catalog, not user-facing text.
+  if (/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value)) return false;
+  // Dotted translation keys stored in state and translated on return are not user-facing text.
+  if (/^[a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+$/.test(value)) return false;
+  return true;
+}
+
+function hookErrorViolations(src: string): { line: number; text: string }[] {
+  const violations: { line: number; text: string }[] = [];
+
+  for (const pattern of ERROR_CALL_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(src))) {
+      const value = match[1];
+      if (!isUserFacingLiteral(value)) continue;
+      violations.push({
+        line: src.slice(0, match.index).split('\n').length,
+        text: match[0].trim(),
+      });
+    }
+  }
+
+  for (const pattern of ERROR_FIELD_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(src))) {
+      const value = match[2];
+      if (!isUserFacingLiteral(value)) continue;
+      violations.push({
+        line: src.slice(0, match.index).split('\n').length,
+        text: match[0].trim(),
+      });
+    }
+  }
+
+  return violations;
 }
 
 describe('no hardcoded user-facing UI-text attributes', () => {
@@ -75,6 +147,23 @@ describe('no hardcoded user-facing UI-text attributes', () => {
     expect(
       violations,
       'Hardcoded UI-text attribute(s) found — move them into product-i18n.tsx and use t():\n' +
+        violations.join('\n')
+    ).toEqual([]);
+  });
+
+  it('keeps hook error messages catalog-backed across hooks', () => {
+    const violations: string[] = [];
+
+    for (const file of walkHooks(HOOKS_ROOT)) {
+      const src = readFileSync(file, 'utf8');
+      for (const violation of hookErrorViolations(src)) {
+        violations.push(`${file.replace(`${SRC}/`, '')}:${violation.line}  ${violation.text}`);
+      }
+    }
+
+    expect(
+      violations,
+      'Hardcoded hook error message(s) found — move them into product-i18n.tsx and use t():\n' +
         violations.join('\n')
     ).toEqual([]);
   });

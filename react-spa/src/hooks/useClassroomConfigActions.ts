@@ -4,6 +4,7 @@ import { trpc } from '../lib/trpc';
 import { resolveTrpcErrorMessage } from '../lib/error-utils';
 import { reportError } from '../lib/reportError';
 import { CLASSROOM_UNRESTRICTED_SELECT_VALUE } from '../components/groups/GroupLabel';
+import { useT } from '../i18n/product-i18n';
 
 interface UseClassroomConfigActionsParams {
   selectedClassroom: Classroom | null;
@@ -14,6 +15,7 @@ export const useClassroomConfigActions = ({
   selectedClassroom,
   refetchClassrooms,
 }: UseClassroomConfigActionsParams) => {
+  const t = useT();
   const [classroomConfigError, setClassroomConfigError] = useState('');
 
   useEffect(() => {
@@ -58,15 +60,15 @@ export const useClassroomConfigActions = ({
         reportError('Failed to update default group:', err);
         setClassroomConfigError(
           resolveTrpcErrorMessage(err, {
-            badRequest: 'Unable to update the default group. Try again.',
-            forbidden: 'Unable to update the default group. Try again.',
-            unauthorized: 'Unable to update the default group. Try again.',
-            fallback: 'Unable to update the default group. Try again.',
+            badRequest: t('classroomConfigActions.error.defaultGroupUpdate'),
+            forbidden: t('classroomConfigActions.error.defaultGroupUpdate'),
+            unauthorized: t('classroomConfigActions.error.defaultGroupUpdate'),
+            fallback: t('classroomConfigActions.error.defaultGroupUpdate'),
           })
         );
       }
     },
-    [selectedClassroom, refetchClassrooms]
+    [selectedClassroom, refetchClassrooms, t]
   );
 
   const handleCaptivePortalDomainsChange = useCallback(
@@ -85,14 +87,14 @@ export const useClassroomConfigActions = ({
         reportError('Failed to update captive portal domains:', err);
         setClassroomConfigError(
           resolveTrpcErrorMessage(err, {
-            badRequest: 'Enter exact domain names only, separated by commas.',
-            fallback: 'Unable to update captive portal domains. Try again.',
+            badRequest: t('classroomConfigActions.error.captivePortalDomainsInvalid'),
+            fallback: t('classroomConfigActions.error.captivePortalDomainsUpdate'),
           })
         );
         return false;
       }
     },
-    [selectedClassroom, refetchClassrooms]
+    [selectedClassroom, refetchClassrooms, t]
   );
 
   return {

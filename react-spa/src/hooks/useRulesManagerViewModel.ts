@@ -176,10 +176,12 @@ export function useRulesManagerViewModel({
             setImportInitialText(result.content);
             setShowImportModal(true);
             if (result.skippedFiles.length > 0) {
-              onError(`Archivos ignorados: ${result.skippedFiles.join(', ')}`);
+              onError(
+                t('rulesManager.error.skippedFiles', { files: result.skippedFiles.join(', ') })
+              );
             }
           } else if (result.skippedFiles.length > 0) {
-            onError('Solo se permiten archivos .txt, .csv o .list');
+            onError(t('rulesManager.error.onlyTextFiles'));
           }
         } catch {
           onError(t('bulkImport.error.readFiles'));

@@ -1,4 +1,5 @@
 import { isDuplicateError, resolveTrpcErrorMessage } from '../lib/error-utils';
+import { useT } from '../i18n/product-i18n';
 import { reportError } from '../lib/reportError';
 import { trpc } from '../lib/trpc';
 import { sanitizeSlug } from '@openpath/shared/slug';
@@ -40,9 +41,14 @@ export function useGroupsViewModelActions({
   data,
   onNavigateToRules,
 }: UseGroupsViewModelActionsOptions) {
+  const t = useT();
+
+  const buildDefaultCloneDisplayName = (displayName: string, name: string) =>
+    t('groups.cloneModal.defaultName', { name: displayName || name });
+
   const handleCreateGroup = async () => {
     if (!state.newGroupName.trim()) {
-      state.setNewGroupError('Group name is required');
+      state.setNewGroupError(t('groups.createModal.error.nameRequired'));
       return;
     }
 
@@ -63,9 +69,9 @@ export function useGroupsViewModelActions({
       reportError('Failed to create group:', err);
       state.setNewGroupError(
         resolveTrpcErrorMessage(err, {
-          badRequest: 'Review the group name before creating.',
-          forbidden: 'You do not have permission to create groups.',
-          fallback: 'Unable to create group. Try again.',
+          badRequest: t('groups.createModal.error.badRequest'),
+          forbidden: t('groups.createModal.error.forbidden'),
+          fallback: t('groups.createModal.error.fallback'),
         })
       );
     } finally {
@@ -76,7 +82,10 @@ export function useGroupsViewModelActions({
   const handleCloneGroup = async () => {
     if (!state.cloneSource) return;
 
-    const displayName = state.cloneDisplayName.trim();
+    const trimmedDisplayName = state.cloneDisplayName.trim();
+    const displayName =
+      trimmedDisplayName ||
+      buildDefaultCloneDisplayName(state.cloneSource.displayName, state.cloneSource.name);
     const sanitizedName = sanitizeSlug(displayName, { maxLength: 100, allowUnderscore: true });
 
     try {
@@ -86,7 +95,7 @@ export function useGroupsViewModelActions({
       const result = await trpc.groups.clone.mutate({
         sourceGroupId: state.cloneSource.id,
         name: sanitizedName || undefined,
-        displayName: displayName || undefined,
+        displayName,
       });
 
       await data.refetchGroups();
@@ -102,9 +111,9 @@ export function useGroupsViewModelActions({
       reportError('Failed to clone group:', err);
       state.setCloneError(
         resolveTrpcErrorMessage(err, {
-          conflict: 'Inactive groups cannot be cloned.',
-          forbidden: 'You do not have permission to clone this group.',
-          fallback: 'Unable to clone group. Try again.',
+          conflict: t('groups.cloneModal.error.conflict'),
+          forbidden: t('groups.cloneModal.error.forbidden'),
+          fallback: t('groups.cloneModal.error.fallback'),
         })
       );
     } finally {
@@ -128,8 +137,7 @@ export function useGroupsViewModelActions({
     if (!group) return;
 
     state.setCloneSource(group);
-    const baseDisplayName = group.displayName || group.name;
-    state.setCloneDisplayName(`${baseDisplayName} Copia`);
+    state.setCloneDisplayName(buildDefaultCloneDisplayName(group.displayName, group.name));
     state.setCloneError('');
     state.setShowCloneModal(true);
   };

@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Classroom,
   OneOffScheduleWithPermissions,
   ScheduleWithPermissions,
 } from '../../types';
+import { PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import { useClassroomExemptions } from '../useClassroomExemptions';
 
 const {
@@ -98,6 +99,10 @@ describe('useClassroomExemptions', () => {
     mockCreateOperationalExemption.mockResolvedValue(undefined);
     mockDeleteExemption.mockResolvedValue(undefined);
     mockUseScheduleBoundaryInvalidation.mockReturnValue(undefined);
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
   });
 
   it('loads exemptions for the selected classroom and clears them when the classroom disappears', async () => {
@@ -304,6 +309,114 @@ describe('useClassroomExemptions', () => {
       expect(result.current.exemptionsError).toBe('Unable to load exemptions');
       expect(result.current.exemptionByMachineId.size).toBe(0);
     });
+  });
+
+  it('reports a load error in Spanish without repeating the failed request', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    mockListExemptions.mockRejectedValueOnce(new Error('boom'));
+
+    const { result } = renderHook(() =>
+      useClassroomExemptions({
+        selectedClassroom: classroom,
+        activeSchedule: weeklySchedule,
+        scheduleBoundarySources: [weeklySchedule],
+        refetchClassrooms: vi.fn(),
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingExemptions).toBe(false);
+      expect(result.current.exemptionsError).toBe('No se pudieron cargar las exenciones');
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mockListExemptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a Spanish error when creating an exemption fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    mockCreateExemption.mockRejectedValueOnce(new Error('boom'));
+    const { result } = renderHook(() =>
+      useClassroomExemptions({
+        selectedClassroom: classroom,
+        activeSchedule: weeklySchedule,
+        scheduleBoundarySources: [weeklySchedule],
+        refetchClassrooms: vi.fn(),
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingExemptions).toBe(false);
+    });
+
+    await act(async () => {
+      await result.current.handleCreateExemption('machine-1');
+    });
+
+    expect(result.current.exemptionsError).toBe('No se pudo eximir el equipo');
+  });
+
+  it('reports a Spanish error when deleting an exemption fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    mockListExemptions.mockResolvedValueOnce({
+      exemptions: [
+        {
+          id: 'exemption-1',
+          machineId: 'machine-1',
+          machineHostname: 'pc-1',
+          classroomId: 'classroom-1',
+          scheduleId: 'schedule-1',
+          createdBy: 'teacher-1',
+          createdAt: '2026-02-03T10:00:00.000Z',
+          expiresAt: '2026-02-03T11:00:00.000Z',
+        },
+      ],
+    });
+    mockDeleteExemption.mockRejectedValueOnce(new Error('boom'));
+    const { result } = renderHook(() =>
+      useClassroomExemptions({
+        selectedClassroom: classroom,
+        activeSchedule: weeklySchedule,
+        scheduleBoundarySources: [weeklySchedule],
+        refetchClassrooms: vi.fn(),
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.exemptionByMachineId.get('machine-1')?.id).toBe('exemption-1');
+    });
+
+    await act(async () => {
+      await result.current.handleDeleteExemption('machine-1');
+    });
+
+    expect(result.current.exemptionsError).toBe('No se pudo restaurar la restricción');
+  });
+
+  it('reports a Spanish error when creating an operational exemption fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    mockCreateOperationalExemption.mockRejectedValueOnce(new Error('boom'));
+    const { result } = renderHook(() =>
+      useClassroomExemptions({
+        selectedClassroom: classroom,
+        activeSchedule: weeklySchedule,
+        scheduleBoundarySources: [weeklySchedule],
+        refetchClassrooms: vi.fn(),
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.loadingExemptions).toBe(false);
+    });
+
+    await act(async () => {
+      await result.current.handleCreateOperationalExemption('machine-1', 4, 'Mantenimiento', null);
+    });
+
+    expect(result.current.exemptionsError).toBe('No se pudo crear la exención');
   });
 
   it('refreshes classrooms and exemptions on schedule boundaries when no active group is pinned', async () => {

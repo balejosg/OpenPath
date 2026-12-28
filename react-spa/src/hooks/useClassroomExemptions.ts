@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
+import { useT, type ProductI18nKey } from '../i18n/product-i18n';
 import {
   useScheduleBoundaryInvalidation,
   type ScheduleBoundaryLike,
@@ -25,9 +26,10 @@ export function useClassroomExemptions({
   scheduleBoundarySources,
   refetchClassrooms,
 }: UseClassroomExemptionsParams) {
+  const t = useT();
   const [exemptions, setExemptions] = useState<ClassroomExemption[]>([]);
   const [loadingExemptions, setLoadingExemptions] = useState(false);
-  const [exemptionsError, setExemptionsError] = useState<string | null>(null);
+  const [exemptionsErrorKey, setExemptionsError] = useState<ProductI18nKey | null>(null);
   const [exemptionMutating, setExemptionMutating] = useState<Partial<Record<string, boolean>>>({});
 
   // Read by late callers and late answers, so that neither puts another classroom's data
@@ -46,7 +48,7 @@ export function useClassroomExemptions({
     } catch (err) {
       reportError('Failed to fetch exemptions:', err);
       if (!isShown()) return;
-      setExemptionsError('Unable to load exemptions');
+      setExemptionsError('classroomExemptions.error.unableToLoad');
       setExemptions([]);
     } finally {
       if (isShown()) setLoadingExemptions(false);
@@ -101,7 +103,7 @@ export function useClassroomExemptions({
         await refetchExemptions();
       } catch (err) {
         reportError('Failed to create exemption:', err);
-        setExemptionsError('Unable to release the machine');
+        setExemptionsError('classroomExemptions.error.unableToRelease');
       } finally {
         setMachineExemptionMutating(machineId, false);
       }
@@ -127,7 +129,7 @@ export function useClassroomExemptions({
         await refetchExemptions();
       } catch (err) {
         reportError('Failed to delete exemption:', err);
-        setExemptionsError('Unable to restore restriction');
+        setExemptionsError('classroomExemptions.error.unableToRestore');
       } finally {
         setMachineExemptionMutating(machineId, false);
       }
@@ -160,7 +162,7 @@ export function useClassroomExemptions({
         await refetchExemptions();
       } catch (err) {
         reportError('Failed to create operational exemption:', err);
-        setExemptionsError('Unable to create exemption');
+        setExemptionsError('classroomExemptions.error.unableToCreate');
       } finally {
         setMachineExemptionMutating(machineId, false);
       }
@@ -185,7 +187,7 @@ export function useClassroomExemptions({
   return {
     exemptionByMachineId,
     exemptionMutating,
-    exemptionsError,
+    exemptionsError: exemptionsErrorKey ? t(exemptionsErrorKey) : null,
     handleCreateExemption,
     handleCreateOperationalExemption,
     handleDeleteExemption,

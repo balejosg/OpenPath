@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { DragEvent } from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { OpenPathI18nProvider } from '../../i18n/product-i18n';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OpenPathI18nProvider, PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import { useRulesManagerViewModel } from '../useRulesManagerViewModel';
 
 const flatRefetch = vi.fn().mockResolvedValue(undefined);
@@ -90,6 +90,10 @@ vi.mock('../../lib/ruleDetection', () => ({
 }));
 
 describe('useRulesManagerViewModel', () => {
+  afterEach(() => {
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
+  });
+
   it('adds rules through the active manager and refetches when changing view mode', async () => {
     const { result } = renderHook(() =>
       useRulesManagerViewModel({
@@ -198,5 +202,74 @@ describe('useRulesManagerViewModel', () => {
     await waitFor(() => {
       expect(onError).toHaveBeenCalledWith('No se pudieron leer los archivos');
     });
+  });
+
+  it('reports skipped dropped files in Spanish', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    readMultipleFilesMock.mockResolvedValueOnce({
+      content: 'google.com',
+      skippedFiles: ['photo.jpg', 'doc.pdf'],
+    });
+    const onError = vi.fn();
+    const { result } = renderHook(() =>
+      useRulesManagerViewModel({ groupId: 'group-1', onToast: vi.fn(), onError })
+    );
+
+    act(() => {
+      result.current.handleDrop({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        dataTransfer: { files: [new File(['a'], 'domains.txt')] },
+      } as unknown as DragEvent);
+    });
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith('Archivos ignorados: photo.jpg, doc.pdf');
+    });
+  });
+
+  it('reports unsupported dropped files in Spanish', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    readMultipleFilesMock.mockResolvedValueOnce({
+      content: '',
+      skippedFiles: ['image.png'],
+    });
+    const onError = vi.fn();
+    const { result } = renderHook(() =>
+      useRulesManagerViewModel({ groupId: 'group-1', onToast: vi.fn(), onError })
+    );
+
+    act(() => {
+      result.current.handleDrop({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        dataTransfer: { files: [new File(['a'], 'image.png')] },
+      } as unknown as DragEvent);
+    });
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Solo se permiten archivos de texto (.txt, .csv, .list)'
+      );
+    });
+  });
+
+  it('shows the Spanish validation error when adding an invalid rule', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    validateRuleValueMock.mockImplementation(() => ({ valid: false }));
+    const { result } = renderHook(() =>
+      useRulesManagerViewModel({ groupId: 'group-1', onToast: vi.fn(), onError: vi.fn() })
+    );
+
+    act(() => {
+      result.current.handleInputChange('bad');
+    });
+
+    await act(async () => {
+      await result.current.handleAddRule(false);
+    });
+
+    expect(result.current.inputError).toBe('Formato inválido');
+    validateRuleValueMock.mockImplementation(() => ({ valid: true }));
   });
 });

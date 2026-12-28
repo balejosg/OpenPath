@@ -168,13 +168,13 @@ describe('Groups view', () => {
     await waitFor(() => {
       expect(mockCloneGroup).toHaveBeenCalledWith({
         sourceGroupId: 'library-1',
-        name: 'biblioteca-copia',
-        displayName: 'Biblioteca Copia',
+        name: 'biblioteca-copy',
+        displayName: 'Biblioteca Copy',
       });
     });
     expect(onNavigateToRules).toHaveBeenCalledWith({
       id: 'clone-1',
-      name: 'Biblioteca Copia',
+      name: 'Biblioteca Copy',
     });
   });
 
@@ -193,12 +193,12 @@ describe('Groups view', () => {
     await waitFor(() => {
       expect(mockCloneGroup).toHaveBeenCalledWith({
         sourceGroupId: 'group-1',
-        name: 'grupo-1-copia',
-        displayName: 'Grupo 1 Copia',
+        name: 'grupo-1-copy',
+        displayName: 'Grupo 1 Copy',
       });
     });
     await waitFor(() => {
-      expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'clone-2', name: 'Grupo 1 Copia' });
+      expect(onNavigateToRules).toHaveBeenCalledWith({ id: 'clone-2', name: 'Grupo 1 Copy' });
     });
     expect(onNavigateToRules).toHaveBeenCalledTimes(1);
     expect(mockLibraryListGroups).not.toHaveBeenCalled();

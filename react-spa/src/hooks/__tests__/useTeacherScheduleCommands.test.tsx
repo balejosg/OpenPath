@@ -1,8 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TeacherScheduleEntry } from '../../components/teacher/teacher-schedule-model';
 import type { OneOffScheduleWithPermissions, ScheduleWithPermissions } from '../../types';
+import { PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import { useTeacherScheduleCommands } from '../useTeacherScheduleCommands';
 
 type MockFn = ReturnType<typeof vi.fn<(input?: unknown) => unknown>>;
@@ -136,6 +137,10 @@ function renderUseTeacherScheduleCommands(
 describe('useTeacherScheduleCommands', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
   });
 
   it('saves a weekly schedule, refreshes dashboard data, and clears the editing entry', async () => {
@@ -338,5 +343,114 @@ describe('useTeacherScheduleCommands', () => {
     expect(result.current.creatingOneOff).toBe(false);
     expect(refetchClassrooms).toHaveBeenCalledTimes(2);
     expect(refetchMySchedules).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the Spanish conflict message when saving a weekly schedule conflicts', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const update = vi.fn().mockRejectedValue({ data: { code: 'CONFLICT' } });
+    const { result } = renderUseTeacherScheduleCommands({ update });
+
+    act(() => {
+      result.current.handleEditSchedule(makeEntry());
+    });
+
+    await act(async () => {
+      await result.current.handleSaveWeeklySchedule({
+        dayOfWeek: 4,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-2',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe('Ese horario ya está reservado');
+  });
+
+  it('shows a Spanish error when saving a one-off schedule fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const updateOneOff = vi.fn().mockRejectedValue(new Error(''));
+    const { result } = renderUseTeacherScheduleCommands({ updateOneOff });
+
+    act(() => {
+      result.current.handleEditSchedule(makeEntry({}, makeOneOffSchedule()));
+    });
+
+    await act(async () => {
+      await result.current.handleSaveOneOffSchedule({
+        startAt: '2026-04-30T10:15:00',
+        endAt: '2026-04-30T11:00:00',
+        groupId: 'group-1',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe('No se pudo guardar el horario');
+  });
+
+  it('shows a Spanish error when creating a weekly schedule fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const create = vi.fn().mockRejectedValue(new Error(''));
+    const { result } = renderUseTeacherScheduleCommands({ create });
+
+    await act(async () => {
+      await result.current.handleCreateWeeklySchedule({
+        classroomId: 'classroom-1',
+        dayOfWeek: 2,
+        startTime: '10:00',
+        endTime: '11:00',
+        groupId: 'group-1',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe('No se pudo guardar el horario');
+  });
+
+  it('shows a Spanish error when creating a one-off schedule fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const createOneOff = vi.fn().mockRejectedValue(new Error(''));
+    const { result } = renderUseTeacherScheduleCommands({ createOneOff });
+
+    await act(async () => {
+      await result.current.handleCreateOneOffSchedule({
+        classroomId: 'classroom-2',
+        startAt: '2026-04-30T10:00:00.000Z',
+        endAt: '2026-04-30T11:00:00.000Z',
+        groupId: 'group-2',
+      });
+    });
+
+    expect(result.current.scheduleError).toBe('No se pudo guardar el horario');
+  });
+
+  it('shows a Spanish error when deleting a schedule fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const deleteSchedule = vi.fn().mockRejectedValue(new Error(''));
+    const { result } = renderUseTeacherScheduleCommands({ deleteSchedule });
+
+    act(() => {
+      result.current.handleDeleteSchedule(makeEntry());
+    });
+
+    await act(async () => {
+      await result.current.handleConfirmDeleteSchedule();
+    });
+
+    expect(result.current.scheduleError).toBe('No se pudo eliminar el horario');
+  });
+
+  it('shows a Spanish error when taking control or releasing a classroom fails', async () => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    const setActiveGroup = vi.fn().mockRejectedValue(new Error('boom'));
+    const { result } = renderUseTeacherScheduleCommands({ setActiveGroup });
+    const entry = makeEntry();
+
+    await act(async () => {
+      await result.current.handleTakeControl(entry);
+    });
+    expect(result.current.scheduleError).toBe('No se pudo aplicar el grupo al aula');
+
+    await act(async () => {
+      await result.current.handleReleaseClassroom(entry);
+    });
+    expect(result.current.scheduleError).toBe('No se pudo aplicar el grupo al aula');
   });
 });

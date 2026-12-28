@@ -361,7 +361,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
     fireEvent.drop(container, { dataTransfer });
 
     await waitFor(() => {
-      expect(mockToastError).toHaveBeenCalledWith('Solo se permiten archivos .txt, .csv o .list');
+      expect(mockToastError).toHaveBeenCalledWith('Only .txt, .csv or .list files are allowed');
     });
   });
 
@@ -378,7 +378,7 @@ describe('RulesManager - Page-level Drag and Drop', () => {
     fireEvent.drop(container, { dataTransfer });
 
     await waitFor(() => {
-      expect(mockToastError).toHaveBeenCalledWith('Archivos ignorados: photo.jpg');
+      expect(mockToastError).toHaveBeenCalledWith('Skipped files: photo.jpg');
     });
   });
 

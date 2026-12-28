@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Classroom } from '../../types';
 import { CLASSROOM_UNRESTRICTED_SELECT_VALUE } from '../../components/groups/GroupLabel';
+import { PRODUCT_LOCALE_STORAGE_KEY } from '../../i18n/product-i18n';
 import { useClassroomConfigActions } from '../useClassroomConfigActions';
 
 const mockUpdateMutate = vi.fn();
@@ -39,6 +40,10 @@ describe('useClassroomConfigActions', () => {
         defaultGroupId: 'group-calendar',
       },
     ]);
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(PRODUCT_LOCALE_STORAGE_KEY);
   });
 
   it('updates active group and refreshes the classrooms', async () => {
@@ -205,6 +210,53 @@ describe('useClassroomConfigActions', () => {
     expect(result.current.classroomConfigError).toBe(
       'Enter exact domain names only, separated by commas.'
     );
+  });
+
+  it.each(['BAD_REQUEST', 'FORBIDDEN', 'UNAUTHORIZED', 'INTERNAL_SERVER_ERROR'])(
+    'shows the Spanish default group error for %s',
+    async (code) => {
+      localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+      mockUpdateMutate.mockRejectedValueOnce({ data: { code } });
+
+      const { result } = renderHook(() =>
+        useClassroomConfigActions({
+          selectedClassroom,
+          refetchClassrooms,
+        })
+      );
+
+      await act(async () => {
+        await result.current.handleDefaultGroupChange('group-calendar');
+      });
+
+      expect(result.current.classroomConfigError).toBe(
+        'No se pudo actualizar el grupo por defecto. Inténtalo de nuevo.'
+      );
+    }
+  );
+
+  it.each([
+    ['BAD_REQUEST', 'Escribe solo nombres de dominio exactos, separados por comas.'],
+    [
+      'INTERNAL_SERVER_ERROR',
+      'No se pudieron actualizar los dominios del portal cautivo. Inténtalo de nuevo.',
+    ],
+  ])('shows the Spanish captive portal error for %s', async (code, expectedMessage) => {
+    localStorage.setItem(PRODUCT_LOCALE_STORAGE_KEY, 'es');
+    mockUpdateMutate.mockRejectedValueOnce({ data: { code } });
+
+    const { result } = renderHook(() =>
+      useClassroomConfigActions({
+        selectedClassroom,
+        refetchClassrooms,
+      })
+    );
+
+    await act(async () => {
+      await result.current.handleCaptivePortalDomainsChange(['portal.example.test']);
+    });
+
+    expect(result.current.classroomConfigError).toBe(expectedMessage);
   });
 
   it('ignores config changes when no classroom is selected', async () => {
