@@ -112,6 +112,27 @@ function Test-OpenPathFirefoxConfigFileCurrent {
     return [System.Convert]::ToBase64String($actual) -ceq [System.Convert]::ToBase64String($expected)
 }
 
+function Test-OpenPathFirefoxConfigFileBlank {
+    # returns true when the file is empty or every byte is zero
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $Path).ProviderPath)
+    if ($bytes.Length -eq 0) {
+        return $true
+    }
+
+    foreach ($byte in $bytes) {
+        if ($byte -ne 0) {
+            return $false
+        }
+    }
+
+    return $true
+}
+
 function Sync-OpenPathFirefoxNetworkAutoconfig {
     # writes autoconfig.js and mozilla.cfg into each Firefox install directory; skips files not already OpenPath-managed or already up to date; returns true if at least one directory was updated
     [CmdletBinding(SupportsShouldProcess)]
@@ -133,8 +154,13 @@ function Sync-OpenPathFirefoxNetworkAutoconfig {
         try {
             if ($PSCmdlet.ShouldProcess($firefoxDir, 'Write OpenPath Firefox network autoconfig')) {
                 $canWrite = $true
+                $blankPaths = @()
                 foreach ($existingPath in @($autoconfigPath, $mozillaCfgPath)) {
                     if (Test-Path $existingPath) {
+                        if (Test-OpenPathFirefoxConfigFileBlank -Path $existingPath) {
+                            $blankPaths += $existingPath
+                            continue
+                        }
                         $existingContent = Get-Content $existingPath -Raw -ErrorAction Stop
                         if ($existingContent -notlike "*$script:OpenPathFirefoxConfigMarker*") {
                             Write-OpenPathLog "Skipping Firefox network autoconfig in $firefoxDir because $existingPath is not OpenPath-managed" -Level WARN
@@ -151,6 +177,9 @@ function Sync-OpenPathFirefoxNetworkAutoconfig {
                     )) {
                     if (Test-OpenPathFirefoxConfigFileCurrent -Path $target.Path -Value $target.Value) { continue }
                     Write-OpenPathUtf8NoBomFile -Path $target.Path -Value $target.Value
+                    if ($blankPaths -contains $target.Path) {
+                        Write-OpenPathLog "Repairing blank Firefox network autoconfig file: $($target.Path)" -Level WARN
+                    }
                     $updated = $true
                 }
                 if ($updated) { $written++ }
@@ -178,8 +207,12 @@ function Remove-OpenPathFirefoxNetworkAutoconfig {
         foreach ($path in $paths) {
             if (-not (Test-Path $path)) { continue }
             try {
-                $content = Get-Content $path -Raw -ErrorAction Stop
-                if ($content -notlike "*$script:OpenPathFirefoxConfigMarker*") {
+                $isManaged = Test-OpenPathFirefoxConfigFileBlank -Path $path
+                if (-not $isManaged) {
+                    $content = Get-Content $path -Raw -ErrorAction Stop
+                    $isManaged = $content -like "*$script:OpenPathFirefoxConfigMarker*"
+                }
+                if (-not $isManaged) {
                     Write-OpenPathLog "Skipping non-OpenPath Firefox autoconfig file: $path" -Level WARN
                     continue
                 }

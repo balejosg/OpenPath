@@ -115,6 +115,103 @@ Describe "Firefox network autoconfig" {
             Test-Path $script:AutoconfigPath | Should -BeFalse
         }
 
+        It "Repairs both zeroed autoconfig files and logs a WARN naming each repaired file" {
+            [System.IO.File]::WriteAllBytes($script:AutoconfigPath, [byte[]]::new(134))
+            [System.IO.File]::WriteAllBytes($script:MozillaCfgPath, [byte[]]::new(572))
+            $content = Browser.FirefoxConfig\New-OpenPathFirefoxNetworkAutoconfigContent
+            $expectedAutoconfig = [System.Text.UTF8Encoding]::new($false).GetBytes($content.AutoconfigJs)
+            $expectedMozillaCfg = [System.Text.UTF8Encoding]::new($false).GetBytes($content.MozillaCfg)
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+
+            [System.IO.File]::ReadAllBytes($script:AutoconfigPath) | Should -Be $expectedAutoconfig
+            [System.IO.File]::ReadAllBytes($script:MozillaCfgPath) | Should -Be $expectedMozillaCfg
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxConfig -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like '*autoconfig.js*'
+            }
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxConfig -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like '*mozilla.cfg*'
+            }
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeFalse
+        }
+
+        It "Repairs only the zeroed file when the other is current and managed: <Name>" -ForEach @(
+            @{ Name = 'autoconfig.js' }
+            @{ Name = 'mozilla.cfg' }
+        ) {
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+            $targetPath = if ($Name -eq 'autoconfig.js') { $script:AutoconfigPath } else { $script:MozillaCfgPath }
+            $expected = [System.IO.File]::ReadAllBytes($targetPath)
+            [System.IO.File]::WriteAllBytes($targetPath, [byte[]]::new($expected.Length))
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+
+            [System.IO.File]::ReadAllBytes($targetPath) | Should -Be $expected
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeFalse
+        }
+
+        It "Repairs a zero-length autoconfig file" {
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+            $expected = [System.IO.File]::ReadAllBytes($script:AutoconfigPath)
+            [System.IO.File]::WriteAllBytes($script:AutoconfigPath, [byte[]]::new(0))
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeTrue
+
+            [System.IO.File]::ReadAllBytes($script:AutoconfigPath) | Should -Be $expected
+            Should -Invoke Write-OpenPathLog -ModuleName Browser.FirefoxConfig -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like '*autoconfig.js*'
+            }
+        }
+
+        It "Leaves a zeroed file untouched when the other is a vendor file with content: zeroed <Zeroed>" -ForEach @(
+            @{ Zeroed = 'autoconfig.js' }
+            @{ Zeroed = 'mozilla.cfg' }
+        ) {
+            $zeroedPath = if ($Zeroed -eq 'autoconfig.js') { $script:AutoconfigPath } else { $script:MozillaCfgPath }
+            $vendorPath = if ($Zeroed -eq 'autoconfig.js') { $script:MozillaCfgPath } else { $script:AutoconfigPath }
+            [System.IO.File]::WriteAllBytes($zeroedPath, [byte[]]::new(134))
+            [System.IO.File]::WriteAllText($vendorPath, '// vendor config')
+            $zeroedBefore = [System.IO.File]::ReadAllBytes($zeroedPath)
+            $vendorBefore = [System.IO.File]::ReadAllBytes($vendorPath)
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeFalse
+
+            [System.IO.File]::ReadAllBytes($zeroedPath) | Should -Be $zeroedBefore
+            [System.IO.File]::ReadAllBytes($vendorPath) | Should -Be $vendorBefore
+        }
+
+        It "Treats a whitespace-only file as third-party content" {
+            [System.IO.File]::WriteAllText($script:MozillaCfgPath, "   `r`n")
+            $vendorBefore = [System.IO.File]::ReadAllBytes($script:MozillaCfgPath)
+
+            Browser.FirefoxConfig\Sync-OpenPathFirefoxNetworkAutoconfig | Should -BeFalse
+
+            [System.IO.File]::ReadAllBytes($script:MozillaCfgPath) | Should -Be $vendorBefore
+            Test-Path $script:AutoconfigPath | Should -BeFalse
+        }
+
+        It "Removes zeroed autoconfig files" {
+            [System.IO.File]::WriteAllBytes($script:AutoconfigPath, [byte[]]::new(134))
+            [System.IO.File]::WriteAllBytes($script:MozillaCfgPath, [byte[]]::new(572))
+
+            Browser.FirefoxConfig\Remove-OpenPathFirefoxNetworkAutoconfig
+
+            Test-Path $script:AutoconfigPath | Should -BeFalse
+            Test-Path $script:MozillaCfgPath | Should -BeFalse
+        }
+
+        It "Removes a zeroed file and keeps a vendor file with content" {
+            [System.IO.File]::WriteAllBytes($script:AutoconfigPath, [byte[]]::new(134))
+            [System.IO.File]::WriteAllText($script:MozillaCfgPath, '// vendor config')
+            $vendorBefore = [System.IO.File]::ReadAllBytes($script:MozillaCfgPath)
+
+            Browser.FirefoxConfig\Remove-OpenPathFirefoxNetworkAutoconfig
+
+            Test-Path $script:AutoconfigPath | Should -BeFalse
+            [System.IO.File]::ReadAllBytes($script:MozillaCfgPath) | Should -Be $vendorBefore
+        }
+
         It "Upgrades an existing OpenPath-marked mozilla.cfg lacking remote-control locks in place" {
             $preHardeningCfg = @(
                 '// OpenPath managed Firefox network hardening'
