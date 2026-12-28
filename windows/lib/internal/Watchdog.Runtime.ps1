@@ -1195,11 +1195,13 @@ function Invoke-OpenPathWatchdogAppControlHealth {
             Write-OpenPathLog "Watchdog: SafeBoot AppControl sync failed: $_" -Level WARN
         }
     }
+    $informationalCodes = @(Get-OpenPathAppControlInformationalReasonCodes)
+    $blockingReasonCodeCount = @($reasonCodes | Where-Object { $informationalCodes -notcontains [string]$_ }).Count
     return [PSCustomObject]@{
         Issues = @($issues.ToArray())
         ReasonCodes = @($reasonCodes.ToArray())
         RecoveryEligibleIssues = @($recoveryEligibleIssues.ToArray())
-        Healthy = [bool]($finalBoundaryHealthy -and $groupExists -and -not $groupReconciliationFailed -and $reasonCodes.Count -eq 0)
+        Healthy = [bool]($finalBoundaryHealthy -and $groupExists -and -not $groupReconciliationFailed -and $blockingReasonCodeCount -eq 0)
     }
 }
 
@@ -3034,6 +3036,7 @@ function Get-OpenPathWatchdogOutcome {
     $resolved = Resolve-OpenPathEndpointHealthStatus `
         -Issues $Issues `
         -ReasonCodes $ReasonCodes `
+        -InformationalReasonCodes @(Get-OpenPathAppControlInformationalReasonCodes) `
         -RecoveryEligibleIssues $RecoveryEligibleIssues `
         -ModeReportedStatus $modeReportedStatus `
         -IntegrityTampered:$IntegrityTampered `

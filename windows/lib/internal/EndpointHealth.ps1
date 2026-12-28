@@ -12,6 +12,9 @@ function Resolve-OpenPathEndpointHealthStatus {
         [string[]]$ReasonCodes = @(),
 
         [AllowEmptyCollection()]
+        [string[]]$InformationalReasonCodes = @(),
+
+        [AllowEmptyCollection()]
         [string[]]$RecoveryEligibleIssues = @(),
 
         [ValidateSet('', 'FAIL_OPEN', 'PROTECTED', 'STALE_FAILSAFE')]
@@ -29,6 +32,9 @@ function Resolve-OpenPathEndpointHealthStatus {
         [bool]$CheckpointRollbackEnabled = $false
     )
 
+    $informationalCodes = @($InformationalReasonCodes | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $blockingReasonCodes = @(@($ReasonCodes) | Where-Object { $informationalCodes -notcontains [string]$_ })
+
     $status = 'HEALTHY'
     if ($ModeReportedStatus -eq 'FAIL_OPEN') {
         $status = 'FAIL_OPEN'
@@ -42,7 +48,7 @@ function Resolve-OpenPathEndpointHealthStatus {
     elseif ($ModeReportedStatus -eq 'STALE_FAILSAFE') {
         $status = 'STALE_FAILSAFE'
     }
-    elseif (@($Issues).Count -gt 0 -or @($ReasonCodes).Count -gt 0) {
+    elseif (@($Issues).Count -gt 0 -or $blockingReasonCodes.Count -gt 0) {
         $status = 'DEGRADED'
     }
 

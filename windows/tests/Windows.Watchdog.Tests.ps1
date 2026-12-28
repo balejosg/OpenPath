@@ -3744,7 +3744,7 @@ Describe "Watchdog Script" {
                     return $script:cpSections
                 }
                 function Resolve-OpenPathEndpointHealthStatus {
-                    param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, $PortalModeActive, $CurrentFailCount, $FailCountMode, $CheckpointRollbackEnabled)
+                    param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, $PortalModeActive, $CurrentFailCount, $FailCountMode, $CheckpointRollbackEnabled, $InformationalReasonCodes)
                     [pscustomobject]@{
                         Status                = 'CRITICAL'
                         CheckpointRollbackDue = $true

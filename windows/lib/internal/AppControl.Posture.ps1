@@ -276,6 +276,23 @@ function Get-OpenPathAppControlIntent {
     }
 }
 
+function Get-OpenPathAppControlInformationalReasonCodes {
+    <#
+    .SYNOPSIS
+        Returns reason codes that travel in reports without degrading health.
+    .DESCRIPTION
+        Informational codes explain a condition that does not make the boundary
+        unhealthy, so the posture carries them in ReasonCodes without generating
+        an Issue.
+    .OUTPUTS
+        string[]
+    #>
+    [CmdletBinding()]
+    param()
+
+    return @('appcontrol_running_apps_not_closed')
+}
+
 function Get-OpenPathAppControlPosture {
     <#
     .SYNOPSIS
@@ -364,7 +381,7 @@ function Get-OpenPathAppControlPosture {
                 Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
         )
     }
-    $informationalCodes = @('appcontrol_running_apps_not_closed')
+    $informationalCodes = @(Get-OpenPathAppControlInformationalReasonCodes)
     $blockingObservationCodes = @($observationCodes | Where-Object { $informationalCodes -notcontains [string]$_ })
     $boundaryHealthy = [bool]($observationValid -and [bool]$observed.Healthy -and $blockingObservationCodes.Count -eq 0)
 
@@ -452,7 +469,6 @@ function Get-OpenPathAppControlPosture {
         'appcontrol_mdm_policy_absent'               = 'AppControl MDM policy is absent'
         'appcontrol_mdm_policy_mismatch'             = 'AppControl MDM policy does not match the desired policy'
         'appcontrol_mdm_write_failed'                = 'AppControl MDM policy write failed'
-        'appcontrol_running_apps_not_closed'         = 'Running programs were not closed in this channel'
         'configuration_unavailable'                  = 'Configuration unavailable for AppControl checks'
     }
 

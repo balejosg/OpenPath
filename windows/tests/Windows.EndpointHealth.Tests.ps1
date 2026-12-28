@@ -99,6 +99,54 @@ Describe "Endpoint health verdict" {
         }
     }
 
+    Context "Informational reason codes" {
+        It "is healthy when only an informational reason code is present" {
+            . $script:leafPath
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -ReasonCodes @('appcontrol_running_apps_not_closed') `
+                -InformationalReasonCodes @('appcontrol_running_apps_not_closed') `
+                -CurrentFailCount 0 `
+                -FailCountMode 'Advance'
+
+            $resolved.Status | Should -Be 'HEALTHY'
+            $resolved.FailCountAction | Should -Be 'reset'
+            $resolved.FailCount | Should -Be 0
+        }
+
+        It "degrades when another reason code accompanies an informational one" {
+            . $script:leafPath
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -ReasonCodes @('appcontrol_running_apps_not_closed', 'watchdog_task_missing') `
+                -InformationalReasonCodes @('appcontrol_running_apps_not_closed') `
+                -CurrentFailCount 0 `
+                -FailCountMode 'Advance'
+
+            $resolved.Status | Should -Be 'DEGRADED'
+        }
+
+        It "degrades when an issue accompanies an informational reason code" {
+            . $script:leafPath
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -Issues @('issue') `
+                -ReasonCodes @('appcontrol_running_apps_not_closed') `
+                -InformationalReasonCodes @('appcontrol_running_apps_not_closed') `
+                -CurrentFailCount 0 `
+                -FailCountMode 'Advance'
+
+            $resolved.Status | Should -Be 'DEGRADED'
+        }
+
+        It "treats the same code as blocking when no informational list is passed" {
+            . $script:leafPath
+            $resolved = Resolve-OpenPathEndpointHealthStatus `
+                -ReasonCodes @('appcontrol_running_apps_not_closed') `
+                -CurrentFailCount 0 `
+                -FailCountMode 'Advance'
+
+            $resolved.Status | Should -Be 'DEGRADED'
+        }
+    }
+
     Context "Complete-OpenPathEndpointHealthStatus" {
         BeforeAll {
             $script:policyStatePath = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "EndpointPolicyState.ps1"

@@ -27,8 +27,7 @@ $global:PostureTestHealthCodeTexts = @(
     @{ Code = 'appcontrol_windows_runtime_inventory_failed'; Text = 'Windows runtime inventory for AppControl failed' },
     @{ Code = 'appcontrol_inbox_packaged_app_denied'; Text = 'AppControl denies an inbox Microsoft packaged app' },
     @{ Code = 'appcontrol_mdm_policy_absent'; Text = 'AppControl MDM policy is absent' },
-    @{ Code = 'appcontrol_mdm_policy_mismatch'; Text = 'AppControl MDM policy does not match the desired policy' },
-    @{ Code = 'appcontrol_running_apps_not_closed'; Text = 'Running programs were not closed in this channel' }
+    @{ Code = 'appcontrol_mdm_policy_mismatch'; Text = 'AppControl MDM policy does not match the desired policy' }
 )
 
 Describe 'AppControl intent' {
@@ -302,8 +301,9 @@ Describe 'AppControl posture' {
             }
         }
 
+        $informational = @(Get-OpenPathAppControlInformationalReasonCodes)
         $expected = @($global:PostureTestHealthCodeTexts | ForEach-Object { $_.Code } | Sort-Object)
-        $actual = @($emitted | Sort-Object)
+        $actual = @($emitted | Where-Object { $informational -notcontains [string]$_ } | Sort-Object)
         ($actual -join ',') | Should -Be ($expected -join ',')
     }
 
@@ -358,6 +358,10 @@ Describe 'AppControl posture' {
         $posture.NeedsRepair | Should -BeTrue
     }
 
+    It 'returns only the running-apps informative reason code as informational' {
+        @(Get-OpenPathAppControlInformationalReasonCodes) | Should -Be @('appcontrol_running_apps_not_closed')
+    }
+
     It 'keeps the boundary healthy when only the running-apps informational code is present' {
         $posture = Get-OpenPathAppControlPosture -Config ([pscustomobject]@{
                 appControlCommitState   = 'committed'
@@ -371,6 +375,23 @@ Describe 'AppControl posture' {
         $posture.BoundaryHealthy | Should -BeTrue
         $posture.Healthy | Should -BeTrue
         $posture.ReasonCodes | Should -Contain 'appcontrol_running_apps_not_closed'
+        @($posture.Issues).Count | Should -Be 0
+    }
+
+    It 'reports only the real issue when the running-apps informational code accompanies another reason code' {
+        $posture = Get-OpenPathAppControlPosture -Config ([pscustomobject]@{
+                appControlCommitState   = 'committed'
+                appControlProfile       = 'ManagedBrowserCompatibility'
+                activeAppControlProfile = 'ManagedBrowserCompatibility'
+            }) -Observation ([pscustomobject]@{
+                Healthy     = $false
+                ReasonCodes = @('appcontrol_running_apps_not_closed', 'appcontrol_effective_policy_absent')
+            })
+
+        $posture.Healthy | Should -BeFalse
+        $posture.ReasonCodes | Should -Contain 'appcontrol_running_apps_not_closed'
+        $posture.ReasonCodes | Should -Contain 'appcontrol_effective_policy_absent'
+        @($posture.Issues) | Should -Be @('AppControl effective policy is absent')
     }
 
     It 'decides the profile mismatch for <Profile> and <Active>' -TestCases @(

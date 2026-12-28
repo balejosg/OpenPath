@@ -455,6 +455,28 @@ Describe "Operational Command Script" {
             $output | Should -Match 'configuration_unavailable'
         }
 
+        It "reports HEALTHY and shows the informative running-apps code on a healthy Home MDM PC" {
+            $global:opCliVerdictConfig = [pscustomobject]@{
+                enableNonAdminAppControl = $true
+                appControlCommitState    = 'committed'
+                appControlProfile        = 'ManagedBrowserCompatibility'
+                activeAppControlProfile  = 'ManagedBrowserCompatibility'
+                installState             = 'complete'
+            }
+            function global:Get-OpenPathNonAdminAppControlHealth {
+                param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $ClassroomApplications, $OpenPathRoot)
+                [pscustomobject]@{
+                    Healthy     = $true
+                    ReasonCodes = @('appcontrol_running_apps_not_closed')
+                }
+            }
+
+            $output = (& { Show-OpenPathStatus -OpenPathRoot $script:cliVerdictRoot } 6>&1 | Out-String)
+
+            $output | Should -Match 'Overall: HEALTHY'
+            $output | Should -Match 'AppControl reason codes:.*appcontrol_running_apps_not_closed'
+        }
+
         It "matches the watchdog verdict while portal mode is active" {
             $global:opCliPortalActive = $true
             $global:opCliPortalExpired = $false
@@ -617,6 +639,7 @@ Describe "Operational Command Script" {
         BeforeAll {
             $script:cliPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
             $script:cliAst = [System.Management.Automation.Language.Parser]::ParseFile($script:cliPath, [ref]$null, [ref]$null)
+            . (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal' 'AppControl.Posture.ps1')
 
             # The body of one verb of the dispatcher, without the script around it.
             function script:Get-OpenPathCliVerb {
@@ -718,7 +741,7 @@ Describe "Operational Command Script" {
                 $script:events.Add("engine-running:$([bool]$AcrylicServiceRunning)")
                 [pscustomobject]@{ Issues = @(); ReasonCodes = @(); RecoveryEligibleIssues = @() }
             }
-            function Resolve-OpenPathEndpointHealthStatus { param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, [switch]$PortalModeActive, $CurrentFailCount, $FailCountMode) [pscustomobject]@{ Status = 'HEALTHY' } }
+            function Resolve-OpenPathEndpointHealthStatus { param($Issues, $ReasonCodes, $RecoveryEligibleIssues, $ModeReportedStatus, $IntegrityTampered, [switch]$PortalModeActive, $CurrentFailCount, $FailCountMode, $InformationalReasonCodes) [pscustomobject]@{ Status = 'HEALTHY' } }
 
             Show-OpenPathStatus -OpenPathRoot $TestDrive
 

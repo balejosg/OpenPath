@@ -491,7 +491,9 @@ against the desired policy, structural validity and `AppIDSvc`, and reports
 `appcontrol_mdm_write_failed`. Instances of other MDM groups are never touched.
 On a PC without `Test-AppLockerPolicy` (Windows Home), running student programs
 are not closed when class starts and the health report carries
-`appcontrol_running_apps_not_closed`.
+`appcontrol_running_apps_not_closed`. That code is informational: it stays in
+`ReasonCodes` and in `status`/`doctor` output, but it does not make the endpoint
+`DEGRADED` or the AppControl boundary unhealthy.
 
 Check the MDM bridge instances as SYSTEM (elevated administrators that are not
 SYSTEM cannot read or write them):

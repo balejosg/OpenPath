@@ -278,6 +278,7 @@ function Show-OpenPathStatus {
     $overallStatus = (Resolve-OpenPathEndpointHealthStatus `
             -Issues $healthFindings.Issues `
             -ReasonCodes $healthFindings.ReasonCodes `
+            -InformationalReasonCodes @(Get-OpenPathAppControlInformationalReasonCodes) `
             -RecoveryEligibleIssues $healthFindings.RecoveryEligibleIssues `
             -ModeReportedStatus $modeState.ReportedStatus `
             -IntegrityTampered $false `
