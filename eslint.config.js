@@ -118,7 +118,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['tests/**/*.mjs'],
+    files: ['tests/**/*.mjs', 'tests/**/*.d.mts'],
     ...tseslint.configs.disableTypeChecked,
   },
   // Node test scripts run on the Node runtime: declare its globals (URL, process, etc.) so
