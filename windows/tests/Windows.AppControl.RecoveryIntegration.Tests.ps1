@@ -1,6 +1,20 @@
 Import-Module (Join-Path $PSScriptRoot '..\lib\AppControl.psm1') -Force -Global
 if (-not (Get-Command Set-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Set-AppLockerPolicy { param($XMLPolicy, $ErrorAction) } }
 if (-not (Get-Command Get-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Get-AppLockerPolicy { param([switch]$Local, [switch]$Effective, [switch]$Xml, $ErrorAction); '<AppLockerPolicy Version="1" />' } }
+if (-not (Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Test-AppLockerPolicy { param($XmlPolicy, $Packages, $User, $ErrorAction); @([pscustomobject]@{ PolicyDecision = 'Allowed' }) } }
+if (-not (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue)) { function global:Get-AppLockerFileInformation { param($Packages, $Path, $ErrorAction); [pscustomobject]@{ AppX = $true; Publisher = [pscustomobject]@{ PublisherName = 'CN=Runtime'; ProductName = 'Runtime'; BinaryName = '*' } } } }
+if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
+if (-not (Get-Command Set-Service -ErrorAction SilentlyContinue)) { function global:Set-Service { param($Name, $StartupType, $ErrorAction) } }
+
+# Inbox AppX packages differ per machine (full client, LTSC, Server), and a test that
+# re-imports AppControl drops the module mocks, so hide the real inventory globally.
+BeforeAll {
+    function global:Get-AppxPackage { param($Name, [switch]$AllUsers) }
+}
+
+AfterAll {
+    Remove-Item Function:\Get-AppxPackage -ErrorAction SilentlyContinue
+}
 
 Describe 'AppControl recovery integration' {
     BeforeAll {
@@ -10,6 +24,18 @@ Describe 'AppControl recovery integration' {
         Import-Module (Join-Path $PSScriptRoot '..\lib\AppControl.psm1') -Force -Global -ErrorAction Stop
         if (-not (Get-Command Set-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Set-AppLockerPolicy { param($XMLPolicy, $ErrorAction) } }
         if (-not (Get-Command Get-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Get-AppLockerPolicy { param([switch]$Local, [switch]$Effective, [switch]$Xml, $ErrorAction); '<AppLockerPolicy Version="1" />' } }
+        if (-not (Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue)) { function global:Test-AppLockerPolicy { param($XmlPolicy, $Packages, $User, $ErrorAction); @([pscustomobject]@{ PolicyDecision = 'Allowed' }) } }
+        if (-not (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue)) { function global:Get-AppLockerFileInformation { param($Packages, $Path, $ErrorAction); [pscustomobject]@{ AppX = $true; Publisher = [pscustomobject]@{ PublisherName = 'CN=Runtime'; ProductName = 'Runtime'; BinaryName = '*' } } } }
+        if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
+        if (-not (Get-Command Set-Service -ErrorAction SilentlyContinue)) { function global:Set-Service { param($Name, $StartupType, $ErrorAction) } }
+        # Present on every platform so the restricted-group branch of the public
+        # mutation always runs and must be mocked: on a real Windows runner it would
+        # otherwise create OpenPath-Restricted and enroll the machine's local users.
+        if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) { function global:Get-LocalGroup { param($Name, $ErrorAction) } }
+    }
+
+    BeforeEach {
+        Mock Sync-OpenPathRestrictedGroup { $true } -ModuleName AppControl
     }
 
     It 'blocks a new public mutation while an incomplete journal is pending' {
@@ -29,10 +55,13 @@ Describe 'AppControl recovery integration' {
             Set-OpenPathAppControlTransactionState -Transaction $transaction -State 'recovery-required' -ReasonCodes @('appcontrol_recovery_required') | Out-Null
             Mock Test-AdminPrivileges { $true }
             Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'GroupPolicy'; ReasonCode = '' } }
+            Mock Write-OpenPathLog {}
             Mock Set-AppLockerPolicy {}
             $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Confirm:$false
             $result | Should -BeFalse
             Should -Invoke Set-AppLockerPolicy -Times 0 -Exactly
+            Should -Invoke Sync-OpenPathRestrictedGroup -Times 0 -Exactly
             @((Get-OpenPathAppControlPendingRecovery -OpenPathRoot $root)).Count | Should -Be 1
         }
     }
@@ -93,7 +122,26 @@ Describe 'AppControl recovery integration' {
 
             Mock Test-AdminPrivileges { $true }
             Mock Test-OpenPathAppControlAvailable { $true }
+            Mock Get-OpenPathAppControlChannel { [pscustomobject]@{ Channel = 'GroupPolicy'; ReasonCode = '' } }
+            Mock Get-AppLockerPolicy { '<AppLockerPolicy Version="1" />' }
+            Mock Get-OpenPathInboxPackagedAppProbePackages { @() }
+            Mock Get-OpenPathAdministratorUserSids { @() }
+            Mock Get-OpenPathBrowserInventory {
+                [pscustomobject]@{
+                    ExecutableIdentities = @()
+                    DiscoveryStatus = 'Complete'
+                    DiscoveryErrors = @()
+                }
+            }
             Mock Get-OpenPathRestrictedGroupSid { 'S-1-5-32-544' }
+            Mock Set-OpenPathAppIdentityServiceAutomatic {}
+            Mock Start-Service {}
+            Mock Test-OpenPathAppIdentityServiceRunning { $true }
+            Mock Start-OpenPathAppLockerFilterDriver {}
+            Mock Invoke-OpenPathAppControlPolicyConverterActivation { [pscustomobject]@{ status = 'observed' } }
+            Mock Test-OpenPathNonAdminAppControlActive { $true }
+            Mock Test-OpenPathAppControlMdmPolicyPresent { $false }
+            Mock Write-OpenPathLog {}
             Mock Set-AppLockerPolicy { $script:archiveUnblockApplyCalled = $true }
             $script:archiveUnblockApplyCalled = $false
             $reset = Reset-OpenPathAppControlPendingRecovery -OpenPathRoot $root -Confirm:$false
@@ -102,8 +150,11 @@ Describe 'AppControl recovery integration' {
             @($reset.ArchivedTransactionIds) | Should -Be @([string]$transaction.TransactionId)
             @((Get-OpenPathAppControlPendingRecovery -OpenPathRoot $root)).Count | Should -Be 0
 
-            $null = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Confirm:$false
+            $result = Set-OpenPathNonAdminAppControl -OpenPathRoot $root -Confirm:$false
+            $result | Should -BeTrue
             $script:archiveUnblockApplyCalled | Should -BeTrue
+            Should -Invoke Sync-OpenPathRestrictedGroup -Times 1 -Exactly
+            Should -Invoke Set-AppLockerPolicy -Times 1 -Exactly
         }
     }
 
