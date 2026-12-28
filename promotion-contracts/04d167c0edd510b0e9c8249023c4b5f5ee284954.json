@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "openpathSha": "04d167c0edd510b0e9c8249023c4b5f5ee284954",
+  "packageVersion": "0.0.20261228074041",
+  "linuxAgentVersion": "0.0.20261228074041",
+  "aptSuite": "unstable",
+  "firefoxExtensionVersion": "2.1.15",
+  "browserPolicySpecSha256": "b8521666770dabf187b554b3d847c0e6a9802937337a544c9482d34173e629d6"
+}
