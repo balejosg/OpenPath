@@ -6026,3 +6026,95 @@ Describe "Watchdog classroom AppControl" {
         }
     }
 }
+
+Describe "Watchdog AppControl MDM channel default" {
+    BeforeEach {
+        $script:WatchInternalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+        . (Join-Path $script:WatchInternalPath 'Watchdog.Runtime.ps1')
+        . (Join-Path $script:WatchInternalPath 'AppControl.Channel.ps1')
+        $script:mdmRemovalCalls = 0
+        $script:mdmHealthCodes = @()
+        function global:Write-OpenPathLog {}
+        function global:Get-LocalGroup { param([string]$Name) [pscustomobject]@{ Name = [string]$Name } }
+        function global:Sync-OpenPathRestrictedGroup { param([bool]$CreateIfMissing) return $true }
+        function global:Get-OpenPathNonAdminAppControlHealth {
+            param($Mode, $ApprovedBrowsers, $Profile, $ApplicationCatalog, $ClassroomApplications, $OpenPathRoot)
+            [pscustomobject]@{
+                Healthy     = $true
+                ReasonCodes = @($script:mdmHealthCodes)
+            }
+        }
+        function global:Test-OpenPathAppControlMdmPolicyPresent { param($OpenPathRoot) return $true }
+        function global:Remove-OpenPathAppControlMdmPolicy {
+            param($OpenPathRoot)
+            $script:mdmRemovalCalls++
+            return $true
+        }
+        function global:Reset-WatchdogFailCount { param($WatchdogFailCountPath) return 0 }
+        function global:Increment-WatchdogFailCount { param($WatchdogFailCountPath) return 1 }
+        Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+        Mock Test-OpenPathMdmAppLockerClassesAvailable { $true }
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{
+                EditionId = 'Core'
+                State     = 'not-enforced'
+                Findings  = @('appcontrol_edition_not_enforced')
+            }
+        }
+        $script:MdmHomeConfig = [pscustomobject]@{
+            enableNonAdminAppControl = $true
+            nonAdminAppControlMode   = 'Enforced'
+            appControlProfile        = 'ManagedBrowserCompatibility'
+            appControlCommitState    = 'committed'
+            activeAppControlProfile  = 'ManagedBrowserCompatibility'
+            installState             = 'complete'
+        }
+    }
+
+    AfterEach {
+        Remove-Item Function:\Write-OpenPathLog, Function:\Get-LocalGroup, Function:\Sync-OpenPathRestrictedGroup, Function:\Get-OpenPathNonAdminAppControlHealth, Function:\Test-OpenPathAppControlMdmPolicyPresent, Function:\Remove-OpenPathAppControlMdmPolicy, Function:\Reset-WatchdogFailCount, Function:\Increment-WatchdogFailCount -ErrorAction SilentlyContinue
+        Remove-Variable -Name mdmRemovalCalls, mdmHealthCodes, MdmHomeConfig -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    It "does not remove the MDM policy on a Home PC whose default channel is MDM and key is absent" {
+        $root = Join-Path $TestDrive ('watch-mdm-default-' + [guid]::NewGuid().ToString('N'))
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $script:MdmHomeConfig -OpenPathRoot $root
+
+        $script:mdmRemovalCalls | Should -Be 0
+        $result.Healthy | Should -BeTrue
+    }
+
+    It "removes the MDM policy once on a Home PC with the key explicitly false" {
+        $script:MdmHomeConfig | Add-Member -NotePropertyName appControlMdmChannelEnabled -NotePropertyValue $false
+        $root = Join-Path $TestDrive ('watch-mdm-off-' + [guid]::NewGuid().ToString('N'))
+
+        $result = Invoke-OpenPathWatchdogAppControlHealth -Config $script:MdmHomeConfig -OpenPathRoot $root
+
+        $script:mdmRemovalCalls | Should -Be 1
+        $result | Should -Not -BeNullOrEmpty
+    }
+
+    It "keeps a healthy Home MDM PC HEALTHY while preserving the informative running-apps code in the report" {
+        $script:mdmHealthCodes = @('appcontrol_running_apps_not_closed')
+        $root = Join-Path $TestDrive ('watch-mdm-healthy-' + [guid]::NewGuid().ToString('N'))
+
+        $appControl = Invoke-OpenPathWatchdogAppControlHealth -Config $script:MdmHomeConfig -OpenPathRoot $root
+        $outcome = Get-OpenPathWatchdogOutcome `
+            -Config $script:MdmHomeConfig `
+            -Issues @($appControl.Issues) `
+            -ReasonCodes @($appControl.ReasonCodes) `
+            -RecoveryEligibleIssues @($appControl.RecoveryEligibleIssues) `
+            -StaleFailsafeActive $false `
+            -IntegrityTampered $false `
+            -FailOpenActive $false `
+            -PortalModeActive $false `
+            -WatchdogFailCountPath (Join-Path $root 'data\watchdog-fails.txt') `
+            -OpenPathRoot $root
+
+        $appControl.Healthy | Should -BeTrue
+        @($appControl.Issues).Count | Should -Be 0
+        $outcome.Status | Should -Be 'HEALTHY'
+        $outcome.ReasonCodes | Should -Contain 'appcontrol_running_apps_not_closed'
+    }
+}

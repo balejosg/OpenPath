@@ -481,8 +481,11 @@ AppControl observations are available from
 the individual policy/runtime booleans. A running `AppIDSvc` alone is not proof
 of enforcement. OpenPath selects one delivery channel per PC: Group Policy
 AppLocker when the AppLocker management cmdlets exist and the edition/build
-enforces them, otherwise the local MDM WMI bridge when
-`appControlMdmChannelEnabled` is on and the three AppLocker MDM classes exist.
+enforces them, otherwise the local MDM WMI bridge when the three AppLocker MDM
+classes exist and the MDM channel is on. The MDM channel is on by default on
+Windows Home without the AppLocker management commands and off by default on
+every other PC; `appControlMdmChannelEnabled` in `data\config.json` always wins
+when it is set, including when set to `false`.
 The MDM channel requires `AppIDSvc` automatic and running before the first
 write; it does not require `applockerfltr` or the PolicyConverter task. Its
 health checks the OpenPath group instances (`Exe`, `Script`, `Appx`), content
@@ -493,7 +496,8 @@ On a PC without `Test-AppLockerPolicy` (Windows Home), running student programs
 are not closed when class starts and the health report carries
 `appcontrol_running_apps_not_closed`. That code is informational: it stays in
 `ReasonCodes` and in `status`/`doctor` output, but it does not make the endpoint
-`DEGRADED` or the AppControl boundary unhealthy.
+`DEGRADED` or the AppControl boundary unhealthy. The running-apps (grace) check
+still skips closing programs it cannot evaluate.
 
 Check the MDM bridge instances as SYSTEM (elevated administrators that are not
 SYSTEM cannot read or write them):
@@ -505,9 +509,18 @@ Get-CimInstance -Namespace root\cimv2\mdm\dmmap -ClassName MDM_AppLocker_Applica
 
 To turn the MDM channel off on a PC (rollback), set
 `"appControlMdmChannelEnabled": false` in `C:\OpenPath\data\config.json`; the
-next AppControl cycle removes the OpenPath MDM instances. Diagnostic event IDs
-from `Microsoft-Windows-AppLocker/EXE and DLL`: 8002 (allowed) and 8004 (blocked)
-show the engine acting; 8008 means this Windows build ignores the policy.
+next AppControl cycle removes the OpenPath MDM instances. Reinstalling ignores
+any previous `appControlMdmChannelEnabled` value in `config.json`: the installer
+creates a fresh configuration without that key, so the platform default applies
+again. Returning a Home PC to an older OpenPath build has different effects:
+builds older than the local MDM channel leave the installed MDM policy in place
+even in a free classroom, where it keeps blocking student programs, while builds
+that include the channel but default it off remove the MDM policy on the next
+AppControl cycle and leave student programs unblocked until it is enabled.
+
+Diagnostic event IDs from `Microsoft-Windows-AppLocker/EXE and DLL`: 8002
+(allowed) and 8004 (blocked) show the engine acting; 8008 means this Windows
+build ignores the policy.
 
 Health reports also carry a bounded `reasonCodes` array, alongside the legacy
 `actions` text. For example, `appcontrol_effective_policy_invalid` identifies an

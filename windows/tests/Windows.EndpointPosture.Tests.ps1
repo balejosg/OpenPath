@@ -342,6 +342,21 @@ Describe 'Get-OpenPathOutcomeReasonCodesWithPosture with AppLocker edition' {
         Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
     }
 
+    It 'does not add appcontrol_edition_not_enforced on Home without commands with the MDM default' {
+        Mock Test-OpenPathAppLockerCommandsAvailable { $false }
+        Mock Test-OpenPathMdmAppLockerClassesAvailable { $true }
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{
+                EditionId = 'Core'
+                State     = 'not-enforced'
+                Findings  = @('appcontrol_edition_not_enforced')
+            }
+        }
+
+        @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $true -Config ([pscustomobject]@{})) |
+            Should -Not -Contain 'appcontrol_edition_not_enforced'
+    }
+
     It 'skips the edition check when the AppLocker boundary is disabled' {
         @(Get-OpenPathOutcomeReasonCodesWithPosture -Outcome $script:healthyOutcome -AppControlEnabled $false).Count |
             Should -Be 0

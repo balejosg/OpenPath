@@ -36,7 +36,11 @@ function Test-OpenPathInstallerSystemSupport {
         }
     }
 
-    $channelInfo = Get-OpenPathAppControlChannel -Config $Config -OpenPathRoot $OpenPathRoot
+    # The installer creates a new configuration, so the pre-check must not let
+    # the selector read a previous installation's config.json. Without a Config
+    # argument it evaluates the selector with an empty configuration.
+    $selectorConfig = if ($null -ne $Config) { $Config } else { [pscustomobject]@{} }
+    $channelInfo = Get-OpenPathAppControlChannel -Config $selectorConfig -OpenPathRoot $OpenPathRoot
     $channel = if ($channelInfo -and $channelInfo.PSObject.Properties['Channel']) {
         [string]$channelInfo.Channel
     }

@@ -66,7 +66,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/AgentUpdate.Transaction.ps1`: agent update transaction core (paths, durable file primitives, journal reader, recovery state, rollback/quarantine rules).
 - `internal/AppControl.Catalog.Generated.ps1`: generated catalog data; do not edit by hand, run `npm run contract:constants`.
 - `internal/AppControl.Catalog.ps1`: AppControl catalog normalization, never-approvable filtering, and classroom list hash.
-- `internal/AppControl.Channel.ps1`: AppControl delivery channel selection (GroupPolicy, Mdm or None) and MDM switch parsing.
+- `internal/AppControl.Channel.ps1`: AppControl delivery channel selection (GroupPolicy, Mdm or None) and MDM switch parsing; the MDM channel defaults on only on Windows Home without AppLocker commands, and `appControlMdmChannelEnabled` always overrides it.
 - `internal/AppControl.ClassroomState.ps1`: classroom free/class state file and desired-state resolution.
 - `internal/AppControl.Grace.ps1`: per-process grace ledger, per-student status files, and PID-verified forced close.
 - `internal/AppControl.MdmChannel.ps1`: local MDM WMI bridge (AppLocker Exe/Script/Appx instances) and the one-use SYSTEM executor helper.

@@ -52,6 +52,77 @@ Describe 'AppControl channel selection' {
         $result.ReasonCode | Should -Be 'appcontrol_capability_unavailable'
     }
 
+    It 'selects <ExpectedChannel> with reason <ExpectedReason> for a key-absent config when commands=<Commands>, edition=<Edition>, state=<State>, mdm classes=<Classes>' -TestCases @(
+        @{ Commands = $false; Edition = 'Core'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'CoreN'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'CoreSingleLanguage'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'CoreCountrySpecific'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'Mdm'; ExpectedReason = '' }
+        @{ Commands = $false; Edition = 'Core'; State = 'not-enforced'; Classes = $false; EditionFails = $false; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+        @{ Commands = $false; Edition = 'Professional'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+        @{ Commands = $false; Edition = ''; State = 'unknown'; Classes = $true; EditionFails = $false; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+        @{ Commands = $false; Edition = ''; State = 'unknown'; Classes = $true; EditionFails = $true; ExpectedChannel = 'None'; ExpectedReason = 'appcontrol_capability_unavailable' }
+        @{ Commands = $true; Edition = 'Core'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = 'appcontrol_edition_not_enforced' }
+        @{ Commands = $true; Edition = 'Professional'; State = 'not-enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = 'appcontrol_edition_not_enforced' }
+        @{ Commands = $true; Edition = 'Professional'; State = 'enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = '' }
+        @{ Commands = $true; Edition = 'Enterprise'; State = 'enforced'; Classes = $true; EditionFails = $false; ExpectedChannel = 'GroupPolicy'; ExpectedReason = '' }
+    ) {
+        param($Commands, $Edition, $State, $Classes, $EditionFails, $ExpectedChannel, $ExpectedReason)
+        $script:TestCommands = $Commands
+        $script:TestMdmClasses = $Classes
+        $editionValue = [string]$Edition
+        $stateValue = [string]$State
+        $editionFails = [bool]$EditionFails
+        Mock Get-OpenPathAppLockerEditionPosture {
+            if ($editionFails) { throw 'edition read failed' }
+            [pscustomobject]@{
+                EditionId = $editionValue
+                State     = $stateValue
+                Findings  = @()
+            }
+        }
+
+        $result = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{})
+
+        $result.Channel | Should -Be $ExpectedChannel
+        $result.ReasonCode | Should -Be $ExpectedReason
+    }
+
+    It 'uses the Home default for a null key while explicit false keys keep MDM off without commands' {
+        $script:TestCommands = $false
+        $script:TestMdmClasses = $true
+        Mock Get-OpenPathAppLockerEditionPosture {
+            [pscustomobject]@{ EditionId = 'Core'; State = 'not-enforced'; Findings = @() }
+        }
+
+        $nullKey = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $null })
+        $falseKey = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $false })
+        $falseTextKey = Get-OpenPathAppControlChannel -Config ([pscustomobject]@{ appControlMdmChannelEnabled = 'false' })
+
+        $nullKey.Channel | Should -Be 'Mdm'
+        $nullKey.ReasonCode | Should -Be ''
+        $falseKey.Channel | Should -Be 'None'
+        $falseTextKey.Channel | Should -Be 'None'
+    }
+
+    It 'does not read the edition for the default MDM decision when AppLocker commands are present' {
+        Mock Get-OpenPathAppLockerEditionPosture { throw 'must not read the edition' }
+
+        Get-OpenPathAppControlMdmChannelDefault -CommandsAvailable $true | Should -BeFalse
+        Should -Invoke Get-OpenPathAppLockerEditionPosture -Times 0 -Exactly
+    }
+
+    It 'reports false for the default MDM decision when the edition posture has no EditionId, is empty, or fails' {
+        $script:TestCommands = $false
+        Mock Get-OpenPathAppLockerEditionPosture { [pscustomobject]@{ State = 'unknown' } }
+        Get-OpenPathAppControlMdmChannelDefault | Should -BeFalse
+
+        Mock Get-OpenPathAppLockerEditionPosture { [pscustomobject]@{ EditionId = ''; State = 'unknown' } }
+        Get-OpenPathAppControlMdmChannelDefault | Should -BeFalse
+
+        Mock Get-OpenPathAppLockerEditionPosture { throw 'registry unavailable' }
+        Get-OpenPathAppControlMdmChannelDefault | Should -BeFalse
+    }
+
     It 'reports Home Core patched without commands as MDM instead of GroupPolicy' {
         $script:TestCommands = $false
         $script:TestMdmClasses = $true
@@ -66,14 +137,28 @@ Describe 'AppControl channel selection' {
         Get-OpenPathAppLockerEditionEnforcementState -EditionId 'Core' -Build '19045' -Revision '2965' | Should -Be 'not-enforced'
     }
 
-    It 'normalizes a missing MDM switch to off and preserves an explicit true' {
+    It 'leaves a missing or null MDM switch unset and normalizes explicit values' {
         . (Join-Path $script:InternalPath 'OpenPathConfig.Model.ps1')
 
-        $default = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ classroomId = 'c1' })
+        $missing = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ classroomId = 'c1' })
+        $nullValue = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $null })
         $enabled = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $true })
+        $disabled = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $false })
 
-        $default.appControlMdmChannelEnabled | Should -BeFalse
+        $missing.PSObject.Properties['appControlMdmChannelEnabled'] | Should -BeNullOrEmpty
+        $nullValue.PSObject.Properties['appControlMdmChannelEnabled'] | Should -Not -BeNullOrEmpty
+        $nullValue.appControlMdmChannelEnabled | Should -BeNullOrEmpty
         $enabled.appControlMdmChannelEnabled | Should -BeTrue
+        $disabled.appControlMdmChannelEnabled | Should -BeFalse
+
+        foreach ($truthy in @('true', ' TRUE ', '1', 'yes', 'on', 'Enabled')) {
+            $parsed = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $truthy })
+            $parsed.appControlMdmChannelEnabled | Should -BeTrue
+        }
+        foreach ($falsy in @('false', '0', 'no', 'off', 'disabled', '')) {
+            $parsed = ConvertTo-OpenPathNormalizedConfig -Config ([pscustomobject]@{ appControlMdmChannelEnabled = $falsy })
+            $parsed.appControlMdmChannelEnabled | Should -BeFalse
+        }
     }
 
     It 'normalizes opt-in MSI and DLL AppLocker flags with safe defaults and truthy strings' {

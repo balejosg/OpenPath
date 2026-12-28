@@ -53,11 +53,13 @@ the active policy channel and representative policy decisions. OpenPath supports
 two channels and selects one per PC: Group Policy AppLocker when the AppLocker
 management cmdlets are present and the Windows edition/build enforces them, or
 the local MDM WMI bridge (`root\cimv2\mdm\dmmap`) on Windows Home and older Pro
-builds that ignore Group Policy AppLocker. The MDM channel is controlled by the
-`appControlMdmChannelEnabled` setting in `data\config.json`; when it is off and
-Group Policy cannot enforce, the boundary reports `appcontrol_edition_not_enforced`
-or `appcontrol_capability_unavailable`. Only one channel carries OpenPath rules
-on a PC. Policy evaluation is complemented by real standard-user execution tests;
+builds that ignore Group Policy AppLocker. The MDM channel is enabled by default
+on Windows Home without the AppLocker management commands and off by default on
+every other PC; the `appControlMdmChannelEnabled` setting in `data\config.json`
+always overrides that default when present. When the channel is off and Group
+Policy cannot enforce, the boundary reports `appcontrol_edition_not_enforced` or
+`appcontrol_capability_unavailable`. Only one channel carries OpenPath rules on
+a PC. Policy evaluation is complemented by real standard-user execution tests;
 a healthy XML structure alone is insufficient evidence.
 
 The default is a compatibility policy, not a complete application allowlist.

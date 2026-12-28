@@ -22,9 +22,9 @@ $script:OpenPathMdmCleanupCollectionCatalog = [ordered]@{
     Msi = @{ Class = 'MDM_AppLocker_MSI03'; Instance = 'MSI'; Optional = $true }
     Dll = @{ Class = 'MDM_AppLocker_DLL03'; Instance = 'DLL'; Optional = $true }
 }
-# First published release keeps the MDM channel off unless the operator turns it
-# on in config.json. The next release can flip this default once rollback safety
-# with the channel-aware removal path is proven in the field.
+# The MDM channel defaults on only on Windows Home editions that lack the
+# AppLocker management commands; every other PC keeps it off unless the operator
+# enables it in config.json or this switch is turned on explicitly.
 $script:OpenPathAppControlMdmChannelDefaultEnabled = $false
 
 function Get-OpenPathMdmAppLockerCollectionCatalog {
@@ -94,11 +94,53 @@ function Test-OpenPathAppLockerCommandsAvailable {
     return $true
 }
 
+function Get-OpenPathAppControlMdmChannelDefault {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$CommandsAvailable = $null
+    )
+
+    if ([bool]$script:OpenPathAppControlMdmChannelDefaultEnabled) {
+        return $true
+    }
+    $commands = $false
+    if ($null -ne $CommandsAvailable) {
+        $commands = [bool]$CommandsAvailable
+    }
+    else {
+        try { $commands = [bool](Test-OpenPathAppLockerCommandsAvailable) } catch { $commands = $false }
+    }
+    if ($commands) {
+        return $false
+    }
+    if (-not (Get-Command -Name 'Get-OpenPathAppLockerEditionPosture' -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+    try {
+        $posture = Get-OpenPathAppLockerEditionPosture
+        if ($null -eq $posture -or -not $posture.PSObject.Properties['EditionId']) {
+            return $false
+        }
+        $editionId = ([string]$posture.EditionId).Trim()
+        if ([string]::IsNullOrWhiteSpace($editionId)) {
+            return $false
+        }
+        return $editionId.StartsWith('Core', [System.StringComparison]::OrdinalIgnoreCase)
+    }
+    catch {
+        return $false
+    }
+}
+
 function Get-OpenPathAppControlMdmChannelEnabled {
     [CmdletBinding()]
     param(
         [AllowNull()]
-        [object]$Config = $null
+        [object]$Config = $null,
+
+        [AllowNull()]
+        [object]$CommandsAvailable = $null
     )
 
     $value = $null
@@ -114,7 +156,7 @@ function Get-OpenPathAppControlMdmChannelEnabled {
         $value = $Config.appControlMdmChannelEnabled
     }
     if (-not $present -or $null -eq $value) {
-        return [bool]$script:OpenPathAppControlMdmChannelDefaultEnabled
+        return [bool](Get-OpenPathAppControlMdmChannelDefault -CommandsAvailable $CommandsAvailable)
     }
     if ($value -is [bool]) {
         return [bool]$value
@@ -128,7 +170,7 @@ function Get-OpenPathAppControlMdmChannelEnabled {
         return [bool]$value
     }
     catch {
-        return [bool]$script:OpenPathAppControlMdmChannelDefaultEnabled
+        return [bool](Get-OpenPathAppControlMdmChannelDefault -CommandsAvailable $CommandsAvailable)
     }
 }
 
@@ -184,7 +226,9 @@ function Get-OpenPathAppControlChannel {
         the Windows edition/build enforces local or GPO policy (or the build is
         unknown). The MDM WMI bridge is used when the commands are missing or
         the edition ignores GPO policy, the three AppLocker MDM classes exist,
-        and appControlMdmChannelEnabled is on. Otherwise the channel is None.
+        and appControlMdmChannelEnabled is on. The switch defaults on only on
+        Windows Home without the AppLocker commands; the config key always
+        overrides that default. Otherwise the channel is None.
     #>
     [CmdletBinding()]
     param(
@@ -235,7 +279,7 @@ function Get-OpenPathAppControlChannel {
         [bool]$MdmChannelEnabled
     }
     else {
-        [bool](Get-OpenPathAppControlMdmChannelEnabled -Config $resolvedConfig)
+        [bool](Get-OpenPathAppControlMdmChannelEnabled -Config $resolvedConfig -CommandsAvailable $commands)
     }
 
     $channel = 'None'

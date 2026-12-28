@@ -98,18 +98,22 @@ function ConvertTo-OpenPathNormalizedConfig {
     if ($failureMode -notin @('protected', 'open')) { $failureMode = 'protected' }
     Set-OpenPathConfigValue -Config $normalized -Name 'failureMode' -Value $failureMode
 
-    # MDM AppLocker channel switch. The first published release keeps it off
-    # unless the operator enables it; a missing key uses that installed default.
-    $mdmChannelValue = Get-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -DefaultValue $false
-    if ($mdmChannelValue -is [string]) {
-        $mdmText = ([string]$mdmChannelValue).Trim().ToLowerInvariant()
-        if ($mdmText -in @('true', '1', 'yes', 'on', 'enabled')) { $mdmChannelEnabled = $true }
-        else { $mdmChannelEnabled = $false }
+    # MDM AppLocker channel switch. A missing or null key stays as written so
+    # the channel selector can apply its platform default; an explicit value is
+    # normalized to a boolean.
+    $mdmChannelProperty = $normalized.PSObject.Properties['appControlMdmChannelEnabled']
+    if ($null -ne $mdmChannelProperty -and $null -ne $mdmChannelProperty.Value) {
+        $mdmChannelValue = $mdmChannelProperty.Value
+        if ($mdmChannelValue -is [string]) {
+            $mdmText = ([string]$mdmChannelValue).Trim().ToLowerInvariant()
+            if ($mdmText -in @('true', '1', 'yes', 'on', 'enabled')) { $mdmChannelEnabled = $true }
+            else { $mdmChannelEnabled = $false }
+        }
+        else {
+            try { $mdmChannelEnabled = [bool]$mdmChannelValue } catch { $mdmChannelEnabled = $false }
+        }
+        Set-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -Value ([bool]$mdmChannelEnabled)
     }
-    else {
-        try { $mdmChannelEnabled = [bool]$mdmChannelValue } catch { $mdmChannelEnabled = $false }
-    }
-    Set-OpenPathConfigValue -Config $normalized -Name 'appControlMdmChannelEnabled' -Value ([bool]$mdmChannelEnabled)
 
     # Opt-in AppLocker enforcement for MSI and DLL collections. Both default off
     # for two-release rollback safety; missing keys keep the published default.

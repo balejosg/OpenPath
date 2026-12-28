@@ -74,6 +74,95 @@ Describe 'Installer system support pre-check' {
         }
     }
 
+    Context 'Real AppControl channel selector pre-check' {
+        BeforeAll {
+            $internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
+            . (Join-Path $internalPath 'EndpointPosture.ps1')
+            . (Join-Path $internalPath 'AppControl.Channel.ps1')
+            . (Join-Path (Join-Path $PSScriptRoot '..') 'lib' 'install' 'Installer.SystemSupport.ps1')
+        }
+
+        BeforeEach {
+            $script:SupportCommands = $false
+            $script:SupportClasses = $true
+            $script:SupportEdition = 'Core'
+            $script:SupportState = 'not-enforced'
+            Mock Test-OpenPathAppLockerCommandsAvailable { [bool]$script:SupportCommands }
+            Mock Test-OpenPathMdmAppLockerClassesAvailable { [bool]$script:SupportClasses }
+            Mock Get-OpenPathAppLockerEditionPosture {
+                [pscustomobject]@{
+                    EditionId = [string]$script:SupportEdition
+                    State     = [string]$script:SupportState
+                    Findings  = if ([string]$script:SupportState -eq 'not-enforced') { @('appcontrol_edition_not_enforced') } else { @() }
+                }
+            }
+        }
+
+        It 'supports a Home PC without config.json through the real MDM default without creating files' {
+            $root = Join-Path $TestDrive ('support-home-' + [guid]::NewGuid().ToString('N'))
+
+            $result = Test-OpenPathInstallerSystemSupport -AppControlRequired $true -OpenPathRoot $root
+
+            $result.Supported | Should -BeTrue
+            $result.Channel | Should -Be 'Mdm'
+            $result.ReasonCode | Should -Be ''
+            $result.WarningCode | Should -Be ''
+            Test-Path -LiteralPath $root | Should -BeFalse
+        }
+
+        It 'supports a Home PC with a previous config.json that disabled the MDM key and leaves it unchanged' {
+            $root = Join-Path $TestDrive ('support-home-config-' + [guid]::NewGuid().ToString('N'))
+            $dataDir = Join-Path $root 'data'
+            New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+            $configPath = Join-Path $dataDir 'config.json'
+            $originalConfig = '{"appControlMdmChannelEnabled":false}'
+            Set-Content -LiteralPath $configPath -Value $originalConfig -NoNewline -Encoding ascii
+
+            $result = Test-OpenPathInstallerSystemSupport -AppControlRequired $true -OpenPathRoot $root
+
+            $result.Supported | Should -BeTrue
+            $result.Channel | Should -Be 'Mdm'
+            $result.ReasonCode | Should -Be ''
+            $result.WarningCode | Should -Be ''
+            Get-Content -LiteralPath $configPath -Raw | Should -Be $originalConfig
+        }
+
+        It 'warns for an older Pro PC with commands and ignores a previous config.json that enabled the MDM key' {
+            $script:SupportCommands = $true
+            $script:SupportEdition = 'Professional'
+            $script:SupportState = 'not-enforced'
+            $root = Join-Path $TestDrive ('support-pro-config-' + [guid]::NewGuid().ToString('N'))
+            $dataDir = Join-Path $root 'data'
+            New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+            $configPath = Join-Path $dataDir 'config.json'
+            $originalConfig = '{"appControlMdmChannelEnabled":true}'
+            Set-Content -LiteralPath $configPath -Value $originalConfig -NoNewline -Encoding ascii
+
+            $result = Test-OpenPathInstallerSystemSupport -AppControlRequired $true -OpenPathRoot $root
+
+            $result.Supported | Should -BeTrue
+            $result.Channel | Should -Be 'GroupPolicy'
+            $result.ReasonCode | Should -Be ''
+            $result.WarningCode | Should -Be 'appcontrol_edition_not_enforced'
+            Get-Content -LiteralPath $configPath -Raw | Should -Be $originalConfig
+        }
+
+        It 'rejects a Pro PC without AppLocker commands and without config.json' {
+            $script:SupportCommands = $false
+            $script:SupportEdition = 'Professional'
+            $script:SupportState = 'unknown'
+            $root = Join-Path $TestDrive ('support-pro-' + [guid]::NewGuid().ToString('N'))
+
+            $result = Test-OpenPathInstallerSystemSupport -AppControlRequired $true -OpenPathRoot $root
+
+            $result.Supported | Should -BeFalse
+            $result.Channel | Should -Be 'None'
+            $result.ReasonCode | Should -Be 'install_unsupported_app_control'
+            $result.WarningCode | Should -Be ''
+            Test-Path -LiteralPath $root | Should -BeFalse
+        }
+    }
+
     Context 'Install plan ordering' {
         It 'places system-support first before existing-install-cleanup' {
             $plan = New-OpenPathInstallPlan -Parameters @{ EnforceManagedBrowserBoundary = $true } -OpenPathRoot 'C:\OpenPath' -ScriptDir 'C:\pkg\windows'
