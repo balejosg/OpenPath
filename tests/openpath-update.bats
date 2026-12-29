@@ -1372,3 +1372,173 @@ _make_installed_layout() {
     [[ "$output" == *"Could not publish the captive portal domains"* ]]
     [[ "$output" == *"preflight-reached"* ]]
 }
+
+_write_reactivation_harness() {
+    local script="$1"
+    cat > "$script" <<'HARNESS'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+scenario="$3"
+
+export VAR_STATE_DIR="$state_dir/var"
+export ETC_CONFIG_DIR="$state_dir/etc"
+export INSTALL_DIR="$state_dir/inst"
+export CONFIG_DIR="$VAR_STATE_DIR"
+export LOG_FILE="$state_dir/log"
+export WHITELIST_FILE="$state_dir/whitelist.txt"
+export DNSMASQ_CONF="$state_dir/openpath.conf"
+export DNSMASQ_CONF_HASH="$VAR_STATE_DIR/dnsmasq.hash"
+export BROWSER_POLICIES_HASH="$VAR_STATE_DIR/browser.hash"
+export SYSTEM_DISABLED_FLAG="$VAR_STATE_DIR/disabled.flag"
+export LOADED_CONF="$state_dir/loaded.conf"
+
+mkdir -p "$VAR_STATE_DIR" "$ETC_CONFIG_DIR" "$INSTALL_DIR/lib"
+printf '## WHITELIST\nexample.org\n' > "$WHITELIST_FILE"
+
+source "$project_dir/linux/lib/common.sh"
+source "$project_dir/linux/lib/dns.sh"
+source "$project_dir/linux/lib/openpath-update-runtime.sh"
+
+log() { :; }
+log_warn() { :; }
+log_debug() { :; }
+log_error() { echo "ERR $*" >&2; }
+
+restart_count=0
+vivo() {
+    cp "$DNSMASQ_CONF" "$LOADED_CONF"
+    restart_count=$((restart_count + 1))
+}
+systemctl() {
+    if [ "${1:-} ${2:-}" = "restart dnsmasq" ]; then
+        vivo
+    fi
+    return 0
+}
+restart_dnsmasq() { vivo; }
+init_directories() { :; }
+detect_primary_dns() { echo 9.9.9.9; }
+select_usable_upstream_dns() { echo 9.9.9.9; }
+publish_captive_portal_domains() { :; }
+get_captive_portal_state() { echo CLEAR; }
+download_whitelist() { return 0; }
+handle_rejected_machine_token() { return 1; }
+resolve_whitelist_download_plan() { echo 'WHITELIST_DOWNLOAD_PLAN=x'; }
+apply_whitelist_download_plan() { return 0; }
+check_emergency_disable() { return 1; }
+save_checkpoint() { :; }
+sync_runtime_browser_integrations() { :; }
+get_policies_hash() { echo h; }
+verify_dns() { return 0; }
+cleanup_browser_policies() { :; }
+cleanup_system() { :; }
+FW=inactive
+activate_firewall() { FW=active; }
+deactivate_firewall() { FW=inactive; }
+check_firewall_status() { echo "$FW"; }
+flush_connections() { :; }
+flush_dns_cache() { :; }
+force_browser_close() { :; }
+
+eval "$(awk '/^main\(\) \{/,/^}/' "$project_dir/linux/scripts/runtime/openpath-update.sh")"
+
+case "$scenario" in
+    disable_enable)
+        main >/dev/null
+        enter_disabled_mode 9.9.9.9
+        main >/dev/null
+        ;;
+    protected)
+        main >/dev/null
+        write_dnsmasq_protected_mode_config 9.9.9.9 "$DNSMASQ_CONF"
+        systemctl restart dnsmasq
+        main >/dev/null
+        ;;
+    postinst)
+        main >/dev/null
+        cat > "$DNSMASQ_CONF" <<'POSTINST'
+# Initial configuration - will be overwritten by openpath-update.sh
+no-resolv
+resolv-file=/run/dnsmasq/resolv.conf
+listen-address=127.0.0.1
+bind-interfaces
+cache-size=1000
+server=9.9.9.9
+POSTINST
+        systemctl restart dnsmasq
+        main >/dev/null
+        ;;
+    two_updates)
+        main >/dev/null
+        main >/dev/null
+        ;;
+    *)
+        echo "unknown scenario: $scenario" >&2
+        exit 2
+        ;;
+esac
+
+printf 'restarts=%s\n' "$restart_count"
+if grep -q '^address=/#/192.0.2.1$' "$LOADED_CONF" 2>/dev/null && \
+    grep -q '^server=/example.org/9.9.9.9$' "$LOADED_CONF" 2>/dev/null; then
+    echo "loaded_filters=yes"
+else
+    echo "loaded_filters=no"
+fi
+if grep -q 'OPENPATH PROTECTED MODE' "$LOADED_CONF" 2>/dev/null; then
+    echo "loaded_protected=yes"
+else
+    echo "loaded_protected=no"
+fi
+HARNESS
+    chmod +x "$script"
+}
+
+@test "openpath update reloads filtering config after disable and enable" {
+    local harness="$TEST_TMP_DIR/update-reactivation-disable-enable.sh"
+    local state_dir="$TEST_TMP_DIR/disable-enable-state"
+    _write_reactivation_harness "$harness"
+
+    run "$harness" "$PROJECT_DIR" "$state_dir" disable_enable
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"loaded_filters=yes"* ]]
+}
+
+@test "openpath update reloads full config after watchdog protected mode" {
+    local harness="$TEST_TMP_DIR/update-reactivation-protected.sh"
+    local state_dir="$TEST_TMP_DIR/protected-state"
+    _write_reactivation_harness "$harness"
+
+    run "$harness" "$PROJECT_DIR" "$state_dir" protected
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"loaded_filters=yes"* ]]
+    [[ "$output" == *"loaded_protected=no"* ]]
+}
+
+@test "openpath update reloads filtering config after postinst initial config with old hash" {
+    local harness="$TEST_TMP_DIR/update-reactivation-postinst.sh"
+    local state_dir="$TEST_TMP_DIR/postinst-state"
+    _write_reactivation_harness "$harness"
+
+    run "$harness" "$PROJECT_DIR" "$state_dir" postinst
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"loaded_filters=yes"* ]]
+}
+
+@test "consecutive unchanged openpath updates restart dnsmasq once" {
+    local harness="$TEST_TMP_DIR/update-reactivation-unchanged.sh"
+    local state_dir="$TEST_TMP_DIR/unchanged-state"
+    _write_reactivation_harness "$harness"
+
+    run "$harness" "$PROJECT_DIR" "$state_dir" two_updates
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"restarts=1"* ]]
+    [[ "$output" == *"loaded_filters=yes"* ]]
+}

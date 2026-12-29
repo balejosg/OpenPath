@@ -268,6 +268,19 @@ EOF
         echo "" >> "$temp_conf"
     fi
 
+    # Another writer may have replaced the config without updating the hash;
+    # drop the stale hash so the update restarts dnsmasq.
+    if [ -n "${DNSMASQ_CONF_HASH:-}" ] && [ -f "$DNSMASQ_CONF_HASH" ]; then
+        local applied_hash current_hash=""
+        applied_hash=$(cat "$DNSMASQ_CONF_HASH" 2>/dev/null || true)
+        if [ -f "$DNSMASQ_CONF" ]; then
+            current_hash=$(sha256sum "$DNSMASQ_CONF" 2>/dev/null | cut -d' ' -f1 || true)
+        fi
+        if [ -z "$current_hash" ] || [ "$current_hash" != "$applied_hash" ]; then
+            rm -f "$DNSMASQ_CONF_HASH" 2>/dev/null || true
+        fi
+    fi
+
     mv "$temp_conf" "$DNSMASQ_CONF"
 
     log "✓ dnsmasq configuration generated: ${#WHITELIST_DOMAINS[@]} domains + essentials"

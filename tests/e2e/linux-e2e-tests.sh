@@ -444,6 +444,84 @@ test_watchdog_recovery() {
     fi
 }
 
+test_disable_enable_reactivation() {
+    test_section "14/14" "Disable and enable reactivation"
+
+    local domain="malware-test-domain.com"
+    local sinkhole_ipv4="${OPENPATH_DNS_SINKHOLE_IPV4:-192.0.2.1}"
+    local whitelist_file="/var/lib/openpath/whitelist.txt"
+    local dnsmasq_conf="/etc/dnsmasq.d/openpath.conf"
+    local hash_file="/var/lib/openpath/dnsmasq.hash"
+    local backup_dir
+    backup_dir=$(mktemp -d /tmp/openpath-reactivation.XXXXXX)
+    local had_whitelist=false had_conf=false had_hash=false
+    local answer=""
+
+    if [ -f "$whitelist_file" ]; then
+        cp -p "$whitelist_file" "$backup_dir/whitelist.txt"
+        had_whitelist=true
+    fi
+    if [ -f "$dnsmasq_conf" ]; then
+        cp -p "$dnsmasq_conf" "$backup_dir/openpath.conf"
+        had_conf=true
+    fi
+    if [ -f "$hash_file" ]; then
+        cp -p "$hash_file" "$backup_dir/dnsmasq.hash"
+        had_hash=true
+    fi
+
+    mkdir -p /var/lib/openpath
+    if [ "$had_whitelist" = false ]; then
+        : > "$whitelist_file"
+    fi
+    # Normalize the cached-config hash so the disable/enable cycle alone is tested.
+    if ! /usr/local/bin/openpath update >/dev/null 2>&1; then
+        :
+    fi
+
+    if ! /usr/local/bin/openpath disable; then
+        test_fail "openpath disable failed"
+    else
+        answer=$(timeout 5 dig @127.0.0.1 "$domain" +short 2>/dev/null | head -1)
+        if [ "$answer" = "$sinkhole_ipv4" ]; then
+            test_fail "Blocked domain returned sinkhole while disabled ($answer)"
+        else
+            test_pass "Blocked domain does not return sinkhole while disabled"
+        fi
+    fi
+
+    local enable_ok=true
+    if ! /usr/local/bin/openpath enable; then
+        test_fail "openpath enable failed"
+        enable_ok=false
+    fi
+
+    if [ "$enable_ok" = true ]; then
+        answer=$(timeout 5 dig @127.0.0.1 "$domain" +short 2>/dev/null | head -1)
+        if [ "$answer" = "$sinkhole_ipv4" ]; then
+            test_pass "Blocked domain resolves to sinkhole after re-enable"
+        else
+            test_fail "Blocked domain did not resolve to sinkhole after re-enable (got '${answer:-empty}')"
+        fi
+    fi
+
+    if [ "$had_whitelist" = true ]; then
+        cp -p "$backup_dir/whitelist.txt" "$whitelist_file"
+    else
+        rm -f "$whitelist_file" 2>/dev/null || true
+    fi
+    if [ "$had_conf" = true ]; then
+        cp -p "$backup_dir/openpath.conf" "$dnsmasq_conf"
+    fi
+    if [ "$had_hash" = true ]; then
+        cp -p "$backup_dir/dnsmasq.hash" "$hash_file"
+    else
+        rm -f "$hash_file" 2>/dev/null || true
+    fi
+    systemctl restart dnsmasq >/dev/null 2>&1 || true
+    rm -rf "$backup_dir" 2>/dev/null || true
+}
+
 # ============== Health Report Delivery (systemd) ==============
 
 _HEALTH_E2E_WORK_DIR=""
@@ -737,6 +815,7 @@ main() {
     test_firefox_esr_installed
     test_firefox_extension_installed
     test_health_report_delivery
+    test_disable_enable_reactivation
     
     # Failure scenario tests
     test_corrupted_whitelist_recovery

@@ -1588,3 +1588,45 @@ EOF
     run dns_probe_result_is_public "142.250.184.14"
     [ "$status" -eq 0 ]
 }
+
+@test "generate_dnsmasq_config drops a stale config hash and preserves a matching one" {
+    export DNSMASQ_CONF="$TEST_TMP_DIR/dnsmasq.d/openpath.conf"
+    export DNSMASQ_CONF_HASH="$TEST_TMP_DIR/dnsmasq.d/openpath.conf.hash"
+    export PRIMARY_DNS="8.8.8.8"
+    export VERSION="3.5"
+    export LOG_FILE="$TEST_TMP_DIR/openpath.log"
+    mkdir -p "$(dirname "$DNSMASQ_CONF")"
+
+    source "$PROJECT_DIR/linux/lib/common.sh"
+    source "$PROJECT_DIR/linux/lib/dns.sh"
+
+    WHITELIST_DOMAINS=("example.org")
+    BLOCKED_SUBDOMAINS=()
+    BLOCKED_PATHS=()
+
+    run generate_dnsmasq_config
+    [ "$status" -eq 0 ]
+    local applied_hash
+    applied_hash=$(sha256sum "$DNSMASQ_CONF" | cut -d' ' -f1)
+    printf '%s\n' "$applied_hash" > "$DNSMASQ_CONF_HASH"
+
+    run generate_dnsmasq_config
+    [ "$status" -eq 0 ]
+    [ -f "$DNSMASQ_CONF_HASH" ]
+    [ "$(cat "$DNSMASQ_CONF_HASH")" = "$applied_hash" ]
+
+    printf '# other config\n' > "$DNSMASQ_CONF"
+    run generate_dnsmasq_config
+    [ "$status" -eq 0 ]
+    [ ! -e "$DNSMASQ_CONF_HASH" ]
+
+    printf '%s\n' "$applied_hash" > "$DNSMASQ_CONF_HASH"
+    rm -f "$DNSMASQ_CONF"
+    run generate_dnsmasq_config
+    [ "$status" -eq 0 ]
+    [ ! -e "$DNSMASQ_CONF_HASH" ]
+
+    unset DNSMASQ_CONF_HASH
+    run generate_dnsmasq_config
+    [ "$status" -eq 0 ]
+}
