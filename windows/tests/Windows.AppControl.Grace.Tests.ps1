@@ -107,10 +107,16 @@ Describe "AppControl classroom app grace" {
             "S-1-5-32-544"            = "Administrators"
         }
         $script:CimProcesses = @()
+        $script:CimFullListings = 0
+        $script:CimSingleReads = 0
+        $script:CimSingleProcesses = @{}
+        $script:CimSingleErrors = @{}
+        $script:OnTaskkill = $null
         $script:AllowedPaths = @()
         $script:PolicyCalls = [System.Collections.Generic.List[string]]::new()
         $script:TaskkillCalls = [System.Collections.Generic.List[string]]::new()
         $script:TaskkillExitCode = 0
+        $script:TaskkillError = ''
         $script:SetTaskCalls = [System.Collections.Generic.List[object]]::new()
         $script:AclCalls = [System.Collections.Generic.List[object]]::new()
         $script:EffectivePolicyXml = '<AppLockerPolicy Version="1" />'
@@ -136,7 +142,20 @@ Describe "AppControl classroom app grace" {
             return @($members | ForEach-Object { [pscustomobject]@{ SID = [pscustomobject]@{ Value = [string]$_ } } })
         }
         function global:Get-CimInstance {
-            param($ClassName, $ErrorAction)
+            param($ClassName, $Filter, $ErrorAction)
+            if ($Filter) {
+                $script:CimSingleReads++
+                $match = [regex]::Match([string]$Filter, 'ProcessId\s*=\s*(\d+)')
+                $wantedPid = if ($match.Success) { [int]$match.Groups[1].Value } else { 0 }
+                if ($script:CimSingleErrors.ContainsKey($wantedPid)) { throw [string]$script:CimSingleErrors[$wantedPid] }
+                if ($script:CimSingleProcesses.ContainsKey($wantedPid)) {
+                    $single = $script:CimSingleProcesses[$wantedPid]
+                    if ($null -eq $single) { return @() }
+                    return @($single)
+                }
+                return @($script:CimProcesses | Where-Object { [int]$_.ProcessId -eq $wantedPid })
+            }
+            $script:CimFullListings++
             return @($script:CimProcesses)
         }
         function global:Invoke-CimMethod {
@@ -190,7 +209,9 @@ Describe "AppControl classroom app grace" {
         function global:taskkill.exe {
             param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
             $script:TaskkillCalls.Add(($Arguments -join " "))
+            if ($null -ne $script:OnTaskkill) { & $script:OnTaskkill $Arguments }
             $global:LASTEXITCODE = [int]$script:TaskkillExitCode
+            if ($script:TaskkillError) { Write-Error $script:TaskkillError }
         }
         function global:New-ScheduledTaskTrigger {
             param([switch]$Once, [datetime]$At)
@@ -390,6 +411,39 @@ Describe "AppControl classroom app grace" {
         @($state2.entries)[0].productName | Should -Be "WINDOWS NOTEPAD"
     }
 
+    It "re-reads the clock before enforcement when the cycle has no NowUtc" {
+        $now = [DateTimeOffset]::UtcNow
+        $process = New-TestProcess -ProcessId 1301 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $now.UtcDateTime -SessionId 1
+        $script:CimProcesses = @($process)
+        $deadline = $now.AddSeconds(2)
+        $ledger = [pscustomobject]@{
+            schemaVersion     = 1
+            desiredState      = "free"
+            classroomListHash = ""
+            featureActive     = $true
+            updatedAt         = $now.ToString("o")
+            entries           = @(
+                [pscustomobject]@{
+                    processId            = 1301
+                    creationDateUtcTicks = $now.UtcDateTime.Ticks
+                    userSid              = $script:Student1
+                    imagePath            = $process.ExecutablePath
+                    publisherName        = "O=EXAMPLE"
+                    productName          = "CODE"
+                    requestable          = $true
+                    deadlineUtc          = $deadline.ToString("o")
+                }
+            )
+        }
+        [System.IO.File]::WriteAllText((Get-OpenPathAppGraceLedgerPath -OpenPathRoot $script:Root), ($ledger | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        Mock Update-OpenPathAppGraceLedger { Start-Sleep -Seconds 3 }
+
+        Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root | Out-Null
+
+        $script:TaskkillCalls.Count | Should -Be 1
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 0
+    }
+
     It "marks a process allowed during grace as allowed-now and never calls taskkill" {
         $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $process = New-TestProcess -ProcessId 1234 -Path "C:\Users\alumno\AppData\Local\Programs\Microsoft VS Code\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime
@@ -498,6 +552,148 @@ Describe "AppControl classroom app grace" {
         $script:TaskkillCalls.Count | Should -Be 0
     }
 
+    It "stops all expired entries with one full process listing" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $processes = @()
+        for ($i = 0; $i -lt 8; $i++) {
+            $processes += New-TestProcess -ProcessId (7000 + $i) -Path ("C:\Users\alumno\App$i.exe") -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1
+        }
+        $script:CimProcesses = $processes
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 8
+        $script:CimFullListings = 0
+        $script:CimSingleReads = 0
+        $script:TaskkillCalls.Clear()
+
+        $outcomes = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(121))
+
+        $script:CimFullListings | Should -Be 1
+        $script:CimSingleReads | Should -Be 8
+        @($outcomes).Count | Should -Be 8
+        @($outcomes | Where-Object { $_.Outcome -eq "stopped" }).Count | Should -Be 8
+        $script:TaskkillCalls.Count | Should -Be 8
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 0
+    }
+
+    It "reports gone without taskkill when the single process no longer exists" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @()
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 600 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "gone"
+        $script:TaskkillCalls.Count | Should -Be 0
+        $script:CimFullListings | Should -Be 0
+        $script:CimSingleReads | Should -Be 1
+    }
+
+    It "reports failed without taskkill when reading the single process fails" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimSingleErrors[601] = "CIM read failed"
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 601 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "failed"
+        $script:TaskkillCalls.Count | Should -Be 0
+        $script:CimFullListings | Should -Be 0
+        $script:CimSingleReads | Should -Be 1
+    }
+
+    It "reports failed without taskkill when the process owner cannot be read" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 602 -Path "C:\Users\alumno\Code.exe" -UserSid "" -CreationDate $t0.UtcDateTime)
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 602 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "failed"
+        $script:TaskkillCalls.Count | Should -Be 0
+        $script:CimFullListings | Should -Be 0
+        $script:CimSingleReads | Should -Be 1
+    }
+
+    It "reports mismatch without taskkill when the single process has another creation time or SID" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 603 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.AddMinutes(1).UtcDateTime)
+
+        (Stop-OpenPathRestrictedProcessTree -ProcessId 603 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1) | Should -Be "mismatch"
+
+        $script:CimProcesses = @(New-TestProcess -ProcessId 604 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student2 -CreationDate $t0.UtcDateTime)
+
+        (Stop-OpenPathRestrictedProcessTree -ProcessId 604 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1) | Should -Be "mismatch"
+        $script:TaskkillCalls.Count | Should -Be 0
+        $script:CimFullListings | Should -Be 0
+        $script:CimSingleReads | Should -Be 2
+    }
+
+    It "returns gone after taskkill exit 1 when the process no longer exists" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 605 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        $script:TaskkillExitCode = 1
+        $script:OnTaskkill = { param($Arguments) $script:CimSingleProcesses[605] = $null }
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 605 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "gone"
+        $script:TaskkillCalls.Count | Should -Be 1
+        $script:CimSingleReads | Should -Be 2
+    }
+
+    It "returns gone after taskkill exit 1 when the PID now belongs to another process" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 607 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        $script:TaskkillExitCode = 1
+        $script:OnTaskkill = {
+            param($Arguments)
+            $script:CimSingleProcesses[607] = New-TestProcess -ProcessId 607 -Path "C:\Users\alumno\Other.exe" -UserSid $script:Student1 -CreationDate $t0.AddMinutes(1).UtcDateTime
+        }
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 607 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "gone"
+        $script:TaskkillCalls.Count | Should -Be 1
+        $script:CimSingleReads | Should -Be 2
+    }
+
+    It "returns failed after taskkill exit 1 when the same process is still running" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 606 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        $script:TaskkillExitCode = 1
+
+        $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 606 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+
+        $outcome | Should -Be "failed"
+        $script:TaskkillCalls.Count | Should -Be 1
+        $script:CimSingleReads | Should -Be 2
+    }
+
+    It "handles taskkill stderr under caller ErrorActionPreference Stop (<Case>)" -TestCases @(
+        @{ Case = "exit 128"; ExitCode = 128; Disappears = $false; Expected = "gone" }
+        @{ Case = "exit 1 and process gone"; ExitCode = 1; Disappears = $true; Expected = "gone" }
+        @{ Case = "exit 1 and process remains"; ExitCode = 1; Disappears = $false; Expected = "failed" }
+        @{ Case = "exit 0 with stderr"; ExitCode = 0; Disappears = $false; Expected = "stopped" }
+    ) {
+        param($Case, $ExitCode, $Disappears, $Expected)
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 612 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime)
+        $script:TaskkillExitCode = $ExitCode
+        $script:TaskkillError = "Access is denied."
+        if ($Disappears) {
+            $script:OnTaskkill = { param($Arguments) $script:CimSingleProcesses[612] = $null }
+        }
+        $previousPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Stop"
+            $outcome = Stop-OpenPathRestrictedProcessTree -ProcessId 612 -ExpectedCreationTicks $t0.UtcDateTime.Ticks -ExpectedUserSid $script:Student1
+            $ErrorActionPreference | Should -Be "Stop"
+        }
+        finally {
+            $ErrorActionPreference = $previousPreference
+        }
+
+        $outcome | Should -Be $Expected
+        $script:TaskkillCalls.Count | Should -Be 1
+    }
+
     It "regraces an entry overdue by more than 300 seconds without closing it" {
         $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $process = New-TestProcess -ProcessId 888 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $now.UtcDateTime
@@ -589,16 +785,58 @@ Describe "AppControl classroom app grace" {
 
     It "arms and disables the single AppGrace trigger" {
         $deadline = [DateTimeOffset]::Parse("2026-12-18T10:02:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $now = $deadline.AddSeconds(-120)
 
-        Set-OpenPathAppGraceTrigger -NextDeadlineUtc $deadline
+        Set-OpenPathAppGraceTrigger -NextDeadlineUtc $deadline -NowUtc $now
         $script:SetTaskCalls.Count | Should -Be 1
         $script:SetTaskCalls[0].TaskName | Should -Be "OpenPath-AppGrace"
         $script:SetTaskCalls[0].Trigger.At.ToUniversalTime() | Should -Be $deadline.UtcDateTime
 
-        Set-OpenPathAppGraceTrigger -Disable
+        Set-OpenPathAppGraceTrigger -Disable -NowUtc $now
         $script:SetTaskCalls.Count | Should -Be 2
         $script:SetTaskCalls[1].TaskName | Should -Be "OpenPath-AppGrace"
         $script:SetTaskCalls[1].Trigger.Enabled | Should -BeFalse
+    }
+
+    It "arms a trigger at least ten seconds ahead when the requested time is earlier than that (<Case>)" -TestCases @(
+        @{ Case = "in the past"; Seconds = -30 }
+        @{ Case = "less than ten seconds ahead"; Seconds = 5 }
+    ) {
+        param($Case, $Seconds)
+        $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+
+        Set-OpenPathAppGraceTrigger -NextDeadlineUtc $now.AddSeconds($Seconds) -NowUtc $now
+
+        $script:SetTaskCalls.Count | Should -Be 1
+        $script:SetTaskCalls[0].Trigger.At.ToUniversalTime() | Should -Be $now.AddSeconds(10).UtcDateTime
+    }
+
+    It "keeps a requested trigger time that is more than ten seconds ahead" {
+        $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $deadline = $now.AddSeconds(120)
+
+        Set-OpenPathAppGraceTrigger -NextDeadlineUtc $deadline -NowUtc $now
+
+        $script:SetTaskCalls.Count | Should -Be 1
+        $script:SetTaskCalls[0].Trigger.At.ToUniversalTime() | Should -Be $deadline.UtcDateTime
+    }
+
+    It "keeps a failed entry in the ledger and arms the next trigger in the future" {
+        $now = [DateTimeOffset]::UtcNow
+        $process = New-TestProcess -ProcessId 444 -Path "C:\Users\alumno\Code.exe" -UserSid $script:Student1 -CreationDate $now.UtcDateTime -SessionId 1
+        $script:CimProcesses = @($process)
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $now.AddSeconds(-125) -GraceSeconds 120
+        $script:TaskkillExitCode = 1
+
+        $outcomes = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $now)
+
+        @($outcomes | Where-Object { [int]$_.ProcessId -eq 444 })[0].Outcome | Should -Be "failed"
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 1
+        $script:SetTaskCalls.Clear()
+        Update-OpenPathAppGraceTriggerFromLedger -OpenPathRoot $script:Root | Out-Null
+        $script:SetTaskCalls.Count | Should -Be 1
+        $script:SetTaskCalls[0].Trigger.Enabled | Should -BeTrue
+        $script:SetTaskCalls[0].Trigger.At.ToUniversalTime() | Should -BeGreaterThan ([DateTime]::UtcNow)
     }
 
     It "starts OpenPath-AppGrace only when the cycle reconcile hardened or froze a non-empty ledger" {
@@ -1134,6 +1372,39 @@ Describe "AppControl classroom app grace" {
         @($script:SessionMessages).Count | Should -Be 0
     }
 
+    It "uses the saved brand as the title of app grace closing notices" {
+        $brandConfig = $script:Config | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+        $brandConfig | Add-Member -MemberType NoteProperty -Name 'brandName' -Value 'Example School' -Force
+        [System.IO.File]::WriteAllText($script:ConfigPath, ($brandConfig | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        $entries = @(
+            [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'Example App' -Key 'a' }
+        )
+
+        Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].Title | Should -BeExactly 'Example School'
+        [string]$script:SessionMessages[0].Message | Should -Match 'Example App'
+    }
+
+    It "falls back to OpenPath as the title when the saved brand is missing or the config is unreadable" {
+        $entries = @(
+            [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'Example App' -Key 'a' }
+        )
+
+        [System.IO.File]::WriteAllText($script:ConfigPath, ($script:Config | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].Title | Should -BeExactly 'OpenPath'
+
+        $script:SessionMessages.Clear()
+        [System.IO.File]::WriteAllText($script:ConfigPath, '{ not valid json', [System.Text.UTF8Encoding]::new($false))
+        Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].Title | Should -BeExactly 'OpenPath'
+        [string]$script:SessionMessages[0].Message | Should -Match 'Example App'
+    }
+
     It "notifies only the session without a tray icon when two sessions have new apps" {
         $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
         $trayPath = "$($script:Root)/tray/OpenPath-Tray-1A2B3C4D.exe"
@@ -1330,5 +1601,138 @@ Describe "AppControl classroom app grace" {
 
         @($outcomes)[0].Outcome | Should -Be "regraced"
         @($script:SessionMessages).Count | Should -Be 0
+    }
+}
+
+Describe "AppControl grace task load contract" {
+    BeforeAll {
+        $script:WindowsRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+        $script:PowerShellPath = (Get-Process -Id $PID).Path
+
+        function New-GraceContractChildScript {
+            param([string]$Body)
+            $rootLiteral = $script:WindowsRoot.Replace("'", "''")
+            $template = @'
+$ErrorActionPreference = 'Stop'
+$WindowsRoot = '__WINDOWS_ROOT__'
+$OpenPathRoot = $WindowsRoot
+$scriptsRoot = Join-Path $WindowsRoot 'scripts'
+$scriptPath = Join-Path $scriptsRoot 'Invoke-OpenPathAppGrace.ps1'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
+if (@($errors).Count -gt 0) { throw ('parse: ' + ($errors -join '; ')) }
+$loadStatements = [System.Collections.Generic.List[string]]::new()
+foreach ($statement in $ast.EndBlock.Statements) {
+    if ($statement -isnot [System.Management.Automation.Language.PipelineAst]) { continue }
+    $command = $statement.PipelineElements[0]
+    if ($command -isnot [System.Management.Automation.Language.CommandAst]) { continue }
+    $name = $command.GetCommandName()
+    if ($name -in @('Import-Module', 'Initialize-OpenPathScriptSession') -or [string]$command.InvocationOperator -eq 'Dot') {
+        $loadStatements.Add($statement.Extent.Text)
+    }
+}
+foreach ($loadStatement in $loadStatements) {
+    $scriptsLiteral = "'" + $scriptsRoot.Replace("'", "''") + "'"
+    Invoke-Expression $loadStatement.Replace('$PSScriptRoot', $scriptsLiteral)
+}
+function Write-GraceResult([object]$Result) {
+    [Console]::Out.WriteLine('OPENPATH_GRACE_RESULT:' + ($Result | ConvertTo-Json -Depth 6 -Compress))
+}
+__BODY__
+'@
+            return $template.Replace('__WINDOWS_ROOT__', $rootLiteral).Replace('__BODY__', $Body)
+        }
+
+        function Invoke-GraceContractChild {
+            param([string]$Body)
+            $tempScript = Join-Path $TestDrive ('grace-contract-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            try {
+                [System.IO.File]::WriteAllText($tempScript, (New-GraceContractChildScript -Body $Body), [System.Text.UTF8Encoding]::new($false))
+                $rawOutput = @(& $script:PowerShellPath -NoProfile -NonInteractive -File $tempScript 2>&1)
+                $exitCode = $LASTEXITCODE
+                $lines = @($rawOutput | ForEach-Object { [string]$_ })
+                $marker = @($lines | Where-Object { $_.StartsWith('OPENPATH_GRACE_RESULT:') })
+                if ($marker.Count -eq 0) {
+                    throw "Child process produced no result (exit=$exitCode): $($lines -join ' | ')"
+                }
+                $result = $marker[-1].Substring('OPENPATH_GRACE_RESULT:'.Length) | ConvertFrom-Json
+                return [pscustomobject]@{ ExitCode = $exitCode; Result = $result; Lines = $lines }
+            }
+            finally {
+                if (Test-Path -LiteralPath $tempScript) {
+                    Remove-Item -LiteralPath $tempScript -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    It "loads the modules and files in the order taken from Invoke-OpenPathAppGrace.ps1 without running the task" {
+        $run = Invoke-GraceContractChild -Body @'
+$result = [pscustomobject]@{
+    LoadStatements = @($loadStatements)
+    AppControlModule = [bool](Get-Module -Name AppControl)
+    TransactionModule = [bool](Get-Module -Name AppControl.Transaction)
+    GraceTaskLoaded = [bool](Get-Command -Name Invoke-OpenPathAppGraceTask -CommandType Function -ErrorAction SilentlyContinue)
+}
+Write-GraceResult $result
+'@
+
+        $run.ExitCode | Should -Be 0
+        @($run.Result.LoadStatements).Count | Should -BeGreaterThan 5
+        $run.Result.AppControlModule | Should -BeTrue
+        $run.Result.TransactionModule | Should -BeTrue
+        $run.Result.GraceTaskLoaded | Should -BeTrue
+    }
+
+    It "decides executables with the real task load and the exported MDM helper" {
+        $run = Invoke-GraceContractChild -Body @'
+$active = Test-OpenPathAppGracePolicyDecidesExecutables -PolicyXml '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Path="*\*" /></RuleCollection></AppLockerPolicy>'
+$empty = Test-OpenPathAppGracePolicyDecidesExecutables -PolicyXml '<AppLockerPolicy Version="1" />'
+$notConfigured = Test-OpenPathAppGracePolicyDecidesExecutables -PolicyXml '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="NotConfigured"><FilePathRule Path="*\*" /></RuleCollection></AppLockerPolicy>'
+$result = [pscustomobject]@{
+    HelperAvailable = [bool](Get-Command -Name Test-OpenPathMdmRuleCollectionActive -CommandType Function -ErrorAction SilentlyContinue)
+    Active = [bool]$active
+    Empty = [bool]$empty
+    NotConfigured = [bool]$notConfigured
+}
+Write-GraceResult $result
+'@
+
+        $run.ExitCode | Should -Be 0
+        $run.Result.HelperAvailable | Should -BeTrue
+        $run.Result.Active | Should -BeTrue
+        $run.Result.Empty | Should -BeFalse
+        $run.Result.NotConfigured | Should -BeFalse
+    }
+
+    It "has every *-OpenPath* function used by AppControl.Grace.ps1 after the real task load" {
+        $run = Invoke-GraceContractChild -Body @'
+$gracePath = Join-Path $WindowsRoot 'lib\internal\AppControl.Grace.ps1'
+$graceTokens = $null
+$graceErrors = $null
+$graceAst = [System.Management.Automation.Language.Parser]::ParseFile($gracePath, [ref]$graceTokens, [ref]$graceErrors)
+if (@($graceErrors).Count -gt 0) { throw ('parse: ' + ($graceErrors -join '; ')) }
+$names = @($graceAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
+    ForEach-Object { $_.GetCommandName() } |
+    Where-Object { $_ -and $_ -like '*-OpenPath*' } |
+    Sort-Object -Unique)
+$exceptions = @(
+    # Invoke-OpenPathAppGraceTask defaults to the OpenPath-AppGrace task name when this optional catalog helper is not loaded.
+    'Get-OpenPathScheduledTaskSpec'
+)
+$missing = @($names | Where-Object {
+        $_ -notin $exceptions -and -not (Get-Command -Name $_ -CommandType Function -ErrorAction SilentlyContinue)
+    })
+$result = [pscustomobject]@{
+    Used = @($names)
+    Missing = @($missing)
+}
+Write-GraceResult $result
+'@
+
+        $run.ExitCode | Should -Be 0
+        @($run.Result.Used).Count | Should -BeGreaterThan 20
+        @($run.Result.Missing) | Should -BeNullOrEmpty
     }
 }

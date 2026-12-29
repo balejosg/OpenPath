@@ -3,6 +3,7 @@ import { after, before, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';
 
 import { startHttpTestHarness, type HttpTestHarness } from './http-test-harness.js';
+import { config, setConfigForTests } from '../src/config.js';
 import { db, classroomAppRequests, classroomApprovedApps } from '../src/db/index.js';
 import { createFixtureClassroom } from './fixtures.js';
 import * as classroomStorage from '../src/lib/classroom-storage.js';
@@ -274,6 +275,20 @@ void describe('machine app requests routes', () => {
     const response = await apiRequest('/api/machines/client-config', { token });
     assert.equal(response.status, 200);
     assert.deepEqual(response.body?.appControl, { approvedApplications: [] });
+    assert.deepEqual(response.body.branding, { name: null });
+  });
+
+  void test('client-config returns the configured brand name', async () => {
+    const { token } = await createClassroomWithMachine('app-brand-config');
+    const originalConfig = config;
+    try {
+      setConfigForTests({ ...originalConfig, brandName: 'Example School' });
+      const response = await apiRequest('/api/machines/client-config', { token });
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body?.branding, { name: 'Example School' });
+    } finally {
+      setConfigForTests(originalConfig);
+    }
   });
 
   void test('client-config includes approved apps with exact Unicode and no private data', async () => {
@@ -301,7 +316,14 @@ void describe('machine app requests routes', () => {
     assert.equal(response.status, 200);
     assert.deepEqual(
       Object.keys(response.body ?? {}).sort(),
-      ['appControl', 'captivePortalDomains', 'requestToken', 'success', 'vmInternet'].sort()
+      [
+        'appControl',
+        'branding',
+        'captivePortalDomains',
+        'requestToken',
+        'success',
+        'vmInternet',
+      ].sort()
     );
     assert.deepEqual(Object.keys(response.body?.vmInternet as object).sort(), [
       'allowedUntil',

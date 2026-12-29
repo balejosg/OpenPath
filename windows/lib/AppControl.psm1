@@ -5341,6 +5341,7 @@ Export-ModuleMember -Function @(
     'Test-OpenPathMdmAppLockerClassesAvailable',
     'Set-OpenPathMdmAppLockerPolicy',
     'Get-OpenPathMdmAppLockerPolicyXml',
+    'Test-OpenPathMdmRuleCollectionActive',
     'Remove-OpenPathMdmAppLockerPolicy',
     'Invoke-OpenPathAppControlAsSystem',
     'Get-OpenPathMdmAppControlLastError',

@@ -7,6 +7,9 @@ $script:OpenPathUpdateRuntimeRoot = ''
 . (Join-Path $PSScriptRoot 'internal\Common.MachineToken.ps1')
 . (Join-Path $PSScriptRoot 'internal\Decommission.ps1')
 . (Join-Path $PSScriptRoot 'internal\RuntimeDependency.Worker.ps1')
+if (-not (Get-Command -Name 'ConvertTo-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'internal\OpenPathConfig.Model.ps1')
+}
 
 function Import-OpenPathUpdateRuntimeHelper {
     <#
@@ -322,7 +325,9 @@ function Sync-OpenPathMachineClientConfig {
     or classroom appControl differs from the locally persisted value, the local config is updated on disk.
     classroomAppControl is filtered locally; a missing appControl removes the property. vmInternet is stored as
     { blocked, allowedUntil } (ISO UTC text); a successful response without it removes the property, and
-    an API error keeps the last one so an expiry still applies offline. requestToken is
+    an API error keeps the last one so an expiry still applies offline. branding.name is cleaned and stored
+    as brandName when a successful response carries it and removed when it is null, empty or non-textual;
+    a response without branding keeps the stored value. requestToken is
     opaque text that only a successful response changes: it is stored when new and removed when the
     response carries no usable one. Silently skips on
     network or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
@@ -346,6 +351,8 @@ function Sync-OpenPathMachineClientConfig {
     $decommissionCommandId = $null
     $currentRequestToken = if ($Config.PSObject.Properties['requestToken']) { [string]$Config.requestToken } else { '' }
     $incomingRequestToken = ''
+    $brandNameChanged = $false
+    $incomingBrandName = ''
 
     if (-not $apiUrl -or -not $machineToken) {
         return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $null }
@@ -457,10 +464,46 @@ function Sync-OpenPathMachineClientConfig {
             else {
                 $requestTokenChanged = $null -ne $Config.PSObject.Properties['requestToken']
             }
+
+            if ($response.PSObject.Properties['branding']) {
+                $brandingValue = $response.branding
+                $hasBrandingName = $false
+                $rawBrandName = $null
+                if ($null -ne $brandingValue) {
+                    if ($brandingValue -is [System.Collections.IDictionary]) {
+                        if ($brandingValue.Contains('name')) {
+                            $hasBrandingName = $true
+                            $rawBrandName = $brandingValue['name']
+                        }
+                    }
+                    elseif ($brandingValue -isnot [string] -and $brandingValue -isnot [System.ValueType] -and
+                        $brandingValue -isnot [System.Array]) {
+                        $nameProperty = $brandingValue.PSObject.Properties['name']
+                        if ($null -ne $nameProperty) {
+                            $hasBrandingName = $true
+                            $rawBrandName = $nameProperty.Value
+                        }
+                    }
+                }
+                if ($hasBrandingName) {
+                    $candidateBrandName = ConvertTo-OpenPathBrandName -Name $rawBrandName
+                    if ($candidateBrandName) {
+                        $currentBrandName = if ($Config.PSObject.Properties['brandName']) { [string]$Config.brandName } else { '' }
+                        if ($currentBrandName -cne $candidateBrandName) {
+                            $brandNameChanged = $true
+                            $incomingBrandName = $candidateBrandName
+                        }
+                    }
+                    elseif ($Config.PSObject.Properties['brandName']) {
+                        $brandNameChanged = $true
+                        $incomingBrandName = ''
+                    }
+                }
+            }
         }
 
         if (-not $domainsChanged -and -not $appControlChanged -and -not $vmInternetChanged -and
-            -not $requestTokenChanged) {
+            -not $requestTokenChanged -and -not $brandNameChanged) {
             return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
@@ -508,6 +551,18 @@ function Sync-OpenPathMachineClientConfig {
             }
         }
 
+        if ($brandNameChanged) {
+            if (-not $incomingBrandName) {
+                $Config.PSObject.Properties.Remove('brandName')
+            }
+            elseif ($Config.PSObject.Properties['brandName']) {
+                $Config.brandName = $incomingBrandName
+            }
+            else {
+                $Config | Add-Member -MemberType NoteProperty -Name 'brandName' -Value $incomingBrandName -Force
+            }
+        }
+
         Set-OpenPathConfig -Config $Config | Out-Null
         if ($vmInternetChanged) {
             $summary = if ($null -eq $incomingVmInternet) { 'removed' } else { "blocked=$($incomingVmInternet.blocked) allowedUntil=$($incomingVmInternet.allowedUntil)" }
@@ -516,6 +571,10 @@ function Sync-OpenPathMachineClientConfig {
         if ($requestTokenChanged) {
             $change = if ($incomingRequestToken) { 'updated' } else { 'removed' }
             Write-OpenPathLog "Machine client config synchronized: requestToken $change"
+        }
+        if ($brandNameChanged) {
+            $change = if ($incomingBrandName) { 'updated' } else { 'removed' }
+            Write-OpenPathLog "Machine client config synchronized: brandName $change"
         }
         if ($domainsChanged) {
             Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
@@ -1234,10 +1293,25 @@ function Invoke-OpenPathTrayPostCycleEnsure {
     $ensureCommand = Get-Command -Name 'Invoke-OpenPathTrayEnsure' -ErrorAction SilentlyContinue
     if (-not $ensureCommand -and -not $EnsureInvoker) { return $false }
 
+    $savedConfig = $null
+    try {
+        if (Get-Command -Name 'Get-OpenPathConfig' -ErrorAction SilentlyContinue) {
+            $savedConfig = Get-OpenPathConfig
+        }
+    }
+    catch {
+        $savedConfig = $null
+    }
+    if ($null -eq $savedConfig) {
+        Write-OpenPathLog "OpenPath tray ensure skipped: saved configuration could not be read" -Level WARN
+        return $false
+    }
+    $brandName = Get-OpenPathBrandName -Config $savedConfig
+
     $ensureStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        if ($EnsureInvoker) { & $EnsureInvoker | Out-Null }
-        else { Invoke-OpenPathTrayEnsure -OpenPathRoot (Resolve-OpenPathWindowsRoot) -CompilerPath '' | Out-Null }
+        if ($EnsureInvoker) { & $EnsureInvoker $brandName | Out-Null }
+        else { Invoke-OpenPathTrayEnsure -OpenPathRoot (Resolve-OpenPathWindowsRoot) -CompilerPath '' -BrandName $brandName | Out-Null }
     }
     catch {
         Write-OpenPathLog "OpenPath tray ensure after the update cycle failed: $_" -Level WARN

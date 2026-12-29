@@ -41,6 +41,97 @@ function Get-OpenPathConfigValue {
     return $Config.$Name
 }
 
+function ConvertTo-OpenPathBrandName {
+    <#
+    .SYNOPSIS
+    Cleans a server brand name into safe single-line text of at most 40 UTF-16 units.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Name = $null
+    )
+
+    if ($Name -isnot [string]) {
+        return ''
+    }
+    $text = [string]$Name
+    if ($text.Length -eq 0) {
+        return ''
+    }
+    $builder = [System.Text.StringBuilder]::new()
+    $index = 0
+    while ($index -lt $text.Length) {
+        $character = $text[$index]
+        if ([char]::IsHighSurrogate($character)) {
+            if ($index + 1 -lt $text.Length -and [char]::IsLowSurrogate($text[$index + 1])) {
+                [void]$builder.Append($character)
+                [void]$builder.Append($text[$index + 1])
+                $index += 2
+                continue
+            }
+            $index++
+            continue
+        }
+        if ([char]::IsLowSurrogate($character)) {
+            $index++
+            continue
+        }
+        $code = [int]$character
+        $isBreak = [char]::IsControl($character) -or $code -eq 0x2028 -or $code -eq 0x2029
+        $cleaned = if ($isBreak) { ' ' } else { $character }
+        if ($cleaned -eq ' ' -and $builder.Length -gt 0 -and $builder[$builder.Length - 1] -eq ' ') {
+            $index++
+            continue
+        }
+        [void]$builder.Append($cleaned)
+        $index++
+    }
+    $result = $builder.ToString().Trim()
+    if ($result.Length -gt 40) {
+        $length = 40
+        if ([char]::IsHighSurrogate($result[$length - 1]) -and [char]::IsLowSurrogate($result[$length])) {
+            $length--
+        }
+        $result = $result.Substring(0, $length).TrimEnd()
+    }
+    return $result
+}
+
+function Get-OpenPathBrandName {
+    <#
+    .SYNOPSIS
+    Returns the cleaned config brand name, or OpenPath when missing or empty. Never throws.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config = $null
+    )
+
+    try {
+        $value = $null
+        if ($null -ne $Config) {
+            if ($Config -is [System.Collections.IDictionary]) {
+                if ($Config.Contains('brandName')) {
+                    $value = $Config['brandName']
+                }
+            }
+            elseif ($Config.PSObject -and $Config.PSObject.Properties['brandName']) {
+                $value = $Config.brandName
+            }
+        }
+        $brandName = ConvertTo-OpenPathBrandName -Name $value
+        if ([string]::IsNullOrEmpty($brandName)) {
+            return 'OpenPath'
+        }
+        return $brandName
+    }
+    catch {
+        return 'OpenPath'
+    }
+}
+
 function ConvertTo-OpenPathNormalizedConfig {
     # converts a hashtable or pscustomobject config into a normalized pscustomobject with trimmed urls and validated numeric defaults
     param(

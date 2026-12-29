@@ -143,7 +143,7 @@ Describe "Virtual machine Internet: decision and reconciler" {
             Mock Get-OpenPathVmInternetClock { $script:pc.Clock } -ModuleName Network
             Mock Get-OpenPathConfig { if ($script:pc.StoredConfig) { $script:pc.StoredConfig } else { throw 'no config' } } -ModuleName Network
             Mock Send-OpenPathSessionMessage {
-                $script:pc.Notices.Add([pscustomobject]@{ SessionId = $SessionId; Message = $Message; TimeoutSeconds = $TimeoutSeconds })
+                $script:pc.Notices.Add([pscustomobject]@{ SessionId = $SessionId; Message = $Message; Title = [string]$Title; TimeoutSeconds = $TimeoutSeconds })
                 return (-not $script:pc.NoticeFails)
             } -ModuleName Network
             Mock Stop-OpenPathVmProcess {
@@ -969,6 +969,7 @@ Describe "Virtual machine Internet: decision and reconciler" {
             Sync-After 60 | Should -Be 'pending'
             $script:pc.Notices.Count | Should -Be 1
             $script:pc.Notices[0].SessionId | Should -Be 2
+            $script:pc.Notices[0].Title | Should -BeExactly 'OpenPath'
             # Still on the screen, it would hide the next one.
             $script:pc.Notices[0].TimeoutSeconds | Should -BeLessThan 50
             Test-FakeClosed | Should -BeFalse
@@ -977,8 +978,33 @@ Describe "Virtual machine Internet: decision and reconciler" {
             Test-FakeClosed | Should -BeTrue
             $script:pc.Notices.Count | Should -Be 2
             $script:pc.Notices[1].Message | Should -Not -Be $script:pc.Notices[0].Message
+            $script:pc.Notices[1].Title | Should -BeExactly 'OpenPath'
             Test-Path -LiteralPath $script:pc.UsbRefusal | Should -BeFalse
             @($script:pc.Logs | Where-Object { $_ -match '^Virtual machines closed' }).Count | Should -Be 1
+        }
+
+        It "uses the saved brand as the title and in the closed notice" {
+            $script:pc.StoredConfig = New-VmConfig
+            $script:pc.StoredConfig | Add-Member -MemberType NoteProperty -Name 'brandName' -Value 'Example School' -Force
+            Sync-After 0 | Should -Be 'pending'
+            Sync-After 60 | Should -Be 'pending'
+            $script:pc.Notices.Count | Should -Be 1
+            $script:pc.Notices[0].Title | Should -BeExactly 'Example School'
+
+            Sync-After 120 | Should -Be 'blocked'
+            $script:pc.Notices.Count | Should -Be 2
+            $script:pc.Notices[1].Title | Should -BeExactly 'Example School'
+            $script:pc.Notices[1].Message | Should -Match 'Example School'
+        }
+
+        It "uses OpenPath as the title when the saved config is unreadable" {
+            $script:pc.StoredConfig = $null
+            Sync-After 0 | Should -Be 'pending'
+            Sync-After 60 | Should -Be 'pending'
+
+            $script:pc.Notices.Count | Should -Be 1
+            $script:pc.Notices[0].Title | Should -BeExactly 'OpenPath'
+            $script:pc.Notices[0].Message | Should -Match ('m' + [char]0xE1 + 'quinas virtuales|virtual machines')
         }
 
         It "does not count runs that follow each other within seconds" {
@@ -1131,6 +1157,38 @@ Describe "Virtual machine Internet: decision and reconciler" {
                     Get-OpenPathVmClosingNotice -Kind $kind -Language 'en' | Should -Match 'virtual machines'
                     Get-OpenPathVmClosingNotice -Kind $kind -Language 'fr' | Should -Match 'virtual machines'
                 }
+            }
+        }
+
+        It "starts the closed notice with the brand name" {
+            InModuleScope Network {
+                $brand = 'Centro ' + [char]0x00F1 + 'and' + [char]0x00FA
+                $spanish = Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'es' -BrandName $brand
+                $spanish | Should -Match ('^' + [regex]::Escape($brand) + ' ha cerrado')
+                $english = Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'en' -BrandName $brand
+                $english | Should -Match ('^' + [regex]::Escape($brand) + ' closed')
+                $cleaned = Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'en' -BrandName '  Example   School  '
+                $cleaned | Should -Match '^Example School closed'
+                $literal = Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'en' -BrandName 'Tool\u0041'
+                $literal | Should -Match '^Tool\\u0041 closed'
+                $warning = Get-OpenPathVmClosingNotice -Kind 'Warning' -Language 'en' -BrandName $brand
+                $warning | Should -Not -Match ([regex]::Escape($brand))
+            }
+        }
+
+        It "falls back to OpenPath in the closed notice when the brand is empty" {
+            InModuleScope Network {
+                foreach ($case in @($null, '', '   ', [string][char]0 + [char]10)) {
+                    $notice = if ($null -eq $case) {
+                        Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'en'
+                    }
+                    else {
+                        Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'en' -BrandName ([string]$case)
+                    }
+                    $notice | Should -Match '^OpenPath closed'
+                }
+                $spanish = Get-OpenPathVmClosingNotice -Kind 'Closed' -Language 'es' -BrandName '   '
+                $spanish | Should -Match '^OpenPath ha cerrado'
             }
         }
     }

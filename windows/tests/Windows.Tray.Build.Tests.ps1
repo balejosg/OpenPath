@@ -351,6 +351,199 @@
         $tick.Value | Should -Match 'ExitThread\(\)'
     }
 
+    It "reads the saved brand after first-update and passes it to the tray ensure" {
+        $installSource = Get-Content -LiteralPath (Join-Path $script:WindowsRoot "Install-OpenPath.ps1") -Raw
+        $firstUpdateIndex = $installSource.IndexOf("Invoke-OpenPathInstallerFirstUpdate")
+        $trayIndex = $installSource.IndexOf("Invoke-OpenPathTrayEnsure")
+        ($firstUpdateIndex -ge 0) | Should -BeTrue
+        ($trayIndex -gt $firstUpdateIndex) | Should -BeTrue
+        $installSource | Should -Match "Get-OpenPathBrandName"
+        $installSource | Should -Match "Invoke-OpenPathTrayEnsure -OpenPathRoot \`$OpenPathRoot -BrandName"
+    }
+
+    It "uses the original source and hash when the brand is empty or OpenPath" {
+        $script:SeenSources = [System.Collections.Generic.List[string]]::new()
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            $script:SeenSources.Add([string]$SourcePath)
+            Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+            [pscustomobject]@{ ExitCode = 0; Output = "" }
+        }
+        $marker = "[assembly: AssemblyTitle(`"OpenPath`")]" + "`n"
+        [System.IO.File]::WriteAllText($script:Source, ("// fixture tray source`n" + $marker + "namespace X { }`n"), [System.Text.UTF8Encoding]::new($false))
+        $expectedHash = Get-OpenPathTrayFileSha256 -Path $script:Source
+
+        foreach ($brand in @("", "   ", "OpenPath", "  OpenPath  ")) {
+            $root = Join-Path $TestDrive ("tray-unbranded-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            $source = Join-Path $root "OpenPathTray.cs"
+            Copy-Item -LiteralPath $script:Source -Destination $source
+            $script:UnbrandedSeen = [System.Collections.Generic.List[string]]::new()
+            $localCompiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:UnbrandedSeen.Add([string]$SourcePath)
+                Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                [pscustomobject]@{ ExitCode = 0; Output = "" }
+            }
+            $result = Build-OpenPathTrayExecutable -OpenPathRoot $root -SourcePath $source -BrandName $brand -CompilerInvoker $localCompiler
+
+            $result.Success | Should -BeTrue -Because $result.Error
+            $result.SourceSha256 | Should -Be $expectedHash
+            @($script:UnbrandedSeen) | Should -Be @($source)
+            $sha8 = $expectedHash.Substring(0, 8)
+            (Split-Path -Leaf $result.ExecutablePath) | Should -Be "OpenPath-Tray-$sha8.exe"
+            @(Get-ChildItem -LiteralPath (Join-Path $root "tray") -Filter "*.cs" -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+        }
+    }
+
+    It "compiles a branded temporary source and hashes its UTF-8 bytes without a BOM" {
+        $brand = "Centro " + [char]0x00F1 + "and" + [char]0x00FA
+        $marker = '[assembly: AssemblyTitle("OpenPath")]'
+        $sourceText = "// OpenPath tray`r`nusing System;`r`n" + $marker + "`r`n// " + $brand + " is kept`r`nnamespace OpenPathTray { }`r`n"
+        [System.IO.File]::WriteAllText($script:Source, $sourceText, [System.Text.UTF8Encoding]::new($false))
+        $originalHash = Get-OpenPathTrayFileSha256 -Path $script:Source
+        $literal = ConvertTo-OpenPathTrayBrandLiteral -BrandName $brand
+        $expectedText = $sourceText.Replace($marker, '[assembly: AssemblyTitle("' + $literal + '")]')
+        $expectedHash = ([System.BitConverter]::ToString(
+                [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.UTF8Encoding]::new($false).GetBytes($expectedText))
+            )).Replace('-', '').ToLowerInvariant()
+
+        $script:CompileCount = 0
+        $script:TempSourcePath = ""
+        $script:TempSourceText = ""
+        $script:TempSourceBytes = $null
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            $script:CompileCount++
+            $script:TempSourcePath = [string]$SourcePath
+            $script:TempSourceBytes = [System.IO.File]::ReadAllBytes($SourcePath)
+            $script:TempSourceText = [System.IO.File]::ReadAllText($SourcePath, [System.Text.UTF8Encoding]::new($false))
+            Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+            [pscustomobject]@{ ExitCode = 0; Output = "" }
+        }
+
+        $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName $brand -CompilerInvoker $compiler
+
+        $result.Success | Should -BeTrue -Because $result.Error
+        $result.SourceSha256 | Should -Be $expectedHash
+        $result.SourceSha256 | Should -Not -Be $originalHash
+        $sha8 = $expectedHash.Substring(0, 8)
+        (Split-Path -Leaf $result.ExecutablePath) | Should -Be "OpenPath-Tray-$sha8.exe"
+        $trayRoot = Join-Path $script:Root "tray"
+        (Split-Path -Parent $script:TempSourcePath) | Should -Be $trayRoot
+        (Split-Path -Leaf $script:TempSourcePath) | Should -Not -Be "OpenPathTray.cs"
+        $script:TempSourceText | Should -Be $expectedText
+        $script:TempSourceText | Should -Match ([regex]::Escape($brand))
+        if ($script:TempSourceBytes.Length -ge 3) {
+            (($script:TempSourceBytes[0] -eq 0xEF) -and ($script:TempSourceBytes[1] -eq 0xBB) -and ($script:TempSourceBytes[2] -eq 0xBF)) | Should -BeFalse
+        }
+        $current = Get-Content -LiteralPath (Join-Path $trayRoot "current.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        $current.exe | Should -Be "OpenPath-Tray-$sha8.exe"
+        $current.sourceSha256 | Should -Be $expectedHash
+        @(Get-ChildItem -LiteralPath $trayRoot -Filter "*.cs" -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+
+        $second = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName $brand -CompilerInvoker $compiler
+        $second.Skipped | Should -BeTrue
+        $script:CompileCount | Should -Be 1
+        @(Get-ChildItem -LiteralPath $trayRoot -Filter "*.cs" -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It "removes the temporary source when a branded compilation fails" {
+        $marker = '[assembly: AssemblyTitle("OpenPath")]'
+        [System.IO.File]::WriteAllText($script:Source, ("// fixture`n" + $marker + "`n"), [System.Text.UTF8Encoding]::new($false))
+        $script:SawTemp = $false
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            $script:SawTemp = (Test-Path -LiteralPath $SourcePath -PathType Leaf) -and ($SourcePath -like "*.cs")
+            [pscustomobject]@{ ExitCode = 1; Output = "compile error" }
+        }
+
+        $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName "Example School" -CompilerInvoker $compiler
+
+        $result.Success | Should -BeFalse
+        $script:SawTemp | Should -BeTrue
+        $trayRoot = Join-Path $script:Root "tray"
+        @(Get-ChildItem -LiteralPath $trayRoot -Filter "*.cs" -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It "escapes every UTF-16 unit of a hostile brand and keeps accented source text intact" {
+        $hostile = "A`"B\C`nD]E" + [char]0x00F1
+        $literal = ConvertTo-OpenPathTrayBrandLiteral -BrandName $hostile
+        $literal | Should -Match '^(\\u[0-9A-F]{4})+$'
+        $decoded = [regex]::Replace($literal, '\\u([0-9A-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })
+        $decoded | Should -BeExactly $hostile
+
+        $marker = '[assembly: AssemblyTitle("OpenPath")]'
+        $accentLine = "// " + "Centro " + [char]0x00F1 + "and" + [char]0x00FA + " intact"
+        $sourceText = "using System;`n" + $marker + "`n" + $accentLine + "`nnamespace X { }`n"
+        [System.IO.File]::WriteAllText($script:Source, $sourceText, [System.Text.UTF8Encoding]::new($false))
+        $script:LineText = ""
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            $text = [System.IO.File]::ReadAllText($SourcePath, [System.Text.UTF8Encoding]::new($false))
+            $line = @($text -split "`n" | Where-Object { $_ -like '*AssemblyTitle*' })[0]
+            $script:LineText = [string]$line
+            $script:SourceText = $text
+            Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+            [pscustomobject]@{ ExitCode = 0; Output = "" }
+        }
+
+        $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName $hostile -CompilerInvoker $compiler
+
+        $result.Success | Should -BeTrue -Because $result.Error
+        $expectedLiteral = ConvertTo-OpenPathTrayBrandLiteral -BrandName (ConvertTo-OpenPathBrandName -Name $hostile)
+        $script:LineText | Should -BeExactly ('[assembly: AssemblyTitle("' + $expectedLiteral + '")]')
+        $script:LineText | Should -Match '^\[assembly: AssemblyTitle\("(?:\\u[0-9A-F]{4})+"\)\]$'
+        $script:SourceText | Should -Match ([regex]::Escape($accentLine))
+    }
+
+    It "falls back to the original source and hash with a warning when the title line is <Case>" -ForEach @(
+        @{ Case = 'missing'; Text = "// no title line`nnamespace X { }`n" }
+        @{ Case = 'repeated'; Text = "[assembly: AssemblyTitle(`"OpenPath`")]`n[assembly: AssemblyTitle(`"OpenPath`")]`nnamespace X { }`n" }
+    ) {
+        $script:SeenSource = ""
+        $compiler = {
+            param($SourcePath, $OutputPath, $Target, $References)
+            $script:SeenSource = [string]$SourcePath
+            Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+            [pscustomobject]@{ ExitCode = 0; Output = "" }
+        }
+        [System.IO.File]::WriteAllText($script:Source, $Text, [System.Text.UTF8Encoding]::new($false))
+        $expectedHash = Get-OpenPathTrayFileSha256 -Path $script:Source
+        $script:TrayLogs = [System.Collections.Generic.List[object]]::new()
+        function Write-OpenPathLog {
+            param([string]$Message, [string]$Level = 'INFO')
+            $script:TrayLogs.Add([pscustomobject]@{ Message = [string]$Message; Level = [string]$Level })
+        }
+
+        $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName "Centro " -CompilerInvoker $compiler
+
+        $result.Success | Should -BeTrue -Because $result.Error
+        $result.SourceSha256 | Should -Be $expectedHash
+        $script:SeenSource | Should -Be $script:Source
+        @($script:TrayLogs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -BeGreaterThan 0
+        @(Get-ChildItem -LiteralPath (Join-Path $script:Root "tray") -Filter "*.cs" -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It "promotes the tray build helpers through Import-OpenPathUpdateRuntimeHelper" {
+        $runtimePath = Join-Path (Join-Path $script:WindowsRoot "lib") "Update.Runtime.psm1"
+        $trayPath = Join-Path $script:InternalPath "Tray.Build.ps1"
+        $pwshPath = (Get-Process -Id $PID).Path
+        $scriptText = @"
+Import-Module '$($runtimePath -replace "'", "''")' -Force
+& (Get-Module Update.Runtime) {
+    Import-OpenPathUpdateRuntimeHelper -Path '$($trayPath -replace "'", "''")' -FunctionNames @('Invoke-OpenPathTrayEnsure')
+    foreach (`$name in @('Build-OpenPathTrayExecutable', 'Invoke-OpenPathTrayEnsure', 'ConvertTo-OpenPathTrayBrandLiteral', 'ConvertTo-OpenPathTrayBrandSource', 'ConvertTo-OpenPathBrandName', 'Get-OpenPathBrandName')) {
+        if (-not (Get-Command -Name `$name -CommandType Function -ErrorAction SilentlyContinue)) { throw "missing `$name" }
+    }
+    'ok'
+}
+"@
+        $output = & $pwshPath -NoProfile -NonInteractive -Command $scriptText 2>&1
+
+        @($output)[-1] | Should -Be 'ok'
+    }
+
     It "runs the tray self-test fixture on Windows" -Skip:(-not $IsWindows) {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''
@@ -363,6 +556,25 @@
         $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $fixture.normalizationVectors = @($contract.normalizationVectors)
         $runtimeFixture = Join-Path $TestDrive ("tray-self-test-runtime-" + [guid]::NewGuid().ToString("N") + ".json")
+        [System.IO.File]::WriteAllText($runtimeFixture, ($fixture | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $runtimeFixture) -Wait -PassThru -NoNewWindow
+        $process.ExitCode | Should -Be 0
+    }
+
+    It "compiles the branded tray on Windows with the right FileDescription and passes its self-test" -Skip:(-not $IsWindows) {
+        $compiler = Get-OpenPathNativeHostCompilerPath
+        $compiler | Should -Not -Be ''
+        $brand = "Centro " + [char]0x00F1 + "and" + [char]0x00FA
+        $root = Join-Path $TestDrive ("tray-branded-" + [guid]::NewGuid().ToString("N"))
+        $build = Build-OpenPathTrayExecutable -OpenPathRoot $root -SourcePath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -CompilerPath $compiler -BrandName $brand
+        $build.Success | Should -BeTrue -Because $build.Error
+        [System.Diagnostics.FileVersionInfo]::GetVersionInfo($build.ExecutablePath).FileDescription | Should -BeExactly $brand
+        $contractPath = Join-Path (Join-Path (Join-Path $script:RepoRoot "shared") "contracts") "app-control-catalog.contract.json"
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture.normalizationVectors = @($contract.normalizationVectors)
+        $runtimeFixture = Join-Path $TestDrive ("tray-branded-self-test-" + [guid]::NewGuid().ToString("N") + ".json")
         [System.IO.File]::WriteAllText($runtimeFixture, ($fixture | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $runtimeFixture) -Wait -PassThru -NoNewWindow
         $process.ExitCode | Should -Be 0

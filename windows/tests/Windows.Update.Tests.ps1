@@ -1797,8 +1797,8 @@
             # process can restart Acrylic between the worker's reload and its
             # stamp.
             $fastApplyStart = $runtimeContent.IndexOf('function Invoke-OpenPathRuntimeDependencyFastApply')
-            $updateCycleStart = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateCycle')
-            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $updateCycleStart - $fastApplyStart)
+            $fastApplyEnd = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateWritersLockScope')
+            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $fastApplyEnd - $fastApplyStart)
             $scopeIndex = $fastApplyBody.IndexOf('$reloadScope = Invoke-OpenPathAcrylicRestartLockScope')
             $flushIndex = $fastApplyBody.IndexOf('Clear-OpenPathDnsClientCache')
             $stampIndex = $fastApplyBody.IndexOf('Set-OpenPathRuntimeDependencyOverlayApplied | Out-Null')
@@ -1830,8 +1830,8 @@
             $runtimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "Update.Runtime.psm1"
             $runtimeContent = Get-Content $runtimePath -Raw
             $fastApplyStart = $runtimeContent.IndexOf('function Invoke-OpenPathRuntimeDependencyFastApply')
-            $updateCycleStart = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateCycle')
-            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $updateCycleStart - $fastApplyStart)
+            $fastApplyEnd = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateWritersLockScope')
+            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $fastApplyEnd - $fastApplyStart)
 
             # Reload branch (after the DNS flush) and the unchanged branch: the
             # entries of each iteration must become ready without waiting for a
@@ -2950,8 +2950,8 @@ try { `$s.SetLength(0); `$s.Flush() } catch { }
             )
 
             $fastApplyStart = $runtimeContent.IndexOf('function Invoke-OpenPathRuntimeDependencyFastApply')
-            $updateCycleStart = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateCycle')
-            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $updateCycleStart - $fastApplyStart)
+            $fastApplyEnd = $runtimeContent.IndexOf('function Invoke-OpenPathUpdateWritersLockScope')
+            $fastApplyBody = $runtimeContent.Substring($fastApplyStart, $fastApplyEnd - $fastApplyStart)
             $fastApplyBody | Should -Match "WriteMutexName = 'Global\\OpenPathAcrylicWriteLock'"
             ([regex]::Matches($fastApplyBody, 'Mutex\]::new\(\$false, \$WriteMutexName\)')).Count | Should -Be 1
         }
@@ -7889,6 +7889,231 @@ Describe "Machine client config requestToken" {
     }
 }
 
+
+Describe "Machine client config branding" {
+    BeforeAll {
+        $script:RuntimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1'
+        Import-Module $script:RuntimePath -Force
+    }
+
+    BeforeEach {
+        InModuleScope Update.Runtime {
+            $script:brandWrites = 0
+            $script:brandSaved = @()
+            $script:brandLogs = @()
+            $script:brandReply = $null
+            $script:brandFailure = $null
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:brandLogs += [string]$Message }
+            function script:Set-OpenPathConfig {
+                param([PSCustomObject]$Config)
+                $script:brandWrites++
+                $script:brandSaved += ($Config | ConvertTo-Json -Depth 10)
+            }
+            Mock Invoke-RestMethod {
+                if ($script:brandFailure) { throw $script:brandFailure }
+                return $script:brandReply
+            }
+            function script:New-BrandTestConfig {
+                param([hashtable]$Extra = @{})
+                $config = [pscustomobject]@{
+                    apiUrl = 'https://api.example.test'
+                    whitelistUrl = 'https://api.example.test/w/machine-token/whitelist.txt'
+                    captivePortalDomains = @()
+                }
+                foreach ($name in $Extra.Keys) {
+                    $config | Add-Member -NotePropertyName $name -NotePropertyValue $Extra[$name]
+                }
+                return $config
+            }
+        }
+    }
+
+    It "stores, updates with a case-sensitive comparison and does not rewrite unchanged branding" {
+        InModuleScope Update.Runtime {
+            $script:brandReply = [pscustomobject]@{
+                success = $true
+                captivePortalDomains = @()
+                branding = [pscustomobject]@{ name = 'Example School' }
+            }
+
+            $first = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig)
+            $first.Config.brandName | Should -BeExactly 'Example School'
+            $script:brandWrites | Should -Be 1
+            ($script:brandSaved[-1] | ConvertFrom-Json).brandName | Should -BeExactly 'Example School'
+            ($script:brandLogs -join "`n") | Should -Match 'Machine client config synchronized: brandName updated'
+
+            $second = Sync-OpenPathMachineClientConfig -Config $first.Config
+            $script:brandWrites | Should -Be 1
+
+            $script:brandReply.branding.name = 'example school'
+            $third = Sync-OpenPathMachineClientConfig -Config $second.Config
+            $third.Config.brandName | Should -BeExactly 'example school'
+            $script:brandWrites | Should -Be 2
+
+            $fourth = Sync-OpenPathMachineClientConfig -Config $third.Config
+            $script:brandWrites | Should -Be 2
+            $fourth.Config.brandName | Should -BeExactly 'example school'
+        }
+    }
+
+    It "stores an accented brand name as cleaned text" {
+        InModuleScope Update.Runtime {
+            $accented = 'Centro ' + [char]0x00F1 + 'and' + [char]0x00FA
+            $script:brandReply = [pscustomobject]@{
+                success = $true
+                captivePortalDomains = @()
+                branding = [pscustomobject]@{ name = ('  ' + $accented + '  ') }
+            }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig)
+
+            $result.Config.brandName | Should -BeExactly $accented
+            ($script:brandSaved[-1] | ConvertFrom-Json).brandName | Should -BeExactly $accented
+        }
+    }
+
+    It "removes branding when a successful response carries a null, empty or non-textual name" {
+        InModuleScope Update.Runtime {
+            $replies = @(
+                '{"success":true,"captivePortalDomains":[],"branding":{"name":null}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"name":""}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"name":"   "}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"name":12345}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"name":["Example School"]}}'
+            )
+            foreach ($reply in $replies) {
+                $script:brandWrites = 0
+                $script:brandSaved = @()
+                $script:brandLogs = @()
+                $script:brandReply = $reply | ConvertFrom-Json
+
+                $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig -Extra @{ brandName = 'Example School' })
+
+                $result.Config.PSObject.Properties['brandName'] | Should -BeNullOrEmpty
+                $script:brandWrites | Should -Be 1
+                ($script:brandSaved[-1] | ConvertFrom-Json).PSObject.Properties['brandName'] | Should -BeNullOrEmpty
+                ($script:brandLogs -join "`n") | Should -Match 'Machine client config synchronized: brandName removed'
+            }
+        }
+    }
+
+    It "keeps the stored brand on <Case>" -ForEach @(
+        @{ Case = 'missing branding'; Reply = '{"success":true,"captivePortalDomains":[]}' }
+        @{ Case = 'a null branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":null}' }
+        @{ Case = 'a textual branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":"Example School"}' }
+        @{ Case = 'a numeric branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":42}' }
+        @{ Case = 'an array branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":[{"name":"Other"}]}' }
+        @{ Case = 'an object without name'; Reply = '{"success":true,"captivePortalDomains":[],"branding":{"title":"Other"}}' }
+        @{ Case = 'success false'; Reply = '{"success":false,"captivePortalDomains":[],"branding":{"name":"Other"}}' }
+        @{ Case = 'success as text'; Reply = '{"success":"true","captivePortalDomains":[],"branding":{"name":"Other"}}' }
+        @{ Case = 'success missing'; Reply = '{"captivePortalDomains":[],"branding":{"name":"Other"}}' }
+        @{ Case = 'a portal page'; Reply = '<html><body>Sign in</body></html>' }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Reply = $Reply } {
+            param($Reply)
+            if ($Reply -like '<*') { $script:brandReply = $Reply }
+            else { $script:brandReply = $Reply | ConvertFrom-Json }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig -Extra @{ brandName = 'Example School' })
+
+            $result.Config.brandName | Should -BeExactly 'Example School'
+            $script:brandWrites | Should -Be 0
+        }
+    }
+
+    It "keeps the stored brand when the request fails" {
+        InModuleScope Update.Runtime {
+            $script:brandFailure = 'The operation has timed out.'
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig -Extra @{ brandName = 'Example School' })
+
+            $result.Config.brandName | Should -BeExactly 'Example School'
+            $script:brandWrites | Should -Be 0
+        }
+    }
+}
+
+Describe "Post-cycle tray ensure" {
+    BeforeAll {
+        $script:RuntimePath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'Update.Runtime.psm1'
+        Import-Module $script:RuntimePath -Force
+    }
+
+    It "passes the saved brand to the ensure seam instead of the cycle Config" {
+        InModuleScope Update.Runtime {
+            $script:trayCalls = 0
+            $script:trayReceivedBrand = $null
+            $script:trayLogs = @()
+            $script:trayLogLevels = @()
+            $script:trayConfigThrows = $false
+            $script:trayConfigValue = [pscustomobject]@{ brandName = 'Example School' }
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:trayLogs += [string]$Message; $script:trayLogLevels += [string]$Level }
+            function script:Get-OpenPathConfig {
+                if ($script:trayConfigThrows) { throw 'unreadable config' }
+                return $script:trayConfigValue
+            }
+            $cycleConfig = [pscustomobject]@{ brandName = 'Stale Brand' }
+            $ensureInvoker = {
+                param($BrandName)
+                $script:trayCalls++
+                $script:trayReceivedBrand = [string]$BrandName
+            }
+
+            $ran = Invoke-OpenPathTrayPostCycleEnsure -TriggerSource 'Update' -Config $cycleConfig -EnsureInvoker $ensureInvoker
+
+            $ran | Should -BeTrue
+            $script:trayCalls | Should -Be 1
+            $script:trayReceivedBrand | Should -BeExactly 'Example School'
+        }
+    }
+
+    It "passes OpenPath when the saved configuration has no usable brand" {
+        InModuleScope Update.Runtime {
+            $script:trayCalls = 0
+            $script:trayReceivedBrand = $null
+            $script:trayConfigThrows = $false
+            $script:trayConfigValue = [pscustomobject]@{ classroomId = 'room-1' }
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            function script:Get-OpenPathConfig { return $script:trayConfigValue }
+            $ensureInvoker = {
+                param($BrandName)
+                $script:trayCalls++
+                $script:trayReceivedBrand = [string]$BrandName
+            }
+
+            Invoke-OpenPathTrayPostCycleEnsure -TriggerSource 'Update' -Config $null -EnsureInvoker $ensureInvoker | Out-Null
+
+            $script:trayCalls | Should -Be 1
+            $script:trayReceivedBrand | Should -BeExactly 'OpenPath'
+        }
+    }
+
+    It "skips the tray with a warning when the saved configuration <Case>" -ForEach @(
+        @{ Case = 'cannot be read'; Throws = $true; Value = $null }
+        @{ Case = 'is null'; Throws = $false; Value = $null }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Throws = $Throws; Value = $Value } {
+            param($Throws, $Value)
+            $script:trayCalls = 0
+            $script:trayLogs = @()
+            $script:trayLogLevels = @()
+            $script:trayConfigThrows = [bool]$Throws
+            $script:trayConfigValue = $Value
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:trayLogs += [string]$Message; $script:trayLogLevels += [string]$Level }
+            function script:Get-OpenPathConfig {
+                if ($script:trayConfigThrows) { throw 'unreadable config' }
+                return $script:trayConfigValue
+            }
+
+            $ran = Invoke-OpenPathTrayPostCycleEnsure -TriggerSource 'Update' -Config $null -EnsureInvoker { $script:trayCalls++ }
+
+            $ran | Should -BeFalse
+            $script:trayCalls | Should -Be 0
+            @($script:trayLogLevels) | Should -Contain 'WARN'
+            ($script:trayLogs -join "`n") | Should -Match 'tray'
+        }
+    }
+}
 
 Describe "Classroom app grace trigger" {
     BeforeAll {

@@ -35,6 +35,9 @@ if (-not (Get-Command -Name 'Get-OpenPathLocalGroupMemberSids' -ErrorAction Sile
 if (-not (Get-Command -Name 'Send-OpenPathSessionMessage' -ErrorAction SilentlyContinue)) {
     . (Join-Path $graceLeafRoot 'SessionProcess.ps1')
 }
+if (-not (Get-Command -Name 'Get-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $graceLeafRoot 'OpenPathConfig.Model.ps1')
+}
 
 function ConvertTo-OpenPathAppGraceUtc {
     [CmdletBinding()]
@@ -626,7 +629,8 @@ function Set-OpenPathAppGraceTrigger {
     [CmdletBinding()]
     param(
         [AllowNull()][object]$NextDeadlineUtc = $null,
-        [switch]$Disable
+        [switch]$Disable,
+        [AllowNull()][object]$NowUtc = $null
     )
 
     $taskName = 'OpenPath-AppGrace'
@@ -639,9 +643,17 @@ function Set-OpenPathAppGraceTrigger {
         }
         catch { }
     }
-    $at = [DateTime]::UtcNow.AddYears(10)
+    $now = if ($null -eq $NowUtc) { [DateTimeOffset]::UtcNow } else { ConvertTo-OpenPathAppGraceUtc -Value $NowUtc }
+    $at = $now.UtcDateTime.AddYears(10)
     if (-not $Disable -and $null -ne $NextDeadlineUtc) {
-        $at = (ConvertTo-OpenPathAppGraceUtc -Value $NextDeadlineUtc).UtcDateTime
+        $requestedAt = (ConvertTo-OpenPathAppGraceUtc -Value $NextDeadlineUtc).UtcDateTime
+        $earliestAt = $now.UtcDateTime.AddSeconds(10)
+        if ($requestedAt -lt $earliestAt) {
+            $at = $earliestAt
+        }
+        else {
+            $at = $requestedAt
+        }
     }
     $trigger = New-ScheduledTaskTrigger -Once -At $at
     if ($Disable) {
@@ -763,6 +775,38 @@ function Get-OpenPathAppGraceProcessOwnerSid {
     return [string]$ownerSid
 }
 
+function ConvertTo-OpenPathAppGraceProcessRecord {
+    [CmdletBinding()]
+    param([AllowNull()][object]$Process = $null)
+
+    if ($null -eq $Process) { return $null }
+    $processId = if ($Process.PSObject.Properties['ProcessId']) { [int]$Process.ProcessId } else { 0 }
+    if ($processId -le 0) { return $null }
+    $ownerSid = Get-OpenPathAppGraceProcessOwnerSid -Process $Process
+    $creationValue = $null
+    if ($Process.PSObject.Properties['CreationDateUtcTicks']) {
+        $creationValue = $Process.CreationDateUtcTicks
+    }
+    elseif ($Process.PSObject.Properties['CreationDate']) {
+        $creationValue = $Process.CreationDate
+    }
+    $executablePath = ''
+    if ($Process.PSObject.Properties['ExecutablePath'] -and [string]$Process.ExecutablePath) {
+        $executablePath = [string]$Process.ExecutablePath
+    }
+    elseif ($Process.PSObject.Properties['Path'] -and [string]$Process.Path) {
+        $executablePath = [string]$Process.Path
+    }
+    $sessionId = if ($Process.PSObject.Properties['SessionId']) { [int]$Process.SessionId } else { 0 }
+    return [pscustomobject][ordered]@{
+        ProcessId            = $processId
+        CreationDateUtcTicks = [long](ConvertTo-OpenPathAppGraceCreationTicks -Value $creationValue)
+        UserSid              = [string]$ownerSid
+        ExecutablePath       = $executablePath
+        SessionId            = $sessionId
+    }
+}
+
 function Get-OpenPathProcessOwnershipSnapshot {
     [CmdletBinding()]
     param()
@@ -773,35 +817,46 @@ function Get-OpenPathProcessOwnershipSnapshot {
     }
     $snapshot = [System.Collections.Generic.List[object]]::new()
     foreach ($process in $processes) {
-        if ($null -eq $process) { continue }
-        $processId = if ($process.PSObject.Properties['ProcessId']) { [int]$process.ProcessId } else { 0 }
-        if ($processId -le 0) { continue }
-        $ownerSid = Get-OpenPathAppGraceProcessOwnerSid -Process $process
-        if ([string]::IsNullOrWhiteSpace($ownerSid)) { continue }
-        $creationValue = $null
-        if ($process.PSObject.Properties['CreationDateUtcTicks']) {
-            $creationValue = $process.CreationDateUtcTicks
-        }
-        elseif ($process.PSObject.Properties['CreationDate']) {
-            $creationValue = $process.CreationDate
-        }
-        $executablePath = ''
-        if ($process.PSObject.Properties['ExecutablePath'] -and [string]$process.ExecutablePath) {
-            $executablePath = [string]$process.ExecutablePath
-        }
-        elseif ($process.PSObject.Properties['Path'] -and [string]$process.Path) {
-            $executablePath = [string]$process.Path
-        }
-        $sessionId = if ($process.PSObject.Properties['SessionId']) { [int]$process.SessionId } else { 0 }
-        $snapshot.Add([pscustomobject][ordered]@{
-                ProcessId            = $processId
-                CreationDateUtcTicks = [long](ConvertTo-OpenPathAppGraceCreationTicks -Value $creationValue)
-                UserSid              = $ownerSid
-                ExecutablePath       = $executablePath
-                SessionId            = $sessionId
-            })
+        $record = ConvertTo-OpenPathAppGraceProcessRecord -Process $process
+        if ($null -eq $record -or [string]::IsNullOrWhiteSpace([string]$record.UserSid)) { continue }
+        $snapshot.Add($record)
     }
     return @($snapshot.ToArray() | Sort-Object ProcessId)
+}
+
+function Get-OpenPathAppGraceProcessById {
+    <#
+    .SYNOPSIS
+    Reads one process from CIM and reports found, missing or a read error.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][int]$ProcessId)
+
+    $result = [pscustomobject][ordered]@{
+        Outcome = 'error'
+        Process = $null
+    }
+    if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
+        return $result
+    }
+    try {
+        $cimProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+    }
+    catch {
+        return $result
+    }
+    $items = @($cimProcess | Where-Object { $null -ne $_ })
+    if ($items.Count -eq 0) {
+        $result.Outcome = 'missing'
+        return $result
+    }
+    $record = ConvertTo-OpenPathAppGraceProcessRecord -Process $items[0]
+    if ($null -eq $record) {
+        return $result
+    }
+    $result.Outcome = 'found'
+    $result.Process = $record
+    return $result
 }
 
 function Get-OpenPathRestrictedProcessSnapshot {
@@ -1263,6 +1318,22 @@ function Send-OpenPathAppGraceClosingNotices {
     )
 
     if (@($NewEntries).Count -eq 0) { return }
+    $brandName = 'OpenPath'
+    $configPath = Join-Path (Join-Path $OpenPathRoot 'data') 'config.json'
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            $rawConfig = [System.IO.File]::ReadAllText($configPath, [System.Text.UTF8Encoding]::new($false))
+            if (-not [string]::IsNullOrWhiteSpace($rawConfig)) {
+                $graceConfig = $rawConfig | ConvertFrom-Json -ErrorAction Stop
+                if (Get-Command -Name 'Get-OpenPathBrandName' -ErrorAction SilentlyContinue) {
+                    $brandName = Get-OpenPathBrandName -Config $graceConfig
+                }
+            }
+        }
+        catch {
+            $brandName = 'OpenPath'
+        }
+    }
     $timeoutSeconds = [int][Math]::Max(1, $GraceSeconds - 10)
     $sessions = [System.Collections.Generic.List[int]]::new()
     $entriesBySession = @{}
@@ -1314,7 +1385,7 @@ function Send-OpenPathAppGraceClosingNotices {
             if ($names.Count -eq 0) { continue }
 
             $message = Get-OpenPathAppGraceClosingNotice -Names @($names.ToArray())
-            $sent = Send-OpenPathSessionMessage -SessionId $sessionId -Message $message -TimeoutSeconds $timeoutSeconds
+            $sent = Send-OpenPathSessionMessage -SessionId $sessionId -Message $message -Title $brandName -TimeoutSeconds $timeoutSeconds
             if (-not $sent) {
                 Write-OpenPathLog "Could not show the AppControl grace notice in session ${sessionId}" -Level WARN
             }
@@ -1454,6 +1525,10 @@ function Stop-OpenPathRestrictedProcessTree {
     <#
     .SYNOPSIS
     Closes one previously-graced process tree by PID after verifying creation time and SID.
+    .DESCRIPTION
+    The initial full listing in Invoke-OpenPathAppGraceEnforcement already proved
+    that the process belongs to a restricted non-administrator student. This
+    function reads only this PID instead of listing every process again.
     #>
     [CmdletBinding()]
     param(
@@ -1462,25 +1537,26 @@ function Stop-OpenPathRestrictedProcessTree {
         [Parameter(Mandatory = $true)][string]$ExpectedUserSid
     )
 
-    $snapshot = @(Get-OpenPathRestrictedProcessSnapshot)
-    $current = @($snapshot | Where-Object { [int]$_.ProcessId -eq $ProcessId } | Select-Object -First 1)
-    if ($current.Count -eq 0) {
-        $allProcesses = @(Get-OpenPathProcessOwnershipSnapshot)
-        $samePid = @($allProcesses | Where-Object { [int]$_.ProcessId -eq $ProcessId } | Select-Object -First 1)
-        if ($samePid.Count -eq 0) {
-            return 'gone'
-        }
-        # The PID exists but is no longer a non-administrator student process
-        # (for example it was reused by an administrator or another SID).
-        return 'mismatch'
+    $read = Get-OpenPathAppGraceProcessById -ProcessId $ProcessId
+    if ($read.Outcome -eq 'missing') {
+        return 'gone'
     }
-    $process = $current[0]
+    if ($read.Outcome -ne 'found' -or $null -eq $read.Process) {
+        return 'failed'
+    }
+    $process = $read.Process
+    if ([string]::IsNullOrWhiteSpace([string]$process.UserSid)) {
+        return 'failed'
+    }
     if ([long]$process.CreationDateUtcTicks -ne [long]$ExpectedCreationTicks) {
         return 'mismatch'
     }
     if (-not ([string]$process.UserSid).Equals([string]$ExpectedUserSid, [System.StringComparison]::OrdinalIgnoreCase)) {
         return 'mismatch'
     }
+    # taskkill stderr must not become a terminating error under a caller Stop preference.
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
         $null = & taskkill.exe /PID $ProcessId /T /F 2>&1
         $exitCode = $LASTEXITCODE
@@ -1488,8 +1564,26 @@ function Stop-OpenPathRestrictedProcessTree {
     catch {
         return 'failed'
     }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     if ($exitCode -eq 0) { return 'stopped' }
     if ($exitCode -eq 128) { return 'gone' }
+    $again = Get-OpenPathAppGraceProcessById -ProcessId $ProcessId
+    if ($again.Outcome -eq 'missing') {
+        return 'gone'
+    }
+    if ($again.Outcome -ne 'found' -or $null -eq $again.Process) {
+        return 'failed'
+    }
+    $remaining = $again.Process
+    if ([string]::IsNullOrWhiteSpace([string]$remaining.UserSid)) {
+        return 'failed'
+    }
+    if ([long]$remaining.CreationDateUtcTicks -ne [long]$ExpectedCreationTicks -or
+        -not ([string]$remaining.UserSid).Equals([string]$ExpectedUserSid, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return 'gone'
+    }
     return 'failed'
 }
 
@@ -1650,7 +1744,8 @@ function Invoke-OpenPathAppGraceCycle {
         if ($needsUpdate) {
             $null = Update-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot -NowUtc $now -GraceSeconds 120
         }
-        $null = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $OpenPathRoot -NowUtc $now)
+        $enforcementNow = if ($null -eq $NowUtc) { [DateTimeOffset]::UtcNow } else { $now }
+        $null = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $OpenPathRoot -NowUtc $enforcementNow)
         Update-OpenPathAppGraceTriggerFromLedger -OpenPathRoot $OpenPathRoot | Out-Null
         $afterContext = Get-OpenPathAppGraceContext -OpenPathRoot $OpenPathRoot
         if ($afterContext.Fingerprint -eq $fingerprintBefore -or $attempt -ge 1) {

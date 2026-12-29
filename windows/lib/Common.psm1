@@ -47,6 +47,8 @@ Export-ModuleMember -Function @(
     'Write-OpenPathAtomicTextFile',
     'Set-OpenPathConfigValue',
     'Get-OpenPathConfigValue',
+    'ConvertTo-OpenPathBrandName',
+    'Get-OpenPathBrandName',
     'ConvertTo-OpenPathNormalizedConfig',
     'Test-OpenPathConfig',
     'ConvertTo-OpenPathRedactedValue',

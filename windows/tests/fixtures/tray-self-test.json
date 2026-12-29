@@ -117,6 +117,44 @@
       "expected": "C:\\Users\\Alumno\\Downloads\\Code.exe"
     }
   ],
+  "brand": [
+    {
+      "name": "brand Centro Nandu es",
+      "brandName": "Centro Ñandú",
+      "kind": "blocked-requestable",
+      "appName": "Visual Studio Code",
+      "spanish": true,
+      "expectedTitle": "Aplicación bloqueada",
+      "expectedText": "Visual Studio Code. Pulsa este aviso para solicitar el desbloqueo, o hazlo desde el icono de Centro Ñandú, junto al reloj."
+    },
+    {
+      "name": "brand Centro Nandu en",
+      "brandName": "Centro Ñandú",
+      "kind": "blocked-requestable",
+      "appName": "Visual Studio Code",
+      "spanish": false,
+      "expectedTitle": "App blocked",
+      "expectedText": "Visual Studio Code. Click this notice to request to unblock it, or use the Centro Ñandú icon next to the clock."
+    },
+    {
+      "name": "brand of 40 with app of 60",
+      "brandName": "Example School Brand Name For Classrooms",
+      "kind": "blocked-requestable",
+      "appName": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "spanish": true,
+      "expectedTitle": "Aplicación bloqueada",
+      "expectedMaxTextLength": 255
+    },
+    {
+      "name": "app named like the brand marker",
+      "brandName": "Centro Ñandú",
+      "kind": "blocked-requestable",
+      "appName": "{brand}",
+      "spanish": true,
+      "expectedTitle": "Aplicación bloqueada",
+      "expectedText": "{brand}. Pulsa este aviso para solicitar el desbloqueo, o hazlo desde el icono de Centro Ñandú, junto al reloj."
+    }
+  ],
   "requestBody": {
     "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
     "productName": "VISUAL STUDIO CODE",
@@ -3445,6 +3483,107 @@
       "binaryName": "Code.exe",
       "expected": "unanswered",
       "requestStatus": "unanswered"
+    },
+    {
+      "name": "stale grace written before approval is approved",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "Code.exe",
+      "expected": "approved",
+      "localApproved": true,
+      "inGrace": true,
+      "lastBlockClassification": "requestable",
+      "approvedAtUtc": "2026-01-01T12:00:05Z",
+      "graceWrittenAtUtc": "2026-01-01T12:00:00Z"
+    },
+    {
+      "name": "grace written after approval is already allowed",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "Code.exe",
+      "expected": "already-allowed",
+      "localApproved": true,
+      "inGrace": true,
+      "lastBlockClassification": "requestable",
+      "approvedAtUtc": "2026-01-01T12:00:00Z",
+      "graceWrittenAtUtc": "2026-01-01T12:00:05Z"
+    },
+    {
+      "name": "grace written at approval time is already allowed",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "Code.exe",
+      "expected": "already-allowed",
+      "localApproved": true,
+      "inGrace": true,
+      "lastBlockClassification": "requestable",
+      "approvedAtUtc": "2026-01-01T12:00:00Z",
+      "graceWrittenAtUtc": "2026-01-01T12:00:00Z"
+    },
+    {
+      "name": "path denied wins over stale grace",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "Code.exe",
+      "expected": "already-allowed",
+      "localApproved": true,
+      "inGrace": true,
+      "lastBlockClassification": "approved-but-path-denied",
+      "approvedAtUtc": "2026-01-01T12:00:05Z",
+      "graceWrittenAtUtc": "2026-01-01T12:00:00Z"
+    },
+    {
+      "name": "grace without saved approval time is already allowed",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "binaryName": "Code.exe",
+      "expected": "already-allowed",
+      "localApproved": true,
+      "inGrace": true,
+      "lastBlockClassification": "requestable",
+      "graceWrittenAtUtc": "2026-01-01T12:00:00Z"
+    }
+  ],
+  "approvalMemory": [
+    {
+      "name": "new approval records the app-control write time",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "previousApproved": false,
+      "approved": true,
+      "writtenAtUtc": "2026-01-01T12:00:05Z",
+      "expectedPresent": true,
+      "expectedAtUtc": "2026-01-01T12:00:05Z"
+    },
+    {
+      "name": "repeated approval keeps the first saved time",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "previousApproved": true,
+      "approved": true,
+      "memoryAtUtc": "2026-01-01T12:00:00Z",
+      "writtenAtUtc": "2026-01-01T12:01:00Z",
+      "expectedPresent": true,
+      "expectedAtUtc": "2026-01-01T12:00:00Z"
+    },
+    {
+      "name": "removed approval is forgotten",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "previousApproved": true,
+      "approved": false,
+      "memoryAtUtc": "2026-01-01T12:00:00Z",
+      "writtenAtUtc": "2026-01-01T12:01:00Z",
+      "expectedPresent": false
+    },
+    {
+      "name": "approval present at startup is not recorded",
+      "publisherName": "O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US",
+      "productName": "VISUAL STUDIO CODE",
+      "previousApproved": true,
+      "approved": true,
+      "writtenAtUtc": "2026-01-01T12:01:00Z",
+      "expectedPresent": false
     }
   ],
   "openDecisions": [
@@ -4722,6 +4861,22 @@
       "expectedKind": "see-why",
       "expectedTextEs": "Ver motivo",
       "expectedTextEn": "See why"
+    },
+    {
+      "name": "approved shows approved label without button",
+      "state": "approved",
+      "requestable": true,
+      "expectedKind": "none",
+      "expectedTextEs": "Aplicación aprobada",
+      "expectedTextEn": "App approved"
+    },
+    {
+      "name": "approved wins over not requestable",
+      "state": "approved",
+      "requestable": false,
+      "expectedKind": "none",
+      "expectedTextEs": "Aplicación aprobada",
+      "expectedTextEn": "App approved"
     },
     {
       "name": "unsigned cannot be requested",

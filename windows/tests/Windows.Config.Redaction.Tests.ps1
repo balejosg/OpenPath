@@ -274,4 +274,46 @@ Describe "OpenPath Config Model" {
         $config.apiUrl | Should -Be "https://new.example"
         $config.classroomId | Should -Be "classroom-123"
     }
+
+    It "Cleans control characters, NULs and line breaks in brand names" {
+        ConvertTo-OpenPathBrandName -Name ("Example" + [char]0 + "School") | Should -Be "Example School"
+        ConvertTo-OpenPathBrandName -Name ("A" + [char]1 + [char]31 + [char]127 + "B") | Should -Be "A B"
+        $breaks = "Line" + [char]13 + [char]10 + "Two" + [char]0x0085 + "Three" + [char]0x2028 + "Four" + [char]0x2029 + "Five"
+        ConvertTo-OpenPathBrandName -Name $breaks | Should -Be "Line Two Three Four Five"
+        ConvertTo-OpenPathBrandName -Name "  A   B  " | Should -Be "A B"
+    }
+
+    It "Returns an empty brand name for non-textual input" {
+        ConvertTo-OpenPathBrandName -Name $null | Should -Be ""
+        ConvertTo-OpenPathBrandName -Name 42 | Should -Be ""
+        ConvertTo-OpenPathBrandName -Name @("a") | Should -Be ""
+        ConvertTo-OpenPathBrandName -Name ([PSCustomObject]@{ brandName = "Example School" }) | Should -Be ""
+        ConvertTo-OpenPathBrandName -Name ([System.Text.StringBuilder]::new("Example")) | Should -Be ""
+    }
+
+    It "Limits the brand name to 40 UTF-16 units without splitting a surrogate pair" {
+        ConvertTo-OpenPathBrandName -Name ("a" * 41) | Should -Be ("a" * 40)
+
+        $pair = [char]::ConvertFromUtf32(0x1F600)
+        ConvertTo-OpenPathBrandName -Name ("a" * 38 + $pair) | Should -Be ("a" * 38 + $pair)
+        ConvertTo-OpenPathBrandName -Name ("a" * 39 + $pair) | Should -Be ("a" * 39)
+        ConvertTo-OpenPathBrandName -Name ("a" * 39 + $pair + "b") | Should -Be ("a" * 39)
+    }
+
+    It "Discards orphan surrogate code units from brand names" {
+        $orphan = "A" + [char]0xD800 + "B" + [char]0xDC00 + "C"
+        ConvertTo-OpenPathBrandName -Name $orphan | Should -Be "ABC"
+        ConvertTo-OpenPathBrandName -Name ([char]0xD800) | Should -Be ""
+    }
+
+    It "Uses the cleaned config brand name or falls back to OpenPath without throwing" {
+        $brand = "Centro " + [char]0x00F1 + "and" + [char]0x00FA
+        (Get-OpenPathBrandName -Config ([PSCustomObject]@{ brandName = ("  Centro   " + [char]0x00F1 + "and" + [char]0x00FA + "  ") })) | Should -Be $brand
+        (Get-OpenPathBrandName -Config ([PSCustomObject]@{ brandName = 42 })) | Should -Be "OpenPath"
+        (Get-OpenPathBrandName -Config ([PSCustomObject]@{ brandName = (" " + [char]0 + " ") })) | Should -Be "OpenPath"
+        (Get-OpenPathBrandName -Config ([PSCustomObject]@{})) | Should -Be "OpenPath"
+        (Get-OpenPathBrandName -Config $null) | Should -Be "OpenPath"
+        (Get-OpenPathBrandName -Config "not a config object") | Should -Be "OpenPath"
+        (Get-OpenPathBrandName -Config @{ brandName = "Example School" }) | Should -Be "Example School"
+    }
 }

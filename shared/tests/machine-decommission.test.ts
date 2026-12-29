@@ -157,4 +157,33 @@ describe('MachineClientConfigResponseSchema', () => {
       }).success
     );
   });
+
+  it('accepts optional branding with a name or null', () => {
+    assert.deepEqual(
+      MachineClientConfigResponseSchema.parse({
+        success: true,
+        captivePortalDomains: [],
+        branding: { name: 'Example School' },
+      }).branding,
+      { name: 'Example School' }
+    );
+    assert.deepEqual(
+      MachineClientConfigResponseSchema.parse({
+        success: true,
+        captivePortalDomains: [],
+        branding: { name: null },
+      }).branding,
+      { name: null }
+    );
+  });
+
+  it('accepts a response without branding', () => {
+    assert.equal(
+      MachineClientConfigResponseSchema.parse({
+        success: true,
+        captivePortalDomains: [],
+      }).branding,
+      undefined
+    );
+  });
 });

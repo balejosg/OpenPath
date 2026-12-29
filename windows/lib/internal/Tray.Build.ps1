@@ -9,6 +9,70 @@ if (-not (Get-Command -Name 'Invoke-OpenPathNativeHostCompilation' -ErrorAction 
         . $nativeHostBuildPath
     }
 }
+if (-not (Get-Command -Name 'ConvertTo-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+    $configModelPath = Join-Path $PSScriptRoot 'OpenPathConfig.Model.ps1'
+    if (Test-Path -LiteralPath $configModelPath -PathType Leaf) {
+        . $configModelPath
+    }
+}
+
+function Get-OpenPathTrayTextSha256 {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
+
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Text)
+        $digest = $algorithm.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($digest).Replace('-', '')).ToLowerInvariant()
+    }
+    finally {
+        $algorithm.Dispose()
+    }
+}
+
+function ConvertTo-OpenPathTrayBrandLiteral {
+    <#
+    .SYNOPSIS
+    Escapes every UTF-16 code unit of the brand as a C# \uXXXX sequence.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$BrandName)
+
+    $builder = [System.Text.StringBuilder]::new()
+    for ($index = 0; $index -lt $BrandName.Length; $index++) {
+        $code = [int][char]$BrandName[$index]
+        [void]$builder.Append('\u')
+        [void]$builder.Append($code.ToString('X4', [System.Globalization.CultureInfo]::InvariantCulture))
+    }
+    return $builder.ToString()
+}
+
+function ConvertTo-OpenPathTrayBrandSource {
+    <#
+    .SYNOPSIS
+    Replaces the single AssemblyTitle("OpenPath") line with an escaped branded title.
+    .OUTPUTS
+    The branded source text, or $null when the title line is missing or repeated.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Source,
+        [AllowNull()][object]$BrandName = ''
+    )
+
+    $literal = ConvertTo-OpenPathTrayBrandLiteral -BrandName ([string]$BrandName)
+    $pattern = '(?m)^\[assembly: AssemblyTitle\("OpenPath"\)\]\r?$'
+    $lineMatches = [regex]::Matches($Source, $pattern)
+    if ($lineMatches.Count -ne 1) {
+        return $null
+    }
+    $replacement = '[assembly: AssemblyTitle("' + $literal + '")]'
+    if ($lineMatches[0].Value.EndsWith("`r")) {
+        $replacement += "`r"
+    }
+    return $Source.Substring(0, $lineMatches[0].Index) + $replacement + $Source.Substring($lineMatches[0].Index + $lineMatches[0].Length)
+}
 
 function Get-OpenPathTraySourcePath {
     [CmdletBinding()]
@@ -81,6 +145,7 @@ function Build-OpenPathTrayExecutable {
         [Parameter(Mandatory = $true)][string]$OpenPathRoot,
         [string]$SourcePath = '',
         [string]$CompilerPath = '',
+        [string]$BrandName = 'OpenPath',
         [scriptblock]$CompilerInvoker = $null
     )
 
@@ -92,6 +157,7 @@ function Build-OpenPathTrayExecutable {
         BuiltNow       = $false
         Skipped        = $false
     }
+    $temporarySourcePath = ''
     try {
         if ([string]::IsNullOrWhiteSpace($SourcePath)) {
             $SourcePath = Get-OpenPathTraySourcePath -OpenPathRoot $OpenPathRoot
@@ -100,7 +166,26 @@ function Build-OpenPathTrayExecutable {
             $result.Error = 'tray-source-missing'
             return [pscustomobject]$result
         }
-        $sourceHash = [string](Get-OpenPathTrayFileSha256 -Path $SourcePath)
+        $normalizedBrandName = ConvertTo-OpenPathBrandName -Name $BrandName
+        $brandedSource = $null
+        if (-not [string]::IsNullOrEmpty($normalizedBrandName) -and $normalizedBrandName -cne 'OpenPath') {
+            try {
+                $sourceText = [System.IO.File]::ReadAllText($SourcePath, [System.Text.UTF8Encoding]::new($false))
+                $brandedSource = ConvertTo-OpenPathTrayBrandSource -Source $sourceText -BrandName $normalizedBrandName
+            }
+            catch {
+                $brandedSource = $null
+            }
+            if ($null -eq $brandedSource -and (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue)) {
+                Write-OpenPathLog "OpenPath tray source does not contain exactly one AssemblyTitle line; compiling the original source" -Level WARN
+            }
+        }
+        if ($null -ne $brandedSource) {
+            $sourceHash = Get-OpenPathTrayTextSha256 -Text $brandedSource
+        }
+        else {
+            $sourceHash = [string](Get-OpenPathTrayFileSha256 -Path $SourcePath)
+        }
         $result.SourceSha256 = $sourceHash
         $sha8 = if ($sourceHash.Length -ge 8) { $sourceHash.Substring(0, 8) } else { $sourceHash.PadRight(8, '0') }
         $trayRoot = Join-Path $OpenPathRoot 'tray'
@@ -134,6 +219,12 @@ function Build-OpenPathTrayExecutable {
             $CompilerPath = Get-OpenPathNativeHostCompilerPath
         }
         $temporaryPath = $executablePath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        $compileSourcePath = $SourcePath
+        if ($null -ne $brandedSource) {
+            $temporarySourcePath = Join-Path $trayRoot ('OpenPathTray.' + [guid]::NewGuid().ToString('N') + '.cs')
+            [System.IO.File]::WriteAllText($temporarySourcePath, $brandedSource, [System.Text.UTF8Encoding]::new($false))
+            $compileSourcePath = $temporarySourcePath
+        }
         $references = @(
             '/codepage:65001',
             'System.dll',
@@ -143,7 +234,7 @@ function Build-OpenPathTrayExecutable {
             'System.Runtime.Serialization.dll'
         )
         $compilation = Invoke-OpenPathNativeHostCompilation `
-            -SourcePath $SourcePath `
+            -SourcePath $compileSourcePath `
             -OutputPath $temporaryPath `
             -CompilerPath $CompilerPath `
             -CompilerInvoker $CompilerInvoker `
@@ -193,6 +284,11 @@ function Build-OpenPathTrayExecutable {
     catch {
         $result.Error = [string]$_
         return [pscustomobject]$result
+    }
+    finally {
+        if ($temporarySourcePath -and [System.IO.File]::Exists($temporarySourcePath)) {
+            try { [System.IO.File]::Delete($temporarySourcePath) } catch { }
+        }
     }
 }
 
@@ -252,11 +348,12 @@ function Invoke-OpenPathTrayEnsure {
         [Parameter(Mandatory = $true)][string]$OpenPathRoot,
         [string]$SourcePath = '',
         [string]$CompilerPath = '',
+        [string]$BrandName = 'OpenPath',
         [scriptblock]$CompilerInvoker = $null
     )
 
     try {
-        $build = Build-OpenPathTrayExecutable -OpenPathRoot $OpenPathRoot -SourcePath $SourcePath -CompilerPath $CompilerPath -CompilerInvoker $CompilerInvoker
+        $build = Build-OpenPathTrayExecutable -OpenPathRoot $OpenPathRoot -SourcePath $SourcePath -CompilerPath $CompilerPath -BrandName $BrandName -CompilerInvoker $CompilerInvoker
         if ($build.Success -and $build.ExecutablePath) {
             try { Register-OpenPathTrayAutostart -ExecutablePath ([string]$build.ExecutablePath) | Out-Null } catch {
                 if (Get-Command -Name 'Write-OpenPathLog' -ErrorAction SilentlyContinue) {

@@ -23,8 +23,79 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Drawing;
 
+[assembly: AssemblyTitle("OpenPath")]
+
 namespace OpenPathTray
 {
+    internal static class Brand
+    {
+        public const int MaxLength = 40;
+        public static string Name = ReadFromAssembly();
+
+        private static string ReadFromAssembly()
+        {
+            try
+            {
+                object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyTitleAttribute), false);
+                if (attributes != null && attributes.Length > 0)
+                {
+                    AssemblyTitleAttribute attribute = attributes[0] as AssemblyTitleAttribute;
+                    if (attribute != null) { return Normalize(attribute.Title); }
+                }
+            }
+            catch { }
+            return "OpenPath";
+        }
+
+        internal static string Normalize(string value)
+        {
+            if (value == null) { return "OpenPath"; }
+            StringBuilder builder = new StringBuilder(value.Length);
+            bool lastSpace = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                bool breakChar = char.IsControl(c) || c == '\u2028' || c == '\u2029';
+                char output = breakChar ? ' ' : c;
+                if (output == ' ')
+                {
+                    if (lastSpace) { continue; }
+                    lastSpace = true;
+                }
+                else
+                {
+                    lastSpace = false;
+                }
+                builder.Append(output);
+            }
+            string text = builder.ToString().Trim();
+            if (text.Length > MaxLength)
+            {
+                int length = MaxLength;
+                if (char.IsHighSurrogate(text[length - 1]) && char.IsLowSurrogate(text[length])) { length--; }
+                text = text.Substring(0, length).TrimEnd();
+            }
+            if (text.Length == 0) { return "OpenPath"; }
+            return text;
+        }
+
+        internal static bool MatchesAssemblyTitle()
+        {
+            string expected = "OpenPath";
+            try
+            {
+                object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyTitleAttribute), false);
+                if (attributes != null && attributes.Length > 0)
+                {
+                    AssemblyTitleAttribute attribute = attributes[0] as AssemblyTitleAttribute;
+                    if (attribute != null) { expected = Normalize(attribute.Title); }
+                }
+            }
+            catch { }
+            return string.Equals(Name ?? "", expected, StringComparison.Ordinal);
+        }
+    }
+
     internal sealed class JsonObject
     {
         private readonly List<string> _keys = new List<string>();
@@ -526,6 +597,8 @@ namespace OpenPathTray
         public List<GraceEntry> GraceEntries = new List<GraceEntry>();
         public List<string> SendingKeys = new List<string>();
         public List<string> ServerNeverApprovableKeys = new List<string>();
+        public Dictionary<string, DateTime> ApprovedAtUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        public DateTime? GraceWrittenAtUtc = null;
     }
 
     internal sealed class MenuLine
@@ -614,12 +687,14 @@ namespace OpenPathTray
     {
         public string Outcome = "unreadable";
         public StudentAppState State;
+        public DateTime WrittenAtUtc = DateTime.MinValue;
     }
 
     internal sealed class GraceFileReadResult
     {
         public string Outcome = "unreadable";
         public List<GraceEntry> Entries = new List<GraceEntry>();
+        public DateTime WrittenAtUtc = DateTime.MinValue;
     }
 
     internal static class TrayLogic
@@ -1006,6 +1081,13 @@ namespace OpenPathTray
 
         public static string Text(string key, bool spanish)
         {
+            string template = RawText(key, spanish);
+            string brandName = Brand.Name ?? "OpenPath";
+            return (template ?? "").Replace("{brand}", brandName);
+        }
+
+        private static string RawText(string key, bool spanish)
+        {
             switch (key ?? "")
             {
                 case "free": return spanish ? "Navegación libre: no hay apps bloqueadas" : "Free browsing: no apps are blocked";
@@ -1036,7 +1118,7 @@ namespace OpenPathTray
                 case "notice-title-unanswered": return spanish ? "Solicitud sin respuesta" : "Request not answered";
                 case "notice-title-sent": return spanish ? "Solicitud enviada" : "Request sent";
                 case "notice-title-failed": return spanish ? "No se pudo enviar" : "Could not send";
-                case "notice-blocked-requestable": return spanish ? "{app}. Pulsa este aviso para solicitar el desbloqueo, o hazlo desde el icono de OpenPath, junto al reloj." : "{app}. Click this notice to request to unblock it, or use the OpenPath icon next to the clock.";
+                case "notice-blocked-requestable": return spanish ? "{app}. Pulsa este aviso para solicitar el desbloqueo, o hazlo desde el icono de {brand}, junto al reloj." : "{app}. Click this notice to request to unblock it, or use the {brand} icon next to the clock.";
                 case "notice-blocked-not-requestable": return spanish ? "{app}. No se puede solicitar. Pulsa este aviso para saber por qué." : "{app}. It cannot be requested. Click this notice to see why.";
                 case "notice-already-allowed": return spanish ? "{app} ya tiene permiso, pero quizá no desde esta carpeta. Pulsa este aviso para saber más." : "{app} is already allowed, but maybe not from this folder. Click this notice to learn more.";
                 case "notice-approved-local": return spanish ? "Ya puedes usar {app} en este equipo." : "You can now use {app} on this computer.";
@@ -1197,6 +1279,53 @@ namespace OpenPathTray
             return GetAppIdentity(app.PublisherName, app.ProductName, app.BinaryName).Key;
         }
 
+        private static string GetApprovedAppKey(AppRef app)
+        {
+            if (app == null) { return ""; }
+            return GetAppIdentity(app.PublisherName, app.ProductName, "").Key;
+        }
+
+        public static Dictionary<string, DateTime> UpdateApprovalMemory(
+            Dictionary<string, DateTime> previousMemory,
+            StudentAppState previousState,
+            StudentAppState currentState,
+            DateTime appControlWrittenAtUtc)
+        {
+            Dictionary<string, DateTime> result = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            if (currentState == null || currentState.ApprovedApplications == null) { return result; }
+            List<string> currentKeys = new List<string>();
+            for (int i = 0; i < currentState.ApprovedApplications.Count; i++)
+            {
+                string key = GetApprovedAppKey(currentState.ApprovedApplications[i]);
+                if (!string.IsNullOrEmpty(key) && !currentKeys.Contains(key)) { currentKeys.Add(key); }
+            }
+            List<string> previousKeys = new List<string>();
+            if (previousState != null && previousState.ApprovedApplications != null)
+            {
+                for (int i = 0; i < previousState.ApprovedApplications.Count; i++)
+                {
+                    string key = GetApprovedAppKey(previousState.ApprovedApplications[i]);
+                    if (!string.IsNullOrEmpty(key) && !previousKeys.Contains(key)) { previousKeys.Add(key); }
+                }
+            }
+            for (int i = 0; i < currentKeys.Count; i++)
+            {
+                string key = currentKeys[i];
+                if (previousKeys.Contains(key))
+                {
+                    if (previousMemory != null && previousMemory.ContainsKey(key))
+                    {
+                        result[key] = previousMemory[key];
+                    }
+                }
+                else if (appControlWrittenAtUtc != DateTime.MinValue)
+                {
+                    result[key] = appControlWrittenAtUtc;
+                }
+            }
+            return result;
+        }
+
         private static bool IsKeyInList(List<string> keys, string key)
         {
             if (keys == null) { return false; }
@@ -1303,7 +1432,18 @@ namespace OpenPathTray
                 bool pathDenied = lastBlock != null &&
                     string.Equals(lastBlock.Classification, "approved-but-path-denied", StringComparison.OrdinalIgnoreCase);
                 bool inGrace = FindGrace(ctx.GraceEntries, key) != null;
-                if (pathDenied || inGrace) { return "already-allowed"; }
+                if (pathDenied) { return "already-allowed"; }
+                if (inGrace)
+                {
+                    if (ctx.ApprovedAtUtc != null && ctx.ApprovedAtUtc.ContainsKey(key) &&
+                        ctx.GraceWrittenAtUtc.HasValue &&
+                        ctx.GraceWrittenAtUtc.Value != DateTime.MinValue &&
+                        ctx.GraceWrittenAtUtc.Value < ctx.ApprovedAtUtc[key])
+                    {
+                        return "approved";
+                    }
+                    return "already-allowed";
+                }
                 return "approved";
             }
             PendingRequest request = FindRequest(ctx.Requests, key);
@@ -1434,7 +1574,7 @@ namespace OpenPathTray
             if (freeNavigation)
             {
                 NoticeText notice = new NoticeText();
-                notice.Title = "OpenPath";
+                notice.Title = Brand.Name;
                 notice.Text = Text("free", spanish);
                 action.Kind = "notice";
                 action.Notice = notice;
@@ -1468,7 +1608,7 @@ namespace OpenPathTray
                 }
             }
             NoticeText none = new NoticeText();
-            none.Title = "OpenPath";
+            none.Title = Brand.Name;
             none.Text = Text("menu-recent-empty", spanish);
             action.Kind = "notice";
             action.Notice = none;
@@ -1481,7 +1621,13 @@ namespace OpenPathTray
             string s = (state ?? "").Trim().ToLowerInvariant();
             CountdownButtonInfo info = new CountdownButtonInfo();
             string key;
-            if (s == "already-allowed")
+            if (s == "approved")
+            {
+                info.Kind = "none";
+                info.HasButton = false;
+                key = "notice-title-approved";
+            }
+            else if (s == "already-allowed")
             {
                 info.Kind = "see-why";
                 info.HasButton = true;
@@ -2308,43 +2454,57 @@ namespace OpenPathTray
     {
         public static bool Run(string fixturePath)
         {
-            if (!LogicSelfTest.Run(fixturePath)) { return false; }
-            JsonObject root;
+            string originalBrand = Brand.Name;
+            if (!Brand.MatchesAssemblyTitle())
+            {
+                Console.Error.WriteLine("brand self-test: Brand.Name does not match the assembly title");
+                return false;
+            }
+            Brand.Name = "OpenPath";
             try
             {
-                root = Json.Parse(Utf8Files.ReadAllText(fixturePath)) as JsonObject;
+                if (!LogicSelfTest.RunCore(fixturePath)) { return false; }
+                JsonObject root;
+                try
+                {
+                    root = Json.Parse(Utf8Files.ReadAllText(fixturePath)) as JsonObject;
+                }
+                catch
+                {
+                    Console.Error.WriteLine("tray self-test fixture could not be read again");
+                    return false;
+                }
+                JsonObject ui = root == null ? null : root.GetObject("uiSelfTest");
+                if (ui == null)
+                {
+                    Console.Error.WriteLine("missing fixture group: uiSelfTest");
+                    return false;
+                }
+                int usableHeight = 720;
+                object heightValue = ui.Get("workingAreaHeight");
+                if (heightValue != null)
+                {
+                    try { usableHeight = Convert.ToInt32(heightValue, CultureInfo.InvariantCulture); }
+                    catch { usableHeight = 720; }
+                }
+                List<object> languages = ui.GetArray("languages");
+                if (languages == null || languages.Count == 0)
+                {
+                    Console.Error.WriteLine("missing fixture group: uiSelfTest.languages");
+                    return false;
+                }
+                for (int i = 0; i < languages.Count; i++)
+                {
+                    string language = Convert.ToString(languages[i], CultureInfo.InvariantCulture) ?? "";
+                    bool spanish = language.StartsWith("es", StringComparison.OrdinalIgnoreCase);
+                    if (!UiSelfTest.Run(spanish, usableHeight, ui)) { return false; }
+                }
+                return true;
             }
-            catch
+            finally
             {
-                Console.Error.WriteLine("tray self-test fixture could not be read again");
-                return false;
+                Brand.Name = originalBrand;
             }
-            JsonObject ui = root == null ? null : root.GetObject("uiSelfTest");
-            if (ui == null)
-            {
-                Console.Error.WriteLine("missing fixture group: uiSelfTest");
-                return false;
-            }
-            int usableHeight = 720;
-            object heightValue = ui.Get("workingAreaHeight");
-            if (heightValue != null)
-            {
-                try { usableHeight = Convert.ToInt32(heightValue, CultureInfo.InvariantCulture); }
-                catch { usableHeight = 720; }
-            }
-            List<object> languages = ui.GetArray("languages");
-            if (languages == null || languages.Count == 0)
-            {
-                Console.Error.WriteLine("missing fixture group: uiSelfTest.languages");
-                return false;
-            }
-            for (int i = 0; i < languages.Count; i++)
-            {
-                string language = Convert.ToString(languages[i], CultureInfo.InvariantCulture) ?? "";
-                bool spanish = language.StartsWith("es", StringComparison.OrdinalIgnoreCase);
-                if (!UiSelfTest.Run(spanish, usableHeight, ui)) { return false; }
-            }
-            return true;
         }
     }
 
@@ -3370,6 +3530,89 @@ namespace OpenPathTray
             return true;
         }
 
+        private static bool TestBrands(JsonObject root)
+        {
+            List<object> items = RequireGroup(root, "brand");
+            if (items == null) { return false; }
+            string previousBrand = Brand.Name;
+            try
+            {
+                foreach (object item in items)
+                {
+                    JsonObject entry = item as JsonObject;
+                    if (entry == null) { return Fail("brand", "entry is not an object"); }
+                    string name = CaseName(entry, "brand");
+                    string brandName = entry.GetString("brandName", "");
+                    Brand.Name = brandName;
+                    string kind = entry.GetString("kind", "blocked-requestable");
+                    string appName = entry.GetString("appName", "");
+                    bool spanish = entry.GetBool("spanish", true);
+                    NoticeText notice = TrayLogic.ComposeNotice(kind, appName, "", spanish);
+                    string expectedTitle = entry.GetString("expectedTitle", "");
+                    if (!string.Equals(notice.Title, expectedTitle, StringComparison.Ordinal))
+                    {
+                        return Fail(name, "title expected '" + expectedTitle + "' got '" + notice.Title + "'");
+                    }
+                    if (entry.ContainsKey("expectedText"))
+                    {
+                        string expectedText = entry.GetString("expectedText", "");
+                        if (!string.Equals(notice.Text, expectedText, StringComparison.Ordinal))
+                        {
+                            return Fail(name, "text expected '" + expectedText + "' got '" + notice.Text + "'");
+                        }
+                    }
+                    if (entry.ContainsKey("expectedMaxTextLength"))
+                    {
+                        int maxLength = GetInt(entry, "expectedMaxTextLength", 255);
+                        if (notice.Text.Length > maxLength)
+                        {
+                            return Fail(name, "text length " + notice.Text.Length + " exceeds " + maxLength);
+                        }
+                        if (!notice.Text.StartsWith(appName, StringComparison.Ordinal) ||
+                            notice.Text.IndexOf(brandName, StringComparison.Ordinal) < 0)
+                        {
+                            return Fail(name, "text must contain the app and the brand");
+                        }
+                    }
+                    if (entry.ContainsKey("expectedTextKey"))
+                    {
+                        string key = entry.GetString("expectedTextKey", "");
+                        string resolved = TrayLogic.Text(key, spanish);
+                        if (resolved.IndexOf(brandName, StringComparison.Ordinal) < 0)
+                        {
+                            return Fail(name, "Text(" + key + ") does not contain the brand");
+                        }
+                        if (resolved.IndexOf("{brand}", StringComparison.Ordinal) >= 0)
+                        {
+                            return Fail(name, "Text(" + key + ") kept the brand marker");
+                        }
+                    }
+                    if (!string.Equals(appName, "{brand}", StringComparison.Ordinal) &&
+                        notice.Text.IndexOf("{brand}", StringComparison.Ordinal) >= 0)
+                    {
+                        return Fail(name, "notice kept the brand marker");
+                    }
+                    DoubleClickAction freeAction = TrayLogic.DecideDoubleClick(new AppStateContext(), true, spanish);
+                    if (freeAction.Notice == null ||
+                        !string.Equals(freeAction.Notice.Title, brandName, StringComparison.Ordinal))
+                    {
+                        return Fail(name, "free double-click notice title must be the brand");
+                    }
+                    DoubleClickAction emptyAction = TrayLogic.DecideDoubleClick(new AppStateContext(), false, spanish);
+                    if (emptyAction.Notice == null ||
+                        !string.Equals(emptyAction.Notice.Title, brandName, StringComparison.Ordinal))
+                    {
+                        return Fail(name, "empty double-click notice title must be the brand");
+                    }
+                }
+                return true;
+            }
+            finally
+            {
+                Brand.Name = previousBrand;
+            }
+        }
+
         private static AppTarget ReadTarget(JsonObject obj)
         {
             AppTarget target = new AppTarget();
@@ -3506,6 +3749,18 @@ namespace OpenPathTray
                     context.RecentBlocks = TrayLogic.AddRecentBlock(context.RecentBlocks, ReadBlock(obj));
                 }
             }
+            if (entry.ContainsKey("graceWrittenAtUtc") && entry.Get("graceWrittenAtUtc") != null)
+            {
+                context.GraceWrittenAtUtc = GetDate(entry, "graceWrittenAtUtc", DateTime.MinValue);
+            }
+            if (entry.ContainsKey("approvedAtUtc") && entry.Get("approvedAtUtc") != null)
+            {
+                AppTarget approvalTarget = new AppTarget();
+                approvalTarget.PublisherName = entry.GetString("publisherName", "");
+                approvalTarget.ProductName = entry.GetString("productName", "");
+                approvalTarget.BinaryName = entry.GetString("binaryName", "");
+                context.ApprovedAtUtc[TrayLogic.GetAppKey(approvalTarget)] = GetDate(entry, "approvedAtUtc", DateTime.MinValue);
+            }
             return context;
         }
 
@@ -3583,11 +3838,65 @@ namespace OpenPathTray
                     request.LastCheckedUtc = request.SubmittedAtUtc;
                     context.Requests.Add(request);
                 }
+                if (entry.ContainsKey("graceWrittenAtUtc") && entry.Get("graceWrittenAtUtc") != null)
+                {
+                    context.GraceWrittenAtUtc = GetDate(entry, "graceWrittenAtUtc", DateTime.MinValue);
+                }
+                if (entry.ContainsKey("approvedAtUtc") && entry.Get("approvedAtUtc") != null)
+                {
+                    context.ApprovedAtUtc[key] = GetDate(entry, "approvedAtUtc", DateTime.MinValue);
+                }
                 string expected = entry.GetString("expected", "");
                 string actual = TrayLogic.GetAppState(app, context);
                 if (!string.Equals(actual, expected, StringComparison.Ordinal))
                 {
                     return Fail(name, "state expected '" + expected + "' got '" + actual + "'");
+                }
+            }
+            return true;
+        }
+
+        private static bool TestApprovalMemory(JsonObject root)
+        {
+            List<object> items = RequireGroup(root, "approvalMemory");
+            if (items == null) { return false; }
+            foreach (object item in items)
+            {
+                JsonObject entry = item as JsonObject;
+                if (entry == null) { return Fail("approvalMemory", "entry is not an object"); }
+                string name = CaseName(entry, "approvalMemory");
+                string publisherName = entry.GetString("publisherName", "");
+                string productName = entry.GetString("productName", "");
+                StudentAppState previousState = new StudentAppState();
+                StudentAppState currentState = new StudentAppState();
+                AppRef reference = new AppRef();
+                reference.PublisherName = publisherName;
+                reference.ProductName = productName;
+                if (entry.GetBool("previousApproved", false)) { previousState.ApprovedApplications.Add(reference); }
+                if (entry.GetBool("approved", false)) { currentState.ApprovedApplications.Add(reference); }
+                string key = TrayLogic.GetAppIdentity(publisherName, productName, "").Key;
+                Dictionary<string, DateTime> memory = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+                if (entry.ContainsKey("memoryAtUtc") && entry.Get("memoryAtUtc") != null)
+                {
+                    memory[key] = GetDate(entry, "memoryAtUtc", DateTime.MinValue);
+                }
+                DateTime writtenAt = GetDate(entry, "writtenAtUtc", DateTime.MinValue);
+                Dictionary<string, DateTime> result = TrayLogic.UpdateApprovalMemory(
+                    memory, previousState, currentState, writtenAt);
+                bool expectedPresent = entry.GetBool("expectedPresent", false);
+                bool actualPresent = result.ContainsKey(key);
+                if (actualPresent != expectedPresent)
+                {
+                    return Fail(name, "present expected " + expectedPresent + " got " + actualPresent);
+                }
+                if (expectedPresent)
+                {
+                    DateTime expectedAt = GetDate(entry, "expectedAtUtc", DateTime.MinValue);
+                    if (result[key] != expectedAt)
+                    {
+                        return Fail(name, "time expected " + expectedAt.ToString("o", CultureInfo.InvariantCulture) +
+                            " got " + result[key].ToString("o", CultureInfo.InvariantCulture));
+                    }
                 }
             }
             return true;
@@ -4148,6 +4457,25 @@ namespace OpenPathTray
 
         public static bool Run(string fixturePath)
         {
+            string originalBrand = Brand.Name;
+            if (!Brand.MatchesAssemblyTitle())
+            {
+                Console.Error.WriteLine("brand self-test: Brand.Name does not match the assembly title");
+                return false;
+            }
+            Brand.Name = "OpenPath";
+            try
+            {
+                return RunCore(fixturePath);
+            }
+            finally
+            {
+                Brand.Name = originalBrand;
+            }
+        }
+
+        internal static bool RunCore(string fixturePath)
+        {
             try
             {
                 if (string.IsNullOrEmpty(fixturePath) || !File.Exists(fixturePath)) { return false; }
@@ -4173,6 +4501,8 @@ namespace OpenPathTray
                 if (!TestTruncation(root)) { return false; }
                 if (!TestStorage(root)) { return false; }
                 if (!TestTexts(root)) { return false; }
+                if (!TestBrands(root)) { return false; }
+                if (!TestApprovalMemory(root)) { return false; }
                 if (!TestAppStates(root)) { return false; }
                 if (!TestOpenDecisions(root)) { return false; }
                 if (!TestMenuLabels(root)) { return false; }
@@ -4213,6 +4543,7 @@ namespace OpenPathTray
                 result.Outcome = "absent";
                 return result;
             }
+            try { result.WrittenAtUtc = File.GetLastWriteTimeUtc(path); } catch { result.WrittenAtUtc = DateTime.MinValue; }
             try
             {
                 string text = Utf8Files.ReadAllText(path);
@@ -4276,6 +4607,7 @@ namespace OpenPathTray
                 result.Outcome = "absent";
                 return result;
             }
+            try { result.WrittenAtUtc = File.GetLastWriteTimeUtc(path); } catch { result.WrittenAtUtc = DateTime.MinValue; }
             try
             {
                 string text = Utf8Files.ReadAllText(path);
@@ -4646,7 +4978,7 @@ namespace OpenPathTray
         public RequestWindow(bool spanish)
         {
             _spanish = spanish;
-            Text = "OpenPath";
+            Text = Brand.Name;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -5366,7 +5698,9 @@ namespace OpenPathTray
                     RequestWindow.MeasureSingleLineWidth(TrayLogic.Text("countdown-view-request", _spanish), font) + 28,
                     Math.Max(
                         RequestWindow.MeasureSingleLineWidth(TrayLogic.Text("countdown-see-why", _spanish), font) + 28,
-                        RequestWindow.MeasureSingleLineWidth(TrayLogic.Text("countdown-cannot-request", _spanish), font) + 8)));
+                        Math.Max(
+                            RequestWindow.MeasureSingleLineWidth(TrayLogic.Text("countdown-cannot-request", _spanish), font) + 8,
+                            RequestWindow.MeasureSingleLineWidth(TrayLogic.Text("notice-title-approved", _spanish), font) + 8))));
             if (buttonColWidth < 120) { buttonColWidth = 120; }
             int timeColWidth = Math.Max(RequestWindow.MeasureSingleLineWidth("00:00", font) + 12, 48);
             int nameColWidth = rowWidth - timeColWidth - buttonColWidth - 2 * Gap;
@@ -5983,7 +6317,7 @@ namespace OpenPathTray
                 row.App.ProductName = "PROGRAM " + (i + 1);
                 row.App.BinaryName = "program" + (i + 1) + ".exe";
                 row.DeadlineUtc = now.AddSeconds(120 - i * 5);
-                int mode = i % 4;
+                int mode = i % 5;
                 if (mode == 0)
                 {
                     row.State = "blocked";
@@ -5996,9 +6330,13 @@ namespace OpenPathTray
                 {
                     row.State = "unsigned";
                 }
-                else
+                else if (mode == 3)
                 {
                     row.State = "already-allowed";
+                }
+                else
+                {
+                    row.State = "approved";
                 }
                 CountdownButtonInfo info = TrayLogic.GetCountdownButton(row.State, true, spanish);
                 row.ButtonKind = info.Kind;
@@ -6323,6 +6661,8 @@ namespace OpenPathTray
         private readonly string _trayDir;
         private readonly string _initialSourceSha256;
         private StudentAppState _state;
+        private readonly Dictionary<string, DateTime> _approvedAtUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private DateTime? _graceWrittenAtUtc = null;
         private NativeConfig _nativeConfig;
         private List<GraceEntry> _graceEntries = new List<GraceEntry>();
         private List<PendingRequest> _pendingRequests;
@@ -6346,12 +6686,17 @@ namespace OpenPathTray
             _initialSourceSha256 = ReadCurrentSourceSha256(_trayDir);
             _nativeConfig = TrayStateReader.LoadNativeConfig(root);
             _pendingRequests = TrayStateReader.LoadPendingRequests();
-            _graceEntries = TrayStateReader.LoadGraceEntries(root, _ownSid);
+            GraceFileReadResult initialGrace = TrayStateReader.ReadGraceEntries(root, _ownSid);
+            if (string.Equals(initialGrace.Outcome, "ok", StringComparison.Ordinal) && initialGrace.Entries != null)
+            {
+                _graceEntries = initialGrace.Entries;
+                _graceWrittenAtUtc = initialGrace.WrittenAtUtc;
+            }
 
             _menu = new ContextMenuStrip();
             _notifyIcon = new NotifyIcon();
             _notifyIcon.Icon = SystemIcons.Application;
-            _notifyIcon.Text = "OpenPath";
+            _notifyIcon.Text = Brand.Name;
             _notifyIcon.ContextMenuStrip = _menu;
             bool active = _state != null && _state.FeatureAvailable;
             _notifyIcon.Visible = active;
@@ -6383,6 +6728,8 @@ namespace OpenPathTray
             context.GraceEntries = _graceEntries == null ? new List<GraceEntry>() : _graceEntries;
             context.SendingKeys = _sendingKeys;
             context.ServerNeverApprovableKeys = _serverNeverApprovableKeys;
+            context.ApprovedAtUtc = _approvedAtUtc;
+            context.GraceWrittenAtUtc = _graceWrittenAtUtc;
             return context;
         }
 
@@ -6447,6 +6794,7 @@ namespace OpenPathTray
         {
             try
             {
+                StudentAppState previousState = _state;
                 AppControlReadResult appRead = TrayStateReader.ReadAppControl(_root);
                 TrayFileReadDecision appDecision = TrayLogic.DecideTrayFileRead(
                     "app-control", appRead.Outcome, _appControlReadFailures, _state != null);
@@ -6458,6 +6806,13 @@ namespace OpenPathTray
                 else if (string.Equals(appDecision.Action, "empty", StringComparison.Ordinal))
                 {
                     _state = new StudentAppState();
+                }
+                Dictionary<string, DateTime> updatedApprovals = TrayLogic.UpdateApprovalMemory(
+                    _approvedAtUtc, previousState, _state, appRead.WrittenAtUtc);
+                _approvedAtUtc.Clear();
+                foreach (KeyValuePair<string, DateTime> pair in updatedApprovals)
+                {
+                    _approvedAtUtc[pair.Key] = pair.Value;
                 }
                 if (_state != null && !string.IsNullOrEmpty(_state.RestrictedGroupSid) && !Program.IsCurrentUserMember(_state.RestrictedGroupSid))
                 {
@@ -6472,10 +6827,12 @@ namespace OpenPathTray
                 if (string.Equals(graceDecision.Action, "use", StringComparison.Ordinal) && graceRead.Entries != null)
                 {
                     _graceEntries = graceRead.Entries;
+                    _graceWrittenAtUtc = graceRead.WrittenAtUtc;
                 }
                 else if (string.Equals(graceDecision.Action, "empty", StringComparison.Ordinal))
                 {
                     _graceEntries = new List<GraceEntry>();
+                    _graceWrittenAtUtc = null;
                 }
                 DrainBlockEvents();
                 DrainHttpResults();

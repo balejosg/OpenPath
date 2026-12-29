@@ -914,21 +914,6 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'native-host' -Action {
 }
 Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
 
-if ($PSCmdlet.ShouldProcess('OpenPath tray', 'Compile and register the tray icon')) {
-    try {
-        $trayBuildPath = Join-Path $OpenPathRoot 'lib\internal\Tray.Build.ps1'
-        if (Test-Path -LiteralPath $trayBuildPath -PathType Leaf) {
-            . $trayBuildPath
-        }
-        if (Get-Command -Name 'Invoke-OpenPathTrayEnsure' -ErrorAction SilentlyContinue) {
-            $null = Invoke-OpenPathTrayEnsure -OpenPathRoot $OpenPathRoot
-        }
-    }
-    catch {
-        Write-InstallerWarning "  WARNING: OpenPath tray build failed (non-blocking): $_"
-    }
-}
-
 $pendingEnrollment = ($machineRegistered -eq 'PENDING')
 if ($classroomModeRequested -and $Unattended -and -not $pendingEnrollment -and (-not $nativeHostRegistered -or -not $nativeHostRequestSetup -or -not $nativeHostRequestSetup.Ready)) {
     Write-InstallerError 'ERROR: Firefox native host registration incomplete; domain requests will not be configured.'
@@ -947,6 +932,31 @@ $phaseResult = Invoke-OpenPathPlannedPhase -Name 'first-update' -Action {
         -Config $config
 }
 Assert-OpenPathInstallPhaseSucceeded -Result $phaseResult
+
+if ($PSCmdlet.ShouldProcess('OpenPath tray', 'Compile and register the tray icon')) {
+    try {
+        $trayBuildPath = Join-Path $OpenPathRoot 'lib\internal\Tray.Build.ps1'
+        if (Test-Path -LiteralPath $trayBuildPath -PathType Leaf) {
+            . $trayBuildPath
+        }
+        if (Get-Command -Name 'Invoke-OpenPathTrayEnsure' -ErrorAction SilentlyContinue) {
+            $trayBrandName = 'OpenPath'
+            try {
+                $trayConfig = Get-OpenPathConfig
+                if (Get-Command -Name 'Get-OpenPathBrandName' -ErrorAction SilentlyContinue) {
+                    $trayBrandName = Get-OpenPathBrandName -Config $trayConfig
+                }
+            }
+            catch {
+                $trayBrandName = 'OpenPath'
+            }
+            $null = Invoke-OpenPathTrayEnsure -OpenPathRoot $OpenPathRoot -BrandName $trayBrandName
+        }
+    }
+    catch {
+        Write-InstallerWarning "  WARNING: OpenPath tray build failed (non-blocking): $_"
+    }
+}
 
 $phaseResult = Invoke-OpenPathPlannedPhase -Name 'scheduled-tasks' -Action {
     Start-OpenPathInstallTimedStep -Name 'scheduled-tasks'

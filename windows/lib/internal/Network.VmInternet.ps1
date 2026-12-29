@@ -729,8 +729,22 @@ function Get-OpenPathVmClosingNotice {
         [ValidateSet('Warning', 'Closed')]
         [string]$Kind,
 
-        [string]$Language = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+        [string]$Language = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName,
+
+        [string]$BrandName = 'OpenPath'
     )
+
+    if (-not (Get-Command -Name 'ConvertTo-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+        $configModelPath = Join-Path $PSScriptRoot 'OpenPathConfig.Model.ps1'
+        if (Test-Path -LiteralPath $configModelPath -PathType Leaf) {
+            . $configModelPath
+        }
+    }
+    $cleanBrandName = 'OpenPath'
+    if (Get-Command -Name 'ConvertTo-OpenPathBrandName' -ErrorAction SilentlyContinue) {
+        $cleanBrandName = ConvertTo-OpenPathBrandName -Name $BrandName
+        if ([string]::IsNullOrEmpty($cleanBrandName)) { $cleanBrandName = 'OpenPath' }
+    }
 
     $texts = @{
         'es-Warning' = 'Internet y USB de las m\u00e1quinas virtuales est\u00e1n cortados, pero una m\u00e1quina sigue usando un adaptador USB. Guarda tu trabajo: si no lo libera, las m\u00e1quinas virtuales abiertas se cerrar\u00e1n en un minuto.'
@@ -739,7 +753,11 @@ function Get-OpenPathVmClosingNotice {
         'en-Closed'  = 'OpenPath closed the virtual machines because one was still using a USB adapter while Internet and USB were cut.'
     }
     $name = $(if ($Language -eq 'es') { 'es' } else { 'en' })
-    return [regex]::Unescape($texts["$name-$Kind"])
+    $text = [regex]::Unescape($texts["$name-$Kind"])
+    if ($Kind -eq 'Closed' -and $text.StartsWith('OpenPath', [System.StringComparison]::Ordinal)) {
+        $text = $cleanBrandName + $text.Substring(8)
+    }
+    return $text
 }
 
 function Stop-OpenPathVmProcess {
@@ -764,11 +782,32 @@ function Send-OpenPathVmClosingNotice {
         [AllowEmptyCollection()][int[]]$SessionId = @()
     )
 
-    $message = Get-OpenPathVmClosingNotice -Kind $Kind
+    $brandName = 'OpenPath'
+    try {
+        if (Get-Command -Name 'Get-OpenPathConfig' -ErrorAction SilentlyContinue) {
+            $savedConfig = Get-OpenPathConfig
+            if ($null -ne $savedConfig) {
+                if (-not (Get-Command -Name 'Get-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+                    $configModelPath = Join-Path $PSScriptRoot 'OpenPathConfig.Model.ps1'
+                    if (Test-Path -LiteralPath $configModelPath -PathType Leaf) {
+                        . $configModelPath
+                    }
+                }
+                if (Get-Command -Name 'Get-OpenPathBrandName' -ErrorAction SilentlyContinue) {
+                    $brandName = Get-OpenPathBrandName -Config $savedConfig
+                }
+            }
+        }
+    }
+    catch {
+        $brandName = 'OpenPath'
+    }
+
+    $message = Get-OpenPathVmClosingNotice -Kind $Kind -BrandName $brandName
     # Windows shows one message at a time: the warning must be gone when the next one arrives.
     $seconds = $(if ($Kind -eq 'Warning') { 45 } else { 120 })
     foreach ($id in @($SessionId | Where-Object { $_ -gt 0 })) {
-        if (-not (Send-OpenPathSessionMessage -SessionId $id -Message $message -TimeoutSeconds $seconds)) {
+        if (-not (Send-OpenPathSessionMessage -SessionId $id -Message $message -Title $brandName -TimeoutSeconds $seconds)) {
             Write-OpenPathVmInternetLog "Could not show the virtual machine notice in session $id" -Level WARN
         }
     }
