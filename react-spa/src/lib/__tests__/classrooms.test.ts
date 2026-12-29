@@ -246,4 +246,95 @@ describe('classrooms adapter', () => {
       },
     ]);
   });
+
+  it('copies currentClass and machine health only when the API sends them', () => {
+    const health = {
+      status: 'DEGRADED',
+      reasonCodes: ['watchdog_stale'],
+      firewallActive: true,
+      dnsResolving: null,
+      reportedAt: '2026-12-29T10:00:00.000Z',
+    };
+    const currentClass = { teacherName: 'Ana', endsAt: '2026-12-29T11:25:00.000Z' };
+    const item: CompatibleClassroomListItem = {
+      ...baseItem,
+      id: 'classroom-fields',
+      name: 'Aula Campos',
+      displayName: 'Aula Campos',
+      defaultGroupId: null,
+      machineCount: 1,
+      activeGroupId: null,
+      activeGroupUnrestricted: false,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      onlineMachineCount: 1,
+      captivePortalDomains: [],
+      currentClass,
+      machines: [
+        {
+          id: 'm1',
+          hostname: 'pc-01',
+          lastSeen: '2026-12-29T10:00:00.000Z',
+          status: 'online',
+          configPosture: null,
+          firefoxRegistration: null,
+          decommission: null,
+          health,
+        },
+      ],
+    } as CompatibleClassroomListItem;
+
+    const model = toClassroomListModel(item);
+    const classroom = toClassroomFromModel(model);
+    expect(model.currentClass).toEqual(currentClass);
+    expect(model.machines?.[0]?.health).toEqual(health);
+    expect(classroom.currentClass).toEqual(currentClass);
+    expect(classroom.machines?.[0]?.health).toEqual(health);
+    expect(toClassroom(item).currentClass).toEqual(currentClass);
+    expect(toClassroom(item).machines?.[0]?.health).toEqual(health);
+
+    const withoutFields: CompatibleClassroomListItem = {
+      ...baseItem,
+      id: 'classroom-old',
+      name: 'Aula Antigua',
+      displayName: 'Aula Antigua',
+      defaultGroupId: null,
+      machineCount: 1,
+      activeGroupId: null,
+      activeGroupUnrestricted: false,
+      currentGroupId: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      onlineMachineCount: 1,
+      captivePortalDomains: [],
+      machines: [
+        {
+          id: 'm1',
+          hostname: 'pc-01',
+          lastSeen: '2026-12-29T10:00:00.000Z',
+          status: 'online',
+          configPosture: null,
+          firefoxRegistration: null,
+          decommission: null,
+        },
+      ],
+    };
+    const oldModel = toClassroomListModel(withoutFields);
+    const oldClassroom = toClassroom(withoutFields);
+    expect('currentClass' in oldModel).toBe(false);
+    expect('health' in (oldModel.machines?.[0] ?? {})).toBe(false);
+    expect('currentClass' in oldClassroom).toBe(false);
+    expect('health' in (oldClassroom.machines?.[0] ?? {})).toBe(false);
+
+    const explicitNull = toClassroomListModel({
+      ...withoutFields,
+      currentClass: null,
+      machines: [{ ...withoutFields.machines[0], health: null }],
+    } as CompatibleClassroomListItem);
+    expect('currentClass' in explicitNull).toBe(true);
+    expect(explicitNull.currentClass).toBeNull();
+    expect('health' in (explicitNull.machines?.[0] ?? {})).toBe(true);
+    expect(explicitNull.machines?.[0]?.health).toBeNull();
+  });
 });

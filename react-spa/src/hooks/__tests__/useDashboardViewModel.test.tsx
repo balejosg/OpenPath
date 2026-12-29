@@ -87,6 +87,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('useDashboardViewModel', () => {
@@ -180,6 +181,10 @@ describe('useDashboardViewModel', () => {
   });
 
   it('keeps data and its time when a refetch fails, and recovers after a good refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = new Date(2026, 11, 29, 12, 0, 0, 0).getTime();
+    vi.setSystemTime(t0);
+
     const { result } = renderViewModel();
 
     await waitFor(() => {
@@ -190,9 +195,10 @@ describe('useDashboardViewModel', () => {
     const rowsBefore = result.current.overview.rows;
     const lastCheckedBefore = result.current.lastChecked;
     expect(rowsBefore).toHaveLength(1);
-    expect(lastCheckedBefore).not.toBeNull();
+    expect(lastCheckedBefore).toBe(t0);
 
     mocks.classroomsList.mockRejectedValueOnce(new Error('refetch failed'));
+    vi.setSystemTime(t0 + 60_000);
     await act(async () => {
       await result.current.refresh();
     });
@@ -202,7 +208,7 @@ describe('useDashboardViewModel', () => {
     });
 
     expect(result.current.overview.rows).toEqual(rowsBefore);
-    expect(result.current.lastChecked).toBe(lastCheckedBefore);
+    expect(result.current.lastChecked).toBe(t0);
     expect(result.current.complete).toBe(false);
 
     mocks.classroomsList.mockResolvedValue([classroomApi()]);

@@ -57,6 +57,7 @@ import {
   getWhitelistUrlForMachine,
   resolveClassroomGroupContext,
   resolveClassroomPolicyScope,
+  resolveClassroomPolicyScopesAndSchedulesForClassrooms,
   resolveClassroomPolicyScopesForClassrooms,
   resolveEffectiveClassroomPolicyContext,
   resolveEffectiveMachineEnforcementPolicyContext,
@@ -104,6 +105,7 @@ export {
   removeMachinesByClassroom,
   resolveClassroomGroupContext,
   resolveClassroomPolicyScope,
+  resolveClassroomPolicyScopesAndSchedulesForClassrooms,
   resolveClassroomPolicyScopesForClassrooms,
   resolveEffectiveClassroomPolicyContext,
   resolveEffectiveMachineEnforcementPolicyContext,
@@ -122,6 +124,8 @@ export {
 };
 
 export type { DeleteClassroomOutcome } from './classroom-storage-classrooms.js';
+
+export type { ClassroomPolicyScopesAndSchedules } from './classroom-storage-policy.js';
 
 export type {
   ClassroomPolicyScope,

@@ -4,7 +4,7 @@
  */
 
 import bcrypt from 'bcrypt';
-import { eq, sql, count } from 'drizzle-orm';
+import { eq, inArray, sql, count } from 'drizzle-orm';
 import { normalize } from '@openpath/shared';
 import { db, users } from '../db/index.js';
 import type { SafeUser, User } from '../types/index.js';
@@ -33,6 +33,26 @@ export async function getAllUsers(): Promise<SafeUser[]> {
     createdAt: row.createdAt?.toISOString() ?? new Date().toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? new Date().toISOString(),
   }));
+}
+
+export async function getUserNamesByIds(userIds: readonly string[]): Promise<Map<string, string>> {
+  const uniqueIds = [
+    ...new Set(userIds.filter((userId) => typeof userId === 'string' && userId.trim().length > 0)),
+  ];
+  const names = new Map<string, string>();
+  if (uniqueIds.length === 0) {
+    return names;
+  }
+
+  const rows = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(inArray(users.id, uniqueIds));
+
+  for (const row of rows) {
+    names.set(row.id, row.name);
+  }
+  return names;
 }
 
 export async function getUserById(id: string): Promise<User | null> {

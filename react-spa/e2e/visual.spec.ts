@@ -12,8 +12,13 @@ import { loginAsAdmin, waitForNetworkIdle } from './fixtures/test-utils';
 
 type Read = (input: Record<string, unknown>) => unknown;
 
+// Pinned with the fake clock so the class time in the captures does not depend on the runner timezone.
+test.use({ timezoneId: 'Europe/Madrid' });
+
+const DASHBOARD_NOW = new Date('2026-12-29T10:42:00.000Z');
+
 async function mockDashboardReads(page: Page, empty: boolean): Promise<void> {
-  const now = Date.now();
+  const now = DASHBOARD_NOW.getTime();
   const hoursAgo = (hours: number): string => new Date(now - hours * 3_600_000).toISOString();
   const daysAgo = (days: number): string => new Date(now - days * 86_400_000).toISOString();
 
@@ -29,6 +34,10 @@ async function mockDashboardReads(page: Page, empty: boolean): Promise<void> {
       currentGroupId: 'fixed-general',
       currentGroupDisplayName: 'General',
       currentGroupSource: 'default',
+      currentClass: {
+        teacherName: 'Ana Ruiz',
+        endsAt: new Date(now + 90 * 60_000).toISOString(),
+      },
       status: 'operational',
       machineCount: 10,
       onlineMachineCount: 0,
@@ -39,6 +48,57 @@ async function mockDashboardReads(page: Page, empty: boolean): Promise<void> {
           hostname: 'PC-01',
           lastSeen: '2020-12-19T12:00:00.000Z',
           status: 'offline',
+        },
+      ],
+    },
+    {
+      id: 'fixed-lab',
+      name: 'Laboratorio',
+      displayName: 'Laboratorio',
+      defaultGroupId: 'fixed-general',
+      defaultGroupDisplayName: 'General',
+      activeGroup: null,
+      activeGroupId: null,
+      currentGroupId: 'fixed-general',
+      currentGroupDisplayName: 'General',
+      currentGroupSource: 'default',
+      status: 'operational',
+      machineCount: 3,
+      onlineMachineCount: 3,
+      computerCount: 3,
+      machines: [
+        {
+          id: 'fixed-lab-m1',
+          hostname: 'PC-11',
+          lastSeen: hoursAgo(1),
+          status: 'online',
+          health: {
+            status: 'FAIL_OPEN',
+            reasonCodes: ['fail_open_activated'],
+            firewallActive: true,
+            dnsResolving: true,
+            reportedAt: hoursAgo(1),
+          },
+        },
+        {
+          id: 'fixed-lab-m2',
+          hostname: 'PC-12',
+          lastSeen: hoursAgo(1),
+          status: 'online',
+          health: {
+            status: 'HEALTHY',
+            reasonCodes: ['appcontrol_edition_not_enforced'],
+            firewallActive: true,
+            dnsResolving: true,
+            reportedAt: hoursAgo(1),
+          },
+        },
+        {
+          id: 'fixed-lab-m3',
+          hostname: 'PC-13',
+          lastSeen: hoursAgo(1),
+          status: 'online',
+          health: null,
         },
       ],
     },
@@ -172,7 +232,7 @@ async function loadMockedDashboard(page: Page, empty: boolean): Promise<void> {
       page.getByText(/No classrooms configured\.|No hay aulas configuradas\./)
     ).toBeVisible();
   } else {
-    await expect(page.getByTestId('dashboard-system-status')).toHaveText(/^5 (alerts|avisos)$/);
+    await expect(page.getByTestId('dashboard-system-status')).toHaveText(/^6 (alerts|avisos)$/);
     await expect(page.getByTestId('dashboard-classroom-fixed-library')).toBeVisible();
   }
   await hideLastCheck(page);
@@ -278,17 +338,20 @@ test.describe('Visual Regression - Dashboard', () => {
 
   test('dashboard desktop @visual', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.clock.setFixedTime(DASHBOARD_NOW);
     await loadMockedDashboard(page, false);
     await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-desktop.png', {
       maxDiffPixelRatio: 0.01,
       animations: 'disabled',
+      fullPage: true,
     });
   });
 
   test('dashboard mobile @visual', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
+    await page.clock.setFixedTime(DASHBOARD_NOW);
     await loadMockedDashboard(page, false);
     await page.waitForTimeout(300);
 
@@ -301,6 +364,7 @@ test.describe('Visual Regression - Dashboard', () => {
 
   test('dashboard empty state @visual', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.clock.setFixedTime(DASHBOARD_NOW);
     await loadMockedDashboard(page, true);
     await page.waitForTimeout(300);
 
@@ -380,12 +444,14 @@ test.describe('Visual Regression - Dark Mode', () => {
 
     await loginAsAdmin(page);
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.clock.setFixedTime(DASHBOARD_NOW);
     await loadMockedDashboard(page, false);
     await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-dark-mode.png', {
       maxDiffPixelRatio: 0.01,
       animations: 'disabled',
+      fullPage: true,
     });
   });
 });

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from './executor.js';
 import { machineExemptions, machines, schedules } from './schema.js';
-import { getScheduleClock, resolveScheduleWallTime } from './schedule-clock.js';
+import { getScheduleClock, parseTimeHHMM, resolveScheduleWallTime } from './schedule-clock.js';
+
+export { parseTimeHHMM } from './schedule-clock.js';
 
 export const UNRESTRICTED_GROUP_ID = '__unrestricted__';
 
@@ -16,15 +18,6 @@ export class MachineExemptionError extends Error {
     super(message);
     this.code = code;
   }
-}
-
-export function parseTimeHHMM(time: string): { hours: number; minutes: number } | null {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(time);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
-  return { hours, minutes };
 }
 
 export function buildExpiresAtForScheduleEnd(

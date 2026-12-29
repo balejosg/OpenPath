@@ -46,6 +46,37 @@ describe('product i18n', () => {
 
   it('covers dashboard and classroom visible copy in the product catalog', () => {
     expect(translateProductText('es', 'dashboard.overview.noNotices')).toBe('Sin avisos');
+    expect(
+      translateProductText('es', 'dashboard.overview.protection', { checked: 1, online: 2 })
+    ).toBe('Protección comprobada en 1 de 2 equipos conectados.');
+    expect(
+      translateProductText('en', 'dashboard.overview.attention.unprotectedPlural', {
+        count: 2,
+        reason: 'any program can be opened',
+      })
+    ).toBe('2 unprotected computers: any program can be opened');
+    expect(
+      translateProductText('es', 'dashboard.overview.attention.otherReasons', {
+        reason: 'se puede abrir cualquier programa',
+      })
+    ).toBe('se puede abrir cualquier programa, y otros motivos');
+    expect(
+      translateProductText('en', 'dashboard.overview.list.classWithTeacher', {
+        teacher: 'Ana',
+        time: '11:25',
+      })
+    ).toBe('Ana · until 11:25');
+    expect(
+      translateProductText('es', 'dashboard.overview.list.classWithoutTeacher', {
+        time: '11:25',
+      })
+    ).toBe('Clase hasta las 11:25');
+    expect(translateProductText('en', 'machineProtection.unprotected', { reason: 'x' })).toBe(
+      'Unprotected: x'
+    );
+    expect(translateProductText('es', 'dashboard.overview.list.unverified', { count: 2 })).toBe(
+      'sin comprobar: 2'
+    );
     expect(translateProductText('en', 'classrooms.list.title')).toBe('Classrooms');
     expect(translateProductText('en', 'classrooms.tabs.ariaLabel')).toBe(
       'Classroom detail sections'

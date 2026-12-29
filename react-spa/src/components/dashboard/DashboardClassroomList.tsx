@@ -76,6 +76,30 @@ function connectedText(
   return count;
 }
 
+function currentClassText(
+  currentClass: NonNullable<ClassroomOverviewRow['currentClass']>,
+  now: number,
+  locale: string,
+  t: ProductT
+): string {
+  const end = new Date(currentClass.endsAt);
+  const time = end.toLocaleTimeString(locale, { timeStyle: 'short' });
+  const sameDay = end.toDateString() === new Date(now).toDateString();
+  const displayTime = sameDay
+    ? time
+    : t('dashboard.overview.list.classEndsOtherDay', {
+        date: end.toLocaleDateString(locale, { day: 'numeric', month: 'short' }),
+        time,
+      });
+
+  return currentClass.teacherName
+    ? t('dashboard.overview.list.classWithTeacher', {
+        teacher: currentClass.teacherName,
+        time: displayTime,
+      })
+    : t('dashboard.overview.list.classWithoutTeacher', { time: displayTime });
+}
+
 export function DashboardClassroomList({
   rows,
   hasClassroomData,
@@ -119,13 +143,29 @@ export function DashboardClassroomList({
                   <span className="min-w-0 text-sm font-medium text-slate-900 [overflow-wrap:anywhere]">
                     {row.name}
                   </span>
-                  <span
-                    className={`min-w-0 text-sm [overflow-wrap:anywhere] ${navigationTone(row.navigation.kind)}`}
-                  >
-                    {navigationText(row.navigation, t)}
+                  <span className="min-w-0">
+                    <span
+                      className={`block text-sm [overflow-wrap:anywhere] ${navigationTone(row.navigation.kind)}`}
+                    >
+                      {navigationText(row.navigation, t)}
+                    </span>
+                    {row.currentClass ? (
+                      <span className="block text-xs text-slate-500 [overflow-wrap:anywhere]">
+                        {currentClassText(row.currentClass, now, locale, t)}
+                      </span>
+                    ) : null}
                   </span>
-                  <span className="min-w-0 text-sm text-slate-600 [overflow-wrap:anywhere]">
-                    {connectedText(row, now, locale, t)}
+                  <span className="min-w-0">
+                    <span className="block text-sm text-slate-600 [overflow-wrap:anywhere]">
+                      {connectedText(row, now, locale, t)}
+                    </span>
+                    {row.unverifiedMachineCount > 0 ? (
+                      <span className="block text-xs text-slate-500 [overflow-wrap:anywhere]">
+                        {t('dashboard.overview.list.unverified', {
+                          count: row.unverifiedMachineCount,
+                        })}
+                      </span>
+                    ) : null}
                   </span>
                 </>
               );

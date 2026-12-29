@@ -46,10 +46,16 @@ function renderDashboard(props?: React.ComponentProps<typeof Dashboard>) {
 afterEach(() => {
   queryClient?.clear();
   queryClient = null;
+  vi.useRealTimers();
 });
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+
+function freezeLocalNoon(): void {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 29, 12, 0, 0, 0));
+}
 
 const classroomApi = (overrides: Record<string, unknown> = {}) => {
   const name = typeof overrides.name === 'string' ? overrides.name : 'Aula 1';
@@ -578,5 +584,199 @@ describe('Dashboard classroom list', () => {
     expect(normalize(second.container.innerHTML)).toBe(withLegacyProps);
     expect(onNavigateToRules).not.toHaveBeenCalled();
     expect(onNavigateToGroups).not.toHaveBeenCalled();
+  });
+});
+
+describe('Dashboard current class and machine protection', () => {
+  const health = (overrides: Record<string, unknown> = {}) => ({
+    status: 'HEALTHY',
+    reasonCodes: [] as string[],
+    firewallActive: true,
+    dnsResolving: true,
+    reportedAt: new Date().toISOString(),
+    ...overrides,
+  });
+
+  it('shows the class end with and without a teacher, and handles other days', async () => {
+    freezeLocalNoon();
+    const now = Date.now();
+    const end = new Date(now + HOUR);
+    const time = end.toLocaleTimeString('en', { timeStyle: 'short' });
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        id: 'c1',
+        name: 'Aula 1',
+        currentClass: { teacherName: 'Ana', endsAt: end.toISOString() },
+      }),
+      classroomApi({
+        id: 'c2',
+        name: 'Aula 2',
+        currentClass: { teacherName: null, endsAt: end.toISOString() },
+      }),
+      classroomApi({
+        id: 'c3',
+        name: 'Aula 3',
+        currentClass: { teacherName: 'Ana', endsAt: new Date(now + 2 * DAY).toISOString() },
+      }),
+      classroomApi({
+        id: 'c4',
+        name: 'Aula 4',
+        currentClass: { teacherName: 'Ana', endsAt: new Date(now - HOUR).toISOString() },
+      }),
+    ]);
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('dashboard-classroom-c1')).toHaveTextContent(`Ana · until ${time}`);
+    expect(screen.getByTestId('dashboard-classroom-c2')).toHaveTextContent(`Class until ${time}`);
+    const otherDay = new Date(now + 2 * DAY);
+    expect(screen.getByTestId('dashboard-classroom-c3')).toHaveTextContent(
+      `${otherDay.toLocaleDateString('en', { day: 'numeric', month: 'short' })}, `
+    );
+    expect(screen.getByTestId('dashboard-classroom-c4')).not.toHaveTextContent('until');
+  });
+
+  it('keeps the schedule class line when a manual group is applied', async () => {
+    freezeLocalNoon();
+    const now = Date.now();
+    const end = new Date(now + HOUR);
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        activeGroupId: 'g1',
+        currentGroupId: 'g1',
+        currentGroupSource: 'manual',
+        currentClass: { teacherName: 'Ana', endsAt: end.toISOString() },
+      }),
+    ]);
+
+    renderDashboard();
+
+    const row = await screen.findByTestId('dashboard-classroom-c1');
+    expect(row).toHaveTextContent('Grupo 1 · manual');
+    expect(row).toHaveTextContent(
+      `Ana · until ${end.toLocaleTimeString('en', { timeStyle: 'short' })}`
+    );
+  });
+
+  it('shows the row unverified count only when health reports exist', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        machineCount: 2,
+        onlineMachineCount: 2,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+            health: null,
+          },
+          {
+            id: 'm2',
+            hostname: 'PC2',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+            health: health(),
+          },
+        ],
+      }),
+    ]);
+
+    renderDashboard();
+
+    const row = await screen.findByTestId('dashboard-classroom-c1');
+    expect(row).toHaveTextContent('2 of 2');
+    expect(row).toHaveTextContent('not checked: 1');
+    expect(screen.getByText('Protection checked on 1 of 2 online computers.')).toBeInTheDocument();
+  });
+
+  it('shows protection with notices and links the notice to the computers tab', async () => {
+    const onNavigateToClassroom = vi.fn();
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        id: 'c1',
+        name: 'Aula 1',
+        machineCount: 2,
+        onlineMachineCount: 2,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+            health: health(),
+          },
+          {
+            id: 'm2',
+            hostname: 'PC2',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+            health: health({ reasonCodes: ['fail_open_activated'] }),
+          },
+        ],
+      }),
+    ]);
+
+    renderDashboard({ onNavigateToClassroom });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('1 alert');
+    });
+    expect(screen.getByText('Protection checked on 2 of 2 online computers.')).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: 'Needs attention' });
+    expect(
+      within(region).getByText('1 unprotected computer: the web filter was turned off by a failure')
+    ).toBeInTheDocument();
+    fireEvent.click(within(region).getByRole('button', { name: 'View computers: Aula 1' }));
+    expect(onNavigateToClassroom).toHaveBeenCalledWith({ id: 'c1', name: 'Aula 1' }, 'machines');
+  });
+
+  it('shows protection without notices and is absent for an older API', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        machineCount: 1,
+        onlineMachineCount: 1,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+            health: health(),
+          },
+        ],
+      }),
+    ]);
+    const first = renderDashboard();
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+    });
+    expect(screen.getByText('Protection checked on 1 of 1 online computers.')).toBeInTheDocument();
+    first.unmount();
+    queryClient?.clear();
+
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        machineCount: 1,
+        onlineMachineCount: 1,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: new Date().toISOString(),
+            status: 'online',
+          },
+        ],
+      }),
+    ]);
+    renderDashboard();
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+    });
+    expect(screen.queryByText(/Protection checked/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/not checked:/)).not.toBeInTheDocument();
   });
 });

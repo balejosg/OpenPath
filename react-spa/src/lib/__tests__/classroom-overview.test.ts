@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildClassroomOverview } from '../classroom-overview';
 import type { ClassroomListModel } from '../classrooms';
+import type { MachineHealth } from '../../types';
 
 const NOW = Date.UTC(2026, 11, 29, 12, 0, 0);
 const DAY = 24 * 60 * 60_000;
@@ -588,7 +589,438 @@ describe('buildClassroomOverview', () => {
         unverifiedGroupCount: 0,
         orphanAppRequestCount: 0,
         manualUnrestrictedCount: 0,
+        protection: null,
       });
+    });
+  });
+
+  describe('current class', () => {
+    it('keeps a future class with or without a teacher name', () => {
+      const endsAt = iso(NOW + HOUR);
+      const withTeacher = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              id: 'c1',
+              currentClass: { teacherName: 'Ana', endsAt },
+            }),
+          ],
+        })
+      );
+      const withoutTeacher = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              id: 'c1',
+              currentClass: { teacherName: null, endsAt },
+            }),
+          ],
+        })
+      );
+
+      expect(withTeacher.rows[0]?.currentClass).toEqual({
+        teacherName: 'Ana',
+        endsAt: NOW + HOUR,
+      });
+      expect(withoutTeacher.rows[0]?.currentClass).toEqual({
+        teacherName: null,
+        endsAt: NOW + HOUR,
+      });
+    });
+
+    it('is null when missing, invalid, already finished or without a class', () => {
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({ id: 'c1' }),
+            classroom({ id: 'c2', currentClass: null }),
+            classroom({
+              id: 'c3',
+              currentClass: { teacherName: 'Ana', endsAt: 'not-a-date' },
+            }),
+            classroom({
+              id: 'c4',
+              currentClass: { teacherName: 'Ana', endsAt: iso(NOW) },
+            }),
+            classroom({
+              id: 'c5',
+              currentClass: { teacherName: 'Ana', endsAt: iso(NOW - 1) },
+            }),
+          ],
+        })
+      );
+
+      expect(result.rows.map((row) => row.currentClass)).toEqual([null, null, null, null, null]);
+    });
+
+    it('keeps the schedule class when a manual group is applied', () => {
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              activeGroupId: 'g-manual',
+              activeGroupUnrestricted: false,
+              currentGroupId: 'g-manual',
+              currentGroupSource: 'manual',
+              currentClass: { teacherName: 'Ana', endsAt: iso(NOW + HOUR) },
+            }),
+          ],
+          groups: [{ id: 'g-manual', name: 'Manual' }],
+        })
+      );
+
+      expect(result.rows[0]?.navigation).toEqual({
+        kind: 'group',
+        groupName: 'Manual',
+        source: 'manual',
+      });
+      expect(result.rows[0]?.currentClass).toEqual({
+        teacherName: 'Ana',
+        endsAt: NOW + HOUR,
+      });
+    });
+  });
+
+  describe('machine protection', () => {
+    const health = (overrides: Partial<MachineHealth> = {}): MachineHealth => ({
+      status: 'HEALTHY',
+      reasonCodes: [],
+      firewallActive: true,
+      dnsResolving: true,
+      reportedAt: iso(NOW - HOUR),
+      ...overrides,
+    });
+    const protectedMachine = (
+      hostname: string,
+      healthValue: MachineHealth | null = health()
+    ): Machine => ({
+      ...machine(hostname, iso(NOW - HOUR)),
+      health: healthValue,
+    });
+
+    it.each([
+      {
+        kind: 'manual-unrestricted',
+        overrides: { activeGroupUnrestricted: true, currentGroupId: null },
+      },
+      { kind: 'no-group', overrides: { currentGroupId: null } },
+      {
+        kind: 'disabled-group',
+        overrides: { currentGroupId: 'g-off' },
+      },
+    ])('does not evaluate protection in $kind classrooms', ({ overrides }) => {
+      const machines = [
+        protectedMachine('PC1', health({ reasonCodes: ['fail_open_activated'] })),
+        protectedMachine('PC2', null),
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              machineCount: 2,
+              onlineMachineCount: 2,
+              machines,
+              ...overrides,
+            }),
+          ],
+          groups: [{ id: 'g-off', name: 'Apagado', enabled: false }],
+        })
+      );
+
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(0);
+      expect(result.protection).toBeNull();
+      expect(result.notices.some((notice) => notice.kind === 'unprotected-machines')).toBe(false);
+    });
+
+    it('treats an older API without health fields as unchecked, exactly like before', () => {
+      const machines = [
+        machine('PC1', iso(NOW - HOUR)),
+        { ...machine('PC2', iso(NOW - HOUR)), status: 'online' as const },
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 2,
+              onlineMachineCount: 2,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(0);
+      expect(result.protection).toBeNull();
+      expect(result.notices).toEqual([]);
+    });
+
+    it('counts reports with no useful snapshot as online and unverified', () => {
+      const machines = [
+        protectedMachine('PC1', null),
+        protectedMachine('PC2', null),
+        machine('PC3', iso(NOW - HOUR)),
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 3,
+              onlineMachineCount: 3,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(2);
+      expect(result.protection).toEqual({ checked: 0, online: 2 });
+      expect(result.notices).toEqual([]);
+    });
+
+    it('ignores disconnected and decommissioning machines', () => {
+      const decommission = {
+        state: 'pending' as const,
+        requestedAt: iso(NOW - HOUR),
+        startedAt: null,
+        attempt: null,
+        failedAt: null,
+        lastError: null,
+      };
+      const machines: Machine[] = [
+        protectedMachine('PC1', health()),
+        {
+          id: 'PC2',
+          hostname: 'PC2',
+          lastSeen: iso(NOW - 10 * DAY),
+          status: 'offline',
+          health: health({ reasonCodes: ['fail_open_activated'] }),
+        },
+        {
+          id: 'PC3',
+          hostname: 'PC3',
+          lastSeen: iso(NOW - HOUR),
+          status: 'online',
+          decommission,
+          health: health({ reasonCodes: ['fail_open_activated'] }),
+        },
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 3,
+              onlineMachineCount: 2,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(0);
+      expect(result.protection).toEqual({ checked: 1, online: 1 });
+      expect(result.notices).toEqual([]);
+    });
+
+    it('counts checked and unprotected machines and includes unprotected in checked', () => {
+      const machines = [
+        protectedMachine('PC1', health()),
+        protectedMachine('PC2', health({ reasonCodes: ['fail_open_activated'] })),
+        protectedMachine('PC3', health({ status: 'HEALTHY', reasonCodes: [] })),
+        protectedMachine('PC4', null),
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 4,
+              onlineMachineCount: 4,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(1);
+      expect(result.protection).toEqual({ checked: 3, online: 4 });
+      expect(result.notices).toEqual([
+        {
+          kind: 'unprotected-machines',
+          classroomId: 'c1',
+          classroomName: 'Aula 1',
+          count: 1,
+          reason: 'filter-off',
+          otherReasons: false,
+          machineNames: ['PC2'],
+        },
+      ]);
+    });
+
+    it('picks the most frequent reason, breaking ties in table order', () => {
+      const machines = [
+        protectedMachine('PC1', health({ status: 'TAMPERED' })),
+        protectedMachine('PC2', health({ reasonCodes: ['appcontrol_edition_not_enforced'] })),
+      ];
+      const tied = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 2,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+      expect(tied.notices[0]).toEqual(
+        expect.objectContaining({ reason: 'programs-open', otherReasons: true })
+      );
+
+      const frequent = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 3,
+              machines: [...machines, protectedMachine('PC3', health({ status: 'TAMPERED' }))],
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+      expect(frequent.notices[0]).toEqual(
+        expect.objectContaining({ reason: 'files-check-failed', otherReasons: true })
+      );
+    });
+
+    it('lists up to three formatted names in natural alphabetical order', () => {
+      const machines = [
+        protectedMachine('PC10--0123456789ab', health({ reasonCodes: ['fail_open_activated'] })),
+        protectedMachine('PC2--0123456789ab', health({ reasonCodes: ['fail_open_activated'] })),
+        protectedMachine('PC1--0123456789ab', health({ reasonCodes: ['fail_open_activated'] })),
+        protectedMachine('PC3', health({ reasonCodes: ['fail_open_activated'] })),
+      ];
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 4,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.notices).toEqual([
+        expect.objectContaining({
+          kind: 'unprotected-machines',
+          count: 4,
+          machineNames: ['PC1', 'PC2', 'PC3'],
+        }),
+      ]);
+    });
+
+    it('evaluates unknown-group classrooms too', () => {
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'missing',
+              currentGroupDisplayName: 'Old',
+              machineCount: 1,
+              machines: [protectedMachine('PC1', health({ reasonCodes: ['fail_open_activated'] }))],
+            }),
+          ],
+          groups: [],
+        })
+      );
+
+      expect(result.protection).toEqual({ checked: 1, online: 1 });
+      expect(result.notices).toEqual([
+        expect.objectContaining({
+          kind: 'unprotected-machines',
+          reason: 'filter-off',
+          count: 1,
+        }),
+      ]);
+    });
+
+    it('reports a whole Linux center as checked on 0 of N without notices', () => {
+      const machines = Array.from({ length: 5 }, (_, index) =>
+        protectedMachine(`PC${String(index + 1)}`, health({ status: 'CRITICAL', reasonCodes: [] }))
+      );
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              currentGroupId: 'g-on',
+              machineCount: 5,
+              onlineMachineCount: 5,
+              machines,
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.protection).toEqual({ checked: 0, online: 5 });
+      expect(result.rows[0]?.unverifiedMachineCount).toBe(5);
+      expect(result.notices).toEqual([]);
+    });
+
+    it('places unprotected notices at the same priority as free browsing by oversight', () => {
+      const result = buildClassroomOverview(
+        baseInput({
+          classrooms: [
+            classroom({
+              id: 'c3',
+              name: 'Aula 3',
+              displayName: 'Aula 3',
+              currentGroupId: 'g-on',
+              machineCount: 1,
+              onlineMachineCount: 1,
+              machines: [protectedMachine('PC1', health({ reasonCodes: ['fail_open_activated'] }))],
+            }),
+            classroom({
+              id: 'c1',
+              name: 'Aula 1',
+              displayName: 'Aula 1',
+              currentGroupId: null,
+              machineCount: 1,
+            }),
+            classroom({
+              id: 'c2',
+              name: 'Aula 2',
+              displayName: 'Aula 2',
+              currentGroupId: 'g-on',
+              machineCount: 4,
+              machines: [
+                machine('PC1', iso(NOW - HOUR)),
+                machine('PC2', iso(NOW - HOUR)),
+                machine('PC3', iso(NOW - HOUR)),
+                machine('PC4', iso(NOW - 10 * DAY)),
+              ],
+            }),
+          ],
+          groups: ACTIVE_GROUPS,
+        })
+      );
+
+      expect(result.notices.map((notice) => notice.kind)).toEqual([
+        'no-group',
+        'unprotected-machines',
+        'absent-machines',
+      ]);
     });
   });
 });

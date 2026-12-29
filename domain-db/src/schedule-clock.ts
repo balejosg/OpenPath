@@ -78,6 +78,15 @@ export function getScheduleClock(date: Date, timeZone?: string): ScheduleClock {
   return { dayOfWeek: parts.weekday, timeHHMM: `${pad2(parts.hour)}:${pad2(parts.minute)}` };
 }
 
+export function parseTimeHHMM(time: string): { hours: number; minutes: number } | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(time);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+  return { hours, minutes };
+}
+
 function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
   const parts = getZonedParts(date, timeZone);
   const asUtc = Date.UTC(
@@ -112,4 +121,46 @@ export function resolveScheduleWallTime(
   const firstGuess = wallAsUtc - getTimeZoneOffsetMs(new Date(wallAsUtc), timeZone);
   // Re-evaluate the offset at the candidate instant so DST transitions land correctly.
   return new Date(wallAsUtc - getTimeZoneOffsetMs(new Date(firstGuess), timeZone));
+}
+
+export interface ScheduleEndInput {
+  recurrence?: string | null | undefined;
+  endTime?: string | null | undefined;
+  endAt?: Date | null | undefined;
+}
+
+/**
+ * End instant of the schedule that is active at `now`, or null when the schedule
+ * has no valid end or it has already passed. Never throws.
+ */
+export function resolveScheduleEnd(
+  schedule: ScheduleEndInput,
+  now: Date,
+  timeZone?: string
+): Date | null {
+  if (!Number.isFinite(now.getTime())) return null;
+
+  if (schedule.recurrence === 'one_off') {
+    const endAt = schedule.endAt;
+    if (!(endAt instanceof Date) || !Number.isFinite(endAt.getTime())) return null;
+    return endAt.getTime() > now.getTime() ? endAt : null;
+  }
+
+  const endTime = schedule.endTime;
+  if (typeof endTime !== 'string' || endTime.length === 0) return null;
+  const parts = parseTimeHHMM(endTime);
+  if (!parts) return null;
+
+  try {
+    const end = resolveScheduleWallTime(now, parts.hours, parts.minutes, timeZone);
+    const secondsMatch = /^\d{2}:\d{2}:(\d{2})$/.exec(endTime);
+    if (secondsMatch) {
+      end.setSeconds(end.getSeconds() + Number(secondsMatch[1]));
+    }
+    if (!Number.isFinite(end.getTime())) return null;
+    return end.getTime() > now.getTime() ? end : null;
+  } catch {
+    // An unknown timezone makes Intl throw; the caller still needs the list.
+    return null;
+  }
 }

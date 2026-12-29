@@ -1,7 +1,7 @@
 import type React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Classroom, ClassroomExemption } from '../../../types';
+import type { Classroom, ClassroomExemption, MachineHealth } from '../../../types';
 
 vi.mock('../../../lib/auth', () => ({
   isAdmin: () => true,
@@ -756,5 +756,184 @@ describe('ClassroomMachinesCard', () => {
     for (const half of Array.from(row?.children ?? [])) {
       expect(half).toHaveClass('md:contents');
     }
+  });
+
+  describe('unprotected machines', () => {
+    const unprotectedHealth = (overrides: Partial<MachineHealth> = {}): MachineHealth => ({
+      status: 'HEALTHY',
+      reasonCodes: ['fail_open_activated'],
+      firewallActive: true,
+      dnsResolving: true,
+      reportedAt: '2026-12-29T10:00:00.000Z',
+      ...overrides,
+    });
+    const withHealth = (health: MachineHealth | null | undefined) => {
+      const classroom = buildClassroom();
+      classroom.machines = classroom.machines?.map((machine) =>
+        machine.id === 'machine-1'
+          ? {
+              ...machine,
+              ...(health === undefined ? {} : { health }),
+            }
+          : machine
+      );
+      return classroom;
+    };
+
+    it('shows the red reason line for a connected unprotected machine, also for teachers', () => {
+      render(
+        <ClassroomMachinesCard
+          {...buildProps({
+            admin: false,
+            classroom: withHealth(unprotectedHealth()),
+            exemptionByMachineId: new Map(),
+          })}
+        />
+      );
+
+      const line = screen.getByText('Unprotected: the web filter was turned off by a failure');
+      expect(line).toHaveClass('text-red-600');
+      expect(screen.queryByText(/Technical diagnostics:/)).not.toBeInTheDocument();
+    });
+
+    it('translates every reason', () => {
+      const cases = [
+        [unprotectedHealth(), 'the web filter was turned off by a failure'],
+        [
+          unprotectedHealth({
+            status: 'HEALTHY',
+            reasonCodes: ['appcontrol_edition_not_enforced'],
+          }),
+          'any program can be opened',
+        ],
+        [
+          unprotectedHealth({ status: 'TAMPERED', reasonCodes: [] }),
+          'OpenPath files fail the integrity check',
+        ],
+      ] as const;
+      for (const [health, reason] of cases) {
+        const view = render(
+          <ClassroomMachinesCard
+            {...buildProps({
+              classroom: withHealth(health),
+              exemptionByMachineId: new Map(),
+            })}
+          />
+        );
+        expect(screen.getByText(`Unprotected: ${reason}`)).toBeInTheDocument();
+        view.unmount();
+      }
+    });
+
+    it('shows nothing for checked, missing or offline reports', () => {
+      for (const health of [unprotectedHealth({ reasonCodes: [] }), null, undefined] as const) {
+        const view = render(
+          <ClassroomMachinesCard
+            {...buildProps({
+              classroom: withHealth(health),
+              exemptionByMachineId: new Map(),
+            })}
+          />
+        );
+        expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+        view.unmount();
+      }
+
+      const offlineClassroom = buildClassroom();
+      offlineClassroom.machines = offlineClassroom.machines?.map((machine) =>
+        machine.id === 'machine-2' ? { ...machine, health: unprotectedHealth() } : machine
+      );
+      render(
+        <ClassroomMachinesCard
+          {...buildProps({ classroom: offlineClassroom, exemptionByMachineId: new Map() })}
+        />
+      );
+      expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+    });
+
+    it('shows nothing in a free browsing classroom or while decommissioning', () => {
+      const free = render(
+        <ClassroomMachinesCard
+          {...buildProps({
+            classroom: {
+              ...withHealth(unprotectedHealth()),
+              currentGroupId: null,
+              activeGroupUnrestricted: true,
+              currentGroupSource: 'manual',
+            },
+            exemptionByMachineId: new Map(),
+          })}
+        />
+      );
+      expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+      free.unmount();
+
+      const noGroup = render(
+        <ClassroomMachinesCard
+          {...buildProps({
+            classroom: {
+              ...withHealth(unprotectedHealth()),
+              currentGroupId: null,
+              currentGroupSource: 'none',
+            },
+            exemptionByMachineId: new Map(),
+          })}
+        />
+      );
+      expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+      noGroup.unmount();
+
+      const decommissioning = buildClassroom();
+      decommissioning.machines = decommissioning.machines?.map((machine) =>
+        machine.id === 'machine-1'
+          ? {
+              ...machine,
+              health: unprotectedHealth(),
+              decommission: {
+                state: 'pending',
+                requestedAt: '2026-12-29T10:00:00.000Z',
+                startedAt: null,
+                attempt: null,
+                failedAt: null,
+                lastError: null,
+              },
+            }
+          : machine
+      );
+      render(
+        <ClassroomMachinesCard
+          {...buildProps({ classroom: decommissioning, exemptionByMachineId: new Map() })}
+        />
+      );
+      expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+    });
+
+    it('hides the line only for an unrestricted exemption, not a group exemption', () => {
+      const unrestricted = render(
+        <ClassroomMachinesCard
+          {...buildProps({
+            classroom: withHealth(unprotectedHealth()),
+            exemptionByMachineId: new Map([['machine-1', { ...buildExemption(), groupId: null }]]),
+          })}
+        />
+      );
+      expect(screen.queryByText(/Unprotected:/)).not.toBeInTheDocument();
+      unrestricted.unmount();
+
+      render(
+        <ClassroomMachinesCard
+          {...buildProps({
+            classroom: withHealth(unprotectedHealth()),
+            exemptionByMachineId: new Map([
+              ['machine-1', { ...buildExemption(), groupId: 'group-default' }],
+            ]),
+            groups: [{ id: 'group-default', name: 'Group Default', enabled: true }],
+          })}
+        />
+      );
+      expect(
+        screen.getByText('Unprotected: the web filter was turned off by a failure')
+      ).toBeInTheDocument();
+    });
   });
 });

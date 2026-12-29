@@ -3,6 +3,12 @@ import type { CurrentGroupSource } from '../types';
 import type { ClassroomListModel } from './classrooms';
 import { getGroupLabel, isGroupEnabledLike } from './groups';
 import { formatMachineName } from './machine-name';
+import {
+  classifyMachineProtection,
+  MACHINE_PROTECTION_REASON_ORDER,
+  type MachineProtection,
+  type MachineProtectionReason,
+} from './machine-protection';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -19,12 +25,24 @@ export interface ClassroomNavigation {
   source: CurrentGroupSource;
 }
 
+export interface ClassroomNavigationSource {
+  activeGroupId?: string | null;
+  activeGroup?: string | null;
+  activeGroupUnrestricted?: boolean | null;
+  currentGroupId: string | null;
+  currentGroupSource?: CurrentGroupSource | null;
+  currentGroupDisplayName?: string | null;
+  defaultGroupId: string | null;
+}
+
 export interface ClassroomOverviewRow {
   classroomId: string;
   name: string;
   navigation: ClassroomNavigation;
+  currentClass: { teacherName: string | null; endsAt: number } | null;
   machineCount: number;
   onlineMachineCount: number;
+  unverifiedMachineCount: number;
   lastSeen: number | null;
 }
 
@@ -45,6 +63,15 @@ export type ClassroomOverviewNotice =
       classroomId: string;
       classroomName: string;
       count: number;
+      machineNames: string[];
+    }
+  | {
+      kind: 'unprotected-machines';
+      classroomId: string;
+      classroomName: string;
+      count: number;
+      reason: MachineProtectionReason;
+      otherReasons: boolean;
       machineNames: string[];
     }
   | {
@@ -77,6 +104,7 @@ export interface ClassroomOverview {
   unverifiedGroupCount: number;
   orphanAppRequestCount: number;
   manualUnrestrictedCount: number;
+  protection: { checked: number; online: number } | null;
 }
 
 type Machine = NonNullable<ClassroomListModel['machines']>[number];
@@ -91,6 +119,7 @@ function noticePriority(notice: ClassroomOverviewNotice): number {
   switch (notice.kind) {
     case 'no-group':
     case 'disabled-group':
+    case 'unprotected-machines':
       return 0;
     case 'absent-machines':
       return 1;
@@ -101,55 +130,85 @@ function noticePriority(notice: ClassroomOverviewNotice): number {
   }
 }
 
+export function resolveClassroomNavigation(
+  classroom: ClassroomNavigationSource,
+  groups: readonly GroupLike[] | null | undefined
+): ClassroomNavigation {
+  const activeGroupId = classroom.activeGroupId ?? classroom.activeGroup ?? null;
+  const source = inferGroupSource({
+    currentGroupSource: classroom.currentGroupSource,
+    activeGroupId,
+    activeGroupUnrestricted: classroom.activeGroupUnrestricted,
+    currentGroupId: classroom.currentGroupId,
+    defaultGroupId: classroom.defaultGroupId,
+  });
+
+  if (classroom.activeGroupUnrestricted === true && !classroom.currentGroupId) {
+    return { kind: 'manual-unrestricted', groupName: null, source };
+  }
+  if (!classroom.currentGroupId) {
+    return { kind: 'no-group', groupName: null, source };
+  }
+
+  const group = (groups ?? []).find((item) => item.id === classroom.currentGroupId);
+  if (!group) {
+    const displayName = classroom.currentGroupDisplayName?.trim()
+      ? classroom.currentGroupDisplayName
+      : null;
+    return { kind: 'unknown-group', groupName: displayName, source };
+  }
+  if (!isGroupEnabledLike(group)) {
+    return { kind: 'disabled-group', groupName: getGroupLabel(group), source };
+  }
+  return { kind: 'group', groupName: getGroupLabel(group), source };
+}
+
+function parseCurrentClass(
+  currentClass: ClassroomListModel['currentClass'],
+  now: number
+): ClassroomOverviewRow['currentClass'] {
+  if (!currentClass) return null;
+  const endsAt = typeof currentClass.endsAt === 'string' ? Date.parse(currentClass.endsAt) : NaN;
+  if (!Number.isFinite(endsAt) || endsAt <= now) return null;
+  const teacherName =
+    typeof currentClass.teacherName === 'string' ? currentClass.teacherName.trim() : '';
+  return { teacherName: teacherName.length > 0 ? teacherName : null, endsAt };
+}
+
+function machineProtectionOf(machine: Machine): MachineProtection | null {
+  if (machine.health === undefined) return null;
+  return classifyMachineProtection(machine.health);
+}
+
 export function buildClassroomOverview(input: ClassroomOverviewInput): ClassroomOverview {
   const { classrooms, groups, pendingPageRequests, appRequests, now, locale } = input;
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
-  const groupById = new Map((groups ?? []).map((group) => [group.id, group] as const));
   const rows: ClassroomOverviewRow[] = [];
   const notices: ClassroomOverviewNotice[] = [];
   let unverifiedGroupCount = 0;
   let manualUnrestrictedCount = 0;
+  let protectedChecked = 0;
+  let protectedOnline = 0;
 
   for (const classroom of classrooms ?? []) {
     const name = classroom.displayName || classroom.name;
-    const source = inferGroupSource({
-      currentGroupSource: classroom.currentGroupSource,
-      activeGroupId: classroom.activeGroupId,
-      activeGroupUnrestricted: classroom.activeGroupUnrestricted,
-      currentGroupId: classroom.currentGroupId,
-      defaultGroupId: classroom.defaultGroupId,
-    });
-
-    let navigation: ClassroomNavigation;
-    if (classroom.activeGroupUnrestricted === true && !classroom.currentGroupId) {
-      navigation = { kind: 'manual-unrestricted', groupName: null, source };
+    const navigation = resolveClassroomNavigation(classroom, groups);
+    if (navigation.kind === 'manual-unrestricted') {
       manualUnrestrictedCount += 1;
-    } else if (!classroom.currentGroupId) {
-      navigation = { kind: 'no-group', groupName: null, source };
+    } else if (navigation.kind === 'no-group') {
       if (classroom.machineCount > 0) {
         notices.push({ kind: 'no-group', classroomId: classroom.id, classroomName: name });
       }
-    } else {
-      const group = groupById.get(classroom.currentGroupId);
-      if (!group) {
-        const displayName = classroom.currentGroupDisplayName?.trim()
-          ? classroom.currentGroupDisplayName
-          : null;
-        navigation = { kind: 'unknown-group', groupName: displayName, source };
-        if (groups !== null) unverifiedGroupCount += 1;
-      } else if (!isGroupEnabledLike(group)) {
-        const groupName = getGroupLabel(group);
-        navigation = { kind: 'disabled-group', groupName, source };
-        if (classroom.machineCount > 0) {
-          notices.push({
-            kind: 'disabled-group',
-            classroomId: classroom.id,
-            classroomName: name,
-            groupName,
-          });
-        }
-      } else {
-        navigation = { kind: 'group', groupName: getGroupLabel(group), source };
+    } else if (navigation.kind === 'unknown-group') {
+      if (groups !== null) unverifiedGroupCount += 1;
+    } else if (navigation.kind === 'disabled-group') {
+      if (classroom.machineCount > 0) {
+        notices.push({
+          kind: 'disabled-group',
+          classroomId: classroom.id,
+          classroomName: name,
+          groupName: navigation.groupName ?? '',
+        });
       }
     }
 
@@ -182,12 +241,62 @@ export function buildClassroomOverview(input: ClassroomOverviewInput): Classroom
       });
     }
 
+    let unverifiedMachineCount = 0;
+    if (navigation.kind === 'group' || navigation.kind === 'unknown-group') {
+      const unprotected: { machine: Machine; reason: MachineProtectionReason }[] = [];
+      for (const machine of machines) {
+        if (machine.status !== 'online' || machine.decommission != null) continue;
+        const protection = machineProtectionOf(machine);
+        if (protection === null) continue;
+        protectedOnline += 1;
+        if (protection.state === 'unverified') {
+          unverifiedMachineCount += 1;
+          continue;
+        }
+        protectedChecked += 1;
+        if (protection.state === 'unprotected') {
+          unprotected.push({ machine, reason: protection.reason });
+        }
+      }
+
+      if (unprotected.length > 0) {
+        const reasonCounts = new Map<MachineProtectionReason, number>();
+        for (const item of unprotected) {
+          reasonCounts.set(item.reason, (reasonCounts.get(item.reason) ?? 0) + 1);
+        }
+        let reason = MACHINE_PROTECTION_REASON_ORDER[0] ?? 'filter-off';
+        let bestCount = -1;
+        for (const candidate of MACHINE_PROTECTION_REASON_ORDER) {
+          const count = reasonCounts.get(candidate) ?? 0;
+          if (count > bestCount) {
+            bestCount = count;
+            reason = candidate;
+          }
+        }
+        const machineNames = unprotected
+          .map((item) => formatMachineName(item.machine.hostname))
+          .sort((a, b) => collator.compare(a, b))
+          .slice(0, 3);
+        notices.push({
+          kind: 'unprotected-machines',
+          classroomId: classroom.id,
+          classroomName: name,
+          count: unprotected.length,
+          reason,
+          otherReasons: reasonCounts.size > 1,
+          machineNames,
+        });
+      }
+    }
+
     rows.push({
       classroomId: classroom.id,
       name,
       navigation,
+      currentClass: parseCurrentClass(classroom.currentClass, now),
       machineCount: classroom.machineCount,
       onlineMachineCount: classroom.onlineMachineCount,
+      unverifiedMachineCount,
       lastSeen,
     });
   }
@@ -240,5 +349,6 @@ export function buildClassroomOverview(input: ClassroomOverviewInput): Classroom
     unverifiedGroupCount,
     orphanAppRequestCount,
     manualUnrestrictedCount,
+    protection: protectedOnline > 0 ? { checked: protectedChecked, online: protectedOnline } : null,
   };
 }

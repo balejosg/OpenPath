@@ -5,12 +5,14 @@
 
 import {
   getScheduleClock as getDomainScheduleClock,
+  resolveScheduleEnd as resolveDomainScheduleEnd,
   resolveScheduleWallTime as resolveDomainScheduleWallTime,
   type ScheduleClock,
+  type ScheduleEndInput,
 } from '@openpath/domain-db/schedule-clock';
 import { config } from '../config.js';
 
-export type { ScheduleClock } from '@openpath/domain-db/schedule-clock';
+export type { ScheduleClock, ScheduleEndInput } from '@openpath/domain-db/schedule-clock';
 
 export function getConfiguredScheduleTimeZone(): string | undefined {
   return config.scheduleTimeZone;
@@ -37,4 +39,16 @@ export function resolveScheduleWallTime(
   timeZone: string | undefined = getConfiguredScheduleTimeZone()
 ): Date {
   return resolveDomainScheduleWallTime(reference, hours, minutes, timeZone);
+}
+
+/**
+ * End instant of the schedule active at `now`, evaluated in the configured
+ * schedule timezone; null when there is no valid end or it already passed.
+ */
+export function resolveScheduleEnd(
+  schedule: ScheduleEndInput,
+  now: Date,
+  timeZone: string | undefined = getConfiguredScheduleTimeZone()
+): Date | null {
+  return resolveDomainScheduleEnd(schedule, now, timeZone);
 }

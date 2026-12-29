@@ -90,6 +90,15 @@ export function DashboardStatusHeader({
 
       {!loading && (
         <div className="mt-2 space-y-2 text-sm text-slate-600">
+          {overview.protection !== null ? (
+            <p data-testid="dashboard-protection">
+              {t('dashboard.overview.protection', {
+                checked: overview.protection.checked,
+                online: overview.protection.online,
+              })}
+            </p>
+          ) : null}
+
           {!complete && noticeCount > 0 ? <p>{t('dashboard.overview.incomplete')}</p> : null}
 
           {!complete && missingText ? <p>{missingText}</p> : null}

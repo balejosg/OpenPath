@@ -46,6 +46,27 @@ const groups = [
   group('rg-off', 'retired-group', 'Retired group', false),
 ];
 
+const health = (overrides: Record<string, unknown> = {}) => ({
+  status: 'HEALTHY',
+  reasonCodes: [] as string[],
+  firewallActive: true,
+  dnsResolving: true,
+  reportedAt: iso(-1),
+  ...overrides,
+});
+
+/** Health per MACHINE_HOSTNAMES entry; the exempt machine is checked, not a red example. */
+const firstMachineHealth = [
+  health({ status: 'FAIL_OPEN', reasonCodes: ['fail_open_activated'] }),
+  health(),
+  health({ reasonCodes: ['appcontrol_edition_not_enforced'] }),
+  health(),
+  null,
+  null,
+  null,
+  null,
+];
+
 const noGroupMachines = [
   {
     id: 'rr-3-m1',
@@ -81,6 +102,7 @@ const classrooms = Array.from({ length: 24 }, (_, index) => {
           hostname,
           lastSeen: iso(-1),
           status: machine === 3 ? 'stale' : machine > 5 ? 'offline' : 'online',
+          health: firstMachineHealth[machine] ?? null,
           // The last row gets the longest menu and one more status line.
           ...(machine === MACHINE_HOSTNAMES.length - 1
             ? {
@@ -137,6 +159,14 @@ const classrooms = Array.from({ length: 24 }, (_, index) => {
     activeGroup: null,
     activeGroupId: null,
     ...groupState,
+    ...(index === 0
+      ? {
+          currentClass: {
+            teacherName: 'Maria Fernanda Gonzalez de la Torre',
+            endsAt: iso(2),
+          },
+        }
+      : {}),
     status: index % 5 === 4 ? 'degraded' : 'operational',
     machineCount: machines.length,
     onlineMachineCount: machines.filter((machine) => machine.status === 'online').length,

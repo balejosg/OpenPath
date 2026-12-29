@@ -11,6 +11,11 @@ import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { FilterChips } from '../ui/FilterChips';
 import EnrollmentPinPanel from './EnrollmentPinPanel';
 import { formatMachineName } from '../../lib/machine-name';
+import { resolveClassroomNavigation } from '../../lib/classroom-overview';
+import {
+  classifyMachineProtection,
+  machineProtectionReasonKey,
+} from '../../lib/machine-protection';
 
 type MachineFilter = 'all' | 'online' | 'offline' | 'firefox' | 'exempt';
 
@@ -108,6 +113,8 @@ export default function ClassroomMachinesCard({
   const diagnosticsVisible = admin || showDiagnostics || machineFilter === 'firefox';
 
   const machines = useMemo(() => classroom.machines ?? [], [classroom.machines]);
+  const navigationKind = resolveClassroomNavigation(classroom, groups).kind;
+  const protectionEvaluated = navigationKind === 'group' || navigationKind === 'unknown-group';
 
   const hasAnyDiagnostics = useMemo(
     () =>
@@ -428,6 +435,18 @@ export default function ClassroomMachinesCard({
                 const isExempt = exemption !== undefined;
                 const mutating = exemptionMutating[machine.id] ?? false;
                 const displayName = formatMachineName(machine.hostname);
+                const protection =
+                  protectionEvaluated &&
+                  machine.status === 'online' &&
+                  machine.decommission == null &&
+                  machine.health !== undefined
+                    ? classifyMachineProtection(machine.health)
+                    : null;
+                const unrestrictedExemption = exemption !== undefined && exemption.groupId == null;
+                const unprotectedReason =
+                  protection?.state === 'unprotected' && !unrestrictedExemption
+                    ? protection.reason
+                    : null;
 
                 const statusColor =
                   machine.status === 'online'
@@ -568,6 +587,13 @@ export default function ClassroomMachinesCard({
                           >
                             {statusLine}
                           </p>
+                          {unprotectedReason ? (
+                            <p className="text-xs text-red-600 break-words">
+                              {t('machineProtection.unprotected', {
+                                reason: t(machineProtectionReasonKey(unprotectedReason)),
+                              })}
+                            </p>
+                          ) : null}
                           {diagnosticsVisible && postureEntries.length > 0 && (
                             <p
                               className={`text-xs text-slate-500 ${CUT_WITH_MOUSE}`}

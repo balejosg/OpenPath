@@ -6,6 +6,7 @@ import {
   type CurrentGroupSource as SharedCurrentGroupSource,
 } from '@openpath/shared/classroom-status';
 import { deriveMachineDecommissionState, type MachineDecommissionStatus } from '@openpath/shared';
+import type { MachineHealthSnapshot } from '@openpath/domain-db/machine-health';
 import type { JWTPayload } from '../types/index.js';
 
 export type MachineStatus = SharedMachineStatus;
@@ -19,6 +20,19 @@ export interface RegisterMachineInput {
   version?: string | undefined;
 }
 
+export interface MachineHealthInfo {
+  status: string;
+  reasonCodes: string[];
+  firewallActive: boolean | null;
+  dnsResolving: boolean | null;
+  reportedAt: string;
+}
+
+export interface ClassroomCurrentClass {
+  teacherName: string | null;
+  endsAt: string;
+}
+
 export interface MachineInfo {
   id: string;
   hostname: string;
@@ -27,6 +41,7 @@ export interface MachineInfo {
   configPosture: Record<string, string> | null;
   firefoxRegistration: { registered: number; targetCount: number; lastCheckedAt?: string } | null;
   decommission: MachineDecommissionStatus | null;
+  health?: MachineHealthInfo | null;
 }
 
 export interface MachineRegistrationResult {
@@ -51,6 +66,7 @@ export interface ClassroomWithMachines {
   updatedAt: string;
   currentGroupId: string | null;
   currentGroupSource: CurrentGroupSource;
+  currentClass?: ClassroomCurrentClass | null;
   machines: MachineInfo[];
   machineCount: number;
   status: ClassroomStatus;
@@ -185,28 +201,60 @@ export function toMachineDecommissionStatus(
   };
 }
 
+export interface MachineIdentityColumns {
+  id: string;
+  hostname: string;
+  lastSeen: Date | null;
+  configPosture?: Record<string, string> | null;
+  firefoxRegistration?: {
+    registered: number;
+    targetCount: number;
+    lastCheckedAt?: string;
+  } | null;
+}
+
+export function isMachineEligibleForHealth(
+  machine: MachineDecommissionColumns & Pick<MachineIdentityColumns, 'lastSeen'>,
+  now: Date
+): boolean {
+  return (
+    calculateMachineStatus(machine.lastSeen, now) === 'online' &&
+    toMachineDecommissionStatus(machine) === null
+  );
+}
+
 export function toMachineInfo(
-  machine: MachineDecommissionColumns & {
-    id: string;
-    hostname: string;
-    lastSeen: Date | null;
-    configPosture?: Record<string, string> | null;
-    firefoxRegistration?: {
-      registered: number;
-      targetCount: number;
-      lastCheckedAt?: string;
-    } | null;
-  }
+  machine: MachineDecommissionColumns & MachineIdentityColumns,
+  now: Date = new Date(),
+  health?: MachineHealthSnapshot | null
 ): MachineInfo {
   return {
     id: machine.id,
     hostname: machine.hostname,
     lastSeen: machine.lastSeen?.toISOString() ?? null,
-    status: calculateMachineStatus(machine.lastSeen),
+    status: calculateMachineStatus(machine.lastSeen, now),
     configPosture: machine.configPosture ?? null,
     firefoxRegistration: machine.firefoxRegistration ?? null,
     decommission: toMachineDecommissionStatus(machine),
+    ...(health !== undefined
+      ? {
+          health: health
+            ? {
+                status: health.status,
+                reasonCodes: health.reasonCodes,
+                firewallActive: health.firewallActive,
+                dnsResolving: health.dnsResolving,
+                reportedAt: health.reportedAt.toISOString(),
+              }
+            : null,
+        }
+      : {}),
   };
+}
+
+export interface BuildClassroomListExtras {
+  currentClass: ClassroomCurrentClass | null;
+  healthByHostname: ReadonlyMap<string, MachineHealthSnapshot>;
 }
 
 export function buildClassroomWithMachines(
@@ -238,9 +286,21 @@ export function buildClassroomWithMachines(
   scope?: {
     currentGroupId: string | null;
     currentGroupSource: unknown;
-  } | null
+  } | null,
+  now: Date = new Date(),
+  extras?: BuildClassroomListExtras | null
 ): ClassroomWithMachines {
-  const machines = rawMachines.map(toMachineInfo);
+  const machines = rawMachines.map((machine) =>
+    extras
+      ? toMachineInfo(
+          machine,
+          now,
+          isMachineEligibleForHealth(machine, now)
+            ? (extras.healthByHostname.get(machine.hostname) ?? null)
+            : null
+        )
+      : toMachineInfo(machine, now)
+  );
   const status = calculateClassroomStatus(machines);
   const onlineMachineCount = machines.filter((machine) => machine.status === 'online').length;
 
@@ -259,6 +319,7 @@ export function buildClassroomWithMachines(
     updatedAt: (classroom.updatedAt ?? new Date()).toISOString(),
     currentGroupId: scope?.currentGroupId ?? null,
     currentGroupSource: normalizeCurrentGroupSource(scope?.currentGroupSource),
+    ...(extras ? { currentClass: extras.currentClass } : {}),
     machines,
     machineCount: machines.length,
     status,

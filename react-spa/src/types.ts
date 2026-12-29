@@ -27,6 +27,19 @@ export type MachineStatus = SharedMachineStatus;
 
 export type CurrentGroupSource = SharedCurrentGroupSource;
 
+export interface ClassroomCurrentClass {
+  teacherName: string | null;
+  endsAt: string;
+}
+
+export interface MachineHealth {
+  status: string;
+  reasonCodes: string[];
+  firewallActive: boolean | null;
+  dnsResolving: boolean | null;
+  reportedAt: string;
+}
+
 export interface Classroom {
   id: string;
   name: string;
@@ -39,6 +52,7 @@ export interface Classroom {
   currentGroupId: string | null;
   currentGroupDisplayName?: string | null;
   currentGroupSource?: CurrentGroupSource;
+  currentClass?: ClassroomCurrentClass | null;
   status: ClassroomStatus;
   onlineMachineCount: number;
   captivePortalDomains?: string[];
@@ -60,6 +74,7 @@ export interface Classroom {
       targetCount: number;
       lastCheckedAt?: string;
     } | null;
+    health?: MachineHealth | null;
     // Remote-uninstall (decommission) progress. Mirrors MachineDecommissionStatus
     // in @openpath/shared (inline copy — never import runtime values from the
     // shared barrel into react-spa).

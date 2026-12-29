@@ -112,7 +112,7 @@ export async function getCurrentSchedulesByClassroomIds(
         sql`${schedules.startAt} <= ${date} AND ${schedules.endAt} > ${date}`
       )
     )
-    .orderBy(schedules.classroomId, schedules.startAt);
+    .orderBy(schedules.classroomId, schedules.startAt, schedules.id);
 
   for (const row of oneOffRows) {
     if (!result.has(row.classroomId)) {
@@ -138,7 +138,7 @@ export async function getCurrentSchedulesByClassroomIds(
         sql`${schedules.endTime} > ${currentTime}::time`
       )
     )
-    .orderBy(schedules.classroomId, schedules.startTime);
+    .orderBy(schedules.classroomId, schedules.startTime, schedules.id);
 
   for (const row of weeklyRows) {
     if (!result.has(row.classroomId)) {

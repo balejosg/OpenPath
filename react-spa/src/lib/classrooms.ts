@@ -38,6 +38,7 @@ export interface ClassroomListModel {
   currentGroupId: string | null;
   currentGroupDisplayName: string | null;
   currentGroupSource: CurrentGroupSource | null;
+  currentClass?: Classroom['currentClass'];
   status: Classroom['status'];
   onlineMachineCount: number;
   captivePortalDomains?: string[];
@@ -74,6 +75,7 @@ export function readClassroomListMetadata(item: ClassroomListItem): ClassroomLis
 
 export function toClassroomListModel(item: ClassroomListItem): ClassroomListModel {
   const metadata = readClassroomListMetadata(item);
+  const currentClass = item.currentClass;
 
   return {
     id: item.id,
@@ -87,6 +89,7 @@ export function toClassroomListModel(item: ClassroomListItem): ClassroomListMode
     currentGroupId: item.currentGroupId ?? null,
     currentGroupDisplayName: metadata.currentGroupDisplayName,
     currentGroupSource: item.currentGroupSource,
+    ...(currentClass !== undefined ? { currentClass } : {}),
     status: item.status,
     onlineMachineCount: item.onlineMachineCount,
     captivePortalDomains: item.captivePortalDomains,
@@ -114,6 +117,7 @@ export function toClassroomFromModel(model: ClassroomListModel): Classroom {
     currentGroupId: model.currentGroupId,
     currentGroupDisplayName: model.currentGroupDisplayName,
     currentGroupSource: model.currentGroupSource ?? undefined,
+    ...(model.currentClass !== undefined ? { currentClass: model.currentClass } : {}),
     status: model.status,
     onlineMachineCount: model.onlineMachineCount,
     captivePortalDomains: model.captivePortalDomains ?? [],

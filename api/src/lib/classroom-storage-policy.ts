@@ -1,4 +1,5 @@
 import { getCurrentSchedule, getCurrentSchedulesByClassroomIds } from './schedule-storage.js';
+import type { DBSchedule } from './schedule-storage-shared.js';
 import { getActiveMachineExemption } from './exemption-storage.js';
 import {
   buildClassroomPolicyScope,
@@ -38,22 +39,39 @@ export async function resolveClassroomPolicyScope(
   return await resolveClassroomPolicyScopeForRecord(classroom, now);
 }
 
-export async function resolveClassroomPolicyScopesForClassrooms(
+export interface ClassroomPolicyScopesAndSchedules {
+  scopes: Map<string, ClassroomPolicyScope>;
+  schedules: Map<string, DBSchedule>;
+}
+
+export async function resolveClassroomPolicyScopesAndSchedulesForClassrooms(
   classroomRecords: ClassroomPolicyScopeSource[],
   now: Date = new Date()
-): Promise<Map<string, ClassroomPolicyScope>> {
+): Promise<ClassroomPolicyScopesAndSchedules> {
   const normalizedClassrooms = classroomRecords.filter((classroom) => classroom.id.length > 0);
-  const scheduleMap = await getCurrentSchedulesByClassroomIds(
+  const schedules = await getCurrentSchedulesByClassroomIds(
     normalizedClassrooms.map((classroom) => classroom.id),
     now
   );
 
-  return new Map(
+  const scopes = new Map(
     normalizedClassrooms.map((classroom) => [
       classroom.id,
-      buildClassroomPolicyScope(classroom, scheduleMap.get(classroom.id)?.groupId ?? null),
+      buildClassroomPolicyScope(classroom, schedules.get(classroom.id)?.groupId ?? null),
     ])
   );
+  return { scopes, schedules };
+}
+
+export async function resolveClassroomPolicyScopesForClassrooms(
+  classroomRecords: ClassroomPolicyScopeSource[],
+  now: Date = new Date()
+): Promise<Map<string, ClassroomPolicyScope>> {
+  const { scopes } = await resolveClassroomPolicyScopesAndSchedulesForClassrooms(
+    classroomRecords,
+    now
+  );
+  return scopes;
 }
 
 export async function resolveEffectiveClassroomPolicyContext(

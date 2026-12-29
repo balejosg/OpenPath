@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ClassroomOverviewNotice } from '../../lib/classroom-overview';
+import { machineProtectionReasonKey } from '../../lib/machine-protection';
 import { useOpenPathI18n } from '../../i18n/product-i18n';
 import { Button } from '../ui/Button';
 
@@ -19,7 +20,7 @@ function severityClasses(kind: ClassroomOverviewNotice['kind']): {
   container: string;
   dot: string;
 } {
-  if (kind === 'no-group' || kind === 'disabled-group') {
+  if (kind === 'no-group' || kind === 'disabled-group' || kind === 'unprotected-machines') {
     return { container: 'border-red-200 bg-red-50', dot: 'bg-red-500' };
   }
   if (kind === 'absent-machines') {
@@ -71,6 +72,36 @@ export function DashboardAttentionList({
               actionLabel = t('dashboard.overview.action.openClassroom');
               onAction = () =>
                 onNavigateToClassroom({ id: notice.classroomId, name: notice.classroomName });
+            }
+          } else if (notice.kind === 'unprotected-machines') {
+            const reason = t(machineProtectionReasonKey(notice.reason));
+            const reasonText = notice.otherReasons
+              ? t('dashboard.overview.attention.otherReasons', { reason })
+              : reason;
+            text =
+              notice.count === 1
+                ? t('dashboard.overview.attention.unprotectedSingular', { reason: reasonText })
+                : t('dashboard.overview.attention.unprotectedPlural', {
+                    count: notice.count,
+                    reason: reasonText,
+                  });
+            if (notice.machineNames.length > 0) {
+              const more = notice.count - notice.machineNames.length;
+              namesText =
+                more > 0
+                  ? t('dashboard.overview.attention.namesMore', {
+                      names: notice.machineNames.join(', '),
+                      count: more,
+                    })
+                  : notice.machineNames.join(', ');
+            }
+            if (onNavigateToClassroom) {
+              actionLabel = t('dashboard.overview.action.viewComputers');
+              onAction = () =>
+                onNavigateToClassroom(
+                  { id: notice.classroomId, name: notice.classroomName },
+                  'machines'
+                );
             }
           } else if (notice.kind === 'absent-machines') {
             text =
