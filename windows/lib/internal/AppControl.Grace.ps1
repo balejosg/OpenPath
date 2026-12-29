@@ -1,5 +1,6 @@
 # AppControl classroom app grace: per-process 120 second grace ledger,
-# path-free per-student status files, and PID-verified forced close.
+# path-free per-student status files, PID-verified forced close, and a reserve
+# notice in sessions without the tray icon.
 # Leaf helper dot-sourced by AppControl, the watchdog and the update runtime.
 
 $graceLeafRoot = $PSScriptRoot
@@ -30,6 +31,9 @@ if (-not (Get-Command -Name 'Get-OpenPathMdmAppLockerPolicyXml' -ErrorAction Sil
 
 if (-not (Get-Command -Name 'Get-OpenPathLocalGroupMemberSids' -ErrorAction SilentlyContinue)) {
     . (Join-Path $graceLeafRoot 'LocalGroupMembers.ps1')
+}
+if (-not (Get-Command -Name 'Send-OpenPathSessionMessage' -ErrorAction SilentlyContinue)) {
+    . (Join-Path $graceLeafRoot 'SessionProcess.ps1')
 }
 
 function ConvertTo-OpenPathAppGraceUtc {
@@ -415,18 +419,9 @@ function Get-OpenPathAppGraceDisplayName {
     }
 }
 
-function Write-OpenPathAppGraceUserFiles {
+function Get-OpenPathAppGraceProgramGroups {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
-        [AllowNull()][AllowEmptyCollection()][object[]]$Entries = @()
-    )
-
-    $graceRoot = Get-OpenPathAppGraceRootPath -OpenPathRoot $OpenPathRoot
-    if (-not (Test-Path -LiteralPath $graceRoot)) {
-        New-Item -ItemType Directory -Path $graceRoot -Force | Out-Null
-    }
-    Set-OpenPathAppGraceDirectoryAcl -Path $graceRoot
+    param([AllowNull()][AllowEmptyCollection()][object[]]$Entries = @())
 
     # The student sees programs, not processes: VS Code alone runs ~9 Code.exe. One entry per
     # signed product (or per file name when unsigned), with the earliest deadline.
@@ -478,6 +473,28 @@ function Write-OpenPathAppGraceUserFiles {
             deadlineUtc   = [string]$entry.deadlineUtc
         }
     }
+    return [pscustomobject][ordered]@{
+        Sids  = @($sids)
+        BySid = $bySid
+    }
+}
+
+function Write-OpenPathAppGraceUserFiles {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Entries = @()
+    )
+
+    $graceRoot = Get-OpenPathAppGraceRootPath -OpenPathRoot $OpenPathRoot
+    if (-not (Test-Path -LiteralPath $graceRoot)) {
+        New-Item -ItemType Directory -Path $graceRoot -Force | Out-Null
+    }
+    Set-OpenPathAppGraceDirectoryAcl -Path $graceRoot
+
+    $groups = Get-OpenPathAppGraceProgramGroups -Entries @($Entries)
+    $sids = @($groups.Sids)
+    $bySid = $groups.BySid
 
     foreach ($sid in @($sids)) {
         $sidPath = Join-Path $graceRoot ($sid + '.json')
@@ -1125,6 +1142,189 @@ function Test-OpenPathProcessAllowedByEffectivePolicy {
     return [bool]$allowed
 }
 
+function Test-OpenPathAppGracePolicyDecidesExecutables {
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyString()][string]$PolicyXml = '')
+
+    try {
+        if ([string]::IsNullOrWhiteSpace($PolicyXml)) { return $false }
+        $document = New-Object System.Xml.XmlDocument
+        $document.XmlResolver = $null
+        $document.LoadXml([string]$PolicyXml)
+        $root = $document.DocumentElement
+        if ($null -eq $root -or $root.LocalName -ne 'AppLockerPolicy') { return $false }
+        if (-not (Get-Command -Name 'Test-OpenPathMdmRuleCollectionActive' -ErrorAction SilentlyContinue)) {
+            return $false
+        }
+        foreach ($node in @($root.ChildNodes)) {
+            if ($null -eq $node -or $node.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+            if ($node.LocalName -ne 'RuleCollection') { continue }
+            if ([string]$node.GetAttribute('Type') -ne 'Exe') { continue }
+            if (Test-OpenPathMdmRuleCollectionActive -Collection $node) { return $true }
+        }
+        return $false
+    }
+    catch {
+        return $false
+    }
+}
+
+function ConvertTo-OpenPathAppGraceNoticeName {
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyString()][string]$Name = '')
+
+    $text = ([regex]::Replace([string]$Name, '\s+', ' ')).Trim()
+    if ($text.Length -gt 60) {
+        $length = 60
+        if ([char]::IsHighSurrogate($text[$length - 1])) {
+            $length--
+        }
+        $text = $text.Substring(0, $length).TrimEnd()
+    }
+    return $text
+}
+
+function Get-OpenPathAppGraceClosingNotice {
+    # Text for the student. Escaped, because this file is ASCII. The escapes are
+    # removed before the names are inserted: a name may contain backslashes or braces.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyCollection()][string[]]$Names = @(),
+        [string]$Language = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+    )
+
+    $templates = @{
+        'es' = 'Guarda tu trabajo. Dentro de 2 minutos se cerrar\u00e1n estas aplicaciones, que no est\u00e1n permitidas en clase: {list}.'
+        'en' = 'Save your work. In 2 minutes these apps will close because they are not allowed during class: {list}.'
+    }
+    $languageKey = if ($Language -eq 'es') { 'es' } else { 'en' }
+    $template = [regex]::Unescape([string]$templates[$languageKey])
+
+    $cleaned = @()
+    foreach ($name in @($Names)) {
+        if ($null -eq $name) { continue }
+        $cleanName = ConvertTo-OpenPathAppGraceNoticeName -Name ([string]$name)
+        if ([string]::IsNullOrWhiteSpace($cleanName)) { continue }
+        $cleaned += $cleanName
+    }
+    $shown = @($cleaned | Select-Object -First 5)
+    if ($cleaned.Count -gt 5) {
+        $remaining = $cleaned.Count - 5
+        if ($languageKey -eq 'es') {
+            $more = ' y ' + $remaining + ' m' + [char]0xE1 + 's'
+        }
+        else {
+            $more = ' and ' + $remaining + ' more'
+        }
+        $list = ($shown -join ', ') + $more
+    }
+    else {
+        $list = $shown -join ', '
+    }
+    return $template.Replace('{list}', $list)
+}
+
+function Test-OpenPathAppGraceTrayRunning {
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Snapshot = @(),
+        [AllowNull()][string]$UserSid = '',
+        [int]$SessionId = 0,
+        [AllowNull()][string]$OpenPathRoot = ''
+    )
+
+    if ($SessionId -le 0) { return $false }
+    if ([string]::IsNullOrWhiteSpace($UserSid)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($OpenPathRoot)) { return $false }
+    $trayDirectory = ([string]$OpenPathRoot).Replace('\', '/').TrimEnd('/') + '/tray'
+    foreach ($process in @($Snapshot)) {
+        if ($null -eq $process) { continue }
+        if ([int]$process.SessionId -ne $SessionId) { continue }
+        if (-not ([string]$process.UserSid).Equals([string]$UserSid, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $path = ([string]$process.ExecutablePath).Replace('\', '/')
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        $separator = $path.LastIndexOf('/')
+        if ($separator -lt 0) { continue }
+        $directory = $path.Substring(0, $separator)
+        if (-not $directory.Equals($trayDirectory, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $name = $path.Substring($separator + 1)
+        if ($name -match '^OpenPath-Tray-[0-9A-Fa-f]{8}\.exe$') { return $true }
+    }
+    return $false
+}
+
+function Send-OpenPathAppGraceClosingNotices {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$OpenPathRoot,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Snapshot = @(),
+        [AllowNull()][AllowEmptyCollection()][object[]]$NewEntries = @(),
+        [int]$GraceSeconds = 120
+    )
+
+    if (@($NewEntries).Count -eq 0) { return }
+    $timeoutSeconds = [int][Math]::Max(1, $GraceSeconds - 10)
+    $sessions = [System.Collections.Generic.List[int]]::new()
+    $entriesBySession = @{}
+    foreach ($item in @($NewEntries)) {
+        if ($null -eq $item -or $null -eq $item.Entry) { continue }
+        $sessionId = [int]$item.SessionId
+        if ($sessionId -le 0) { continue }
+        if (-not $entriesBySession.ContainsKey($sessionId)) {
+            $entriesBySession[$sessionId] = [System.Collections.Generic.List[object]]::new()
+            [void]$sessions.Add($sessionId)
+        }
+        [void]$entriesBySession[$sessionId].Add($item.Entry)
+    }
+
+    foreach ($sessionId in @($sessions.ToArray())) {
+        try {
+            $userEntries = @()
+            $hasTrayBySid = @{}
+            foreach ($entry in @($entriesBySession[$sessionId])) {
+                if ($null -eq $entry) { continue }
+                $sid = [string]$entry.userSid
+                if ([string]::IsNullOrWhiteSpace($sid)) { continue }
+                if (-not $hasTrayBySid.ContainsKey($sid)) {
+                    $hasTrayBySid[$sid] = Test-OpenPathAppGraceTrayRunning `
+                        -Snapshot $Snapshot `
+                        -UserSid $sid `
+                        -SessionId $sessionId `
+                        -OpenPathRoot $OpenPathRoot
+                }
+                if ($hasTrayBySid[$sid]) { continue }
+                $userEntries += $entry
+            }
+            if (@($userEntries).Count -eq 0) { continue }
+
+            $groups = Get-OpenPathAppGraceProgramGroups -Entries @($userEntries)
+            $names = [System.Collections.Generic.List[string]]::new()
+            $seen = @{}
+            foreach ($sid in @($groups.Sids)) {
+                foreach ($key in @($groups.BySid[$sid].Keys)) {
+                    $program = $groups.BySid[$sid][$key]
+                    $displayName = ConvertTo-OpenPathAppGraceNoticeName -Name ([string]$program.displayName)
+                    if ([string]::IsNullOrWhiteSpace($displayName)) { continue }
+                    $lookup = $displayName.ToLowerInvariant()
+                    if ($seen.ContainsKey($lookup)) { continue }
+                    $seen[$lookup] = $true
+                    [void]$names.Add($displayName)
+                }
+            }
+            if ($names.Count -eq 0) { continue }
+
+            $message = Get-OpenPathAppGraceClosingNotice -Names @($names.ToArray())
+            $sent = Send-OpenPathSessionMessage -SessionId $sessionId -Message $message -TimeoutSeconds $timeoutSeconds
+            if (-not $sent) {
+                Write-OpenPathLog "Could not show the AppControl grace notice in session ${sessionId}" -Level WARN
+            }
+        }
+        catch {
+            Write-OpenPathLog "Could not show the AppControl grace notice in session ${sessionId}: $_" -Level WARN
+        }
+    }
+}
+
 function Update-OpenPathAppGraceLedger {
     <#
     .SYNOPSIS
@@ -1177,13 +1377,24 @@ function Update-OpenPathAppGraceLedger {
     }
     Reset-OpenPathAppGracePolicyCache
     $effectivePolicyXml = Get-OpenPathAppEffectivePolicyXml -OpenPathRoot $OpenPathRoot
+    $policyDecidesExecutables = Test-OpenPathAppGracePolicyDecidesExecutables -PolicyXml $effectivePolicyXml
     $snapshot = @(Get-OpenPathRestrictedProcessSnapshot)
     $entries = [System.Collections.Generic.List[object]]::new()
+    $newEntries = [System.Collections.Generic.List[object]]::new()
     foreach ($process in $snapshot) {
         if ($null -eq $process) { continue }
         $key = [string]$process.ProcessId + '|' + [string]$process.CreationDateUtcTicks + '|' + ([string]$process.UserSid).ToLowerInvariant()
         if ($existingByKey.ContainsKey($key)) {
-            $entries.Add($existingByKey[$key])
+            $existingEntry = $existingByKey[$key]
+            $allowedExisting = $false
+            if ($policyDecidesExecutables) {
+                $allowedExisting = Test-OpenPathProcessAllowedByEffectivePolicy `
+                    -ExecutablePath ([string]$existingEntry.imagePath) `
+                    -UserSid ([string]$existingEntry.userSid) `
+                    -PolicyXml $effectivePolicyXml
+            }
+            if ($allowedExisting) { continue }
+            $entries.Add($existingEntry)
             continue
         }
         # Protected processes (for example DefenderSessionHelper.exe, started by Windows
@@ -1197,15 +1408,20 @@ function Update-OpenPathAppGraceLedger {
         if ($allowed) { continue }
         $identity = Get-OpenPathAppGraceFileIdentity -Path ([string]$process.ExecutablePath)
         $deadline = $now.AddSeconds($GraceSeconds)
-        $entries.Add([pscustomobject][ordered]@{
-                processId            = [int]$process.ProcessId
-                creationDateUtcTicks = [long]$process.CreationDateUtcTicks
-                userSid              = [string]$process.UserSid
-                imagePath            = [string]$process.ExecutablePath
-                publisherName        = [string]$identity.publisherName
-                productName          = [string]$identity.productName
-                requestable          = [bool]$identity.requestable
-                deadlineUtc          = $deadline.ToString('o')
+        $newEntry = [pscustomobject][ordered]@{
+            processId            = [int]$process.ProcessId
+            creationDateUtcTicks = [long]$process.CreationDateUtcTicks
+            userSid              = [string]$process.UserSid
+            imagePath            = [string]$process.ExecutablePath
+            publisherName        = [string]$identity.publisherName
+            productName          = [string]$identity.productName
+            requestable          = [bool]$identity.requestable
+            deadlineUtc          = $deadline.ToString('o')
+        }
+        $entries.Add($newEntry)
+        $newEntries.Add([pscustomobject][ordered]@{
+                Entry     = $newEntry
+                SessionId = [int]$process.SessionId
             })
     }
     $orderedEntries = @($entries.ToArray() | Sort-Object deadlineUtc, processId)
@@ -1218,7 +1434,20 @@ function Update-OpenPathAppGraceLedger {
         updatedAt         = $now.ToString('o')
         entries           = @($orderedEntries)
     }
-    return (Write-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot -Ledger $ledger)
+    $savedLedger = Write-OpenPathAppGraceLedger -OpenPathRoot $OpenPathRoot -Ledger $ledger
+    if ($newEntries.Count -gt 0) {
+        try {
+            $null = Send-OpenPathAppGraceClosingNotices `
+                -OpenPathRoot $OpenPathRoot `
+                -Snapshot $snapshot `
+                -NewEntries @($newEntries.ToArray()) `
+                -GraceSeconds $GraceSeconds
+        }
+        catch {
+            Write-OpenPathLog "Could not show the AppControl grace notice: $_" -Level WARN
+        }
+    }
+    return $savedLedger
 }
 
 function Stop-OpenPathRestrictedProcessTree {

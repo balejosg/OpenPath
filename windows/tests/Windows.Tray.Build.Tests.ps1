@@ -14,7 +14,7 @@
         Set-Content -LiteralPath $script:Source -Value "// fixture tray source" -Encoding ASCII
     }
 
-    It "compiles the tray as winexe with the five references and writes current.json without a BOM" {
+    It "compiles the tray as winexe with the six compiler arguments and writes current.json without a BOM" {
         $script:CompilerRequest = $null
         $compiler = {
             param($SourcePath, $OutputPath, $Target, $References)
@@ -44,7 +44,8 @@
         $script:CompilerRequest.References | Should -Contain "System.Windows.Forms.dll"
         $script:CompilerRequest.References | Should -Contain "System.Drawing.dll"
         $script:CompilerRequest.References | Should -Contain "System.Runtime.Serialization.dll"
-        @($script:CompilerRequest.References).Count | Should -Be 5
+        $script:CompilerRequest.References | Should -Contain "/codepage:65001"
+        @($script:CompilerRequest.References).Count | Should -Be 6
         Test-Path -LiteralPath $oldExe | Should -BeFalse
         $currentPath = Join-Path (Join-Path $script:Root "tray") "current.json"
         $bytes = [System.IO.File]::ReadAllBytes($currentPath)
@@ -146,7 +147,7 @@
     }
 
     It "exposes the tray membership, single-instance, self-restart, privacy and grace UI contracts in the C# source" {
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw
+        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
         foreach ($needle in @(
                 'Local\\OpenPath-Tray',
                 '--self-test',
@@ -167,8 +168,8 @@
                 'Navegación libre: no hay apps bloqueadas',
                 'Solicitar desbloqueo',
                 'No se puede solicitar',
-                'Has enviado muchas solicitudes. Espera un minuto',
-                'Ya está permitida. Si no se abre, quizá la estás abriendo desde Descargas o el Escritorio',
+                'Se han enviado muchas solicitudes desde este equipo. Espera un minuto',
+                'Esta aplicación ya está permitida, pero Windows la ha bloqueado',
                 'sampleBinary',
                 'displayName',
                 'publisherName',
@@ -189,10 +190,21 @@
         $loader | Should -Match 'config\.MachineToken\.Length == 0 && marker >= 0'
     }
 
-    It "reports never-approvable only for the APP_NEVER_APPROVABLE code, not for any refused request" {
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $source | Should -Match 'if \(string\.Equals\(code, "APP_NEVER_APPROVABLE", StringComparison\.OrdinalIgnoreCase\)\)'
-        $source | Should -Not -Match 'StatusCode == 403'
+    It "treats a 403 as not ready unless the body carries the APP_NEVER_APPROVABLE code" {
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $notReady = @($fixture.httpSubmit | Where-Object {
+                $_.statusCode -eq 403 -and
+                ([string]$_.body -notmatch 'APP_NEVER_APPROVABLE') -and
+                $_.expectedKind -eq 'not-ready'
+            })
+        $never = @($fixture.httpSubmit | Where-Object {
+                $_.statusCode -eq 403 -and
+                ([string]$_.body -match 'APP_NEVER_APPROVABLE') -and
+                $_.expectedKind -eq 'never-approvable'
+            })
+        $notReady.Count | Should -Be 1
+        $never.Count | Should -Be 1
     }
 
     It "keeps the tray self-test fixture cases aligned with the shared contract" {
@@ -233,55 +245,57 @@
         @($fixture.classifications | Where-Object { $_.neverApprovableKeys -and $_.expected -eq 'never-approvable' }).Count | Should -Be 1
     }
 
-    It "tells the student that a requestable app was blocked and how to request it" {
+    It "keeps blocked requestable notice cases in the self-test fixture" {
         # Lab: the notice only showed "Sysinternals Process Explorer", with no verb.
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $notice = [regex]::Match($source, 'if \(showBalloon\)[\s\S]*?ShowBalloonTip\(5000, "OpenPath", message, ToolTipIcon\.Warning\);')
-        $notice.Success | Should -BeTrue
-        $notice.Value | Should -Match 'T\("blocked-requestable"\)'
-        $source.Contains('Bloqueada. Haz doble clic en el icono de OpenPath para solicitar el desbloqueo') | Should -BeTrue
-        $source.Contains('Blocked. Double-click the OpenPath icon to request it') | Should -BeTrue
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cases = @($fixture.notices | Where-Object { $_.kind -eq 'blocked-requestable' })
+        @($cases | Where-Object { $_.spanish -eq $true -and $_.expectedTitle -eq 'Aplicación bloqueada' -and $_.expectedText -match 'solicitar el desbloqueo' }).Count | Should -Be 1
+        @($cases | Where-Object { $_.spanish -eq $false -and $_.expectedTitle -eq 'App blocked' -and $_.expectedText -match 'request to unblock it' }).Count | Should -Be 1
     }
 
-    It "keeps the grace countdown and the request form above the student's apps" {
-        # Lab: a tray that had no recent input showed the countdown behind VS Code (Windows
-        # refuses foreground to background processes), so the student never saw it.
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $grace = [regex]::Match($source, '_graceForm = new Form\(\);[\s\S]*?_graceForm\.Show\(\);')
-        $grace.Success | Should -BeTrue
-        $grace.Value | Should -Match '_graceForm\.TopMost = true;'
-        $request = [regex]::Match($source, 'private void ShowRequestForm\(BlockInfo block\)[\s\S]*?form\.Show\(\);')
-        $request.Success | Should -BeTrue
-        $request.Value | Should -Match 'form\.TopMost = true;'
-    }
-
-    It "labels the reason box of the request form above it" {
-        # Lab: the label was hidden and never added, so the student saw an unexplained box.
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $request = [regex]::Match($source, 'private void ShowRequestForm\(BlockInfo block\)[\s\S]*?form\.Show\(\);')
-        $request.Success | Should -BeTrue
-        $request.Value | Should -Match 'form\.Controls\.Add\(reasonLabel\);'
-        $request.Value | Should -Not -Match 'reasonLabel\.Visible = false'
-        $top = @{}
-        foreach ($name in @('title', 'reasonLabel', 'reasonBox', 'send')) {
-            $m = [regex]::Match($request.Value, "\b$name\.Top = (\d+);")
-            $m.Success | Should -BeTrue -Because "$name sets its Top"
-            $top[$name] = [int]$m.Groups[1].Value
+    It "keeps countdown and request window UI cases in the self-test fixture" {
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ui = $fixture.uiSelfTest
+        $ui | Should -Not -BeNullOrEmpty
+        @($ui.languages) | Should -Be @('es', 'en')
+        $ui.workingAreaHeight | Should -Be 720
+        $ui.longNameLength | Should -Be 120
+        $ui.noteLength | Should -Be 500
+        @($ui.countdownRowCounts) | Should -Be @(1, 5, 12)
+        foreach ($state in @('blocked', 'unanswered', 'rejected', 'rejected-again', 'pending', 'approved-on-way', 'approved', 'unsigned', 'never-approvable', 'already-allowed', 'sending')) {
+            @($ui.requestStates) | Should -Contain $state
         }
-        $top['reasonLabel'] | Should -BeGreaterOrEqual ($top['title'] + 20)
-        $top['reasonBox'] | Should -BeGreaterOrEqual ($top['reasonLabel'] + 20)
-        $top['send'] | Should -BeGreaterOrEqual ($top['reasonBox'] + 28)
     }
 
-    It "sizes each grace row to its content and leaves the spare height to a filler row" {
+    It "keeps the request form field and overlap cases in the self-test fixtures" {
+        # Lab: the label was hidden and never added, so the student saw an unexplained box.
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $blocked = @($fixture.requestViews | Where-Object { $_.state -eq 'blocked' -and $_.spanish -eq $true -and $_.requestAgain -eq $false -and $_.errorKey -eq '' -and $_.expectedShowReason -eq $true -and $_.expectedFieldsEnabled -eq $true })
+        $blocked.Count | Should -Be 1
+        $rejectedNote = @($fixture.requestViews | Where-Object { $_.name -eq 'rejected with note es' -and $_.state -eq 'rejected' -and $_.expectedShowNote -eq $true -and $_.expectedNoteText -match '^Motivo:' })
+        $rejectedNote.Count | Should -Be 1
+        $sending = @($fixture.requestViews | Where-Object { $_.state -eq 'sending' -and $_.expectedCancelKind -eq 'none' -and $_.expectedButtonsEnabled -eq $false })
+        @($sending).Count | Should -BeGreaterThan 0
+        $names = @($fixture.windowNames | Where-Object { $_.input.Length -eq 120 -and $_.expected.Length -eq 120 })
+        $names.Count | Should -Be 1
+        @($fixture.uiSelfTest.requestStates) | Should -Contain 'blocked'
+        @($fixture.uiSelfTest.requestStates) | Should -Contain 'sending'
+    }
+
+    It "keeps countdown row count and button cases in the self-test fixture" {
         # Lab: without row styles the last row took the spare height and its Dock=Fill
         # "Request unlock" button grew into a large box.
-        $source = Get-Content -LiteralPath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -Raw -Encoding UTF8
-        $rows = [regex]::Match($source, '_graceRows\.RowStyles\.Clear\(\);[\s\S]*?\r?\n            \}\r?\n            else')
-        $rows.Success | Should -BeTrue
-        $rows.Value | Should -Match '_graceRows\.RowCount = _graceEntries\.Count \+ 1;'
-        $rows.Value | Should -Match '_graceRows\.RowStyles\.Add\(new RowStyle\(SizeType\.AutoSize\)\);'
-        $rows.Value | Should -Match '_graceRows\.RowStyles\.Add\(new RowStyle\(SizeType\.Percent, 100F\)\);'
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        @($fixture.uiSelfTest.countdownRowCounts) | Should -Be @(1, 5, 12)
+        foreach ($kind in @('see-why', 'none', 'view-request', 'request')) {
+            @($fixture.countdownButtons | Where-Object { $_.expectedKind -eq $kind }).Count | Should -BeGreaterThan 0
+        }
+        @($fixture.countdownTimes).Count | Should -Be 6
+        @($fixture.restoreCases).Count | Should -BeGreaterThan 0
     }
 
     It "hands AppLocker block events to the UI thread instead of touching the menu from the watcher" {
@@ -305,13 +319,16 @@
         $submit.Success | Should -BeTrue
         $submit.Value | Should -Match 'ThreadPool\.QueueUserWorkItem'
         $submit.Value | Should -Match 'TrayHttp\.Submit\('
-        $poll = [regex]::Match($source, 'private void PollPendingRequests\([\s\S]*?\n        \}')
+        $poll = [regex]::Match($source, 'private void QueueNextStatusPoll\([\s\S]*?\n        \}')
         $poll.Success | Should -BeTrue
         $poll.Value | Should -Match 'ThreadPool\.QueueUserWorkItem'
         $poll.Value | Should -Match 'TrayHttp\.GetStatus\('
-        $form = [regex]::Match($source, 'send\.Click \+= delegate[\s\S]*?\};')
+        $form = [regex]::Match($source, '_requestButton\.Click \+= delegate[\s\S]*?\};')
         $form.Success | Should -BeTrue
         $form.Value | Should -Not -Match 'TrayHttp\.Submit\('
+        $requestWindow = [regex]::Match($source, 'internal sealed class RequestWindow : Form[\s\S]*?internal sealed class CountdownWindow : Form').Value
+        $requestWindow | Should -Not -BeNullOrEmpty
+        $requestWindow | Should -Not -Match 'TrayHttp\.'
         $menu = [regex]::Match($source, 'private void RebuildMenu\(\)[\s\S]*?_menu\.Items\.Clear\(\);')
         $menu.Success | Should -BeTrue
         $menu.Value | Should -Match '_menu\.Visible'

@@ -135,6 +135,7 @@ function Build-OpenPathTrayExecutable {
         }
         $temporaryPath = $executablePath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
         $references = @(
+            '/codepage:65001',
             'System.dll',
             'System.Core.dll',
             'System.Windows.Forms.dll',

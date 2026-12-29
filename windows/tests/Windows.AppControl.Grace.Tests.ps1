@@ -114,6 +114,10 @@ Describe "AppControl classroom app grace" {
         $script:SetTaskCalls = [System.Collections.Generic.List[object]]::new()
         $script:AclCalls = [System.Collections.Generic.List[object]]::new()
         $script:EffectivePolicyXml = '<AppLockerPolicy Version="1" />'
+        $script:ActiveExePolicyXml = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Path="*\*" /></RuleCollection></AppLockerPolicy>'
+        $script:SessionMessages = [System.Collections.Generic.List[object]]::new()
+        $script:SessionMessageResult = $true
+        $script:SessionMessageThrows = $false
 
         function global:Get-OpenPathRestrictedGroupSid { $script:RestrictedGroupSid }
         function global:Get-LocalGroup {
@@ -202,8 +206,31 @@ Describe "AppControl classroom app grace" {
         }
         Mock Set-OpenPathAppGraceLedgerAcl { }
         Mock Set-OpenPathAppGraceDirectoryAcl { }
+        Mock Send-OpenPathSessionMessage {
+            param($SessionId, $Message, $Title, $TimeoutSeconds)
+            if ($script:SessionMessageThrows) { throw 'session message failed' }
+            $script:SessionMessages.Add([pscustomobject]@{
+                    SessionId      = [int]$SessionId
+                    Message        = [string]$Message
+                    Title          = [string]$Title
+                    TimeoutSeconds = [int]$TimeoutSeconds
+                })
+            return [bool]$script:SessionMessageResult
+        }
         function global:Set-OpenPathCapabilityStorageAcl {
             param($Path, $Profile)
+        }
+        function global:New-GraceNoticeEntry {
+            param([AllowNull()][string]$DisplayName = '', [string]$Key = 'app')
+            return [pscustomobject]@{
+                userSid       = [string]$script:Student1
+                imagePath     = "C:/Apps/$Key.exe"
+                productName   = "NOTICE $Key"
+                publisherName = "O=$Key"
+                requestable   = $true
+                deadlineUtc   = "2026-12-18T10:02:00Z"
+                displayName   = [string]$DisplayName
+            }
         }
     }
 
@@ -782,5 +809,526 @@ Describe "AppControl classroom app grace" {
                 function global:Get-AppLockerFileInformation { param($Path, $ErrorAction) }
             }
         }
+    }
+
+    It "drops an app approved during the countdown from the ledger and the student file, keeping the other deadline" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $codePath = "C:/Users/alumno/Code.exe"
+        $toolPath = "C:/Users/alumno/Downloads/tool.exe"
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 101 -Path $codePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2),
+            (New-TestProcess -ProcessId 102 -Path $toolPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+        )
+        $first = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        $firstTool = @($first.entries | Where-Object { $_.processId -eq 102 })[0]
+        $toolDeadline = [string]$firstTool.deadlineUtc
+        $script:SessionMessages.Clear()
+
+        $script:EffectivePolicyXml = $script:ActiveExePolicyXml
+        $script:AllowedPaths = @($codePath)
+        $second = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(60) -GraceSeconds 120
+
+        @($second.entries).Count | Should -Be 1
+        @($second.entries)[0].processId | Should -Be 102
+        [string]@($second.entries)[0].deadlineUtc | Should -Be $toolDeadline
+        @($script:SessionMessages).Count | Should -Be 0
+
+        $saved = Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root
+        @($saved.entries).Count | Should -Be 1
+        @($saved.entries)[0].processId | Should -Be 102
+
+        $graceDir = Get-OpenPathCapabilityStoragePath -Name StudentAppGraceRoot -OpenPathRoot $script:Root
+        $sidState = Get-Content -LiteralPath (Join-Path $graceDir ($script:Student1 + ".json")) -Raw -Encoding UTF8 | ConvertFrom-Json
+        @($sidState.entries).Count | Should -Be 1
+        @($sidState.entries)[0].productName | Should -Not -Be "VISUAL STUDIO CODE"
+        @($sidState.entries)[0].imageName | Should -Be "tool.exe"
+    }
+
+    It "keeps an approved app in the ledger when it was opened from a denied folder" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $codePath = "C:/Users/alumno/Downloads/Code.exe"
+        $process = New-TestProcess -ProcessId 202 -Path $codePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2
+        $script:CimProcesses = @($process)
+        $first = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        $deadline = [string]@($first.entries)[0].deadlineUtc
+
+        $script:EffectivePolicyXml = $script:ActiveExePolicyXml
+        $script:AllowedPaths = @()
+        $second = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(60) -GraceSeconds 120
+
+        @($second.entries).Count | Should -Be 1
+        @($second.entries)[0].processId | Should -Be 202
+        [string]@($second.entries)[0].deadlineUtc | Should -Be $deadline
+        $script:PolicyCalls | Should -Contain ($codePath + "|" + $script:Student1)
+    }
+
+    It "keeps an existing entry when the policy cannot decide on executables: <Scenario>" -TestCases @(
+        @{ Scenario = "empty policy"; PolicyXml = '<AppLockerPolicy Version="1" />' },
+        @{ Scenario = "not XML"; PolicyXml = 'not xml at all' },
+        @{ Scenario = "only Script rules"; PolicyXml = '<AppLockerPolicy Version="1"><RuleCollection Type="Script" EnforcementMode="Enabled"><FilePathRule Path="*\*" /></RuleCollection></AppLockerPolicy>' },
+        @{ Scenario = "Exe NotConfigured"; PolicyXml = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="NotConfigured"><FilePathRule Path="*\*" /></RuleCollection></AppLockerPolicy>' },
+        @{ Scenario = "Exe without rules"; PolicyXml = '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled" /></AppLockerPolicy>' },
+        @{ Scenario = "another root"; PolicyXml = '<OtherPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled"><FilePathRule Path="*\*" /></RuleCollection></OtherPolicy>' }
+    ) {
+        param($Scenario, $PolicyXml)
+
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $codePath = "C:/Users/alumno/Code.exe"
+        $script:CimProcesses = @(New-TestProcess -ProcessId 303 -Path $codePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+        $first = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        $deadline = [string]@($first.entries)[0].deadlineUtc
+
+        $script:EffectivePolicyXml = $PolicyXml
+        $script:AllowedPaths = @($codePath)
+        $script:PolicyCalls.Clear()
+        $second = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(60) -GraceSeconds 120
+
+        @($second.entries).Count | Should -Be 1
+        @($second.entries)[0].processId | Should -Be 303
+        [string]@($second.entries)[0].deadlineUtc | Should -Be $deadline
+        @($script:PolicyCalls).Count | Should -Be 0 -Because "the policy cannot decide on executables: $Scenario"
+    }
+
+    It "re-evaluates an existing entry with its saved path when the process no longer shows one" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $codePath = "C:/Users/alumno/Code.exe"
+        $script:CimProcesses = @(New-TestProcess -ProcessId 404 -Path $codePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        $script:CimProcesses = @(New-TestProcess -ProcessId 404 -Path "" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+        $script:EffectivePolicyXml = $script:ActiveExePolicyXml
+        $script:AllowedPaths = @($codePath)
+        $second = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(30) -GraceSeconds 120
+
+        @($second.entries).Count | Should -Be 0
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 0
+    }
+
+    It "drops an app approved in config.json through the real grace cycle before its deadline without taskkill" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        Write-OpenPathAppControlClassroomState -OpenPathRoot $script:Root -DesiredState class -ListHash ""
+        $codePath = "C:/Users/alumno/Code.exe"
+        $script:CimProcesses = @(New-TestProcess -ProcessId 505 -Path $codePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0
+        $entries = @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries)
+        @($entries).Count | Should -Be 1
+        (ConvertTo-OpenPathAppGraceUtc -Value ([string]$entries[0].deadlineUtc)) | Should -Be $t0.AddSeconds(120)
+
+        $script:Config.classroomAppControl.approvedApplications = @(
+            [pscustomobject]@{
+                publisherName = "O=EXAMPLE EDITOR LTD, L=CITY, C=US"
+                productName   = "EXAMPLE EDITOR"
+            }
+        )
+        & $script:WriteConfig
+        $script:EffectivePolicyXml = $script:ActiveExePolicyXml
+        $script:AllowedPaths = @($codePath)
+        $null = Invoke-OpenPathAppGraceCycle -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(60)
+
+        @((Read-OpenPathAppGraceLedger -OpenPathRoot $script:Root).entries).Count | Should -Be 0
+        $script:TaskkillCalls.Count | Should -Be 0
+    }
+
+    It "does not send a reserve notice when the tray icon runs in the student's session" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $appPath = "C:/Users/alumno/Code.exe"
+        $trayPath = "$($script:Root)/tray/OpenPath-Tray-1A2B3C4D.exe"
+        $script:AllowedPaths = @($trayPath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 601 -Path $appPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 3),
+            (New-TestProcess -ProcessId 602 -Path $trayPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 3)
+        )
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($ledger.entries).Count | Should -Be 1
+        @($script:SessionMessages).Count | Should -Be 0
+    }
+
+    It "sends one reserve notice to the right session with the grace time minus ten seconds" {
+        $previousCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new("en")
+            $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+            $appPath = "C:/Users/alumno/Code.exe"
+            $script:CimProcesses = @(New-TestProcess -ProcessId 603 -Path $appPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 3)
+
+            $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+            @($script:SessionMessages).Count | Should -Be 1
+            $script:SessionMessages[0].SessionId | Should -Be 3
+            $script:SessionMessages[0].TimeoutSeconds | Should -Be 110
+            $script:SessionMessages[0].Message | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: VISUAL STUDIO CODE."
+        }
+        finally {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = $previousCulture
+        }
+    }
+
+    It "shows one name for several processes of the same program" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $appPath = "C:/Users/alumno/Code.exe"
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 611 -Path $appPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1),
+            (New-TestProcess -ProcessId 612 -Path $appPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1)
+        )
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 1
+        ([regex]::Matches([string]$script:SessionMessages[0].Message, [regex]::Escape("VISUAL STUDIO CODE"))).Count | Should -Be 1
+    }
+
+    It "lists five names and counts the rest in Spanish for seven programs" {
+        $previousCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new("es")
+            $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+            $processes = @()
+            for ($index = 0; $index -lt 7; $index++) {
+                $letter = [string][char](65 + $index)
+                $processes += New-TestProcess -ProcessId (620 + $index) -Path "C:/Apps/$letter.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1
+            }
+            $script:CimProcesses = $processes
+
+            $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+            @($script:SessionMessages).Count | Should -Be 1
+            $expected = "Guarda tu trabajo. Dentro de 2 minutos se cerrar" + [char]0xE1 + "n estas aplicaciones, que no est" + [char]0xE1 + "n permitidas en clase: A, B, C, D, E y 2 m" + [char]0xE1 + "s."
+            [string]$script:SessionMessages[0].Message | Should -Be $expected
+        }
+        finally {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = $previousCulture
+        }
+    }
+
+    It "notifies only new apps in a second batch and stays quiet on a rescan without new entries" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $alpha = New-TestProcess -ProcessId 701 -Path "C:/Apps/alpha.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1
+        $script:CimProcesses = @($alpha)
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        @($script:SessionMessages).Count | Should -Be 1
+        [string]$script:SessionMessages[0].Message | Should -Match "ALPHA"
+        [string]$script:SessionMessages[0].Message | Should -Not -Match "BETA"
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(30) -GraceSeconds 120
+        @($script:SessionMessages).Count | Should -Be 1
+
+        $beta = New-TestProcess -ProcessId 702 -Path "C:/Apps/beta.exe" -UserSid $script:Student1 -CreationDate $t0.AddSeconds(60).UtcDateTime -SessionId 1
+        $script:CimProcesses = @($alpha, $beta)
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0.AddSeconds(60) -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 2
+        [string]$script:SessionMessages[1].Message | Should -Match "BETA"
+        [string]$script:SessionMessages[1].Message | Should -Not -Match "ALPHA"
+        @($ledger.entries | ForEach-Object { [int]$_.processId } | Sort-Object) | Should -Be @(701, 702)
+    }
+
+    It "writes the app closing notice in Spanish or English and falls back to English" {
+        $spanish = Get-OpenPathAppGraceClosingNotice -Names @("Alpha", "Beta") -Language "es"
+        $spanish | Should -Be ("Guarda tu trabajo. Dentro de 2 minutos se cerrar" + [char]0xE1 + "n estas aplicaciones, que no est" + [char]0xE1 + "n permitidas en clase: Alpha, Beta.")
+        $english = Get-OpenPathAppGraceClosingNotice -Names @("Alpha", "Beta") -Language "en"
+        $english | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: Alpha, Beta."
+        $french = Get-OpenPathAppGraceClosingNotice -Names @("Alpha") -Language "fr"
+        $french | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: Alpha."
+    }
+
+    It "keeps a tricky app name literal, on one line and no longer than 60 characters in the notice" {
+        $weird = 'Tool\u0041{0}' + [char]10 + '  tail'
+        $notice = Get-OpenPathAppGraceClosingNotice -Names @($weird) -Language "en"
+        $notice | Should -Match 'Tool\\u0041\{0\} tail'
+        $notice.Contains("`n") | Should -BeFalse
+        $notice | Should -Not -Match 'ToolA'
+
+        $longNotice = Get-OpenPathAppGraceClosingNotice -Names @(('x' * 70)) -Language "en"
+        $longNotice | Should -Match (('x' * 60) + '\.$')
+        $longNotice | Should -Not -Match ('x' * 61)
+
+        $emoji = [char]::ConvertFromUtf32(0x1F600)
+        $prefix = "Save your work. In 2 minutes these apps will close because they are not allowed during class: "
+        $emojiNotice = Get-OpenPathAppGraceClosingNotice -Names @(('a' * 59) + $emoji) -Language "en"
+        $emojiNotice | Should -Be ($prefix + ('a' * 59) + '.')
+        $spaceNotice = Get-OpenPathAppGraceClosingNotice -Names @(('a' * 58) + ' ' + $emoji) -Language "en"
+        $spaceNotice | Should -Be ($prefix + ('a' * 58) + '.')
+    }
+
+    It "omits blank names from the closing notice" {
+        $notice = Get-OpenPathAppGraceClosingNotice -Names @('Alpha', '   ', '', $null, 'Beta') -Language 'en'
+        $notice | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: Alpha, Beta."
+    }
+
+    It "deduplicates notice names after cleaning them" {
+        $previousCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new('en')
+            $entries = @(
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'Mi  App' -Key 'a' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'Mi App' -Key 'b' }
+            )
+            Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+
+            @($script:SessionMessages).Count | Should -Be 1
+            $message = [string]$script:SessionMessages[0].Message
+            ([regex]::Matches($message, [regex]::Escape('Mi App'))).Count | Should -Be 1
+            $message | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: Mi App."
+        }
+        finally {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = $previousCulture
+        }
+    }
+
+    It "deduplicates notice names that share the first sixty characters" {
+        $previousCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new('en')
+            $prefix = 'A' * 60
+            $entries = @(
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName ($prefix + 'X') -Key 'a' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName ($prefix + 'Y') -Key 'b' }
+            )
+            Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+
+            @($script:SessionMessages).Count | Should -Be 1
+            $message = [string]$script:SessionMessages[0].Message
+            ([regex]::Matches($message, [regex]::Escape($prefix))).Count | Should -Be 1
+            $message | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: $prefix."
+        }
+        finally {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = $previousCulture
+        }
+    }
+
+    It "omits blank names without leaving an empty slot or counting them in more" {
+        $previousCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new('en')
+            $entries = @(
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App A' -Key 'a' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App B' -Key 'b' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App C' -Key 'c' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App D' -Key 'd' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App E' -Key 'e' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName 'App F' -Key 'f' },
+                [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName '   ' -Key 'blank' }
+            )
+            Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+
+            @($script:SessionMessages).Count | Should -Be 1
+            $message = [string]$script:SessionMessages[0].Message
+            $message | Should -Be "Save your work. In 2 minutes these apps will close because they are not allowed during class: App A, App B, App C, App D, App E and 1 more."
+            $message | Should -Not -Match ', ,'
+        }
+        finally {
+            [System.Threading.Thread]::CurrentThread.CurrentUICulture = $previousCulture
+        }
+    }
+
+    It "does not send a notice when the only name is blank" {
+        $entries = @(
+            [pscustomobject]@{ SessionId = 1; Entry = New-GraceNoticeEntry -DisplayName '   ' -Key 'blank' }
+        )
+
+        Send-OpenPathAppGraceClosingNotices -OpenPathRoot $script:Root -NewEntries $entries -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 0
+    }
+
+    It "notifies only the session without a tray icon when two sessions have new apps" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $trayPath = "$($script:Root)/tray/OpenPath-Tray-1A2B3C4D.exe"
+        $script:AllowedPaths = @($trayPath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 801 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1),
+            (New-TestProcess -ProcessId 802 -Path "C:/Users/two/notepad.exe" -UserSid $script:Student2 -CreationDate $t0.UtcDateTime -SessionId 2),
+            (New-TestProcess -ProcessId 803 -Path $trayPath -UserSid $script:Student2 -CreationDate $t0.UtcDateTime -SessionId 2)
+        )
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($ledger.entries).Count | Should -Be 2
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].SessionId | Should -Be 1
+        [string]$script:SessionMessages[0].Message | Should -Match "VISUAL STUDIO CODE"
+        [string]$script:SessionMessages[0].Message | Should -Not -Match "WINDOWS NOTEPAD"
+    }
+
+    It "does not count another student's tray icon in the same session" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $trayPath = "$($script:Root)/tray/OpenPath-Tray-1A2B3C4D.exe"
+        $script:AllowedPaths = @($trayPath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 811 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1),
+            (New-TestProcess -ProcessId 812 -Path $trayPath -UserSid $script:Student2 -CreationDate $t0.UtcDateTime -SessionId 1)
+        )
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].SessionId | Should -Be 1
+        [string]$script:SessionMessages[0].Message | Should -Match "VISUAL STUDIO CODE"
+    }
+
+    It "does not count the same student's tray icon from another session" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $trayPath = "$($script:Root)/tray/OpenPath-Tray-1A2B3C4D.exe"
+        $script:AllowedPaths = @($trayPath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 813 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2),
+            (New-TestProcess -ProcessId 814 -Path $trayPath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1)
+        )
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].SessionId | Should -Be 2
+        [string]$script:SessionMessages[0].Message | Should -Match "VISUAL STUDIO CODE"
+    }
+
+    It "ignores session 0 and non-positive sessions when sending the notice" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 821 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 0),
+            (New-TestProcess -ProcessId 822 -Path "C:/Users/one/notepad.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId -1)
+        )
+
+        $ledger = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($ledger.entries).Count | Should -Be 2
+        @($script:SessionMessages).Count | Should -Be 0
+    }
+
+    It "does not treat <Scenario> as the tray icon" -TestCases @(
+        @{ Scenario = "seven hex digits"; RelativePath = "tray/OpenPath-Tray-1234567.exe" },
+        @{ Scenario = "an extra extension"; RelativePath = "tray/OpenPath-Tray-12345678.exe.exe" },
+        @{ Scenario = "a tray subfolder"; RelativePath = "tray/sub/OpenPath-Tray-12345678.exe" },
+        @{ Scenario = "another folder"; RelativePath = "other/OpenPath-Tray-12345678.exe" }
+    ) {
+        param($Scenario, $RelativePath)
+
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $candidatePath = ([string]$script:Root) + "/" + $RelativePath
+        $script:AllowedPaths = @($candidatePath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 831 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1),
+            (New-TestProcess -ProcessId 832 -Path $candidatePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1)
+        )
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 1
+    }
+
+    It "counts the tray icon for <Scenario>" -TestCases @(
+        @{ Scenario = "uppercase letters"; UseBackslashes = $false; RelativePath = "TRAY/OPENPATH-TRAY-12AB34CD.EXE" },
+        @{ Scenario = "forward slashes"; UseBackslashes = $false; RelativePath = "tray/OpenPath-Tray-12345678.exe" },
+        @{ Scenario = "backslashes"; UseBackslashes = $true; RelativePath = "tray\OpenPath-Tray-12345678.exe" }
+    ) {
+        param($Scenario, $UseBackslashes, $RelativePath)
+
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $root = [string]$script:Root
+        if ($UseBackslashes) {
+            $candidatePath = $root.Replace("/", "\") + "\" + $RelativePath
+        }
+        else {
+            $candidatePath = $root + "/" + $RelativePath
+        }
+        $script:AllowedPaths = @($candidatePath)
+        $script:CimProcesses = @(
+            (New-TestProcess -ProcessId 841 -Path "C:/Users/one/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1),
+            (New-TestProcess -ProcessId 842 -Path $candidatePath -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 1)
+        )
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+
+        @($script:SessionMessages).Count | Should -Be 0
+    }
+
+    It "keeps the same ledger when the notice throws or returns false" {
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $process = New-TestProcess -ProcessId 901 -Path "C:/Users/alumno/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2
+        $script:CimProcesses = @($process)
+        $script:Logs = [System.Collections.Generic.List[object]]::new()
+        Mock Write-OpenPathLog {
+            param($Message, $Level)
+            $script:Logs.Add([pscustomobject]@{ Message = [string]$Message; Level = [string]$Level })
+        }
+
+        $baseline = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds 120
+        $baselineJson = Get-Content -LiteralPath (Get-OpenPathAppGraceLedgerPath -OpenPathRoot $script:Root) -Raw -Encoding UTF8
+        $baselineReturned = $baseline | ConvertTo-Json -Depth 12 -Compress
+
+        $makeRoot = {
+            $root = Join-Path $TestDrive ("grace-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path (Join-Path $root "data") -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $root "data") "config.json"), ($script:Config | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $root "data") "whitelist.txt"), "example.org", [System.Text.UTF8Encoding]::new($false))
+            return $root
+        }
+
+        foreach ($mode in @(
+                @{ Throw = $true; Result = $true },
+                @{ Throw = $false; Result = $false }
+            )) {
+            $root = & $makeRoot
+            $script:SessionMessageThrows = [bool]$mode.Throw
+            $script:SessionMessageResult = [bool]$mode.Result
+            $script:Logs.Clear()
+
+            $returned = Update-OpenPathAppGraceLedger -OpenPathRoot $root -NowUtc $t0 -GraceSeconds 120
+            $savedJson = Get-Content -LiteralPath (Get-OpenPathAppGraceLedgerPath -OpenPathRoot $root) -Raw -Encoding UTF8
+            $returnedJson = $returned | ConvertTo-Json -Depth 12 -Compress
+
+            $savedJson | Should -Be $baselineJson
+            $returnedJson | Should -Be $baselineReturned
+            @($script:Logs | Where-Object { $_.Level -eq "WARN" }).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    It "uses a one second duration when GraceSeconds is <GraceSeconds>" -TestCases @(
+        @{ GraceSeconds = 10 },
+        @{ GraceSeconds = 5 }
+    ) {
+        param($GraceSeconds)
+
+        $t0 = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $script:CimProcesses = @(New-TestProcess -ProcessId 911 -Path "C:/Users/alumno/Code.exe" -UserSid $script:Student1 -CreationDate $t0.UtcDateTime -SessionId 2)
+
+        $null = Update-OpenPathAppGraceLedger -OpenPathRoot $script:Root -NowUtc $t0 -GraceSeconds $GraceSeconds
+
+        @($script:SessionMessages).Count | Should -Be 1
+        $script:SessionMessages[0].TimeoutSeconds | Should -Be 1
+    }
+
+    It "does not send a notice when enforcement regraces an overdue entry" {
+        $now = [DateTimeOffset]::Parse("2026-12-18T10:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+        $process = New-TestProcess -ProcessId 921 -Path "C:/Users/alumno/Code.exe" -UserSid $script:Student1 -CreationDate $now.UtcDateTime -SessionId 2
+        $script:CimProcesses = @($process)
+        $ledger = [pscustomobject]@{
+            schemaVersion     = 1
+            desiredState      = "class"
+            classroomListHash = ""
+            featureActive     = $true
+            updatedAt         = $now.ToString("o")
+            entries           = @(
+                [pscustomobject]@{
+                    processId            = 921
+                    creationDateUtcTicks = $now.UtcDateTime.Ticks
+                    userSid              = $script:Student1
+                    imagePath            = $process.ExecutablePath
+                    publisherName        = "O=EXAMPLE"
+                    productName          = "CODE"
+                    requestable          = $true
+                    deadlineUtc          = $now.AddSeconds(-400).ToString("o")
+                }
+            )
+        }
+        [System.IO.File]::WriteAllText((Get-OpenPathAppGraceLedgerPath -OpenPathRoot $script:Root), ($ledger | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+
+        $outcomes = @(Invoke-OpenPathAppGraceEnforcement -OpenPathRoot $script:Root -NowUtc $now)
+
+        @($outcomes)[0].Outcome | Should -Be "regraced"
+        @($script:SessionMessages).Count | Should -Be 0
     }
 }

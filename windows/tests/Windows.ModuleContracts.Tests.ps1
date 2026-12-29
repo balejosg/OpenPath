@@ -609,6 +609,26 @@ try {
                 'Test-OpenPathAdapterDnsPinnedToLocalResolver'
             ) -ScriptName 'Test-OpenPathAgentUpdateHealth.ps1'
         }
+        'AppGrace' {
+            . (Join-Path $internal 'WindowsRoot.ps1')
+            Import-Module (Join-Path $lib 'ScriptBootstrap.psm1') -Force
+            Initialize-OpenPathScriptSession `
+                -OpenPathRoot $WindowsRoot `
+                -DependentModules @('AppControl') `
+                -RequiredCommands @(
+                'Write-OpenPathLog',
+                'Set-OpenPathNonAdminAppControl'
+            ) `
+                -ScriptName 'Invoke-OpenPathAppGrace.ps1' | Out-Null
+            Import-Module (Join-Path $lib 'AppControl.Transaction.psm1') -Force -Global
+            . (Join-Path $internal 'Common.Whitelist.Sections.ps1')
+            . (Join-Path $internal 'EndpointPolicyState.ps1')
+            . (Join-Path $internal 'CapabilityStorage.ps1')
+            . (Join-Path $internal 'AppControl.Catalog.ps1')
+            . (Join-Path $internal 'AppControl.ClassroomState.ps1')
+            . (Join-Path $internal 'AppControl.Posture.ps1')
+            . (Join-Path $internal 'AppControl.Grace.ps1')
+        }
         'OpenPath-NativeHost' {
             $nativeHostPath = Join-Path $scriptsRoot 'OpenPath-NativeHost.ps1'
             $nativeScriptRoot = Split-Path -Parent $nativeHostPath
@@ -1137,6 +1157,25 @@ Describe "Windows module contracts" {
             }
             $updateResult.Ok | Should -BeTrue -Because "the Update bootstrap must succeed: $($updateResult.Error)"
             @($updateResult.Missing) | Should -BeNullOrEmpty
+        }
+
+        It "resolves the app grace notice command in the real AppGrace session" {
+            $appGraceChecks = Write-OpenPathContractInputFile -InputObject ([pscustomobject]@{ Names = @('Send-OpenPathSessionMessage') })
+            try {
+                $appGraceResult = Invoke-OpenPathContractChild -ScriptText $script:ScenarioChildScript -Arguments @(
+                    '-Scenario', 'AppGrace',
+                    '-WindowsRoot', $script:WindowsRoot,
+                    '-ChecksPath', $appGraceChecks
+                )
+            }
+            finally {
+                if (Test-Path -LiteralPath $appGraceChecks) {
+                    Remove-Item -LiteralPath $appGraceChecks -Force -ErrorAction SilentlyContinue
+                }
+            }
+            $appGraceResult.Ok | Should -BeTrue -Because "the AppGrace bootstrap must succeed: $($appGraceResult.Error)"
+            $appGraceResult.Error | Should -BeNullOrEmpty
+            @($appGraceResult.Missing) | Should -BeNullOrEmpty
         }
     }
 
