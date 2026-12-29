@@ -494,6 +494,8 @@ open_mode="$1"; count="$2"; rollback="$3"
 log() { :; }
 EOS
         grep '^HEALTH_FILE=' "$watchdog"
+        # Include the real fail-open classifier main() calls.
+        awk '/^_watchdog_passthrough_fail_open_state\(\) \{/,/^}/' "$watchdog"
         # main() holds here-documents with a closing brace at column 0.
         awk '/^main\(\) \{/ { in_main = 1 } /^# Whole hours since/ { exit } in_main' "$watchdog"
         cat <<'EOS'
@@ -507,6 +509,8 @@ deactivate_firewall() { :; }
 enter_protected_mode() { :; }
 exit_protected_mode() { :; }
 report_health_to_api() { :; }
+is_portal_mode_active() { return 1; }
+log_debug() { :; }
 check_dnsmasq_running() { return 0; }
 check_dns_resolving() { return 0; }
 check_upstream_dns() { return 0; }
@@ -603,4 +607,396 @@ _write_health_status() {
 
     [ "$status" -eq 0 ]
     [ ! -e "$OPENPATH_HEALTH_STATUS_FILE" ]
+}
+
+# ============== Health report delivery and content ==============
+
+_write_watchdog_health_harness() {
+    local harness="$1"
+    local watchdog="$PROJECT_DIR/linux/scripts/runtime/dnsmasq-watchdog.sh"
+    {
+        cat <<'EOS'
+#!/bin/bash
+set -o pipefail
+project_dir="$1"; state_dir="$2"; mode="$3"; scenario="$4"
+
+export CONFIG_DIR="$state_dir"
+export VAR_STATE_DIR="$state_dir"
+export ETC_CONFIG_DIR="$state_dir/etc"
+export INSTALL_DIR="$state_dir/install"
+export LOG_FILE="$state_dir/openpath.log"
+export OPENPATH_HEALTH_STATUS_FILE="$state_dir/health-status"
+export HEALTH_FILE="$state_dir/health-status"
+export DNSMASQ_CONF="$state_dir/dnsmasq.conf"
+export FAIL_COUNT_FILE="$state_dir/watchdog-fails"
+export INTEGRITY_HASH_FILE="$state_dir/integrity.sha256"
+export WATCHDOG_PROTECTED_FLAG="$state_dir/watchdog-protected.flag"
+export SYSTEM_DISABLED_FLAG="$state_dir/system-disabled.flag"
+export OPENPATH_LOCK_FILE="$state_dir/openpath.lock"
+export WHITELIST_FILE="$state_dir/whitelist.txt"
+export HEALTH_API_URL_CONF="$state_dir/etc/health-api-url.conf"
+export HEALTH_API_SECRET_CONF="$state_dir/etc/health-api-secret.conf"
+export WHITELIST_URL_CONF="$state_dir/etc/whitelist-url.conf"
+export CAPTIVE_PORTAL_STATE_FILE="$state_dir/captive-portal-active.state"
+export CALLS_FILE="$state_dir/calls.log"
+export VERSION="4.1.0"
+MAX_CONSECUTIVE_FAILS=3
+mkdir -p "$ETC_CONFIG_DIR" "$VAR_STATE_DIR"
+
+source "$project_dir/linux/lib/common.sh"
+source "$project_dir/linux/lib/captive-portal.sh"
+
+log()       { :; }
+log_info()  { :; }
+log_warn()  { :; }
+log_error() { :; }
+log_debug() { :; }
+
+systemctl() { return 0; }
+deactivate_firewall() { :; }
+select_usable_upstream_dns() { echo "8.8.8.8"; }
+close_expired_portal_mode() { return 1; }
+attempt_rollback_recovery() { return 1; }
+write_dnsmasq_protected_mode_config() { printf '# PROTECTED\n' > "$DNSMASQ_CONF"; }
+recover_upstream_dns() { :; }
+recover_resolv_conf() { :; }
+check_firewall_status() { echo "active"; }
+check_dnsmasq_running() { return 0; }
+check_dns_resolving() { return 0; }
+check_upstream_dns() { return 0; }
+check_resolv_conf() { return 0; }
+check_integrity() { return 0; }
+recover_integrity() { return 0; }
+
+case "$scenario" in
+    degraded)
+        check_upstream_dns() { return 1; }
+        ;;
+    fail_open_threshold)
+        export FAILURE_MODE=open
+        echo "3" > "$FAIL_COUNT_FILE"
+        ;;
+    protected_threshold)
+        export FAILURE_MODE=protected
+        echo "3" > "$FAIL_COUNT_FILE"
+        ;;
+    tampered)
+        check_integrity() { return 1; }
+        recover_integrity() { return 1; }
+        ;;
+    passthrough_open)
+        printf '%s\n' "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" > "$DNSMASQ_CONF"
+        ;;
+    passthrough_open_degraded)
+        printf '%s\n' "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" > "$DNSMASQ_CONF"
+        check_upstream_dns() { return 1; }
+        ;;
+    disabled)
+        printf '%s\n' "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" > "$DNSMASQ_CONF"
+        : > "$SYSTEM_DISABLED_FLAG"
+        ;;
+    disabled_marker)
+        printf '%s\n' "$OPENPATH_DISABLED_DNSMASQ_MARKER" > "$DNSMASQ_CONF"
+        ;;
+    portal_active)
+        printf '%s\n' "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" > "$DNSMASQ_CONF"
+        printf '123\n' > "$CAPTIVE_PORTAL_STATE_FILE"
+        ;;
+esac
+
+if [ "$mode" = spy ]; then
+    send_health_report_to_api() {
+        {
+            printf 'CALL\n'
+            printf 'status=%s\n' "$1"
+            printf 'actions=%s\n' "$2"
+            printf 'reason_codes=%s\n' "${12:-}"
+        } >> "$CALLS_FILE"
+    }
+fi
+EOS
+        awk '
+            /^(get_fail_count|increment_fail_count|reset_fail_count|_watchdog_failure_mode_is_open|enter_protected_mode|exit_protected_mode|_watchdog_passthrough_fail_open_state|compute_whitelist_age_hours|report_health_to_api)\(\) \{/ { cap = 1; depth = 0 }
+            cap {
+                line = $0
+                opens = gsub(/\{/, "", line)
+                line = $0
+                closes = gsub(/\}/, "", line)
+                depth += opens - closes
+                print
+                if (depth == 0) { cap = 0 }
+            }
+        ' "$watchdog"
+        awk '/^main\(\) \{/ { in_main = 1 } /^# Whole hours since/ { exit } in_main' "$watchdog"
+        cat <<'EOS'
+start_epoch=$(date +%s)
+main
+rc=$?
+end_epoch=$(date +%s)
+echo "EXIT=$rc"
+echo "ELAPSED=$((end_epoch - start_epoch))"
+if [ -n "${CURL_DONE_FILE:-}" ]; then
+    if [ -f "$CURL_DONE_FILE" ]; then
+        echo "DELIVERY_DONE_AT_RETURN=yes"
+    else
+        echo "DELIVERY_DONE_AT_RETURN=no"
+    fi
+fi
+if [ -n "${CURL_STATUS_EXISTS_FILE:-}" ]; then
+    if [ -f "$CURL_STATUS_EXISTS_FILE" ]; then
+        echo "STATUS_WRITTEN_BEFORE_CURL=yes"
+    else
+        echo "STATUS_WRITTEN_BEFORE_CURL=no"
+    fi
+fi
+EOS
+    } > "$harness"
+    chmod +x "$harness"
+}
+
+@test "health report delivery is foreground: main returns only after a slow curl finishes" {
+    local state_dir="$TEST_TMP_DIR/foreground"
+    local harness="$TEST_TMP_DIR/health-harness-foreground.sh"
+    local bin_dir="$state_dir/bin"
+    mkdir -p "$state_dir/etc" "$state_dir/state" "$bin_dir"
+    printf '%s\n' 'https://api.example.test' > "$state_dir/etc/health-api-url.conf"
+    export CURL_DONE_FILE="$state_dir/curl-done"
+    cat > "$bin_dir/curl" <<'CURL'
+#!/bin/bash
+sleep 1
+: > "$CURL_DONE_FILE"
+printf '200'
+exit 0
+CURL
+    chmod +x "$bin_dir/curl"
+    export PATH="$bin_dir:$PATH"
+    _write_watchdog_health_harness "$harness"
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" real healthy
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    [[ "$output" == *"DELIVERY_DONE_AT_RETURN=yes"* ]]
+}
+
+@test "health report delivery uses a hard timeout, writes health-status first, and keeps exit 0" {
+    local state_dir="$TEST_TMP_DIR/guard"
+    local harness="$TEST_TMP_DIR/health-harness-guard.sh"
+    local bin_dir="$state_dir/bin"
+    mkdir -p "$state_dir/etc" "$bin_dir"
+    printf '%s\n' 'https://api.example.test' > "$state_dir/etc/health-api-url.conf"
+    export CURL_STATUS_EXISTS_FILE="$state_dir/status-existed-at-curl"
+    cat > "$bin_dir/curl" <<'CURL'
+#!/bin/bash
+if [ -f "$OPENPATH_HEALTH_STATUS_FILE" ]; then
+    : > "$CURL_STATUS_EXISTS_FILE"
+fi
+trap '' TERM
+exec sleep 60
+CURL
+    chmod +x "$bin_dir/curl"
+    export PATH="$bin_dir:$PATH"
+    _write_watchdog_health_harness "$harness"
+
+    run timeout -k 1 15 bash "$harness" "$PROJECT_DIR" "$state_dir" real healthy
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    [[ "$output" == *"STATUS_WRITTEN_BEFORE_CURL=yes"* ]]
+    local elapsed
+    elapsed=$(printf '%s\n' "$output" | sed -n 's/^ELAPSED=//p' | tail -1)
+    [ -n "$elapsed" ]
+    [ "$elapsed" -lt 10 ]
+}
+
+@test "health report delivery failure does not change main exit status 1" {
+    local state_dir="$TEST_TMP_DIR/exit-one"
+    local harness="$TEST_TMP_DIR/health-harness-exit-one.sh"
+    local bin_dir="$state_dir/bin"
+    mkdir -p "$state_dir/etc" "$bin_dir"
+    printf '%s\n' 'https://api.example.test' > "$state_dir/etc/health-api-url.conf"
+    cat > "$bin_dir/curl" <<'CURL'
+#!/bin/bash
+printf '000'
+exit 7
+CURL
+    chmod +x "$bin_dir/curl"
+    export PATH="$bin_dir:$PATH"
+    _write_watchdog_health_harness "$harness"
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" real degraded
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=1"* ]]
+    grep -q '"status": "DEGRADED"' "$state_dir/health-status"
+}
+
+_assert_watchdog_report_case() {
+    local name="$1"
+    local scenario="$2"
+    local expected_report_status="$3"
+    local expected_report_actions="$4"
+    local expected_reason_codes="$5"
+    local expected_local_status="$6"
+    local expected_exit="$7"
+    local state_dir="$TEST_TMP_DIR/$name"
+    local harness="$TEST_TMP_DIR/health-harness-$name.sh"
+    mkdir -p "$state_dir"
+    _write_watchdog_health_harness "$harness"
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" spy "$scenario"
+
+    if [ "$status" -ne 0 ]; then
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+    [[ "$output" == *"EXIT=$expected_exit"* ]] || { echo "$output"; return 1; }
+    local calls="$state_dir/calls.log"
+    [ -f "$calls" ] || { echo "missing calls file"; return 1; }
+    grep -qx "status=$expected_report_status" "$calls" || { cat "$calls"; return 1; }
+    grep -qx "actions=$expected_report_actions" "$calls" || { cat "$calls"; return 1; }
+    grep -qx "reason_codes=$expected_reason_codes" "$calls" || { cat "$calls"; return 1; }
+    [ "$(grep -c '^CALL$' "$calls")" -eq 1 ] || { cat "$calls"; return 1; }
+    grep -q "\"status\": \"$expected_local_status\"" "$state_dir/health-status" || {
+        cat "$state_dir/health-status"
+        return 1
+    }
+    if grep -q '"actions":' "$state_dir/health-status"; then
+        grep -q "\"actions\": \"$expected_report_actions\"" "$state_dir/health-status" || {
+            cat "$state_dir/health-status"
+            return 1
+        }
+    fi
+}
+
+@test "watchdog reports every status row of the health table with reason codes" {
+    _assert_watchdog_report_case "healthy" "healthy" "HEALTHY" "" "" "HEALTHY" 0
+    _assert_watchdog_report_case "degraded" "degraded" "DEGRADED" " upstream_dns" "" "DEGRADED" 1
+    _assert_watchdog_report_case "fail-open-threshold" "fail_open_threshold" "FAIL_OPEN" "fail_open_activated" "fail_open_activated" "FAIL_OPEN" 1
+    _assert_watchdog_report_case "protected-threshold" "protected_threshold" "PROTECTED" "protected_mode_activated" "protected_mode_activated" "PROTECTED" 1
+    _assert_watchdog_report_case "tampered" "tampered" "TAMPERED" " integrity_recovery" "integrity_failure" "TAMPERED" 1
+    _assert_watchdog_report_case "passthrough-open" "passthrough_open" "FAIL_OPEN" "" "fail_open_activated" "HEALTHY" 0
+    _assert_watchdog_report_case "passthrough-open-degraded" "passthrough_open_degraded" "DEGRADED" " upstream_dns" "fail_open_activated" "DEGRADED" 1
+    _assert_watchdog_report_case "disabled" "disabled" "FAIL_OPEN" "" "" "HEALTHY" 0
+    _assert_watchdog_report_case "disabled-marker" "disabled_marker" "FAIL_OPEN" "" "" "HEALTHY" 0
+    _assert_watchdog_report_case "portal-active" "portal_active" "HEALTHY" "" "" "HEALTHY" 0
+}
+
+@test "watchdog skips reporting while the OpenPath lock is held during passthrough" {
+    local state_dir="$TEST_TMP_DIR/lock-busy"
+    local harness="$TEST_TMP_DIR/health-harness-lock-busy.sh"
+    local ready="$state_dir/lock-ready"
+    mkdir -p "$state_dir"
+    _write_watchdog_health_harness "$harness"
+
+    ( flock -x 9; : > "$ready"; sleep 5 ) 9>"$state_dir/openpath.lock" &
+    local holder=$!
+    for _ in $(seq 1 50); do
+        [ -f "$ready" ] && break
+        sleep 0.1
+    done
+    if [ ! -f "$ready" ]; then
+        kill "$holder" 2>/dev/null || true
+        wait "$holder" 2>/dev/null || true
+        false
+    fi
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" spy passthrough_open
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    [ ! -f "$state_dir/calls.log" ]
+    grep -q '"status": "HEALTHY"' "$state_dir/health-status"
+}
+
+@test "watchdog skips reporting while the OpenPath lock is held during disabled mode" {
+    local state_dir="$TEST_TMP_DIR/lock-busy-disabled"
+    local harness="$TEST_TMP_DIR/health-harness-lock-busy-disabled.sh"
+    local ready="$state_dir/lock-ready"
+    mkdir -p "$state_dir"
+    _write_watchdog_health_harness "$harness"
+
+    ( flock -x 9; : > "$ready"; sleep 5 ) 9>"$state_dir/openpath.lock" &
+    local holder=$!
+    for _ in $(seq 1 50); do
+        [ -f "$ready" ] && break
+        sleep 0.1
+    done
+    if [ ! -f "$ready" ]; then
+        kill "$holder" 2>/dev/null || true
+        wait "$holder" 2>/dev/null || true
+        false
+    fi
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" spy disabled_marker
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    [ ! -f "$state_dir/calls.log" ]
+    grep -q '"status": "HEALTHY"' "$state_dir/health-status"
+}
+
+@test "watchdog reports HEALTHY when passthrough clears while acquiring the lock" {
+    local state_dir="$TEST_TMP_DIR/passthrough-race"
+    local harness="$TEST_TMP_DIR/health-harness-passthrough-race.sh"
+    local bin_dir="$state_dir/bin"
+    mkdir -p "$state_dir" "$bin_dir"
+    _write_watchdog_health_harness "$harness"
+    cat > "$bin_dir/flock" <<'FLOCK'
+#!/bin/bash
+printf '# normal dnsmasq\nno-resolv\n' > "$DNSMASQ_CONF"
+exit 0
+FLOCK
+    chmod +x "$bin_dir/flock"
+    export PATH="$bin_dir:$PATH"
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" spy passthrough_open
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    local calls="$state_dir/calls.log"
+    [ -f "$calls" ]
+    grep -qx "status=HEALTHY" "$calls"
+    grep -qx "actions=" "$calls"
+    grep -qx "reason_codes=" "$calls"
+    [ "$(grep -c '^CALL$' "$calls")" -eq 1 ]
+    grep -q '"status": "HEALTHY"' "$state_dir/health-status"
+}
+
+@test "future whitelist timestamps omit whitelistAgeHours from the real payload" {
+    local state_dir="$TEST_TMP_DIR/future-whitelist"
+    local harness="$TEST_TMP_DIR/health-harness-future-whitelist.sh"
+    local bin_dir="$state_dir/bin"
+    local capture="$state_dir/payload.json"
+    mkdir -p "$state_dir/etc" "$bin_dir"
+    printf '%s\n' 'https://api.example.test' > "$state_dir/etc/health-api-url.conf"
+    : > "$state_dir/whitelist.txt"
+    touch -d '+2 hours' "$state_dir/whitelist.txt"
+    cat > "$bin_dir/curl" <<'CURL'
+#!/bin/bash
+prev=""
+for arg in "$@"; do
+    if [ "$prev" = "-d" ]; then
+        printf '%s' "$arg" > "$CAPTURE_FILE"
+    fi
+    prev="$arg"
+done
+printf '200'
+exit 0
+CURL
+    chmod +x "$bin_dir/curl"
+    export CAPTURE_FILE="$capture"
+    export PATH="$bin_dir:$PATH"
+    _write_watchdog_health_harness "$harness"
+
+    run bash "$harness" "$PROJECT_DIR" "$state_dir" real healthy
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"EXIT=0"* ]]
+    [ -f "$capture" ]
+    ! grep -q "whitelistAgeHours" "$capture"
 }

@@ -43,12 +43,18 @@ with_openpath_lock() {
     return "$rc"
 }
 
+# First lines of the passthrough configs written on failure or local disable;
+# the watchdog matches them to tell both apart from a healthy config.
+OPENPATH_PASSTHROUGH_DNSMASQ_MARKER="# MODO PASSTHROUGH - Sin restricciones"
+OPENPATH_DISABLED_DNSMASQ_MARKER="# MODO DESACTIVADO - Sin restricciones"
+
 write_passthrough_dnsmasq_config() {
     local upstream_dns="$1"
+    local marker="${2:-$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER}"
 
     mkdir -p "$(dirname "$DNSMASQ_CONF")"
     cat > "$DNSMASQ_CONF" << EOF
-# MODO PASSTHROUGH - Sin restricciones
+$marker
 no-resolv
 resolv-file=/run/dnsmasq/resolv.conf
 listen-address=127.0.0.1
@@ -61,10 +67,11 @@ apply_passthrough_system_mode() {
     local upstream_dns="$1"
     local clear_hashes="${2:-false}"
     local close_browsers="${3:-false}"
+    local marker="${4:-$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER}"
 
     deactivate_firewall
     cleanup_browser_policies
-    write_passthrough_dnsmasq_config "$upstream_dns"
+    write_passthrough_dnsmasq_config "$upstream_dns" "$marker"
 
     if [ "$clear_hashes" = true ]; then
         rm -f "$DNSMASQ_CONF_HASH" 2>/dev/null || true
@@ -81,12 +88,12 @@ apply_passthrough_system_mode() {
 
 enter_fail_open_mode() {
     local upstream_dns="$1"
-    apply_passthrough_system_mode "$upstream_dns" true false
+    apply_passthrough_system_mode "$upstream_dns" true false "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER"
 }
 
 enter_disabled_mode() {
     local upstream_dns="$1"
-    apply_passthrough_system_mode "$upstream_dns" false true
+    apply_passthrough_system_mode "$upstream_dns" false true "$OPENPATH_DISABLED_DNSMASQ_MARKER"
 }
 
 build_runtime_reconciliation_plan() {

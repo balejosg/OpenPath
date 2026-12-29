@@ -679,6 +679,19 @@ EOF
     [ "$initial_update_line" -lt "$watchdog_timer_start_line" ]
 }
 
+@test "postinst drops integrity hashes before starting the watchdog timer" {
+    local postinst_file="$PROJECT_DIR/linux/debian-package/DEBIAN/postinst"
+    local rm_line
+    local watchdog_timer_start_line
+
+    rm_line=$(grep -n 'rm -f "\$VAR_STATE_DIR/integrity.sha256"' "$postinst_file" | head -1 | cut -d: -f1)
+    watchdog_timer_start_line=$(grep -n "systemctl start dnsmasq-watchdog.timer" "$postinst_file" | head -1 | cut -d: -f1)
+
+    [ -n "$rm_line" ]
+    [ -n "$watchdog_timer_start_line" ]
+    [ "$rm_line" -lt "$watchdog_timer_start_line" ]
+}
+
 @test "setup dnsmasq restarts clear systemd start-limit state first" {
     local dns_lib="$PROJECT_DIR/linux/lib/dns-dnsmasq.sh"
     local install_steps="$PROJECT_DIR/linux/lib/install-core-steps.sh"
@@ -978,11 +991,24 @@ EOF
     HEALTH_API_URL_CONF="$TEST_TMP_DIR/health-api-url.conf"
     echo "https://api.example" > "$HEALTH_API_URL_CONF"
     HEALTH_API_SECRET_CONF="$TEST_TMP_DIR/health-api-secret.conf"
+    VAR_STATE_DIR="$TEST_TMP_DIR/state"
+    LOG_FILE="$TEST_TMP_DIR/openpath.log"
+    mkdir -p "$VAR_STATE_DIR"
 
     get_registered_machine_name() { echo "pc-01"; }
     get_machine_token_from_whitelist_url_file() { return 1; }
     CAPTURE_FILE="$TEST_TMP_DIR/payload.json"
-    timeout() { shift; "$@"; }
+    timeout() {
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                -k) shift 2 ;;
+                -*) shift ;;
+                [0-9]*) shift ;;
+                *) break ;;
+            esac
+        done
+        "$@"
+    }
     curl() {
         local prev="" arg
         for arg in "$@"; do
@@ -997,7 +1023,7 @@ EOF
 
     run python3 - "$CAPTURE_FILE" <<'PYEOF'
 import json, sys
-report = json.load(open(sys.argv[1]))["json"]
+report = json.load(open(sys.argv[1]))
 assert report["firefoxRegistration"] == {
     "registered": 2,
     "targetCount": 3,
@@ -1009,7 +1035,7 @@ PYEOF
     # Omission case: an 8-arg legacy call must not emit the key at all.
     send_health_report_to_api "healthy" "none" "true" "true" 0 "1.2.3"
     wait
-    run python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["json"]; assert "firefoxRegistration" not in r, r' "$CAPTURE_FILE"
+    run python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert "firefoxRegistration" not in r, r' "$CAPTURE_FILE"
     [ "$status" -eq 0 ]
 }
 

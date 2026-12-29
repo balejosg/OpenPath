@@ -246,7 +246,6 @@ enter_protected_mode() {
     "failCount": $(get_fail_count)
 }
 EOF
-    report_health_to_api "PROTECTED" "protected_mode_activated"
 }
 
 # Remove the protected-mode state marker.  Called on recovery.
@@ -255,6 +254,52 @@ exit_protected_mode() {
         rm -f "$WATCHDOG_PROTECTED_FLAG"
         log "[WATCHDOG] Protected mode cleared"
     fi
+}
+
+# Classifies the passthrough config: skip while the OpenPath lock is busy,
+# open on a failure-induced fail-open (marker present, not disabled, no portal),
+# disabled on the local-disable marker, else ok. Uses fd 202 so it never waits
+# or collides with custom fd fields.
+_watchdog_passthrough_fail_open_state() {
+    local first_line=""
+
+    if [ ! -f "$DNSMASQ_CONF" ]; then
+        echo "ok"
+        return 0
+    fi
+    IFS= read -r first_line < "$DNSMASQ_CONF" || true
+    if [ "$first_line" != "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" ] \
+        && [ "$first_line" != "$OPENPATH_DISABLED_DNSMASQ_MARKER" ]; then
+        echo "ok"
+        return 0
+    fi
+
+    if ! { true >> "$OPENPATH_LOCK_FILE"; } 2>/dev/null; then
+        echo "skip"
+        return 0
+    fi
+    exec 202>"$OPENPATH_LOCK_FILE"
+    if ! flock -n 202 2>/dev/null; then
+        exec 202>&- 2>/dev/null || true
+        echo "skip"
+        return 0
+    fi
+
+    local state="ok"
+    first_line=""
+    if [ -f "$DNSMASQ_CONF" ]; then
+        IFS= read -r first_line < "$DNSMASQ_CONF" || true
+    fi
+    if [ "$first_line" = "$OPENPATH_DISABLED_DNSMASQ_MARKER" ]; then
+        state="disabled"
+    elif [ "$first_line" = "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" ] \
+        && [ ! -e "$SYSTEM_DISABLED_FLAG" ] \
+        && ! is_portal_mode_active; then
+        state="open"
+    fi
+    flock -u 202 2>/dev/null || true
+    exec 202>&- 2>/dev/null || true
+    echo "$state"
 }
 
 # Principal
@@ -297,8 +342,8 @@ main() {
 }
 EOF
                 chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
-                # Report fail-open to central API immediately
-                report_health_to_api "FAIL_OPEN" "fail_open_activated"
+                # Report fail-open to central API as the last step of this path.
+                report_health_to_api "FAIL_OPEN" "fail_open_activated" "fail_open_activated"
             else
                 # Default: protected mode — keep firewall, restrict dnsmasq to critical domains.
                 enter_protected_mode
@@ -313,6 +358,7 @@ EOF
 }
 EOF
                 chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
+                report_health_to_api "PROTECTED" "protected_mode_activated" "protected_mode_activated"
             fi
 
             # No resetear contador - requiere intervención manual
@@ -367,7 +413,6 @@ EOF
                         recovered_cycle=true
                     else
                         status="TAMPERED"
-                        report_health_to_api "TAMPERED" "integrity_failure"
                     fi
                     ;;
                 dnsmasq_restart)
@@ -412,10 +457,37 @@ EOF
 }
 EOF
     chmod 0644 "$HEALTH_FILE" 2>/dev/null || true
-    
-    # Report health to central API (mandatory)
-    report_health_to_api "$status" "$actions"
-    
+
+    local report_status="$status"
+    local report_actions="$actions"
+    local report_reason_codes=""
+    if [ "$status" = "TAMPERED" ]; then
+        report_reason_codes="integrity_failure"
+    fi
+
+    local passthrough_state
+    passthrough_state=$(_watchdog_passthrough_fail_open_state)
+    if [ "$passthrough_state" != "skip" ]; then
+        if [ -e "$SYSTEM_DISABLED_FLAG" ] || [ "$passthrough_state" = "disabled" ]; then
+            if [ "$report_status" = "HEALTHY" ]; then
+                report_status="FAIL_OPEN"
+            fi
+        elif [ "$passthrough_state" = "open" ]; then
+            if [ "$report_status" = "HEALTHY" ]; then
+                report_status="FAIL_OPEN"
+            fi
+            if [ -n "$report_reason_codes" ]; then
+                report_reason_codes="$report_reason_codes fail_open_activated"
+            else
+                report_reason_codes="fail_open_activated"
+            fi
+        fi
+        # Report health to central API (mandatory), always last in main.
+        report_health_to_api "$report_status" "$report_actions" "$report_reason_codes"
+    else
+        log_debug "[HEALTH] Skipping report while OpenPath lock is busy"
+    fi
+
     [ "$status" = "HEALTHY" ] || [ "$recovered_cycle" = true ]
 }
 
@@ -434,6 +506,7 @@ compute_whitelist_age_hours() {
 report_health_to_api() {
     local status="$1"
     local actions="$2"
+    local reason_codes="${3:-}"
     local dnsmasq_running dns_resolving fail_count firewall_state whitelist_age_hours
     local firefox_registered firefox_target firefox_checked_at firefox_registration_state
     dnsmasq_running=$(check_dnsmasq_running && echo "true" || echo "false")
@@ -461,7 +534,7 @@ report_health_to_api() {
 
     send_health_report_to_api "$status" "$actions" "$dnsmasq_running" "$dns_resolving" \
         "$fail_count" "${VERSION:-1.0.4}" "$firewall_state" "$whitelist_age_hours" \
-        "$firefox_registered" "$firefox_target" "$firefox_checked_at"
+        "$firefox_registered" "$firefox_target" "$firefox_checked_at" "$reason_codes"
 }
 
 # Attempt rollback before entering fail-open mode

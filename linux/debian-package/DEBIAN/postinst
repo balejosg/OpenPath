@@ -184,6 +184,10 @@ EOF
         echo "  Running first update..."
         /usr/local/bin/openpath-update.sh || echo "⚠ First update failed (the timer will retry)"
 
+        # Package files changed during the upgrade; drop stale hashes so the
+        # watchdog regenerates them instead of reporting tampering.
+        rm -f "$VAR_STATE_DIR/integrity.sha256"
+
         # Step 13: Start timers and background services after the initial
         # update settles to avoid concurrent dnsmasq restarts during install.
         systemctl start openpath-dnsmasq.timer

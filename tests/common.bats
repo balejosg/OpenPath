@@ -327,6 +327,7 @@ EOF
     [ ! -f "$DNSMASQ_CONF_HASH" ]
     [ ! -f "$BROWSER_POLICIES_HASH" ]
     grep -q "server=$PRIMARY_DNS" "$DNSMASQ_CONF"
+    [ "$(head -n 1 "$DNSMASQ_CONF")" = "$OPENPATH_PASSTHROUGH_DNSMASQ_MARKER" ]
 }
 
 @test "enter_disabled_mode closes browsers without clearing hashes" {
@@ -351,6 +352,7 @@ EOF
     [ -f "$DNSMASQ_CONF_HASH" ]
     [ -f "$BROWSER_POLICIES_HASH" ]
     grep -q "server=8.8.4.4" "$DNSMASQ_CONF"
+    [ "$(head -n 1 "$DNSMASQ_CONF")" = "$OPENPATH_DISABLED_DNSMASQ_MARKER" ]
 }
 
 @test "build_runtime_reconciliation_plan computes firewall and connection actions" {
@@ -482,11 +484,29 @@ EOF
 # ============== Health reporting tests ==============
 
 @test "send_health_report_to_api succeeds when health endpoint is not configured" {
-    HEALTH_API_URL_CONF="$TEST_TMP_DIR/missing-health-api-url.conf"
-    HEALTH_API_SECRET_CONF="$TEST_TMP_DIR/missing-health-api-secret.conf"
+    local etc_dir="$TEST_TMP_DIR/etc/openpath"
+    local bin_dir="$TEST_TMP_DIR/bin"
+    local curl_log="$TEST_TMP_DIR/curl-unconfigured.log"
+
+    mkdir -p "$etc_dir" "$bin_dir"
+    ETC_CONFIG_DIR="$etc_dir"
+    WHITELIST_URL_CONF="$etc_dir/whitelist-url.conf"
+    HEALTH_API_URL_CONF="$etc_dir/health-api-url.conf"
+    HEALTH_API_SECRET_CONF="$etc_dir/health-api-secret.conf"
+    VAR_STATE_DIR="$TEST_TMP_DIR/state"
+    mkdir -p "$VAR_STATE_DIR"
+
+    cat > "$bin_dir/curl" << EOF
+#!/bin/bash
+echo "\$*" >> "$curl_log"
+exit 0
+EOF
+    chmod +x "$bin_dir/curl"
+    PATH="$bin_dir:$PATH"
 
     run send_health_report_to_api "HEALTHY" "watchdog_ok" "true" "true" "0" "4.1.0"
     [ "$status" -eq 0 ]
+    [ ! -f "$curl_log" ]
 }
 
 @test "protected domains include persisted API URL and Firefox system domains before machine registration" {
@@ -691,4 +711,225 @@ EOF
 
     for _ in $(seq 1 30); do [ "$(cat "$streak_file" 2>/dev/null)" = "0" ] && break; sleep 0.1; done
     [ "$(cat "$streak_file")" = "0" ]
+}
+
+# ============== Health report URL resolution and frequency ==============
+
+_isolate_health_config() {
+    local dir="$1"
+    export ETC_CONFIG_DIR="$dir/etc"
+    export WHITELIST_URL_CONF="$ETC_CONFIG_DIR/whitelist-url.conf"
+    export HEALTH_API_URL_CONF="$ETC_CONFIG_DIR/health-api-url.conf"
+    export HEALTH_API_SECRET_CONF="$ETC_CONFIG_DIR/health-api-secret.conf"
+    export VAR_STATE_DIR="$dir/state"
+    export LOG_FILE="$dir/openpath.log"
+    mkdir -p "$ETC_CONFIG_DIR" "$VAR_STATE_DIR"
+}
+
+_setup_health_delivery_stubs() {
+    local dir="$1"
+    _isolate_health_config "$dir"
+    export CURL_COUNT_FILE="$dir/curl-count"
+    export CURL_LOG_FILE="$dir/curl-calls.log"
+    mkdir -p "$dir/bin"
+    printf '%s\n' 'https://api.example.test' > "$HEALTH_API_URL_CONF"
+    printf '%s\n' 'https://api.example.test/w/token123/whitelist.txt' > "$WHITELIST_URL_CONF"
+    cat > "$dir/bin/curl" <<'CURL'
+#!/bin/bash
+count=0
+[ -f "$CURL_COUNT_FILE" ] && count=$(cat "$CURL_COUNT_FILE")
+echo $((count + 1)) > "$CURL_COUNT_FILE"
+echo "$*" >> "$CURL_LOG_FILE"
+printf '200'
+exit 0
+CURL
+    chmod +x "$dir/bin/curl"
+    export PATH="$dir/bin:$PATH"
+    : > "$CURL_COUNT_FILE"
+}
+
+@test "resolve_health_api_url uses api-url.conf when health-api-url.conf is absent" {
+    local dir="$TEST_TMP_DIR/resolve-api"
+    _isolate_health_config "$dir"
+    printf '%s\n' 'https://api.example.test' > "$ETC_CONFIG_DIR/api-url.conf"
+    printf '%s\n' 'https://api.example.test/w/token123/whitelist.txt' > "$WHITELIST_URL_CONF"
+
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://api.example.test" ]
+}
+
+@test "resolve_health_api_url uses the tokenized whitelist URL prefix when other files are absent" {
+    local dir="$TEST_TMP_DIR/resolve-list"
+    _isolate_health_config "$dir"
+    printf '%s\n' 'https://list.example.test/class/w/token123/whitelist.txt' > "$WHITELIST_URL_CONF"
+
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://list.example.test/class" ]
+}
+
+@test "resolve_health_api_url skips empty or invalid health-api-url.conf" {
+    local dir="$TEST_TMP_DIR/resolve-invalid"
+    _isolate_health_config "$dir"
+    printf '%s\n' 'https://api.example.test' > "$ETC_CONFIG_DIR/api-url.conf"
+    printf '%s\n' 'https://api.example.test/w/token123/whitelist.txt' > "$WHITELIST_URL_CONF"
+
+    : > "$HEALTH_API_URL_CONF"
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://api.example.test" ]
+
+    printf '%s\n' 'not a url' > "$HEALTH_API_URL_CONF"
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://api.example.test" ]
+}
+
+@test "resolve_health_api_url strips newlines and all trailing slashes" {
+    local dir="$TEST_TMP_DIR/resolve-slashes"
+    _isolate_health_config "$dir"
+    printf 'https://health.example.test///\n\n' > "$HEALTH_API_URL_CONF"
+
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://health.example.test" ]
+
+    rm -f "$HEALTH_API_URL_CONF"
+    printf 'https://api.example.test///\n' > "$ETC_CONFIG_DIR/api-url.conf"
+    printf '%s\n' 'https://api.example.test/w/token123/whitelist.txt' > "$WHITELIST_URL_CONF"
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://api.example.test" ]
+}
+
+@test "resolve_health_api_url prefers health-api-url.conf without requiring a machine token" {
+    local dir="$TEST_TMP_DIR/resolve-priority"
+    _isolate_health_config "$dir"
+    printf '%s\n' 'https://health.example.test' > "$HEALTH_API_URL_CONF"
+    printf '%s\n' 'https://api.example.test' > "$ETC_CONFIG_DIR/api-url.conf"
+
+    run resolve_health_api_url
+    [ "$status" -eq 0 ]
+    [ "$output" = "https://health.example.test" ]
+}
+
+@test "send_health_report_to_api does not call curl when api-url.conf has no machine token" {
+    local dir="$TEST_TMP_DIR/resolve-no-token"
+    local bin_dir="$dir/bin"
+    local curl_log="$dir/curl.log"
+    _isolate_health_config "$dir"
+    mkdir -p "$bin_dir"
+    printf '%s\n' 'https://api.example.test' > "$ETC_CONFIG_DIR/api-url.conf"
+    printf '%s\n' 'https://api.example.test/class/group.txt' > "$WHITELIST_URL_CONF"
+
+    cat > "$bin_dir/curl" << EOF
+#!/bin/bash
+echo "\$*" >> "$curl_log"
+exit 0
+EOF
+    chmod +x "$bin_dir/curl"
+    PATH="$bin_dir:$PATH"
+
+    run send_health_report_to_api "HEALTHY" "watchdog_ok" "true" "true" "0" "4.1.0"
+    [ "$status" -eq 0 ]
+    [ ! -f "$curl_log" ]
+}
+
+@test "send_health_report_to_api skips repeated reports but sends changed bodies" {
+    _setup_health_delivery_stubs "$TEST_TMP_DIR/freq-repeat"
+    local last_file="$VAR_STATE_DIR/health-report-last-sent"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+    [ -f "$last_file" ]
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+
+    send_health_report_to_api "DEGRADED" "dnsmasq_restart" "true" "false" "1" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "2" ]
+}
+
+@test "send_health_report_to_api resends after the 170 second interval" {
+    _setup_health_delivery_stubs "$TEST_TMP_DIR/freq-expired"
+    local last_file="$VAR_STATE_DIR/health-report-last-sent"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+    read -r stored_time stored_hash < "$last_file"
+    printf '%s %s\n' "$((stored_time - 200))" "$stored_hash" > "$last_file"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "2" ]
+}
+
+@test "send_health_report_to_api resends with a future timestamp or malformed state file" {
+    _setup_health_delivery_stubs "$TEST_TMP_DIR/freq-invalid-state"
+    local last_file="$VAR_STATE_DIR/health-report-last-sent"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+    read -r stored_time stored_hash < "$last_file"
+    printf '%s %s\n' "$(( $(date +%s) + 300 ))" "$stored_hash" > "$last_file"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "2" ]
+
+    printf '%s\n' 'garbage' > "$last_file"
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "3" ]
+}
+
+@test "send_health_report_to_api accepts a zero-padded timestamp in health-report-last-sent" {
+    _setup_health_delivery_stubs "$TEST_TMP_DIR/freq-zero-padded"
+    local last_file="$VAR_STATE_DIR/health-report-last-sent"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+    read -r stored_time stored_hash < "$last_file"
+    printf '08 %s\n' "$stored_hash" > "$last_file"
+
+    run send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$CURL_COUNT_FILE")" = "2" ]
+}
+
+@test "send_health_report_to_api retries on the next cycle after a delivery failure" {
+    local dir="$TEST_TMP_DIR/freq-retry"
+    _setup_health_delivery_stubs "$dir"
+
+    send_health_report_to_api "HEALTHY" "" "true" "true" "0" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "1" ]
+
+    cat > "$dir/bin/curl" <<'CURL'
+#!/bin/bash
+count=0
+[ -f "$CURL_COUNT_FILE" ] && count=$(cat "$CURL_COUNT_FILE")
+echo $((count + 1)) > "$CURL_COUNT_FILE"
+echo "$*" >> "$CURL_LOG_FILE"
+printf '000'
+exit 7
+CURL
+    chmod +x "$dir/bin/curl"
+
+    send_health_report_to_api "DEGRADED" "dnsmasq_restart" "true" "false" "1" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "2" ]
+    [ "$(cat "$VAR_STATE_DIR/health-report-fail-streak")" = "1" ]
+
+    cat > "$dir/bin/curl" <<'CURL'
+#!/bin/bash
+count=0
+[ -f "$CURL_COUNT_FILE" ] && count=$(cat "$CURL_COUNT_FILE")
+echo $((count + 1)) > "$CURL_COUNT_FILE"
+echo "$*" >> "$CURL_LOG_FILE"
+printf '200'
+exit 0
+CURL
+    chmod +x "$dir/bin/curl"
+
+    send_health_report_to_api "DEGRADED" "dnsmasq_restart" "true" "false" "1" "4.1.0"
+    [ "$(cat "$CURL_COUNT_FILE")" = "3" ]
+    grep -q '"healthReportFailStreak": 1' "$CURL_LOG_FILE"
+    [ "$(cat "$VAR_STATE_DIR/health-report-fail-streak")" = "0" ]
 }

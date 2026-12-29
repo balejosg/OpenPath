@@ -444,6 +444,281 @@ test_watchdog_recovery() {
     fi
 }
 
+# ============== Health Report Delivery (systemd) ==============
+
+_HEALTH_E2E_WORK_DIR=""
+_HEALTH_E2E_SERVER_PID=""
+
+restore_health_e2e() {
+    local work_dir="${_HEALTH_E2E_WORK_DIR:-}"
+    if [ -n "${_HEALTH_E2E_SERVER_PID:-}" ]; then
+        kill "$_HEALTH_E2E_SERVER_PID" 2>/dev/null || true
+        wait "$_HEALTH_E2E_SERVER_PID" 2>/dev/null || true
+        _HEALTH_E2E_SERVER_PID=""
+    fi
+    if [ -n "$work_dir" ] && [ -d "$work_dir" ]; then
+        local paths=(
+            /etc/openpath/api-url.conf
+            /etc/openpath/whitelist-url.conf
+            /etc/openpath/health-api-url.conf
+            /var/lib/openpath/health-report-fail-streak
+            /var/lib/openpath/health-report-last-sent
+        )
+        local i path
+        for i in "${!paths[@]}"; do
+            path="${paths[$i]}"
+            if [ -f "$work_dir/backup/$i" ]; then
+                cp -p "$work_dir/backup/$i" "$path" 2>/dev/null || true
+            else
+                rm -f "$path" 2>/dev/null || true
+            fi
+        done
+        if [ -f "$work_dir/active_units" ]; then
+            local unit
+            while IFS= read -r unit; do
+                if [ -n "$unit" ]; then
+                    systemctl start "$unit" >/dev/null 2>&1 || true
+                fi
+            done < "$work_dir/active_units"
+        fi
+        rm -rf "$work_dir" 2>/dev/null || true
+    fi
+    _HEALTH_E2E_WORK_DIR=""
+}
+
+wait_for_systemd_unit_terminal_state() {
+    local unit="$1"
+    local attempts="${2:-50}"
+    local state=""
+    for _ in $(seq 1 "$attempts"); do
+        state=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null || true)
+        case "$state" in
+            inactive|failed)
+                return 0
+                ;;
+        esac
+        sleep 0.2
+    done
+    return 1
+}
+
+test_health_report_delivery() {
+    test_section "13/13" "Health report delivery through systemd"
+
+    _HEALTH_E2E_WORK_DIR=$(mktemp -d /tmp/openpath-health-e2e.XXXXXX)
+    local work_dir="$_HEALTH_E2E_WORK_DIR"
+    local port=18083
+    local token="e2e-health-token"
+    local report_file="$work_dir/request.json"
+    local ready_file="$work_dir/server.ready"
+    local result_file="$work_dir/server.result"
+    local server_script="$work_dir/server.py"
+
+    local paths=(
+        /etc/openpath/api-url.conf
+        /etc/openpath/whitelist-url.conf
+        /etc/openpath/health-api-url.conf
+        /var/lib/openpath/health-report-fail-streak
+        /var/lib/openpath/health-report-last-sent
+    )
+    mkdir -p "$work_dir/backup"
+    local i path
+    for i in "${!paths[@]}"; do
+        path="${paths[$i]}"
+        if [ -f "$path" ]; then
+            cp -p "$path" "$work_dir/backup/$i"
+        fi
+    done
+
+    trap restore_health_e2e EXIT
+
+    local unit
+    for unit in dnsmasq-watchdog.timer openpath-dnsmasq.timer openpath-sse-listener.service; do
+        if systemctl is-active --quiet "$unit" 2>/dev/null; then
+            printf '%s\n' "$unit" >> "$work_dir/active_units"
+        fi
+    done
+    systemctl stop dnsmasq-watchdog.timer
+    systemctl stop openpath-dnsmasq.timer
+    systemctl stop openpath-sse-listener.service
+    if ! wait_for_systemd_unit_terminal_state dnsmasq-watchdog.timer 50; then
+        test_fail "dnsmasq-watchdog.timer did not become inactive"
+        return 1
+    fi
+    if ! wait_for_systemd_unit_terminal_state openpath-dnsmasq.timer 50; then
+        test_fail "openpath-dnsmasq.timer did not become inactive"
+        return 1
+    fi
+    if ! wait_for_systemd_unit_terminal_state openpath-sse-listener.service 50; then
+        test_fail "openpath-sse-listener.service did not become inactive"
+        return 1
+    fi
+    if ! wait_for_systemd_unit_terminal_state openpath-dnsmasq.service 150; then
+        test_fail "openpath-dnsmasq.service did not finish"
+        return 1
+    fi
+    if ! wait_for_systemd_unit_terminal_state dnsmasq-watchdog.service 150; then
+        test_fail "dnsmasq-watchdog.service did not become inactive"
+        return 1
+    fi
+
+    cat > "$server_script" <<'PY'
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port = int(sys.argv[1])
+report_path = sys.argv[2]
+ready_path = sys.argv[3]
+result_path = sys.argv[4]
+
+
+def write_atomic(path, text):
+    temp_path = f"{path}.tmp.{os.getpid()}"
+    with open(temp_path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(temp_path, path)
+
+
+class Server(HTTPServer):
+    done = False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _not_found(self):
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        if self.path != "/trpc/healthReports.submit":
+            self._not_found()
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode("utf-8", "replace")
+        write_atomic(
+            report_path,
+            json.dumps(
+                {
+                    "path": self.path,
+                    "authorization": self.headers.get("Authorization"),
+                    "body": body,
+                }
+            ),
+        )
+        time.sleep(2)
+        response = b'{"result":{"data":{"success":true}}}'
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            write_atomic(result_path, "broken\n")
+            self.server.done = True
+            return
+        write_atomic(result_path, "completed\n")
+        self.server.done = True
+
+    def do_GET(self):
+        self._not_found()
+
+    do_PUT = do_GET
+    do_PATCH = do_GET
+    do_DELETE = do_GET
+    do_HEAD = do_GET
+    do_OPTIONS = do_GET
+
+    def log_message(self, format, *args):
+        pass
+
+
+server = Server(("127.0.0.1", port), Handler)
+write_atomic(ready_path, "ready\n")
+while not server.done:
+    server.handle_request()
+PY
+
+    mkdir -p /etc/openpath /var/lib/openpath
+    printf 'http://127.0.0.1:%s\n' "$port" > /etc/openpath/api-url.conf
+    printf 'http://127.0.0.1:%s/w/%s/whitelist.txt\n' "$port" "$token" > /etc/openpath/whitelist-url.conf
+    rm -f /etc/openpath/health-api-url.conf
+    rm -f /var/lib/openpath/health-report-fail-streak
+    rm -f /var/lib/openpath/health-report-last-sent
+
+    python3 "$server_script" "$port" "$report_file" "$ready_file" "$result_file" >"$work_dir/server.log" 2>&1 &
+    _HEALTH_E2E_SERVER_PID=$!
+
+    for _ in $(seq 1 50); do
+        if [ -f "$ready_file" ]; then
+            break
+        fi
+        sleep 0.1
+    done
+    if [ ! -f "$ready_file" ]; then
+        test_fail "health report test server did not become ready"
+        return 1
+    fi
+
+    if ! systemctl start dnsmasq-watchdog.service; then
+        test_fail "dnsmasq-watchdog.service failed to run"
+    fi
+
+    for _ in $(seq 1 100); do
+        if [ -f "$result_file" ]; then
+            break
+        fi
+        sleep 0.1
+    done
+
+    local result_value=""
+    if [ -f "$result_file" ]; then
+        result_value=$(cat "$result_file")
+    fi
+    if [ "$result_value" = "completed" ]; then
+        test_pass "Health report response completed without connection reset"
+    else
+        test_fail "Health report response did not complete (result=${result_value:-missing})"
+    fi
+
+    if [ ! -f "$report_file" ]; then
+        test_fail "Health report request was not received"
+    else
+        if python3 - "$report_file" "$token" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    request = json.load(handle)
+token = sys.argv[2]
+assert request["path"] == "/trpc/healthReports.submit", request["path"]
+assert request["authorization"] == f"Bearer {token}", request["authorization"]
+body = json.loads(request["body"])
+assert "json" not in body, body
+assert isinstance(body.get("hostname"), str) and body["hostname"], body
+assert isinstance(body.get("status"), str) and body["status"], body
+PY
+        then
+            test_pass "Health report used expected route, Bearer auth, and unwrapped body"
+        else
+            test_fail "Health report request did not match route/auth/body contract"
+        fi
+    fi
+
+    local fail_streak_file="/var/lib/openpath/health-report-fail-streak"
+    if [ -f "$fail_streak_file" ] && [ "$(cat "$fail_streak_file")" = "0" ]; then
+        test_pass "Health report delivery failure counter is 0"
+    else
+        test_fail "Health report delivery failure counter is missing or not 0"
+    fi
+
+    restore_health_e2e
+}
+
 # ============== Main ==============
 
 main() {
@@ -461,6 +736,7 @@ main() {
     test_iptables_rules
     test_firefox_esr_installed
     test_firefox_extension_installed
+    test_health_report_delivery
     
     # Failure scenario tests
     test_corrupted_whitelist_recovery

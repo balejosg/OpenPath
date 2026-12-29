@@ -102,7 +102,7 @@ The Windows binaries are **not code-signed today** and no signing request has be
 
 ### Privacy
 
-The Windows agent transfers data only to the OpenPath server the administrator configures during installation (enrollment, whitelist sync, health reports and student requests); there is no telemetry to any third party. Installations that do not bundle the Acrylic DNS Proxy payload download it from its SourceForge open-source release (GitHub mirror first, SHA-256 pinned). Computers without Firefox download it from Mozilla (Authenticode signature checked). See the [privacy section above](#privacy-first-not-as-a-feature-but-as-architecture) and the browser-extension privacy policy in [`firefox-extension/PRIVACY.md`](firefox-extension/PRIVACY.md).
+The Linux and Windows agents transfer data only to the OpenPath server the administrator configures during installation (enrollment, whitelist sync, health reports and student requests); there is no telemetry to any third party. Windows installations that do not bundle the Acrylic DNS Proxy payload download it from its SourceForge open-source release (GitHub mirror first, SHA-256 pinned). Windows computers without Firefox download it from Mozilla (Authenticode signature checked). See the [privacy section above](#privacy-first-not-as-a-feature-but-as-architecture) and the browser-extension privacy policy in [`firefox-extension/PRIVACY.md`](firefox-extension/PRIVACY.md).
 
 ## How It Works
 

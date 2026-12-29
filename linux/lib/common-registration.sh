@@ -132,8 +132,57 @@ normalize_posture_bool() {
     esac
 }
 
+# Prints the health-report server URL, or nothing when none is usable.
+# Order: explicit health-api-url.conf, enrollment api-url.conf (machine token
+# required), then the prefix before /w/ of the tokenized whitelist URL.
+resolve_health_api_url() {
+    local etc_dir="${ETC_CONFIG_DIR:-/etc/openpath}"
+    local health_conf="${HEALTH_API_URL_CONF:-$etc_dir/health-api-url.conf}"
+    local whitelist_conf="${WHITELIST_URL_CONF:-$etc_dir/whitelist-url.conf}"
+    local candidate="" token="" whitelist_url=""
+
+    candidate=$(read_single_line_file "$health_conf" 2>/dev/null || true)
+    candidate=$(printf '%s' "$candidate" | sed 's#/*$##')
+    if is_http_url "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+
+    token=$(get_machine_token_from_whitelist_url_file 2>/dev/null || true)
+    if [ -z "$token" ]; then
+        return 1
+    fi
+
+    candidate=$(read_single_line_file "$etc_dir/api-url.conf" 2>/dev/null || true)
+    candidate=$(printf '%s' "$candidate" | sed 's#/*$##')
+    if is_http_url "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+
+    whitelist_url=$(read_single_line_file "$whitelist_conf" 2>/dev/null || true)
+    if [[ "$whitelist_url" == *"/w/"* ]]; then
+        candidate="${whitelist_url%%/w/*}"
+        candidate=$(printf '%s' "$candidate" | sed 's#/*$##')
+        if is_http_url "$candidate"; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+# Minimum seconds between identical accepted health reports (3 minute cadence
+# with margin below the server's silence and overview windows).
+HEALTH_REPORT_MIN_INTERVAL_SECONDS=170
+
 health_report_fail_streak_file() {
     echo "${VAR_STATE_DIR:-/var/lib/openpath}/health-report-fail-streak"
+}
+
+health_report_last_sent_file() {
+    echo "${VAR_STATE_DIR:-/var/lib/openpath}/health-report-last-sent"
 }
 
 # Prints the persisted consecutive-delivery-failure count (0 when the file is
@@ -149,8 +198,7 @@ read_health_report_fail_streak() {
 }
 
 # Synchronous delivery worker: POSTs the payload, then records the outcome.
-# Run it in the background from send_health_report_to_api — non-blocking for
-# the caller, but no longer silent: failures are logged and counted.
+# Failures are logged and counted; the caller never fails because of delivery.
 # Args: $1=api_url $2=auth_token (may be empty) $3=payload
 deliver_health_report_payload() {
     local api_url="$1"
@@ -160,13 +208,13 @@ deliver_health_report_payload() {
     local http_code="000"
     local curl_exit=0
     if [ -n "$auth_token" ]; then
-        http_code=$(timeout 5 curl -s -o /dev/null -w '%{http_code}' -X POST \
+        http_code=$(timeout -k 2 5 curl -s -o /dev/null -w '%{http_code}' -X POST \
             "$api_url/trpc/healthReports.submit" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $auth_token" \
             -d "$payload" 2>/dev/null) && curl_exit=0 || curl_exit=$?
     else
-        http_code=$(timeout 5 curl -s -o /dev/null -w '%{http_code}' -X POST \
+        http_code=$(timeout -k 2 5 curl -s -o /dev/null -w '%{http_code}' -X POST \
             "$api_url/trpc/healthReports.submit" \
             -H "Content-Type: application/json" \
             -d "$payload" 2>/dev/null) && curl_exit=0 || curl_exit=$?
@@ -178,6 +226,12 @@ deliver_health_report_payload() {
 
     if [ "$curl_exit" -eq 0 ] && [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
         echo "0" > "$streak_file" 2>/dev/null || true
+        local last_sent_file now payload_hash
+        last_sent_file=$(health_report_last_sent_file)
+        now=$(date +%s)
+        payload_hash=$(printf '%s' "$payload" | sha256sum | awk '{print $1}')
+        mkdir -p "$(dirname "$last_sent_file")" 2>/dev/null || true
+        printf '%s %s\n' "$now" "$payload_hash" > "$last_sent_file" 2>/dev/null || true
         return 0
     fi
 
@@ -209,16 +263,12 @@ send_health_report_to_api() {
     local firefox_registered_count="${9:-}"
     local firefox_target_count="${10:-}"
     local firefox_last_checked_at="${11:-}"
-
-    if [ ! -f "$HEALTH_API_URL_CONF" ]; then
-        log_debug "[HEALTH] No health API configured (create $HEALTH_API_URL_CONF)"
-        return 0
-    fi
+    local reason_codes="${12:-}"
 
     local api_url
-    api_url=$(cat "$HEALTH_API_URL_CONF" 2>/dev/null)
+    api_url=$(resolve_health_api_url 2>/dev/null || true)
     if [ -z "$api_url" ]; then
-        log_warn "[HEALTH] Health API URL file is empty: $HEALTH_API_URL_CONF"
+        log_debug "[HEALTH] No health API configured"
         return 0
     fi
 
@@ -246,13 +296,15 @@ send_health_report_to_api() {
     local payload
     # Canonical field names (v1.3+): agentVersion and platform are added alongside
     # the legacy version field so old API versions also accept the payload.
+    # tRPC mutations expect the input object itself; the API has no transformer,
+    # so a {"json": ...} envelope is rejected by validation.
     payload=$(HN="$hostname" ST="$status" DR="$dnsmasq_running" DRE="$dns_resolving" \
         FC="$fail_count" AC="$actions" VER="$version" FW="$firewall_state" WA="$whitelist_age_hours" \
         CFG_IPV6="$posture_ipv6" CFG_SFF="$posture_sff" CFG_SCOPED="$posture_scoped" \
         CFG_ASE="$posture_ase" CFG_R1918="${RFC1918_EGRESS_MODE:-}" CFG_FMODE="${FAILURE_MODE:-}" \
-        FS="$fail_streak" \
+        FS="$fail_streak" RC="$reason_codes" \
         FRR="$firefox_registered_count" FRT="$firefox_target_count" FRA="$firefox_last_checked_at" python3 -c '
-import json, os
+import json, os, re
 dr = os.environ["DR"] == "true"
 dre = os.environ["DRE"] == "true"
 report = {
@@ -273,9 +325,20 @@ if fw in ("active", "inactive"):
 wa = os.environ.get("WA", "")
 if wa != "":
     try:
-        report["whitelistAgeHours"] = float(wa)
+        hours = float(wa)
+        if hours >= 0:
+            report["whitelistAgeHours"] = hours
     except ValueError:
         pass
+codes = []
+seen_codes = set()
+for code in os.environ.get("RC", "").split():
+    if re.fullmatch(r"[a-z][a-z0-9_]{2,63}", code) and code not in seen_codes:
+        seen_codes.add(code)
+        if len(codes) < 32:
+            codes.append(code)
+if codes:
+    report["reasonCodes"] = codes
 frr = os.environ.get("FRR", "")
 frt = os.environ.get("FRT", "")
 fra = os.environ.get("FRA", "")
@@ -311,12 +374,32 @@ if posture:
 fs = os.environ.get("FS", "")
 if fs.isdigit() and int(fs) > 0:
     report["healthReportFailStreak"] = int(fs)
-print(json.dumps({"json": report}))')
+print(json.dumps(report))')
 
-    # Non-blocking but non-silent: the backgrounded worker captures the HTTP
-    # outcome, logs failures, and maintains the fail-streak counter.
-    deliver_health_report_payload "$api_url" "$auth_token" "$payload" &
+    # Skip unchanged reports within the 3-minute cadence. Missing, unreadable,
+    # malformed, or future-dated state always sends.
+    local last_sent_file last_time last_hash payload_hash now elapsed
+    last_sent_file=$(health_report_last_sent_file)
+    if [ -r "$last_sent_file" ]; then
+        last_time=""
+        last_hash=""
+        read -r last_time last_hash < "$last_sent_file" 2>/dev/null || true
+        if [[ "$last_time" =~ ^[0-9]+$ ]] && [ -n "$last_hash" ]; then
+            payload_hash=$(printf '%s' "$payload" | sha256sum | awk '{print $1}')
+            if [ "$last_hash" = "$payload_hash" ]; then
+                now=$(date +%s)
+                elapsed=$((now - 10#$last_time))
+                if [ "$elapsed" -ge 0 ] && [ "$elapsed" -le "$HEALTH_REPORT_MIN_INTERVAL_SECONDS" ]; then
+                    log_debug "[HEALTH] Report unchanged; skipping delivery"
+                    return 0
+                fi
+            fi
+        fi
+    fi
 
+    # Deliver in the foreground: main must stay alive until the request ends
+    # (the oneshot unit tears down leftover child processes on exit).
+    deliver_health_report_payload "$api_url" "$auth_token" "$payload" || true
     return 0
 }
 

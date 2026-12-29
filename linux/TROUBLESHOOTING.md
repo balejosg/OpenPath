@@ -132,6 +132,26 @@ sudo openpath self-update --check
 dpkg -s openpath-dnsmasq
 ```
 
+### Health reports are missing or going to the wrong server
+
+The Linux agent reports health to the first usable server address in this order:
+`/etc/openpath/health-api-url.conf` (explicit operator choice),
+`/etc/openpath/api-url.conf` (normal enrollment), or the prefix before `/w/`
+of the tokenized `/etc/openpath/whitelist-url.conf`. The last two require the
+machine token stored in `whitelist-url.conf`.
+
+Check the log for `[HEALTH]` messages:
+
+```bash
+sudo openpath log 200 | grep '\[HEALTH\]'
+```
+
+The watchdog keeps `/var/lib/openpath/health-report-fail-streak` (consecutive
+delivery failures) and `/var/lib/openpath/health-report-last-sent` (time and
+SHA-256 of the last accepted body). An old `/etc/openpath/health-api-url.conf`
+takes precedence over the enrollment server; delete it if the machine moves to
+another server.
+
 ## Useful Files
 
 - `/etc/openpath/whitelist-url.conf`

@@ -39,7 +39,7 @@ api/src/lib/health-status.ts|api/tests/health-status-normalization.test.ts,api/t
 api/src/trpc/routers/health-reports.ts|api/tests/health-status-normalization.test.ts,api/tests/health-status-contract.test.ts,api/tests/integration-health-report.test.ts,api/tests/health-reports-admin.test.ts
 shared/src/schemas/index.ts|shared/tests/schemas-entities.test.ts,shared/tests/schemas-enums.test.ts,shared/tests/schemas-dto.test.ts,shared/tests/schemas-health-report-submit.test.ts
 windows/lib/internal/Common.Http.Health.ps1|windows/tests/Windows.Tests.ps1,tests/repo-config/health-report-parity-contracts.test.mjs
-linux/lib/common-registration.sh|tests/install.bats,tests/openpath-update.bats,tests/repo-config/health-report-parity-contracts.test.mjs
+linux/lib/common-registration.sh|tests/common.bats,tests/install.bats,tests/openpath-update.bats,tests/repo-config/health-report-parity-contracts.test.mjs,shared/tests/linux-health-report-payload.test.ts
 api/src/lib/auth.ts|api/tests/auth-registration.test.ts,api/tests/auth-google-login.test.ts,api/tests/auth-session.test.ts,api/tests/auth-password.test.ts,api/tests/auth-admin-guards.test.ts,api/tests/session-cookies.test.ts,api/tests/email-verification.test.ts
 api/src/lib/auth-config.ts|api/tests/jwt-config.test.ts,api/tests/token-expiry-config.test.ts
 api/src/lib/auth-tokens.ts|api/tests/auth.service.test.ts,api/tests/session-cookies.test.ts

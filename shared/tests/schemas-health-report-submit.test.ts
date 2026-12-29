@@ -228,18 +228,18 @@ describe('HealthReportSubmitInput schema', () => {
   // ── Fixture-based round-trip tests ──────────────────────────────────────────
 
   it('parses Linux agent fixture (post-alignment payload)', () => {
-    const fixture = readFixture('health-report-linux.fixture.json') as { json: unknown };
-    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture.json));
-    const parsed = HealthReportSubmitInput.parse(fixture.json);
+    const fixture = readFixture('health-report-linux.fixture.json');
+    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture));
+    const parsed = HealthReportSubmitInput.parse(fixture);
     assert.strictEqual(parsed.platform, 'linux');
     assert.strictEqual(parsed.agentVersion, '1.0.4');
     assert.strictEqual(parsed.dnsState, true);
   });
 
   it('parses Windows agent fixture (post-alignment payload)', () => {
-    const fixture = readFixture('health-report-windows.fixture.json') as { json: unknown };
-    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture.json));
-    const parsed = HealthReportSubmitInput.parse(fixture.json);
+    const fixture = readFixture('health-report-windows.fixture.json');
+    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture));
+    const parsed = HealthReportSubmitInput.parse(fixture);
     assert.strictEqual(parsed.platform, 'windows');
     assert.strictEqual(parsed.agentVersion, '1.0.4');
     assert.strictEqual(parsed.windows?.appLockerState, 'Enforced');
@@ -247,9 +247,9 @@ describe('HealthReportSubmitInput schema', () => {
   });
 
   it('parses legacy agent fixture (pre-alignment, no canonical fields)', () => {
-    const fixture = readFixture('health-report-legacy.fixture.json') as { json: unknown };
-    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture.json));
-    const parsed = HealthReportSubmitInput.parse(fixture.json);
+    const fixture = readFixture('health-report-legacy.fixture.json');
+    assert.doesNotThrow(() => HealthReportSubmitInput.parse(fixture));
+    const parsed = HealthReportSubmitInput.parse(fixture);
     // Legacy agents do not send platform or agentVersion — both must be undefined.
     assert.strictEqual(parsed.platform, undefined);
     assert.strictEqual(parsed.agentVersion, undefined);
